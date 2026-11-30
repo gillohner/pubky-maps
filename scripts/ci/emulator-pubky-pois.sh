@@ -164,7 +164,7 @@ print(sum(float(subprocess.check_output([sys.executable, "-I", f"{here}/png_stat
 # not only the ranks Liberty draws there (1-19: stations, schools, a few shops). Liberty's food and
 # drink icons are orange (#D97200) and its shop icons purple (#5D60BE); in the old town at 16 they
 # covered 0.28 per mille of the map when only ranks 1-19 were drawn (the two highlighted cafés' cups),
-# and the restaurants, cafés and shops of rank 20 and more bring them to well over 1. MapLibre
+# and the restaurants, cafés and shops of rank 20 and more bring them to 12.7 on the CI emulator. MapLibre
 # refusing the edited filter (it would keep Liberty's filter at the new minzoom: every parking and
 # waste basket of rank 20 and more from 15) shows in logcat as a write the layer "kept its previous".
 expect_dense() {
@@ -189,13 +189,29 @@ for y in range(int(0.1 * height), int(0.94 * height), 2):
 print(f"{near * 1000 / total:.2f}")
 ' "$here" "$out/$1.png") || fail "png_stats could not read $1.png"
     echo "$1: food and shop icons, per mille of the map: $permille"
-    python3 -I -c "import sys; sys.exit(0 if float(sys.argv[1]) >= 1.0 else 1)" "$permille" ||
+    python3 -I -c "import sys; sys.exit(0 if float(sys.argv[1]) >= 3.0 else 1)" "$permille" ||
         fail "the base map draws few of its points of interest at zoom 16 ($1; food and shop icons: $permille per mille)"
+}
+
+# again NAME CHECK [ARGS]: runs CHECK on screenshot NAME, taken again every 5 s (up to 30 s more)
+# while it fails. The highlights are drawn once the map is idle (its tiles laid out), and at 16 in the
+# old town the base map's ~400 points of interest per screen take the CI emulator's software
+# renderer some seconds more to lay out than the 8 s open_at waits.
+again() {
+    local name=$1 try
+    shift
+    for try in 1 2 3 4 5 6; do
+        ("$@") > /dev/null 2>&1 && break
+        sleep 5
+        screenshot "$name"
+        echo "$name: taken again ($try)"
+    done
+    "$@"
 }
 
 adb shell cmd uimode night no
 open_at pois-z16-light 16
-expect_ring pois-z16-light
+again pois-z16-light expect_ring pois-z16-light
 expect_name '#00695c' pois-z16-light
 expect_dense pois-z16-light
 open_at pois-z14-light 14
