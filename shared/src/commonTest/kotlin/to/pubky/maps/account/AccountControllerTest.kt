@@ -1,6 +1,7 @@
 package to.pubky.maps.account
 
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
 import kotlinx.coroutines.launch
@@ -31,6 +32,7 @@ class AccountControllerTest {
 
     private fun TestScope.controller(
         webPages: WebPagePlaces = FakeWebPagePlaces(),
+        io: CoroutineDispatcher = StandardTestDispatcher(testScheduler),
         createCore: suspend () -> PubkyCore = { core },
     ): AccountController =
         AccountController(
@@ -39,7 +41,7 @@ class AccountControllerTest {
             cache = cache,
             health = health,
             scope = backgroundScope,
-            io = StandardTestDispatcher(testScheduler),
+            io = io,
             now = { 1_000L },
             webPages = webPages,
         )
@@ -316,6 +318,42 @@ class AccountControllerTest {
             assertEquals(emptyList(), places.answered, "the sign-out stopped the second one")
             assertIs<AccountState.SignedOut>(account.state.value)
             assertNull(cache.stored)
+        }
+
+    @Test
+    fun anOlderRefreshsPageAnswersDoNotBringBackWhatANewerRefreshNoLongerHas() =
+        runTest {
+            core.bookmarks =
+                listOf(
+                    SavedPlace(MUSEUM, "/priv/social/v1/bookmarks/b.json"),
+                    SavedPlace("geo:47.1,8.5", "/priv/social/v1/bookmarks/d.json"),
+                )
+            // Answered no place over an hour ago; its card is a place now, which the first refresh's check finds.
+            val places = FakeWebPagePlaces(answerTime = 5.seconds, before = mapOf(MUSEUM to PageAnswer.NotPlaceToAskAgain))
+            val io = HoldingDispatcher(StandardTestDispatcher(testScheduler))
+            val account = controller(webPages = places, io = io)
+            account.start()
+            account.onForeground()
+            signIn(account)
+            approve()
+            runCurrent()
+            assertEquals(listOf(MUSEUM), places.asked)
+
+            // Unbookmarked on another device. The next refresh's result is on the queue, held while it
+            // stores the data (its own check not started yet), when the first check's answer comes.
+            core.bookmarks = core.bookmarks.filterNot { it.place == MUSEUM }
+            io.holding = true
+            account.refresh()
+            runCurrent()
+            assertTrue(io.held > 0, "the newer refresh is storing its data")
+            advanceTimeBy(6.seconds)
+            runCurrent()
+            assertEquals(listOf(MUSEUM), places.answered, "the first refresh's check answered before the newer one's started")
+            io.release()
+            runCurrent()
+
+            assertEquals(listOf("geo:47.1,8.5"), assertIs<AccountState.SignedIn>(account.state.value).cached.bookmarks.map { it.place })
+            assertEquals(listOf("geo:47.1,8.5"), cache.stored?.bookmarks?.map { it.place })
         }
 
     @Test

@@ -26,6 +26,9 @@ class FakePubkyWrites : PubkyWrites {
     /** When set, reading the lists waits for it. */
     var listGate: CompletableDeferred<Unit>? = null
 
+    /** Called as a read of the public or the private lists ([lists]) returns. */
+    var listsRead: (private: Boolean) -> Unit = {}
+
     /** Thrown when the private lists are read (a homeserver refusing /priv). */
     var privateListsFailure: Throwable? = null
     var scans: Map<Boolean, ListScan> = mapOf(true to ListScan(emptyList(), emptyList()), false to ListScan(emptyList(), emptyList()))
@@ -134,6 +137,7 @@ class FakePubkyWrites : PubkyWrites {
         listGate?.await()
         if (private) privateListsFailure?.let { throw it }
         skipped += skip
+        listsRead(private)
         return scans.getValue(private)
     }
 

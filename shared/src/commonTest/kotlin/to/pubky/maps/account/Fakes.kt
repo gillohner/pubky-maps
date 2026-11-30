@@ -1,9 +1,12 @@
 package to.pubky.maps.account
 
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Runnable
 import kotlinx.coroutines.channels.Channel
 import to.pubky.maps.cache.AccountCache
 import to.pubky.maps.cache.CachedAccount
+import kotlin.coroutines.CoroutineContext
 
 const val USER = "8pinxxgqs41n4aididenw5apqp1urfmzdztr8jt4abrkdn435ewo"
 const val OTHER_USER = "o1gg96ewuojmopcjbz8895478wdtxtzzuxnfjjz8o8e77csa1ngo"
@@ -188,5 +191,27 @@ class MemoryAccountCache : AccountCache {
     override fun clear() {
         clearFailure?.let { throw it }
         stored = null
+    }
+}
+
+/** Hands what is sent to it to [inner], except while [holding]: then it keeps it until [release]. */
+internal class HoldingDispatcher(
+    private val inner: CoroutineDispatcher,
+) : CoroutineDispatcher() {
+    var holding = false
+    private val kept = ArrayDeque<Pair<CoroutineContext, Runnable>>()
+
+    val held: Int get() = kept.size
+
+    override fun dispatch(
+        context: CoroutineContext,
+        block: Runnable,
+    ) {
+        if (holding) kept += context to block else inner.dispatch(context, block)
+    }
+
+    fun release() {
+        holding = false
+        while (kept.isNotEmpty()) kept.removeFirst().let { (context, block) -> inner.dispatch(context, block) }
     }
 }
