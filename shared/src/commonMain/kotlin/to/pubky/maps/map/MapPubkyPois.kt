@@ -34,6 +34,9 @@ import kotlinx.coroutines.flow.transformLatest
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.boolean
+import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.double
 import org.maplibre.compose.expressions.ast.Expression
 import org.maplibre.compose.expressions.dsl.asString
 import org.maplibre.compose.expressions.dsl.call
@@ -82,8 +85,8 @@ private val STYLE_ICONS_RETRY = 30.seconds
 
 /**
  * The base map's sources of points of interest, the font its labels use, its lowest layer of
- * place names ([placeNamesLayerOf]) and its lowest label layer ([lowestLabelLayerOf]), read from the
- * style at [styleUrl].
+ * place names ([placeNamesLayerOf]), its lowest label layer ([lowestLabelLayerOf]) and where the map
+ * draws points of interest the style draws none of ([addedPoisOf]), read from the style at [styleUrl].
  */
 internal data class PoiBase(
     val sources: List<PoiSource>,
@@ -91,6 +94,7 @@ internal data class PoiBase(
     val styleUrl: String?,
     val placeNames: String?,
     val labels: String? = null,
+    val addedPois: AddedPois? = null,
 )
 
 /**
@@ -236,7 +240,14 @@ private suspend fun MapState.poiBase(styleUrl: String?): PoiBase? =
         val layers = style.layers.toList()
         val refs = layers.map { StyleLayerRef(it.source, it.sourceLayer, it.id, it.type) }
         val fonts = layers.filter { it.type == "symbol" }.map { it.getProperty("text-font") }
-        PoiBase(poiSourcesOf(refs), highlightFont(fonts), styleUrl, placeNamesLayerOf(refs), lowestLabelLayerOf(refs))
+        PoiBase(
+            poiSourcesOf(refs),
+            highlightFont(fonts),
+            styleUrl,
+            placeNamesLayerOf(refs),
+            lowestLabelLayerOf(refs),
+            addedPoisOf(refs),
+        )
     } catch (e: CancellationException) {
         throw e
     } catch (_: Exception) {
@@ -414,13 +425,19 @@ private fun withStyleIcon(
     return expressionOf(expr("all", idMatch, if (has) known else expr("!", known)))
 }
 
-/** A style's expression (a call or a string) as one of the map's. */
-private fun <T : ExpressionValue> expressionOf(json: JsonElement): Expression<T> =
-    if (json is JsonArray) {
-        call((json[0] as JsonPrimitive).content, json.drop(1).map(::verbatim))
-    } else {
-        const((json as JsonPrimitive).content).cast()
+/** A style's expression (a call, a string, a number or a boolean) as one of the map's. */
+internal fun <T : ExpressionValue> expressionOf(json: JsonElement): Expression<T> {
+    if (json is JsonArray) return call((json[0] as JsonPrimitive).content, json.drop(1).map(::verbatim))
+    val value = json as JsonPrimitive
+    return when {
+        value.isString -> const(value.content).cast()
+
+        value.booleanOrNull != null -> const(value.boolean).cast()
+
+        // An icon size of 0.7 is the number, not the text "0.7" (which MapLibre refuses).
+        else -> const(value.double.toFloat()).cast()
     }
+}
 
 @Composable
 private fun PubkyPoiLayer(

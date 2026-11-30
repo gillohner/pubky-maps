@@ -15,8 +15,9 @@
 # and ferry terminals as points of interest, Zürich Hauptbahnhof (node 1236383343, a recorded Pinakes
 # place) is highlighted too: the style's own train icon in the teal ring, where it was a dot before.
 # On the light map the base map's own points of interest of rank 20 and more (restaurants, cafés,
-# shops) are drawn from zoom 16 (expect_dense). Screenshots at zoom 16, 14, 13 and 12 are kept for
-# a look.
+# shops) are drawn from zoom 16 (expect_dense); on the dark map, which draws none of its own, the map
+# draws Liberty's (AddedBasePois), from the same zooms. Screenshots at zoom 16, 14, 13 and 12 are
+# kept for a look.
 # Usage: emulator-pubky-pois.sh <apk> <out dir>
 set -euo pipefail
 
@@ -164,7 +165,8 @@ print(sum(float(subprocess.check_output([sys.executable, "-I", f"{here}/png_stat
 # not only the ranks Liberty draws there (1-19: stations, schools, a few shops). Liberty's food and
 # drink icons are orange (#D97200) and its shop icons purple (#5D60BE); in the old town at 16 they
 # covered 0.28 per mille of the map when only ranks 1-19 were drawn (the two highlighted cafés' cups),
-# and the restaurants, cafés and shops of rank 20 and more bring them to 12.7 on the CI emulator. MapLibre
+# and the restaurants, cafés and shops of rank 20 and more bring them to 12.7 on the CI emulator. The
+# dark map (the same sprite) had 0 when it drew no points of interest at all. MapLibre
 # refusing the edited filter (it would keep Liberty's filter at the new minzoom: every parking and
 # waste basket of rank 20 and more from 15) shows in logcat as a write the layer "kept its previous".
 expect_dense() {
@@ -221,8 +223,10 @@ open_at pois-z12-light 12 47.3781008 8.5393635
 
 adb shell cmd uimode night yes
 open_at pois-z16-dark 16
-expect_badge pois-z16-dark
+# As on the light map, ~400 points of interest per screen now: the highlight waits for the map to be idle.
+again pois-z16-dark expect_badge pois-z16-dark
 expect_name '#4db6ac' pois-z16-dark
+expect_dense pois-z16-dark
 adb shell cmd uimode night no
 
 # A tap on the highlight (the ring around the map's own icon) opens the place's page (the Pinakes place).

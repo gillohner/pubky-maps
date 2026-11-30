@@ -193,31 +193,14 @@ class PubkyPoisTest {
         assertNull(tileIdOf(null))
     }
 
-    /**
-     * The layers of the default style [name], bottom up, as its server lists them (id, type, source,
-     * source layer; recorded 2026-11-28 in src/commonTest/fixtures/style/layers.json).
-     */
-    private fun layersOf(name: String): List<StyleLayerRef> =
-        Json
-            .parseToJsonElement(FileSystem.SYSTEM.read("src/commonTest/fixtures/style/layers.json".toPath()) { readUtf8() })
-            .jsonObject
-            .getValue(name)
-            .jsonObject
-            .getValue("layers")
-            .jsonArray
-            .map { layer ->
-                val (id, type, source, sourceLayer) = layer.jsonArray.map { it.jsonPrimitive.contentOrNull }
-                StyleLayerRef(source, sourceLayer, id.orEmpty(), type.orEmpty())
-            }
-
     @Test
     fun zoomedOutTheHighlightsGoUnderTheLowestLayerOfPlaceNames() {
         // The place names are the top layers of each default style, over its points of interest and
         // road names: OpenFreeMap's (OpenMapTiles' `place`) and VersaTiles' (Shortbread's `place_labels`).
-        assertEquals("label_other", placeNamesLayerOf(layersOf("liberty")))
-        assertEquals("place_other", placeNamesLayerOf(layersOf("dark")))
-        assertEquals("label-place-neighbourhood", placeNamesLayerOf(layersOf("colorful")))
-        assertEquals("label-place-neighbourhood", placeNamesLayerOf(layersOf("colorful-dark")))
+        assertEquals("label_other", placeNamesLayerOf(recordedStyleLayers("liberty")))
+        assertEquals("place_other", placeNamesLayerOf(recordedStyleLayers("dark")))
+        assertEquals("label-place-neighbourhood", placeNamesLayerOf(recordedStyleLayers("colorful")))
+        assertEquals("label-place-neighbourhood", placeNamesLayerOf(recordedStyleLayers("colorful-dark")))
         // Only a symbol layer of names of places counts, the lowest of them.
         assertEquals(
             "place_other",
@@ -238,11 +221,11 @@ class PubkyPoisTest {
 
     @Test
     fun streetPhotoLinesGoUnderTheLowestLabelLayer() {
-        val labels = lowestLabelLayerOf(layersOf("liberty"))
+        val labels = lowestLabelLayerOf(recordedStyleLayers("liberty"))
         assertNotNull(labels)
-        val ids = layersOf("liberty").map { it.id }
+        val ids = recordedStyleLayers("liberty").map { it.id }
         // Every label of the style is drawn over the lines, and every other layer under them.
-        assertEquals(layersOf("liberty").filter { it.type == "symbol" }.minOf { ids.indexOf(it.id) }, ids.indexOf(labels))
+        assertEquals(recordedStyleLayers("liberty").filter { it.type == "symbol" }.minOf { ids.indexOf(it.id) }, ids.indexOf(labels))
         assertEquals(
             "road-name",
             lowestLabelLayerOf(
@@ -337,3 +320,20 @@ class PubkyPoisTest {
             assertEquals(2, map.asks)
         }
 }
+
+/**
+ * The layers of the default style [name], bottom up, as its server lists them (id, type, source,
+ * source layer; recorded 2026-11-28 in src/commonTest/fixtures/style/layers.json).
+ */
+internal fun recordedStyleLayers(name: String): List<StyleLayerRef> =
+    Json
+        .parseToJsonElement(FileSystem.SYSTEM.read("src/commonTest/fixtures/style/layers.json".toPath()) { readUtf8() })
+        .jsonObject
+        .getValue(name)
+        .jsonObject
+        .getValue("layers")
+        .jsonArray
+        .map { layer ->
+            val (id, type, source, sourceLayer) = layer.jsonArray.map { it.jsonPrimitive.contentOrNull }
+            StyleLayerRef(source, sourceLayer, id.orEmpty(), type.orEmpty())
+        }

@@ -290,6 +290,8 @@ fun MapRoute(
             // The Pubky places the base map has as points of interest are drawn highlighted; the others are dots.
             val pubkyPois = remember(pubkyPlaces, poiTiles.base, poiTiles.found) { poiTiles.split(pubkyPlaces) }
             val poiBase = poiTiles.base
+            // Under the highlights: a highlighted point is drawn in their place.
+            poiBase?.let { AddedBasePois(it, dark = dark) }
             if (poiBase != null && pubkyPois.highlights.isNotEmpty()) {
                 PubkyPoiHighlights(
                     poiBase,
