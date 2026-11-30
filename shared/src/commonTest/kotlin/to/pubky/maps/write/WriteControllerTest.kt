@@ -1,6 +1,7 @@
 package to.pubky.maps.write
 
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -16,6 +17,7 @@ import to.pubky.maps.account.AccountUser
 import to.pubky.maps.account.Connection
 import to.pubky.maps.account.CoreFailure
 import to.pubky.maps.account.FakeWebPagePlaces
+import to.pubky.maps.account.HoldingDispatcher
 import to.pubky.maps.account.MUSEUM
 import to.pubky.maps.account.PageAnswer
 import to.pubky.maps.account.UNANSWERED
@@ -54,6 +56,9 @@ class WriteControllerTest {
     private var settings = AppSettings()
     private var accountRefreshes = 0
     private var webPages: WebPagePlaces = NoWebPages
+
+    /** The controller's `io` dispatcher (its disk work and calls into the core) when set. */
+    private var diskDispatcher: CoroutineDispatcher? = null
     private val messages = mutableListOf<String>()
     private val actions = mutableListOf<WriteMessage>()
     private val target = WriteTarget(OSM, "Conditorei Schober", SCHOBER)
@@ -84,7 +89,7 @@ class WriteControllerTest {
                 refreshAccount = { accountRefreshes++ },
                 settings = { settings },
                 scope = backgroundScope,
-                io = StandardTestDispatcher(testScheduler),
+                io = diskDispatcher ?: StandardTestDispatcher(testScheduler),
                 now = { 1_000L },
                 webPages = webPages,
             )
@@ -1081,6 +1086,45 @@ class WriteControllerTest {
                 writer.own.value.lists
                     .single()
                     .otherItems,
+            )
+        }
+
+    @Test
+    fun anOlderReadsPageAnswersDoNotShowACollectionANewerReadLeavesOut() =
+        runTest {
+            val places = FakeWebPagePlaces(answerTime = 5.seconds)
+            // The account refresh's check found that the article is no place.
+            places.isPlace(ARTICLE)
+            webPages = places
+            val held = HoldingDispatcher(StandardTestDispatcher(testScheduler))
+            diskDispatcher = held
+            val museums = OwnList("pubky://me/pub/social/v1/posts/L3", Kept.Public, "Museums", listOf(MUSEUM))
+            writes.scans = mapOf(false to ListScan(listOf(coffeeList, museums), emptyList()), true to ListScan(emptyList(), emptyList()))
+            signedIn()
+            val writer = controller()
+            runCurrent()
+            assertEquals(listOf(ARTICLE, MUSEUM), places.asked)
+
+            // A collection of the article made on another device. The next read's result is on the
+            // queue, held while it stores the collections (its own check not started yet), when the
+            // first read's answer comes.
+            val articles = OwnList("pubky://me/pub/social/v1/posts/L2", Kept.Public, "Reading", listOf(ARTICLE))
+            writes.scans =
+                mapOf(false to ListScan(listOf(coffeeList, museums, articles), emptyList()), true to ListScan(emptyList(), emptyList()))
+            writes.listsRead = { private -> if (private) held.holding = true }
+            writer.refreshLists()
+            runCurrent()
+            assertTrue(held.held > 0, "the newer read is storing the collections")
+            advanceTimeBy(6.seconds)
+            runCurrent()
+            assertEquals(listOf(ARTICLE, MUSEUM), places.answered, "the first read's check answered before the newer one's started")
+            held.release()
+            runCurrent()
+
+            assertEquals(
+                listOf(coffeeList.uri, museums.uri),
+                writer.own.value.lists
+                    .map { it.uri },
             )
         }
 
