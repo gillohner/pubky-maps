@@ -247,6 +247,71 @@ class CollectionPageTest {
     }
 
     @Test
+    fun aSignOutAndInAgainUnderTheAccountPageForgetsTheOpenCollectionAlsoWhenItsReadCameFirst() {
+        var shown by mutableStateOf(state(listOf(walks, museums)))
+        var onScreen by mutableStateOf(true)
+        compose.setContent {
+            PubkyMapsTheme(darkTheme = false) {
+                val pages = rememberSaveableStateHolder()
+                if (onScreen) {
+                    pages.SaveableStateProvider("bookmarks") {
+                        SavedScreen(shown, onOpen = { _, _ -> }, onBack = {})
+                    }
+                }
+            }
+        }
+        compose.onNode(hasText("Museums") and hasClickAction()).performClick()
+        compose.onNodeWithText("Conditorei Schober").assertExists()
+
+        // Signed out and in again under the Account page; the account's read finished before Back.
+        onScreen = false
+        compose.waitForIdle()
+        shown = state(emptyList(), take = AccountTake(run = 1, number = 2))
+        compose.waitForIdle()
+        shown = state(listOf(walks, museums), take = AccountTake(run = 1, number = 3))
+        compose.waitForIdle()
+        onScreen = true
+        compose.waitForIdle()
+        compose.onNodeWithText("Bookmarked places").assertExists()
+        compose.onAllNodesWithText("Conditorei Schober").assertCountEquals(0)
+
+        // The user opens it again: it stays open for this take.
+        compose.onNode(hasText("Museums") and hasClickAction()).performClick()
+        compose.waitForIdle()
+        compose.onNode(hasText("Museums") and isHeading()).assertExists()
+        compose.onNodeWithText("Conditorei Schober").assertExists()
+    }
+
+    @Test
+    fun aCollectionOnThisPhoneStaysOpenAcrossASignOutAndInAgain() {
+        var shown by mutableStateOf(state(listOf(coffee, museums)))
+        var onScreen by mutableStateOf(true)
+        compose.setContent {
+            PubkyMapsTheme(darkTheme = false) {
+                val pages = rememberSaveableStateHolder()
+                if (onScreen) {
+                    pages.SaveableStateProvider("bookmarks") {
+                        SavedScreen(shown, onOpen = { _, _ -> }, onBack = {})
+                    }
+                }
+            }
+        }
+        compose.onNode(hasText("Coffee in Zürich") and hasClickAction()).performClick()
+        compose.onNodeWithText("Conditorei Schober").assertExists()
+
+        onScreen = false
+        compose.waitForIdle()
+        shown = state(listOf(coffee), take = AccountTake(run = 1, number = 2))
+        compose.waitForIdle()
+        shown = state(listOf(coffee, museums), take = AccountTake(run = 1, number = 3))
+        compose.waitForIdle()
+        onScreen = true
+        compose.waitForIdle()
+        compose.onNode(hasText("Coffee in Zürich") and isHeading()).assertExists()
+        compose.onNodeWithText("Conditorei Schober").assertExists()
+    }
+
+    @Test
     fun aPageInTheBackStackKeepsItsCollectionWhenTheAccountIsTheSameTake() {
         var shown by mutableStateOf(state(listOf(walks, museums)))
         var onScreen by mutableStateOf(true)
