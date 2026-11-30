@@ -44,6 +44,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.FocusState
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
@@ -120,9 +121,9 @@ data class ListPageState(
     /** They could not be read now: the ones shown are as last read. */
     val stale: Boolean = false,
     /**
-     * The New collection form is open: the user opened it, or typed in the one shown because they had
-     * none, until Cancel, back or Create. With no collections it shows anyway (there is nothing to
-     * tick), see [newFormShown].
+     * The New collection form is open: the user opened it, or started on the one shown because they had
+     * none (tapped into a field, typed, picked where it goes), until Cancel, back or Create. With no
+     * collections it shows anyway (there is nothing to tick), see [newFormShown].
      */
     val newOpen: Boolean = false,
     /** The new list's name as typed. */
@@ -190,21 +191,26 @@ fun ListPage(
         }
         if (state.lists.isEmpty()) NoCollectionsLine(state.loading)
         if (state.newFormShown) {
-            // Typing opens the form: one shown because the user had none stays, Cancel and all, when the
-            // read then finds collections (made on another device), so what they typed and the keyboard do
-            // not vanish under their fingers, also when they clear the text to start again.
-            val typed = { if (!state.newOpen) onNewOpenChange(true) }
+            // Starting on the form opens it: tapping into a field (before a letter is typed), typing or
+            // picking where it goes. One shown because the user had none then stays, Cancel and all, when
+            // the read finds collections (made on another device), so the field, what they typed and the
+            // keyboard do not vanish under their fingers, also when they clear the text to start again.
+            val started = { if (!state.newOpen) onNewOpenChange(true) }
             NewCollectionForm(
                 state,
+                onStarted = started,
                 onNewNameChange = {
-                    typed()
+                    started()
                     onNewNameChange(it)
                 },
                 onNewDescriptionChange = {
-                    typed()
+                    started()
                     onNewDescriptionChange(it)
                 },
-                onNewKeptChange = onNewKeptChange,
+                onNewKeptChange = {
+                    started()
+                    onNewKeptChange(it)
+                },
                 onCreate = onCreate,
                 onCancel = closeForm,
             )
@@ -325,6 +331,8 @@ private class NoFocusInTouchMode(
 @Composable
 private fun NewCollectionForm(
     state: ListPageState,
+    /** A field took the focus: the user started on the form. */
+    onStarted: () -> Unit,
     onNewNameChange: (String) -> Unit,
     onNewDescriptionChange: (String) -> Unit,
     onNewKeptChange: (Kept) -> Unit,
@@ -334,9 +342,24 @@ private fun NewCollectionForm(
     val title = remember { FocusRequester() }
     // Opened by the user: the title is what they type first. Not when the form is simply there because
     // there are no collections, so the keyboard does not cover the page as it opens; not when it opens
-    // because they typed in a field of it; and once only, so a turn of the phone does not pull the
-    // cursor back from the description.
+    // because they started on it (a field took the focus, they typed, they picked where it goes); and
+    // once only, so a turn of the phone does not pull the cursor back from the description.
     var focused by rememberSaveable { mutableStateOf(false) }
+    // Any focus counts, also a keyboard's Tab passing through the fields on its way down the page: the
+    // form then stays among collections the read finds, closed with Cancel, which costs less than a
+    // field vanishing under a finger.
+    val fieldFocused = { focus: FocusState ->
+        if (focus.isFocused) {
+            // Set first: the form this opens then does not pull the cursor into the title.
+            focused = true
+            onStarted()
+        }
+    }
+    val keptPicked = { kept: Kept ->
+        // As for a field: a pick that opens the form does not bring the keyboard up over the choices.
+        focused = true
+        onNewKeptChange(kept)
+    }
     LaunchedEffect(state.newOpen) {
         if (state.newOpen && !focused) {
             title.requestFocus()
@@ -360,7 +383,7 @@ private fun NewCollectionForm(
             singleLine = true,
             isError = state.newName.length > LIST_NAME_MAX,
             supportingText = { Text("${state.newName.length} / $LIST_NAME_MAX") },
-            modifier = Modifier.fillMaxWidth().focusRequester(title).onFocusChanged { if (it.isFocused) focused = true },
+            modifier = Modifier.fillMaxWidth().focusRequester(title).onFocusChanged(fieldFocused),
         )
         // Title and Description, as pubky.app's New Collection asks; the description shows under the
         // collection's name on the Bookmarks page and on pubky.app's collection cards.
@@ -373,14 +396,14 @@ private fun NewCollectionForm(
             maxLines = 4,
             isError = descriptionChars > LIST_DESCRIPTION_MAX,
             supportingText = { Text("$descriptionChars / $LIST_DESCRIPTION_MAX") },
-            modifier = Modifier.fillMaxWidth().onFocusChanged { if (it.isFocused) focused = true },
+            modifier = Modifier.fillMaxWidth().onFocusChanged(fieldFocused),
         )
         Column(Modifier.selectableGroup()) {
             state.keptChoices.forEach { kept ->
                 Row(
                     Modifier
                         .fillMaxWidth()
-                        .selectable(selected = kept == state.newKept, onClick = { onNewKeptChange(kept) }, role = Role.RadioButton)
+                        .selectable(selected = kept == state.newKept, onClick = { keptPicked(kept) }, role = Role.RadioButton)
                         .padding(vertical = 4.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
