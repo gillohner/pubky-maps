@@ -50,7 +50,7 @@ the core for this machine), screens in Roborazzi screenshot tests (`androidApp/s
   a focused text field's cursor shown: its blink runs on the real clock, so a slow capture would lose it.
   It runs on Compose's main-thread dispatcher, which outlives each test; `ComposeDispatcherRevival` (a
   Robolectric plugin for every `androidApp` test) clears what a test that ended mid-dispatch left stuck
-  in it, which otherwise stops effects and recompositions in every later capture of that JVM.
+  in it, which otherwise stops effects and recompositions in every later capture of the test run.
 
 ## Server-list rule
 
