@@ -39,6 +39,12 @@ private class AreaData : PlaceData {
     val asked = mutableListOf<Pair<GeoBox, String?>>()
     var down = false
 
+    /** Cursors refused the first time they are asked, as Pinakes refuses one from before its restart. */
+    val refusedOnce = mutableSetOf<String>()
+
+    /** Asked before each answer: true makes Pinakes down from then on. */
+    var goesDownAfter: () -> Boolean = { false }
+
     /** Pages served one after the other; past the end, an empty last page. */
     var pages: List<MapPlacesPage> =
         listOf(parseMapPlaces(FileSystem.SYSTEM.read("src/commonTest/fixtures/place/pinakes-bbox-zurich.json".toPath()) { readUtf8() }))
@@ -48,7 +54,8 @@ private class AreaData : PlaceData {
         cursor: String?,
     ): SourceAnswer<MapPlacesPage> {
         asked += bbox to cursor
-        if (down) return SourceAnswer.Unreachable
+        if (!down && goesDownAfter()) down = true
+        if (down || (cursor != null && refusedOnce.remove(cursor))) return SourceAnswer.Unreachable
         val index = cursor?.toInt() ?: 0
         return SourceAnswer.Answered(pages.getOrElse(index) { MapPlacesPage(emptyList(), null) }, "p")
     }
@@ -173,6 +180,57 @@ class MapPlacesLayerTest {
             layer.onCameraIdle(oldTown, zoom = 15.0)
             advanceUntilIdle()
             assertEquals(4, data.asked.size)
+        }
+
+    @Test
+    fun aCursorFromBeforePinakesRestartedAsksTheAreaAgainAndPinakesIsNotMissing() =
+        runTest {
+            val one =
+                parseMapPlaces(FileSystem.SYSTEM.read("src/commonTest/fixtures/place/pinakes-bbox-zurich.json".toPath()) { readUtf8() })
+            val data =
+                AreaData().apply {
+                    pages =
+                        (0 until 2).map { i ->
+                            MapPlacesPage(one.places.map { it.copy(uri = "${it.uri}#$i") }, cursor = "1".takeIf { i == 0 })
+                        }
+                    refusedOnce += "1"
+                }
+            val health = ServiceHealth()
+            val layer = MapPlacesLayer(data, this, TestClock(), health = health)
+            layer.onCameraIdle(oldTown, zoom = 15.0)
+            advanceUntilIdle()
+            assertEquals(listOf(null, "1", null, "1"), data.asked.map { it.second })
+            assertEquals(22, layer.state.value.places.size)
+            assertFalse(layer.state.value.truncated)
+            assertEquals(emptySet<ServicePart>(), health.missing.value)
+        }
+
+    @Test
+    fun everyPinakesGoneWhileAnAreaIsPagedIsAMissingPinakesAfterOneRestart() =
+        runTest {
+            val one =
+                parseMapPlaces(FileSystem.SYSTEM.read("src/commonTest/fixtures/place/pinakes-bbox-zurich.json".toPath()) { readUtf8() })
+            val data =
+                AreaData().apply {
+                    pages =
+                        (0 until 2).map { i ->
+                            MapPlacesPage(one.places.map { it.copy(uri = "${it.uri}#$i") }, cursor = "1".takeIf { i == 0 })
+                        }
+                }
+            val health = ServiceHealth()
+            val layer = MapPlacesLayer(data, this, TestClock(), health = health)
+            layer.onCameraIdle(oldTown, zoom = 15.0)
+            advanceUntilIdle()
+            val shown = layer.state.value.places
+            assertEquals(22, shown.size)
+            // Pinakes stops answering after the first page of the next area.
+            var answered = 0
+            data.goesDownAfter = { ++answered > 1 }
+            layer.onCameraIdle(GeoBox(8.6, 47.4, 8.62, 47.41), zoom = 15.0)
+            advanceUntilIdle()
+            assertEquals(listOf(null, "1", null, "1", null), data.asked.map { it.second })
+            assertEquals(setOf(ServicePart.Pinakes), health.missing.value)
+            assertEquals(shown, layer.state.value.places)
         }
 
     @Test

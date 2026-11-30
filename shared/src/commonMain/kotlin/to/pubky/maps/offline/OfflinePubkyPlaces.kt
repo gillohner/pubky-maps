@@ -20,6 +20,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.serialization.SerializationException
 import to.pubky.maps.map.MapPlacesLayer
 import to.pubky.maps.offline.pubky.db.OfflinePubkyDatabase
+import to.pubky.maps.place.AreaPlaces
 import to.pubky.maps.place.GeoBox
 import to.pubky.maps.place.KeptPlaceSocial
 import to.pubky.maps.place.KeptSocial
@@ -27,6 +28,7 @@ import to.pubky.maps.place.MapPlace
 import to.pubky.maps.place.PlaceData
 import to.pubky.maps.place.PlaceSocial
 import to.pubky.maps.place.ResourceView
+import to.pubky.maps.place.areaPlaces
 import to.pubky.maps.place.mergeResourceViews
 import to.pubky.maps.search.SearchJson
 import to.pubky.maps.search.SourceAnswer
@@ -103,8 +105,9 @@ interface OfflinePubkyStore : KeptPubkyPlaces {
  * network, for the kept places. The box asked for is the area widened to the layer's grid
  * ([MapPlacesLayer.GRID_DEGREES]); unlike the layer's requests, which go out only while the user looks
  * at a place, these tell Pinakes which areas are downloaded (and Nexus which places are in them),
- * once at the download and then once a day, whether or not the user looks there. A fetch takes at
- * most [MAX_PAGES] pages; one request goes out every [requestGap] at most, to Pinakes or Nexus, also
+ * once at the download and then once a day, whether or not the user looks there. A fetch keeps at
+ * most [MAX_PAGES] pages (a page whose cursor fails asks the area again from its first page, once:
+ * [areaPlaces]); one request goes out every [requestGap] at most, to Pinakes or Nexus, also
  * between areas, so many areas stay far below Pinakes' 120 requests a minute next to the layer and
  * search (a 429 puts the server on hold for them too). An area that fails is tried again after
  * [retry], after the others on later tries, the one that failed longest ago first; a sync stops at
@@ -196,34 +199,11 @@ class OfflinePubkyPlaces(
         }
     }
 
-    private class Fetched(
-        val places: List<MapPlace>,
-        val refs: Map<String, List<String>>,
-    )
-
-    /** The places in [box], at most [MAX_PAGES] pages of them; null when Pinakes did not answer. */
-    private suspend fun fetch(box: GeoBox): Fetched? {
-        val places = mutableListOf<MapPlace>()
-        val refs = mutableMapOf<String, List<String>>()
-        var cursor: String? = null
-        var pages = 0
-        do {
-            if (requests++ > 0) delay(requestGap)
-            when (val answer = data.placesIn(box, cursor)) {
-                is SourceAnswer.Answered -> {
-                    places += answer.value.places
-                    refs += answer.value.refs
-                    cursor = answer.value.cursor
-                }
-
-                SourceAnswer.Unreachable -> {
-                    return null
-                }
-            }
-            pages++
-        } while (cursor != null && pages < MAX_PAGES)
-        return Fetched(places.distinctBy { it.uri }, refs)
-    }
+    /**
+     * The places in [box], at most [MAX_PAGES] pages of them (one request every [requestGap]); null
+     * when Pinakes did not answer.
+     */
+    private suspend fun fetch(box: GeoBox): AreaPlaces? = data.areaPlaces(box, MAX_PAGES) { if (requests++ > 0) delay(requestGap) }
 
     /**
      * Nexus' tags and counts of the places of [links] it knows, each merged over the place's links as
