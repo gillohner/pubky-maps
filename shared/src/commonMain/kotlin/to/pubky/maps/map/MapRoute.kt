@@ -322,6 +322,7 @@ fun MapRoute(
         }
 
     TrackPubkyPois(poiTiles, mapState, pubkyPlaces, places?.styleIcons)
+    DensePois(mapState)
 
     // A style that fails to load hands over to the next one in the list.
     LaunchedEffect(mapState, sources) {
