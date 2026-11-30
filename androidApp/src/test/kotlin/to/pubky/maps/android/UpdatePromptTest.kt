@@ -54,7 +54,7 @@ class UpdatePromptTest {
     private var prompt: AvailableUpdate? by mutableStateOf(update)
     private var mapFree by mutableStateOf(true)
     private var otherMessage: String? = null
-    private val locationOff = "Your location is not available. Is location turned on?"
+    private val locationOff = "Location is off on this phone."
     private lateinit var host: SnackbarHostState
     private lateinit var scope: CoroutineScope
 

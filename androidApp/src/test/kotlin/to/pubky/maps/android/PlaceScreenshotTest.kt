@@ -61,6 +61,7 @@ import to.pubky.maps.place.RouteStartChoice
 import to.pubky.maps.place.SheetStop
 import to.pubky.maps.routing.Directions
 import to.pubky.maps.routing.DirectionsUi
+import to.pubky.maps.routing.NoLocationReason
 import to.pubky.maps.routing.NoRouteReason
 import to.pubky.maps.routing.Route
 import to.pubky.maps.routing.RouteStart
@@ -337,7 +338,7 @@ class PlaceScreenshotTest {
     /** The start chosen on another page: Hotel Adler, by the lake. */
     private val hotel = RouteStart("osm:node/9", GeoPoint(47.3667, 8.5450), "Hotel Adler")
 
-    private val locationOff = RouteStatus.NoLocation(permissionOff = false, locationOff = true)
+    private val locationOff = RouteStatus.NoLocation(NoLocationReason.LocationOff)
 
     /**
      * Directions to the Kunsthaus from Zürich HB, in [status], or back from it when [reversed]; found:
@@ -680,25 +681,25 @@ class PlaceScreenshotTest {
     @Test
     fun directionsNoLocationPhoneDark() =
         capture("place-directions-no-location", Device.Phone, dark = true) {
-            Page(sparse, actions = directionsTo(RouteStatus.NoLocation(permissionOff = true)))
+            Page(sparse, actions = directionsTo(RouteStatus.NoLocation(NoLocationReason.AccessOff)))
         }
 
     @Test
     fun directionsNoLocationPhoneLight() =
         capture("place-directions-no-location", Device.Phone, dark = false) {
-            Page(sparse, actions = directionsTo(RouteStatus.NoLocation(permissionOff = true)))
+            Page(sparse, actions = directionsTo(RouteStatus.NoLocation(NoLocationReason.AccessOff)))
         }
 
     @Test
     fun directionsNoLocationTabletLight() =
         capture("place-directions-no-location", Device.Tablet, dark = false) {
-            Page(sparse, actions = directionsTo(RouteStatus.NoLocation(permissionOff = true)))
+            Page(sparse, actions = directionsTo(RouteStatus.NoLocation(NoLocationReason.AccessOff)))
         }
 
     @Test
     fun directionsNoLocationTabletDark() =
         capture("place-directions-no-location", Device.Tablet, dark = true) {
-            Page(sparse, actions = directionsTo(RouteStatus.NoLocation(permissionOff = true)))
+            Page(sparse, actions = directionsTo(RouteStatus.NoLocation(NoLocationReason.AccessOff)))
         }
 
     /** The phone's location is off: Turn on location first, Try again beside it. */
@@ -731,6 +732,62 @@ class PlaceScreenshotTest {
     fun directionsLocationOffLargeFontPhoneLight() =
         capture("place-directions-location-off", Device.Phone, dark = false, largeFont = true) {
             Page(sparse, actions = directionsTo(locationOff))
+        }
+
+    /** Location access refused in the system's dialog, not for good: Allow location asks again. */
+    @Test
+    fun directionsAccessNotAllowedPhoneLight() =
+        capture("place-directions-not-allowed", Device.Phone, dark = false) {
+            Page(sparse, actions = directionsTo(RouteStatus.NoLocation(NoLocationReason.AccessNotAllowed)))
+        }
+
+    @Test
+    fun directionsAccessNotAllowedPhoneDark() =
+        capture("place-directions-not-allowed", Device.Phone, dark = true) {
+            Page(sparse, actions = directionsTo(RouteStatus.NoLocation(NoLocationReason.AccessNotAllowed)))
+        }
+
+    @Test
+    fun directionsAccessNotAllowedTabletLight() =
+        capture("place-directions-not-allowed", Device.Tablet, dark = false) {
+            Page(sparse, actions = directionsTo(RouteStatus.NoLocation(NoLocationReason.AccessNotAllowed)))
+        }
+
+    @Test
+    fun directionsAccessNotAllowedTabletDark() =
+        capture("place-directions-not-allowed", Device.Tablet, dark = true) {
+            Page(sparse, actions = directionsTo(RouteStatus.NoLocation(NoLocationReason.AccessNotAllowed)))
+        }
+
+    /** Access and location on, no position in time: the route still starts once one comes; Try again. */
+    @Test
+    fun directionsNoFixPhoneLight() =
+        capture("place-directions-no-fix", Device.Phone, dark = false) {
+            Page(sparse, actions = directionsTo(RouteStatus.NoLocation(NoLocationReason.NoFix)))
+        }
+
+    @Test
+    fun directionsNoFixPhoneDark() =
+        capture("place-directions-no-fix", Device.Phone, dark = true) {
+            Page(sparse, actions = directionsTo(RouteStatus.NoLocation(NoLocationReason.NoFix)))
+        }
+
+    @Test
+    fun directionsNoFixTabletLight() =
+        capture("place-directions-no-fix", Device.Tablet, dark = false) {
+            Page(sparse, actions = directionsTo(RouteStatus.NoLocation(NoLocationReason.NoFix)))
+        }
+
+    @Test
+    fun directionsNoFixTabletDark() =
+        capture("place-directions-no-fix", Device.Tablet, dark = true) {
+            Page(sparse, actions = directionsTo(RouteStatus.NoLocation(NoLocationReason.NoFix)))
+        }
+
+    @Test
+    fun directionsNoFixLargeFontPhoneLight() =
+        capture("place-directions-no-fix", Device.Phone, dark = false, largeFont = true) {
+            Page(sparse, actions = directionsTo(RouteStatus.NoLocation(NoLocationReason.NoFix)))
         }
 
     /** The routing server did not answer: Try again starts under the status text, as Allow location above. */

@@ -24,14 +24,15 @@ import to.pubky.maps.place.PlaceRef
 import to.pubky.maps.place.PlaceSource
 import to.pubky.maps.routing.Directions
 import to.pubky.maps.routing.DirectionsUi
+import to.pubky.maps.routing.NoLocationReason
 import to.pubky.maps.routing.RouteStatus
 import to.pubky.maps.routing.TravelMode
 import to.pubky.maps.ui.PubkyMapsTheme
 
 /**
- * The buttons under a route card's status (Allow location when location access is off, Turn on
- * location and Try again when the phone's location is off, Try again when there is no position or no
- * routing server) say what they are for, and the first one's label starts where the status text
+ * The buttons under a route card's status (Allow location when location access is off or was refused,
+ * Turn on location and Try again when the phone's location is off, Try again when there is no position
+ * yet or no routing server) say what they are for, and the first one's label starts where the status text
  * starts, as the Steps button's label starts under the route's time.
  */
 @RunWith(RobolectricTestRunner::class)
@@ -46,6 +47,7 @@ class RouteCardStatusButtonTest {
 
     private var turnedOn = 0
     private var retried = 0
+    private var settingsOpened = 0
 
     private fun card(
         status: RouteStatus,
@@ -78,7 +80,7 @@ class RouteCardStatusButtonTest {
                                 onClose = {},
                                 onSwap = {},
                                 onRetry = { retried++ },
-                                onOpenSettings = {},
+                                onOpenSettings = { settingsOpened++ },
                                 onTurnOnLocation = if (canTurnOn) ({ turnedOn++ }) else null,
                                 credits = emptyList(),
                                 onFromYourLocation = {},
@@ -100,15 +102,15 @@ class RouteCardStatusButtonTest {
 
     @Test
     fun allowLocationStartsUnderTheStatusText() {
-        card(RouteStatus.NoLocation(permissionOff = true))
+        card(RouteStatus.NoLocation(NoLocationReason.AccessOff))
         assertEquals(left("Location access is off", substring = true), left("Allow location"), 1f)
         compose.onNodeWithText("Settings").assertDoesNotExist()
     }
 
     @Test
     fun withThePhonesLocationOffTurnOnLocationComesFirstAndTryAgainBesideIt() {
-        card(RouteStatus.NoLocation(permissionOff = false, locationOff = true))
-        assertEquals(left("Is location turned on?", substring = true), left("Turn on location"), 1f)
+        card(RouteStatus.NoLocation(NoLocationReason.LocationOff))
+        assertEquals(left("Location is off on this phone.", substring = true), left("Turn on location"), 1f)
         assertTrue(left("Try again") > left("Turn on location"))
         compose.onNodeWithText("Turn on location").performClick()
         assertEquals(1, turnedOn)
@@ -118,22 +120,34 @@ class RouteCardStatusButtonTest {
 
     @Test
     fun withoutALocationSettingToOpenOnlyTryAgainIsOffered() {
-        card(RouteStatus.NoLocation(permissionOff = false, locationOff = true), canTurnOn = false)
+        card(RouteStatus.NoLocation(NoLocationReason.LocationOff), canTurnOn = false)
         compose.onNodeWithText("Turn on location").assertDoesNotExist()
-        assertEquals(left("Is location turned on?", substring = true), left("Try again"), 1f)
+        assertEquals(left("Location is off on this phone.", substring = true), left("Try again"), 1f)
     }
 
     @Test
     fun aSlowPositionIsNotAskedToTurnLocationOn() {
-        // The wait for the first position ended, or the permission dialog was dismissed: location may be on.
-        card(RouteStatus.NoLocation(permissionOff = false))
+        // The wait for the first position ended with access and location on.
+        card(RouteStatus.NoLocation(NoLocationReason.NoFix))
         compose.onNodeWithText("Turn on location").assertDoesNotExist()
+        compose.onNodeWithText("Allow location").assertDoesNotExist()
         compose.onNodeWithText("Try again").assertExists()
     }
 
     @Test
+    fun accessRefusedInTheDialogIsAskedForAgainByAllowLocation() {
+        // Not for good: Android shows its dialog again, so the tap asks again rather than opening Settings.
+        card(RouteStatus.NoLocation(NoLocationReason.AccessNotAllowed))
+        assertEquals(left("Location access was not allowed.", substring = true), left("Allow location"), 1f)
+        compose.onNodeWithText("Try again").assertDoesNotExist()
+        compose.onNodeWithText("Allow location").performClick()
+        assertEquals(1, retried)
+        assertEquals(0, settingsOpened)
+    }
+
+    @Test
     fun tryAgainStartsUnderTheStatusTextWithoutALocation() {
-        card(RouteStatus.NoLocation(permissionOff = false))
+        card(RouteStatus.NoLocation(NoLocationReason.NoFix))
         assertEquals(left("Directions start from your location", substring = true), left("Try again"), 1f)
     }
 
