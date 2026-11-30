@@ -952,9 +952,12 @@ private fun rememberMapSearch(
     }
 
     // A pan or zoom by the user while search is open: the results then offer "Search this area".
+    // Each step of the gesture's move counts, so a fling still gliding after a tap on the offer
+    // offers it again for where the map comes to rest.
     LaunchedEffect(controller, mapState) {
-        snapshotFlow { mapState.isCameraMoving && mapState.cameraMoveReason == CameraMoveReason.Gesture }
-            .collect { if (it) controller.mapMovedByUser() }
+        snapshotFlow { mapState.cameraPosition.takeIf { mapState.isCameraMoving && mapState.cameraMoveReason == CameraMoveReason.Gesture } }
+            .filterNotNull()
+            .collect { controller.mapMovedByUser() }
     }
 
     val userLocation = locationState.lastLocation?.position?.let { GeoPoint(it.latitude, it.longitude) }

@@ -266,7 +266,8 @@ class SearchController(
     /**
      * "Search this area": the results' text asked again, at once, for [area] (the map the user moved
      * to). The results stay shown until the new answers come, and the map stays where the user put
-     * it (the same text is not fitted again: [SearchState.resultsToFit]). Asks nothing unless
+     * it: the text counts as fitted ([SearchState.resultsToFit]), also when its first results had no
+     * point to fit. Asks nothing unless
      * [SearchState.canSearchThisArea].
      */
     fun searchThisArea(area: SearchArea) {
@@ -275,7 +276,7 @@ class SearchController(
         val text = s.resultsQuery.trim()
         val searchText = (parseGeoInput(text, area.centre) as? GeoInput.Query)?.text ?: text
         cancelSearch()
-        _state.update { it.copy(mapMovedSinceAsked = false) }
+        _state.update { it.copy(mapMovedSinceAsked = false, fittedQuery = text) }
         startSearch(searchText, area, wait = false)
     }
 

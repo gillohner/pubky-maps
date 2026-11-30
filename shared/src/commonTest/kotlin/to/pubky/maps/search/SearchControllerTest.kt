@@ -955,12 +955,12 @@ class SearchControllerTest {
     private val pannedArea = Fixtures.oldTownArea.copy(centre = GeoPoint(47.3725, 8.553), view = pannedView)
 
     /** "cafe" searched over the old town, its results shown on the map and fitted. */
-    private fun TestScope.cafeResultsOnTheMap(): SearchController {
+    private fun TestScope.cafeResultsOnTheMap(fitted: Boolean = true): SearchController {
         val c = oldTownSearch()
         c.onQueryChange("cafe", Fixtures.oldTownArea)
         c.submit(Fixtures.oldTownArea)
         advanceUntilIdle()
-        c.resultsFitted("cafe")
+        if (fitted) c.resultsFitted("cafe")
         search.photonWithin.clear()
         search.pinakesWithin.clear()
         search.photonQueries.clear()
@@ -996,6 +996,21 @@ class SearchControllerTest {
             // The map stays where the user put it, and the history gets no second entry.
             assertNull(after.resultsToFit)
             assertEquals(recentsBefore, recents.entries.value)
+        }
+
+    @Test
+    fun searchThisAreaNeverFitsTheMapItWasAskedFor() =
+        runTest {
+            // The first results were never fitted (none had a point, or the map was not ready).
+            val c = cafeResultsOnTheMap(fitted = false)
+            c.mapMovedByUser()
+            c.searchThisArea(pannedArea)
+            advanceUntilIdle()
+            assertTrue(
+                c.state.value.results
+                    .any { it.place.point != null },
+            )
+            assertNull(c.state.value.resultsToFit)
         }
 
     @Test

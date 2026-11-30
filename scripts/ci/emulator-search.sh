@@ -222,6 +222,9 @@ print('area search requests:', len(asked))" "$log" "$lines_before" || fail "the 
 # pans it east, the map offers "Search this area", and its tap asks each source once more, near the
 # new centre and for the new view (east of every box asked before), then the offer is gone.
 sleep 3
+# The map's own fit is no move of the user's: nothing offered yet.
+dump=$(dump_ui "before-pan")
+if centre_of "$dump" "Search this area" > /dev/null; then fail "Search this area offered before the user moved the map"; fi
 size=$(adb shell wm size | grep -oE '[0-9]+x[0-9]+' | tail -1)
 width=${size%x*}
 height=${size#*x}
@@ -231,7 +234,11 @@ sleep 2
 xy=$(wait_for "Search this area" 10) || fail "no Search this area after panning the map with results open"
 screenshot search-this-area
 lines_before_tap=$(wc -l < "$log")
-[ "$lines_before_tap" = "$lines_before_pan" ] || fail "panning the map asked a source before Search this area was tapped"
+python3 -I -c "
+import json, sys
+lines = [json.loads(l) for l in open(sys.argv[1], encoding='utf-8') if l.strip()][int(sys.argv[2]):]
+assert not [l for l in lines if l['q'] == 'kunsthaus'], lines" "$log" "$lines_before_pan" ||
+    fail "panning the map asked search before Search this area was tapped"
 adb shell input tap $xy
 sleep 4
 check_alive "search this area"

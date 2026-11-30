@@ -548,9 +548,9 @@ internal fun SearchDivider() = HorizontalDivider(color = MaterialTheme.colorSche
 
 /**
  * "Search this area" over the map, once the user has moved it with results open
- * ([SearchState.canSearchThisArea]): a pill under the search bar, as Google Maps and Organic Maps
- * show theirs, in the primary colour so it reads as the one action on the map. 40 dp tall, its
- * touch target the 48 dp Material asks for.
+ * ([SearchState.canSearchThisArea]): a pill under the search bar, as Google Maps shows its own,
+ * in the primary colour so it reads as the one action on the map. 40 dp tall, its touch target the
+ * 48 dp Material asks for.
  */
 @Composable
 fun SearchThisAreaButton(

@@ -26,6 +26,7 @@ import to.pubky.maps.links.OsmId
 import to.pubky.maps.links.OsmType
 import to.pubky.maps.map.MapScreen
 import to.pubky.maps.map.MapSearch
+import to.pubky.maps.map.PlacePageSlot
 import to.pubky.maps.place.PlaceRef
 import to.pubky.maps.place.PlaceSource
 import to.pubky.maps.search.SearchActions
@@ -70,6 +71,7 @@ class SearchThisAreaTest {
         state: SearchState,
         missing: Set<ServicePart> = emptySet(),
         card: (@Composable () -> Unit)? = null,
+        page: PlacePageSlot? = null,
     ) = compose.setContent {
         PubkyMapsTheme {
             MapScreen(
@@ -80,6 +82,7 @@ class SearchThisAreaTest {
                 onOpenSettings = {},
                 missing = missing,
                 placeCard = card,
+                placePage = page,
                 search = MapSearch(state, emptyList(), userLocation = null, actions = SearchActions(onSearchThisArea = { asked++ })),
             ) { Box(Modifier.fillMaxSize()) }
         }
@@ -91,7 +94,12 @@ class SearchThisAreaTest {
 
     @Test
     @Config(qualifiers = "w1280dp-h800dp")
-    fun afterAMoveTheTabletOffersItBesideItsPanel() = offersAndAsks()
+    fun afterAMoveTheTabletOffersItBesideItsPanel() {
+        offersAndAsks()
+        val row = compose.onNodeWithText("CafeBar").getUnclippedBoundsInRoot()
+        val button = compose.onNodeWithText("Search this area").getUnclippedBoundsInRoot()
+        assertTrue("$button beside the panel's $row", button.left > row.right)
+    }
 
     private fun offersAndAsks() {
         show(results.copy(mapMovedSinceAsked = true))
@@ -116,6 +124,17 @@ class SearchThisAreaTest {
     fun notOverAPlacesCard() {
         show(results.copy(mapMovedSinceAsked = true), card = { Text("Café Yucca's card") })
         compose.onNodeWithText("Café Yucca's card").assertExists()
+        compose.onNodeWithText("Search this area").assertDoesNotExist()
+    }
+
+    @Test
+    @Config(qualifiers = "w412dp-h915dp")
+    fun notOverAPlacePage() {
+        show(
+            results.copy(mapMovedSinceAsked = true),
+            page = PlacePageSlot(full = false, sheet = { _, _ -> Text("Café Yucca's page") }, panel = { Text("Café Yucca's page") }),
+        )
+        compose.onNodeWithText("Café Yucca's page").assertExists()
         compose.onNodeWithText("Search this area").assertDoesNotExist()
     }
 
