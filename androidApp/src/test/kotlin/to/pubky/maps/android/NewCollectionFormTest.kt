@@ -10,6 +10,7 @@ import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsNotFocused
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasProgressBarRangeInfo
@@ -188,6 +189,84 @@ class NewCollectionFormTest {
         compose.onNode(hasText("Cancel") and hasClickAction()).performClick()
         compose.onAllNodes(title).assertCountEquals(0)
         compose.onNode(hasText("New collection") and hasClickAction()).assertExists()
+    }
+
+    @Test
+    fun tappingIntoTheTitleBeforeTypingKeepsTheFormWhenTheFirstReadFindsCollections() {
+        var state by mutableStateOf(ListPageState(placeName = "Conditorei Schober", lists = emptyList(), loading = true))
+        compose.setContent {
+            CompositionLocalProvider(LocalInputModeManager provides TouchMode) {
+                PubkyMapsTheme(darkTheme = false) {
+                    ListPage(
+                        state = state,
+                        onToggle = {},
+                        onNewOpenChange = { state = state.copy(newOpen = it) },
+                        onNewNameChange = {},
+                        onNewDescriptionChange = {},
+                        onNewKeptChange = {},
+                        onCreate = {},
+                        onClose = {},
+                    )
+                }
+            }
+        }
+        // The user taps into the title (the keyboard comes up) and has not typed a letter yet when the
+        // read finds collections made on another device: the field and the keyboard stay.
+        compose.onNode(title).assertIsNotFocused()
+        compose.onNode(title).performClick()
+        state = state.copy(lists = listOf(walks, coffee), loading = false)
+        compose.onNode(title).assertIsFocused()
+        compose.onAllNodes(hasText("New collection") and hasClickAction()).assertCountEquals(0)
+        compose.onNodeWithText("Sunday walks").assertExists()
+        // A form among collections can be closed like an opened one.
+        compose.onNode(hasText("Cancel") and hasClickAction()).performClick()
+        compose.onAllNodes(title).assertCountEquals(0)
+    }
+
+    @Test
+    fun tappingIntoTheDescriptionBeforeTypingKeepsTheFormAndTheCursorThere() {
+        var state by mutableStateOf(ListPageState(placeName = "Conditorei Schober", lists = emptyList(), loading = true))
+        compose.setContent {
+            CompositionLocalProvider(LocalInputModeManager provides TouchMode) {
+                PubkyMapsTheme(darkTheme = false) {
+                    ListPage(state, {}, { state = state.copy(newOpen = it) }, {}, {}, {}, {}, {})
+                }
+            }
+        }
+        val description = hasText("Description (optional)") and hasSetTextAction()
+        compose.onNode(description).performClick()
+        state = state.copy(lists = listOf(walks), loading = false)
+        compose.onNode(description).assertIsFocused()
+        compose.onNode(title).assertIsNotFocused()
+    }
+
+    @Test
+    fun pickingWhereItGoesKeepsTheFormWhenTheFirstReadFindsCollections() {
+        var state by mutableStateOf(ListPageState(placeName = "Conditorei Schober", lists = emptyList(), loading = true))
+        compose.setContent {
+            CompositionLocalProvider(LocalInputModeManager provides TouchMode) {
+                PubkyMapsTheme(darkTheme = false) {
+                    ListPage(
+                        state = state,
+                        onToggle = {},
+                        onNewOpenChange = { state = state.copy(newOpen = it) },
+                        onNewNameChange = {},
+                        onNewDescriptionChange = {},
+                        onNewKeptChange = { state = state.copy(newKept = it) },
+                        onCreate = {},
+                        onClose = {},
+                    )
+                }
+            }
+        }
+        compose.onNode(hasText("Public") and hasClickAction()).performClick()
+        // The pick opened the form without bringing the keyboard up over the choices.
+        assertTrue(state.newOpen)
+        compose.onNode(title).assertIsNotFocused()
+        state = state.copy(lists = listOf(walks), loading = false)
+        compose.onNode(title).assertExists()
+        compose.onNode(hasText("Cancel") and hasClickAction()).assertExists()
+        compose.onNode(hasText("Public") and hasClickAction()).assertIsSelected()
     }
 
     @Test
