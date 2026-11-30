@@ -28,7 +28,8 @@ class MapTapTest {
         x: Double,
         y: Double,
         place: PlaceRef,
-    ) = TapCandidate(DpOffset(x.dp, y.dp), place)
+        hit: Boolean = false,
+    ) = TapCandidate(DpOffset(x.dp, y.dp), place, hit)
 
     @Test
     fun aHighlightAtTheTapWinsOverANeighbourTheMapFound() {
@@ -47,6 +48,34 @@ class MapTapTest {
         assertEquals(shoes, tapTarget(tap, slop, emptyList(), listOf(at(205.0, 437.0, shoes))))
         // A highlight that far is not tapped, and a nearer found one wins over it.
         assertEquals(shoes, tapTarget(tap, slop, listOf(at(205.0, 437.0, schober)), listOf(at(205.0, 432.0, shoes))))
+    }
+
+    @Test
+    fun aTapOnANameOpensItsPlaceNotTheNeighbourWhoseIconTouchesTheBox() {
+        // The tap is on the hat shop's name, 17 dp under its icon; the shoe shop's icon, beside the
+        // name, only touches the tap's box, its point 11 dp away.
+        assertEquals(hats, tapTarget(tap, slop, emptyList(), listOf(at(214.0, 450.0, shoes), at(205.0, 440.0, hats, hit = true))))
+        // Of several drawn at the tap, the nearest.
+        assertEquals(
+            shoes,
+            tapTarget(tap, slop, emptyList(), listOf(at(205.0, 440.0, hats, hit = true), at(205.0, 445.0, shoes, hit = true))),
+        )
+        // One drawn at the tap whose point is unknown wins over one that only touches the box.
+        assertEquals(hats, tapTarget(tap, slop, emptyList(), listOf(at(205.0, 458.0, shoes), TapCandidate(null, hats, hit = true))))
+    }
+
+    @Test
+    fun aHighlightAtTheTapWinsOverANeighbourDrawnAtTheTap() {
+        // The café's ring not laid out yet and its own icon hidden: the shoe shop's name covers the tap.
+        assertEquals(
+            schober,
+            tapTarget(tap, slop, listOf(at(205.0, 457.5, schober)), listOf(at(205.0, 448.0, shoes, hit = true))),
+        )
+        // A highlight farther from the tap than the point of interest drawn there does not.
+        assertEquals(
+            shoes,
+            tapTarget(tap, slop, listOf(at(214.0, 466.0, schober)), listOf(at(205.0, 448.0, shoes, hit = true))),
+        )
     }
 
     @Test

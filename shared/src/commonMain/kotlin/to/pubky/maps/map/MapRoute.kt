@@ -1020,9 +1020,10 @@ private class ShownPlace(
 
 /**
  * The place a tap at [offset] that no layer took opens ([tapTarget]): the nearest of the [highlighted]
- * Pubky places and the base map's points of interest (their OSM elements) at it, or null. Only a
- * highlighted node counts by its own point (Pinakes' point of a way can be far from where the map
- * draws it); a point of interest that is one of the highlights opens that Pubky place.
+ * Pubky places and the base map's points of interest (their OSM elements) at it (of the points of
+ * interest, those drawn at the tap's point itself when there are any), or null. Only a highlighted node counts by its own
+ * point (Pinakes' point of a way can be far from where the map draws it); a point of interest that is
+ * one of the highlights opens that Pubky place.
  */
 private suspend fun MapState.tappedAt(
     offset: DpOffset,
@@ -1039,16 +1040,20 @@ private suspend fun MapState.tappedAt(
         if (layers.isEmpty()) {
             emptyList()
         } else {
+            // Those whose icon or name covers the tap's point itself, of all that touch its box: by id and
+            // properties, which stay the same if the map places the labels again between both queries.
+            val hits = queryRenderedFeatures(offset, layers).map { it.id to it.properties }.toSet()
             queryRenderedFeatures(area, layers).mapNotNull { feature ->
                 val point = (feature.geometry as? Point)?.coordinates
                 val screen = point?.let { screenLocationFromPosition(it) }
-                highlightOf(tileIdOf(feature.id), highlighted)?.let { return@mapNotNull TapCandidate(screen, it) }
+                val hit = (feature.id to feature.properties) in hits
+                highlightOf(tileIdOf(feature.id), highlighted)?.let { return@mapNotNull TapCandidate(screen, it, hit) }
                 val at = point ?: positionFromScreenLocation(offset) ?: return@mapNotNull null
                 tappedPlace(
                     id = feature.id?.contentOrNull?.toLongOrNull(),
                     properties = feature.properties.strings(),
                     point = mapPoint(at.latitude, at.longitude),
-                )?.let { TapCandidate(screen, it) }
+                )?.let { TapCandidate(screen, it, hit) }
             }
         }
     return tapTarget(offset, TAP_SLOP, nodes, found)
