@@ -351,8 +351,11 @@ has its name on the Bookmarks and Account pages and, when bookmarked, its badge 
 online, the app asks the user's Pinakes servers for the card of each homeserver bookmark, tag and
 collection item it knows no name for (not a `geo:` point, nothing kept on the phone only), once per start,
 50 at a time, at most 3 requests at once, and keeps the card's name (and a bookmark's point, for its
-badge), so a bookmark made on another device reads "Zürich", not "OpenStreetMap relation 1682248"; a
-place no server answered for is asked again at the next refresh. A summary kept
+badge), so a bookmark made on another device reads "Zürich", not "OpenStreetMap relation 1682248". A
+link no server answers for (Pinakes answers 400 to a link with no scheme or over 2048 bytes) does not
+stop the places after it and is asked again after them; three reads in a row with no answer, or a round
+with none answered, stop asking as Pinakes being down (until a read is answered, at most three start),
+and the rest is asked at the next refresh or collections read, the failed ones last. A summary kept
 stays, except one taken while Pinakes could not be reached and no card or address was known (the
 offline district and town only), which the summary of a page Pinakes answered replaces. Public writes
 show a Public badge first. A write shows at once and goes into an outbox on the phone, sent in order;
