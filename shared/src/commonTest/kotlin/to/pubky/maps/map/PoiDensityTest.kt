@@ -15,6 +15,7 @@ import okio.FileSystem
 import okio.Path.Companion.toPath
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class PoiDensityTest {
@@ -51,7 +52,7 @@ class PoiDensityTest {
             if (name != null) put("name", JsonPrimitive(name))
         }
 
-    /** The first zoom from 14 to 22 at which a Liberty POI layer (edited or not) draws [feature]; null for none. */
+    /** The first zoom from 14 to 22 at which a POI layer of [layers] (Liberty's, edited, or one the map adds) draws [feature]; null for none. */
     private fun firstZoom(
         feature: Map<String, JsonElement>,
         layers: List<PoiLayerSpec>,
@@ -174,6 +175,75 @@ class PoiDensityTest {
         val after = tile.map { firstZoom(it, liberty) }
         assertEquals(listOf(17, 16, 17, 17, 15), before)
         assertEquals(listOf(16, 15, 17, 18, 15), after)
+    }
+
+    @Test
+    fun theDarkStyleGetsPointsOfInterestUnderItsRoadNamesAndTheOthersNone() {
+        // OpenFreeMap Dark draws none of its tiles' points of interest.
+        assertEquals(AddedPois("openmaptiles", "highway_name_other"), addedPoisOf(recordedStyleLayers("dark")))
+        // Liberty and VersaTiles' Shortbread styles draw their own.
+        for (name in listOf("liberty", "colorful", "colorful-dark")) assertNull(addedPoisOf(recordedStyleLayers(name)), name)
+    }
+
+    @Test
+    fun theAppsOwnLayersAreNotTheStyles() {
+        val dark = recordedStyleLayers("dark")
+        // The highlights of Pubky places and the added layers are on `poi` too: the style still draws none.
+        val withApp =
+            dark +
+                StyleLayerRef("openmaptiles", "poi", "pubky-pois-near-0-own", "symbol") +
+                StyleLayerRef("openmaptiles", "poi", addedPoiLayers.first().id, "symbol")
+        assertEquals(addedPoisOf(dark), addedPoisOf(withApp))
+        // A layer of the style's own on `poi`, of any type, is one it draws.
+        assertNull(addedPoisOf(dark + StyleLayerRef("openmaptiles", "poi", "poi-dots", "circle")))
+    }
+
+    @Test
+    fun withoutRoadNamesTheyGoUnderThePlaceNamesElseOnTop() {
+        val dark = recordedStyleLayers("dark")
+        val noRoadNames = dark.filterNot { it.sourceLayer == "transportation_name" }
+        assertEquals(AddedPois("openmaptiles", "place_other"), addedPoisOf(noRoadNames))
+        assertEquals(AddedPois("openmaptiles", null), addedPoisOf(noRoadNames.filterNot { it.sourceLayer == "place" }))
+        // Another schema (no OpenMapTiles `transportation`): its points of interest are unknown.
+        assertNull(addedPoisOf(dark.filterNot { it.sourceLayer == "transportation" }))
+    }
+
+    @Test
+    fun theAddedLayersDrawWhatTheEditedLibertyDraws() {
+        val added =
+            addedPoiLayers.map {
+                PoiLayerSpec(it.id, "symbol", "poi", it.minZoom, it.filter, it.iconSize)
+            }
+        for (cls in listOf("restaurant", "shop", "parking", "railway", "bus", "rail", "waste_basket", "bench")) {
+            for (rank in listOf(1, 6, 7, 19, 20, 60, 400)) {
+                for (name in listOf("A", null)) {
+                    val feature = poi(cls, rank, name)
+                    assertEquals(firstZoom(feature, liberty), firstZoom(feature, added), "$cls $rank $name")
+                }
+            }
+        }
+        assertEquals(16, firstZoom(poi("cafe", 45), added))
+        assertEquals(null, firstZoom(poi("cafe", 45), added, geometry = "LineString"))
+        // Bus stops, stations and airports at every zoom of the tiles, as Liberty's `poi_transit`.
+        assertEquals(14, firstZoom(poi("bus", 300, name = null), added))
+    }
+
+    @Test
+    fun theAddedLayersTakeLibertysIconsNamesAndOrder() {
+        val own = style("liberty.style.json")["layers"]!!.jsonArray.map { it.jsonObject }.associateBy { it["id"]!!.jsonPrimitive.content }
+        assertEquals(
+            listOf("pubky-base-poi-r20", "pubky-base-poi-r7", "pubky-base-poi-r1", "pubky-base-poi-transit"),
+            addedPoiLayers.map { it.id },
+        )
+        for ((layer, libertys) in addedPoiLayers.zip(listOf("poi_r20", "poi_r7", "poi_r1", "poi_transit"))) {
+            val layout = own.getValue(libertys)["layout"]!!.jsonObject
+            assertEquals(layout["icon-image"], layer.iconImage, libertys)
+            assertEquals(layout["text-field"], layer.textField, libertys)
+            assertEquals(layout["text-anchor"]!!.jsonPrimitive.content == "left", layer.beside, libertys)
+            assertEquals(edits.values.first().layout["symbol-sort-key"], layer.sortKey, libertys)
+        }
+        assertEquals(edits.getValue("poi_r20").layout["icon-size"], addedPoiLayers.first().iconSize)
+        assertEquals(own.getValue("poi_transit")["layout"]!!.jsonObject["icon-size"], addedPoiLayers.last().iconSize)
     }
 
     /** The same as Liberty's own layers draw it. */

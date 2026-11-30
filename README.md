@@ -358,7 +358,11 @@ named ones of a rank under 20 (stations, schools, landmarks, then shops), from 1
 from 18 the street furniture (waste baskets, benches, bicycle and motorcycle parkings, gates,
 bollards), whatever its rank. Apart from the street furniture, no point shows later than Liberty has
 it. The app sets the rank as the layers' `symbol-sort-key`, so collisions keep the most important
-points, and a name with no room leaves its icon on the map. Other styles keep their own zooms.
+points, and a name with no room leaves its icon on the map. OpenFreeMap's dark style draws no
+points of interest of its own, though its tiles hold them: on it (and on any style of OpenMapTiles'
+schema that draws none) the app adds Liberty's four layers of points of interest with these zooms,
+the same icons (both styles load OpenFreeMap's sprite) and names in light grey, under the style's
+road names. VersaTiles' styles keep their own zooms.
 
 The map also shows the places people referenced on Pubky (from zoom 12, from Pinakes, clustered):
 places someone tagged, posted about or put in a collection. Places only in Pinakes' catalogues (every

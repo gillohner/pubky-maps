@@ -153,3 +153,113 @@ private fun JsonElement?.isOperator(): Boolean = this is JsonPrimitive && isStri
 private fun asksForRank(expression: JsonElement): Boolean =
     expression is JsonArray &&
         (expression == expr("get", "rank") || expression.any(::asksForRank))
+
+/**
+ * The ids of the layers the app adds to a base style start with this; they are not the style's
+ * own when the map reads what the style draws ([addedPoisOf]).
+ */
+internal const val APP_LAYER_PREFIX = "pubky-"
+
+/**
+ * Where the map draws OpenFreeMap Liberty's points of interest ([addedPoiLayers]) over a base style
+ * that draws none: its vector [source] of OpenMapTiles' schema, under its layer [under] (its lowest
+ * layer of road names, as Liberty has them, else its lowest of place names; null: on top).
+ */
+data class AddedPois(
+    val source: String,
+    val under: String?,
+)
+
+/**
+ * The [AddedPois] of a base style ([layers] from the bottom up, as the style lists them): one of
+ * OpenMapTiles' schema (a source with a `transportation` layer) that draws nothing of its tiles'
+ * points of interest, as OpenFreeMap's dark style; null for a style that draws its own (Liberty,
+ * VersaTiles' Shortbread styles) or of another schema. The tiles hold the points of interest
+ * either way (OpenMapTiles' `poi` layer, from 14); only the style leaves them off the map. The
+ * layers the app adds itself ([APP_LAYER_PREFIX]: these, the highlights of Pubky places) are not
+ * the style's.
+ */
+fun addedPoisOf(layers: List<StyleLayerRef>): AddedPois? {
+    val own = layers.filterNot { it.id.startsWith(APP_LAYER_PREFIX) }
+    if (own.any { it.sourceLayer in PoiSourceLayers }) return null
+    val source = own.firstOrNull { it.sourceLayer == "transportation" && it.source != null }?.source ?: return null
+    val roadNames =
+        own.firstOrNull {
+            it.type == "symbol" && it.source == source && it.sourceLayer == "transportation_name" &&
+                it.id.isNotEmpty()
+        }
+    return AddedPois(source, roadNames?.id ?: placeNamesLayerOf(own))
+}
+
+/**
+ * A layer of points of interest the map adds to a style that draws none ([AddedPois]), from the
+ * bottom up: its [filter] and [minZoom], and as layout its [iconImage] (a sprite image's name),
+ * [iconSize], [textField], whether its name goes beside the icon ([beside], a station's) rather
+ * than under it, and its [sortKey]: the point's rank, as [poiDensityEdits] sets it.
+ */
+data class AddedPoiLayer(
+    val id: String,
+    val minZoom: Double,
+    val filter: JsonElement,
+    val iconImage: JsonElement,
+    val iconSize: JsonElement,
+    val textField: JsonElement,
+    val beside: Boolean,
+    val sortKey: JsonElement,
+)
+
+private val point =
+    expr("match", expr("geometry-type"), JsonArray(listOf(JsonPrimitive("MultiPoint"), JsonPrimitive("Point"))), true, false)
+
+/** Liberty's name of a point: its Latin name with the other script under it, else its English or own name. */
+private val libertyName =
+    expr(
+        "case",
+        expr("has", "name:nonlatin"),
+        expr("concat", expr("get", "name:latin"), "\n", expr("get", "name:nonlatin")),
+        expr("coalesce", expr("get", "name_en"), expr("get", "name")),
+    )
+
+/** Liberty's icon of a point: its OpenFreeMap sprite image, named after its subclass for some, else its class. */
+private val libertyIcon =
+    expr(
+        "match",
+        expr("get", "subclass"),
+        JsonArray(listOf(JsonPrimitive("florist"), JsonPrimitive("furniture"))),
+        expr("get", "subclass"),
+        expr("get", "class"),
+    )
+
+/**
+ * OpenFreeMap Liberty's 4 layers of points of interest (`poi_r20`, `poi_r7`, `poi_r1`, `poi_transit`)
+ * with the edits [poiDensityEdits] makes to Liberty's own: the same points, icons (the dark style
+ * loads Liberty's sprite) and names, from the same zooms; only their colours are the map's
+ * (MapPoiDensity.kt), so that they read on a dark map.
+ */
+val addedPoiLayers: List<AddedPoiLayer> =
+    listOf(
+        Triple("r20", 17.0, expr("all", point, expr(">=", expr("get", "rank"), 20))),
+        Triple("r7", 16.0, expr("all", point, expr(">=", expr("get", "rank"), 7), expr("<", expr("get", "rank"), 20))),
+        Triple("r1", 15.0, expr("all", point, expr(">=", expr("get", "rank"), 1), expr("<", expr("get", "rank"), 7))),
+    ).map { (name, ownMinZoom, own) ->
+        AddedPoiLayer(
+            id = "${APP_LAYER_PREFIX}base-poi-$name",
+            minZoom = POI_TOP_FROM_ZOOM,
+            filter = densityFilter(own, ownMinZoom),
+            iconImage = libertyIcon,
+            iconSize = unnamedIconSize(null)!!,
+            textField = libertyName,
+            beside = false,
+            sortKey = rank,
+        )
+    } +
+        AddedPoiLayer(
+            id = "${APP_LAYER_PREFIX}base-poi-transit",
+            minZoom = 0.0,
+            filter = expr("match", expr("get", "class"), JsonArray(listOf("airport", "bus", "rail").map(::JsonPrimitive)), true, false),
+            iconImage = expr("to-string", expr("get", "class")),
+            iconSize = JsonPrimitive(0.7),
+            textField = libertyName,
+            beside = true,
+            sortKey = rank,
+        )

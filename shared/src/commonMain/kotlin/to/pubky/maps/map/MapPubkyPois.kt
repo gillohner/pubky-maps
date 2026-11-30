@@ -82,8 +82,8 @@ private val STYLE_ICONS_RETRY = 30.seconds
 
 /**
  * The base map's sources of points of interest, the font its labels use, its lowest layer of
- * place names ([placeNamesLayerOf]) and its lowest label layer ([lowestLabelLayerOf]), read from the
- * style at [styleUrl].
+ * place names ([placeNamesLayerOf]), its lowest label layer ([lowestLabelLayerOf]) and where the map
+ * draws points of interest the style draws none of ([addedPoisOf]), read from the style at [styleUrl].
  */
 internal data class PoiBase(
     val sources: List<PoiSource>,
@@ -91,6 +91,7 @@ internal data class PoiBase(
     val styleUrl: String?,
     val placeNames: String?,
     val labels: String? = null,
+    val addedPois: AddedPois? = null,
 )
 
 /**
@@ -236,7 +237,14 @@ private suspend fun MapState.poiBase(styleUrl: String?): PoiBase? =
         val layers = style.layers.toList()
         val refs = layers.map { StyleLayerRef(it.source, it.sourceLayer, it.id, it.type) }
         val fonts = layers.filter { it.type == "symbol" }.map { it.getProperty("text-font") }
-        PoiBase(poiSourcesOf(refs), highlightFont(fonts), styleUrl, placeNamesLayerOf(refs), lowestLabelLayerOf(refs))
+        PoiBase(
+            poiSourcesOf(refs),
+            highlightFont(fonts),
+            styleUrl,
+            placeNamesLayerOf(refs),
+            lowestLabelLayerOf(refs),
+            addedPoisOf(refs),
+        )
     } catch (e: CancellationException) {
         throw e
     } catch (_: Exception) {
@@ -415,7 +423,7 @@ private fun withStyleIcon(
 }
 
 /** A style's expression (a call or a string) as one of the map's. */
-private fun <T : ExpressionValue> expressionOf(json: JsonElement): Expression<T> =
+internal fun <T : ExpressionValue> expressionOf(json: JsonElement): Expression<T> =
     if (json is JsonArray) {
         call((json[0] as JsonPrimitive).content, json.drop(1).map(::verbatim))
     } else {
