@@ -48,6 +48,9 @@ private class PinakesPlaces : PlaceData {
     var pages = 1
     var perPage = 3
 
+    /** Cursors refused the first time they are asked, as Pinakes refuses one from before its restart. */
+    val refusedOnce = mutableSetOf<String>()
+
     /** Boxes Pinakes refuses (a server error for that region, say). */
     var refused = emptySet<GeoBox>()
 
@@ -67,7 +70,7 @@ private class PinakesPlaces : PlaceData {
     ): SourceAnswer<MapPlacesPage> {
         asked += bbox to cursor
         onAsk()
-        if (down || bbox in refused) return SourceAnswer.Unreachable
+        if (down || bbox in refused || (cursor != null && refusedOnce.remove(cursor))) return SourceAnswer.Unreachable
         val page = cursor?.toInt() ?: 0
         val places =
             (0 until perPage).map { i ->
@@ -268,6 +271,22 @@ class OfflinePubkyPlacesTest {
             )
             after(1.hours)
             assertEquals(20, running.data.asked.size)
+        }
+
+    @Test
+    fun aCursorFromBeforePinakesRestartedFetchesTheAreaAgainAndKeepsIt() =
+        keeping(area("zh", zurich)) { running ->
+            running.data.pages = 3
+            running.data.refusedOnce += "2"
+            after(10.seconds)
+            val box = GeoBox(8.5, 47.3125, 8.5625, 47.4375)
+            assertEquals(listOf(null, "1", "2", null, "1", "2").map { box to it }, running.data.asked)
+            assertEquals(
+                9,
+                running.store.kept
+                    .getValue("zh")
+                    .places.size,
+            )
         }
 
     @Test

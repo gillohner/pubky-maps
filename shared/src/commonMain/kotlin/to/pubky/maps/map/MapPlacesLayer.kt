@@ -20,7 +20,7 @@ import to.pubky.maps.place.MapPlace
 import to.pubky.maps.place.PlaceData
 import to.pubky.maps.place.PlaceRef
 import to.pubky.maps.place.PlaceSource
-import to.pubky.maps.search.SourceAnswer
+import to.pubky.maps.place.areaPlaces
 import to.pubky.maps.search.TAG_LABELS_BY_VALUE
 import to.pubky.maps.search.categoryOf
 import to.pubky.maps.search.osmIdFromUrl
@@ -47,7 +47,8 @@ data class MapPlacesState(
  * The map's Pubky places layer: the places people referenced on Pubky in view, from Pinakes'
  * `search?bbox=&type=Place&referenced=true`, until Pinakes has a cluster endpoint. Asked when the
  * camera stops, from zoom [MIN_ZOOM] in, for the view grown by half on each side (so small pans need
- * no request), at most [MAX_PAGES] pages of 500, the most active first. Asked again when the view
+ * no request), at most [MAX_PAGES] pages of 500, the most active first ([areaPlaces]: a page whose
+ * cursor fails asks the area again from its first page, once). Asked again when the view
  * leaves that area, when it was cut at the cap and the user zoomed in two levels, or after [maxAge].
  * When every Pinakes server fails, the places kept for the offline areas ([offline]) are shown where
  * one overlaps the asked area, and elsewhere what is shown stays.
@@ -98,31 +99,18 @@ class MapPlacesLayer(
         job?.cancel()
         job =
             scope.launch {
-                val places = mutableListOf<MapPlace>()
-                var cursor: String? = null
-                var pages = 0
-                do {
-                    when (val answer = data.placesIn(area, cursor)) {
-                        is SourceAnswer.Answered -> {
-                            places += answer.value.places
-                            cursor = answer.value.cursor
-                        }
-
-                        SourceAnswer.Unreachable -> {
-                            // Asked again on the next stop of the camera.
-                            asked = null
-                            health?.failed(ServicePart.Pinakes)
-                            val kept = keptIn(area) ?: return@launch
-                            _state.value = MapPlacesState(kept, area, kept.size >= MAX_PLACES, hidden = _state.value.hidden)
-                            return@launch
-                        }
-                    }
-                    pages++
-                } while (cursor != null && pages < MAX_PAGES)
+                val fetched = data.areaPlaces(area, MAX_PAGES)
+                if (fetched == null) {
+                    // Asked again on the next stop of the camera.
+                    asked = null
+                    health?.failed(ServicePart.Pinakes)
+                    val kept = keptIn(area) ?: return@launch
+                    _state.value = MapPlacesState(kept, area, kept.size >= MAX_PLACES, hidden = _state.value.hidden)
+                    return@launch
+                }
                 health?.recovered(ServicePart.Pinakes)
-                val truncated = cursor != null
-                asked = asked?.copy(truncated = truncated)
-                _state.value = MapPlacesState(places.distinctBy { it.uri }, area, truncated, hidden = _state.value.hidden)
+                asked = asked?.copy(truncated = fetched.more)
+                _state.value = MapPlacesState(fetched.places, area, fetched.more, hidden = _state.value.hidden)
             }
     }
 
