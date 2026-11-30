@@ -383,6 +383,11 @@ badge with an icon of its kind where the style has no icon for it, with its name
 before the map's own labels (zoomed out below 14, after the names of towns and districts, which
 stay) and whatever zoom the map would show that point at, each drawn even where two of them meet (a
 name with no room is left out); tapping it opens its page. The others stay teal dots.
+A tap on the map's own points of interest opens the one whose point is nearest to it (of those
+whose icon or name it touches), and a highlighted place's point within 12 dp of the tap (either way)
+counts too when the place is an OSM node: a highlighted place whose ring is not drawn yet (the map
+lays out its labels a moment after the place stops being a dot) opens itself, not a neighbour's icon
+beside it.
 When no Pinakes server answers, the map's status line says so.
 
 **Map links.** Links from other map apps open in Pubky Maps: tapped (`geo:`, `om://`, `cm://`,
