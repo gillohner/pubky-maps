@@ -289,7 +289,7 @@ the user's, read from their homeserver (public or private) or kept on the phone,
 items each, with a title and, as on pubky.app, an optional description (up to 500 characters, in
 the collection post's `description`; the Bookmarks screen shows it under the name). Add to collection
 lists the user's collections to tick, under a "New collection" row that opens the form for a new one
-(title, description, where it goes; Cancel or back closes it and puts the focus back on that row); with
+(title, description, where it goes; Cancel or back closes it and puts the focus back on that row, drawn only for a keyboard, not after a tap); with
 no collections the form is open from the start, the reading bar takes the "no collections" line's place
 so the form does not move, and typing in it opens it: it then stays (until Cancel, back or Create)
 when the read finds collections. A collection shows only its places; other Pubky apps' objects in it (pubky.app posts, profiles: the folder is

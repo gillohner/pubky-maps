@@ -1,6 +1,11 @@
 package to.pubky.maps.write
 
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.indication
+import androidx.compose.foundation.interaction.FocusInteraction
+import androidx.compose.foundation.interaction.Interaction
+import androidx.compose.foundation.interaction.InteractionSource
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -24,6 +29,7 @@ import androidx.compose.material3.RadioButton
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -33,6 +39,7 @@ import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -40,9 +47,15 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.input.InputMode
+import androidx.compose.ui.input.InputModeManager
+import androidx.compose.ui.platform.LocalInputModeManager
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.channelFlow
+import kotlinx.coroutines.launch
 import to.pubky.maps.ui.AppIcons
 import to.pubky.maps.ui.SystemBack
 
@@ -249,6 +262,9 @@ private fun NewCollectionRow(
             onFocusTaken()
         }
     }
+    val interactions = remember { MutableInteractionSource() }
+    val inputModes = LocalInputModeManager.current
+    val shown = remember(inputModes) { NoFocusInTouchMode(interactions, inputModes) }
     ListItem(
         headlineContent = { Text("New collection") },
         leadingContent = {
@@ -258,9 +274,49 @@ private fun NewCollectionRow(
             }
         },
         // A clickable takes no focus in touch mode (where Cancel was tapped), so the row says it can:
-        // still one focus target, so a keyboard stops on it once.
-        modifier = Modifier.focusRequester(focus).focusProperties { canFocus = true }.clickable(role = Role.Button, onClick = onOpen),
+        // still one focus target, so a keyboard stops on it once. Its ripple draws the focus only for a
+        // keyboard: after a tap a grey row would look like a press that stuck.
+        modifier =
+            Modifier
+                .focusRequester(focus)
+                .focusProperties { canFocus = true }
+                .indication(shown, ripple())
+                .clickable(interactions, indication = null, role = Role.Button, onClick = onOpen),
     )
+}
+
+/**
+ * [source]'s interactions without focus while the phone is in touch mode, for an indication: the
+ * focus is still there for TalkBack, it is only not drawn. As Android's own focus highlight, it shows
+ * when a key turns the phone to keyboard mode and goes when a touch turns it back.
+ */
+private class NoFocusInTouchMode(
+    private val source: InteractionSource,
+    private val inputModes: InputModeManager,
+) : InteractionSource {
+    override val interactions: Flow<Interaction> =
+        channelFlow {
+            // Both coroutines run in the collector's (the ripple's, main-thread) scope, one at a time.
+            var focused: FocusInteraction.Focus? = null
+            var drawn: FocusInteraction.Focus? = null
+
+            suspend fun draw() {
+                val wanted = focused.takeIf { inputModes.inputMode != InputMode.Touch }
+                if (wanted == drawn) return
+                drawn?.let { send(FocusInteraction.Unfocus(it)) }
+                wanted?.let { send(it) }
+                drawn = wanted
+            }
+            launch { snapshotFlow { inputModes.inputMode }.collect { draw() } }
+            source.interactions.collect { interaction ->
+                when (interaction) {
+                    is FocusInteraction.Focus -> focused = interaction
+                    is FocusInteraction.Unfocus -> if (interaction.focus == focused) focused = null
+                    else -> send(interaction)
+                }
+                draw()
+            }
+        }
 }
 
 @OptIn(ExperimentalLayoutApi::class)
