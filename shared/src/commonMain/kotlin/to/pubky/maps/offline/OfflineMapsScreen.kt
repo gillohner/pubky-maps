@@ -1,9 +1,9 @@
 package to.pubky.maps.offline
 
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.material3.AlertDialog
@@ -124,18 +124,30 @@ private fun OfflineMapRow(
         supportingContent = {
             Column {
                 Text(statusText(map))
-                if (status is OfflineMapStatus.Downloading) {
+                // A paused download keeps its bar where it stopped, as Google Play's and the system's
+                // download lists do: pausing does not make the row jump, and the bar shows how far it got.
+                // Not a paused update: MapLibre may count its pack complete (its text names no percent).
+                val percent =
+                    when {
+                        status is OfflineMapStatus.Downloading -> status.percent
+                        status is OfflineMapStatus.Paused && !status.update -> status.percent
+                        else -> null
+                    }
+                if (percent != null) {
                     LinearProgressIndicator(
-                        progress = { status.percent / 100f },
+                        progress = { percent / 100f },
                         modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
                     )
                 }
-                // In line with the text above it.
+                // Moved left by the button's own padding, as the route card's buttons under its status, so
+                // the label starts where the text above it starts. (Without padding a label narrower than
+                // the button's minimum width is centred in it: "Pause" would start 8 dp right of the text.)
+                val underText = Modifier.offset(x = (-12).dp)
                 if (status is OfflineMapStatus.Downloading) {
-                    TextButton(onClick = onPause, contentPadding = PaddingValues(0.dp)) { Text("Pause") }
+                    TextButton(onClick = onPause, modifier = underText) { Text("Pause") }
                 }
                 if (status is OfflineMapStatus.Paused) {
-                    TextButton(onClick = onResume, contentPadding = PaddingValues(0.dp)) { Text("Resume") }
+                    TextButton(onClick = onResume, modifier = underText) { Text("Resume") }
                 }
             }
         },
