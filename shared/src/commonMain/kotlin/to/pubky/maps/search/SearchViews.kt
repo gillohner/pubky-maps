@@ -5,6 +5,7 @@ import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -24,6 +25,7 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -98,6 +100,8 @@ data class SearchActions(
     val onBack: () -> Unit = {},
     /** "Search this area": the results' text asked again for the map in view. */
     val onSearchThisArea: () -> Unit = {},
+    /** The user picked which places the results list (the chips This area / Everywhere). */
+    val onScopeChange: (SearchScope) -> Unit = {},
     /** Opens the user's bookmarks and collections; null where there are none. */
     val onOpenSaved: (() -> Unit)? = null,
     /** Removes one recent search (a long press on it); null where the history cannot be changed. */
@@ -205,7 +209,14 @@ fun SearchList(
     val shownRecents = recentsFor(state, recents)
     if (onFirstRowEnd != null) {
         val report by rememberUpdatedState(onFirstRowEnd)
-        val firstKey = if (shownRecents == null) state.results.firstOrNull()?.let { resultKey(it) } else null
+        // With no result under the chips, the line saying so is what the sheet's lowest height shows.
+        val firstKey =
+            when {
+                shownRecents != null -> null
+                state.results.isNotEmpty() -> resultKey(state.results.first())
+                state.offersScope && statusLine(state) != null -> STATUS_KEY
+                else -> null
+            }
         LaunchedEffect(listState, firstKey) {
             snapshotFlow { firstRowEnd(listState.layoutInfo, firstKey) }.filterNotNull().collect { report(it) }
         }
@@ -214,7 +225,9 @@ fun SearchList(
         if (state.searching) {
             item(key = "progress") { LinearProgressIndicator(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)) }
         }
-        statusLine(state)?.let { line -> item(key = "status") { StatusLine(line, offline = state.offline) } }
+        // Over the status line, so the chips stay where they are when a line comes or goes.
+        if (shownRecents == null && state.offersScope) item(key = "scope") { ScopeChips(state.scope, actions.onScopeChange) }
+        statusLine(state)?.let { line -> item(key = STATUS_KEY) { StatusLine(line, offline = state.offline) } }
         if (shownRecents != null) {
             val openSaved = actions.onOpenSaved
             if (openSaved != null && state.query.isBlank()) {
@@ -239,7 +252,7 @@ fun SearchList(
                 )
             }
         } else {
-            for (group in resultGroups(state.results)) {
+            for (group in resultGroups(state.results, state.scope)) {
                 group.title?.let { title -> item(key = "group:$title") { ListTitle(title) } }
                 items(group.results, key = ::resultKey) { result ->
                     ResultRow(result, userLocation, now, selected = result == state.selected) { actions.onSelect(result) }
@@ -253,6 +266,8 @@ fun SearchList(
 
 private fun resultKey(result: SearchResult): String = "result:${result.place.uri}"
 
+private const val STATUS_KEY = "status"
+
 /** A titled part of the results; [title] is null for a list that is not split. */
 internal data class ResultGroup(
     val title: String?,
@@ -262,10 +277,14 @@ internal data class ResultGroup(
 /**
  * The results as the list shows them: "In this area" (inside the map in view), then "Elsewhere",
  * once some are elsewhere. A list wholly in view, or searched without a known view, has no titles:
- * a title over every row would say nothing.
+ * a title over every row would say nothing; nor has one the user asked for [SearchScope.Everywhere],
+ * which is one list in score order.
  */
-internal fun resultGroups(results: List<SearchResult>): List<ResultGroup> {
-    if (results.none { it.inView == false }) return listOf(ResultGroup(null, results))
+internal fun resultGroups(
+    results: List<SearchResult>,
+    scope: SearchScope = SearchScope.AreaFirst,
+): List<ResultGroup> {
+    if (scope == SearchScope.Everywhere || results.none { it.inView == false }) return listOf(ResultGroup(null, results))
     val (inside, outside) = results.partition { it.inView == true }
     return listOfNotNull(
         ResultGroup(IN_THIS_AREA, inside).takeIf { inside.isNotEmpty() },
@@ -275,6 +294,37 @@ internal fun resultGroups(results: List<SearchResult>): List<ResultGroup> {
 
 internal const val IN_THIS_AREA = "In this area"
 internal const val ELSEWHERE = "Elsewhere"
+
+/** The chips' words. */
+internal const val THIS_AREA = "This area"
+internal const val EVERYWHERE = "Everywhere"
+
+/**
+ * The chips over the results, as Google Maps puts its filter chips over its list: "This area" lists
+ * only the places in the map in view, "Everywhere" the best matches wherever they are; neither picked
+ * (as at first, and after the picked one is tapped again), the places in view come first and some
+ * elsewhere follow. They wrap rather than scroll at a large font, so neither is cut.
+ */
+@Composable
+private fun ScopeChips(
+    scope: SearchScope,
+    onScopeChange: (SearchScope) -> Unit,
+) {
+    FlowRow(
+        Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        for ((chip, label) in listOf(SearchScope.ThisArea to THIS_AREA, SearchScope.Everywhere to EVERYWHERE)) {
+            val picked = scope == chip
+            FilterChip(
+                selected = picked,
+                onClick = { onScopeChange(if (picked) SearchScope.AreaFirst else chip) },
+                label = { Text(label) },
+                leadingIcon = if (picked) ({ Icon(AppIcons.Check, contentDescription = null, modifier = Modifier.size(18.dp)) }) else null,
+            )
+        }
+    }
+}
 
 /** A heading in the list: "Recent searches", "In this area", "Elsewhere". */
 @Composable
@@ -348,7 +398,11 @@ internal fun statusLine(state: SearchState): String? =
     when {
         state.offline && state.offlineMaps == SourceState.Answered -> {
             if (state.results.isEmpty() && state.resultsAreCurrent) {
-                "Search is offline, and nothing in your offline maps matches “${state.query.trim()}”."
+                if (state.scope == SearchScope.ThisArea && state.resultsViewKnown) {
+                    "Search is offline, and nothing in this area of your offline maps matches “${state.query.trim()}”."
+                } else {
+                    "Search is offline, and nothing in your offline maps matches “${state.query.trim()}”."
+                }
             } else {
                 "Search is offline: these places are from your offline maps. Street addresses need a connection."
             }
@@ -374,7 +428,11 @@ internal fun statusLine(state: SearchState): String? =
             state.resultsAreCurrent &&
             state.results.isEmpty() &&
             (state.photon == SourceState.Answered || state.pinakes == SourceState.Answered) -> {
-            "No results for “${state.query.trim()}”"
+            if (state.scope == SearchScope.ThisArea && state.resultsViewKnown) {
+                "Nothing in this area matches “${state.query.trim()}”"
+            } else {
+                "No results for “${state.query.trim()}”"
+            }
         }
 
         else -> {

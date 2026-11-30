@@ -40,8 +40,10 @@ import to.pubky.maps.search.SearchArea
 import to.pubky.maps.search.SearchMode
 import to.pubky.maps.search.SearchRanking
 import to.pubky.maps.search.SearchResult
+import to.pubky.maps.search.SearchScope
 import to.pubky.maps.search.SearchState
 import to.pubky.maps.search.SourceState
+import to.pubky.maps.search.distanceMeters
 import to.pubky.maps.search.distanceText
 
 /**
@@ -488,6 +490,7 @@ class SearchScreenshotTest {
             results = cafes,
             photon = SourceState.Answered,
             pinakes = SourceState.Answered,
+            resultsViewKnown = true,
         )
 
     @Test
@@ -536,4 +539,49 @@ class SearchScreenshotTest {
     @Test
     fun thisAreaLargeFontPhoneLight() =
         capture("search-this-area", Device.Phone, dark = false, largeFont = true) { Map(movedFromArea, userLocation = oldTown) }
+
+    /** "This area" picked: only the four cafés in the old town's view. */
+    private val onlyInArea = inArea.copy(scope = SearchScope.ThisArea, results = cafes.take(4))
+
+    @Test
+    fun scopeThisAreaPhoneLight() =
+        capture("search-scope-this-area", Device.Phone, dark = false) { Map(onlyInArea, userLocation = oldTown) }
+
+    @Test
+    fun scopeThisAreaPhoneDark() = capture("search-scope-this-area", Device.Phone, dark = true) { Map(onlyInArea, userLocation = oldTown) }
+
+    @Test
+    fun scopeThisAreaTabletLight() =
+        capture("search-scope-this-area", Device.Tablet, dark = false) { Map(onlyInArea, userLocation = oldTown) }
+
+    @Test
+    fun scopeThisAreaTabletDark() =
+        capture("search-scope-this-area", Device.Tablet, dark = true) { Map(onlyInArea, userLocation = oldTown) }
+
+    @Test
+    fun scopeThisAreaLargeFontPhoneLight() =
+        capture("search-scope-this-area-typing", Device.Phone, dark = false, largeFont = true) {
+            Map(onlyInArea.copy(mode = SearchMode.Editing), userLocation = oldTown)
+        }
+
+    @Test
+    fun scopeNothingInAreaPhoneLight() =
+        capture("search-scope-nothing-in-area", Device.Phone, dark = false) {
+            Map(inArea.copy(scope = SearchScope.ThisArea, results = emptyList()), userLocation = oldTown)
+        }
+
+    /** "Everywhere" picked: the best matches in one list, those just outside the view among them. */
+    private val everywhere =
+        inArea.copy(
+            scope = SearchScope.Everywhere,
+            results = cafes.sortedBy { distanceMeters(oldTown, it.place.point!!) },
+        )
+
+    @Test
+    fun scopeEverywherePhoneLight() =
+        capture("search-scope-everywhere", Device.Phone, dark = false) { Map(everywhere, userLocation = oldTown) }
+
+    @Test
+    fun scopeEverywhereTabletDark() =
+        capture("search-scope-everywhere", Device.Tablet, dark = true) { Map(everywhere, userLocation = oldTown) }
 }

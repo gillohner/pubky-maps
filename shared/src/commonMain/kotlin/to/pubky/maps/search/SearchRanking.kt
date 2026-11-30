@@ -23,6 +23,21 @@ enum class Prominence(
     Landmark(1.15),
 }
 
+/**
+ * Which places a search lists, once the map's view is known ([SearchArea.view]); the user picks it
+ * with the chips over the results ([SearchState.scope]).
+ */
+enum class SearchScope {
+    /** The places in view first, then up to [SearchRanking.MIN_ELSEWHERE] kept for places elsewhere. */
+    AreaFirst,
+
+    /** Only the places in view, as many as [SearchRanking.MAX_RESULTS]. */
+    ThisArea,
+
+    /** The best matches wherever they are, in score order, as one list. */
+    Everywhere,
+}
+
 /** One row of the results: the place, and what the ranking knew about it. */
 data class SearchResult(
     val place: PlaceRef,
@@ -81,7 +96,10 @@ data class SearchResult(
  * exact match beats a near weak one among the places elsewhere, and any place in view lists above
  * both): at most
  * [MAX_RESULTS] rows, of which up to [MIN_ELSEWHERE] stay for places elsewhere, so a search shows
- * what is on screen and still what it may have meant further away.
+ * what is on screen and still what it may have meant further away ([SearchScope.AreaFirst]). The
+ * user can narrow that to the places in view ([SearchScope.ThisArea]: up to [MAX_RESULTS] of them,
+ * none elsewhere) or widen it to the best matches wherever they are ([SearchScope.Everywhere]: score
+ * order alone, each row still marked in view or not).
  */
 object SearchRanking {
     const val TEXT_WEIGHT = 0.55
@@ -102,6 +120,7 @@ object SearchRanking {
         photon: List<PhotonPlace>,
         pinakes: List<PinakesPlace>,
         offline: List<OfflinePlace> = emptyList(),
+        scope: SearchScope = SearchScope.AreaFirst,
     ): List<SearchResult> {
         val q = normalizeForMatch(query)
         val ranked =
@@ -110,10 +129,21 @@ object SearchRanking {
                 .sortedWith(compareByDescending<SearchResult> { it.score }.thenBy { it.place.title })
                 .withoutRepeatedStops()
         val view = area.view ?: return ranked.take(MAX_RESULTS)
-        val (inside, outside) = ranked.partition { row -> row.place.point?.let(view::contains) == true }
+        val marked = ranked.map { row -> row.copy(inView = row.place.point?.let(view::contains) == true) }
+        when (scope) {
+            SearchScope.ThisArea -> {
+                return marked.filter { it.inView == true }.take(MAX_RESULTS)
+            }
+
+            SearchScope.Everywhere -> {
+                return marked.take(MAX_RESULTS)
+            }
+
+            SearchScope.AreaFirst -> {}
+        }
+        val (inside, outside) = marked.partition { it.inView == true }
         val shownInside = inside.take(MAX_RESULTS - min(outside.size, MIN_ELSEWHERE))
-        return shownInside.map { it.copy(inView = true) } +
-            outside.take(MAX_RESULTS - shownInside.size).map { it.copy(inView = false) }
+        return shownInside + outside.take(MAX_RESULTS - shownInside.size)
     }
 
     internal fun merge(

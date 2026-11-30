@@ -978,6 +978,7 @@ private fun rememberMapSearch(
                 onClearQuery = controller::clearQuery,
                 onBack = { controller.back() },
                 onSearchThisArea = { controller.searchThisArea(mapState.searchArea()) },
+                onScopeChange = controller::setScope,
             )
         }
     // The clock ticks only while a row has hours to say open or closed by.

@@ -55,6 +55,36 @@ class SearchInViewTest {
     }
 
     @Test
+    fun thisAreaListsOnlyThePlacesInViewAsManyAsFit() {
+        val inside = (0 until 20).map { cafe(it, GeoPoint(47.3725, 8.5420 + it * 0.0001)) }
+        val outside = (20 until 28).map { cafe(it, GeoPoint(47.40, 8.50 + it * 0.001)) }
+        val rows = SearchRanking.rank("cafe", Fixtures.oldTownArea, inside + outside, emptyList(), scope = SearchScope.ThisArea)
+        assertEquals(SearchRanking.MAX_RESULTS, rows.size)
+        assertTrue(rows.all { it.inView == true })
+        // In the order the default list has them.
+        val areaFirst = SearchRanking.rank("cafe", Fixtures.oldTownArea, inside + outside, emptyList())
+        assertEquals(areaFirst.filter { it.inView == true }.map { it.place.title }, rows.take(10).map { it.place.title })
+        // None in view: nothing to list.
+        assertEquals(emptyList(), SearchRanking.rank("cafe", Fixtures.oldTownArea, outside, emptyList(), scope = SearchScope.ThisArea))
+    }
+
+    @Test
+    fun everywhereListsTheBestMatchesInScoreOrderAsOneList() {
+        val rows = SearchRanking.rank("cafe", Fixtures.oldTownArea, oldTownPhoton, emptyList(), scope = SearchScope.Everywhere)
+        val unsplit = SearchRanking.rank("cafe", Fixtures.oldTownArea.copy(view = null), oldTownPhoton, emptyList())
+        assertEquals(unsplit.map { it.place.uri }, rows.map { it.place.uri })
+        // Score order puts places just outside the view among the first rows; each row still knows.
+        assertTrue(rows.take(4).any { it.inView == false }, rows.map { it.place.title to it.inView }.toString())
+        assertTrue(rows.all { r -> r.inView == r.place.point?.let(Fixtures.oldTown::contains) })
+        assertEquals(listOf(ResultGroup(null, rows)), resultGroups(rows, SearchScope.Everywhere))
+        // Without a view every scope is the one list.
+        val noView = Fixtures.oldTownArea.copy(view = null)
+        for (scope in SearchScope.entries) {
+            assertEquals(unsplit, SearchRanking.rank("cafe", noView, oldTownPhoton, emptyList(), scope = scope))
+        }
+    }
+
+    @Test
     fun theListTitlesItsPartsOnceSomeAreElsewhere() {
         val rows = SearchRanking.rank("cafe", Fixtures.oldTownArea, oldTownPhoton, emptyList())
         val groups = resultGroups(rows)

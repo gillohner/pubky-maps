@@ -67,6 +67,13 @@ data class SearchState(
      * is no longer the area they answer ([SearchController.mapMovedByUser]).
      */
     val mapMovedSinceAsked: Boolean = false,
+    /**
+     * Which places the results list ([SearchRanking]); the user's pick stays while search is open,
+     * for every text searched, and goes back to [SearchScope.AreaFirst] once search closes.
+     */
+    val scope: SearchScope = SearchScope.AreaFirst,
+    /** The [results] were ranked knowing the map's view, so each is marked in view or not. */
+    val resultsViewKnown: Boolean = false,
 ) {
     /**
      * The pick the map still has to move to, once: the shown place's, until the map has moved for it.
@@ -102,6 +109,17 @@ data class SearchState(
                 resultsAreCurrent &&
                 resultsQuery.isNotBlank() &&
                 (photon != SourceState.Idle || pinakes != SourceState.Idle)
+
+    /**
+     * The chips This area / Everywhere are shown over the results: their search knew the map's view,
+     * and picking one changes the list, as it does while some results are in view and some elsewhere
+     * (all elsewhere, the map's fit has moved to them and "This area" would list none of the places
+     * on screen). Once one is picked they stay, so it can be unpicked also when nothing is in the area.
+     */
+    val offersScope: Boolean
+        get() =
+            resultsViewKnown &&
+                (scope != SearchScope.AreaFirst || (results.any { it.inView == true } && results.any { it.inView == false }))
 
     /** Neither source could be reached: search is offline. */
     val offline: Boolean get() = photon == SourceState.Unreachable && pinakes == SourceState.Unreachable
@@ -146,6 +164,9 @@ class SearchController(
 
     /** What Search does after the answers: open a lone result. Waits for [searchJob]. */
     private var submitJob: Job? = null
+
+    /** The answers behind the results shown, so another [SearchScope] lists them without asking again. */
+    private var shown: Shown? = null
 
     private fun cancelSearch() {
         submitJob?.cancel()
@@ -217,8 +238,11 @@ class SearchController(
         submitJob =
             scope.launch {
                 asking?.join()
-                val results = state.value.results
-                if (results.size == 1 && state.value.mode == SearchMode.Results) select(results.single())
+                val now = state.value
+                // A lone place in "This area" is one of many elsewhere: the list stays, with its chips.
+                if (now.results.size == 1 && now.mode == SearchMode.Results && now.scope != SearchScope.ThisArea) {
+                    select(now.results.single())
+                }
             }
     }
 
@@ -280,6 +304,27 @@ class SearchController(
         startSearch(searchText, area, wait = false)
     }
 
+    /**
+     * The user picked which places the results list ([SearchScope]): the answers already in are
+     * listed again for it at once, nothing is asked again, and the map stays where it is. The pick
+     * also holds for the texts searched next, until search closes.
+     */
+    fun setScope(scope: SearchScope) {
+        if (state.value.scope == scope) return
+        var listed: Shown? = null
+        _state.update { s ->
+            val from = shown?.takeIf { it.results === s.results }
+            if (from == null) {
+                s.copy(scope = scope)
+            } else {
+                val again = from.copy(results = ranked(from.text, from.area, from.answers, scope))
+                listed = again
+                s.copy(scope = scope, results = again.results)
+            }
+        }
+        listed?.let { shown = it }
+    }
+
     /** A recent search was picked: a place opens again, a text is searched again. */
     fun selectRecent(
         entry: RecentSearch,
@@ -307,6 +352,7 @@ class SearchController(
                 picks = it.picks,
                 mapMovedFor = it.mapMovedFor,
                 fittedQuery = it.fittedQuery,
+                scope = it.scope,
             )
         }
         select(result)
@@ -322,6 +368,7 @@ class SearchController(
                 picks = it.picks,
                 mapMovedFor = it.mapMovedFor,
                 fittedQuery = it.fittedQuery,
+                scope = it.scope,
             )
         }
     }
@@ -336,7 +383,8 @@ class SearchController(
     /** The place card's close button: back to the results, or out of search for a lone result. */
     fun closeCard() {
         val s = state.value
-        if (s.results.size > 1) _state.update { it.copy(mode = SearchMode.Results, selected = null) } else close()
+        // The chips stay to go back to while a scope lists a lone place of the search.
+        if (s.results.size > 1 || s.offersScope) _state.update { it.copy(mode = SearchMode.Results, selected = null) } else close()
     }
 
     /**
@@ -354,7 +402,7 @@ class SearchController(
             SearchMode.Editing -> {
                 when {
                     s.selected != null -> _state.update { it.copy(mode = SearchMode.Selected) }
-                    s.results.isNotEmpty() && s.resultsAreCurrent -> _state.update { it.copy(mode = SearchMode.Results) }
+                    (s.results.isNotEmpty() || s.offersScope) && s.resultsAreCurrent -> _state.update { it.copy(mode = SearchMode.Results) }
                     else -> close()
                 }
             }
@@ -399,6 +447,7 @@ class SearchController(
                 photon = SourceState.Idle,
                 pinakes = SourceState.Idle,
                 offlineMaps = SourceState.Idle,
+                resultsViewKnown = false,
             )
         }
 
@@ -412,8 +461,26 @@ class SearchController(
             photon = SourceState.Idle,
             pinakes = SourceState.Idle,
             offlineMaps = SourceState.Idle,
+            resultsViewKnown = false,
         )
     }
+
+    /** The results [a] give for [text] searched in [area], listed for [scope]. */
+    private fun ranked(
+        text: String,
+        area: SearchArea,
+        a: Answers,
+        scope: SearchScope,
+    ): List<SearchResult> =
+        SearchRanking
+            .rank(
+                text,
+                area,
+                mergePhotonAnswers(a.photon.inView, a.photon.near),
+                mergePinakesAnswers(a.pinakes.inView, a.pinakes.near),
+                a.offline,
+                scope,
+            ).map { r -> r.withHours(a.hours) }
 
     /** Asks both sources; the list updates as each answers. */
     private suspend fun run(
@@ -430,24 +497,21 @@ class SearchController(
         }
 
         fun publish(a: Answers) {
+            var listed: Shown? = null
             _state.update {
                 if (!it.stillFor(query)) return@update it
+                val now = Shown(text, area, a, ranked(text, area, a, it.scope))
+                listed = now
                 it.copy(
-                    results =
-                        SearchRanking
-                            .rank(
-                                text,
-                                area,
-                                mergePhotonAnswers(a.photon.inView, a.photon.near),
-                                mergePinakesAnswers(a.pinakes.inView, a.pinakes.near),
-                                a.offline,
-                            ).map { r -> r.withHours(a.hours) },
+                    results = now.results,
                     resultsQuery = query,
                     photon = a.photon.state,
                     pinakes = a.pinakes.state,
                     offlineMaps = a.offlineState,
+                    resultsViewKnown = area.view != null,
                 )
             }
+            listed?.let { shown = it }
             when {
                 a.photon.state == SourceState.Unreachable && a.pinakes.state == SourceState.Unreachable -> {
                     health?.failed(ServicePart.Search)
@@ -556,6 +620,14 @@ class SearchController(
             emptyMap()
         }
     }
+
+    /** Results shown, and what they were ranked from. */
+    private data class Shown(
+        val text: String,
+        val area: SearchArea,
+        val answers: Answers,
+        val results: List<SearchResult>,
+    )
 
     private data class Answers(
         val photon: SourceAnswers<PhotonPlace>,

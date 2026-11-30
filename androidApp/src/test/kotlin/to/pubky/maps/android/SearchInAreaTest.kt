@@ -3,6 +3,8 @@ package to.pubky.maps.android
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.assertIsNotSelected
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
@@ -24,6 +26,7 @@ import to.pubky.maps.search.SearchActions
 import to.pubky.maps.search.SearchList
 import to.pubky.maps.search.SearchMode
 import to.pubky.maps.search.SearchResult
+import to.pubky.maps.search.SearchScope
 import to.pubky.maps.search.SearchState
 import to.pubky.maps.search.SourceState
 import to.pubky.maps.ui.PubkyMapsTheme
@@ -53,8 +56,13 @@ class SearchInAreaTest {
     )
 
     private val picked = ArrayList<String>()
+    private val scopes = ArrayList<SearchScope>()
 
-    private fun show(results: List<SearchResult>) {
+    private fun show(
+        results: List<SearchResult>,
+        scope: SearchScope = SearchScope.AreaFirst,
+        viewKnown: Boolean = true,
+    ) {
         val state =
             SearchState(
                 mode = SearchMode.Editing,
@@ -63,6 +71,8 @@ class SearchInAreaTest {
                 results = results,
                 photon = SourceState.Answered,
                 pinakes = SourceState.Answered,
+                scope = scope,
+                resultsViewKnown = viewKnown,
             )
         compose.setContent {
             PubkyMapsTheme {
@@ -70,7 +80,7 @@ class SearchInAreaTest {
                     state,
                     recents = emptyList(),
                     userLocation = null,
-                    actions = SearchActions(onSelect = { picked += it.place.title }),
+                    actions = SearchActions(onSelect = { picked += it.place.title }, onScopeChange = { scopes += it }),
                 )
             }
         }
@@ -101,5 +111,50 @@ class SearchInAreaTest {
         compose.onNodeWithText("Café Zähringer").assertExists()
         compose.onNodeWithText("In this area").assertDoesNotExist()
         compose.onNodeWithText("Elsewhere").assertDoesNotExist()
+    }
+
+    @Test
+    fun theChipsPickAScope() {
+        show(listOf(cafe("Café Yucca", 1, inView = true), cafe("Cafe Neumärt", 2, inView = false)))
+        compose.onNodeWithText("This area").assertIsNotSelected().performClick()
+        compose.onNodeWithText("Everywhere").assertIsNotSelected().performClick()
+        assertEquals(listOf(SearchScope.ThisArea, SearchScope.Everywhere), scopes)
+        // Over the list's first title.
+        val tree = compose.onRoot(useUnmergedTree = true).printToString()
+        assertTrue(tree, tree.indexOf("'[Everywhere]'") in 0 until tree.indexOf("'[In this area]'"))
+    }
+
+    @Test
+    fun thePickedChipUndoesItsPick() {
+        show(listOf(cafe("Café Yucca", 1, inView = true)), scope = SearchScope.ThisArea)
+        compose.onNodeWithText("This area").assertIsSelected().performClick()
+        assertEquals(listOf(SearchScope.AreaFirst), scopes)
+    }
+
+    @Test
+    fun everywhereIsOneListWithoutTitles() {
+        show(listOf(cafe("Cafe Neumärt", 2, inView = false), cafe("Café Yucca", 1, inView = true)), scope = SearchScope.Everywhere)
+        compose.onNodeWithText("Everywhere").assertIsSelected()
+        compose.onNodeWithText("In this area").assertDoesNotExist()
+        compose.onNodeWithText("Elsewhere").assertDoesNotExist()
+    }
+
+    @Test
+    fun nothingInTheAreaSaysSoUnderTheChips() {
+        show(emptyList(), scope = SearchScope.ThisArea)
+        compose.onNodeWithText("This area").assertIsSelected()
+        compose.onNodeWithText("Nothing in this area matches “cafe”").assertExists()
+    }
+
+    @Test
+    fun noChipsWhenEveryResultIsInView() {
+        show(listOf(cafe("Café Yucca", 1, inView = true), cafe("Café Zähringer", 2, inView = true)))
+        compose.onNodeWithText("This area").assertDoesNotExist()
+    }
+
+    @Test
+    fun noChipsWithoutAKnownView() {
+        show(listOf(cafe("Café Yucca", 1, inView = null)), viewKnown = false)
+        compose.onNodeWithText("Everywhere").assertDoesNotExist()
     }
 }
