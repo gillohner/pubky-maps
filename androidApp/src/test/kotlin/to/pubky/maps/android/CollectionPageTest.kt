@@ -10,6 +10,7 @@ import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasScrollToNodeAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isHeading
+import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -48,13 +49,24 @@ class CollectionPageTest {
         OwnList("phone:1", Kept.Phone, "Coffee in Zürich", listOf(schober), description = "Where to sit with a book")
     private val walks = OwnList("phone:2", Kept.Phone, "Sunday walks", emptyList())
 
-    private fun state(lists: List<OwnList> = listOf(coffee, walks)) =
-        SavedScreenState(
-            places = listOf(SavedRow(lindenhof, "Lindenhof", Kept.Private)),
-            lists = lists,
-            names = mapOf(schober to "Conditorei Schober"),
-            signedIn = true,
+    private val museums =
+        OwnList(
+            "pubky://8pinxxgqs41n4aididenw5apqp1urfmzdztr8jt4abrkdn435ewo/pub/pubky.app/posts/L1",
+            Kept.Public,
+            "Museums",
+            listOf(schober),
         )
+
+    private fun state(
+        lists: List<OwnList> = listOf(coffee, walks),
+        listsKnown: Boolean = true,
+    ) = SavedScreenState(
+        places = listOf(SavedRow(lindenhof, "Lindenhof", Kept.Private)),
+        lists = lists,
+        listsKnown = listsKnown,
+        names = mapOf(schober to "Conditorei Schober"),
+        signedIn = true,
+    )
 
     private fun pressBack() {
         // The page takes back once it has composed with the collection open.
@@ -143,6 +155,52 @@ class CollectionPageTest {
         compose.waitForIdle()
         compose.onNodeWithText("Bookmarked places").assertExists()
         compose.onAllNodesWithText("Conditorei Schober").assertCountEquals(0)
+    }
+
+    @Test
+    fun theOnlyCollectionRemovedWhileItsPageIsOpenDoesNotOpenAgainByItself() {
+        var lists by mutableStateOf(listOf(coffee))
+        compose.setContent {
+            PubkyMapsTheme(darkTheme = false) {
+                SavedScreen(state(lists), onOpen = { _, _ -> }, onBack = {})
+            }
+        }
+        compose.onNode(hasText("Coffee in Zürich") and hasClickAction()).performClick()
+        compose.onNodeWithText("Conditorei Schober").assertExists()
+
+        // Removed on another device (the next read drops it), or signed out with the page in the back stack: none left.
+        lists = emptyList()
+        compose.waitForIdle()
+        compose.onNodeWithText("Bookmarked places").assertExists()
+        compose.onNodeWithText("Collections you make show here. Tap Add to collection on a place's page.").assertExists()
+        // Made again, or signed in again: the Bookmarks page stays.
+        lists = listOf(coffee)
+        compose.waitForIdle()
+        compose.onNodeWithText("Bookmarked places").assertExists()
+        compose.onAllNodesWithText("Conditorei Schober").assertCountEquals(0)
+    }
+
+    @Test
+    fun aRestoredScreenOpensTheAccountsCollectionAgainOnceItIsRead() {
+        val restore = StateRestorationTester(compose)
+        var shown by mutableStateOf(state(listOf(walks, museums)))
+        restore.setContent {
+            PubkyMapsTheme(darkTheme = false) {
+                SavedScreen(shown, onOpen = { _, _ -> }, onBack = {})
+            }
+        }
+        compose.onNode(hasText("Museums") and hasClickAction()).performClick()
+        compose.onNodeWithText("Conditorei Schober").assertExists()
+
+        // The app comes back after Android stopped it: this phone's own collections come first, the
+        // account's (stored, then read from the homeserver) after.
+        shown = state(listOf(walks), listsKnown = false)
+        restore.emulateSavedInstanceStateRestore()
+        compose.onNodeWithText("Bookmarked places").assertExists()
+        shown = state(listOf(walks, museums))
+        compose.waitForIdle()
+        compose.onNode(hasText("Museums") and isHeading()).assertExists()
+        compose.onNodeWithText("Conditorei Schober").assertExists()
     }
 
     @Test

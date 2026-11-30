@@ -263,6 +263,7 @@ fun SavedRoute(
                         )
                     },
                 lists = own.lists,
+                listsKnown = own.listsKnown,
                 names = own.names,
                 summaries = own.summaries,
                 refreshing = refreshing || own.listsLoading,
