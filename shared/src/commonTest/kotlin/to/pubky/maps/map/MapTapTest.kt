@@ -3,8 +3,12 @@ package to.pubky.maps.map
 import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.dp
 import to.pubky.maps.links.GeoPoint
+import to.pubky.maps.links.OsmId
+import to.pubky.maps.links.OsmType
+import to.pubky.maps.place.MapPlace
 import to.pubky.maps.place.PlaceRef
 import to.pubky.maps.place.PlaceSource
+import to.pubky.maps.search.PlaceKind
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
@@ -75,5 +79,50 @@ class MapTapTest {
     @Test
     fun nothingNearOpensNothing() {
         assertNull(tapTarget(tap, slop, emptyList(), emptyList()))
+    }
+
+    private fun highlight(
+        uri: String,
+        name: String,
+        lon: Double = 16.3687,
+    ): PoiHighlight {
+        val place = MapPlace(uri = uri, name = name, lat = 48.2085, lon = lon, type = null, category = "amenity/cafe")
+        return PoiHighlight(place, tileIdsOf(listOf(place)), PlaceKind.Food)
+    }
+
+    private val cafeNode = highlight("https://www.openstreetmap.org/node/1520893645", "Conditorei Schober", lon = 16.3690)
+    private val cafeWay = highlight("https://www.openstreetmap.org/way/26737013", "Café Museum")
+    private val webPage = highlight("https://example.org/cafe", "A web page")
+
+    @Test
+    fun onlyAHighlightedNodeCountsByItsPointWhereTheMapProjectsIt() {
+        // A way's Pinakes point can be far from where the map draws the building.
+        val asked = mutableListOf<Pair<Double, Double>>()
+        val candidates =
+            highlightsByPoint(listOf(cafeWay, cafeNode, webPage)) { lat, lon ->
+                asked += lat to lon
+                DpOffset(100.dp, 200.dp)
+            }
+        assertEquals(listOf(TapCandidate(DpOffset(100.dp, 200.dp), cafeNode.place.toPlaceRef())), candidates)
+        assertEquals(listOf(48.2085 to 16.3690), asked)
+        assertEquals(OsmId(OsmType.Node, 1520893645), candidates.single().place.osm)
+    }
+
+    @Test
+    fun aHighlightedNodeTheMapCannotPlaceIsLeftOut() {
+        assertEquals(emptyList(), highlightsByPoint(listOf(cafeNode)) { _, _ -> null })
+    }
+
+    @Test
+    fun aFoundFeatureThatIsAHighlightOpensItsPubkyPlace() {
+        val highlighted = listOf(cafeNode, cafeWay)
+        assertEquals(cafeNode.place.toPlaceRef(), highlightOf(15208936451, highlighted))
+        // An aggregated transit stop's id (node id × 10) is the node too.
+        assertEquals(cafeNode.place.toPlaceRef(), highlightOf(15208936450, highlighted))
+        // A way's feature, found where the map draws it, opens it although its point does not count.
+        assertEquals(cafeWay.place.toPlaceRef(), highlightOf(267370132, highlighted))
+        assertNull(highlightOf(267370131, highlighted))
+        assertNull(highlightOf(null, highlighted))
+        assertNull(highlightOf(15208936451, emptyList()))
     }
 }

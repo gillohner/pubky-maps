@@ -81,7 +81,6 @@ import to.pubky.maps.config.Service
 import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.links.LinkProvider
 import to.pubky.maps.links.LinkedPlaceState
-import to.pubky.maps.links.OsmType
 import to.pubky.maps.offline.AreaBounds
 import to.pubky.maps.offline.OfflineMaps
 import to.pubky.maps.offline.fitsInOneDownload
@@ -116,7 +115,6 @@ import to.pubky.maps.search.SearchServices
 import to.pubky.maps.search.SearchState
 import to.pubky.maps.search.SourceState
 import to.pubky.maps.search.distanceText
-import to.pubky.maps.search.osmIdFromUrl
 import to.pubky.maps.search.pointsToFit
 import to.pubky.maps.status.ServicePart
 import to.pubky.maps.ui.SystemBack
@@ -1028,12 +1026,7 @@ private suspend fun MapState.tappedAt(
     offset: DpOffset,
     highlighted: List<PoiHighlight>,
 ): PlaceRef? {
-    val nodes =
-        highlighted.mapNotNull { highlight ->
-            val place = highlight.place
-            if (osmIdFromUrl(place.uri)?.type != OsmType.Node) return@mapNotNull null
-            screenLocationFromPosition(Position(longitude = place.lon, latitude = place.lat))?.let { TapCandidate(it, place.toPlaceRef()) }
-        }
+    val nodes = highlightsByPoint(highlighted) { lat, lon -> screenLocationFromPosition(Position(longitude = lon, latitude = lat)) }
     val layers =
         style.layers
             .filter { it.sourceLayer in PoiSourceLayers }
@@ -1047,8 +1040,7 @@ private suspend fun MapState.tappedAt(
             queryRenderedFeatures(area, layers).mapNotNull { feature ->
                 val point = (feature.geometry as? Point)?.coordinates
                 val screen = point?.let { screenLocationFromPosition(it) }
-                val highlight = tileIdOf(feature.id)?.let { id -> highlighted.firstOrNull { id in it.tileIds } }
-                if (highlight != null) return@mapNotNull TapCandidate(screen, highlight.place.toPlaceRef())
+                highlightOf(tileIdOf(feature.id), highlighted)?.let { return@mapNotNull TapCandidate(screen, it) }
                 val at = point ?: positionFromScreenLocation(offset) ?: return@mapNotNull null
                 tappedPlace(
                     id = feature.id?.contentOrNull?.toLongOrNull(),

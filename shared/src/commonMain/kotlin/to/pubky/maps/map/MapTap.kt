@@ -2,7 +2,9 @@ package to.pubky.maps.map
 
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.DpOffset
+import to.pubky.maps.links.OsmType
 import to.pubky.maps.place.PlaceRef
+import to.pubky.maps.search.osmIdFromUrl
 import kotlin.math.abs
 import kotlin.math.hypot
 
@@ -56,3 +58,28 @@ internal fun tapTarget(
     }
     return best?.place
 }
+
+/**
+ * The [highlighted] Pubky places a tap can open by their own point ([tapTarget]'s highlights), at
+ * their point on the screen ([project] of latitude and longitude; null when the map cannot place it):
+ * only those that are an OSM node, because Pinakes' point of a way (a café mapped as a building) can be
+ * far from where the map draws it.
+ */
+internal fun highlightsByPoint(
+    highlighted: List<PoiHighlight>,
+    project: (lat: Double, lon: Double) -> DpOffset?,
+): List<TapCandidate> =
+    highlighted.mapNotNull { highlight ->
+        val place = highlight.place
+        if (osmIdFromUrl(place.uri)?.type != OsmType.Node) return@mapNotNull null
+        project(place.lat, place.lon)?.let { TapCandidate(it, place.toPlaceRef()) }
+    }
+
+/**
+ * The Pubky place a base map feature with the tile id [tileId] opens when it is one of the
+ * [highlighted] (a way or a relation too), else null: its own feature of the base map stands for it.
+ */
+internal fun highlightOf(
+    tileId: Long?,
+    highlighted: List<PoiHighlight>,
+): PlaceRef? = tileId?.let { PubkyPois(highlights = highlighted).placeOf(it) }?.toPlaceRef()
