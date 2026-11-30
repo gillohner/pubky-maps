@@ -135,6 +135,7 @@ internal const val NAME_READS_PER_ROUND = 50
  * How long a place Pinakes answered with no name is not asked again ([WriteStore.namelessPlaces]),
  * also over restarts: a cold start would otherwise ask about each of them again (for hundreds of
  * unnamed OSM features or other web pages, bursts sharing Pinakes with the place pages, where a 429
- * holds back the next server), while a name added in OSM reaches Pinakes and then the user within a week.
+ * holds back the next server), while a name added in OSM since (once Pinakes has it) is asked for at
+ * the first start or sign-in after the week.
  */
 internal val NAMELESS_KEPT_FOR = 7.days

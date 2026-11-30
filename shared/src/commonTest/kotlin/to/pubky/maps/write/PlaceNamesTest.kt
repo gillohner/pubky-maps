@@ -7,6 +7,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.job
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runCurrent
@@ -210,6 +211,29 @@ class PlaceNamesTest {
             assertEquals(setOf(ZURICH, SCHOBER), asked.toSet())
             assertEquals("Conditorei schober", controller.own.value.names[SCHOBER])
             assertEquals(setOf(ZURICH, HENRICI), store.nameless.keys, "Zürich answered again; Henrici's answer a day younger")
+        }
+
+    @Test
+    fun aDiskThatCannotKeepTheAnswersStopsNeitherTheSignInNorTheRounds() =
+        runTest {
+            store.namelessFails = true
+            // The reads wait until the messages are collected and the collections were read.
+            gate = CompletableDeferred()
+            val places = (1..NAME_READS_PER_ROUND + 10).map { "https://www.openstreetmap.org/node/$it" }
+            cards = mapOf(places.last() to card(places.last(), "Café Henrici"))
+            signedIn(bookmarks = places)
+            val controller = controller()
+            val messages = mutableListOf<WriteMessage>()
+            backgroundScope.launch { controller.messages.collect { messages += it } }
+            runCurrent()
+            gate?.complete(Unit)
+            runCurrent()
+
+            assertEquals(places.toSet(), asked.toSet(), "the round after an unkept one runs")
+            assertEquals(places.size, asked.size, "each asked once in this run")
+            assertEquals("Café Henrici", controller.own.value.names[places.last()])
+            assertEquals(true, controller.own.value.listsKnown, "the sign-in went on")
+            assertEquals(emptyList(), messages, "nothing the user changed was lost")
         }
 
     @Test

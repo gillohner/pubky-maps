@@ -172,10 +172,12 @@ class SqlWriteStoreTest {
         val cache = SqlAccountCache(driver)
         cache.begin(USER)
         store.enqueue(tag)
+        store.putNamelessPlaces(setOf("https://osm.org/node/1"), answeredAt = 5)
 
         cache.begin("o1gg96ewuojmopcjbz8895478wdtxtzzuxnfjjz8o8e77csa1ngo")
 
         assertEquals(emptyList(), store.queue())
+        assertEquals(emptySet(), store.namelessPlaces(since = 0, until = 10), "the other account's places are not this one's")
     }
 
     @Test

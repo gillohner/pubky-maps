@@ -221,10 +221,14 @@ class MemoryWriteStore : WriteStore {
     /** When a card read answered each place with no name. */
     val nameless = mutableMapOf<String, Long>()
 
+    /** Reading and writing [nameless] fail as a full or broken disk does. */
+    var namelessFails = false
+
     override fun namelessPlaces(
         since: Long,
         until: Long,
     ): Set<String> {
+        check(!namelessFails) { "disk I/O error" }
         nameless.values.removeAll { it < since || it > until }
         return nameless.keys.toSet()
     }
@@ -233,6 +237,7 @@ class MemoryWriteStore : WriteStore {
         places: Set<String>,
         answeredAt: Long,
     ) {
+        check(!namelessFails) { "disk I/O error" }
         places.forEach { nameless[it] = answeredAt }
     }
 }
