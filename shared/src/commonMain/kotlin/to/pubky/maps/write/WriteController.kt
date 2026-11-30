@@ -192,6 +192,12 @@ class WriteController(
      */
     private var cardsAsked: Set<String> = emptySet()
 
+    /**
+     * The places whose card read no server answered for ([NameReads.failed]): asked again after the
+     * places not asked yet, so links a server refuses do not hold the others back.
+     */
+    private var cardsFailed: Set<String> = emptySet()
+
     /** Reads the cards of nameless places ([nameMissing]). */
     private var namesJob: Job? = null
 
@@ -688,6 +694,7 @@ class WriteController(
             namesRound++
             namesReading = false
             cardsAsked = emptySet()
+            cardsFailed = emptySet()
             notPlacePages = emptySet()
             editedLists = emptySet()
             confirmed = emptyList()
@@ -1016,33 +1023,39 @@ class WriteController(
      * pin) as a place page's would be kept, so the Bookmarks and Account pages name them and not
      * "OpenStreetMap node 123". The bookmarks are private, but Pinakes is asked about each of them anyway
      * when its page opens, and the web pages among them at each refresh ([webPages]). Online only;
-     * a place no server answered for is asked again at the next account change.
+     * a place no server answered for is asked again after the others, in the same run of rounds unless
+     * Pinakes could not be reached ([NameReads.down]), else at the next account change or collections read.
      */
     private fun nameMissing() {
         val cards = cards ?: return
         if (namesReading || core == null || !canSend()) return
-        val missing = namelessPlaces(mutableOwn.value).filterNot { it in cardsAsked }.take(NAME_READS_PER_ROUND)
+        val missing =
+            namelessPlaces(mutableOwn.value)
+                .filterNot { it in cardsAsked }
+                .sortedBy { it in cardsFailed }
+                .take(NAME_READS_PER_ROUND)
         if (missing.isEmpty()) return
         val round = ++namesRound
         namesReading = true
         namesJob =
             scope.launch {
                 // Also an Error: the round must end on the queue, or no other would start.
-                val found = attempt { readNames(missing, cards) }.getOrNull().orEmpty()
-                enqueue { namesRead(found, done = found.size == missing.size, round) }
+                val reads = attempt { readNames(missing, cards) }.getOrElse { NameReads(emptyMap(), emptySet(), down = true) }
+                enqueue { namesRead(reads, round) }
             }
     }
 
     private suspend fun namesRead(
-        found: Map<String, CardName>,
-        done: Boolean,
+        reads: NameReads,
         round: Int,
     ) {
         // A sign-in or sign-out since (it counts a round too): the answers are about another account's places.
         if (round != namesRound) return
         namesJob = null
         namesReading = false
+        val found = reads.names
         cardsAsked = cardsAsked + found.keys
+        cardsFailed = cardsFailed + reads.failed
         val own = mutableOwn.value
         val unplaced =
             own.saved
@@ -1064,8 +1077,8 @@ class WriteController(
             }
         }
         if (changed) publish()
-        // The next round, unless a server stopped answering: then at the next account change.
-        if (done) nameMissing()
+        // The next round, unless Pinakes could not be reached: then at the next account change.
+        if (!reads.down) nameMissing()
     }
 
     // --- State ------------------------------------------------------------------------------

@@ -45,6 +45,16 @@ class PlaceNamesTest {
     /** No server answers while true. */
     private var unreachable = false
 
+    /** Links every server refuses (as Pinakes answers 400 to a link with no scheme): no server answers for them. */
+    private var refused: Set<String> = emptySet()
+
+    /** No server answers once this many cards were asked for. */
+    private var downAfter = Int.MAX_VALUE
+
+    /** While true, each card read waits for its own entry here, in the order they start. */
+    private var holding = false
+    private val holds = mutableListOf<CompletableDeferred<Unit>>()
+
     /** When set, every card read waits for it. */
     private var gate: CompletableDeferred<Unit>? = null
 
@@ -52,7 +62,12 @@ class PlaceNamesTest {
         PlaceCards { place ->
             asked += place
             gate?.await()
-            if (unreachable) SourceAnswer.Unreachable else SourceAnswer.Answered(cards[place], "pinakes")
+            if (holding) CompletableDeferred<Unit>().also { holds += it }.await()
+            if (unreachable || place in refused || asked.size > downAfter) {
+                SourceAnswer.Unreachable
+            } else {
+                SourceAnswer.Answered(cards[place], "pinakes")
+            }
         }
 
     private fun signedIn(
@@ -154,7 +169,8 @@ class PlaceNamesTest {
             signedIn(bookmarks = listOf(ZURICH, SCHOBER))
             val controller = controller()
             runCurrent()
-            assertTrue(asked.size in 1..2, "a round stops asking once no server answers: $asked")
+            // Two rounds (the account's, then its collections'), each asking each place once.
+            assertEquals(listOf(SCHOBER, ZURICH, SCHOBER, ZURICH), asked, "nothing answered, so nothing counts as asked")
             assertNull(
                 controller.own.value.saved
                     .first()
@@ -170,6 +186,117 @@ class PlaceNamesTest {
                 setOf("Zürich", "Conditorei schober"),
                 controller.own.value.saved
                     .map { it.name }
+                    .toSet(),
+            )
+        }
+
+    @Test
+    fun aLinkTheServersRefuseDoesNotKeepThePlacesAfterItFromBeingNamed() =
+        runTest {
+            // One first in page order, so every round would start with it; six in all, each between
+            // answered ones; more places than a round holds.
+            val bad = listOf(0, 105, 110, 115, 120, 125).map { "https://www.openstreetmap.org/node/$it bad" }
+            val places = (101..100 + NAME_READS_PER_ROUND + 10).map { "https://www.openstreetmap.org/node/$it" }
+            refused = bad.toSet()
+            cards = places.associateWith { card(it, "Place ${it.substringAfterLast('/')}") }
+            signedIn(bookmarks = bad + places)
+            val controller = controller()
+            runCurrent()
+
+            assertEquals(
+                places.associateWith { "Place ${it.substringAfterLast('/')}" },
+                controller.own.value.saved
+                    .filter { it.place !in bad }
+                    .associate { it.place to it.name },
+            )
+            assertEquals(places, asked.filter { it !in bad }.sorted(), "each answered place asked once")
+            assertEquals(bad.toSet(), asked.filter { it in bad }.toSet())
+
+            // The refused links are asked again, the named places not; three failing in a row stop the round.
+            val before = asked.size
+            signedIn(bookmarks = bad + places, refreshedAt = 600)
+            runCurrent()
+            assertEquals(bad.take(3), asked.drop(before))
+        }
+
+    @Test
+    fun threeFailedReadsInARowStopTheRoundAndTheFailedAreAskedAfterTheOthersNextTime() =
+        runTest {
+            val places = (101..110).map { "https://www.openstreetmap.org/node/$it" }
+            cards = places.associateWith { card(it, "Place ${it.substringAfterLast('/')}") }
+            // Pinakes goes down after the first two answers.
+            downAfter = 2
+            signedIn(bookmarks = places)
+            val controller = controller()
+            runCurrent()
+            // The account's round: two answered, three failed in a row, nothing more asked. Its
+            // collections' round asks the places not asked yet first, and stops after three as well.
+            assertEquals(places.take(8), asked)
+            assertEquals(
+                mapOf(places[0] to "Place 101", places[1] to "Place 102"),
+                controller.own.value.saved
+                    .filter { it.name != null }
+                    .associate { it.place to it.name },
+            )
+
+            // Back up: the next refresh asks the places not asked yet first, then those that failed.
+            downAfter = Int.MAX_VALUE
+            asked.clear()
+            signedIn(bookmarks = places, refreshedAt = 600)
+            runCurrent()
+            assertEquals(places.drop(8) + places.subList(2, 8), asked)
+            assertTrue(
+                controller.own.value.saved
+                    .all { it.name != null },
+            )
+        }
+
+    @Test
+    fun readsThatWaitForTheNetworkCostAtMostThreeWhilePinakesIsDown() =
+        runTest {
+            val places = (101..110).map { "https://www.openstreetmap.org/node/$it" }
+            unreachable = true
+            holding = true
+            signedIn(bookmarks = places)
+            controller()
+            runCurrent()
+            assertEquals(places.take(3), asked, "three at once")
+
+            // Each failure frees a slot, but no read was answered yet: no other read starts.
+            repeat(3) {
+                holds[it].complete(Unit)
+                runCurrent()
+                assertEquals(3, asked.size, "after ${it + 1} failed: $asked")
+            }
+        }
+
+    @Test
+    fun aRoundThatStoppedStartsNoReadWhenOneStillRunningIsAnswered() =
+        runTest {
+            val places = (101..110).map { "https://www.openstreetmap.org/node/$it" }
+            cards = places.associateWith { card(it, "Place ${it.substringAfterLast('/')}") }
+            refused = places.subList(1, 4).toSet()
+            holding = true
+            signedIn(bookmarks = places)
+            val controller = controller()
+            runCurrent()
+            assertEquals(places.take(3), asked)
+
+            // 101 answered, then 102, 103 and 104 fail in a row while 105 and 106 run.
+            repeat(4) {
+                holds[it].complete(Unit)
+                runCurrent()
+            }
+            assertEquals(places.take(6), asked)
+            // 105 is answered after the stop: still no read starts.
+            holds[4].complete(Unit)
+            holds[5].complete(Unit)
+            runCurrent()
+            assertEquals(places.take(6), asked)
+            assertEquals(
+                setOf("Place 101", "Place 105", "Place 106"),
+                controller.own.value.saved
+                    .mapNotNull { it.name }
                     .toSet(),
             )
         }

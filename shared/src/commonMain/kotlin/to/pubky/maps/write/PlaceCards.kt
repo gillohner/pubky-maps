@@ -42,44 +42,68 @@ internal fun namelessPlaces(own: OwnData): List<String> {
 }
 
 /**
- * The names and points [cards] gives for [places], [PARALLEL_NAME_READS] at a time: by place, for each
- * place a server answered (a card that is no place, or none, names nothing). Stops asking once no
- * server answered: the places not answered are asked again the next time.
+ * What one round of card reads found: the names and points by place, for each place a server answered
+ * (a card that is no place, or none, names nothing), and the places no server answered for, in
+ * [failed]. [down] when the round takes it that Pinakes cannot be reached: it stopped asking after
+ * [FAILED_READS_TO_STOP] reads in a row failed, or no read was answered at all. Otherwise a place
+ * failed on its own: a server refused that one link (Pinakes answers 400 to a link with no scheme or
+ * longer than 2048 bytes) or the one read went wrong (a timeout, a 5xx), which the answer does not tell
+ * apart.
+ */
+internal class NameReads(
+    val names: Map<String, CardName>,
+    val failed: Set<String>,
+    val down: Boolean,
+)
+
+/**
+ * The cards [cards] gives for [places], [PARALLEL_NAME_READS] at a time. A read no server answered
+ * for does not stop the round on its own, so one link a server refuses does not keep the places after
+ * it from being named; [FAILED_READS_TO_STOP] in a row do (see [NameReads.down]). Until a read is
+ * answered, no more than [FAILED_READS_TO_STOP] start, so a Pinakes that is down costs that many reads.
+ * The places not read are asked the next time.
  */
 internal suspend fun readNames(
     places: List<String>,
     cards: PlaceCards,
-): Map<String, CardName> {
+): NameReads {
     val permits = Semaphore(PARALLEL_NAME_READS)
-    // Read and set by the reads on the controller's one thread; on more threads a few reads too many
-    // would start, nothing worse.
-    var unreachable = false
+    // Read and set by the reads on the controller's one thread only.
+    var started = 0
+    var failedInARow = 0
+    var answered = false
+    var stopped = false
+    val failed = mutableSetOf<String>()
     val answers =
         coroutineScope {
             places
                 .map { place ->
                     async {
                         permits.withPermit {
-                            if (unreachable) return@withPermit null
+                            if (stopped || (!answered && started >= FAILED_READS_TO_STOP)) return@withPermit null
+                            started++
                             val answer =
                                 try {
                                     cards.card(place)
                                 } catch (e: CancellationException) {
                                     throw e
                                 } catch (
-                                    // A failing read names nothing; the place is asked again the next time.
+                                    // A failing read names nothing, as one no server answered.
                                     @Suppress("TooGenericExceptionCaught") e: Exception,
                                 ) {
                                     SourceAnswer.Unreachable
                                 }
                             when (answer) {
                                 is SourceAnswer.Answered -> {
+                                    failedInARow = 0
+                                    answered = true
                                     val card = answer.value?.takeIf { it.isPlace }
                                     place to CardName(card?.name?.trim()?.ifEmpty { null }, card?.point)
                                 }
 
                                 SourceAnswer.Unreachable -> {
-                                    unreachable = true
+                                    failed += place
+                                    if (++failedInARow >= FAILED_READS_TO_STOP) stopped = true
                                     null
                                 }
                             }
@@ -87,11 +111,21 @@ internal suspend fun readNames(
                     }
                 }.awaitAll()
         }
-    return answers.filterNotNull().toMap()
+    return NameReads(
+        names = answers.filterNotNull().toMap(),
+        failed = failed,
+        down = stopped || (!answered && failed.isNotEmpty()),
+    )
 }
 
 /** Card reads at a time: they share Pinakes with the place pages, the map's Pubky places and the web-page checks. */
 private const val PARALLEL_NAME_READS = 3
+
+/**
+ * Card reads in a row (in the order they end) that no server answered after which a round stops, also
+ * when they were its last: as many as run at once, the reads a Pinakes that is down fails first.
+ */
+private const val FAILED_READS_TO_STOP = PARALLEL_NAME_READS
 
 /** Places asked in one round; the next round asks the rest once it is done. */
 internal const val NAME_READS_PER_ROUND = 50
