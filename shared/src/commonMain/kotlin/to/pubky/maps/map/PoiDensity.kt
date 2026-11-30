@@ -44,12 +44,13 @@ data class PoiLayerSpec(
     val iconSize: JsonElement?,
 )
 
-/** What to set on a layer of the base style: its minzoom, its filter and layout properties. */
+/** What to set on a layer of the base style: its minzoom, its filter, layout and paint properties. */
 data class PoiLayerEdit(
     val id: String,
     val minZoom: Double,
     val filter: JsonElement,
     val layout: Map<String, JsonElement>,
+    val paint: Map<String, JsonElement> = emptyMap(),
 )
 
 /**
@@ -58,7 +59,7 @@ data class PoiLayerEdit(
  * that the style draws from [POI_TOP_FROM_ZOOM] or later and whose filter (an expression) asks for
  * a `rank`: OpenFreeMap Liberty's `poi_r1`, `poi_r7` and `poi_r20`. Its own filter still applies at
  * every zoom; a layer drawn sooner already (Liberty's `poi_transit`), a style with other source
- * layers (VersaTiles' Shortbread `pois`) and a layer already edited are left as they are.
+ * layers (VersaTiles' Shortbread `pois`: [shortbreadPoiEdits]) and a layer already edited are left as they are.
  *
  * OpenMapTiles' `poi` layer (OpenFreeMap's tiles) holds every point of interest from zoom 14, each
  * with a `rank`: its place among the points of its cell of the tile (1 the most important:
@@ -132,9 +133,12 @@ internal fun densityFilter(
     )
 }
 
-/** Whether [filter] is one [densityFilter] made: the edit is made once per loaded style. */
+/**
+ * Whether [filter] is one [densityFilter] or [shortbreadPoiEdits] made (a top-level `step` on the
+ * zoom): the edit is made once per loaded style.
+ */
 private fun isDensityFilter(filter: JsonArray): Boolean =
-    filter.size == 9 && (filter[0] as? JsonPrimitive)?.content == "step" && filter[1] == expr("zoom")
+    filter.size >= 3 && (filter[0] as? JsonPrimitive)?.content == "step" && filter[1] == expr("zoom")
 
 /** The layer's icon size, smaller for an unnamed point; null (left as it is) when it is not one number. */
 private fun unnamedIconSize(size: JsonElement?): JsonElement? {
@@ -149,10 +153,116 @@ private fun unnamedIconSize(size: JsonElement?): JsonElement? {
 
 private fun JsonElement?.isOperator(): Boolean = this is JsonPrimitive && isString
 
+/** Whether [expression] reads a property of a point anywhere (`get`): an expression, not an old-style filter. */
+private fun readsAProperty(expression: JsonElement): Boolean =
+    expression is JsonArray &&
+        ((expression.firstOrNull() as? JsonPrimitive)?.content == "get" || expression.any(::readsAProperty))
+
 /** Whether [expression] reads the `rank` of a point anywhere. */
 private fun asksForRank(expression: JsonElement): Boolean =
     expression is JsonArray &&
         (expression == expr("get", "rank") || expression.any(::asksForRank))
+
+/** Shortbread's source layer of points of interest (VersaTiles' tiles): one OSM tag of each point names it (amenity=cafe, shop=bakery). */
+internal const val SHORTBREAD_POI_LAYER = "pois"
+
+/**
+ * Shortbread's street furniture, shown from [POI_CLUTTER_FROM_ZOOM] as [POI_CLUTTER] is for
+ * OpenMapTiles: those and what Shortbread's `pois` holds more of (VersaTiles' tile 14/8580/5737
+ * at Zürich's main station, 2026-11-30: of its 4,848 points 658 benches, 415 waste baskets, 378 fire
+ * hydrants, 87 surveillance cameras). Matched against the tags that hold them ([shortbreadClutterTags]):
+ * a point with two tags, one of them street furniture (a bench that is also a `leisure` point), waits
+ * for [POI_CLUTTER_FROM_ZOOM] on every layer that draws it.
+ */
+val SHORTBREAD_CLUTTER = POI_CLUTTER + listOf("fire_hydrant", "surveillance")
+
+/** The tags of a Shortbread point that name street furniture: amenity=bench, emergency=fire_hydrant, man_made=surveillance. */
+private val shortbreadClutterTags = listOf("amenity", "emergency", "man_made")
+
+private val shortbreadNotClutter =
+    expr(
+        "!",
+        expr(
+            "any",
+            *shortbreadClutterTags
+                .map { expr("match", expr("get", it), JsonArray(SHORTBREAD_CLUTTER.map(::JsonPrimitive)), true, false) }
+                .toTypedArray(),
+        ),
+    )
+
+/** A point's icon size: [named] for a named one, [POI_UNNAMED_ICON_SCALE] of it for an unnamed one. */
+private fun shortbreadIconSize(named: Double): JsonElement = expr("case", expr("has", "name"), named, named * POI_UNNAMED_ICON_SCALE)
+
+/**
+ * A named point's icon size at [POI_NAMED_FROM_ZOOM] on a Shortbread style: 18 dp of VersaTiles'
+ * 32 dp icons, about the size of Liberty's (19-21 dp); VersaTiles has 0.4 (13 dp) there.
+ */
+const val SHORTBREAD_ICON_SIZE_AT_16 = 0.55
+
+/**
+ * The edits that draw the base map's points of interest of a Shortbread style (VersaTiles Colorful
+ * and Colorful Dark: one symbol layer per tag on the `pois` source layer, `poi-amenity`, `poi-shop`
+ * ...) from the zooms [poiDensityEdits] gives OpenMapTiles' ones: every named point from
+ * [POI_NAMED_FROM_ZOOM], the unnamed ones too from [POI_UNNAMED_FROM_ZOOM] (smaller icons),
+ * [SHORTBREAD_CLUTTER] from [POI_CLUTTER_FROM_ZOOM]. Shortbread's points have no rank, so there is
+ * no band of the most important ones at [POI_TOP_FROM_ZOOM]; within a layer a named point is
+ * placed before an unnamed one (`symbol-sort-key`; across layers MapLibre places the upper layer's
+ * first, as the style orders them).
+ *
+ * VersaTiles' tiles hold every point from 14, but its own layers fade them in: icons invisible at 16
+ * (`icon-opacity` 0 there, 0.4 from 17), names of size 0 until 17 and invisible until 18 (0.4 from
+ * 18.5), so at 16 in Zürich's old town they draw no café or shop and at 18 pale names. The edited
+ * layers keep their icons, colours, fonts and order and draw them opaque, names from
+ * [POI_NAMED_FROM_ZOOM] at 11 sp (VersaTiles: 11 at 18, 13 at 22). Below [POI_NAMED_FROM_ZOOM] the
+ * layers draw nothing (VersaTiles' draw invisible points there, which take room from other labels). A
+ * layer drawn from later than [POI_NAMED_FROM_ZOOM], one whose filter is not an expression that
+ * reads the point's tags (an old-style one) and one already edited are left as they are.
+ */
+fun shortbreadPoiEdits(layers: List<PoiLayerSpec>): List<PoiLayerEdit> =
+    layers
+        .filter { layer ->
+            val filter = layer.filter
+            layer.type == "symbol" &&
+                layer.sourceLayer == SHORTBREAD_POI_LAYER &&
+                (layer.minZoom ?: 0.0) <= POI_NAMED_FROM_ZOOM &&
+                filter is JsonArray &&
+                filter.firstOrNull().isOperator() &&
+                readsAProperty(filter) &&
+                !isDensityFilter(filter)
+        }.map { layer ->
+            val own = layer.filter!!
+            PoiLayerEdit(
+                id = layer.id,
+                minZoom = POI_NAMED_FROM_ZOOM,
+                filter =
+                    expr(
+                        "step",
+                        expr("zoom"),
+                        expr("all", own, named, shortbreadNotClutter),
+                        POI_UNNAMED_FROM_ZOOM,
+                        expr("all", own, shortbreadNotClutter),
+                        POI_CLUTTER_FROM_ZOOM,
+                        own,
+                    ),
+                layout =
+                    mapOf(
+                        "symbol-sort-key" to expr("case", named, 0, 1),
+                        "text-optional" to JsonPrimitive(true),
+                        "text-size" to expr("interpolate", expr("linear"), expr("zoom"), POI_NAMED_FROM_ZOOM, 11, 22, 13),
+                        "icon-size" to
+                            expr(
+                                "interpolate",
+                                expr("exponential", 2),
+                                expr("zoom"),
+                                POI_NAMED_FROM_ZOOM,
+                                shortbreadIconSize(SHORTBREAD_ICON_SIZE_AT_16),
+                                20,
+                                shortbreadIconSize(1.2),
+                            ),
+                    ),
+                paint = mapOf("icon-opacity" to JsonPrimitive(1), "text-opacity" to JsonPrimitive(1)),
+            )
+        }
 
 /**
  * The ids of the layers the app adds on the base map's points of interest (the highlights of Pubky

@@ -27,7 +27,7 @@ import org.maplibre.compose.sources.VectorSource
 import org.maplibre.compose.sources.getBaseSource
 
 /**
- * Draws the base map's points of interest from lower zooms ([poiDensityEdits]) each time a style is in
+ * Draws the base map's points of interest from lower zooms ([poiDensityEdits], [shortbreadPoiEdits]) each time a style is in
  * place: the edits last as long as that style, so the other theme or the next server of the list
  * gets its own. A style the edits do not fit (another schema, a filter the map cannot read) is left
  * as it is.
@@ -43,7 +43,10 @@ internal fun DensePois(mapState: MapState) {
 private suspend fun MapState.drawPoisSooner() {
     try {
         // The handles of this style: one of a style replaced meanwhile writes nothing.
-        val layers = style.layers.filter { it.type == "symbol" && it.sourceLayer == OMT_POI_LAYER }.associateBy { it.id }
+        val layers =
+            style.layers
+                .filter { it.type == "symbol" && (it.sourceLayer == OMT_POI_LAYER || it.sourceLayer == SHORTBREAD_POI_LAYER) }
+                .associateBy { it.id }
         val specs =
             layers.values.map { layer ->
                 PoiLayerSpec(
@@ -55,11 +58,12 @@ private suspend fun MapState.drawPoisSooner() {
                     iconSize = layer.getProperty("icon-size"),
                 )
             }
-        for (edit in poiDensityEdits(specs)) {
+        for (edit in poiDensityEdits(specs) + shortbreadPoiEdits(specs)) {
             val layer = layers[edit.id]?.asMutable ?: continue
             layer.setRootProperty("filter", edit.filter)
             layer.setRootProperty("minzoom", JsonPrimitive(edit.minZoom))
             for ((name, value) in edit.layout) layer.setLayoutProperty(name, value)
+            for ((name, value) in edit.paint) layer.setPaintProperty(name, value)
         }
     } catch (e: CancellationException) {
         throw e

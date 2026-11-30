@@ -16,8 +16,9 @@
 # place) is highlighted too: the style's own train icon in the teal ring, where it was a dot before.
 # On the light map the base map's own points of interest of rank 20 and more (restaurants, cafés,
 # shops) are drawn from zoom 16 (expect_dense); on the dark map, which draws none of its own, the map
-# draws Liberty's (AddedBasePois), from the same zooms. Screenshots at zoom 16, 14, 13 and 12 are
-# kept for a look.
+# draws Liberty's (AddedBasePois), from the same zooms; on VersaTiles' styles (Shortbread) the map's
+# own, opaque, from 16 too (expect_shortbread_dense). Screenshots at zoom 16, 14, 13 and 12 are kept
+# for a look.
 # Usage: emulator-pubky-pois.sh <apk> <out dir>
 set -euo pipefail
 
@@ -58,7 +59,7 @@ adb logcat -b crash -c || true
 # are on the map.
 open_at() {
     adb shell am force-stop "$pkg"
-    adb push "$out/settings.json" /data/local/tmp/pubky-maps-settings.json > /dev/null
+    adb push "${settings:-$out/settings.json}" /data/local/tmp/pubky-maps-settings.json > /dev/null
     adb shell chmod 644 /data/local/tmp/pubky-maps-settings.json
     adb shell run-as "$pkg" mkdir -p files/datastore no_backup
     adb shell run-as "$pkg" cp /data/local/tmp/pubky-maps-settings.json files/datastore/settings.json
@@ -195,6 +196,40 @@ print(f"{near * 1000 / total:.2f}")
         fail "the base map draws few of its points of interest at zoom 16 ($1; food and shop icons: $permille per mille)"
 }
 
+# expect_shortbread_dense NAME GREY: on a VersaTiles style (Shortbread schema) the base map's own
+# points of interest are drawn, opaque, from zoom 16 (shortbreadPoiEdits, PoiDensity.kt). VersaTiles
+# tints its icons GREY (#666666 Colorful, #848484 Colorful Dark) and drew them invisible at 16
+# (icon-opacity 0 at 16, 0.4 at 17). Counted: points of the map whose 3 x 3 pixels are all within
+# 2 of GREY, as the inside of an 18 dp icon is (a bold name's strokes in GREY can count too; names
+# are drawn from 16 as well). VersaTiles' transit icons, #66626A on light, are 4 off and not counted.
+# The bar is 0.3 per mille of the map: the CI emulator counted ~0 at 16 when the icons were invisible.
+expect_shortbread_dense() {
+    local permille
+    if adb logcat -d | grep -E "Layer 'poi-[a-z_]+' .* kept its previous" > "$out/refused-shortbread-edits.txt"; then
+        fail "MapLibre refused an edit of the base map's points of interest ($(head -1 "$out/refused-shortbread-edits.txt"))"
+    fi
+    permille=$(python3 -I -c '
+import sys
+sys.path.insert(0, sys.argv[1])
+import png_stats
+width, height, bpp, rows = png_stats.read_png(sys.argv[2])
+grey = bytes.fromhex(sys.argv[3].lstrip("#"))
+def near(x, y):
+    px = rows[y][x * bpp : x * bpp + 3]
+    return all(abs(a - b) <= 2 for a, b in zip(px, grey))
+solid = total = 0
+# The map between the search bar and the attribution.
+for y in range(int(0.1 * height), int(0.94 * height), 2):
+    for x in range(1, width - 1, 2):
+        total += 1
+        solid += all(near(x + dx, y + dy) for dy in (-1, 0, 1) for dx in (-1, 0, 1))
+print(f"{solid * 1000 / total:.2f}")
+' "$here" "$out/$1.png" "$2") || fail "png_stats could not read $1.png"
+    echo "$1: VersaTiles point of interest icons, per mille of the map: $permille"
+    python3 -I -c "import sys; sys.exit(0 if float(sys.argv[1]) >= 0.3 else 1)" "$permille" ||
+        fail "the VersaTiles map draws few of its points of interest at zoom 16 ($1; icons: $permille per mille)"
+}
+
 # again NAME CHECK [ARGS]: runs CHECK on screenshot NAME, taken again every 5 s (up to 30 s more)
 # while it fails. The highlights are drawn once the map is idle (its tiles laid out), and at 16 in the
 # old town the base map's ~400 points of interest per screen take the CI emulator's software
@@ -242,6 +277,28 @@ wait_for "Conditorei schober" 20 > /dev/null || fail "a tap on the highlighted p
 screenshot pois-tapped
 check_alive "tapped highlight"
 adb shell input keyevent KEYCODE_BACK
+
+# VersaTiles (the map styles' fallback, Shortbread schema) draws its own points of interest too, from
+# zoom 16 as OpenFreeMap's styles now do. Its styles' addresses are the app's defaults (ServerDefaults.kt).
+defaults="$root/shared/src/commonMain/kotlin/to/pubky/maps/config/ServerDefaults.kt"
+versatiles_light=$(grep -o '"https://[^"]*versatiles[^"]*/colorful/style.json"' "$defaults" | head -1)
+versatiles_dark=$(grep -o '"https://[^"]*versatiles[^"]*/colorful-dark/style.json"' "$defaults" | head -1)
+[ -n "$versatiles_light" ] && [ -n "$versatiles_dark" ] || fail "no VersaTiles styles in $defaults"
+settings="$out/settings-versatiles.json"
+cat > "$settings" <<JSON
+{"schemaVersion": 1, "servers": {
+  "pinakes": [{"name": "Fixtures", "url": "http://127.0.0.1:$port"}],
+  "nexus": [{"name": "Fixtures", "url": "http://127.0.0.1:$port"}],
+  "map_style_light": [{"name": "VersaTiles Colorful", "url": $versatiles_light}],
+  "map_style_dark": [{"name": "VersaTiles Colorful Dark", "url": $versatiles_dark}]}}
+JSON
+open_at pois-z16-versatiles-light 16
+again pois-z16-versatiles-light expect_shortbread_dense pois-z16-versatiles-light '#666666'
+adb shell cmd uimode night yes
+open_at pois-z16-versatiles-dark 16
+again pois-z16-versatiles-dark expect_shortbread_dense pois-z16-versatiles-dark '#848484'
+adb shell cmd uimode night no
+unset settings
 
 check_strict_mode "Pubky points of interest"
 echo "Pubky points of interest test passed"
