@@ -88,11 +88,12 @@ internal fun AddedBasePois(
     val added = base.addedPois ?: return
     // Keyed: another style has its road names in another layer.
     key(added) {
-        val source = getBaseSource(added.source) as? VectorSource ?: return@key
+        // Null when the style has no such source (it changed under the read).
+        val source = getBaseSource(added.source) as? VectorSource
         val under = added.under
-        if (under != null) {
+        if (source != null && under != null) {
             Anchor.Below(under) { AddedPoiLayers(source, base.font, dark) }
-        } else {
+        } else if (source != null) {
             AddedPoiLayers(source, base.font, dark)
         }
     }
