@@ -204,11 +204,12 @@ class MapLayersTest {
         openLayers()
         compose.runOnIdle { CoroutineScope(Dispatchers.Main).launch { snackbars.showSnackbar("Couldn't share the place") } }
         compose.waitForIdle()
-        // One host draws it, above the panel's title, not hidden under the shade with the map's controls.
+        // One host draws it, in TalkBack's reach: the map's controls under the shade are cleared, so a
+        // snackbar left in their host would not be found. It sits over the panel, not behind it.
         compose.onAllNodesWithText("Couldn't share the place").assertCountEquals(1)
         val snackbar = compose.onNodeWithText("Couldn't share the place").assertIsDisplayed().getUnclippedBoundsInRoot()
-        val title = compose.onNodeWithText("Map layers").getUnclippedBoundsInRoot()
-        assertTrue(snackbar.bottom <= title.top)
+        val panel = compose.onNode(SemanticsMatcher.expectValue(SemanticsProperties.PaneTitle, "Map layers")).getUnclippedBoundsInRoot()
+        assertTrue(snackbar.bottom <= panel.top)
         captureScreenRoboImage("screenshots/map-layers-snackbar-phone-light.png")
     }
 
@@ -225,6 +226,19 @@ class MapLayersTest {
         compose.waitForIdle()
         compose.onAllNodesWithText("Couldn't share the place").assertCountEquals(1)
         // Closed, not hidden: it does not come back over the map once the sheet goes.
+        searchState = SearchState()
+        compose.waitForIdle()
+        compose.onNodeWithText("Map layers").assertDoesNotExist()
+    }
+
+    @Test
+    fun aPhonesSearchPageTakingTheMapClosesThePanel() {
+        show()
+        openLayers()
+        // As when a phone turns to portrait while its search is being typed beside the map.
+        searchState = SearchState(mode = SearchMode.Editing, query = "Ca")
+        compose.waitForIdle()
+        compose.onNodeWithText("Map layers").assertDoesNotExist()
         searchState = SearchState()
         compose.waitForIdle()
         compose.onNodeWithText("Map layers").assertDoesNotExist()

@@ -10,12 +10,14 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
@@ -158,8 +160,9 @@ fun MapScreen(
     map: @Composable () -> Unit,
 ) {
     // Kept on rotation, as Google Maps keeps its Layers sheet open; closed when guidance, the area
-    // picker or a phone's sheet takes the map (a rotation to portrait beside a place, a link opening a
-    // place), so it does not come back over the map after them and the map's messages have one host.
+    // picker or a phone's sheet or search page takes the map (a rotation to portrait beside a place or
+    // the search, a link opening a place), so it does not come back over the map after them and the
+    // map's messages have one host.
     var layersOpen by rememberSaveable { mutableStateOf(false) }
     val mapTaken = guidance != null || areaPicker != null
     LaunchedEffect(mapTaken) { if (mapTaken) layersOpen = false }
@@ -194,7 +197,8 @@ fun MapScreen(
             return@BoxWithConstraints
         }
         StatusBarScrim()
-        val sheetTakesMap = sheetShown || pageSheet
+        val searchPage = search != null && !wide && mode == SearchMode.Editing
+        val sheetTakesMap = sheetShown || pageSheet || searchPage
         LaunchedEffect(sheetTakesMap) { if (sheetTakesMap) layersOpen = false }
         val layersShown = layers != null && layersOpen && !sheetTakesMap
         BoxWithConstraints(
@@ -348,7 +352,7 @@ fun MapScreen(
                 modifier = Modifier.fillMaxSize(),
             )
         }
-        if (search != null && !wide && mode == SearchMode.Editing) {
+        if (search != null && searchPage) {
             SearchPage(search)
         }
         // Over everything else, as a modal sheet; opened from the Layers button, which shows where my
@@ -359,7 +363,14 @@ fun MapScreen(
                 layers,
                 onClose = { layersOpen = false },
                 snackbars = {
-                    SnackbarHost(snackbarHostState, Modifier.padding(horizontal = MapControlMargin).padding(bottom = MapControlMargin))
+                    SnackbarHost(
+                        snackbarHostState,
+                        // Clear of a side navigation bar or cutout, as BottomControls' host is; the panel pads the bottom.
+                        Modifier
+                            .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))
+                            .padding(horizontal = MapControlMargin)
+                            .padding(bottom = MapControlMargin),
+                    )
                 },
             )
         }

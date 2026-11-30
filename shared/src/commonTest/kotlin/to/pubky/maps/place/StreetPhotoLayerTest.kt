@@ -82,6 +82,12 @@ class StreetPhotoLayerTest {
     }
 
     @Test
+    fun aTileAddressIsHandedOnWithoutSurroundingSpace() {
+        val tiles = parsePanoramaxStyle(style(tiles = """[" https://a.test/{z}/{x}/{y}.mvt "]"""), federation)
+        assertEquals("https://a.test/{z}/{x}/{y}.mvt", tiles.tiles)
+    }
+
+    @Test
     fun theMapCreditsPanoramaxAtTheServerWhoseTilesItDraws() {
         assertEquals(AttributionLink("Panoramax", federation), streetPhotoCredit(federationTiles))
     }

@@ -99,8 +99,8 @@ fun parsePanoramaxStyle(
     val tiles =
         (source["tiles"] as? JsonArray)
             ?.mapNotNull { (it as? JsonPrimitive)?.contentOrNull }
-            ?.firstOrNull { url ->
-                ServerUrl.parse(url) is ServerUrl.Valid && "{z}" in url && "{x}" in url && "{y}" in url
+            ?.firstNotNullOfOrNull { url ->
+                (ServerUrl.parse(url) as? ServerUrl.Valid)?.url?.takeIf { "{z}" in it && "{x}" in it && "{y}" in it }
             } ?: throw IllegalArgumentException("No tile address")
     val maxZoom = (source["maxzoom"] as? JsonPrimitive)?.intOrNull?.coerceIn(0, MAX_TILE_ZOOM) ?: DEFAULT_MAX_ZOOM
     return StreetPhotoTiles(tiles, maxZoom, server)
