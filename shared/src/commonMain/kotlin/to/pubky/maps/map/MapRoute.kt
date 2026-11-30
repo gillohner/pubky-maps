@@ -955,6 +955,15 @@ private fun rememberMapSearch(
         )
     }
 
+    // A pan or zoom by the user while search is open: the results then offer "Search this area".
+    // Each step of the gesture's move counts, so a fling still gliding after a tap on the offer
+    // offers it again for where the map comes to rest.
+    LaunchedEffect(controller, mapState) {
+        snapshotFlow { mapState.cameraPosition.takeIf { mapState.isCameraMoving && mapState.cameraMoveReason == CameraMoveReason.Gesture } }
+            .filterNotNull()
+            .collect { controller.mapMovedByUser() }
+    }
+
     val userLocation = locationState.lastLocation?.position?.let { GeoPoint(it.latitude, it.longitude) }
     val actions =
         remember(controller, search.recents, mapState, onOpenSaved) {
@@ -968,6 +977,7 @@ private fun rememberMapSearch(
                 onSelectRecent = { controller.selectRecent(it, mapState.searchArea()) },
                 onClearQuery = controller::clearQuery,
                 onBack = { controller.back() },
+                onSearchThisArea = { controller.searchThisArea(mapState.searchArea()) },
             )
         }
     // The clock ticks only while a row has hours to say open or closed by.

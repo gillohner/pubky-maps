@@ -517,4 +517,23 @@ class SearchScreenshotTest {
         capture("search-none-in-area", Device.Phone, dark = false) {
             Map(inArea.copy(mode = SearchMode.Editing, results = cafes.drop(4)), userLocation = oldTown)
         }
+
+    /** The map panned after the old town's cafés came in: "Search this area" under the bar. */
+    private val movedFromArea = inArea.copy(mapMovedSinceAsked = true)
+
+    @Test
+    fun thisAreaPhoneLight() = capture("search-this-area", Device.Phone, dark = false) { Map(movedFromArea, userLocation = oldTown) }
+
+    @Test
+    fun thisAreaPhoneDark() = capture("search-this-area", Device.Phone, dark = true) { Map(movedFromArea, userLocation = oldTown) }
+
+    @Test
+    fun thisAreaTabletLight() = capture("search-this-area", Device.Tablet, dark = false) { Map(movedFromArea, userLocation = oldTown) }
+
+    @Test
+    fun thisAreaTabletDark() = capture("search-this-area", Device.Tablet, dark = true) { Map(movedFromArea, userLocation = oldTown) }
+
+    @Test
+    fun thisAreaLargeFontPhoneLight() =
+        capture("search-this-area", Device.Phone, dark = false, largeFont = true) { Map(movedFromArea, userLocation = oldTown) }
 }

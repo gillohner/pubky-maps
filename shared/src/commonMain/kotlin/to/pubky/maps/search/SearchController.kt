@@ -62,6 +62,11 @@ data class SearchState(
      * kept while search is open (also when the bar is cleared), gone once search closes.
      */
     val fittedQuery: String? = null,
+    /**
+     * The user has moved the map (a pan, a zoom) since its results were asked for, so the map in view
+     * is no longer the area they answer ([SearchController.mapMovedByUser]).
+     */
+    val mapMovedSinceAsked: Boolean = false,
 ) {
     /**
      * The pick the map still has to move to, once: the shown place's, until the map has moved for it.
@@ -84,6 +89,19 @@ data class SearchState(
             }
 
     val searching: Boolean get() = photon == SourceState.Loading || pinakes == SourceState.Loading
+
+    /**
+     * "Search this area" ([SearchController.searchThisArea]) is offered: the results of a text search
+     * are on the map and the user has moved it since they were asked for. Not for typed coordinates or
+     * a recent place opened again (no source was asked: there is no text to search the area for).
+     */
+    val canSearchThisArea: Boolean
+        get() =
+            mode == SearchMode.Results &&
+                mapMovedSinceAsked &&
+                resultsAreCurrent &&
+                resultsQuery.isNotBlank() &&
+                (photon != SourceState.Idle || pinakes != SourceState.Idle)
 
     /** Neither source could be reached: search is offline. */
     val offline: Boolean get() = photon == SourceState.Unreachable && pinakes == SourceState.Unreachable
@@ -237,6 +255,31 @@ class SearchController(
      */
     fun resultsFitted(query: String) = _state.update { it.copy(fittedQuery = query.trim()) }
 
+    /**
+     * The user moved the map (a gesture: the map's own moves to a pick or to fit the results do not
+     * count). Called by the map; while search is open, the map in view is then no longer the area
+     * searched, and the results offer to search it ([SearchState.canSearchThisArea]).
+     */
+    fun mapMovedByUser() =
+        _state.update { if (it.mode == SearchMode.Idle || it.mapMovedSinceAsked) it else it.copy(mapMovedSinceAsked = true) }
+
+    /**
+     * "Search this area": the results' text asked again, at once, for [area] (the map the user moved
+     * to). The results stay shown until the new answers come, and the map stays where the user put
+     * it: the text counts as fitted ([SearchState.resultsToFit]), also when its first results had no
+     * point to fit. Asks nothing unless
+     * [SearchState.canSearchThisArea].
+     */
+    fun searchThisArea(area: SearchArea) {
+        val s = state.value
+        if (!s.canSearchThisArea) return
+        val text = s.resultsQuery.trim()
+        val searchText = (parseGeoInput(text, area.centre) as? GeoInput.Query)?.text ?: text
+        cancelSearch()
+        _state.update { it.copy(mapMovedSinceAsked = false, fittedQuery = text) }
+        startSearch(searchText, area, wait = false)
+    }
+
     /** A recent search was picked: a place opens again, a text is searched again. */
     fun selectRecent(
         entry: RecentSearch,
@@ -381,7 +424,10 @@ class SearchController(
         val viewState = if (area.viewToAsk != null) SourceState.Loading else SourceState.Idle
         val answers = MutableStateFlow(Answers(SourceAnswers(inViewState = viewState), SourceAnswers(inViewState = viewState)))
         // Only if the text is still the same: a search cancelled in between must not leave a spinner.
-        _state.update { if (it.stillFor(query)) it.copy(photon = SourceState.Loading, pinakes = SourceState.Loading) else it }
+        // From here the results answer the map as it is now, until the user moves it.
+        _state.update {
+            if (it.stillFor(query)) it.copy(photon = SourceState.Loading, pinakes = SourceState.Loading, mapMovedSinceAsked = false) else it
+        }
 
         fun publish(a: Answers) {
             _state.update {
