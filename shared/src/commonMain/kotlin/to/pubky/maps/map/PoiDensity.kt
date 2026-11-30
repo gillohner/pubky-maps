@@ -155,8 +155,9 @@ private fun asksForRank(expression: JsonElement): Boolean =
         (expression == expr("get", "rank") || expression.any(::asksForRank))
 
 /**
- * The ids of the layers the app adds to a base style start with this; they are not the style's
- * own when the map reads what the style draws ([addedPoisOf]).
+ * The ids of the layers the app adds on the base map's points of interest (the highlights of Pubky
+ * places, [addedPoiLayers]) start with this; they are not the style's own when the map reads what
+ * the style draws ([addedPoisOf]).
  */
 internal const val APP_LAYER_PREFIX = "pubky-"
 
@@ -233,8 +234,9 @@ private val libertyIcon =
 /**
  * OpenFreeMap Liberty's 4 layers of points of interest (`poi_r20`, `poi_r7`, `poi_r1`, `poi_transit`)
  * with the edits [poiDensityEdits] makes to Liberty's own: the same points, icons (the dark style
- * loads Liberty's sprite) and names, from the same zooms; only their colours are the map's
- * (MapPoiDensity.kt), so that they read on a dark map.
+ * loads Liberty's sprite) and names, from the same zooms. The map gives them their colours, so that
+ * they read on a dark map, and the style's font (MapPoiDensity.kt); the stations are sorted by rank
+ * too, and keep their name as Liberty's do (no icon without its name).
  */
 val addedPoiLayers: List<AddedPoiLayer> =
     listOf(

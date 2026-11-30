@@ -361,7 +361,7 @@ it. The app sets the rank as the layers' `symbol-sort-key`, so collisions keep t
 points, and a name with no room leaves its icon on the map. OpenFreeMap's dark style draws no
 points of interest of its own, though its tiles hold them: on it (and on any style of OpenMapTiles'
 schema that draws none) the app adds Liberty's four layers of points of interest with these zooms,
-the same icons (both styles load OpenFreeMap's sprite) and names in light grey, under the style's
+the same icons (both styles load OpenFreeMap's sprite) and names in grey, under the style's
 road names. VersaTiles' styles keep their own zooms.
 
 The map also shows the places people referenced on Pubky (from zoom 12, from Pinakes, clustered):

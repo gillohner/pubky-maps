@@ -132,8 +132,9 @@ private fun AddedPoiLayers(
             textHaloBlur = const(0.5.dp),
             textAnchor = const(if (layer.beside) SymbolAnchor.Left else SymbolAnchor.Top),
             textOffset = if (layer.beside) textOffset(0.9.em, 0.em) else textOffset(0.em, 0.6.em),
-            // A name with no room leaves its icon on the map, as on the light map ([poiDensityEdits]).
-            textOptional = const(true),
+            // A name with no room leaves its icon on the map, as on the light map ([poiDensityEdits]);
+            // a station shows both or neither, as Liberty's `poi_transit`.
+            textOptional = const(!layer.beside),
         )
     }
 }

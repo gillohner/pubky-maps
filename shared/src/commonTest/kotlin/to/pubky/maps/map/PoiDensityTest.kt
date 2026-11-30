@@ -13,6 +13,10 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import okio.FileSystem
 import okio.Path.Companion.toPath
+import org.maplibre.compose.expressions.dsl.const
+import org.maplibre.compose.expressions.value.BooleanValue
+import org.maplibre.compose.expressions.value.FloatValue
+import org.maplibre.compose.expressions.value.StringValue
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
@@ -244,6 +248,14 @@ class PoiDensityTest {
         }
         assertEquals(edits.getValue("poi_r20").layout["icon-size"], addedPoiLayers.first().iconSize)
         assertEquals(own.getValue("poi_transit")["layout"]!!.jsonObject["icon-size"], addedPoiLayers.last().iconSize)
+    }
+
+    @Test
+    fun aNumberOfTheStyleReachesTheMapAsANumber() {
+        // The stations' icon size 0.7: as the text "0.7", MapLibre would refuse it and draw them at 1.
+        assertEquals(const(0.7f), expressionOf<FloatValue>(addedPoiLayers.last().iconSize))
+        assertEquals(const(true), expressionOf<BooleanValue>(JsonPrimitive(true)))
+        assertEquals(const("cafe"), expressionOf<StringValue>(JsonPrimitive("cafe")))
     }
 
     /** The same as Liberty's own layers draw it. */

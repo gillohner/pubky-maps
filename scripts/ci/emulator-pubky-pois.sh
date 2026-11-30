@@ -223,9 +223,10 @@ open_at pois-z12-light 12 47.3781008 8.5393635
 
 adb shell cmd uimode night yes
 open_at pois-z16-dark 16
-expect_badge pois-z16-dark
+# As on the light map, ~400 points of interest per screen now: the highlight waits for the map to be idle.
+again pois-z16-dark expect_badge pois-z16-dark
 expect_name '#4db6ac' pois-z16-dark
-again pois-z16-dark expect_dense pois-z16-dark
+expect_dense pois-z16-dark
 adb shell cmd uimode night no
 
 # A tap on the highlight (the ring around the map's own icon) opens the place's page (the Pinakes place).

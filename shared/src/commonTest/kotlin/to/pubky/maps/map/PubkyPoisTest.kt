@@ -193,16 +193,14 @@ class PubkyPoisTest {
         assertNull(tileIdOf(null))
     }
 
-    private fun layersOf(name: String): List<StyleLayerRef> = recordedStyleLayers(name)
-
     @Test
     fun zoomedOutTheHighlightsGoUnderTheLowestLayerOfPlaceNames() {
         // The place names are the top layers of each default style, over its points of interest and
         // road names: OpenFreeMap's (OpenMapTiles' `place`) and VersaTiles' (Shortbread's `place_labels`).
-        assertEquals("label_other", placeNamesLayerOf(layersOf("liberty")))
-        assertEquals("place_other", placeNamesLayerOf(layersOf("dark")))
-        assertEquals("label-place-neighbourhood", placeNamesLayerOf(layersOf("colorful")))
-        assertEquals("label-place-neighbourhood", placeNamesLayerOf(layersOf("colorful-dark")))
+        assertEquals("label_other", placeNamesLayerOf(recordedStyleLayers("liberty")))
+        assertEquals("place_other", placeNamesLayerOf(recordedStyleLayers("dark")))
+        assertEquals("label-place-neighbourhood", placeNamesLayerOf(recordedStyleLayers("colorful")))
+        assertEquals("label-place-neighbourhood", placeNamesLayerOf(recordedStyleLayers("colorful-dark")))
         // Only a symbol layer of names of places counts, the lowest of them.
         assertEquals(
             "place_other",
@@ -223,11 +221,11 @@ class PubkyPoisTest {
 
     @Test
     fun streetPhotoLinesGoUnderTheLowestLabelLayer() {
-        val labels = lowestLabelLayerOf(layersOf("liberty"))
+        val labels = lowestLabelLayerOf(recordedStyleLayers("liberty"))
         assertNotNull(labels)
-        val ids = layersOf("liberty").map { it.id }
+        val ids = recordedStyleLayers("liberty").map { it.id }
         // Every label of the style is drawn over the lines, and every other layer under them.
-        assertEquals(layersOf("liberty").filter { it.type == "symbol" }.minOf { ids.indexOf(it.id) }, ids.indexOf(labels))
+        assertEquals(recordedStyleLayers("liberty").filter { it.type == "symbol" }.minOf { ids.indexOf(it.id) }, ids.indexOf(labels))
         assertEquals(
             "road-name",
             lowestLabelLayerOf(
