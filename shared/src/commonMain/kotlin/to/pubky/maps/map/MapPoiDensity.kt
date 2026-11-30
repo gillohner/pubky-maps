@@ -11,7 +11,7 @@ import org.maplibre.compose.map.MapState
 import org.maplibre.compose.map.StyleLoadState
 
 /**
- * Draws the base map's points of interest sooner ([poiDensityEdits]) each time a style is in
+ * Draws the base map's points of interest from lower zooms ([poiDensityEdits]) each time a style is in
  * place: the edits last as long as that style, so the other theme or the next server of the list
  * gets its own. A style the edits do not fit (another schema, a filter the map cannot read) is left
  * as it is.
@@ -26,22 +26,21 @@ internal fun DensePois(mapState: MapState) {
 
 private suspend fun MapState.drawPoisSooner() {
     try {
+        // The handles of this style: one of a style replaced meanwhile writes nothing.
+        val layers = style.layers.filter { it.type == "symbol" && it.sourceLayer == OMT_POI_LAYER }.associateBy { it.id }
         val specs =
-            style.layers
-                .filter { it.type == "symbol" && it.sourceLayer == OMT_POI_LAYER }
-                .map { layer ->
-                    PoiLayerSpec(
-                        id = layer.id,
-                        type = layer.type,
-                        sourceLayer = layer.sourceLayer,
-                        minZoom = (layer.getProperty("minzoom") as? JsonPrimitive)?.doubleOrNull,
-                        filter = layer.getProperty("filter"),
-                        iconSize = layer.getProperty("icon-size"),
-                    )
-                }
+            layers.values.map { layer ->
+                PoiLayerSpec(
+                    id = layer.id,
+                    type = layer.type,
+                    sourceLayer = layer.sourceLayer,
+                    minZoom = (layer.getProperty("minzoom") as? JsonPrimitive)?.doubleOrNull,
+                    filter = layer.getProperty("filter"),
+                    iconSize = layer.getProperty("icon-size"),
+                )
+            }
         for (edit in poiDensityEdits(specs)) {
-            // Null once the style changed under the read: the next style is edited when it is ready.
-            val layer = style.layers[edit.id]?.asMutable ?: continue
+            val layer = layers[edit.id]?.asMutable ?: continue
             layer.setRootProperty("filter", edit.filter)
             layer.setRootProperty("minzoom", JsonPrimitive(edit.minZoom))
             for ((name, value) in edit.layout) layer.setLayoutProperty(name, value)

@@ -15,8 +15,8 @@
 # and ferry terminals as points of interest, Zürich Hauptbahnhof (node 1236383343, a recorded Pinakes
 # place) is highlighted too: the style's own train icon in the teal ring, where it was a dot before.
 # On the light map the base map's own points of interest of rank 20 and more (restaurants, cafés,
-# shops) are drawn from zoom 16 (expect_dense). Screenshots at zoom 16, 15, 14, 13 and 12 are kept
-# for a look.
+# shops) are drawn from zoom 16 (expect_dense). Screenshots at zoom 16, 14, 13 and 12 are kept for
+# a look.
 # Usage: emulator-pubky-pois.sh <apk> <out dir>
 set -euo pipefail
 
@@ -164,9 +164,14 @@ print(sum(float(subprocess.check_output([sys.executable, "-I", f"{here}/png_stat
 # not only the ranks Liberty draws there (1-19: stations, schools, a few shops). Liberty's food and
 # drink icons are orange (#D97200) and its shop icons purple (#5D60BE); in the old town at 16 they
 # covered 0.28 per mille of the map when only ranks 1-19 were drawn (the two highlighted cafés' cups),
-# and the restaurants, cafés and shops of rank 20 and more bring them to well over 1.
+# and the restaurants, cafés and shops of rank 20 and more bring them to well over 1. MapLibre
+# refusing the edited filter (it would keep Liberty's filter at the new minzoom: every parking and
+# waste basket of rank 20 and more from 15) shows in logcat as a write the layer "kept its previous".
 expect_dense() {
     local permille
+    if adb logcat -d | grep -E "Layer 'poi_r[0-9]+' .* kept its previous" > "$out/refused-poi-edits.txt"; then
+        fail "MapLibre refused an edit of the base map's points of interest ($(head -1 "$out/refused-poi-edits.txt"))"
+    fi
     permille=$(python3 -I -c '
 import sys
 sys.path.insert(0, sys.argv[1])
@@ -175,9 +180,9 @@ width, height, bpp, rows = png_stats.read_png(sys.argv[2])
 want = [bytes.fromhex(c) for c in ("d97200", "5d60be")]
 near = total = 0
 # The map between the search bar and the attribution.
-for y in range(int(0.1 * height), int(0.94 * height)):
+for y in range(int(0.1 * height), int(0.94 * height), 2):
     row = rows[y]
-    for x in range(width):
+    for x in range(0, width, 2):
         px = row[x * bpp : x * bpp + 3]
         total += 1
         near += any(all(abs(a - b) <= 12 for a, b in zip(px, c)) for c in want)
@@ -193,7 +198,6 @@ open_at pois-z16-light 16
 expect_ring pois-z16-light
 expect_name '#00695c' pois-z16-light
 expect_dense pois-z16-light
-open_at pois-z15-light 15
 open_at pois-z14-light 14
 open_at pois-z13-station 13 47.3781008 8.5393635
 expect_station pois-z13-station

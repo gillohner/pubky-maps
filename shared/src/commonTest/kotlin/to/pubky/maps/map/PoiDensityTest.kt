@@ -97,13 +97,33 @@ class PoiDensityTest {
     fun unnamedPointsShowFromSeventeenAndStreetFurnitureFromEighteen() {
         assertEquals(17, firstZoom(poi("parking", 120, name = null), liberty))
         assertEquals(17, firstZoom(poi("drinking_water", 300, name = null), liberty))
-        // An unnamed one of a top rank waits too.
-        assertEquals(17, firstZoom(poi("post", 15, name = null, subclass = "post_box"), liberty))
+        // An unnamed one of a top rank keeps Liberty's zoom: a lone viewpoint or shelter in the country.
+        assertEquals(16, firstZoom(poi("post", 15, name = null, subclass = "post_box"), liberty))
+        assertEquals(15, firstZoom(poi("viewpoint", 3, name = null), liberty))
         for (clutter in listOf("waste_basket", "bicycle_parking", "gate", "bollard")) {
             assertEquals(18, firstZoom(poi(clutter, 150, name = null), liberty), clutter)
         }
-        // By its subclass too, and also when it has a name.
+        // At every rank (Liberty: from 16 for this one), by its subclass too, and also when it has a name.
+        assertEquals(18, firstZoom(poi("gate", 12, name = null), liberty))
         assertEquals(18, firstZoom(poi("amenity", 150, name = "Bank", subclass = "bench"), liberty))
+    }
+
+    @Test
+    fun noPointShowsLaterThanLibertyHasItButStreetFurniture() {
+        for (cls in listOf("restaurant", "shop", "parking", "shelter", "railway", "waste_basket", "bench")) {
+            for (rank in listOf(1, 6, 7, 19, 20, 60, 400)) {
+                for (name in listOf("A", null)) {
+                    val feature = poi(cls, rank, name)
+                    val before = firstZoomBefore(feature)!!
+                    val after = firstZoom(feature, liberty)!!
+                    if (cls in POI_CLUTTER) {
+                        assertEquals(18, after, "$cls $rank $name")
+                    } else {
+                        assertTrue(after <= before, "$cls $rank $name: $after after $before")
+                    }
+                }
+            }
+        }
     }
 
     @Test
@@ -145,7 +165,7 @@ class PoiDensityTest {
     }
 
     @Test
-    fun pointsOfZurichMainStationsTileComeSooner() {
+    fun pointsOfZurichMainStationsTileShowFromTheseZooms() {
         // Counts of OpenFreeMap's tile 14/8580/5737 (2026-11-22): Liberty's layers would draw 684 of
         // its 9,248 points at 16; the edited ones 4,696 (every named one but street furniture).
         val tile =

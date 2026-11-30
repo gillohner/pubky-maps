@@ -15,10 +15,10 @@ const val POI_TOP_RANK = 20
 /** From this zoom every named point of interest but [POI_CLUTTER] (Liberty: rank 20 and more from 17). */
 const val POI_NAMED_FROM_ZOOM = 16.0
 
-/** From this zoom the unnamed ones too, with a smaller icon ([POI_UNNAMED_ICON_SCALE]). */
+/** From this zoom the unnamed ones too (or from the style's zoom, if sooner), with a smaller icon ([POI_UNNAMED_ICON_SCALE]). */
 const val POI_UNNAMED_FROM_ZOOM = 17.0
 
-/** From this zoom also [POI_CLUTTER], as the style's own filter has it. */
+/** From this zoom also [POI_CLUTTER] (Liberty: from 15, 16 or 17 by its rank), as the style's own filter has it. */
 const val POI_CLUTTER_FROM_ZOOM = 18.0
 
 /** The icon of an unnamed point of interest against a named one's: a parking or a fountain is less in the way. */
@@ -53,8 +53,8 @@ data class PoiLayerEdit(
 )
 
 /**
- * The edits that draw the base map's ranked points of interest sooner ([POI_TOP_FROM_ZOOM] to
- * [POI_CLUTTER_FROM_ZOOM]), for each symbol layer of [layers] on OpenMapTiles' `poi` source layer
+ * The edits that draw the base map's ranked points of interest from lower zooms, by zoom bands
+ * ([POI_TOP_FROM_ZOOM] to [POI_CLUTTER_FROM_ZOOM]), for each symbol layer of [layers] on OpenMapTiles' `poi` source layer
  * that the style draws from [POI_TOP_FROM_ZOOM] or later and whose filter (an expression) asks for
  * a `rank`: OpenFreeMap Liberty's `poi_r1`, `poi_r7` and `poi_r20`. Its own filter still applies at
  * every zoom; a layer drawn sooner already (Liberty's `poi_transit`), a style with other source
@@ -65,11 +65,12 @@ data class PoiLayerEdit(
  * stations, schools, hospitals; then shops, food and drink; unnamed ones and street furniture
  * last). Liberty draws ranks 1-6 from 15, 7-19 from 16 and the rest only from 17: at 16 in
  * Zürich's old town no café or restaurant showed. The style's own layers are kept (their icons,
- * fonts, colours, order), only drawn sooner.
+ * fonts, colours, order) and drawn from [POI_TOP_FROM_ZOOM]; from its own minzoom on a layer draws
+ * what it drew there, but [POI_CLUTTER], which waits for [POI_CLUTTER_FROM_ZOOM] at every rank.
  *
- * Collisions pick among the many points then in view: the rank is the layer's `symbol-sort-key`
- * (the most important point of a cell placed first), and a name with no room leaves its icon on
- * the map (`text-optional`), as the names of the base map's other layers do.
+ * Collisions pick among the many points then in view: the rank is set as the layer's
+ * `symbol-sort-key` (the most important point of a cell placed first), and a name with no room
+ * leaves its icon on the map (`text-optional`), as the names of the base map's other layers do.
  */
 fun poiDensityEdits(layers: List<PoiLayerSpec>): List<PoiLayerEdit> =
     layers
@@ -89,7 +90,7 @@ fun poiDensityEdits(layers: List<PoiLayerSpec>): List<PoiLayerEdit> =
                     put("text-optional", JsonPrimitive(true))
                     unnamedIconSize(layer.iconSize)?.let { put("icon-size", it) }
                 }
-            PoiLayerEdit(layer.id, POI_TOP_FROM_ZOOM, densityFilter(layer.filter!!), layout)
+            PoiLayerEdit(layer.id, POI_TOP_FROM_ZOOM, densityFilter(layer.filter!!, layer.minZoom!!), layout)
         }
 
 /** A point's rank; one without (no OpenMapTiles point has none) after every ranked one. */
@@ -108,21 +109,28 @@ private val notClutter =
     )
 
 /**
- * [own] narrowed by the zoom: a top-level `step` on the zoom, which MapLibre evaluates at the
- * tile's whole zoom, so an overzoomed tile of 14 shows at 16 what 16 shows.
+ * The filter of a layer whose filter was [own], drawn from [ownMinZoom]: a top-level `step` on the
+ * zoom, which MapLibre evaluates at the tile's whole zoom (an overzoomed tile of 14 shows at 16
+ * what 16 shows). Before [ownMinZoom], only the named points of the zoom's band; from it, every
+ * point of [own] but [POI_CLUTTER], so none shows later than the style has it but street furniture.
  */
-internal fun densityFilter(own: JsonElement): JsonElement =
-    expr(
+internal fun densityFilter(
+    own: JsonElement,
+    ownMinZoom: Double,
+): JsonElement {
+    val asOwn = expr("all", own, notClutter)
+    return expr(
         "step",
         expr("zoom"),
-        expr("all", own, named, notClutter, expr("<", rank, POI_TOP_RANK)),
+        if (ownMinZoom <= POI_TOP_FROM_ZOOM) asOwn else expr("all", own, named, notClutter, expr("<", rank, POI_TOP_RANK)),
         POI_NAMED_FROM_ZOOM,
-        expr("all", own, named, notClutter),
+        if (ownMinZoom <= POI_NAMED_FROM_ZOOM) asOwn else expr("all", own, named, notClutter),
         POI_UNNAMED_FROM_ZOOM,
-        expr("all", own, notClutter),
+        asOwn,
         POI_CLUTTER_FROM_ZOOM,
         own,
     )
+}
 
 /** Whether [filter] is one [densityFilter] made: the edit is made once per loaded style. */
 private fun isDensityFilter(filter: JsonArray): Boolean =
