@@ -91,6 +91,11 @@ class WriteController(
      * another app's posts in a collection do (the collections folder is shared with pubky.app).
      */
     private val webPages: WebPagePlaces,
+    /**
+     * Names the places of the user's homeserver data this phone knows no name for ([namelessPlaces]);
+     * without it they are named by their link.
+     */
+    private val cards: PlaceCards? = null,
     /** Waits between attempts while offline; the last one repeats. */
     private val retryDelays: List<Duration> = listOf(15.seconds, 30.seconds, 60.seconds, 120.seconds, 300.seconds),
 ) {
@@ -181,6 +186,22 @@ class WriteController(
     /** Counts the page checks: only the answers of the latest one are applied. */
     private var pagesChecks = 0
 
+    /**
+     * The places of this account a server answered a card read for in this process ([nameMissing]):
+     * not asked again until the next start, also when the card named nothing.
+     */
+    private var cardsAsked: Set<String> = emptySet()
+
+    /** Reads the cards of nameless places ([nameMissing]). */
+    private var namesJob: Job? = null
+
+    /**
+     * Counts the rounds of [nameMissing]; [namesReading] holds the one running until its answers are
+     * applied on the queue (not only while its job runs), so a round starts only after the last one's.
+     */
+    private var namesRound = 0
+    private var namesReading = false
+
     /** Counts sign-ins and sign-outs: a result is applied only for the account it was made for. */
     private var generation = 0
 
@@ -212,6 +233,8 @@ class WriteController(
             enqueue {
                 if (core == null) core = built
                 publish()
+                // The places are compared as the core spells them: the names wait for it.
+                nameMissing()
             }
         }
         scope.launch { account.collect { state -> enqueue { accountChanged(state) } } }
@@ -660,6 +683,11 @@ class WriteController(
             pagesJob?.cancel()
             pagesJob = null
             pagesChecks++
+            namesJob?.cancel()
+            namesJob = null
+            namesRound++
+            namesReading = false
+            cardsAsked = emptySet()
             notPlacePages = emptySet()
             editedLists = emptySet()
             confirmed = emptyList()
@@ -697,6 +725,7 @@ class WriteController(
         if (canSend()) {
             send()
             if (!listsTried) loadLists()
+            nameMissing()
         }
     }
 
@@ -940,6 +969,7 @@ class WriteController(
         // page says they may be out of date.
         listsLoaded = scans.all { (_, scan) -> scan != null && scan.unreadPostIds.isEmpty() }
         publish()
+        nameMissing()
     }
 
     /**
@@ -975,6 +1005,67 @@ class WriteController(
                     }
                 }
             }
+    }
+
+    // --- Names ------------------------------------------------------------------------------
+
+    /**
+     * Reads the cards of the places the user's homeserver data holds without a name ([namelessPlaces]:
+     * bookmarked, tagged or collected on another phone, in another app or before the app was installed
+     * again), [NAME_READS_PER_ROUND] at a time, and keeps their names (and a bookmark's point, for its
+     * pin) as a place page's would be kept, so the Bookmarks and Account pages name them and not
+     * "OpenStreetMap node 123". The bookmarks are private, but Pinakes is asked about each of them anyway
+     * when its page opens, and the web pages among them at each refresh ([webPages]). Online only;
+     * a place no server answered for is asked again at the next account change.
+     */
+    private fun nameMissing() {
+        val cards = cards ?: return
+        if (namesReading || core == null || !canSend()) return
+        val missing = namelessPlaces(mutableOwn.value).filterNot { it in cardsAsked }.take(NAME_READS_PER_ROUND)
+        if (missing.isEmpty()) return
+        val round = ++namesRound
+        namesReading = true
+        namesJob =
+            scope.launch {
+                // Also an Error: the round must end on the queue, or no other would start.
+                val found = attempt { readNames(missing, cards) }.getOrNull().orEmpty()
+                enqueue { namesRead(found, done = found.size == missing.size, round) }
+            }
+    }
+
+    private suspend fun namesRead(
+        found: Map<String, CardName>,
+        done: Boolean,
+        round: Int,
+    ) {
+        // A sign-in or sign-out since (it counts a round too): the answers are about another account's places.
+        if (round != namesRound) return
+        namesJob = null
+        namesReading = false
+        cardsAsked = cardsAsked + found.keys
+        val own = mutableOwn.value
+        val unplaced =
+            own.saved
+                .filter { it.kept != Kept.Phone && it.point == null }
+                .map { it.place }
+                .toSet()
+        var changed = false
+        found.forEach { (place, card) ->
+            // A name the user's page gave meanwhile stays.
+            if (card.name != null && place !in own.names) {
+                io { store.putLabel(place, card.name) }
+                labels = labels + (place to card.name)
+                changed = true
+            }
+            if (card.point != null && place in unplaced) {
+                io { store.putPoint(place, card.point) }
+                points = points + (place to card.point)
+                changed = true
+            }
+        }
+        if (changed) publish()
+        // The next round, unless a server stopped answering: then at the next account change.
+        if (done) nameMissing()
     }
 
     // --- State ------------------------------------------------------------------------------

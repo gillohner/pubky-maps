@@ -19,7 +19,8 @@ import java.util.UUID
  * The user's writes for the app process: the outbox and lists in the account cache's database
  * ([accountDriver], deleted at sign-out), what is kept on the phone only in its own database, and
  * photos waiting to be sent in the no-backup folder. Create it once per process. Collection items on
- * web pages that [webPages] says are not places show as other links.
+ * web pages that [webPages] says are not places show as other links; places of the account the phone
+ * knows no name for are named by [cards].
  */
 fun androidWriteController(
     context: Context,
@@ -29,6 +30,7 @@ fun androidWriteController(
     core: SharedCore,
     settings: StateFlow<AppSettings?>,
     webPages: WebPagePlaces,
+    cards: PlaceCards,
 ): WriteController {
     val phoneDriver =
         AndroidSqliteDriver(PhoneDataDatabase.Schema, context, File(context.noBackupFilesDir, "phone-data.db").path)
@@ -45,6 +47,7 @@ fun androidWriteController(
         io = Dispatchers.IO,
         now = System::currentTimeMillis,
         webPages = webPages,
+        cards = cards,
     )
 }
 
