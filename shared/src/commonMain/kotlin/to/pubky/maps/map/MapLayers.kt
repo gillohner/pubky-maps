@@ -60,6 +60,8 @@ internal fun MapLayersPanel(
     ui: MapLayersUi,
     onClose: () -> Unit,
     modifier: Modifier = Modifier,
+    /** The map's snackbars, drawn above the panel while it is open so they stay in sight and in TalkBack's reach. */
+    snackbars: @Composable () -> Unit = {},
 ) {
     Box(modifier.fillMaxSize()) {
         // The shade: a tap closes the panel. TalkBack closes it with Close or Back, so it is no stop.
@@ -70,31 +72,42 @@ internal fun MapLayersPanel(
                 .pointerInput(onClose) { detectTapGestures { onClose() } }
                 .clearAndSetSemantics {},
         )
-        Surface(
-            modifier =
-                Modifier
-                    .align(Alignment.BottomCenter)
-                    .widthIn(max = 640.dp)
-                    .fillMaxWidth()
-                    .semantics { paneTitle = "Map layers" },
-            shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
-            color = MaterialTheme.colorScheme.surfaceContainerLow,
-            shadowElevation = 3.dp,
-        ) {
-            Column(Modifier.windowInsetsPadding(WindowInsets.navigationBars).padding(bottom = 16.dp)) {
-                Row(
-                    Modifier.padding(start = 24.dp, end = 12.dp, top = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(
-                        "Map layers",
-                        style = MaterialTheme.typography.titleLarge,
-                        modifier = Modifier.weight(1f).semantics { heading() },
-                    )
-                    IconButton(onClick = onClose) { Icon(AppIcons.Close, contentDescription = "Close") }
-                }
-                StreetPhotosLayerRow(ui)
+        Column(Modifier.align(Alignment.BottomCenter), horizontalAlignment = Alignment.CenterHorizontally) {
+            snackbars()
+            MapLayersSheet(ui, onClose)
+        }
+    }
+}
+
+/** The panel itself: its title with Close, then the layers' switches. */
+@Composable
+private fun MapLayersSheet(
+    ui: MapLayersUi,
+    onClose: () -> Unit,
+) {
+    Surface(
+        modifier =
+            Modifier
+                .widthIn(max = 640.dp)
+                .fillMaxWidth()
+                .semantics { paneTitle = "Map layers" },
+        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        shadowElevation = 3.dp,
+    ) {
+        Column(Modifier.windowInsetsPadding(WindowInsets.navigationBars).padding(bottom = 16.dp)) {
+            Row(
+                Modifier.padding(start = 24.dp, end = 12.dp, top = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    "Map layers",
+                    style = MaterialTheme.typography.titleLarge,
+                    modifier = Modifier.weight(1f).semantics { heading() },
+                )
+                IconButton(onClick = onClose) { Icon(AppIcons.Close, contentDescription = "Close") }
             }
+            StreetPhotosLayerRow(ui)
         }
     }
 }

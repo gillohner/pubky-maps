@@ -23,6 +23,7 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonObject
+import to.pubky.maps.config.ServerUrl
 import to.pubky.maps.search.SearchHttpException
 import to.pubky.maps.search.ServerFallback
 import to.pubky.maps.search.SourceAnswer
@@ -78,8 +79,9 @@ fun panoramaxStyleUrl(server: String): String = URLBuilder(server).apply { appen
 
 /**
  * The photo tiles a Panoramax map style names: the vector source its `sequences` layer draws from,
- * at its first http(s) tile address that has `{z}`, `{x}` and `{y}`. Throws when the style has none,
- * so the next server is asked.
+ * at its first tile address that has `{z}`, `{x}` and `{y}` and that the app may load (https://, or
+ * http:// only for [ServerUrl.cleartextHosts], as the network security config allows). Throws when
+ * the style has none, so the next server is asked.
  */
 fun parsePanoramaxStyle(
     json: String,
@@ -98,7 +100,7 @@ fun parsePanoramaxStyle(
         (source["tiles"] as? JsonArray)
             ?.mapNotNull { (it as? JsonPrimitive)?.contentOrNull }
             ?.firstOrNull { url ->
-                (url.startsWith("https://") || url.startsWith("http://")) && "{z}" in url && "{x}" in url && "{y}" in url
+                ServerUrl.parse(url) is ServerUrl.Valid && "{z}" in url && "{x}" in url && "{y}" in url
             } ?: throw IllegalArgumentException("No tile address")
     val maxZoom = (source["maxzoom"] as? JsonPrimitive)?.intOrNull?.coerceIn(0, MAX_TILE_ZOOM) ?: DEFAULT_MAX_ZOOM
     return StreetPhotoTiles(tiles, maxZoom, server)

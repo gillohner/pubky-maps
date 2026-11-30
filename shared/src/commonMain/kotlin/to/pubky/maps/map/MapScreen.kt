@@ -157,8 +157,9 @@ fun MapScreen(
     layers: MapLayersUi? = null,
     map: @Composable () -> Unit,
 ) {
-    // Kept on rotation, as Google Maps keeps its Layers sheet open; closed when guidance or the area
-    // picker takes the map, so it does not come back over the map after them.
+    // Kept on rotation, as Google Maps keeps its Layers sheet open; closed when guidance, the area
+    // picker or a phone's sheet takes the map (a rotation to portrait beside a place, a link opening a
+    // place), so it does not come back over the map after them and the map's messages have one host.
     var layersOpen by rememberSaveable { mutableStateOf(false) }
     val mapTaken = guidance != null || areaPicker != null
     LaunchedEffect(mapTaken) { if (mapTaken) layersOpen = false }
@@ -193,7 +194,9 @@ fun MapScreen(
             return@BoxWithConstraints
         }
         StatusBarScrim()
-        val layersShown = layers != null && layersOpen
+        val sheetTakesMap = sheetShown || pageSheet
+        LaunchedEffect(sheetTakesMap) { if (sheetTakesMap) layersOpen = false }
+        val layersShown = layers != null && layersOpen && !sheetTakesMap
         BoxWithConstraints(
             Modifier
                 .fillMaxSize()
@@ -286,6 +289,8 @@ fun MapScreen(
                         onMyLocation,
                         snackbarHostState,
                         creditsStart = if (pagePanel) SidePanelWidth + MapControlMargin else 0.dp,
+                        // The open layers panel shows them over itself, where they are seen and TalkBack reaches them.
+                        snackbars = !layersShown,
                         layers = layers,
                         onOpenLayers = { layersOpen = true },
                     )
@@ -348,9 +353,15 @@ fun MapScreen(
         }
         // Over everything else, as a modal sheet; opened from the Layers button, which shows where my
         // location does not ride on a sheet (the map alone, with a place card, beside a tablet's panel).
-        if (layers != null && layersOpen) {
+        if (layers != null && layersShown) {
             SystemBack { layersOpen = false }
-            MapLayersPanel(layers, onClose = { layersOpen = false })
+            MapLayersPanel(
+                layers,
+                onClose = { layersOpen = false },
+                snackbars = {
+                    SnackbarHost(snackbarHostState, Modifier.padding(horizontal = MapControlMargin).padding(bottom = MapControlMargin))
+                },
+            )
         }
     }
 }
@@ -446,7 +457,7 @@ private fun BottomControls(
     onMyLocation: () -> Unit,
     snackbarHostState: SnackbarHostState,
     creditsStart: Dp = 0.dp,
-    /** False where the screen shows its snackbars elsewhere (the place sheet has its own host). */
+    /** False where the screen shows its snackbars elsewhere (the place sheet and the layers panel have their own host). */
     snackbars: Boolean = true,
     layers: MapLayersUi? = null,
     onOpenLayers: () -> Unit = {},

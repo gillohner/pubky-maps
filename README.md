@@ -280,9 +280,11 @@ results or place sheet: the map alone, with a place card, beside a tablet's pane
 kept in the settings). On, the map draws where Panoramax has photos as Panoramax' viewer does: an
 orange line along each sequence from zoom 7 and each photo's point from zoom 16, over the base map's
 roads and areas but under its labels, the route and pins, and the credits name Panoramax. While the
-panel is open the controls behind it are out of TalkBack's reach; the Layers button says
+panel is open the controls behind it are out of TalkBack's reach and the map's messages show just
+above it; the Layers button says
 "Street-level photos on" while the layer is on. The tiles come from the first server of
-the Panoramax list whose map style (`/api/map/style.json`) names them, asked once per list while the
+the Panoramax list whose map style (`/api/map/style.json`) names them over https (plain http only on
+the phone itself, as the app allows), asked once per list while the
 app runs (MapLibre does not tell when tiles fail, so a server whose style answered keeps the layer);
 the server learns the tiles the map shows, as the map style's server does. When no server answers, the map's line names street-level photos and the panel says so with Try again; switched off,
 nothing is asked and the line goes. Taps on the lines go through to the map.

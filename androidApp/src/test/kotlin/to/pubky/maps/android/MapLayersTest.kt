@@ -5,6 +5,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -17,13 +18,16 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.click
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isToggleable
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
@@ -31,7 +35,11 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
 import com.github.takahirom.roborazzi.ExperimentalRoborazziApi
 import com.github.takahirom.roborazzi.captureScreenRoboImage
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -44,6 +52,7 @@ import to.pubky.maps.map.MapLayersUi
 import to.pubky.maps.map.MapScreen
 import to.pubky.maps.map.MapSearch
 import to.pubky.maps.search.SearchActions
+import to.pubky.maps.search.SearchMode
 import to.pubky.maps.search.SearchState
 import to.pubky.maps.ui.PubkyMapsTheme
 
@@ -64,6 +73,8 @@ class MapLayersTest {
     private var unreachable by mutableStateOf(false)
     private val switched = mutableListOf<Boolean>()
     private var retries = 0
+    private val snackbars = SnackbarHostState()
+    private var searchState by mutableStateOf(SearchState())
 
     private fun show(layers: Boolean = true) {
         compose.setContent {
@@ -79,7 +90,8 @@ class MapLayersTest {
                     onRetryMap = {},
                     onMyLocation = {},
                     onOpenSettings = {},
-                    search = MapSearch(SearchState(), recents = emptyList(), userLocation = null, actions = SearchActions()),
+                    snackbarHostState = snackbars,
+                    search = MapSearch(searchState, recents = emptyList(), userLocation = null, actions = SearchActions()),
                     layers =
                         if (layers) {
                             MapLayersUi(
@@ -184,6 +196,38 @@ class MapLayersTest {
         layerSwitch.performClick()
         compose.onNodeWithText("Can't reach Panoramax").assertDoesNotExist()
         compose.onNodeWithText("Try again").assertDoesNotExist()
+    }
+
+    @Test
+    fun aSnackbarWhileThePanelIsOpenShowsOverItWithinTalkBacksReach() {
+        show()
+        openLayers()
+        compose.runOnIdle { CoroutineScope(Dispatchers.Main).launch { snackbars.showSnackbar("Couldn't share the place") } }
+        compose.waitForIdle()
+        // One host draws it, above the panel's title, not hidden under the shade with the map's controls.
+        compose.onAllNodesWithText("Couldn't share the place").assertCountEquals(1)
+        val snackbar = compose.onNodeWithText("Couldn't share the place").assertIsDisplayed().getUnclippedBoundsInRoot()
+        val title = compose.onNodeWithText("Map layers").getUnclippedBoundsInRoot()
+        assertTrue(snackbar.bottom <= title.top)
+        captureScreenRoboImage("screenshots/map-layers-snackbar-phone-light.png")
+    }
+
+    @Test
+    fun aPhonesResultsSheetTakingTheMapClosesThePanelAndKeepsOneSnackbarHost() {
+        show()
+        openLayers()
+        compose.onNodeWithText("Map layers").assertIsDisplayed()
+        // As when a phone turns to portrait beside the results panel: the sheet takes the map.
+        searchState = SearchState(mode = SearchMode.Results, query = "Cafe", resultsQuery = "Cafe")
+        compose.waitForIdle()
+        compose.onNodeWithText("Map layers").assertDoesNotExist()
+        compose.runOnIdle { CoroutineScope(Dispatchers.Main).launch { snackbars.showSnackbar("Couldn't share the place") } }
+        compose.waitForIdle()
+        compose.onAllNodesWithText("Couldn't share the place").assertCountEquals(1)
+        // Closed, not hidden: it does not come back over the map once the sheet goes.
+        searchState = SearchState()
+        compose.waitForIdle()
+        compose.onNodeWithText("Map layers").assertDoesNotExist()
     }
 
     @Test

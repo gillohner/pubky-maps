@@ -54,7 +54,9 @@ class StreetPhotoLayerTest {
         val raster = style(type = "raster")
         val noPlaceholders = style(tiles = """["https://a.test/tiles.mvt"]""")
         val appScheme = style(tiles = """["file:///sdcard/{z}/{x}/{y}.mvt"]""")
-        for (answer in listOf(noSequences, raster, noPlaceholders, appScheme, "<html>Welcome</html>")) {
+        // The network security config refuses cleartext to any host but the phone itself.
+        val cleartext = style(tiles = """["http://a.test/{z}/{x}/{y}.mvt"]""")
+        for (answer in listOf(noSequences, raster, noPlaceholders, appScheme, cleartext, "<html>Welcome</html>")) {
             assertFailsWith<Exception>(answer) { parsePanoramaxStyle(answer, federation) }
         }
     }
@@ -67,6 +69,16 @@ class StreetPhotoLayerTest {
                 "https://b.test",
             )
         assertEquals(StreetPhotoTiles("https://b.test/{z}/{x}/{y}.mvt", 15, "https://b.test"), tiles)
+    }
+
+    @Test
+    fun plainHttpTilesAreTakenOnlyFromThePhoneItself() {
+        val tiles =
+            parsePanoramaxStyle(
+                style(tiles = """["http://a.test/{z}/{x}/{y}.mvt", "http://127.0.0.1:8080/{z}/{x}/{y}.mvt"]"""),
+                "http://127.0.0.1:8080",
+            )
+        assertEquals("http://127.0.0.1:8080/{z}/{x}/{y}.mvt", tiles.tiles)
     }
 
     @Test
