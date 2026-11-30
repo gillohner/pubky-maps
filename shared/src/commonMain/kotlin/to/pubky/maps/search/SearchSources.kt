@@ -14,6 +14,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import to.pubky.maps.place.GeoBox
 import kotlin.time.Clock
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
@@ -31,17 +32,22 @@ sealed interface SourceAnswer<out T> {
     data object Unreachable : SourceAnswer<Nothing>
 }
 
-/** The two online sources of search, each asked through its server list. */
+/**
+ * The two online sources of search, each asked through its server list: for places near the area's
+ * centre, or with [within] only for those inside that box (the map in view, [SearchArea.viewToAsk]).
+ */
 interface PlaceSearch {
     suspend fun photon(
         query: String,
         area: SearchArea,
+        within: GeoBox? = null,
     ): SourceAnswer<List<PhotonPlace>>
 
     suspend fun pinakes(
         query: String,
         area: SearchArea,
         viewer: String?,
+        within: GeoBox? = null,
     ): SourceAnswer<List<PinakesPlace>>
 }
 
@@ -72,9 +78,10 @@ class HttpPlaceSearch(
     override suspend fun photon(
         query: String,
         area: SearchArea,
+        within: GeoBox?,
     ): SourceAnswer<List<PhotonPlace>> =
         photonFallback.first(photonServers()) { server ->
-            val json = getText(photonSearchUrl(server, query, area, photonLanguage(language())))
+            val json = getText(photonSearchUrl(server, query, area, photonLanguage(language()), within = within))
             withContext(Dispatchers.Default) { parsePhoton(json) }
         }
 
@@ -82,9 +89,10 @@ class HttpPlaceSearch(
         query: String,
         area: SearchArea,
         viewer: String?,
+        within: GeoBox?,
     ): SourceAnswer<List<PinakesPlace>> =
         pinakesFallback.first(pinakesServers()) { server ->
-            val json = getText(pinakesSearchUrl(server, query, area, viewer))
+            val json = getText(pinakesSearchUrl(server, query, area, viewer, within = within))
             withContext(Dispatchers.Default) { parsePinakes(json) }
         }
 
@@ -100,6 +108,51 @@ class HttpPlaceSearch(
         }
         return response.bodyAsText()
     }
+}
+
+/**
+ * Photon's answers for the view and near it as one list: the view's, then the near ones it does not
+ * hold (the same OSM element, or a piece of the same street, see [parsePhoton]); a place in both keeps
+ * its better position.
+ */
+internal fun mergePhotonAnswers(
+    inView: List<PhotonPlace>,
+    near: List<PhotonPlace>,
+): List<PhotonPlace> {
+    val rows = inView.toMutableList()
+    for (place in near) {
+        val i = rows.indexOfFirst { it.samePlaceAs(place) }
+        if (i < 0) rows += place else rows[i] = rows[i].copy(rank = minOf(rows[i].rank, place.rank))
+    }
+    return rows
+}
+
+private fun PhotonPlace.samePlaceAs(other: PhotonPlace): Boolean =
+    when {
+        osm != null && osm == other.osm -> {
+            true
+        }
+
+        type == "street" && other.type == "street" && name != null && other.name != null -> {
+            normalizeForMatch(name) == normalizeForMatch(other.name) && city == other.city
+        }
+
+        else -> {
+            osm == null && other.osm == null && title == other.title && point == other.point
+        }
+    }
+
+/** Pinakes' answers for the view and near it as one list: the view's, then the near cards it does not hold. */
+internal fun mergePinakesAnswers(
+    inView: List<PinakesPlace>,
+    near: List<PinakesPlace>,
+): List<PinakesPlace> {
+    val rows = inView.toMutableList()
+    for (card in near) {
+        val i = rows.indexOfFirst { it.uri == card.uri }
+        if (i < 0) rows += card else rows[i] = rows[i].copy(rank = minOf(rows[i].rank, card.rank))
+    }
+    return rows
 }
 
 /**

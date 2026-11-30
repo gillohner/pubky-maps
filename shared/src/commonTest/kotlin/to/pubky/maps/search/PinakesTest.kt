@@ -67,6 +67,16 @@ class PinakesTest {
     }
 
     @Test
+    fun theViewsSearchAsksForItsBoxInsteadOfARadius() {
+        // Pinakes answers 400 to bbox and near together.
+        val url = pinakesSearchUrl("https://pinakes.example.org", "cafe", Fixtures.zurich, viewer = null, within = Fixtures.oldTown)
+        assertEquals(
+            "https://pinakes.example.org/v1/search?q=cafe&type=Place&bbox=8.5418%2C47.3692%2C8.5462%2C47.3758&limit=10",
+            url,
+        )
+    }
+
+    @Test
     fun signedInSearchesRankWhatTheFollowedReferencedHigher() {
         val url =
             pinakesSearchUrl(

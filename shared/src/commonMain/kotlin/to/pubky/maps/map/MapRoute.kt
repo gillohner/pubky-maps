@@ -114,8 +114,8 @@ import to.pubky.maps.search.SearchMode
 import to.pubky.maps.search.SearchServices
 import to.pubky.maps.search.SearchState
 import to.pubky.maps.search.SourceState
-import to.pubky.maps.search.distanceMeters
 import to.pubky.maps.search.distanceText
+import to.pubky.maps.search.pointsToFit
 import to.pubky.maps.status.ServicePart
 import to.pubky.maps.ui.SystemBack
 import to.pubky.maps.ui.rememberSafeLinkOpener
@@ -933,14 +933,10 @@ private fun rememberMapSearch(
     // so marking the fit done does not cancel its animation.
     val shownResults = state.results.takeIf { state.mode == SearchMode.Results && state.resultsAreCurrent }
     LaunchedEffect(shownResults) {
-        val points = state.resultsToFit?.mapNotNull { it.place.point } ?: return@LaunchedEffect
+        val results = state.resultsToFit ?: return@LaunchedEffect
         controller.resultsFitted(state.resultsQuery)
-        val area = mapState.searchArea()
-        // The results near the area searched; when none is (the map was elsewhere), those near the best one.
-        val near =
-            points.filter { distanceMeters(area.centre, it) <= area.pinakesRadiusMeters }.ifEmpty {
-                points.filter { distanceMeters(points.first(), it) <= area.pinakesRadiusMeters }
-            }
+        val near = pointsToFit(results, mapState.searchArea())
+        if (near.isEmpty()) return@LaunchedEffect
         // A lone result gets a small box around it, so it too lands clear of the sheet or the panel (the
         // fit padding is for this move only; camera padding would stay for every later move).
         val margin = if (near.size == 1) LONE_RESULT_MARGIN_DEGREES else 0.0
@@ -1284,7 +1280,8 @@ internal fun MapState.searchArea(): SearchArea {
         } else {
             METERS_PER_DP_AT_ZOOM_0 * cos(centre.lat * PI / 180) / 2.0.pow(camera.zoom) * FALLBACK_HALF_DIAGONAL_DP
         }
-    return SearchArea(centre = centre, zoom = camera.zoom, halfDiagonalMeters = halfDiagonal)
+    val view = viewport?.visibleBounds?.let { viewBox(it.west, it.south, it.east, it.north) }
+    return SearchArea(centre = centre, zoom = camera.zoom, halfDiagonalMeters = halfDiagonal, view = view)
 }
 
 /** Shows [message], replacing the snackbar on screen instead of queueing behind it. */

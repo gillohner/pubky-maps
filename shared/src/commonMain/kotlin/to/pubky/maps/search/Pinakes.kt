@@ -8,6 +8,7 @@ import kotlinx.serialization.json.Json
 import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.links.OsmId
 import to.pubky.maps.links.OsmType
+import to.pubky.maps.place.GeoBox
 import to.pubky.maps.place.formatCoordinate
 
 /**
@@ -34,8 +35,9 @@ data class PinakesPlace(
 internal val SearchJson = Json { ignoreUnknownKeys = true }
 
 /**
- * Pinakes' search URL on [server]: places matching [query] within the area's radius. With a
- * [viewer] (the signed-in user's pubky id), places the people they follow referenced rank higher
+ * Pinakes' search URL on [server]: places matching [query] within the area's radius, or with
+ * [within] inside that box (Pinakes takes `bbox` or `near`, not both). With a [viewer] (the
+ * signed-in user's pubky id), places the people they follow referenced rank higher
  * (`boost=following`, which leaves nothing out).
  */
 fun pinakesSearchUrl(
@@ -44,14 +46,19 @@ fun pinakesSearchUrl(
     area: SearchArea,
     viewer: String?,
     limit: Int = RESULTS_PER_SOURCE,
+    within: GeoBox? = null,
 ): String =
     URLBuilder(server)
         .apply {
             appendPathSegments("v1", "search")
             parameters.append("q", query)
             parameters.append("type", "Place")
-            parameters.append("near", "${formatCoordinate(area.centre.lat)},${formatCoordinate(area.centre.lon)}")
-            parameters.append("radius", area.pinakesRadiusMeters.toString())
+            if (within != null) {
+                parameters.append("bbox", within.parameter())
+            } else {
+                parameters.append("near", "${formatCoordinate(area.centre.lat)},${formatCoordinate(area.centre.lon)}")
+                parameters.append("radius", area.pinakesRadiusMeters.toString())
+            }
             parameters.append("limit", limit.toString())
             if (viewer != null) {
                 parameters.append("boost", "following")

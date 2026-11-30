@@ -5,7 +5,9 @@
 # Types "kunsthaus" and waits for the merged result (Photon's address, Pinakes' "On Pubky"), checks
 # that typing asked for the whole word once, never for short text and not per keystroke (debounce),
 # always with the app's User-Agent; presses Search, picks the result, goes back twice, opens typed
-# coordinates (no request) and finally sees the picked place and the coordinates as recent searches.
+# coordinates (no request), sees the picked place and the coordinates as recent searches, and finally
+# searches again from the typed point's view: each source is also asked for the view's box, and the
+# list titles the results outside it "Elsewhere".
 # Usage: emulator-search.sh <apk> <out dir>
 set -euo pipefail
 
@@ -189,6 +191,34 @@ check_alive "recent searches"
 adb shell input keyevent KEYCODE_BACK
 adb shell input keyevent KEYCODE_BACK
 sleep 1
+
+# This area: the map still shows the typed point at zoom 16. Kunsthaus (the fixtures' answer to both
+# requests) is 600 m east of it, outside the view, so its rows come under "Elsewhere".
+lines_before=$(wc -l < "$log")
+xy=$(wait_for "Search here" 10) || fail "no search bar for the area search"
+adb shell input tap $xy
+sleep 1
+adb shell input text kunsthaus
+adb shell input keyevent KEYCODE_ENTER
+wait_for "Elsewhere" 30 > /dev/null || fail "the results outside the view are not titled Elsewhere"
+screenshot search-elsewhere
+check_alive "area search"
+python3 -I -c "
+import json, sys
+lines = [json.loads(l) for l in open(sys.argv[1], encoding='utf-8') if l.strip()][int(sys.argv[2]):]
+asked = [l for l in lines if l['q'] == 'kunsthaus']
+for path in ('/api', '/v1/search'):
+    boxes = [l['bbox'] for l in asked if l['path'] == path and l['bbox']]
+    assert boxes, f'{path} was not asked for the view: {asked}'
+    assert any(l['path'] == path and not l['bbox'] for l in asked), f'{path} was not asked near the centre: {asked}'
+    for box in boxes:
+        w, s, e, n = map(float, box.split(','))
+        # The view around the typed point at zoom 16: a few hundred metres, holding the point.
+        assert w < 8.54 < e and s < 47.37 < n and e - w < 0.05, f'{path} view box {box} is not the map in view'
+print('area search requests:', len(asked))" "$log" "$lines_before" || fail "the area search did not ask for the view"
+# Search hid the keyboard: one back leaves the results.
+adb shell input keyevent KEYCODE_BACK
+wait_for "Search here" 10 > /dev/null || fail "back from the area search did not empty the bar"
 check_alive "end"
 
 adb logcat -d > "$out/logcat.txt"

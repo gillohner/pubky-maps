@@ -43,6 +43,11 @@ data class SearchResult(
      * card has OSM details shows the card's hours instead, which may be newer than the area's last fetch.
      */
     val openingHours: String? = null,
+    /**
+     * Whether the place lies inside the map in view when it was searched ([SearchArea.view]); null
+     * when the view was not known, and then the results are one list.
+     */
+    val inView: Boolean? = null,
 ) {
     /** True when people referenced the place on Pubky (Pinakes knows it). */
     val onPubky: Boolean get() = pinakesRank != null
@@ -71,6 +76,12 @@ data class SearchResult(
  * [Prominence] (0.5, 1 or 1.15). Text leads because a search names what it wants; a nearby, socially
  * known or prominent place wins among similar matches; a far exact match ("lugano" seen from Zürich)
  * still beats a near weak one.
+ *
+ * With the map's view known, the places inside it come first, each part in score order (so the far
+ * exact match beats a near weak one among the places elsewhere, and any place in view lists above
+ * both): at most
+ * [MAX_RESULTS] rows, of which up to [MIN_ELSEWHERE] stay for places elsewhere, so a search shows
+ * what is on screen and still what it may have meant further away.
  */
 object SearchRanking {
     const val TEXT_WEIGHT = 0.55
@@ -82,6 +93,9 @@ object SearchRanking {
     /** At most this many rows are shown. */
     const val MAX_RESULTS = 15
 
+    /** Rows kept for places outside the view when there are that many, however many are inside. */
+    const val MIN_ELSEWHERE = 5
+
     fun rank(
         query: String,
         area: SearchArea,
@@ -90,11 +104,16 @@ object SearchRanking {
         offline: List<OfflinePlace> = emptyList(),
     ): List<SearchResult> {
         val q = normalizeForMatch(query)
-        return merge(photon, pinakes, offline)
-            .map { it.copy(score = score(q, area, it)) }
-            .sortedWith(compareByDescending<SearchResult> { it.score }.thenBy { it.place.title })
-            .withoutRepeatedStops()
-            .take(MAX_RESULTS)
+        val ranked =
+            merge(photon, pinakes, offline)
+                .map { it.copy(score = score(q, area, it)) }
+                .sortedWith(compareByDescending<SearchResult> { it.score }.thenBy { it.place.title })
+                .withoutRepeatedStops()
+        val view = area.view ?: return ranked.take(MAX_RESULTS)
+        val (inside, outside) = ranked.partition { row -> row.place.point?.let(view::contains) == true }
+        val shownInside = inside.take(MAX_RESULTS - min(outside.size, MIN_ELSEWHERE))
+        return shownInside.map { it.copy(inView = true) } +
+            outside.take(MAX_RESULTS - shownInside.size).map { it.copy(inView = false) }
     }
 
     internal fun merge(

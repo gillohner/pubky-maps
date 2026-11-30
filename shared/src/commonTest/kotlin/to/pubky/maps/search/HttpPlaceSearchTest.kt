@@ -9,6 +9,9 @@ import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.headersOf
 import kotlinx.coroutines.test.runTest
+import to.pubky.maps.links.GeoPoint
+import to.pubky.maps.links.OsmId
+import to.pubky.maps.links.OsmType
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
@@ -149,4 +152,64 @@ class HttpPlaceSearchTest {
             s.photon("zoo", Fixtures.zurich)
             assertEquals(listOf("one.test", "two.test"), requests)
         }
+
+    @Test
+    fun theViewsRequestAsksEachSourceForTheBox() =
+        runTest {
+            val s = search(listOf("https://photon.test"), listOf("https://pinakes.test"))
+            assertIs<SourceAnswer.Answered<*>>(s.photon("cafe", Fixtures.oldTownArea, within = Fixtures.oldTown))
+            assertIs<SourceAnswer.Answered<*>>(s.pinakes("cafe", Fixtures.oldTownArea, viewer = null, within = Fixtures.oldTown))
+            assertEquals(2, requests.size)
+            assertTrue("bbox=8.5418%2C47.3692%2C8.5462%2C47.3758" in requests[0], requests[0])
+            assertTrue("bbox=8.5418%2C47.3692%2C8.5462%2C47.3758" in requests[1] && "near=" !in requests[1], requests[1])
+            // The near request has no box.
+            requests.clear()
+            s.photon("cafe", Fixtures.oldTownArea)
+            assertTrue("bbox" !in requests.single())
+        }
+
+    @Test
+    fun aPlaceInBothAnswersKeepsItsBetterPosition() {
+        val view = Fixtures.photon("cafe-oldtown-view")
+        val near = Fixtures.photon("cafe-oldtown")
+        val merged = mergePhotonAnswers(view, near)
+        // Café Zähringer: at 2 in the view's answer, at 8 in the near one.
+        assertEquals(2, view.single { it.title == "Café Zähringer" }.rank)
+        assertEquals(8, near.single { it.title == "Café Zähringer" }.rank)
+        assertEquals(2, merged.single { it.title == "Café Zähringer" }.rank)
+        // Café Wühre: tenth in the near answer, better than a twelfth in the view's.
+        val wuehre = near.single { it.title == "Café Wühre" }
+        assertEquals(9, wuehre.rank)
+        assertEquals(9, mergePhotonAnswers(listOf(wuehre.copy(rank = 12)), near).first().rank)
+        val card = Fixtures.pinakes("kunsthaus").first()
+        val cards =
+            mergePinakesAnswers(
+                listOf(card.copy(rank = 3)),
+                listOf(card.copy(rank = 0), card.copy(uri = "https://example.org/other", rank = 1)),
+            )
+        assertEquals(listOf(0, 1), cards.map { it.rank })
+        assertEquals(listOf(card.uri, "https://example.org/other"), cards.map { it.uri })
+    }
+
+    @Test
+    fun piecesOfOneStreetFromTheTwoAnswersAreOneStreet() {
+        val piece = { id: Long, rank: Int ->
+            PhotonPlace(
+                osm = OsmId(OsmType.Way, id),
+                name = "Niederdorfstrasse",
+                point = GeoPoint(47.373, 8.544),
+                osmKey = "highway",
+                osmValue = "pedestrian",
+                type = "street",
+                street = null,
+                houseNumber = null,
+                postcode = "8001",
+                city = "Zürich",
+                state = null,
+                country = null,
+                rank = rank,
+            )
+        }
+        assertEquals(1, mergePhotonAnswers(listOf(piece(1, 2)), listOf(piece(2, 0))).size)
+    }
 }

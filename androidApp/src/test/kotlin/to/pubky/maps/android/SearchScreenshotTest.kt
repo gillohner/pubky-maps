@@ -204,6 +204,7 @@ class SearchScreenshotTest {
         state: SearchState,
         credits: List<AttributionLink> = ServerDefaults.lists.searchAttribution(),
         now: LocalDateTime? = null,
+        userLocation: GeoPoint = here,
         card: (@Composable () -> Unit)? = null,
     ) {
         val dark = isSystemInDarkTheme()
@@ -222,7 +223,7 @@ class SearchScreenshotTest {
                 MapSearch(
                     state,
                     recents,
-                    userLocation = here,
+                    userLocation = userLocation,
                     actions = SearchActions(),
                     credits = credits,
                     now = now,
@@ -453,5 +454,67 @@ class SearchScreenshotTest {
     fun pinakesMissingPhoneLight() =
         capture("search-pinakes-missing", Device.Phone, dark = false) {
             Map(typing.copy(results = results.drop(1), pinakes = SourceState.Unreachable))
+        }
+
+    /** "cafe" over Zürich's old town at zoom 16 (the recorded Photon answers): four cafés on screen, then elsewhere. */
+    private val cafes =
+        listOf(
+            Triple("Café & Conditorei 1842", "Napfgasse 4, 8001 Zürich", GeoPoint(47.3714893, 8.5443699)),
+            Triple("Café Zähringer", "Zähringerplatz 11, 8001 Zürich", GeoPoint(47.3735998, 8.5447955)),
+            Triple("Café Wühre", "Stegengasse, 8001 Zürich", GeoPoint(47.3707416, 8.5418077)),
+            Triple("Café Yucca", "Häringstrasse 20, 8001 Zürich", GeoPoint(47.374934, 8.5451911)),
+            Triple("Cafe Neumärt", "Obmannamtsgasse, 8024 Zürich", GeoPoint(47.372784, 8.546731)),
+            Triple("CafeBar", "Rämistrasse, 8092 Zürich", GeoPoint(47.3763204, 8.5480366)),
+            Triple("Cafe Miyuko", "Bärengasse 20, 8001 Zürich", GeoPoint(47.3697504, 8.536579)),
+            Triple("Cafe Oscar", "8001 Zürich", GeoPoint(47.3778329, 8.5396019)),
+            Triple("Cafeteria UZH Plattenstrasse", "Plattenstrasse 14, 8032 Zürich", GeoPoint(47.3740968, 8.5526502)),
+        ).mapIndexed { i, (name, address, point) ->
+            SearchResult(
+                place(name, point.lat, point.lon, OsmId(OsmType.Node, 100L + i), PlaceSource.Photon, "Café", address),
+                photonRank = i,
+                kind = PlaceKind.Food,
+                inView = i < 4,
+            )
+        }
+
+    /** The user stands in the middle of the old town's view. */
+    private val oldTown = GeoPoint(47.3725, 8.544)
+
+    private val inArea =
+        SearchState(
+            mode = SearchMode.Results,
+            query = "cafe",
+            resultsQuery = "cafe",
+            results = cafes,
+            photon = SourceState.Answered,
+            pinakes = SourceState.Answered,
+        )
+
+    @Test
+    fun inAreaPhoneLight() = capture("search-in-area", Device.Phone, dark = false) { Map(inArea, userLocation = oldTown) }
+
+    @Test
+    fun inAreaPhoneDark() = capture("search-in-area", Device.Phone, dark = true) { Map(inArea, userLocation = oldTown) }
+
+    @Test
+    fun inAreaTabletLight() = capture("search-in-area", Device.Tablet, dark = false) { Map(inArea, userLocation = oldTown) }
+
+    @Test
+    fun inAreaTabletDark() = capture("search-in-area", Device.Tablet, dark = true) { Map(inArea, userLocation = oldTown) }
+
+    @Test
+    fun inAreaTypingPhoneLight() =
+        capture("search-in-area-typing", Device.Phone, dark = false) { Map(inArea.copy(mode = SearchMode.Editing), userLocation = oldTown) }
+
+    @Test
+    fun inAreaTypingLargeFontPhoneLight() =
+        capture("search-in-area-typing", Device.Phone, dark = false, largeFont = true) {
+            Map(inArea.copy(mode = SearchMode.Editing), userLocation = oldTown)
+        }
+
+    @Test
+    fun noneInAreaPhoneLight() =
+        capture("search-none-in-area", Device.Phone, dark = false) {
+            Map(inArea.copy(mode = SearchMode.Editing, results = cafes.drop(4)), userLocation = oldTown)
         }
 }

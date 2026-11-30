@@ -3,6 +3,7 @@ package to.pubky.maps.search
 import okio.FileSystem
 import okio.Path.Companion.toPath
 import to.pubky.maps.links.GeoPoint
+import to.pubky.maps.place.GeoBox
 
 /** The recorded service answers in src/commonTest/fixtures/search (tests run in the module directory). */
 internal object Fixtures {
@@ -16,4 +17,8 @@ internal object Fixtures {
 
     /** The map of the query set: Zürich at zoom 13 on a phone. */
     val zurich = SearchArea(centre = GeoPoint(47.3769, 8.5417), zoom = 13.0, halfDiagonalMeters = 3333.0)
+
+    /** Zürich's old town on a phone at zoom 16: the view the cafe-oldtown answers were recorded for. */
+    val oldTown = GeoBox(west = 8.5418, south = 47.3692, east = 8.5462, north = 47.3758)
+    val oldTownArea = SearchArea(centre = GeoPoint(47.3725, 8.544), zoom = 16.0, halfDiagonalMeters = 400.0, view = oldTown)
 }
