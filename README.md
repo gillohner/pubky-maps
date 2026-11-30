@@ -332,6 +332,16 @@ minute per run, again after a backoff while the homeserver cannot be reached (an
 short guard job, also when the app's process dies during a run); one the homeserver refuses is
 taken back with a message.
 
+**Points of interest:** on OpenFreeMap's light style (Liberty, OpenMapTiles tiles), the app draws
+the map's own points of interest sooner than the style does (Liberty: ranks 1-6 from zoom 15, 7-19
+from 16, the rest from 17). The style's own layers are kept and only their zooms widened, each time
+a style is in place: from zoom 15 the named ones of a rank under 20 (the most important of each
+cell of a tile: stations, schools, landmarks, then shops), from 16 every named one (restaurants,
+cafés, shops), from 17 the unnamed ones (parkings, fountains) with a smaller icon, and from 18 the
+street furniture (waste baskets, benches, bicycle and motorcycle parkings, gates, bollards), as
+Liberty has it. Collisions pick among them by rank (the style's `symbol-sort-key`), and a name with
+no room leaves its icon on the map. Other styles keep their own zooms.
+
 The map also shows the places people referenced on Pubky (from zoom 12, from Pinakes, clustered):
 places someone tagged, posted about or put in a collection. Places only in Pinakes' catalogues (every
 point of interest of OpenStreetMap) are left out (`referenced=true`), and where an area holds more
