@@ -24,6 +24,7 @@ import to.pubky.maps.account.AccountRoute
 import to.pubky.maps.account.AccountState
 import to.pubky.maps.account.AccountUi
 import to.pubky.maps.account.accountPlaceLabel
+import to.pubky.maps.account.accountRowTarget
 import to.pubky.maps.config.AppSettings
 import to.pubky.maps.config.Service
 import to.pubky.maps.config.SettingsRepository
@@ -45,6 +46,7 @@ import to.pubky.maps.osm.notesWaitingSummary
 import to.pubky.maps.osm.osmIdOfRouteText
 import to.pubky.maps.osm.routeText
 import to.pubky.maps.place.OpenInApps
+import to.pubky.maps.place.PlaceRef
 import to.pubky.maps.place.PlaceServices
 import to.pubky.maps.place.StreetPhotoRoute
 import to.pubky.maps.search.SearchServices
@@ -63,6 +65,7 @@ import to.pubky.maps.update.UpdateDialogHost
 import to.pubky.maps.update.UpdatesUiState
 import to.pubky.maps.update.readyToInstall
 import to.pubky.maps.write.ListRoute
+import to.pubky.maps.write.OwnData
 import to.pubky.maps.write.PhotoRoute
 import to.pubky.maps.write.PostRoute
 import to.pubky.maps.write.SavedRoute
@@ -299,6 +302,18 @@ private fun AppNavigation(
         }
     }
 
+    // A place of the user's own (a Bookmarks or Account page row) opens on the map. A point saved from
+    // its own page stays on the phone; any other place is read as its link is.
+    val openOwnPlace: (place: String, point: PlaceRef?) -> Unit = { place, point ->
+        navController.popBackStack(MapDestination, inclusive = false)
+        search?.controller?.close()
+        if (point != null) {
+            links?.linkedPlaces?.show(point)
+        } else {
+            links?.linkedPlaces?.open(place, settings.servers[Service.Pinakes].map { it.url })
+        }
+    }
+
     // A link from another app opens on the map, whichever page is showing.
     if (links != null) {
         val pinakes by rememberUpdatedState(settings.servers[Service.Pinakes].map { it.url })
@@ -451,18 +466,32 @@ private fun AppNavigation(
                 }
                 SystemBack(enabled = waiting != null) { leave() }
                 val controller = writes?.controller
-                val names =
+                val own =
                     controller
                         ?.own
                         ?.collectAsStateWithLifecycle()
                         ?.value
-                        ?.names
-                        .orEmpty()
+                val names = own?.names.orEmpty()
+                val normalize: (String) -> String = { controller?.normalize(it) ?: it }
                 val placeLabel: (String) -> String =
                     remember(controller, names) {
-                        { place -> accountPlaceLabel(place, names, normalize = { controller?.normalize(it) ?: it }) }
+                        { place -> accountPlaceLabel(place, names, normalize) }
                     }
-                AccountRoute(account = account, onBack = leave, reason = waiting?.intent?.signInReason, placeLabel = placeLabel)
+                AccountRoute(
+                    account = account,
+                    onBack = leave,
+                    reason = waiting?.intent?.signInReason,
+                    placeLabel = placeLabel,
+                    onOpenPlace =
+                        links?.let {
+                            { place ->
+                                val (key, point) = accountRowTarget(place, own ?: OwnData(), normalize)
+                                // Leaving for a place leaves the sign-in, as Back does.
+                                writes?.controller?.leftSignIn()
+                                openOwnPlace(key, point)
+                            }
+                        },
+                )
             }
         }
         if (writes != null) {
@@ -498,18 +527,12 @@ private fun AppNavigation(
             }
             composable<SavedDestination> {
                 val signedIn = accountState as? AccountState.SignedIn
-                val pinakes = settings.servers[Service.Pinakes].map { it.url }
                 SavedRoute(
                     writes = writes.controller,
                     signedIn = signedIn != null && !signedIn.signingOut,
                     refreshing = signedIn?.refreshing == true,
                     onRefresh = { account?.controller?.refresh() },
-                    onOpen = { place, point ->
-                        navController.popBackStack(MapDestination, inclusive = false)
-                        search?.controller?.close()
-                        // A point saved from its own page stays on the phone; any other place is read as its link is.
-                        if (point != null) links?.linkedPlaces?.show(point) else links?.linkedPlaces?.open(place, pinakes)
-                    },
+                    onOpen = openOwnPlace,
                     onBack = back,
                 )
             }

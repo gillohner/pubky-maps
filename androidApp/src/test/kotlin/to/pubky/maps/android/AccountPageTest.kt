@@ -1,9 +1,13 @@
 package to.pubky.maps.android
 
 import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.assertHasClickAction
+import androidx.compose.ui.test.assertHasNoClickAction
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -19,7 +23,10 @@ import to.pubky.maps.cache.CachedBookmark
 import to.pubky.maps.cache.CachedTag
 import to.pubky.maps.ui.PubkyMapsTheme
 
-/** The account page lists the user's tags and saved places by the places' names, never by a raw link. */
+/**
+ * The account page lists the user's tags and bookmarks by the places' names, never by a raw link, and
+ * a row opens its place.
+ */
 @RunWith(RobolectricTestRunner::class)
 @Config(qualifiers = "w412dp-h915dp")
 class AccountPageTest {
@@ -31,7 +38,11 @@ class AccountPageTest {
     private val unnamed = "https://www.openstreetmap.org/relation/1682248"
     private val bench = "geo:47.37689,8.54169"
 
-    private fun show(names: Map<String, String>) {
+    private fun show(
+        names: Map<String, String>,
+        onOpenPlace: ((String) -> Unit)? = null,
+        signingOut: Boolean = false,
+    ) {
         val cached =
             CachedAccount(
                 publicKey = user.publicKey,
@@ -51,7 +62,7 @@ class AccountPageTest {
         compose.setContent {
             PubkyMapsTheme {
                 AccountScreen(
-                    state = AccountState.SignedIn(user, cached, Connection.Online),
+                    state = AccountState.SignedIn(user, cached, Connection.Online, signingOut = signingOut),
                     ringOnThisPhone = false,
                     onSignIn = {},
                     onOpenRing = {},
@@ -60,6 +71,7 @@ class AccountPageTest {
                     onSignOut = {},
                     onBack = {},
                     placeLabel = { place -> accountPlaceLabel(place, names, normalize = { it }) },
+                    onOpenPlace = onOpenPlace,
                 )
             }
         }
@@ -84,5 +96,33 @@ class AccountPageTest {
         compose.onNodeWithText("47.37689, 8.54169").assertExists()
         compose.onAllNodesWithText("openstreetmap.org", substring = true).assertCountEquals(0)
         compose.onAllNodesWithText("geo:", substring = true).assertCountEquals(0)
+    }
+
+    @Test
+    fun aTagOrBookmarkRowOpensItsPlace() {
+        val opened = mutableListOf<String>()
+        show(mapOf(cafe to "Café Henrici"), onOpenPlace = { opened += it })
+
+        compose.onNodeWithText("bench with a view").assertHasClickAction().performClick()
+        compose.onNodeWithText("OpenStreetMap relation 1682248").assertHasClickAction().performClick()
+        compose.onNodeWithText("great coffee").performClick()
+
+        assertEquals(listOf(bench, unnamed, cafe), opened)
+    }
+
+    @Test
+    fun withoutAWayToOpenPlacesTheRowsAreNotTappable() {
+        show(emptyMap())
+
+        compose.onNodeWithText("bench with a view").assertHasNoClickAction()
+        compose.onNodeWithText("OpenStreetMap relation 1682248").assertHasNoClickAction()
+    }
+
+    @Test
+    fun whileSigningOutTheRowsAreNotTappable() {
+        show(emptyMap(), onOpenPlace = {}, signingOut = true)
+
+        compose.onNodeWithText("bench with a view").assertHasNoClickAction()
+        compose.onNodeWithText("OpenStreetMap relation 1682248").assertHasNoClickAction()
     }
 }
