@@ -4,8 +4,6 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.input.InputMode
-import androidx.compose.ui.input.InputModeManager
 import androidx.compose.ui.platform.LocalInputModeManager
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.hasClickAction
@@ -43,13 +41,6 @@ class ListPageAfterCancelScreenshotTest {
     @get:Rule
     val compose = createComposeRule()
 
-    private val touchMode =
-        object : InputModeManager {
-            override val inputMode = InputMode.Touch
-
-            override fun requestInputMode(inputMode: InputMode) = inputMode == InputMode.Touch
-        }
-
     private fun capture(file: String) {
         var state by mutableStateOf(
             ListPageState(
@@ -63,7 +54,7 @@ class ListPageAfterCancelScreenshotTest {
             ),
         )
         compose.setContent {
-            CompositionLocalProvider(LocalInputModeManager provides touchMode) {
+            CompositionLocalProvider(LocalInputModeManager provides TouchMode) {
                 PubkyMapsTheme {
                     ListPage(state, {}, { state = state.copy(newOpen = it) }, {}, {}, {}, {}, {})
                 }

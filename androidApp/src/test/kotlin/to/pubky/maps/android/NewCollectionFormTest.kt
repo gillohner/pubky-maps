@@ -5,8 +5,6 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.input.InputMode
-import androidx.compose.ui.input.InputModeManager
 import androidx.compose.ui.platform.LocalInputModeManager
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.test.assertCountEquals
@@ -56,24 +54,13 @@ class NewCollectionFormTest {
     private val title = hasText("Title") and hasSetTextAction()
     private val create = hasText("Create collection with this place") and hasClickAction()
 
-    /**
-     * The phone in touch mode, as after a tap with a finger: there a clickable takes no focus of its own
-     * (Robolectric itself stays in keyboard mode, where every clickable does).
-     */
-    private val touchMode =
-        object : InputModeManager {
-            override val inputMode = InputMode.Touch
-
-            override fun requestInputMode(inputMode: InputMode) = inputMode == InputMode.Touch
-        }
-
     private fun show(
         initial: ListPageState,
         onClose: () -> Unit = {},
     ): () -> ListPageState {
         var state by mutableStateOf(initial)
         compose.setContent {
-            CompositionLocalProvider(LocalInputModeManager provides touchMode) {
+            CompositionLocalProvider(LocalInputModeManager provides TouchMode) {
                 PubkyMapsTheme(darkTheme = false) {
                     ListPage(
                         state = state,

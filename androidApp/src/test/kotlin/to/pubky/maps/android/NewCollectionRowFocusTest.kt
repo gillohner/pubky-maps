@@ -16,6 +16,7 @@ import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performMouseInput
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -87,6 +88,15 @@ class NewCollectionRowFocusTest {
     fun afterATapOnCancelTheFocusedRowLooksAsBeforeItWasOpened() {
         val plain = cancelled(InputModes(InputMode.Touch))
         assertTrue("the row after Cancel is drawn as focused in touch mode", rowNow().sameAs(plain))
+    }
+
+    @Test
+    fun otherInteractionsStillReachTheRipple() {
+        val plain = cancelled(InputModes(InputMode.Touch))
+        // A pointer over the row draws its hover layer (on the same path as a press, whose ripple
+        // Android draws in a view of its own that a node's picture leaves out).
+        compose.onNode(row).performMouseInput { moveTo(center) }
+        assertFalse("a pointer over the row draws no hover layer", rowNow().sameAs(plain))
     }
 
     @Test

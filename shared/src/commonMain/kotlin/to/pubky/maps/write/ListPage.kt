@@ -287,7 +287,7 @@ private fun NewCollectionRow(
 
 /**
  * [source]'s interactions without focus while the phone is in touch mode, for an indication: the
- * focus is still there for TalkBack, it is only not drawn. As Android's own focus highlight, it shows
+ * focus is still there for TalkBack, it is only not drawn. Like Android's own focus highlight, it shows
  * when a key turns the phone to keyboard mode and goes when a touch turns it back.
  */
 private class NoFocusInTouchMode(
@@ -303,9 +303,11 @@ private class NoFocusInTouchMode(
             suspend fun draw() {
                 val wanted = focused.takeIf { inputModes.inputMode != InputMode.Touch }
                 if (wanted == drawn) return
-                drawn?.let { send(FocusInteraction.Unfocus(it)) }
-                wanted?.let { send(it) }
+                val before = drawn
+                // Set before the sends, which may suspend: the other coroutine then sees what is drawn.
                 drawn = wanted
+                before?.let { send(FocusInteraction.Unfocus(it)) }
+                wanted?.let { send(it) }
             }
             launch { snapshotFlow { inputModes.inputMode }.collect { draw() } }
             source.interactions.collect { interaction ->
