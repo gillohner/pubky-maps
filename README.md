@@ -377,7 +377,11 @@ points, and a name with no room leaves its icon on the map. OpenFreeMap's dark s
 points of interest of its own, though its tiles hold them: on it (and on any style of OpenMapTiles'
 schema that draws none) the app adds Liberty's four layers of points of interest with these zooms,
 the same icons (both styles load OpenFreeMap's sprite) and names in grey, under the style's
-road names. VersaTiles' styles keep their own zooms.
+road names. VersaTiles' styles (Shortbread tiles, no rank) fade their points in: icons invisible
+at zoom 16 and pale from 17, names only from 18 and pale. On them the app draws every named point
+opaque from zoom 16 with its name (in each layer named ones placed first), the unnamed ones from 17 with a
+smaller icon and the street furniture (benches, waste baskets, fire hydrants, surveillance cameras)
+from 18, in the style's own icons and greys.
 
 The map also shows the places people referenced on Pubky (from zoom 12, from Pinakes, clustered):
 places someone tagged, posted about or put in a collection. Places only in Pinakes' catalogues (every

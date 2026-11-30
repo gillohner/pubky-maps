@@ -258,6 +258,108 @@ class PoiDensityTest {
         assertEquals(const("cafe"), expressionOf<StringValue>(JsonPrimitive("cafe")))
     }
 
+    private val colorful = specs(style("colorful.style.json"))
+    private val shortbreadEdits = shortbreadPoiEdits(colorful).associateBy { it.id }
+
+    /** A point of Shortbread's `pois` layer: one tag ([key]=[value]) names it. */
+    private fun sbPoi(
+        key: String,
+        value: String,
+        name: String? = "A",
+    ): Map<String, JsonElement> =
+        buildMap {
+            put(key, JsonPrimitive(value))
+            if (name != null) put("name", JsonPrimitive(name))
+        }
+
+    /** The first zoom from 14 to 22 at which an edited layer of VersaTiles Colorful draws [feature]; null for none. */
+    private fun firstZoomShortbread(feature: Map<String, JsonElement>): Int? =
+        (14..22).firstOrNull { zoom ->
+            colorful.any { layer ->
+                val edit = shortbreadEdits[layer.id] ?: return@any false
+                zoom >= edit.minZoom && truthy(eval(edit.filter, feature, zoom, "Point"))
+            }
+        }
+
+    @Test
+    fun versaTilesNinePoiLayersAreEditedAndNoOtherLayer() {
+        assertEquals(
+            listOf("amenity", "leisure", "tourism", "shop", "man_made", "historic", "emergency", "highway", "office").map { "poi-$it" },
+            shortbreadPoiEdits(colorful).map { it.id },
+        )
+        // Before: drawn from 14, but icons invisible until 16 and names of size 0 until 17, invisible until 18.
+        val own =
+            style("colorful.style.json")["layers"]!!.jsonArray.map { it.jsonObject }.first {
+                it["id"]!!.jsonPrimitive.content ==
+                    "poi-shop"
+            }
+        assertEquals(
+            Json.parseToJsonElement("""["interpolate",["linear"],["zoom"],16,0,17,0.4]"""),
+            own["paint"]!!.jsonObject["icon-opacity"],
+        )
+        assertEquals(
+            Json.parseToJsonElement("""["interpolate",["linear"],["zoom"],18,0,18.5,0.4]"""),
+            own["paint"]!!.jsonObject["text-opacity"],
+        )
+        for (edit in shortbreadEdits.values) {
+            assertEquals(POI_NAMED_FROM_ZOOM, edit.minZoom)
+            assertEquals(mapOf("icon-opacity" to JsonPrimitive(1), "text-opacity" to JsonPrimitive(1)), edit.paint)
+            assertEquals(Json.parseToJsonElement("""["interpolate",["linear"],["zoom"],16.0,11,22,13]"""), edit.layout["text-size"])
+            assertEquals(
+                Json.parseToJsonElement(
+                    """["interpolate",["exponential",2],["zoom"],16.0,["case",["has","name"],0.55,0.44000000000000006],""" +
+                        """20,["case",["has","name"],1.2,0.96]]""",
+                ),
+                edit.layout["icon-size"],
+            )
+            // A named point is placed before an unnamed one.
+            assertEquals(Json.parseToJsonElement("""["case",["has","name"],0,1]"""), edit.layout["symbol-sort-key"])
+            assertEquals(JsonPrimitive(true), edit.layout["text-optional"])
+        }
+        // OpenMapTiles' layers are poiDensityEdits', not these.
+        assertTrue(shortbreadPoiEdits(liberty).isEmpty())
+    }
+
+    @Test
+    fun onVersaTilesNamedCafesAndShopsShowFromSixteenUnnamedFromSeventeen() {
+        assertEquals(16, firstZoomShortbread(sbPoi("amenity", "cafe")))
+        assertEquals(16, firstZoomShortbread(sbPoi("shop", "clothes")))
+        assertEquals(16, firstZoomShortbread(sbPoi("tourism", "hotel")))
+        assertEquals(17, firstZoomShortbread(sbPoi("amenity", "drinking_water", name = null)))
+        assertEquals(17, firstZoomShortbread(sbPoi("amenity", "vending_machine", name = null)))
+        // Only the points of a layer's own filter: no tag of the nine, no point.
+        assertNull(firstZoomShortbread(sbPoi("craft", "carpenter")))
+    }
+
+    @Test
+    fun onVersaTilesStreetFurnitureShowsFromEighteen() {
+        for ((key, value) in listOf(
+            "amenity" to "bench",
+            "amenity" to "waste_basket",
+            "emergency" to "fire_hydrant",
+            "man_made" to "surveillance",
+        )) {
+            assertEquals(18, firstZoomShortbread(sbPoi(key, value, name = null)), value)
+            // Also when it has a name.
+            assertEquals(18, firstZoomShortbread(sbPoi(key, value)), value)
+        }
+        // An unnamed defibrillator or post box is no street furniture: from 17.
+        assertEquals(17, firstZoomShortbread(sbPoi("emergency", "defibrillator", name = null)))
+        assertEquals(17, firstZoomShortbread(sbPoi("amenity", "post_box", name = null)))
+    }
+
+    @Test
+    fun aVersaTilesLayerEditedOrDrawnLaterIsLeftAsItIs() {
+        val shop = colorful.first { it.id == "poi-shop" }
+        val edited = shop.copy(minZoom = shortbreadEdits.getValue("poi-shop").minZoom, filter = shortbreadEdits.getValue("poi-shop").filter)
+        assertTrue(shortbreadPoiEdits(listOf(edited)).isEmpty())
+        assertTrue(shortbreadPoiEdits(listOf(shop.copy(minZoom = 17.0))).isEmpty())
+        // An old-style filter (no `get`): an expression around it would be refused.
+        assertTrue(shortbreadPoiEdits(listOf(shop.copy(filter = Json.parseToJsonElement("""["==","shop","bakery"]""")))).isEmpty())
+        assertTrue(shortbreadPoiEdits(listOf(shop.copy(filter = null))).isEmpty())
+        assertTrue(shortbreadPoiEdits(listOf(shop.copy(type = "circle"))).isEmpty())
+    }
+
     /** The same as Liberty's own layers draw it. */
     private fun firstZoomBefore(feature: Map<String, JsonElement>): Int? =
         (14..22).firstOrNull { zoom ->
@@ -293,6 +395,18 @@ class PoiDensityTest {
 
             "has" -> {
                 JsonPrimitive(args[0].jsonPrimitive.content in feature)
+            }
+
+            "to-boolean" -> {
+                val v = ev(args[0])
+                JsonPrimitive(
+                    when {
+                        v is JsonNull -> false
+                        v is JsonPrimitive && v.isString -> v.content.isNotEmpty()
+                        v is JsonPrimitive -> v.booleanOrNull ?: (v.doubleOrNull?.let { it != 0.0 } ?: false)
+                        else -> true
+                    },
+                )
             }
 
             "!" -> {

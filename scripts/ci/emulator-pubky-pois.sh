@@ -199,10 +199,10 @@ print(f"{near * 1000 / total:.2f}")
 # expect_shortbread_dense NAME GREY: on a VersaTiles style (Shortbread schema) the base map's own
 # points of interest are drawn, opaque, from zoom 16 (shortbreadPoiEdits, PoiDensity.kt). VersaTiles
 # tints its icons GREY (#666666 Colorful, #848484 Colorful Dark) and drew them invisible at 16
-# (icon-opacity 0 until 16, 0.4 at 17). Counted: points of the map whose 3 x 3 pixels are all within
-# 3 of GREY, as the inside of an 18 dp icon is; the edges of a name's letters are no such block (and
-# this emulator draws names in the green channel of their icon colour, expect_name). The bar is 0.3
-# per mille of the map: the CI emulator counted ~0 at 16 when the icons were invisible.
+# (icon-opacity 0 at 16, 0.4 at 17). Counted: points of the map whose 3 x 3 pixels are all within
+# 2 of GREY, as the inside of an 18 dp icon is (a bold name's strokes in GREY can count too; names
+# are drawn from 16 as well). VersaTiles' transit icons, #66626A on light, are 4 off and not counted.
+# The bar is 0.3 per mille of the map: the CI emulator counted ~0 at 16 when the icons were invisible.
 expect_shortbread_dense() {
     local permille
     if adb logcat -d | grep -E "Layer 'poi-[a-z_]+' .* kept its previous" > "$out/refused-shortbread-edits.txt"; then
@@ -216,7 +216,7 @@ width, height, bpp, rows = png_stats.read_png(sys.argv[2])
 grey = bytes.fromhex(sys.argv[3].lstrip("#"))
 def near(x, y):
     px = rows[y][x * bpp : x * bpp + 3]
-    return all(abs(a - b) <= 3 for a, b in zip(px, grey))
+    return all(abs(a - b) <= 2 for a, b in zip(px, grey))
 solid = total = 0
 # The map between the search bar and the attribution.
 for y in range(int(0.1 * height), int(0.94 * height), 2):
