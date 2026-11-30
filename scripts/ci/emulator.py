@@ -101,19 +101,32 @@ class Device:
     # --- UI ------------------------------------------------------------------------------------
 
     def dump(self, name="ui"):
-        self.shell("rm -f /sdcard/ui.xml")
-        self.shell("uiautomator dump /sdcard/ui.xml > /dev/null 2>&1")
-        xml = subprocess.run(["adb", "exec-out", "cat", "/sdcard/ui.xml"], capture_output=True, timeout=60).stdout
-        (self.out / f"{name}.xml").write_bytes(xml)
-        try:
-            root = ET.fromstring(xml)
-        except ET.ParseError:
-            return []
-        nodes = list(root.iter("node"))
-        self._handle_anr(nodes)
+        """The nodes on screen. Another app's "isn't responding" dialog is dismissed and the screen
+        read again (up to 3 times), so a caller reading texts sees the app, not the dialog: the
+        emulator's launcher shows one now and then (synonym-blocked once read its credits off it)."""
+        nodes = []
+        for attempt in range(3):
+            self.shell("rm -f /sdcard/ui.xml")
+            self.shell("uiautomator dump /sdcard/ui.xml > /dev/null 2>&1")
+            xml = subprocess.run(["adb", "exec-out", "cat", "/sdcard/ui.xml"], capture_output=True, timeout=60).stdout
+            (self.out / f"{name}.xml").write_bytes(xml)
+            try:
+                root = ET.fromstring(xml)
+            except ET.ParseError:
+                # Right after a dismissal the dump can come back empty while the dialog goes away.
+                if attempt == 0:
+                    return []
+                nodes = []
+                time.sleep(1)
+                continue
+            nodes = list(root.iter("node"))
+            if not self._handle_anr(nodes) or attempt == 2:
+                break
+            time.sleep(1)
         return nodes
 
     def _handle_anr(self, nodes):
+        """Fails on this app's ANR dialog; taps "Wait" on another app's. True when it dismissed one."""
         for n in nodes:
             m = re.match(r"(.*) isn.t responding$", n.get("text") or "")
             if not m:
@@ -124,6 +137,8 @@ class Device:
             for w in nodes:
                 if w.get("text") == "Wait":
                     self.tap_node(w)
+            return True
+        return False
 
     @staticmethod
     def label(node):
