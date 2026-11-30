@@ -38,7 +38,10 @@ class DirectionsTextsTest {
             "No route by bike from your location to this place.",
             text(RouteStatus.NoRoute(NoRouteReason.NotConnected), TravelMode.Bike),
         )
-        assertEquals("Directions start from your location. Location access is off for Pubky Maps.", text(RouteStatus.NoLocation(true)))
+        assertEquals(
+            "Directions start from your location. Location access is off for Pubky Maps.",
+            text(RouteStatus.NoLocation(NoLocationReason.AccessOff)),
+        )
         assertEquals("Can't reach the routing server. Check your connection.", text(RouteStatus.Unreachable))
         assertNull(text(RouteStatus.Found(Route(emptyList(), 1.0, 1.0), "s")))
     }
@@ -57,12 +60,12 @@ class DirectionsTextsTest {
             routeStatusText(directions(RouteStatus.NoRoute(NoRouteReason.NotConnected), reversed = true)),
         )
         assertEquals(
-            "Directions end at your location. Is location turned on?",
-            routeStatusText(directions(RouteStatus.NoLocation(false), reversed = true)),
+            "Directions end at your location. The phone has not found it yet; the route starts once it does.",
+            routeStatusText(directions(RouteStatus.NoLocation(NoLocationReason.NoFix), reversed = true)),
         )
         assertEquals(
-            "Directions start from your location. Is location turned on?",
-            routeStatusText(directions(RouteStatus.NoLocation(false), reversed = false)),
+            "Directions start from your location. The phone has not found it yet; the route starts once it does.",
+            routeStatusText(directions(RouteStatus.NoLocation(NoLocationReason.NoFix), reversed = false)),
         )
         // The way round does not change what is waited for, nor a reason that names both ends.
         assertEquals("Finding your location…", routeStatusText(directions(RouteStatus.Locating, reversed = true)))
@@ -94,6 +97,28 @@ class DirectionsTextsTest {
         assertEquals(
             "No road or path on foot near Hotel Adler or the place.",
             routeStatusText(directions(RouteStatus.NoRoute(NoRouteReason.NoRoadNear))),
+        )
+    }
+
+    @Test
+    fun aMissingPositionSaysWhatIsInTheWayNotAQuestion() {
+        fun text(reason: NoLocationReason) =
+            routeStatusText(Directions("osm:node/1", GeoPoint(47.0, 8.0), TravelMode.Walk, null, RouteStatus.NoLocation(reason)))
+        // Known: the user refused the dialog, the phone's location is off; neither asks "Is location turned on?".
+        assertEquals("Directions start from your location. Location access was not allowed.", text(NoLocationReason.AccessNotAllowed))
+        assertEquals("Directions start from your location. Location is off on this phone.", text(NoLocationReason.LocationOff))
+        // Access and location on, no fix yet: the route still starts once one comes.
+        assertEquals(
+            "Directions start from your location. The phone has not found it yet; the route starts once it does.",
+            text(NoLocationReason.NoFix),
+        )
+        // Four reasons, four texts.
+        assertEquals(
+            NoLocationReason.entries.size,
+            NoLocationReason.entries
+                .map(::text)
+                .toSet()
+                .size,
         )
     }
 }

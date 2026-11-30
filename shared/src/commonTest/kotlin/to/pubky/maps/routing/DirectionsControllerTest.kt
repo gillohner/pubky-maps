@@ -78,10 +78,10 @@ class DirectionsControllerTest {
         runTest {
             val c = controller(FakeRouting { RouteAnswer.Found(route, "s") })
             c.start("osm:node/1", kunsthaus, null)
-            c.locationMissing(permissionOff = true)
-            assertEquals(RouteStatus.NoLocation(permissionOff = true), c.directions.value?.status)
+            c.locationMissing(NoLocationReason.AccessOff)
+            assertEquals(RouteStatus.NoLocation(NoLocationReason.AccessOff), c.directions.value?.status)
             c.start("osm:node/1", kunsthaus, here)
-            c.locationMissing(permissionOff = false)
+            c.locationMissing(NoLocationReason.NoFix)
             assertEquals(RouteStatus.Finding, c.directions.value?.status)
         }
 
@@ -91,13 +91,26 @@ class DirectionsControllerTest {
             val routing = FakeRouting { RouteAnswer.Found(route, "s") }
             val c = controller(routing)
             c.start("osm:node/1", kunsthaus, null)
-            c.locationMissing(permissionOff = false, locationOff = true)
-            assertEquals(RouteStatus.NoLocation(permissionOff = false, locationOff = true), c.directions.value?.status)
+            c.locationMissing(NoLocationReason.LocationOff)
+            assertEquals(RouteStatus.NoLocation(NoLocationReason.LocationOff), c.directions.value?.status)
             // Location turned on in the phone's settings: its first fix starts the route.
             c.located(here)
             advanceUntilIdle()
             assertEquals(1, routing.asked.size)
             assertTrue(c.directions.value?.status is RouteStatus.Found)
+        }
+
+    @Test
+    fun aPositionThatDoesNotComeIsMissingForTheReasonAskedWhenTheWaitEnds() =
+        runTest {
+            val c = controller(FakeRouting { RouteAnswer.Found(route, "s") })
+            var reason = NoLocationReason.NoFix
+            c.start("osm:node/1", kunsthaus, null, whyMissing = { reason })
+            // The permission dialog refused meanwhile, with no change the app was told of.
+            advanceTimeBy(10_000)
+            reason = NoLocationReason.AccessNotAllowed
+            advanceTimeBy(21_000)
+            assertEquals(RouteStatus.NoLocation(NoLocationReason.AccessNotAllowed), c.directions.value?.status)
         }
 
     @Test
@@ -110,7 +123,7 @@ class DirectionsControllerTest {
             advanceTimeBy(29_000)
             assertEquals(RouteStatus.Locating, c.directions.value?.status)
             advanceTimeBy(2_000)
-            assertEquals(RouteStatus.NoLocation(permissionOff = false), c.directions.value?.status)
+            assertEquals(RouteStatus.NoLocation(NoLocationReason.NoFix), c.directions.value?.status)
             // Location access turned on in Settings: its first fix starts the route.
             c.located(here)
             advanceUntilIdle()
@@ -474,7 +487,7 @@ class DirectionsControllerTest {
             val routing = FakeRouting { RouteAnswer.Found(route, "s") }
             val c = controller(routing)
             c.start("osm:node/1", kunsthaus, null)
-            c.locationMissing(permissionOff = false)
+            c.locationMissing(NoLocationReason.NoFix)
             c.swap()
             // Try again for the missing position starts the same directions anew, the same way round.
             c.start("osm:node/1", kunsthaus, here, reversed = c.directions.value!!.reversed)

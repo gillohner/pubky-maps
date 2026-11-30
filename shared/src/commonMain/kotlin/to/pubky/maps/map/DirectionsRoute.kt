@@ -28,6 +28,7 @@ import to.pubky.maps.place.PlacePageState
 import to.pubky.maps.place.RouteStartChoice
 import to.pubky.maps.place.title
 import to.pubky.maps.routing.DirectionsController
+import to.pubky.maps.routing.NoLocationReason
 import to.pubky.maps.routing.RouteStart
 import to.pubky.maps.routing.RouteStatus
 
@@ -52,20 +53,24 @@ internal fun rememberStartDirections(
     }
     // Only changes count: the permission is not granted yet while its dialog shows (also when the
     // activity is recreated under the dialog). A dialog dismissed without an answer changes nothing:
-    // the controller's timeout ends the wait then.
+    // the controller's timeout ends the wait then, saying access was not allowed ([missingPositionReason]).
     LaunchedEffect(directions, locationState) {
         snapshotFlow { locationState.permission }
             .drop(1)
             .collect { permission ->
                 if (permission is LocationPermission.NotGranted && waiting()) {
-                    directions.locationMissing(permissionOff = permission.canRequest == false)
+                    directions.locationMissing(missingPositionReason(permission, trackingUnavailable = false))
                 }
             }
     }
     LaunchedEffect(directions, locationState) {
         snapshotFlow { locationState.status is LocationTrackingStatus.Unavailable }
             .drop(1)
-            .collect { unavailable -> if (unavailable && waiting()) directions.locationMissing(permissionOff = false, locationOff = true) }
+            .collect { unavailable -> if (unavailable && waiting()) directions.locationMissing(NoLocationReason.LocationOff) }
+    }
+    // Read when the controller's wait for a position ends, not now: the dialog's answer comes meanwhile.
+    val whyMissing = {
+        missingPositionReason(locationState.permission, locationState.status is LocationTrackingStatus.Unavailable)
     }
     return remember(directions, locationState) {
         start@{ uri, to, reversed ->
@@ -78,20 +83,20 @@ internal fun rememberStartDirections(
                     hasFix = fix != null,
                 )
             if (step == null) {
-                directions.start(uri, to, fix, reversed)
+                directions.start(uri, to, fix, reversed, whyMissing)
                 return@start
             }
             when (step) {
                 MyLocationStep.MoveToLastFix -> {
-                    directions.start(uri, to, fix, reversed)
+                    directions.start(uri, to, fix, reversed, whyMissing)
                 }
 
                 MyLocationStep.CenterOnNextFix -> {
-                    directions.start(uri, to, null, reversed)
+                    directions.start(uri, to, null, reversed, whyMissing)
                 }
 
                 MyLocationStep.RetryThenCenter -> {
-                    directions.start(uri, to, null, reversed)
+                    directions.start(uri, to, null, reversed, whyMissing)
                     scope.retryLocationFor(
                         directions = directions,
                         retry = locationState::retry,
@@ -100,12 +105,12 @@ internal fun rememberStartDirections(
                 }
 
                 MyLocationStep.ExplainPermissionOff -> {
-                    directions.start(uri, to, null, reversed)
-                    directions.locationMissing(permissionOff = true)
+                    directions.start(uri, to, null, reversed, whyMissing)
+                    directions.locationMissing(NoLocationReason.AccessOff)
                 }
 
                 MyLocationStep.RequestPermission -> {
-                    directions.start(uri, to, null, reversed)
+                    directions.start(uri, to, null, reversed, whyMissing)
                     locationState.requestPermission()
                 }
             }
@@ -115,11 +120,32 @@ internal fun rememberStartDirections(
 
 /**
  * Whether directions with [status] ask for the user's position again when the app comes back to the
- * foreground: only while they say the phone's location is off ([RouteStatus.NoLocation.locationOff]),
+ * foreground: only while they say the phone's location is off ([NoLocationReason.LocationOff]),
  * which the user may just have turned on in its setting. Directions waiting for the permission dialog,
  * or told the permission is off, are left as they are.
  */
-internal fun asksAgainOnReturn(status: RouteStatus): Boolean = status is RouteStatus.NoLocation && status.locationOff
+internal fun asksAgainOnReturn(status: RouteStatus): Boolean =
+    status is RouteStatus.NoLocation && status.reason == NoLocationReason.LocationOff
+
+/**
+ * Why the user's position is missing with [permission] and the phone's location [trackingUnavailable]
+ * as they are now: also asked when no position came in time, as a refused or dismissed permission
+ * dialog need not change the permission the app sees.
+ */
+internal fun missingPositionReason(
+    permission: LocationPermission,
+    trackingUnavailable: Boolean,
+): NoLocationReason =
+    when {
+        permission is LocationPermission.NotGranted && permission.canRequest == false -> NoLocationReason.AccessOff
+
+        // Refused, dismissed or not answered yet (NotDetermined): a tap asks with the dialog again.
+        permission !is LocationPermission.Granted -> NoLocationReason.AccessNotAllowed
+
+        trackingUnavailable -> NoLocationReason.LocationOff
+
+        else -> NoLocationReason.NoFix
+    }
 
 /**
  * What Directions do about the user's position: nothing from a chosen start (null: no permission
@@ -255,7 +281,7 @@ internal fun CoroutineScope.retryLocationFor(
     launch {
         if (retryRecovers(retry, unavailable)) return@launch
         if (opening != null && directions.directions.value?.opening == opening) {
-            directions.locationMissing(permissionOff = false, locationOff = true)
+            directions.locationMissing(NoLocationReason.LocationOff)
         }
     }
 }

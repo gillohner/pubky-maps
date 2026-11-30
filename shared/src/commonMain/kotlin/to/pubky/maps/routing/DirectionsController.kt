@@ -29,19 +29,32 @@ internal const val REROUTE_AFTER_FIXES = 2
  */
 internal val REROUTE_SPACING = 10.seconds
 
+/** Why directions have no position of the user to start (or end) at: each says it and offers its own way back. */
+enum class NoLocationReason {
+    /** Location access is off for good: only the app's system settings turn it on. */
+    AccessOff,
+
+    /**
+     * Location access is not granted but may still be asked for: refused or dismissed in the system's
+     * dialog, or not answered yet; asking again shows the dialog.
+     */
+    AccessNotAllowed,
+
+    /** The phone's location is off (location tracking stopped); its location setting turns it on. */
+    LocationOff,
+
+    /** Access is granted and the phone's location on, but no position came in time (indoors). */
+    NoFix,
+}
+
 /** Where a route to a place stands. */
 sealed interface RouteStatus {
     /** Waiting for the user's position (the permission dialog, the first fix). */
     data object Locating : RouteStatus
 
-    /**
-     * The user's position cannot be had: [permissionOff] when only the app's system settings can change
-     * that, [locationOff] when the phone's location is off (location tracking stopped), which the
-     * phone's location setting turns on again.
-     */
+    /** The user's position is not there, for [reason]; one that comes later still starts the route. */
     data class NoLocation(
-        val permissionOff: Boolean,
-        val locationOff: Boolean = false,
+        val reason: NoLocationReason,
     ) : RouteStatus
 
     /** Asking the routing servers. */
@@ -170,7 +183,8 @@ data class Directions(
  * request ([routeAgainFrom]), until they end it; the route keeps guiding them while a new one is asked
  * for and when none comes. Every routing server failing names routing in [health] until one answers.
  * A position that has not come within [locatingTimeout] (a permission dialog dismissed, no fix
- * indoors) is missing; one that comes later still starts the route.
+ * indoors) is missing, for the reason [start]'s whyMissing gives then; one that comes later still
+ * starts the route.
  */
 class DirectionsController(
     private val routing: Routing,
@@ -264,13 +278,16 @@ class DirectionsController(
      * Opens directions to [placeUri] at [place]: from the chosen start ([startFor]) or the user's known
      * [position] at once, else [RouteStatus.Locating] until [located] or [locationMissing]. [reversed]
      * routes from the place back to the start: Try again for a missing position keeps the way round
-     * the user swapped the directions to, the page's Directions starts them to the place.
+     * the user swapped the directions to, the page's Directions starts them to the place. A position
+     * that has not come within the controller's wait is missing for the reason [whyMissing] gives then
+     * (the permission may have been refused meanwhile without the app being told of a change).
      */
     fun start(
         placeUri: String,
         place: GeoPoint,
         position: GeoPoint?,
         reversed: Boolean = false,
+        whyMissing: () -> NoLocationReason = { NoLocationReason.NoFix },
     ) {
         openings += 1
         val directions =
@@ -293,7 +310,7 @@ class DirectionsController(
         locating =
             scope.launch {
                 delay(locatingTimeout)
-                locationMissing(permissionOff = false)
+                locationMissing(whyMissing())
             }
     }
 
@@ -307,16 +324,13 @@ class DirectionsController(
         ask(current.copy(position = position))
     }
 
-    /** The user's position cannot be had for the directions waiting for it ([RouteStatus.NoLocation]). */
-    fun locationMissing(
-        permissionOff: Boolean,
-        locationOff: Boolean = false,
-    ) {
+    /** The user's position cannot be had for the directions waiting for it, for [reason] ([RouteStatus.NoLocation]). */
+    fun locationMissing(reason: NoLocationReason) {
         val current = state.value ?: return
         if (current.status != RouteStatus.Locating) return
         locating?.cancel()
         locating = null
-        set(current.copy(status = RouteStatus.NoLocation(permissionOff, locationOff)))
+        set(current.copy(status = RouteStatus.NoLocation(reason)))
     }
 
     /** Asks for the route by [mode] between the same points. */

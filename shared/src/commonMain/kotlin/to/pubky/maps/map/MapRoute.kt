@@ -1334,7 +1334,7 @@ private fun rememberMyLocationAction(
         scope.launch {
             val result =
                 snackbarHostState.showOnly(
-                    message = "Your location is not available. Is location turned on?",
+                    message = "Location is off on this phone.",
                     actionLabel = if (settings.canOpenLocationServicesSettings) "Turn on" else null,
                 )
             if (result == SnackbarResult.ActionPerformed) settings.openLocationServicesSettings()

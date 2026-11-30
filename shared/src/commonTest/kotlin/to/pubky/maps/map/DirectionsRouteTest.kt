@@ -10,6 +10,7 @@ import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import org.maplibre.compose.location.LocationPermission
 import org.maplibre.compose.util.DpPadding
 import to.pubky.maps.config.AppSettings
 import to.pubky.maps.config.AttributionLink
@@ -17,6 +18,7 @@ import to.pubky.maps.config.ServerDefaults
 import to.pubky.maps.config.Service
 import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.routing.DirectionsController
+import to.pubky.maps.routing.NoLocationReason
 import to.pubky.maps.routing.RouteAnswer
 import to.pubky.maps.routing.RouteStatus
 import to.pubky.maps.routing.Routing
@@ -214,12 +216,28 @@ class DirectionsRouteTest {
 
     @Test
     fun onlyDirectionsToldTheLocationIsOffAskAgainWhenTheAppComesBack() {
-        assertTrue(asksAgainOnReturn(RouteStatus.NoLocation(permissionOff = false, locationOff = true)))
-        // A slow first fix or a dismissed permission dialog: not asked again behind the user's back.
-        assertFalse(asksAgainOnReturn(RouteStatus.NoLocation(permissionOff = false)))
-        assertFalse(asksAgainOnReturn(RouteStatus.NoLocation(permissionOff = true)))
+        assertTrue(asksAgainOnReturn(RouteStatus.NoLocation(NoLocationReason.LocationOff)))
+        // A slow first fix or a refused permission dialog: not asked again behind the user's back.
+        assertFalse(asksAgainOnReturn(RouteStatus.NoLocation(NoLocationReason.NoFix)))
+        assertFalse(asksAgainOnReturn(RouteStatus.NoLocation(NoLocationReason.AccessNotAllowed)))
+        assertFalse(asksAgainOnReturn(RouteStatus.NoLocation(NoLocationReason.AccessOff)))
         assertFalse(asksAgainOnReturn(RouteStatus.Locating))
         assertFalse(asksAgainOnReturn(RouteStatus.Unreachable))
+    }
+
+    @Test
+    fun aMissingPositionNamesThePermissionFirstThenTheLocationSetting() {
+        val refusedForGood = LocationPermission.NotGranted(canRequest = false)
+        val refused = LocationPermission.NotGranted(canRequest = true)
+        assertEquals(NoLocationReason.AccessOff, missingPositionReason(refusedForGood, trackingUnavailable = true))
+        assertEquals(NoLocationReason.AccessNotAllowed, missingPositionReason(refused, trackingUnavailable = false))
+        // Not known whether Android would ask again (before the first answer): the dialog is tried.
+        assertEquals(NoLocationReason.AccessNotAllowed, missingPositionReason(LocationPermission.NotGranted(canRequest = null), false))
+        // The dialog never answered: not called a location problem either.
+        assertEquals(NoLocationReason.AccessNotAllowed, missingPositionReason(LocationPermission.NotDetermined, trackingUnavailable = true))
+        val granted = LocationPermission.Granted(accuracy = null)
+        assertEquals(NoLocationReason.LocationOff, missingPositionReason(granted, trackingUnavailable = true))
+        assertEquals(NoLocationReason.NoFix, missingPositionReason(granted, trackingUnavailable = false))
     }
 
     /** A controller whose directions wait for a position, as after a tap on Directions with location unavailable. */
@@ -240,7 +258,7 @@ class DirectionsRouteTest {
             assertEquals(RouteStatus.Locating, directions.directions.value?.status, "not before the grace ends")
             advanceTimeBy(2.seconds)
             // Long before the controller's own wait (30 s) ends; the phone's location is off.
-            assertEquals(RouteStatus.NoLocation(permissionOff = false, locationOff = true), directions.directions.value?.status)
+            assertEquals(RouteStatus.NoLocation(NoLocationReason.LocationOff), directions.directions.value?.status)
         }
 
     @Test
@@ -265,7 +283,7 @@ class DirectionsRouteTest {
             directions.swap()
             advanceTimeBy(LocationRetryGrace)
             val shown = directions.directions.value
-            assertEquals(RouteStatus.NoLocation(permissionOff = false, locationOff = true), shown?.status)
+            assertEquals(RouteStatus.NoLocation(NoLocationReason.LocationOff), shown?.status)
             assertEquals(TravelMode.Walk, shown?.mode)
             assertTrue(shown?.reversed == true)
         }

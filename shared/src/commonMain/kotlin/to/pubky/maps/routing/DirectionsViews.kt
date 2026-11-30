@@ -127,12 +127,14 @@ fun routeStatusText(directions: Directions): String? =
             "Finding your location…"
         }
 
+        // Each says what is in the way, as the button under it says what brings the position back.
         is RouteStatus.NoLocation -> {
             val needed = if (directions.reversed) "Directions end at your location." else "Directions start from your location."
-            if (status.permissionOff) {
-                "$needed Location access is off for Pubky Maps."
-            } else {
-                "$needed Is location turned on?"
+            when (status.reason) {
+                NoLocationReason.AccessOff -> "$needed Location access is off for Pubky Maps."
+                NoLocationReason.AccessNotAllowed -> "$needed Location access was not allowed."
+                NoLocationReason.LocationOff -> "$needed Location is off on this phone."
+                NoLocationReason.NoFix -> "$needed The phone has not found it yet; the route starts once it does."
             }
         }
 
@@ -240,19 +242,25 @@ fun DirectionsCard(
             // left by the button's own padding, as the Steps row below, so its label starts under the
             // status text.
             // The labels say what the tap is for, as the map's location snackbar's: "Allow location"
-            // rather than "Settings", the page it opens. With the phone's location off, Turn on location
+            // rather than "Settings", the page it opens; Allow location also when access was only
+            // refused, where it asks again with the system's dialog. With the phone's location off, Turn on location
             // goes first (it is what brings the position back) and Try again stays beside it, for a
             // position that is merely slow; they wrap at a large font.
             val status = directions.status
+            val reason = (status as? RouteStatus.NoLocation)?.reason
             val settings = ui.onOpenSettings
             val turnOn = ui.onTurnOnLocation
             val underStatus = Modifier.offset(x = (-12).dp)
             when {
-                status is RouteStatus.NoLocation && status.permissionOff && settings != null -> {
+                reason == NoLocationReason.AccessOff && settings != null -> {
                     TextButton(onClick = settings, modifier = underStatus) { Text("Allow location") }
                 }
 
-                status is RouteStatus.NoLocation && status.locationOff && turnOn != null -> {
+                reason == NoLocationReason.AccessNotAllowed -> {
+                    TextButton(onClick = ui.onRetry, modifier = underStatus) { Text("Allow location") }
+                }
+
+                reason == NoLocationReason.LocationOff && turnOn != null -> {
                     FlowRow(underStatus) {
                         TextButton(onClick = turnOn) { Text("Turn on location") }
                         TextButton(onClick = ui.onRetry) { Text("Try again") }
