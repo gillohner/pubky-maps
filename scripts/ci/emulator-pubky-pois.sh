@@ -226,6 +226,9 @@ expect_name '#4db6ac' pois-z16-dark
 adb shell cmd uimode night no
 
 # A tap on the highlight (the ring around the map's own icon) opens the place's page (the Pinakes place).
+# The ring is not waited for: the tap can land after the place left the dots and before the map has
+# laid out its ring (that takes some seconds at 16 in the old town, as again's retakes show), and then
+# opens the place by its point (tapTarget, MapTap.kt), not the map's own icon of a neighbour beside it.
 open_at pois-z16-tap 16
 size=$(adb shell wm size | awk '/Physical/ {print $3}')
 w=${size%x*}

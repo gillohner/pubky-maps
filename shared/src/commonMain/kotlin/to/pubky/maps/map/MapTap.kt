@@ -1,0 +1,58 @@
+package to.pubky.maps.map
+
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.DpOffset
+import to.pubky.maps.place.PlaceRef
+import kotlin.math.abs
+import kotlin.math.hypot
+
+/**
+ * A place a tap the map's layers did not take could open, and its point on the screen: null for a
+ * base map feature the map found at the tap but has no point for.
+ */
+internal data class TapCandidate(
+    val at: DpOffset?,
+    val place: PlaceRef,
+)
+
+/**
+ * The place a tap at [tap] opens, of the highlighted Pubky places whose point is within [slop] of it
+ * on both axes ([highlights]) and the base map's points of interest the map found at it ([found]:
+ * their icon or name touches the tap's box, wherever their point is): the one whose point is nearest
+ * to the tap, else the first found one whose point is unknown; null when none. On a tie a highlight
+ * wins, then the earlier one.
+ *
+ * In a town at zoom 16 the tap's box holds a neighbour's icon too, so the nearest wins rather than
+ * whichever the map lists first. A highlighted place counts by its point because its ring can be
+ * missing at the tap: the map lays out its labels a moment after the place stops being a dot, and its
+ * own icon of the base map can be hidden by a neighbour's.
+ */
+internal fun tapTarget(
+    tap: DpOffset,
+    slop: Dp,
+    highlights: List<TapCandidate>,
+    found: List<TapCandidate>,
+): PlaceRef? {
+    var best: TapCandidate? = null
+    var bestDistance = Float.MAX_VALUE
+
+    fun consider(
+        candidate: TapCandidate,
+        distance: Float,
+    ) {
+        if (best == null || distance < bestDistance) {
+            best = candidate
+            bestDistance = distance
+        }
+    }
+    for (candidate in highlights) {
+        val at = candidate.at ?: continue
+        if (abs((at.x - tap.x).value) > slop.value || abs((at.y - tap.y).value) > slop.value) continue
+        consider(candidate, hypot((at.x - tap.x).value, (at.y - tap.y).value))
+    }
+    for (candidate in found) {
+        val at = candidate.at
+        consider(candidate, if (at == null) Float.MAX_VALUE else hypot((at.x - tap.x).value, (at.y - tap.y).value))
+    }
+    return best?.place
+}

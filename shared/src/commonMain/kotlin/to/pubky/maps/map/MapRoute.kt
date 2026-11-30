@@ -81,6 +81,7 @@ import to.pubky.maps.config.Service
 import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.links.LinkProvider
 import to.pubky.maps.links.LinkedPlaceState
+import to.pubky.maps.links.OsmType
 import to.pubky.maps.offline.AreaBounds
 import to.pubky.maps.offline.OfflineMaps
 import to.pubky.maps.offline.fitsInOneDownload
@@ -115,6 +116,7 @@ import to.pubky.maps.search.SearchServices
 import to.pubky.maps.search.SearchState
 import to.pubky.maps.search.SourceState
 import to.pubky.maps.search.distanceText
+import to.pubky.maps.search.osmIdFromUrl
 import to.pubky.maps.search.pointsToFit
 import to.pubky.maps.status.ServicePart
 import to.pubky.maps.ui.SystemBack
@@ -753,7 +755,9 @@ fun MapRoute(
                             click {
                                 onUnhandled { event ->
                                     if (places != null && !guiding) {
-                                        scope.launch { mapState.tappedPoi(event.screenOffset)?.let(::openTapped) }
+                                        // Read now: the highlights the map is about to draw count as drawn.
+                                        val highlighted = poiTiles.split(pubkyPlaces).highlights
+                                        scope.launch { mapState.tappedAt(event.screenOffset, highlighted)?.let(::openTapped) }
                                     }
                                     ClickResult.Pass
                                 }
@@ -1014,23 +1018,46 @@ private class ShownPlace(
     val provider: LinkProvider? = null,
 )
 
-/** The base map's point of interest at [offset] (its OSM element), or null. */
-private suspend fun MapState.tappedPoi(offset: DpOffset): PlaceRef? {
+/**
+ * The place a tap at [offset] that no layer took opens ([tapTarget]): the nearest of the [highlighted]
+ * Pubky places and the base map's points of interest (their OSM elements) at it, or null. Only a
+ * highlighted node counts by its own point (Pinakes' point of a way can be far from where the map
+ * draws it); a point of interest that is one of the highlights opens that Pubky place.
+ */
+private suspend fun MapState.tappedAt(
+    offset: DpOffset,
+    highlighted: List<PoiHighlight>,
+): PlaceRef? {
+    val nodes =
+        highlighted.mapNotNull { highlight ->
+            val place = highlight.place
+            if (osmIdFromUrl(place.uri)?.type != OsmType.Node) return@mapNotNull null
+            screenLocationFromPosition(Position(longitude = place.lon, latitude = place.lat))?.let { TapCandidate(it, place.toPlaceRef()) }
+        }
     val layers =
         style.layers
             .filter { it.sourceLayer in PoiSourceLayers }
             .map { it.id }
             .toSet()
-    if (layers.isEmpty()) return null
     val area = DpRect(offset.x - TAP_SLOP, offset.y - TAP_SLOP, offset.x + TAP_SLOP, offset.y + TAP_SLOP)
-    return queryRenderedFeatures(area, layers).firstNotNullOfOrNull { feature ->
-        val point = (feature.geometry as? Point)?.coordinates ?: positionFromScreenLocation(offset) ?: return@firstNotNullOfOrNull null
-        tappedPlace(
-            id = feature.id?.contentOrNull?.toLongOrNull(),
-            properties = feature.properties.strings(),
-            point = mapPoint(point.latitude, point.longitude),
-        )
-    }
+    val found =
+        if (layers.isEmpty()) {
+            emptyList()
+        } else {
+            queryRenderedFeatures(area, layers).mapNotNull { feature ->
+                val point = (feature.geometry as? Point)?.coordinates
+                val screen = point?.let { screenLocationFromPosition(it) }
+                val highlight = tileIdOf(feature.id)?.let { id -> highlighted.firstOrNull { id in it.tileIds } }
+                if (highlight != null) return@mapNotNull TapCandidate(screen, highlight.place.toPlaceRef())
+                val at = point ?: positionFromScreenLocation(offset) ?: return@mapNotNull null
+                tappedPlace(
+                    id = feature.id?.contentOrNull?.toLongOrNull(),
+                    properties = feature.properties.strings(),
+                    point = mapPoint(at.latitude, at.longitude),
+                )?.let { TapCandidate(screen, it) }
+            }
+        }
+    return tapTarget(offset, TAP_SLOP, nodes, found)
 }
 
 /** A tile feature's properties that are text or numbers, as text. */
