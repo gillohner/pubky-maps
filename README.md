@@ -345,7 +345,12 @@ pages with an answer still kept on the phone (a place for as long as the app run
 hour; the no-place answers are stored with the account's data for 30 days and deleted at sign-out) are not sent again, so later refreshes reach the pages after the first 100. A `geo:` link names its own point. A bookmarked or tagged place
 the phone knows no name, point or summary for (bookmarked on another device, before the last sign-out,
 or before summaries were kept) keeps those its page shows when the user opens it, and from then on
-has its name on the Bookmarks and Account pages and, when bookmarked, its badge on the map; a summary kept
+has its name on the Bookmarks and Account pages and, when bookmarked, its badge on the map. Until then,
+online, the app asks the user's Pinakes servers for the card of each homeserver bookmark, tag and
+collection item it knows no name for (not a `geo:` point, nothing kept on the phone only), once per start,
+50 at a time, at most 3 requests at once, and keeps the card's name (and a bookmark's point, for its
+badge), so a bookmark made on another device reads "Zürich", not "OpenStreetMap relation 1682248"; a
+place no server answered for is asked again at the next refresh. A summary kept
 stays, except one taken while Pinakes could not be reached and no card or address was known (the
 offline district and town only), which the summary of a page Pinakes answered replaces. Public writes
 show a Public badge first. A write shows at once and goes into an outbox on the phone, sent in order;
