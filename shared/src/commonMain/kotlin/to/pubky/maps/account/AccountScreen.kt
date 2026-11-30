@@ -42,7 +42,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextOverflow
@@ -50,6 +52,7 @@ import androidx.compose.ui.unit.dp
 import io.github.alexzhirkevich.qrose.rememberQrCodePainter
 import to.pubky.maps.ui.AppIcons
 import to.pubky.maps.ui.rememberSafeLinkOpener
+import to.pubky.maps.write.WriteIcons
 import to.pubky.maps.write.placeText
 
 // Where people get Pubky Ring: links to open, not servers the app talks to.
@@ -57,7 +60,7 @@ private const val RING_PLAY_URL = "https://play.google.com/store/apps/details?id
 private const val RING_APP_STORE_URL = "https://apps.apple.com/app/pubky-ring/id6739356756"
 private const val RING_GITHUB_URL = "https://github.com/pubky/pubky-ring/releases"
 
-/** At most this many tags and saved places are listed; the count says how many there are. */
+/** At most this many tags and bookmarks are listed; the count says how many there are. */
 private const val LISTED_ITEMS = 50
 
 /**
@@ -80,6 +83,11 @@ fun AccountScreen(
     reason: String? = null,
     /** How a place (as the cache spells it) reads in a list: its name, else its link in words. */
     placeLabel: (String) -> String = ::placeText,
+    /**
+     * Opens a listed place (as the cache spells it) on the map. Null where the app cannot open places;
+     * the rows are then not tappable.
+     */
+    onOpenPlace: ((place: String) -> Unit)? = null,
 ) {
     Scaffold(
         topBar = {
@@ -116,7 +124,7 @@ fun AccountScreen(
                     AccountState.Loading -> Loading()
                     is AccountState.SignedOut -> SignedOut(state, onSignIn, reason)
                     is AccountState.SigningIn -> SigningIn(state, ringOnThisPhone, onOpenRing, onCancelSignIn)
-                    is AccountState.SignedIn -> SignedIn(state, onSignOut, placeLabel)
+                    is AccountState.SignedIn -> SignedIn(state, onSignOut, placeLabel, onOpenPlace)
                     is AccountState.Unavailable -> Paragraph(state.reason)
                 }
             }
@@ -256,20 +264,24 @@ private fun SignedIn(
     state: AccountState.SignedIn,
     onSignOut: () -> Unit,
     placeLabel: (String) -> String,
+    onOpenPlace: ((place: String) -> Unit)?,
 ) {
     // Only the rows shown are named; naming a place may ask the core to spell it.
     val tags =
         remember(state.cached.tags, placeLabel) {
             state.cached.tags
                 .take(LISTED_ITEMS)
-                .map { it.label to placeLabel(it.place) }
+                .map { PlaceRow(it.place, it.label, placeLabel(it.place)) }
         }
     val saved =
         remember(state.cached.bookmarks, placeLabel) {
             state.cached.bookmarks
                 .take(LISTED_ITEMS)
-                .map { placeLabel(it.place) to null }
+                .map { PlaceRow(it.place, placeLabel(it.place), null) }
         }
+    // While signing out the rows are the account's last look, no longer places to go to (as on the
+    // Bookmarks page, which counts a signing-out account as signed out).
+    val openPlace = onOpenPlace.takeUnless { state.signingOut }
     var confirmSignOut by rememberSaveable { mutableStateOf(false) }
     if (state.refreshing || state.signingOut) {
         LinearProgressIndicator(Modifier.fillMaxWidth())
@@ -299,12 +311,16 @@ private fun SignedIn(
         count = state.cached.tags.size,
         empty = "No tags yet.",
         items = tags,
+        icon = WriteIcons.Tag,
+        onOpen = openPlace,
     )
     ItemSection(
         title = "Your bookmarks",
         count = state.cached.bookmarks.size,
         empty = "No bookmarks yet.",
         items = saved,
+        icon = WriteIcons.Bookmark,
+        onOpen = openPlace,
     )
     OutlinedButton(
         onClick = { confirmSignOut = true },
@@ -371,27 +387,46 @@ private fun ConnectionLine(state: AccountState.SignedIn) {
     }
 }
 
+/** A listed tag or bookmark: its [place] as the cache spells it, and its two lines. */
+private class PlaceRow(
+    val place: String,
+    val headline: String,
+    val supporting: String?,
+)
+
+/**
+ * A section of the user's tags or bookmarks. Each row opens its place on the map ([onOpen]), as a
+ * row of the Bookmarks page and of Google Maps' and CoMaps' own lists does, behind the icon of its
+ * kind (tinted as on the Bookmarks page).
+ */
 @Composable
 private fun ItemSection(
     title: String,
     count: Int,
     empty: String,
-    items: List<Pair<String, String?>>,
+    items: List<PlaceRow>,
+    icon: ImageVector,
+    onOpen: ((place: String) -> Unit)?,
 ) {
     Text(
         text = if (count > 0) "$title ($count)" else title,
         style = MaterialTheme.typography.titleSmall,
         color = MaterialTheme.colorScheme.primary,
-        modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 4.dp),
+        modifier =
+            Modifier
+                .padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 4.dp)
+                .semantics { heading() },
     )
     if (items.isEmpty()) {
         Paragraph(empty)
         return
     }
-    items.take(LISTED_ITEMS).forEach { (headline, supporting) ->
+    items.take(LISTED_ITEMS).forEach { row ->
         ListItem(
-            headlineContent = { Text(headline, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-            supportingContent = supporting?.let { { Text(it, maxLines = 1, overflow = TextOverflow.Ellipsis) } },
+            headlineContent = { Text(row.headline, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+            supportingContent = row.supporting?.let { { Text(it, maxLines = 1, overflow = TextOverflow.Ellipsis) } },
+            leadingContent = { Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.primary) },
+            modifier = if (onOpen != null) Modifier.clickable { onOpen(row.place) } else Modifier,
         )
     }
     if (count > LISTED_ITEMS) Paragraph("and ${count - LISTED_ITEMS} more")

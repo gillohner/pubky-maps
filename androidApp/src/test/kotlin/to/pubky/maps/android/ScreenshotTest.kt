@@ -203,6 +203,7 @@ class ScreenshotTest {
             onSignOut = {},
             onBack = {},
             placeLabel = { place -> accountPlaceLabel(place, placeNames, normalize = { it }) },
+            onOpenPlace = {},
         )
     }
 

@@ -59,6 +59,8 @@ fun AccountRoute(
     reason: String? = null,
     /** How a place (as the cache spells it) reads in a list: its name, else its link in words. */
     placeLabel: (String) -> String,
+    /** Opens a listed place on the map; null where the app cannot open places. */
+    onOpenPlace: ((place: String) -> Unit)? = null,
 ) {
     val state by account.controller.state.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
@@ -82,5 +84,6 @@ fun AccountRoute(
         onBack = onBack,
         reason = reason,
         placeLabel = placeLabel,
+        onOpenPlace = onOpenPlace,
     )
 }
