@@ -93,20 +93,17 @@ internal fun iconActionsShown(
     slots: Int,
 ): Int = if (count <= slots) count else (slots - 1).coerceAtLeast(0)
 
-/** The place page's actions, in Google Maps' order: Directions, the place's own actions, then Share and Open in. */
+/**
+ * The place page's actions: Directions, Bookmark, Start here, the place's other own actions, then Share
+ * and Open in, as Google Maps puts Directions first and Share last.
+ */
 internal fun placeActions(actions: PlacePageActions): List<PlaceAction> =
     buildList {
         actions.onDirections?.let { add(PlaceAction(RoutingIcons.Directions, "Directions", ActionLook.Filled, it)) }
-        // "Start here", as CoMaps' "Route from" beside its "Route to": directions to the places opened
-        // next start from this one (a hotel, a station) instead of the user's position.
-        actions.routeStart?.let { start ->
-            if (start.chosen) {
-                add(PlaceAction(RoutingIcons.TripOrigin, "Starting here", ActionLook.Tonal, start.onToggle, on = true))
-            } else {
-                add(PlaceAction(RoutingIcons.TripOrigin, "Start here", ActionLook.Outlined, start.onToggle))
-            }
-        }
         val writes = actions.writes
+        // Bookmark right after Directions, before Start here, as CoMaps (Bookmark, Route from, Route to)
+        // and OsmAnd (Favourite first) have it: a place is bookmarked far more often than routed from, so
+        // it shares the panel's first line with Directions and stays shown at the largest font.
         if (writes != null) {
             val saved = writes.own.isSaved
             add(
@@ -118,6 +115,17 @@ internal fun placeActions(actions: PlacePageActions): List<PlaceAction> =
                     on = saved,
                 ),
             )
+        }
+        // "Start here", as CoMaps' "Route from" beside its "Route to": directions to the places opened
+        // next start from this one (a hotel, a station) instead of the user's position.
+        actions.routeStart?.let { start ->
+            if (start.chosen) {
+                add(PlaceAction(RoutingIcons.TripOrigin, "Starting here", ActionLook.Tonal, start.onToggle, on = true))
+            } else {
+                add(PlaceAction(RoutingIcons.TripOrigin, "Start here", ActionLook.Outlined, start.onToggle))
+            }
+        }
+        if (writes != null) {
             add(PlaceAction(WriteIcons.Tag, "Tag", ActionLook.Outlined, writes.onTag))
             add(PlaceAction(WriteIcons.Post, "Post", ActionLook.Outlined, writes.onPost))
             add(PlaceAction(WriteIcons.AddToList, "Add to collection", ActionLook.Outlined, writes.onAddToList))
@@ -179,7 +187,7 @@ internal fun labelledActionsShown(
 }
 
 /**
- * Lines of labelled actions in the panel. Two hold Directions, Start here, Bookmark and Tag at the
+ * Lines of labelled actions in the panel. Two hold Directions, Bookmark, Start here and Tag at the
  * 400 dp panel's normal font, the page's own sections (Tags, Posts, Collections) start one line lower,
  * and the rest is one tap away under More; all eight wrap to four lines.
  */

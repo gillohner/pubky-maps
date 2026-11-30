@@ -29,8 +29,8 @@ class PlaceActionsTest {
 
     @Test
     fun theLabelledActionsThatFitInTwoLinesShowWithMoreForTheRest() {
-        // The panel's eight at the normal font, in a 368 dp row: Directions, Start here / Bookmark, Tag, More.
-        val eight = listOf(141, 140, 125, 85, 90, 175, 100, 105)
+        // The panel's eight at the normal font, in a 368 dp row: Directions, Bookmark / Start here, Tag, More.
+        val eight = listOf(141, 125, 140, 85, 90, 175, 100, 105)
         assertEquals(4, labelledActionsShown(eight, more = 100, maxWidth = 368, gap = 8))
         // All that fit show, without More.
         assertEquals(3, labelledActionsShown(listOf(141, 140, 125), more = 100, maxWidth = 368, gap = 8))
@@ -72,17 +72,17 @@ class PlaceActionsTest {
     )
 
     @Test
-    fun theActionsAreInGoogleMapsOrderWithTheirWordsAndLooks() {
+    fun bookmarkComesRightAfterDirectionsThenStartHereWithTheirWordsAndLooks() {
         val row = placeActions(actions(writes(OwnPlace.None)))
         assertEquals(
-            listOf("Directions", "Start here", "Bookmark", "Tag", "Post", "Add to collection", "Share", "Open in"),
+            listOf("Directions", "Bookmark", "Start here", "Tag", "Post", "Add to collection", "Share", "Open in"),
             row.map { it.label },
         )
         assertEquals(
             listOf(
                 ActionLook.Filled,
-                ActionLook.Outlined,
                 ActionLook.Tonal,
+                ActionLook.Outlined,
                 ActionLook.Outlined,
                 ActionLook.Outlined,
                 ActionLook.Outlined,
@@ -96,7 +96,7 @@ class PlaceActionsTest {
         val app = row.last().choices.single()
         row.forEach { it.onClick() }
         app.onClick()
-        assertEquals(listOf("directions", "start", "save", "tag", "post", "list", "share", "open Google Maps"), tapped)
+        assertEquals(listOf("directions", "save", "start", "tag", "post", "list", "share", "open Google Maps"), tapped)
         assertEquals("Google Maps (web)", app.label)
         assertEquals("Open in Google Maps (web)", app.overflowLabel)
     }
@@ -105,8 +105,8 @@ class PlaceActionsTest {
     fun aToggledActionSaysItsState() {
         val bookmarked = OwnPlace.None.copy(saved = listOf(SavedEntry("osm:node/1", Kept.Private, "Café")))
         val row = placeActions(actions(writes(bookmarked), chosenStart = true))
-        assertEquals(listOf("Directions", "Starting here", "Bookmarked"), row.take(3).map { it.label })
-        assertEquals(ActionLook.Tonal, row[1].look)
+        assertEquals(listOf("Directions", "Bookmarked", "Starting here"), row.take(3).map { it.label })
+        assertEquals(ActionLook.Tonal, row[2].look)
         assertEquals(listOf(ActionLook.Filled, ActionLook.Tonal, ActionLook.Tonal), row.take(3).map { it.iconLook })
         assertEquals(ActionLook.Outlined, row[3].iconLook)
     }
