@@ -222,14 +222,7 @@ fun SearchList(
                 }
             }
             if (shownRecents.isNotEmpty() && state.query.isBlank()) {
-                item(key = "recent-title") {
-                    Text(
-                        "Recent searches",
-                        style = MaterialTheme.typography.titleSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(start = 16.dp, top = 12.dp, bottom = 4.dp).semantics { heading() },
-                    )
-                }
+                item(key = "recent-title") { ListTitle("Recent searches") }
             }
             items(shownRecents, key = { "recent:${it.key}" }) { entry ->
                 RecentRow(
@@ -240,8 +233,11 @@ fun SearchList(
                 )
             }
         } else {
-            items(state.results, key = ::resultKey) { result ->
-                ResultRow(result, userLocation, now, selected = result == state.selected) { actions.onSelect(result) }
+            for (group in resultGroups(state.results)) {
+                group.title?.let { title -> item(key = "group:$title") { ListTitle(title) } }
+                items(group.results, key = ::resultKey) { result ->
+                    ResultRow(result, userLocation, now, selected = result == state.selected) { actions.onSelect(result) }
+                }
             }
             // The list may cover the map and its credits: the results' sources are named under them.
             if (state.results.isNotEmpty() && credits.isNotEmpty()) item(key = "credits") { CreditsLine(credits) }
@@ -250,6 +246,40 @@ fun SearchList(
 }
 
 private fun resultKey(result: SearchResult): String = "result:${result.place.uri}"
+
+/** A titled part of the results; [title] is null for a list that is not split. */
+internal data class ResultGroup(
+    val title: String?,
+    val results: List<SearchResult>,
+)
+
+/**
+ * The results as the list shows them: "In this area" (inside the map in view), then "Elsewhere",
+ * once some are elsewhere. A list wholly in view, or searched without a known view, has no titles:
+ * a title over every row would say nothing.
+ */
+internal fun resultGroups(results: List<SearchResult>): List<ResultGroup> {
+    if (results.none { it.inView == false }) return listOf(ResultGroup(null, results))
+    val (inside, outside) = results.partition { it.inView == true }
+    return listOfNotNull(
+        ResultGroup(IN_THIS_AREA, inside).takeIf { inside.isNotEmpty() },
+        ResultGroup(ELSEWHERE, outside),
+    )
+}
+
+internal const val IN_THIS_AREA = "In this area"
+internal const val ELSEWHERE = "Elsewhere"
+
+/** A heading in the list: "Recent searches", "In this area", "Elsewhere". */
+@Composable
+private fun ListTitle(text: String) {
+    Text(
+        text,
+        style = MaterialTheme.typography.titleSmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.padding(start = 16.dp, top = 12.dp, bottom = 4.dp).semantics { heading() },
+    )
+}
 
 /**
  * Where the row with [key] (else the list's first row) ends, from the list's top, or null while the

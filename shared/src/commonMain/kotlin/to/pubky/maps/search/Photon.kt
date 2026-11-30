@@ -7,6 +7,7 @@ import kotlinx.serialization.Serializable
 import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.links.OsmId
 import to.pubky.maps.links.OsmType
+import to.pubky.maps.place.GeoBox
 import to.pubky.maps.place.formatCoordinate
 
 /** A place or address Photon found. [rank] is its position in Photon's answer, 0 first. */
@@ -69,18 +70,23 @@ private val PHOTON_LANGUAGES = setOf("de", "en", "fr")
 /** Results asked of each source. */
 internal const val RESULTS_PER_SOURCE = 10
 
-/** Photon's search URL on [server]: [query] near the map centre at the map's zoom. */
+/**
+ * Photon's search URL on [server]: [query] near the map centre at the map's zoom; with [within], only
+ * places inside that box (Photon's `bbox`: west, south, east, north).
+ */
 fun photonSearchUrl(
     server: String,
     query: String,
     area: SearchArea,
     language: String,
     limit: Int = RESULTS_PER_SOURCE,
+    within: GeoBox? = null,
 ): String =
     URLBuilder(server)
         .apply {
             appendPathSegments("api")
             parameters.append("q", query)
+            if (within != null) parameters.append("bbox", within.parameter())
             parameters.append("lat", formatCoordinate(area.centre.lat))
             parameters.append("lon", formatCoordinate(area.centre.lon))
             parameters.append(
@@ -95,6 +101,9 @@ fun photonSearchUrl(
         }.buildString()
 
 private const val MAX_PHOTON_ZOOM = 18
+
+/** A box as Photon's and Pinakes' `bbox` take it: "west,south,east,north". */
+internal fun GeoBox.parameter(): String = listOf(west, south, east, north).joinToString(",") { formatCoordinate(it) }
 
 /**
  * Reads Photon's GeoJSON answer. Features without a point are dropped, and so are repeats: the same

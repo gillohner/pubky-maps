@@ -88,6 +88,15 @@ class PhotonTest {
     }
 
     @Test
+    fun theViewsSearchAsksForItsBoxNearTheMapCentre() {
+        val url = photonSearchUrl("https://photon.example.org", "cafe", Fixtures.oldTownArea, "en", within = Fixtures.oldTown)
+        assertEquals(
+            "https://photon.example.org/api?q=cafe&bbox=8.5418%2C47.3692%2C8.5462%2C47.3758&lat=47.3725&lon=8.544&zoom=16&limit=10&lang=en",
+            url,
+        )
+    }
+
+    @Test
     fun onlyLanguagesPhotonHasAreAsked() {
         assertEquals("de", photonLanguage("de"))
         assertEquals("fr", photonLanguage("FR"))

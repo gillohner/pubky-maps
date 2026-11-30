@@ -97,7 +97,9 @@ data class SearchState(
  * pauses for [debounce] (300 ms: Photon's public server asks for fair use, and a request per
  * keystroke would also flood the list); pressing Search asks at once, whatever the length.
  * Coordinates never go to the network. Photon and Pinakes are asked together and the list updates as
- * each answers, so a slow or failing source never holds back the other. With a [viewer] (the
+ * each answers, so a slow or failing source never holds back the other. Each source is also asked for
+ * the map in view ([SearchArea.viewToAsk], two requests at once, each shown as it comes), and the
+ * places in view list first ([SearchRanking]). With a [viewer] (the
  * signed-in user's pubky id), Pinakes ranks places the people they follow referenced higher. When
  * Photon cannot be reached, the places of the offline maps ([offline]) answer in its place, so search
  * still finds places, towns and streets in the downloaded areas without a connection. When neither
@@ -376,7 +378,8 @@ class SearchController(
         area: SearchArea,
     ) {
         val query = state.value.query
-        val answers = MutableStateFlow(Answers())
+        val viewState = if (area.viewToAsk != null) SourceState.Loading else SourceState.Idle
+        val answers = MutableStateFlow(Answers(SourceAnswers(inViewState = viewState), SourceAnswers(inViewState = viewState)))
         // Only if the text is still the same: a search cancelled in between must not leave a spinner.
         _state.update { if (it.stillFor(query)) it.copy(photon = SourceState.Loading, pinakes = SourceState.Loading) else it }
 
@@ -384,19 +387,27 @@ class SearchController(
             _state.update {
                 if (!it.stillFor(query)) return@update it
                 it.copy(
-                    results = SearchRanking.rank(text, area, a.photon, a.pinakes, a.offline).map { r -> r.withHours(a.hours) },
+                    results =
+                        SearchRanking
+                            .rank(
+                                text,
+                                area,
+                                mergePhotonAnswers(a.photon.inView, a.photon.near),
+                                mergePinakesAnswers(a.pinakes.inView, a.pinakes.near),
+                                a.offline,
+                            ).map { r -> r.withHours(a.hours) },
                     resultsQuery = query,
-                    photon = a.photonState,
-                    pinakes = a.pinakesState,
+                    photon = a.photon.state,
+                    pinakes = a.pinakes.state,
                     offlineMaps = a.offlineState,
                 )
             }
             when {
-                a.photonState == SourceState.Unreachable && a.pinakesState == SourceState.Unreachable -> {
+                a.photon.state == SourceState.Unreachable && a.pinakes.state == SourceState.Unreachable -> {
                     health?.failed(ServicePart.Search)
                 }
 
-                a.photonState == SourceState.Answered || a.pinakesState == SourceState.Answered -> {
+                a.photon.state == SourceState.Answered || a.pinakes.state == SourceState.Answered -> {
                     health?.recovered(ServicePart.Search)
                 }
 
@@ -412,6 +423,7 @@ class SearchController(
         answers: MutableStateFlow<Answers>,
         publish: (Answers) -> Unit,
     ) {
+        val view = area.viewToAsk
         coroutineScope {
             launch {
                 val answer = search.photon(text, area)
@@ -422,8 +434,7 @@ class SearchController(
                 publish(
                     answers.updateAndGet {
                         it.copy(
-                            photon = answer.valueOrEmpty(),
-                            photonState = answer.state(),
+                            photon = it.photon.copy(near = answer.valueOrEmpty(), nearState = answer.state()),
                             offline = places.orEmpty(),
                             offlineState = if (places != null) SourceState.Answered else SourceState.Idle,
                             hours = it.hours + kept,
@@ -436,7 +447,38 @@ class SearchController(
                 val kept = keptHours(answer.valueOrEmpty().map { it.osm })
                 publish(
                     answers.updateAndGet {
-                        it.copy(pinakes = answer.valueOrEmpty(), pinakesState = answer.state(), hours = it.hours + kept)
+                        it.copy(
+                            pinakes = it.pinakes.copy(near = answer.valueOrEmpty(), nearState = answer.state()),
+                            hours = it.hours + kept,
+                        )
+                    },
+                )
+            }
+            if (view == null) return@coroutineScope
+            // The map in view, asked beside the near answers and shown as each comes: a slow view
+            // request holds back nothing.
+            launch {
+                val answer = search.photon(text, area, within = view)
+                val kept = keptHours(answer.valueOrEmpty().map { it.osm })
+                publish(
+                    answers.updateAndGet {
+                        it.copy(
+                            photon = it.photon.copy(inView = answer.valueOrEmpty(), inViewState = answer.state()),
+                            hours =
+                                it.hours + kept,
+                        )
+                    },
+                )
+            }
+            launch {
+                val answer = search.pinakes(text, area, viewer(), within = view)
+                val kept = keptHours(answer.valueOrEmpty().map { it.osm })
+                publish(
+                    answers.updateAndGet {
+                        it.copy(
+                            pinakes = it.pinakes.copy(inView = answer.valueOrEmpty(), inViewState = answer.state()),
+                            hours = it.hours + kept,
+                        )
                     },
                 )
             }
@@ -470,15 +512,32 @@ class SearchController(
     }
 
     private data class Answers(
-        val photon: List<PhotonPlace> = emptyList(),
-        val pinakes: List<PinakesPlace> = emptyList(),
+        val photon: SourceAnswers<PhotonPlace>,
+        val pinakes: SourceAnswers<PinakesPlace>,
         val offline: List<OfflinePlace> = emptyList(),
-        val photonState: SourceState = SourceState.Loading,
-        val pinakesState: SourceState = SourceState.Loading,
         val offlineState: SourceState = SourceState.Idle,
         /** The opening hours kept for the answers' elements. */
         val hours: Map<OsmId, String> = emptyMap(),
     )
+
+    /**
+     * One source's two answers: near the centre, and for the map in view ([inViewState] Idle when the
+     * view is not asked). The source is loading while either is, answered once either answered.
+     */
+    private data class SourceAnswers<T>(
+        val near: List<T> = emptyList(),
+        val nearState: SourceState = SourceState.Loading,
+        val inView: List<T> = emptyList(),
+        val inViewState: SourceState = SourceState.Idle,
+    ) {
+        val state: SourceState
+            get() =
+                when {
+                    nearState == SourceState.Loading || inViewState == SourceState.Loading -> SourceState.Loading
+                    nearState == SourceState.Answered || inViewState == SourceState.Answered -> SourceState.Answered
+                    else -> SourceState.Unreachable
+                }
+    }
 
     companion object {
         /** Shorter text is not searched while typing (Photon fair use); Search still asks. */

@@ -13,7 +13,10 @@ first start opens on the whole world.
 **Search** (the bar at the top of the map) finds places, addresses, streets and towns as you type,
 from [Photon](https://github.com/komoot/photon) (OpenStreetMap data, biased to the map's centre) and
 Pinakes (places people referenced on Pubky, near the map). The same
-OpenStreetMap place from both is one result, and a stop's platforms are one stop. Results show in a
+OpenStreetMap place from both is one result, and a stop's platforms are one stop. Each source is
+asked both for the map in view and near its centre, so the list starts with what is on screen
+("In this area") and still has what you may have meant further away ("Elsewhere", at least five
+rows when there are that many; no titles when every result is in view). Results show in a
 list (on a phone a sheet that drags between its first row, half and full height) and as pins with an
 icon of their kind; picking one opens its place page and moves the map so the place is in the
 middle of the map the page leaves in view. Signed in, places the people you follow referenced on Pubky

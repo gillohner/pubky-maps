@@ -13,6 +13,7 @@ import to.pubky.maps.links.OsmId
 import to.pubky.maps.links.OsmType
 import to.pubky.maps.offline.OfflinePlace
 import to.pubky.maps.offline.OfflinePlaceSearch
+import to.pubky.maps.place.GeoBox
 import to.pubky.maps.place.PlaceSource
 import to.pubky.maps.status.ServiceHealth
 import to.pubky.maps.status.ServicePart
@@ -25,21 +26,38 @@ import kotlin.test.assertTrue
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class SearchControllerTest {
-    /** Answers from the fixtures after [photonDelay] / [pinakesDelay] ms, or Unreachable when told to fail. */
+    /**
+     * Answers from the fixtures after [photonDelay] / [pinakesDelay] ms, or Unreachable when told to
+     * fail; a request for the map in view after [viewDelay] ms, Photon's from [viewFixture].
+     */
     private class FakeSearch : PlaceSearch {
         val photonQueries = ArrayList<String>()
         val pinakesQueries = ArrayList<Pair<String, String?>>()
+        val photonWithin = ArrayList<GeoBox?>()
+        val pinakesWithin = ArrayList<GeoBox?>()
         var photonDelay = 100L
         var pinakesDelay = 200L
+        var viewDelay = 500L
         var photonDown = false
         var pinakesDown = false
+        var viewDown = false
         var fixture = "kunsthaus"
+        var viewFixture: String? = null
+
+        /** Pinakes knows none of the places (no Pinakes fixture for [fixture]). */
+        var pinakesEmpty = false
 
         override suspend fun photon(
             query: String,
             area: SearchArea,
+            within: GeoBox?,
         ): SourceAnswer<List<PhotonPlace>> {
             photonQueries += query
+            photonWithin += within
+            if (within != null) {
+                delay(viewDelay)
+                return if (viewDown) SourceAnswer.Unreachable else SourceAnswer.Answered(Fixtures.photon(viewFixture ?: fixture), "p")
+            }
             delay(photonDelay)
             return if (photonDown) SourceAnswer.Unreachable else SourceAnswer.Answered(Fixtures.photon(fixture), "p")
         }
@@ -48,10 +66,17 @@ class SearchControllerTest {
             query: String,
             area: SearchArea,
             viewer: String?,
+            within: GeoBox?,
         ): SourceAnswer<List<PinakesPlace>> {
             pinakesQueries += query to viewer
-            delay(pinakesDelay)
-            return if (pinakesDown) SourceAnswer.Unreachable else SourceAnswer.Answered(Fixtures.pinakes(fixture), "k")
+            pinakesWithin += within
+            delay(if (within != null) viewDelay else pinakesDelay)
+            val down = if (within != null) viewDown else pinakesDown
+            return when {
+                down -> SourceAnswer.Unreachable
+                pinakesEmpty -> SourceAnswer.Answered(emptyList(), "k")
+                else -> SourceAnswer.Answered(Fixtures.pinakes(fixture), "k")
+            }
         }
     }
 
@@ -819,5 +844,109 @@ class SearchControllerTest {
             assertEquals(setOf(ServicePart.Search), health.missing.value)
             c.close()
             assertEquals(emptySet(), health.missing.value)
+        }
+
+    private fun TestScope.oldTownSearch(): SearchController {
+        search.fixture = "cafe-oldtown"
+        search.viewFixture = "cafe-oldtown-view"
+        search.pinakesEmpty = true
+        return controller()
+    }
+
+    @Test
+    fun withTheViewKnownEachSourceIsAlsoAskedForTheView() =
+        runTest {
+            val c = oldTownSearch()
+            c.onQueryChange("cafe", Fixtures.oldTownArea)
+            advanceUntilIdle()
+            assertEquals(listOf(null, Fixtures.oldTown), search.photonWithin.sortedBy { it != null })
+            assertEquals(listOf(null, Fixtures.oldTown), search.pinakesWithin.sortedBy { it != null })
+            val rows = c.state.value.results
+            // Café Yucca only the view's answer has; the view's places list first.
+            assertEquals(
+                setOf("Café & Conditorei 1842", "Café Zähringer", "Café Wühre", "Café Yucca"),
+                rows.takeWhile { it.inView == true }.map { it.place.title }.toSet(),
+            )
+            assertTrue(rows.drop(4).isNotEmpty() && rows.drop(4).all { it.inView == false })
+            assertEquals(SourceState.Answered, c.state.value.photon)
+        }
+
+    @Test
+    fun aSlowViewRequestHoldsBackNothing() =
+        runTest {
+            val c = oldTownSearch()
+            search.viewDelay = 5_000
+            c.onQueryChange("cafe", Fixtures.oldTownArea)
+            advanceTimeBy(300 + 201)
+            // The near answers show; the source is still loading until the view's answer comes.
+            val early = c.state.value
+            assertTrue("Cafe Neumärt" in early.results.map { it.place.title })
+            assertTrue("Café Yucca" !in early.results.map { it.place.title })
+            assertEquals(SourceState.Loading, early.photon)
+            assertTrue(early.searching)
+            advanceUntilIdle()
+            assertTrue(
+                "Café Yucca" in
+                    c.state.value.results
+                        .map { it.place.title },
+            )
+            assertFalse(c.state.value.searching)
+        }
+
+    @Test
+    fun oneOfTheTwoAnsweringIsAnAnswer() =
+        runTest {
+            val c = oldTownSearch()
+            search.viewDown = true
+            c.onQueryChange("cafe", Fixtures.oldTownArea)
+            advanceUntilIdle()
+            assertEquals(SourceState.Answered, c.state.value.photon)
+            assertEquals(SourceState.Answered, c.state.value.pinakes)
+            assertTrue(
+                c.state.value.results
+                    .isNotEmpty(),
+            )
+            assertEquals(emptySet(), health.missing.value)
+
+            search.viewDown = false
+            search.photonDown = true
+            search.pinakesDown = true
+            c.onQueryChange("cafes", Fixtures.oldTownArea)
+            advanceUntilIdle()
+            assertEquals(SourceState.Answered, c.state.value.photon)
+            assertTrue(
+                "Café Yucca" in
+                    c.state.value.results
+                        .map { it.place.title },
+            )
+
+            search.viewDown = true
+            c.onQueryChange("cafe bar", Fixtures.oldTownArea)
+            advanceUntilIdle()
+            assertTrue(c.state.value.offline)
+            assertEquals(setOf(ServicePart.Search), health.missing.value)
+        }
+
+    @Test
+    fun aViewWiderThanARegionIsNotAskedOnItsOwn() =
+        runTest {
+            val c = oldTownSearch()
+            // The whole of Switzerland and more: 150 km to a corner.
+            c.onQueryChange("cafe", Fixtures.oldTownArea.copy(halfDiagonalMeters = 150_000.0))
+            advanceUntilIdle()
+            assertEquals(listOf<GeoBox?>(null), search.photonWithin)
+            assertEquals(listOf<GeoBox?>(null), search.pinakesWithin)
+            // The results still list the view's places first.
+            assertEquals(
+                true,
+                c.state.value.results
+                    .first()
+                    .inView,
+            )
+            // No view known: asked once too.
+            search.photonWithin.clear()
+            c.onQueryChange("cafes", Fixtures.oldTownArea.copy(view = null))
+            advanceUntilIdle()
+            assertEquals(listOf<GeoBox?>(null), search.photonWithin)
         }
 }

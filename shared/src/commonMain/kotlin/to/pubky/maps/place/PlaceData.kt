@@ -19,9 +19,11 @@ import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.search.SearchHttpException
 import to.pubky.maps.search.ServerFallback
 import to.pubky.maps.search.SourceAnswer
+import to.pubky.maps.search.parameter
 import kotlin.math.ceil
 import kotlin.math.floor
 import kotlin.time.Duration.Companion.seconds
@@ -87,6 +89,8 @@ data class GeoBox(
     val north: Double,
 ) {
     fun contains(other: GeoBox): Boolean = other.west >= west && other.east <= east && other.south >= south && other.north <= north
+
+    fun contains(point: GeoPoint): Boolean = point.lon in west..east && point.lat in south..north
 
     /** This box widened to the [step]-degree grid around it, kept on the globe. */
     fun snappedOutward(step: Double): GeoBox =
@@ -154,7 +158,7 @@ class HttpPlaceData(
         pinakes.first(pinakesServers()) { server ->
             val url =
                 url(server, "v1", "search") {
-                    append("bbox", listOf(bbox.west, bbox.south, bbox.east, bbox.north).joinToString(",") { formatCoordinate(it) })
+                    append("bbox", bbox.parameter())
                     append("type", "Place")
                     append("referenced", "true")
                     append("sort", "activity")
