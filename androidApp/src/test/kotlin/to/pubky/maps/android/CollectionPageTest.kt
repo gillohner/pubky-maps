@@ -3,6 +3,7 @@ package to.pubky.maps.android
 import androidx.activity.ComponentActivity
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
@@ -26,6 +27,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import to.pubky.maps.ui.PubkyMapsTheme
+import to.pubky.maps.write.AccountTake
 import to.pubky.maps.write.Kept
 import to.pubky.maps.write.OwnList
 import to.pubky.maps.write.SavedRow
@@ -60,10 +62,12 @@ class CollectionPageTest {
     private fun state(
         lists: List<OwnList> = listOf(coffee, walks),
         listsKnown: Boolean = true,
+        take: AccountTake? = AccountTake(run = 1, number = 1),
     ) = SavedScreenState(
         places = listOf(SavedRow(lindenhof, "Lindenhof", Kept.Private)),
         lists = lists,
         listsKnown = listsKnown,
+        take = take,
         names = mapOf(schober to "Conditorei Schober"),
         signedIn = true,
     )
@@ -192,15 +196,82 @@ class CollectionPageTest {
         compose.onNode(hasText("Museums") and hasClickAction()).performClick()
         compose.onNodeWithText("Conditorei Schober").assertExists()
 
-        // The app comes back after Android stopped it: this phone's own collections come first, the
-        // account's (stored, then read from the homeserver) after.
-        shown = state(listOf(walks), listsKnown = false)
+        // The app comes back after Android stopped it (another run, its account still loading): this
+        // phone's own collections come first, the account's (stored, then read from the homeserver) after.
+        shown = state(listOf(walks), listsKnown = false, take = null)
         restore.emulateSavedInstanceStateRestore()
         compose.onNodeWithText("Bookmarked places").assertExists()
-        shown = state(listOf(walks, museums))
+        shown = state(listOf(walks), listsKnown = false, take = AccountTake(run = 2, number = 1))
+        compose.waitForIdle()
+        compose.onNodeWithText("Bookmarked places").assertExists()
+        shown = state(listOf(walks, museums), take = AccountTake(run = 2, number = 1))
         compose.waitForIdle()
         compose.onNode(hasText("Museums") and isHeading()).assertExists()
         compose.onNodeWithText("Conditorei Schober").assertExists()
+    }
+
+    @Test
+    fun aSignOutAndInAgainUnderTheAccountPageForgetsTheOpenCollection() {
+        var shown by mutableStateOf(state(listOf(walks, museums)))
+        var onScreen by mutableStateOf(true)
+        compose.setContent {
+            PubkyMapsTheme(darkTheme = false) {
+                // As the app's back stack keeps a page that is not on screen: its saved state only.
+                val pages = rememberSaveableStateHolder()
+                if (onScreen) {
+                    pages.SaveableStateProvider("bookmarks") {
+                        SavedScreen(shown, onOpen = { _, _ -> }, onBack = {})
+                    }
+                }
+            }
+        }
+        compose.onNode(hasText("Museums") and hasClickAction()).performClick()
+        compose.onNodeWithText("Conditorei Schober").assertExists()
+
+        // The Account page over the Bookmarks page (Pubky Ring came back): the user signs out and in
+        // again with the same account, then goes back, before the account's collections are read again.
+        onScreen = false
+        compose.waitForIdle()
+        shown = state(emptyList(), take = AccountTake(run = 1, number = 2))
+        compose.waitForIdle()
+        shown = state(listOf(walks), listsKnown = false, take = AccountTake(run = 1, number = 3))
+        compose.waitForIdle()
+        onScreen = true
+        compose.waitForIdle()
+        compose.onNodeWithText("Bookmarked places").assertExists()
+        // The read brings the collection: the Bookmarks page stays, the collection is not opened by itself.
+        shown = state(listOf(walks, museums), take = AccountTake(run = 1, number = 3))
+        compose.waitForIdle()
+        compose.onNodeWithText("Bookmarked places").assertExists()
+        compose.onAllNodesWithText("Conditorei Schober").assertCountEquals(0)
+    }
+
+    @Test
+    fun aPageInTheBackStackKeepsItsCollectionWhenTheAccountIsTheSameTake() {
+        var shown by mutableStateOf(state(listOf(walks, museums)))
+        var onScreen by mutableStateOf(true)
+        compose.setContent {
+            PubkyMapsTheme(darkTheme = false) {
+                val pages = rememberSaveableStateHolder()
+                if (onScreen) {
+                    pages.SaveableStateProvider("bookmarks") {
+                        SavedScreen(shown, onOpen = { _, _ -> }, onBack = {})
+                    }
+                }
+            }
+        }
+        compose.onNode(hasText("Museums") and hasClickAction()).performClick()
+        compose.onNodeWithText("Conditorei Schober").assertExists()
+
+        // Away and back without a sign-out (the page's own read on return is still running).
+        onScreen = false
+        compose.waitForIdle()
+        shown = state(listOf(walks), listsKnown = false)
+        onScreen = true
+        compose.waitForIdle()
+        shown = state(listOf(walks, museums))
+        compose.waitForIdle()
+        compose.onNode(hasText("Museums") and isHeading()).assertExists()
     }
 
     @Test

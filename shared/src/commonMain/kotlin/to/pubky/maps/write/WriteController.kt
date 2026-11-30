@@ -27,6 +27,7 @@ import to.pubky.maps.config.DataKind
 import to.pubky.maps.config.StorageChoice
 import to.pubky.maps.links.GeoPoint
 import kotlin.concurrent.Volatile
+import kotlin.random.Random
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
 
@@ -210,6 +211,9 @@ class WriteController(
 
     /** Counts sign-ins and sign-outs: a result is applied only for the account it was made for. */
     private var generation = 0
+
+    /** Tells this run of the app from an earlier one in [OwnData.take]. */
+    private val run = Random.nextLong()
 
     init {
         scope.launch {
@@ -1108,6 +1112,7 @@ class WriteController(
                 // that could not read every root (an alpha homeserver refuses /priv): what it could read
                 // is all this phone will know until the next one.
                 listsKnown = accountKnown && (viewer == null || (listsTried && !listsLoading)),
+                take = if (accountKnown) AccountTake(run, generation) else null,
                 offline = offline && queue.isNotEmpty(),
                 busy =
                     busy && offline && queue.isNotEmpty(),

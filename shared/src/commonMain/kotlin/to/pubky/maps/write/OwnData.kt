@@ -50,6 +50,16 @@ data class Confirmed(
     val uri: String? = null,
 )
 
+/**
+ * One take of the account by the app: the start's, then one per sign-in and sign-out. [run] tells this
+ * run of the app from an earlier one (a screen restored after Android stopped the app keeps state from
+ * that one), [number] counts the takes in it.
+ */
+data class AccountTake(
+    val run: Long,
+    val number: Int,
+)
+
 /** The user's own data as the app shows it: what the homeserver had, plus what this phone sent or still has to send. */
 data class OwnData(
     /** The signed-in user, null when signed out. */
@@ -69,6 +79,8 @@ data class OwnData(
      * runs, and signed in before the first read (offline, the stored copy may lag behind the homeserver).
      */
     val listsKnown: Boolean = false,
+    /** The take of the account this is for; null while the account is not known yet (at start). */
+    val take: AccountTake? = null,
     val posts: List<OwnPost> = emptyList(),
     /** Writes waiting to be sent. */
     val pending: Int = 0,
