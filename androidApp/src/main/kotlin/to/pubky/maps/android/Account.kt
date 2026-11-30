@@ -25,19 +25,19 @@ private const val SECRETS_KEY_ALIAS = "pubky-maps-secrets"
  * The account of this process: secrets (session, running sign-in) encrypted with a Keystore key,
  * the cache of the user's data in SQLite, both in the no-backup folder (they never leave the
  * phone in a backup), and the process's shared Rust [core], built off the main thread when
- * [AccountController.start] runs. A refresh leaves out the bookmarks and tags of web pages that
- * [webPages] says are not places.
+ * [AccountController.start] runs, with the cache in [driver] ([accountCacheDriver]). A refresh
+ * leaves out the bookmarks and tags of web pages that [webPages] says are not places.
  */
 internal fun startAccount(
     context: Context,
     scope: CoroutineScope,
     health: ServiceHealth,
     core: SharedCore,
+    driver: SqlDriver,
     webPages: WebPagePlaces,
-): Pair<AccountUi, SqlDriver> {
+): AccountUi {
     val key by lazy { androidKeystoreKey(SECRETS_KEY_ALIAS) }
     val secrets = EncryptedFileSecretStore(File(context.noBackupFilesDir, "secrets"), { key }, Dispatchers.IO)
-    val driver = AndroidSqliteDriver(CacheDatabase.Schema, context, File(context.noBackupFilesDir, "account-cache.db").path)
     val cache = SqlAccountCache(driver)
     val controller =
         AccountController(
@@ -51,6 +51,13 @@ internal fun startAccount(
             webPages = webPages,
         )
     controller.start(prepare = { importCiFixture(context, secrets, cache) })
-    // The outbox of writes shares the cache's database, so sign-out clears both.
-    return AccountUi(controller, AndroidPubkyRing(context), health) to driver
+    return AccountUi(controller, AndroidPubkyRing(context), health)
 }
+
+/**
+ * The account cache's database in the no-backup folder; it opens on its first query, off the main
+ * thread. The outbox of writes and the web pages answered no place share it, so sign-out clears them
+ * with the account's data.
+ */
+internal fun accountCacheDriver(context: Context): SqlDriver =
+    AndroidSqliteDriver(CacheDatabase.Schema, context, File(context.noBackupFilesDir, "account-cache.db").path)

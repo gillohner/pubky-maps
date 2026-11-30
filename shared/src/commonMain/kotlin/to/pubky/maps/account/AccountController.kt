@@ -636,7 +636,7 @@ class AccountController(
                     enqueue {
                         if (session == current) {
                             refreshed(known.account)
-                            checkPages(known.unchecked)
+                            checkPages(known)
                         }
                     }
                 } catch (_: CoreFailure.Auth) {
@@ -667,25 +667,26 @@ class AccountController(
     }
 
     /**
-     * Asks Pinakes about the bookmarked or tagged web pages [pages] (none had a kept answer) and leaves
-     * out the bookmarks and tags of the ones that are no place, as a change on the cached data then:
-     * the refresh shows the homeserver's data first, so a slow Pinakes neither holds it back nor
-     * widens the time in which a refresh result overwrites a bookmark or tag the user changed
-     * meanwhile. A page answered no place shows until then, on the first refresh after a start or once
-     * its answer is an hour old. The cached tags are the user's own tags everywhere, so a page wrongly
-     * answered no place (a later server of the list that does not know it while the first is down)
-     * also hides the user's tag on it from its place page for that hour, as it hides the bookmark. A
-     * new refresh starts the checks over; the answers already given are kept by [webPages].
+     * Asks Pinakes about the bookmarked or tagged web pages of [known] and leaves out the bookmarks and
+     * tags of the ones that are no place, as a change on the cached data then: the refresh shows the
+     * homeserver's data first, so a slow Pinakes neither holds it back nor widens the time in which a
+     * refresh result overwrites a bookmark or tag the user changed meanwhile. A page answered no place
+     * before (kept by [webPages], also across restarts) stays left out while it is asked again, and
+     * comes back when its card is a place now. A page with no answer yet shows until its answer. The
+     * cached tags are the user's own tags everywhere, so a page wrongly answered no place (a later
+     * server of the list that does not know it while the first is down) also hides the user's tag on
+     * it from its place page until a server says otherwise, as it hides the bookmark. A new refresh
+     * starts the checks over; the answers already given are kept by [webPages].
      */
-    private fun checkPages(pages: List<String>) {
+    private fun checkPages(known: KnownPlaces) {
         pagesJob?.cancel()
         pagesJob = null
-        if (pages.isEmpty()) return
+        if (known.unchecked.isEmpty()) return
         val current = session
         pagesJob =
             scope.launch(guard) {
-                val dropped = notPlaces(pages, webPages)
-                if (dropped.isNotEmpty()) enqueue { if (session == current) changeCached { it.withoutPagesOf(dropped) } }
+                val answered = notPlaces(known.unchecked, webPages, hidden = known.askedAgain)
+                if (answered != known.askedAgain) enqueue { if (session == current) changeCached { known.answered(it, answered) } }
             }
     }
 

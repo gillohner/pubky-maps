@@ -304,7 +304,8 @@ first, so a long run of bookmarks never pushes the collections away (bookmarks o
 objects in the same folder, such as pubky.app posts, are left out, and so is a bookmarked web page that
 is no map link when Pinakes answers that it does not know the page or knows it as something other than
 a place, such as an article; when no Pinakes server answers, or not within 10 seconds, it stays; it
-shows until the answer comes, after the homeserver's data); the row opens the bookmarked places as
+shows until the first answer comes, after the homeserver's data, and a page answered no place before
+stays hidden, also after the app restarts, until a Pinakes server says it is a place); the row opens the bookmarked places as
 their own page, a collection opens as its own page with all of its description and its places, and
 back returns to Bookmarks. The map
 shows each bookmarked place as a purple bookmark badge that opens it. The homeserver's bookmark holds
@@ -317,7 +318,7 @@ refresh sends the addresses of up to 100 bookmarked or tagged web pages (also th
 or tagged, such as a reading list) to the user's Pinakes servers, one request per page, the next server when one fails,
 at most 3 at a time for the refresh and the collection reads together, and a page both bookmarked and in a collection asked once when both check it at the same time;
 pages with an answer still kept on the phone (a place for as long as the app runs, no place for an
-hour) are not sent again, so later refreshes reach the pages after the first 100. A `geo:` link names its own point. A bookmarked or tagged place
+hour; the no-place answers are stored with the account's data for 30 days and deleted at sign-out) are not sent again, so later refreshes reach the pages after the first 100. A `geo:` link names its own point. A bookmarked or tagged place
 the phone knows no name, point or summary for (bookmarked on another device, before the last sign-out,
 or before summaries were kept) keeps those its page shows when the user opens it, and from then on
 has its name on the Bookmarks and Account pages and, when bookmarked, its badge on the map; a summary kept

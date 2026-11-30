@@ -3,8 +3,10 @@ package to.pubky.maps.account
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
@@ -192,6 +194,44 @@ class AccountControllerTest {
             val state = assertIs<AccountState.SignedIn>(account.state.value)
             assertEquals(listOf("geo:47.1,8.5", "geo:1,2"), state.cached.bookmarks.map { it.place })
             assertEquals(listOf("geo:47.1,8.5", "geo:1,2"), cache.stored?.bookmarks?.map { it.place })
+        }
+
+    @Test
+    fun aPageAnsweredNoPlaceBeforeTheAppStartedNeverShowsWhileItIsAskedAgain() =
+        runTest {
+            core.bookmarks =
+                listOf(
+                    SavedPlace(ARTICLE, "/priv/social/v1/bookmarks/a.json"),
+                    SavedPlace(MUSEUM, "/priv/social/v1/bookmarks/b.json"),
+                    SavedPlace("geo:47.1,8.5", "/priv/social/v1/bookmarks/d.json"),
+                )
+            // Both were answered no place over an hour ago, before this start (MUSEUM's card is a place now).
+            val again = mapOf(ARTICLE to PageAnswer.NotPlaceToAskAgain, MUSEUM to PageAnswer.NotPlaceToAskAgain)
+            val places = FakeWebPagePlaces(answerTime = 5.seconds, before = again)
+            val account = controller(webPages = places)
+            val shown = mutableListOf<List<String>>()
+            backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
+                account.state.collect { state ->
+                    (state as? AccountState.SignedIn)?.let { shown += it.cached.bookmarks.map { b -> b.place } }
+                }
+            }
+            account.start()
+            account.onForeground()
+            signIn(account)
+            approve()
+            runCurrent()
+
+            assertEquals(listOf("geo:47.1,8.5"), assertIs<AccountState.SignedIn>(account.state.value).cached.bookmarks.map { it.place })
+            assertEquals(listOf(ARTICLE, MUSEUM), places.asked)
+            advanceTimeBy(6.seconds)
+            runCurrent()
+
+            assertEquals(
+                listOf("geo:47.1,8.5", MUSEUM),
+                assertIs<AccountState.SignedIn>(account.state.value).cached.bookmarks.map { it.place },
+            )
+            assertEquals(listOf("geo:47.1,8.5", MUSEUM), cache.stored?.bookmarks?.map { it.place })
+            assertTrue(shown.none { ARTICLE in it }, "the page that is still no place never showed: $shown")
         }
 
     @Test

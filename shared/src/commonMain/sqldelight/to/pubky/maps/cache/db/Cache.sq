@@ -28,6 +28,13 @@ CREATE TABLE bookmark (
     place TEXT NOT NULL
 );
 
+-- The web pages the user bookmarked, tagged or collected that Pinakes answered are no place, with when
+-- (epoch milliseconds), so they stay hidden after the app restarts (see PinakesWebPagePlaces).
+CREATE TABLE not_place_page (
+    uri TEXT NOT NULL PRIMARY KEY,
+    answered_at INTEGER NOT NULL
+);
+
 -- Writes waiting to be sent to the homeserver, in order (see WriteOp).
 CREATE TABLE outbox (
     seq INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -89,6 +96,21 @@ DELETE FROM other_tag;
 
 deleteBookmarks:
 DELETE FROM bookmark;
+
+notPlacePages:
+SELECT * FROM not_place_page;
+
+putNotPlacePage:
+INSERT OR REPLACE INTO not_place_page(uri, answered_at) VALUES (?, ?);
+
+deleteNotPlacePage:
+DELETE FROM not_place_page WHERE uri = ?;
+
+deleteNotPlacePagesBefore:
+DELETE FROM not_place_page WHERE answered_at < ?;
+
+deleteNotPlacePages:
+DELETE FROM not_place_page;
 
 outbox:
 SELECT * FROM outbox ORDER BY seq;

@@ -116,6 +116,7 @@ class SqlAccountCache(
         queries.deleteTags()
         queries.deleteOtherTags()
         queries.deleteBookmarks()
+        queries.deleteNotPlacePages()
     }
 
     /** What [to.pubky.maps.write.SqlWriteStore] keeps for the account. */

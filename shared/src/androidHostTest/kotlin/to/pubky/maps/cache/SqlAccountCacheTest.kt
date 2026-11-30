@@ -92,6 +92,37 @@ class SqlAccountCacheTest {
     }
 
     @Test
+    fun clearDeletesTheWebPagesAnsweredNoPlace() {
+        val (driver, cache) = open()
+        val pages = SqlNotPlacePages(driver)
+        cache.replace(account)
+        pages.put("https://news.example.org/a-story", 5)
+
+        cache.clear()
+
+        assertEquals(emptyMap(), pages.read(since = 0), "they name what the user bookmarked")
+        driver.close()
+    }
+
+    @Test
+    fun theWebPagesAnsweredNoPlaceAreReadAfterTheAppRestarts() {
+        val (driver, _) = open()
+        val pages = SqlNotPlacePages(driver)
+        pages.put("https://news.example.org/a-story", 5)
+        pages.put("https://news.example.org/old", 1)
+        pages.put("https://news.example.org/now-a-place", 5)
+        pages.put("https://news.example.org/a-story", 7)
+        pages.remove("https://news.example.org/now-a-place")
+        driver.close()
+
+        val (again, _) = open()
+        val reopened = SqlNotPlacePages(again)
+        assertEquals(mapOf("https://news.example.org/a-story" to 7L), reopened.read(since = 2), "newest answer; older than since left out")
+        assertEquals(mapOf("https://news.example.org/a-story" to 7L), reopened.read(since = 0), "the old one was deleted")
+        again.close()
+    }
+
+    @Test
     fun aWriteThatKeepsTheOtherTagsDoesNotWriteThemAgain() {
         val (driver, cache) = open()
         cache.replace(account)
@@ -110,12 +141,13 @@ class SqlAccountCacheTest {
     @Test
     fun aVersionFourCacheKeepsItsTagsAndGainsOtherTagFiles() {
         val driver = JdbcSqliteDriver("jdbc:sqlite:${File(dir, "v4.db").path}", Properties())
-        // The schema before the other tag files were kept: every table but other_tag.
+        // The schema before the other tag files were kept: every table but other_tag and not_place_page.
         CacheDatabase.Schema.create(driver)
         driver.execute(null, "DROP TABLE other_tag", 0)
+        driver.execute(null, "DROP TABLE not_place_page", 0)
         driver.execute(null, "INSERT INTO account VALUES ('${account.publicKey}', 'Ada', 7)", 0)
         driver.execute(null, "INSERT INTO tag VALUES ('/pub/social/v1/tags/a.json', 'geo:47.1,8.5', 'bench', 10)", 0)
-        assertEquals(5L, CacheDatabase.Schema.version)
+        assertEquals(6L, CacheDatabase.Schema.version)
 
         CacheDatabase.Schema.migrate(driver, 4, CacheDatabase.Schema.version)
 
@@ -124,6 +156,24 @@ class SqlAccountCacheTest {
         assertEquals(emptyMap(), cache.read()!!.otherTags)
         cache.replace(account)
         assertEquals(account.otherTags, cache.read()!!.otherTags)
+        driver.close()
+    }
+
+    @Test
+    fun aVersionFiveCacheKeepsItsDataAndGainsTheWebPagesAnsweredNoPlace() {
+        val driver = JdbcSqliteDriver("jdbc:sqlite:${File(dir, "v5.db").path}", Properties())
+        // The schema before the not-a-place answers were kept: every table but not_place_page.
+        CacheDatabase.Schema.create(driver)
+        driver.execute(null, "DROP TABLE not_place_page", 0)
+        driver.execute(null, "INSERT INTO account VALUES ('${account.publicKey}', 'Ada', 7)", 0)
+        driver.execute(null, "INSERT INTO bookmark VALUES ('/priv/social/v1/bookmarks/x.json', 'geo:1,2')", 0)
+
+        CacheDatabase.Schema.migrate(driver, 5, CacheDatabase.Schema.version)
+
+        assertEquals(listOf("geo:1,2"), SqlAccountCache(driver).read()!!.bookmarks.map { it.place })
+        val pages = SqlNotPlacePages(driver)
+        pages.put("https://news.example.org/a-story", 5)
+        assertEquals(mapOf("https://news.example.org/a-story" to 5L), pages.read(since = 0))
         driver.close()
     }
 }

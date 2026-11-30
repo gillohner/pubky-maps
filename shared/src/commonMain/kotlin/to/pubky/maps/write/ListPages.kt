@@ -1,13 +1,19 @@
 package to.pubky.maps.write
 
 import to.pubky.maps.account.MAX_PAGE_CHECKS
+import to.pubky.maps.account.PageAnswer
 import to.pubky.maps.account.WebPagePlaces
 
-/** The web pages in [lists] that [places] already knows are no place, and at most [MAX_PAGE_CHECKS] it holds no answer for. */
+/**
+ * The web pages in [lists] that [places] already knows are no place, and at most [MAX_PAGE_CHECKS] it
+ * holds no answer for or a not-a-place one to ask again.
+ */
 internal class KnownListPages(
     val notPlaces: Set<String>,
     /** In list order, then item order. */
     val unchecked: List<String>,
+    /** The pages of both [notPlaces] and [unchecked]: shown as no place while they are asked again. */
+    val askedAgain: Set<String>,
 )
 
 /**
@@ -20,25 +26,21 @@ internal suspend fun knownListPages(
 ): KnownListPages {
     val notPlaces = HashSet<String>()
     val unchecked = ArrayList<String>()
+    val askedAgain = HashSet<String>()
     val pages =
         lists
             .flatMap { it.items }
             .filter(places::needsCard)
             .distinct()
     for (page in pages) {
-        when (places.known(page)) {
-            false -> {
-                notPlaces += page
-            }
-
-            null -> {
-                if (unchecked.size < MAX_PAGE_CHECKS) unchecked += page
-            }
-
-            true -> {}
+        val known = places.known(page)
+        if (known == PageAnswer.NotPlace || known == PageAnswer.NotPlaceToAskAgain) notPlaces += page
+        if ((known == null || known == PageAnswer.NotPlaceToAskAgain) && unchecked.size < MAX_PAGE_CHECKS) {
+            unchecked += page
+            if (known == PageAnswer.NotPlaceToAskAgain) askedAgain += page
         }
     }
-    return KnownListPages(notPlaces, unchecked)
+    return KnownListPages(notPlaces, unchecked, askedAgain)
 }
 
 /**
