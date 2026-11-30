@@ -944,9 +944,10 @@ class WriteController(
 
     /**
      * Shows the items of the homeserver lists on web pages Pinakes already knows as no place as other
-     * links, and with [ask] asks Pinakes about the pages it holds no answer for (at most
-     * [to.pubky.maps.account.MAX_PAGE_CHECKS] per scan, the account refresh's way: a page is shown
-     * while no Pinakes server answers for it). The lists show first; each answer changes them only
+     * links, and with [ask] asks Pinakes about the pages it holds no answer for, or a not-a-place one
+     * to ask again (at most [to.pubky.maps.account.MAX_PAGE_CHECKS] per scan, the account refresh's
+     * way: a page with no answer is shown while no Pinakes server answers for it, one answered no
+     * place before stays an other link until its card is a place). The lists show first; each answer changes them only
      * once the checks are done. A new check starts over; the answers given are kept by [webPages].
      */
     private suspend fun checkListPages(ask: Boolean) {
@@ -957,17 +958,19 @@ class WriteController(
         // thread: the rule is a call into the core per item.
         val current = lists
         val known = attempt { withContext(io) { knownListPages(current, webPages) } }.getOrNull() ?: return
-        // A page shown as no place stays so while it is asked again (its answer is an hour old), so a
-        // collection does not show and go again under the user's finger.
+        // A page shown as no place stays so while it is asked again (its answer is an hour old, or
+        // this process could not keep it), so a collection does not show and go again under the
+        // user's finger; it shows again when its card is a place now.
         val asking = if (ask) known.unchecked.toSet() else emptySet()
-        notPlacePages = known.notPlaces + notPlacePages.filter { it in asking }
+        val hidden = if (ask) known.askedAgain + notPlacePages.filter { it in asking } else emptySet()
+        notPlacePages = known.notPlaces + hidden
         if (asking.isEmpty()) return
         pagesJob =
             scope.launch {
-                val dropped = attempt { notPlaces(known.unchecked, webPages) }.getOrNull().orEmpty()
+                val answered = attempt { notPlaces(known.unchecked, webPages, hidden) }.getOrNull()
                 enqueue {
                     if (check == pagesChecks) {
-                        notPlacePages = known.notPlaces + dropped
+                        notPlacePages = known.notPlaces - asking + (answered ?: hidden)
                         publish()
                     }
                 }

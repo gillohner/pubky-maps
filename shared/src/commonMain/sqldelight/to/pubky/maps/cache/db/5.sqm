@@ -1,0 +1,6 @@
+-- Version 6: the web pages Pinakes answered are no place, so they stay hidden after a restart.
+
+CREATE TABLE not_place_page (
+    uri TEXT NOT NULL PRIMARY KEY,
+    answered_at INTEGER NOT NULL
+);

@@ -17,6 +17,7 @@ import to.pubky.maps.account.Connection
 import to.pubky.maps.account.CoreFailure
 import to.pubky.maps.account.FakeWebPagePlaces
 import to.pubky.maps.account.MUSEUM
+import to.pubky.maps.account.PageAnswer
 import to.pubky.maps.account.UNANSWERED
 import to.pubky.maps.account.WebPagePlaces
 import to.pubky.maps.cache.CachedAccount
@@ -1089,7 +1090,7 @@ class WriteControllerTest {
             // Each answer is forgotten at once, as a not-a-place answer is after an hour.
             val places =
                 object : WebPagePlaces by FakeWebPagePlaces(answerTime = 1.seconds) {
-                    override suspend fun known(uri: String): Boolean? = null
+                    override suspend fun known(uri: String): PageAnswer? = null
                 }
             webPages = places
             val articles = OwnList("pubky://me/pub/social/v1/posts/L2", Kept.Public, "Reading", listOf(ARTICLE))
@@ -1114,6 +1115,59 @@ class WriteControllerTest {
             )
             advanceTimeBy(2.seconds)
             runCurrent()
+            assertEquals(
+                listOf(coffeeList.uri),
+                writer.own.value.lists
+                    .map { it.uri },
+            )
+        }
+
+    @Test
+    fun aPageAnsweredNoPlaceBeforeTheAppStartedStaysHiddenWhileAskedAgainAndShowsAsAPlace() =
+        runTest {
+            val again = listOf(ARTICLE, MUSEUM, UNANSWERED).associateWith { PageAnswer.NotPlaceToAskAgain }
+            webPages = FakeWebPagePlaces(answerTime = 1.seconds, before = again)
+            val articles = OwnList("pubky://me/pub/social/v1/posts/L2", Kept.Public, "Reading", listOf(ARTICLE))
+            val museums = OwnList("pubky://me/pub/social/v1/posts/L3", Kept.Public, "Museums", listOf(MUSEUM))
+            // No Pinakes server answers for this one: the earlier answer stands.
+            val down = OwnList("pubky://me/pub/social/v1/posts/L4", Kept.Public, "Down", listOf(UNANSWERED))
+            writes.scans =
+                mapOf(
+                    false to ListScan(listOf(coffeeList, articles, museums, down), emptyList()),
+                    true to ListScan(emptyList(), emptyList()),
+                )
+            signedIn()
+            val writer = controller()
+            runCurrent()
+            assertEquals(
+                listOf(coffeeList.uri),
+                writer.own.value.lists
+                    .map { it.uri },
+                "neither shows while asked again",
+            )
+
+            advanceTimeBy(2.seconds)
+            runCurrent()
+            assertEquals(
+                listOf(coffeeList.uri, museums.uri),
+                writer.own.value.lists
+                    .map { it.uri },
+                "the one that is a place now shows",
+            )
+        }
+
+    @Test
+    fun aCollectionOnThePhoneWithOnlyAPageAnsweredNoPlaceBeforeTheAppStartedDoesNotShowAtStart() =
+        runTest {
+            webPages = FakeWebPagePlaces(before = mapOf(ARTICLE to PageAnswer.NotPlaceToAskAgain))
+            val articles = OwnList("pubky://me/pub/social/v1/posts/L2", Kept.Public, "Reading", listOf(ARTICLE))
+            store.stored = listOf(coffeeList, articles)
+            // The homeserver is slow: what shows is the phone's lists.
+            writes.listGate = CompletableDeferred()
+            signedIn()
+            val writer = controller()
+            runCurrent()
+
             assertEquals(
                 listOf(coffeeList.uri),
                 writer.own.value.lists

@@ -20,6 +20,7 @@ import to.pubky.maps.account.SharedCore
 import to.pubky.maps.account.androidWebPagePlaces
 import to.pubky.maps.account.createPubkyMapsCore
 import to.pubky.maps.android.update.startUpdater
+import to.pubky.maps.cache.SqlNotPlacePages
 import to.pubky.maps.config.InMemoryServerConfigRepository
 import to.pubky.maps.config.ServerConfigRepository
 import to.pubky.maps.config.Service
@@ -210,10 +211,10 @@ class PubkyMapsApplication : Application() {
         updates = startUpdater(this, serverConfigRepository)
         // Restores a stored session in the background; the map never waits for it.
         // Bookmarked web pages and those in collections are checked on Pinakes through the place
-        // services' client and server list, one set of answers for both.
-        val webPages = androidWebPagePlaces { places.data }
-        val (started, cacheDriver) = startAccount(this, scope, serviceHealth, core, webPages)
-        account = started
+        // services' client and server list, one set of answers for both, kept with the account cache.
+        val cacheDriver = accountCacheDriver(this)
+        val webPages = androidWebPagePlaces(SqlNotPlacePages(cacheDriver)) { places.data }
+        account = startAccount(this, scope, serviceHealth, core, cacheDriver, webPages)
         writes =
             androidWriteController(
                 context = this,

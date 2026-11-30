@@ -27,7 +27,10 @@ class RealCoreWebPagePlacesTest {
             val taggedPage = "https://news.example.org/a-story"
             val asked = mutableListOf<String>()
             val places =
-                object : WebPagePlaces by androidWebPagePlaces({ error("Pinakes is not asked here") as PlaceData }) {
+                object : WebPagePlaces by androidWebPagePlaces(
+                    remembered = null,
+                    data = { error("Pinakes is not asked here") as PlaceData },
+                ) {
                     override suspend fun isPlace(uri: String): Boolean {
                         asked += uri
                         return false

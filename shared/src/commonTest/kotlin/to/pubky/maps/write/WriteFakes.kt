@@ -1,6 +1,7 @@
 package to.pubky.maps.write
 
 import kotlinx.coroutines.CompletableDeferred
+import to.pubky.maps.account.PageAnswer
 import to.pubky.maps.account.WebPagePlaces
 import to.pubky.maps.cache.CachedBookmark
 import to.pubky.maps.cache.CachedTag
@@ -268,7 +269,9 @@ class MemoryOutboxFiles : OutboxFiles {
 object NoWebPages : WebPagePlaces {
     override fun needsCard(target: String): Boolean = false
 
-    override suspend fun known(uri: String): Boolean? = null
+    override suspend fun known(uri: String): PageAnswer? = null
+
+    override suspend fun forget() {}
 
     override suspend fun isPlace(uri: String): Boolean? = null
 }

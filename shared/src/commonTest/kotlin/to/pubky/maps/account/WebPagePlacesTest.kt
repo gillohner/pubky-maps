@@ -1,5 +1,6 @@
 package to.pubky.maps.account
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.awaitCancellation
@@ -12,6 +13,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 import to.pubky.maps.cache.CachedAccount
 import to.pubky.maps.cache.CachedBookmark
 import to.pubky.maps.cache.CachedTag
+import to.pubky.maps.cache.NotPlacePages
 import to.pubky.maps.place.CollectionRefs
 import to.pubky.maps.place.GeoBox
 import to.pubky.maps.place.MapPlacesPage
@@ -47,16 +49,26 @@ internal class FakeWebPagePlaces(
     private val hanging: Set<String> = emptySet(),
     /** How long each answer takes. */
     private val answerTime: Duration = Duration.ZERO,
+    /** The answers held before anything is asked, as after a restart. */
+    before: Map<String, PageAnswer> = emptyMap(),
 ) : WebPagePlaces {
     val asked = mutableListOf<String>()
 
     /** Pages whose answer came, in order. */
     val answered = mutableListOf<String>()
-    private val given = HashMap<String, Boolean>()
+    private val given = HashMap(before)
 
     override fun needsCard(target: String): Boolean = target.startsWith("https://") && "openstreetmap.org" !in target
 
-    override suspend fun known(uri: String): Boolean? = given[uri]
+    override suspend fun known(uri: String): PageAnswer? = given[uri]
+
+    /** How often [forget] was called. */
+    var forgotten = 0
+
+    override suspend fun forget() {
+        forgotten++
+        given.clear()
+    }
 
     override suspend fun isPlace(uri: String): Boolean? {
         asked += uri
@@ -64,8 +76,41 @@ internal class FakeWebPagePlaces(
         delay(answerTime)
         val place = if (uri in answers) answers[uri] else false
         answered += uri
-        if (place != null) given[uri] = place
+        if (place != null) given[uri] = if (place) PageAnswer.Place else PageAnswer.NotPlace
         return place
+    }
+}
+
+/** [NotPlacePages] in memory; it fails every call while [failure] is set, as a full or locked database. */
+internal class MemoryNotPlacePages(
+    val pages: MutableMap<String, Long> = mutableMapOf(),
+) : NotPlacePages {
+    var failure: Exception? = null
+    var reads = 0
+
+    override fun read(since: Long): Map<String, Long> {
+        failure?.let { throw it }
+        reads++
+        pages.values.removeAll { it < since }
+        return pages.toMap()
+    }
+
+    override fun put(
+        uri: String,
+        answeredAt: Long,
+    ) {
+        failure?.let { throw it }
+        pages[uri] = answeredAt
+    }
+
+    override fun remove(uri: String) {
+        failure?.let { throw it }
+        pages.remove(uri)
+    }
+
+    override fun clear() {
+        failure?.let { throw it }
+        pages.clear()
     }
 }
 
@@ -75,7 +120,7 @@ internal suspend fun placesOnly(
     places: WebPagePlaces,
 ): CachedAccount {
     val known = withKnownPlaces(account, places)
-    return known.account.withoutPagesOf(notPlaces(known.unchecked, places))
+    return known.answered(known.account, notPlaces(known.unchecked, places, known.askedAgain))
 }
 
 class WebPagePlacesTest {
@@ -252,17 +297,173 @@ class WebPagePlacesTest {
             places.isPlace(MUSEUM)
             places.isPlace(ARTICLE)
             clock = 60 * 60 * 1000L - 1
-            assertEquals(true, places.known(MUSEUM))
-            assertEquals(false, places.known(ARTICLE))
+            assertEquals(PageAnswer.Place, places.known(MUSEUM))
+            assertEquals(PageAnswer.NotPlace, places.known(ARTICLE))
             places.isPlace(MUSEUM)
             places.isPlace(ARTICLE)
             assertEquals(listOf(MUSEUM, ARTICLE), data.asked)
             clock = 60 * 60 * 1000L
-            assertEquals(true, places.known(MUSEUM))
-            assertNull(places.known(ARTICLE), "an hour old")
+            assertEquals(PageAnswer.Place, places.known(MUSEUM))
+            assertEquals(PageAnswer.NotPlaceToAskAgain, places.known(ARTICLE), "an hour old")
             places.isPlace(MUSEUM)
             places.isPlace(ARTICLE)
             assertEquals(listOf(MUSEUM, ARTICLE, ARTICLE), data.asked)
+        }
+
+    @Test
+    fun aNotAPlaceAnswerIsRememberedAcrossARestartAndAskedAgainAfterAnHour() =
+        runTest {
+            val stored = MemoryNotPlacePages()
+            val data = CardData()
+            var clock = 0L
+            val before = PinakesWebPagePlaces(rule = { true }, data = { data }, now = { clock }, remembered = stored)
+            before.isPlace(MUSEUM)
+            before.isPlace(ARTICLE)
+            assertEquals(mapOf(ARTICLE to 0L), stored.pages, "only the not-a-place answer is remembered")
+
+            // The app starts again.
+            val places = PinakesWebPagePlaces(rule = { true }, data = { data }, now = { clock }, remembered = stored)
+            clock = 60 * 60 * 1000L - 1
+            assertNull(places.known(MUSEUM), "a place answer is asked again after a restart")
+            assertEquals(PageAnswer.NotPlace, places.known(ARTICLE))
+            assertEquals(false, places.isPlace(ARTICLE))
+            assertEquals(listOf(MUSEUM, ARTICLE), data.asked, "not asked again within the hour")
+            clock = 60 * 60 * 1000L
+            assertEquals(PageAnswer.NotPlaceToAskAgain, places.known(ARTICLE), "an hour old")
+            assertEquals(false, places.isPlace(ARTICLE))
+            assertEquals(listOf(MUSEUM, ARTICLE, ARTICLE), data.asked)
+            assertEquals(mapOf(ARTICLE to clock), stored.pages, "the new answer is remembered with its time")
+            assertEquals(PageAnswer.NotPlace, places.known(ARTICLE))
+            assertEquals(2, stored.reads, "read once per start")
+        }
+
+    @Test
+    fun aRememberedPageThatIsAPlaceNowIsForgottenOnThePhone() =
+        runTest {
+            val stored = MemoryNotPlacePages(mutableMapOf(MUSEUM to 0L))
+            val data = CardData()
+            val places = PinakesWebPagePlaces(rule = { true }, data = { data }, now = { 60 * 60 * 1000L }, remembered = stored)
+
+            assertEquals(PageAnswer.NotPlaceToAskAgain, places.known(MUSEUM))
+            assertEquals(true, places.isPlace(MUSEUM))
+
+            assertEquals(PageAnswer.Place, places.known(MUSEUM))
+            assertEquals(emptyMap(), stored.pages)
+        }
+
+    @Test
+    fun aNotAPlaceAnswerIsRememberedForThirtyDays() =
+        runTest {
+            val days = 24 * 60 * 60 * 1000L
+            val stored = MemoryNotPlacePages(mutableMapOf(ARTICLE to 0L, UNANSWERED to 1L))
+            val places = PinakesWebPagePlaces(rule = { true }, data = { CardData() }, now = { 30 * days + 1 }, remembered = stored)
+
+            assertNull(places.known(ARTICLE), "over 30 days old")
+            assertEquals(PageAnswer.NotPlaceToAskAgain, places.known(UNANSWERED), "30 days old")
+            assertEquals(mapOf(UNANSWERED to 1L), stored.pages, "the old one is deleted")
+        }
+
+    @Test
+    fun aDiskThatFailsLeavesTheAnswersInMemory() =
+        runTest {
+            val stored = MemoryNotPlacePages(mutableMapOf(MUSEUM to 0L)).apply { failure = IllegalStateException("disk full") }
+            val data = CardData()
+            val places = PinakesWebPagePlaces(rule = { true }, data = { data }, now = { 0L }, remembered = stored)
+
+            assertNull(places.known(MUSEUM), "nothing could be read")
+            assertEquals(false, places.isPlace(ARTICLE))
+            assertEquals(PageAnswer.NotPlace, places.known(ARTICLE))
+            assertEquals(mapOf(MUSEUM to 0L), stored.pages)
+        }
+
+    @Test
+    fun aPageAnsweredNoPlaceBeforeStaysLeftOutWhileItIsAskedAgainAndComesBackAsAPlace() =
+        runTest {
+            val again =
+                mapOf(
+                    ARTICLE to PageAnswer.NotPlaceToAskAgain,
+                    MUSEUM to PageAnswer.NotPlaceToAskAgain,
+                    UNANSWERED to PageAnswer.NotPlaceToAskAgain,
+                )
+            val places = FakeWebPagePlaces(before = again)
+            val account = tagged(account(ARTICLE, MUSEUM, UNANSWERED, "geo:1,2"), MUSEUM)
+
+            val known = withKnownPlaces(account, places)
+
+            assertEquals(listOf("geo:1,2"), known.account.bookmarks.map { it.place }, "left out before any answer")
+            assertEquals(emptyList(), known.account.tags)
+            assertEquals(listOf(ARTICLE, MUSEUM, UNANSWERED), known.unchecked)
+            val answered = notPlaces(known.unchecked, places, known.askedAgain)
+            assertEquals(setOf(ARTICLE, UNANSWERED), answered, "no server answering keeps the earlier answer")
+            val kept = known.answered(known.account, answered)
+            assertEquals(listOf("geo:1,2", MUSEUM), kept.bookmarks.map { it.place }, "a place now")
+            assertEquals(listOf(MUSEUM), kept.tags.map { it.place })
+        }
+
+    @Test
+    fun aPageThatIsAPlaceNowIsNotAddedTwiceNorOverAWriteSinceTheRefresh() =
+        runTest {
+            val places = FakeWebPagePlaces(before = mapOf(MUSEUM to PageAnswer.NotPlaceToAskAgain))
+            val known = withKnownPlaces(account(MUSEUM, "geo:1,2"), places)
+            val written = CachedBookmark("/priv/social/v1/bookmarks/w", "geo:3,4")
+            val now = known.account.copy(bookmarks = known.account.bookmarks + written + account(MUSEUM).bookmarks)
+
+            val kept = known.answered(now, notPlaces(known.unchecked, places, known.askedAgain))
+
+            assertEquals(listOf("geo:1,2", "geo:3,4", MUSEUM), kept.bookmarks.map { it.place })
+        }
+
+    @Test
+    fun forgettingDropsEveryAnswerAlsoOnThePhoneAndTheAnswerOfAReadRunningThen() =
+        runTest {
+            val stored = MemoryNotPlacePages(mutableMapOf(MUSEUM to 0L))
+            val data = CardData(answerTime = 1.seconds)
+            val places = PinakesWebPagePlaces(rule = { true }, data = { data }, now = { 0L }, remembered = stored)
+            val running = async { places.isPlace(ARTICLE) }
+            runCurrent()
+
+            places.forget()
+
+            assertEquals(false, running.await(), "the caller still gets its answer")
+            assertNull(places.known(ARTICLE))
+            assertNull(places.known(MUSEUM))
+            assertEquals(emptyMap(), stored.pages)
+        }
+
+    @Test
+    fun aRememberedAnswerTimedAfterNowIsAskedAgain() =
+        runTest {
+            // The clock was ahead when Pinakes answered, and was set back since.
+            val stored = MemoryNotPlacePages(mutableMapOf(ARTICLE to 10 * 60 * 60 * 1000L))
+            val places = PinakesWebPagePlaces(rule = { true }, data = { CardData() }, now = { 0L }, remembered = stored)
+
+            assertEquals(PageAnswer.NotPlaceToAskAgain, places.known(ARTICLE))
+        }
+
+    @Test
+    fun aCancelledReadOfTheRememberedAnswersIsDoneAgainByTheNextQuestion() =
+        runTest {
+            val stored = MemoryNotPlacePages(mutableMapOf(ARTICLE to 0L)).apply { failure = CancellationException("stopped") }
+            val places = PinakesWebPagePlaces(rule = { true }, data = { CardData() }, now = { 0L }, remembered = stored)
+            assertFailsWith<CancellationException> { places.known(ARTICLE) }
+            stored.failure = null
+
+            assertEquals(PageAnswer.NotPlace, places.known(ARTICLE))
+        }
+
+    @Test
+    fun theNewestHalfOfTheKeptAnswersIsReadBackSoNewOnesFindRoom() =
+        runTest {
+            val pages = (1..6).map { "https://news.example.org/$it" }
+            val stored = MemoryNotPlacePages(pages.withIndex().associate { (i, page) -> page to i.toLong() }.toMutableMap())
+            val data = CardData()
+            val places = PinakesWebPagePlaces(rule = { true }, data = { data }, now = { 10L }, remembered = stored, kept = 4)
+
+            assertEquals(listOf(null, null, null, null, PageAnswer.NotPlace, PageAnswer.NotPlace), pages.map { places.known(it) })
+            places.isPlace(MUSEUM)
+            places.isPlace(ARTICLE)
+            assertEquals(PageAnswer.Place, places.known(MUSEUM))
+            assertEquals(PageAnswer.NotPlace, places.known(ARTICLE))
         }
 
     @Test

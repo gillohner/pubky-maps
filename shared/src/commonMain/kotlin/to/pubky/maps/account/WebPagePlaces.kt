@@ -15,9 +15,27 @@ import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import to.pubky.maps.cache.CachedAccount
+import to.pubky.maps.cache.NotPlacePages
 import to.pubky.maps.place.PlaceData
 import to.pubky.maps.search.SourceAnswer
+import kotlin.coroutines.CoroutineContext
+import kotlin.coroutines.EmptyCoroutineContext
 import kotlin.time.Duration.Companion.seconds
+
+/** What the answers a [WebPagePlaces] holds say about a web page. */
+enum class PageAnswer {
+    /** Its card is a place. */
+    Place,
+
+    /** Pinakes answered it is no place, recently enough not to ask again. */
+    NotPlace,
+
+    /**
+     * Pinakes answered it is no place long enough ago to ask again: it stays hidden while it is asked,
+     * so a bookmark or collection item does not show and go again under the user's finger.
+     */
+    NotPlaceToAskAgain,
+}
 
 /**
  * Which of the web pages the user bookmarked, tagged or put in a collection are places. The
@@ -30,8 +48,14 @@ interface WebPagePlaces {
     /** Whether [target] is a web page that needs a place card to be a place (the core's `needsPlaceCard`); map links do not. */
     fun needsCard(target: String): Boolean
 
-    /** The answer [isPlace] gave for [uri] and still holds, without asking; null when there is none. */
-    suspend fun known(uri: String): Boolean?
+    /** What the answers [isPlace] gave say about [uri], without asking; null when there is none. */
+    suspend fun known(uri: String): PageAnswer?
+
+    /**
+     * Forgets every answer, also those kept on the phone, and the answers of the reads running now
+     * (they still answer their callers): at sign-out, as the pages name what the user bookmarked.
+     */
+    suspend fun forget()
 
     /**
      * Whether the web page [uri] is a place: true when Pinakes' card for it is a place, false when
@@ -43,10 +67,17 @@ interface WebPagePlaces {
 
 /**
  * [WebPagePlaces] by the card reads of [data] (Pinakes through the user's server list). A place
- * answer is kept while the process lives; a not-a-place answer for [notPlaceKept] ms ([now] in epoch
- * ms), so a 404 from a later server of the list while the first was down, or a card retyped since,
- * hides a bookmark, tag or collection item only until a refresh after that. At most [kept] answers
- * are kept.
+ * answer is kept while the process lives; a not-a-place answer is asked again once it is
+ * [notPlaceKept] ms old ([now] in epoch ms), so a 404 from a later server of the list while the first
+ * was down, or a card retyped since, hides a bookmark, tag or collection item only until a refresh
+ * after that. At most [kept] answers are kept.
+ *
+ * The not-a-place answers are also kept in [remembered] (read on the first question, written as
+ * answers come, through [io]), for [REMEMBERED_MS]: after a restart a page answered no place is not
+ * shown again for the seconds until its answer, and one answered within the hour is not asked again.
+ * At most half of [kept] are read back, the newest, so new answers still find room. A disk that fails
+ * leaves the answers in memory only. An answer timed after [now] (the clock was set back since) is
+ * asked again.
  *
  * At most [PARALLEL_CHECKS] card reads run at a time, whoever asks: the account refresh and a collections
  * read both check pages at sign-in, and they share Pinakes with the place pages and the map's Pubky
@@ -59,6 +90,8 @@ class PinakesWebPagePlaces(
     private val rule: (String) -> Boolean,
     private val data: () -> PlaceData,
     private val now: () -> Long,
+    private val remembered: NotPlacePages? = null,
+    private val io: CoroutineContext = EmptyCoroutineContext,
     private val kept: Int = KEPT,
     private val notPlaceKept: Long = NOT_PLACE_KEPT_MS,
 ) : WebPagePlaces {
@@ -71,14 +104,71 @@ class PinakesWebPagePlaces(
     /** By page: whether it is a place, and when a server said so. */
     private val answers = HashMap<String, Pair<Boolean, Long>>()
 
+    /** Whether [remembered] was read into [answers] (or failed to be). */
+    private var rememberedRead = false
+
+    /** Raised by [forget]: a read started before it keeps no answer. */
+    private var generation = 0
+
     override fun needsCard(target: String): Boolean = rule(target)
 
-    override suspend fun known(uri: String): Boolean? = lock.withLock { keptAnswer(uri) }
+    override suspend fun known(uri: String): PageAnswer? = lock.withLock { keptAnswer(uri) }
 
-    /** The kept answer for [uri] that still holds; under [lock]. */
-    private fun keptAnswer(uri: String): Boolean? {
-        val known = answers[uri] ?: return null
-        return known.first.takeIf { it || now() - known.second < notPlaceKept }
+    /** The kept answer for [uri]; under [lock]. */
+    private suspend fun keptAnswer(uri: String): PageAnswer? {
+        readRemembered()
+        val (place, answeredAt) = answers[uri] ?: return null
+        return when {
+            place -> PageAnswer.Place
+            now() - answeredAt in 0 until notPlaceKept -> PageAnswer.NotPlace
+            else -> PageAnswer.NotPlaceToAskAgain
+        }
+    }
+
+    /** Reads the remembered answers once (again after a cancelled read); under [lock]. */
+    private suspend fun readRemembered() {
+        if (rememberedRead) return
+        val store = remembered
+        if (store == null) {
+            rememberedRead = true
+            return
+        }
+        val stored =
+            try {
+                withContext(io) { store.read(since = now() - REMEMBERED_MS) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                emptyMap()
+            }
+        rememberedRead = true
+        stored.entries
+            .sortedByDescending { it.value }
+            .take(kept / 2)
+            .forEach { (uri, answeredAt) -> if (uri !in answers) answers[uri] = false to answeredAt }
+    }
+
+    override suspend fun forget() {
+        withContext(NonCancellable) {
+            lock.withLock {
+                generation++
+                answers.clear()
+                rememberedRead = true
+                remembered?.let { store -> runCatching { withContext(io) { store.clear() } } }
+            }
+        }
+    }
+
+    /** Keeps the answer [place] for [uri] in [remembered]; under [lock]. */
+    private suspend fun remember(
+        uri: String,
+        place: Boolean,
+        answeredAt: Long,
+        wasNotPlace: Boolean,
+    ) {
+        val store = remembered ?: return
+        if (place && !wasNotPlace) return
+        runCatching { withContext(io) { if (place) store.remove(uri) else store.put(uri, answeredAt) } }
     }
 
     override suspend fun isPlace(uri: String): Boolean? {
@@ -87,12 +177,22 @@ class PinakesWebPagePlaces(
             // One look under the lock, so a read that ends meanwhile is not started again.
             val answer =
                 lock.withLock {
-                    keptAnswer(uri)?.let { return it }
-                    reading.getOrPut(uri) { CompletableDeferred<Boolean?>().also { own = true } }
+                    when (keptAnswer(uri)) {
+                        PageAnswer.Place -> {
+                            return true
+                        }
+
+                        PageAnswer.NotPlace -> {
+                            return false
+                        }
+
+                        PageAnswer.NotPlaceToAskAgain, null -> {}
+                    }
+                    reading.getOrPut(uri) { CompletableDeferred<Boolean?>().also { own = true } } to generation
                 }
-            if (own) return read(uri, answer)
+            if (own) return read(uri, answer.first, answer.second)
             try {
-                return answer.await()
+                return answer.first.await()
             } catch (e: CancellationException) {
                 // This caller was cancelled itself, or the read it waited for was: then it reads.
                 currentCoroutineContext().ensureActive()
@@ -102,11 +202,13 @@ class PinakesWebPagePlaces(
 
     /**
      * Reads the card of [uri] and hands its answer, or its failure (also its cancellation), to those
-     * waiting on [answer]. The bookkeeping cannot be cancelled, so no one waits on a read that ended.
+     * waiting on [answer]; the answer is kept only when no [forget] came since [startedIn]. The
+     * bookkeeping cannot be cancelled, so no one waits on a read that ended.
      */
     private suspend fun read(
         uri: String,
         answer: CompletableDeferred<Boolean?>,
+        startedIn: Int,
     ): Boolean? {
         val read =
             runCatching {
@@ -122,7 +224,11 @@ class PinakesWebPagePlaces(
         withContext(NonCancellable) {
             lock.withLock {
                 try {
-                    if (place != null && (answers.size < kept || uri in answers)) answers[uri] = place to now()
+                    if (place != null && startedIn == generation && (answers.size < kept || uri in answers)) {
+                        val answeredAt = now()
+                        val wasNotPlace = answers.put(uri, place to answeredAt)?.first == false
+                        remember(uri, place, answeredAt, wasNotPlace)
+                    }
                 } finally {
                     reading.remove(uri)
                     if (failure != null) answer.completeExceptionally(failure) else answer.complete(place)
@@ -136,6 +242,12 @@ class PinakesWebPagePlaces(
     private companion object {
         const val KEPT = 2000
         const val NOT_PLACE_KEPT_MS = 60 * 60 * 1000L
+
+        /**
+         * How long a not-a-place answer is remembered on the phone: each refresh that asks a page
+         * again writes its new answer, so only pages no longer bookmarked, tagged or collected age out.
+         */
+        const val REMEMBERED_MS = 30 * 24 * 60 * 60 * 1000L
     }
 }
 
@@ -164,12 +276,16 @@ internal val CHECKS_BUDGET = 10.seconds
 
 /** [account] after the answers [places] already holds, and the web pages to ask about. */
 internal class KnownPlaces(
+    /** The account before the answers, as the homeserver gave it. */
+    val loaded: CachedAccount,
     val account: CachedAccount,
     /**
-     * At most [MAX_PAGE_CHECKS] web pages [places] holds no answer for: the bookmarked ones in
-     * bookmark order, then the tagged ones in tag order.
+     * At most [MAX_PAGE_CHECKS] web pages [places] holds no answer for, or a not-a-place one to ask
+     * again: the bookmarked ones in bookmark order, then the tagged ones in tag order.
      */
     val unchecked: List<String>,
+    /** The pages of [unchecked] that are left out of [account] while they are asked again. */
+    val askedAgain: Set<String>,
 )
 
 /**
@@ -182,40 +298,39 @@ internal suspend fun withKnownPlaces(
 ): KnownPlaces {
     val notPlaces = HashSet<String>()
     val unchecked = ArrayList<String>()
+    val askedAgain = HashSet<String>()
     val pages =
         (account.bookmarks.map { it.place } + account.tags.map { it.place })
             .filter(places::needsCard)
             .distinct()
     for (page in pages) {
-        when (places.known(page)) {
-            false -> {
-                notPlaces += page
-            }
-
-            null -> {
-                if (unchecked.size < MAX_PAGE_CHECKS) unchecked += page
-            }
-
-            true -> {}
+        val known = places.known(page)
+        if (known == PageAnswer.NotPlace || known == PageAnswer.NotPlaceToAskAgain) notPlaces += page
+        if ((known == null || known == PageAnswer.NotPlaceToAskAgain) && unchecked.size < MAX_PAGE_CHECKS) {
+            unchecked += page
+            if (known == PageAnswer.NotPlaceToAskAgain) askedAgain += page
         }
     }
-    return KnownPlaces(account.withoutPagesOf(notPlaces), unchecked)
+    return KnownPlaces(account, account.withoutPagesOf(notPlaces), unchecked, askedAgain)
 }
 
 /**
  * Which of [pages] [places] says are no place. A page is not in the answer when its card is a place,
  * when no Pinakes server answered for it (a missing service never hides the user's data; once no
  * server answered, the pages not asked yet are not asked) and when no answer came within
- * [CHECKS_BUDGET].
+ * [CHECKS_BUDGET], except a page of [hidden] (shown as no place by an earlier answer, asked again):
+ * it is in the answer unless its card is a place now.
  */
 internal suspend fun notPlaces(
     pages: List<String>,
     places: WebPagePlaces,
+    hidden: Set<String> = emptySet(),
 ): Set<String> {
-    if (pages.isEmpty()) return emptySet()
+    if (pages.isEmpty()) return hidden
     val permits = Semaphore(PARALLEL_CHECKS)
     val lock = Mutex()
     val notPlaces = HashSet<String>()
+    val isPlace = HashSet<String>()
     var unreachable = false
     withTimeoutOrNull(CHECKS_BUDGET) {
         coroutineScope {
@@ -228,13 +343,29 @@ internal suspend fun notPlaces(
                             lock.withLock {
                                 if (place == null) unreachable = true
                                 if (place == false) notPlaces += page
+                                if (place == true) isPlace += page
                             }
                         }
                     }
                 }.joinAll()
         }
     }
-    return lock.withLock { notPlaces.toSet() }
+    return lock.withLock { notPlaces + (hidden - isPlace) }
+}
+
+/**
+ * [account] (the cached one now) after [notPlaces], the answer of [notPlaces] for [KnownPlaces.unchecked]:
+ * without the bookmarks and tags of the pages answered no place, and, with [comeBack], with those of
+ * the pages of [KnownPlaces.askedAgain] that are places now (without it they show from the next
+ * refresh, whose answers then hold the place answer).
+ */
+internal fun KnownPlaces.answered(
+    account: CachedAccount,
+    notPlaces: Set<String>,
+    comeBack: Boolean = true,
+): CachedAccount {
+    val dropped = account.withoutPagesOf(notPlaces - askedAgain)
+    return if (comeBack) dropped.withPagesOf(askedAgain - notPlaces, loaded) else dropped
 }
 
 /** This account without the bookmarks and tags of [pages]; the same account when it has none of them. */
@@ -244,3 +375,18 @@ internal fun CachedAccount.withoutPagesOf(pages: Set<String>): CachedAccount =
     } else {
         copy(bookmarks = bookmarks.filterNot { it.place in pages }, tags = tags.filterNot { it.place in pages })
     }
+
+/**
+ * This account with the bookmarks and tags of [pages] that [loaded] has and it lacks (by path) added
+ * at the end; the same account when there are none.
+ */
+private fun CachedAccount.withPagesOf(
+    pages: Set<String>,
+    loaded: CachedAccount,
+): CachedAccount {
+    val bookmarkPaths = bookmarks.mapTo(HashSet()) { it.path }
+    val tagPaths = tags.mapTo(HashSet()) { it.path }
+    val newBookmarks = loaded.bookmarks.filter { it.place in pages && it.path !in bookmarkPaths }
+    val newTags = loaded.tags.filter { it.place in pages && it.path !in tagPaths }
+    return if (newBookmarks.isEmpty() && newTags.isEmpty()) this else copy(bookmarks = bookmarks + newBookmarks, tags = tags + newTags)
+}
