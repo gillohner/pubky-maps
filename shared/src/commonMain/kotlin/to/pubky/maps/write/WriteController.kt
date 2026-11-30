@@ -1000,6 +1000,10 @@ class WriteController(
             ).copy(
                 listsLoaded = listsLoaded,
                 listsLoading = listsLoading,
+                // This phone's copy is read before the queue takes any account state. Also after a read
+                // that could not read every root (an alpha homeserver refuses /priv): what it could read
+                // is all this phone will know until the next one.
+                listsKnown = accountKnown && (viewer == null || (listsTried && !listsLoading)),
                 offline = offline && queue.isNotEmpty(),
                 busy =
                     busy && offline && queue.isNotEmpty(),

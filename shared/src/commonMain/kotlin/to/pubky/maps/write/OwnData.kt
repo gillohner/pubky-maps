@@ -62,6 +62,13 @@ data class OwnData(
     /** True once the user's lists were read from the homeserver in this run of the app. */
     val listsLoaded: Boolean = false,
     val listsLoading: Boolean = false,
+    /**
+     * True once [lists] holds every collection this phone knows of: its own copy was read, the account
+     * is known (not still loading at start), and signed in, a read of the homeserver's lists finished
+     * since this account was taken, also one that could not read all of them. False before, while a read
+     * runs, and signed in before the first read (offline, the stored copy may lag behind the homeserver).
+     */
+    val listsKnown: Boolean = false,
     val posts: List<OwnPost> = emptyList(),
     /** Writes waiting to be sent. */
     val pending: Int = 0,

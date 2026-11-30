@@ -1412,6 +1412,44 @@ class WriteControllerTest {
         }
 
     @Test
+    fun theCollectionsAreKnownOnceTheAccountAndAHomeserverReadAreIn() =
+        runTest {
+            val read = CompletableDeferred<Unit>()
+            writes.listGate = read
+            writes.scans = mapOf(false to ListScan(listOf(coffeeList), emptyList()), true to ListScan(emptyList(), emptyList()))
+            writes.privateListsFailure = CoreFailure.Other("forbidden")
+            val writer = controller()
+            assertFalse(writer.own.value.listsKnown, "at start the account may still bring collections")
+
+            signedIn(Connection.Offline)
+            runCurrent()
+            assertFalse(writer.own.value.listsKnown, "offline the stored copy may lag behind the homeserver")
+
+            signedIn()
+            runCurrent()
+            assertFalse(writer.own.value.listsKnown, "while the homeserver is read")
+            read.complete(Unit)
+            runCurrent()
+            assertEquals(listOf(coffeeList), writer.own.value.lists)
+            assertFalse(writer.own.value.listsLoaded)
+            assertTrue(writer.own.value.listsKnown, "a read that could not read /priv is all there is to know")
+
+            val again = CompletableDeferred<Unit>()
+            writes.listGate = again
+            writer.refreshLists()
+            runCurrent()
+            assertFalse(writer.own.value.listsKnown, "while the page's own read on opening runs")
+            again.complete(Unit)
+            runCurrent()
+            assertTrue(writer.own.value.listsKnown)
+
+            account.value = AccountState.SignedOut()
+            runCurrent()
+            assertEquals(emptyList(), writer.own.value.lists)
+            assertTrue(writer.own.value.listsKnown, "signed out, this phone's collections are all")
+        }
+
+    @Test
     fun aHomeserverRefusingPrivateListsStillListsThePublicOnes() =
         runTest {
             writes.scans = mapOf(false to ListScan(listOf(coffeeList), emptyList()), true to ListScan(emptyList(), emptyList()))

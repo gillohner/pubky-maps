@@ -328,7 +328,9 @@ a place, such as an article; when no Pinakes server answers, or not within 10 se
 shows until the first answer comes, after the homeserver's data, and a page answered no place before
 stays hidden, also after the app restarts, until a Pinakes server says it is a place); the row opens the bookmarked places as
 their own page, a collection opens as its own page with all of its description and its places, and
-back returns to Bookmarks. The map
+back returns to Bookmarks; a collection gone while its page is open (removed on another device, also the
+last one, or by a sign-out) leaves its page and does not open again by itself, and when Android restored the screen its
+page waits for the account's collections. The map
 shows each bookmarked place as a purple bookmark badge that opens it. The homeserver's bookmark holds
 only the link, so the place's name, point and summary (what and where it is, "Café · Napfgasse 4,
 8001 Zürich", as its page says once its card and offline district and town are in) are kept on the

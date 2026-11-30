@@ -57,6 +57,11 @@ data class SavedRow(
 data class SavedScreenState(
     val places: List<SavedRow>,
     val lists: List<OwnList>,
+    /**
+     * [lists] holds every collection there is to know of for now ([OwnData.listsKnown]); before, a
+     * collection missing from it may still come (a restored screen, a sign-in, a read of the homeserver).
+     */
+    val listsKnown: Boolean = true,
     /** Names of places, for collection entries. */
     val names: Map<String, String> = emptyMap(),
     /** What and where places are ([SavedRow.summary]), for collection entries. */
@@ -90,10 +95,10 @@ fun SavedScreen(
     // Read from the state each time, so the page shows the collection as it changes; a collection
     // that is gone (removed on another device) leaves its page for the Bookmarks page.
     val open = openList?.let { uri -> state.lists.firstOrNull { it.uri == uri } }
-    // Forgotten once the collections are read without it, so it does not come back on screen by
-    // itself if a later read has it again. While there are none yet (a restored screen before this
-    // phone's copy is read) it is kept, so the page comes back.
-    LaunchedEffect(open, state.lists) { if (open == null && state.lists.isNotEmpty()) openList = null }
+    // Forgotten once all the collections are known without it (also none left, or signed out), so it
+    // does not come back on screen by itself if a later read has it again. Until then it is kept: a
+    // restored screen gets this phone's own collections before the account's, so its page comes back.
+    LaunchedEffect(open, state.listsKnown) { if (open == null && state.listsKnown) openList = null }
     SystemBack(enabled = open != null || bookmarksOpen) {
         openList = null
         bookmarksOpen = false
