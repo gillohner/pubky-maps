@@ -58,8 +58,10 @@ data class SearchState(
     /** The last pick the map has moved for ([SearchController.mapMoved]). */
     val mapMovedFor: Int = 0,
     /**
-     * The text whose results the map has been fitted to ([SearchController.resultsFitted]), trimmed;
-     * kept while search is open (also when the bar is cleared), gone once search closes.
+     * The text whose results the map has been fitted to ([SearchController.resultsFitted]), or must
+     * not be fitted to (the map stays where it is: [SearchController.searchThisArea], a chip tapped
+     * over its results on the map, [SearchController.setScope]), trimmed; kept while search is open
+     * (also when the bar is cleared), gone once search closes.
      */
     val fittedQuery: String? = null,
     /**
@@ -74,6 +76,12 @@ data class SearchState(
     val scope: SearchScope = SearchScope.AreaFirst,
     /** The [results] were ranked knowing the map's view, so each is marked in view or not. */
     val resultsViewKnown: Boolean = false,
+    /**
+     * The text (trimmed) whose answers the user has listed again with a chip ([SearchController.setScope]):
+     * its chips stay, also unpicked, so a tap can be taken back, until its text is searched again
+     * (another text, the same one again, "Search this area") or search closes.
+     */
+    val scopePickedFor: String? = null,
 ) {
     /**
      * The pick the map still has to move to, once: the shown place's, until the map has moved for it.
@@ -114,12 +122,17 @@ data class SearchState(
      * The chips This area / Everywhere are shown over the results: their search knew the map's view,
      * and picking one changes the list, as it does while some results are in view and some elsewhere
      * (all elsewhere, the map's fit has moved to them and "This area" would list none of the places
-     * on screen). Once one is picked they stay, so it can be unpicked also when nothing is in the area.
+     * on screen). Once one is picked they stay, so it can be unpicked also when nothing is in the area,
+     * and once one was tapped for this search's results they stay too, so the tap can be taken back.
      */
     val offersScope: Boolean
         get() =
             resultsViewKnown &&
-                (scope != SearchScope.AreaFirst || (results.any { it.inView == true } && results.any { it.inView == false }))
+                (
+                    scope != SearchScope.AreaFirst ||
+                        (resultsAreCurrent && scopePickedFor == resultsQuery.trim()) ||
+                        (results.any { it.inView == true } && results.any { it.inView == false })
+                )
 
     /** Neither source could be reached: search is offline. */
     val offline: Boolean get() = photon == SourceState.Unreachable && pinakes == SourceState.Unreachable
@@ -306,7 +319,10 @@ class SearchController(
 
     /**
      * The user picked which places the results list ([SearchScope]): the answers already in are
-     * listed again for it at once, nothing is asked again, and the map stays where it is. The pick
+     * listed again for it at once, nothing is asked again, and the map stays where it is. With the
+     * results on the map, their text counts as fitted ([SearchState.resultsToFit]): "This area" may
+     * have listed nothing to fit, and the places listed now must not fly the map away from the area
+     * the chips are about (a tap while typing leaves the fit to Search). The pick
      * also holds for the texts searched next, until search closes.
      */
     fun setScope(scope: SearchScope) {
@@ -319,7 +335,15 @@ class SearchController(
             } else {
                 val again = from.copy(results = ranked(from.text, from.area, from.answers, scope))
                 listed = again
-                s.copy(scope = scope, results = again.results)
+                // The bar's text, as fitting and the chips compare it (a source may be asked a text parsed from it).
+                val text = s.resultsQuery.trim().takeIf { s.resultsAreCurrent }
+                s.copy(
+                    scope = scope,
+                    results = again.results,
+                    // Only results on the map: a tap while typing moved nothing, and Search then still fits them.
+                    fittedQuery = text?.takeIf { s.mode == SearchMode.Results } ?: s.fittedQuery,
+                    scopePickedFor = text ?: s.scopePickedFor,
+                )
             }
         }
         listed?.let { shown = it }
@@ -493,7 +517,11 @@ class SearchController(
         // Only if the text is still the same: a search cancelled in between must not leave a spinner.
         // From here the results answer the map as it is now, until the user moves it.
         _state.update {
-            if (it.stillFor(query)) it.copy(photon = SourceState.Loading, pinakes = SourceState.Loading, mapMovedSinceAsked = false) else it
+            if (it.stillFor(query)) {
+                it.copy(photon = SourceState.Loading, pinakes = SourceState.Loading, mapMovedSinceAsked = false, scopePickedFor = null)
+            } else {
+                it
+            }
         }
 
         fun publish(a: Answers) {

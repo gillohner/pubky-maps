@@ -1144,11 +1144,76 @@ class SearchControllerTest {
             c.startEditing()
             assertTrue(c.back())
             assertEquals(SearchMode.Results, c.state.value.mode)
-            c.setScope(SearchScope.AreaFirst)
+            // Nothing listed, nothing fitted: the chips still must not fly the map off to the places elsewhere.
+            c.setScope(SearchScope.Everywhere)
             val rows = c.state.value.results
             assertTrue(rows.isNotEmpty() && rows.all { it.inView == false })
-            // All elsewhere: the map's fit moves to them, and This area would list none of them.
+            assertNull(c.state.value.resultsToFit)
+            c.setScope(SearchScope.AreaFirst)
+            assertEquals(
+                rows.map { it.place.uri }.toSet(),
+                c.state.value.results
+                    .map { it.place.uri }
+                    .toSet(),
+            )
+            assertNull(c.state.value.resultsToFit)
+            // The map stayed on the area: the chips stay too, so This area can be picked again.
+            assertTrue(c.state.value.offersScope)
+            c.setScope(SearchScope.ThisArea)
+            assertEquals(emptyList(), c.state.value.results)
+        }
+
+    @Test
+    fun chipsKeptAfterAnUnpickGoWithTheNextText() =
+        runTest {
+            val c = cafeResultsOnTheMap()
+            c.setScope(SearchScope.ThisArea)
+            c.startEditing()
+            c.onQueryChange("cafes", bern)
+            c.submit(bern)
+            advanceUntilIdle()
+            c.setScope(SearchScope.AreaFirst)
+            assertTrue(c.state.value.offersScope)
+            // A new text searched with every result elsewhere: no pick, no chips, and its fit moves the map.
+            c.startEditing()
+            c.onQueryChange("cafe", bern)
+            c.submit(bern)
+            advanceUntilIdle()
+            assertTrue(
+                c.state.value.results
+                    .all { it.inView == false },
+            )
             assertFalse(c.state.value.offersScope)
+            assertNotNull(c.state.value.resultsToFit)
+            // The same text searched again later is a new search too: a chip tapped for it, another text, it again.
+            c.resultsFitted("cafe")
+            c.setScope(SearchScope.ThisArea)
+            c.setScope(SearchScope.AreaFirst)
+            assertTrue(c.state.value.offersScope)
+            for (text in listOf("cafes", "cafe")) {
+                c.startEditing()
+                c.onQueryChange(text, bern)
+                c.submit(bern)
+                advanceUntilIdle()
+            }
+            assertEquals("cafe", c.state.value.resultsQuery)
+            assertFalse(c.state.value.offersScope)
+        }
+
+    @Test
+    fun aChipTappedWhileTypingLeavesTheFitToSearch() =
+        runTest {
+            val c = oldTownSearch()
+            c.startEditing()
+            c.onQueryChange("cafe", Fixtures.oldTownArea)
+            advanceUntilIdle()
+            assertEquals(SearchMode.Editing, c.state.value.mode)
+            assertTrue(c.state.value.offersScope)
+            c.setScope(SearchScope.Everywhere)
+            c.submit(Fixtures.oldTownArea)
+            advanceUntilIdle()
+            assertEquals(SearchMode.Results, c.state.value.mode)
+            assertNotNull(c.state.value.resultsToFit)
         }
 
     @Test

@@ -18,7 +18,7 @@ asked both for the map in view and near its centre, so the list starts with what
 ("In this area") and still has what you may have meant further away ("Elsewhere", at least five
 rows when there are that many; no titles when every result is in view). The chips over the list
 narrow it to "This area" (only what is in view) or widen it to "Everywhere" (the best matches
-wherever they are, one list), without asking again; the pick holds until search closes. Move the map with results
+wherever they are, one list), without asking again or moving the map; the pick holds until search closes. Move the map with results
 open and "Search this area" under the bar asks again for the new view, leaving the map where you
 put it. Results show in a
 list (on a phone a sheet that drags between its first row, half and full height) and as pins with an
