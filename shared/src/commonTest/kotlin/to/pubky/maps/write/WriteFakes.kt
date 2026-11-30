@@ -217,6 +217,24 @@ class MemoryWriteStore : WriteStore {
     ) {
         placeSummaries[place] = summary
     }
+
+    /** When a card read answered each place with no name. */
+    val nameless = mutableMapOf<String, Long>()
+
+    override fun namelessPlaces(
+        since: Long,
+        until: Long,
+    ): Set<String> {
+        nameless.values.removeAll { it < since || it > until }
+        return nameless.keys.toSet()
+    }
+
+    override fun putNamelessPlaces(
+        places: Set<String>,
+        answeredAt: Long,
+    ) {
+        places.forEach { nameless[it] = answeredAt }
+    }
 }
 
 class MemoryPhoneStore : PhoneStore {

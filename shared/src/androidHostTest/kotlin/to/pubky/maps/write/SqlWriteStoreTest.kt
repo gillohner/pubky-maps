@@ -116,6 +116,29 @@ class SqlWriteStoreTest {
     }
 
     @Test
+    fun thePlacesAnsweredWithNoNameAreKeptForTheirTime() {
+        val store = SqlWriteStore(accountDb())
+        store.putNamelessPlaces(setOf("https://osm.org/node/1", "https://osm.org/node/2"), answeredAt = 100)
+        store.putNamelessPlaces(setOf("https://osm.org/node/2", "https://news.example.org/a-story"), answeredAt = 200)
+        store.putNamelessPlaces(setOf("https://osm.org/node/3"), answeredAt = 300)
+
+        assertEquals(
+            setOf("https://osm.org/node/1", "https://osm.org/node/2", "https://news.example.org/a-story", "https://osm.org/node/3"),
+            store.namelessPlaces(since = 100, until = 300),
+        )
+        assertEquals(
+            setOf("https://osm.org/node/2", "https://news.example.org/a-story"),
+            store.namelessPlaces(since = 150, until = 250),
+            "older ones and ones timed after now (a clock set back) go; a place answered again counts from then",
+        )
+        assertEquals(
+            setOf("https://osm.org/node/2", "https://news.example.org/a-story"),
+            store.namelessPlaces(since = 0, until = 1_000),
+            "deleted, not only skipped",
+        )
+    }
+
+    @Test
     fun aRefreshKeepsTheOutboxAndSignOutDeletesIt() {
         val driver = accountDb()
         val store = SqlWriteStore(driver)
@@ -126,8 +149,10 @@ class SqlWriteStoreTest {
         store.putLabel("geo:1,2", "Bench")
         store.putPoint("geo:1,2", GeoPoint(1.0, 2.0))
         store.putSummary("geo:1,2", KeptSummary("Bench · Lindenhof, Zürich"))
+        store.putNamelessPlaces(setOf("https://osm.org/node/1"), answeredAt = 5)
 
         cache.replace(CachedAccount(USER, "Ada", 1, emptyList(), emptyList()))
+        assertEquals(setOf("https://osm.org/node/1"), store.namelessPlaces(since = 0, until = 10))
         assertEquals(1, store.queue().size, "a refresh of the cache keeps what waits to be sent")
         assertEquals(1, store.lists().size)
 
@@ -137,6 +162,7 @@ class SqlWriteStoreTest {
         assertEquals(emptyMap(), store.labels())
         assertEquals(emptyMap(), store.points(), "where the user's saved places are goes with the account")
         assertEquals(emptyMap(), store.summaries())
+        assertEquals(emptySet(), store.namelessPlaces(since = 0, until = 10), "which of the user's places Pinakes knows goes too")
     }
 
     @Test
@@ -162,7 +188,7 @@ class SqlWriteStoreTest {
             "CREATE TABLE bookmark (path TEXT NOT NULL PRIMARY KEY, place TEXT NOT NULL)",
             "INSERT INTO account VALUES ('$USER', 'Ada', 7)",
         ).forEach { driver.execute(null, it, 0) }
-        assertEquals(6L, CacheDatabase.Schema.version)
+        assertEquals(7L, CacheDatabase.Schema.version)
 
         CacheDatabase.Schema.migrate(driver, 1, CacheDatabase.Schema.version)
 

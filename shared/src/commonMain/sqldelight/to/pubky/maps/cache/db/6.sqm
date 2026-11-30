@@ -1,0 +1,6 @@
+-- Version 7: the places Pinakes answered with no name, so a cold start does not ask about them again.
+
+CREATE TABLE nameless_place (
+    place TEXT NOT NULL PRIMARY KEY,
+    answered_at INTEGER NOT NULL
+);

@@ -1,8 +1,12 @@
 package to.pubky.maps.write
 
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.job
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runCurrent
@@ -22,6 +26,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import kotlin.time.Duration.Companion.days
 
 private const val ME = "8pinxxgqs41n4aididenw5apqp1urfmzdztr8jt4abrkdn435ewo"
 private const val ZURICH = "https://www.openstreetmap.org/relation/1682248"
@@ -90,7 +95,17 @@ class PlaceNamesTest {
             )
     }
 
-    private fun TestScope.controller(withCards: Boolean = true): WriteController {
+    /** The phone's clock (epoch ms). */
+    private var clock = 1_000L
+
+    /** A run of the app: cancelling it is the app ending, the stores staying. */
+    private fun TestScope.appRun(): CoroutineScope =
+        CoroutineScope(backgroundScope.coroutineContext + Job(backgroundScope.coroutineContext.job))
+
+    private fun TestScope.controller(
+        withCards: Boolean = true,
+        run: CoroutineScope = backgroundScope,
+    ): WriteController {
         val controller =
             WriteController(
                 writes = { writes },
@@ -101,9 +116,9 @@ class PlaceNamesTest {
                 updateAccount = {},
                 refreshAccount = {},
                 settings = { AppSettings() },
-                scope = backgroundScope,
+                scope = run,
                 io = StandardTestDispatcher(testScheduler),
-                now = { 1_000L },
+                now = { clock },
                 webPages = NoWebPages,
                 cards = placeCards.takeIf { withCards },
             )
@@ -159,6 +174,56 @@ class PlaceNamesTest {
             signedIn(bookmarks = listOf(ZURICH, HENRICI, SCHOBER), refreshedAt = 600)
             runCurrent()
             assertEquals(2, asked.size, "asked once per start: $asked")
+        }
+
+    @Test
+    fun aPlacePinakesKnowsNoNameForIsNotAskedAgainAfterARestartForAWeek() =
+        runTest {
+            // Schober is not in Pinakes; Zürich's card is no place (an article): both name nothing.
+            cards = mapOf(ZURICH to card(ZURICH, "An article", point = null))
+            signedIn(bookmarks = listOf(ZURICH, SCHOBER, HENRICI), tags = listOf(HENRICI))
+            refused = setOf(HENRICI)
+            val first = appRun()
+            controller(run = first)
+            runCurrent()
+            assertEquals(setOf(ZURICH, SCHOBER, HENRICI), asked.toSet())
+            assertEquals(mapOf(ZURICH to 1_000L, SCHOBER to 1_000L), store.nameless, "answered with no name; Henrici not answered")
+            first.cancel()
+
+            // A cold start a day later asks only the place no server answered for.
+            refused = emptySet()
+            clock = 1_000L + 1.days.inWholeMilliseconds
+            asked.clear()
+            val second = appRun()
+            controller(run = second)
+            runCurrent()
+            assertEquals(listOf(HENRICI), asked)
+            assertEquals(setOf(ZURICH, SCHOBER, HENRICI), store.nameless.keys)
+            second.cancel()
+
+            // A week after the answers, Pinakes is asked again: OSM may have named the place since.
+            cards = mapOf(SCHOBER to card(SCHOBER, "Conditorei schober"))
+            clock = 1_000L + 7.days.inWholeMilliseconds + 1
+            asked.clear()
+            val controller = controller()
+            runCurrent()
+            assertEquals(setOf(ZURICH, SCHOBER), asked.toSet())
+            assertEquals("Conditorei schober", controller.own.value.names[SCHOBER])
+            assertEquals(setOf(ZURICH, HENRICI), store.nameless.keys, "Zürich answered again; Henrici's answer a day younger")
+        }
+
+    @Test
+    fun anAnswerTimedAfterNowIsAskedAgain() =
+        runTest {
+            // The clock was set back since the answer.
+            store.nameless[SCHOBER] = 5_000L
+            store.nameless[ZURICH] = 1_000L
+            signedIn(bookmarks = listOf(ZURICH, SCHOBER))
+            controller()
+            runCurrent()
+
+            assertEquals(listOf(SCHOBER), asked)
+            assertEquals(mapOf(ZURICH to 1_000L, SCHOBER to 1_000L), store.nameless)
         }
 
     @Test
@@ -335,10 +400,10 @@ class PlaceNamesTest {
         runTest {
             gate = CompletableDeferred()
             cards = mapOf(ZURICH to card(ZURICH, "Zürich"))
-            signedIn(bookmarks = listOf(ZURICH))
+            signedIn(bookmarks = listOf(ZURICH, SCHOBER))
             val controller = controller()
             runCurrent()
-            assertEquals(listOf(ZURICH), asked)
+            assertEquals(setOf(ZURICH, SCHOBER), asked.toSet())
 
             account.value = AccountState.SignedOut()
             runCurrent()
@@ -346,6 +411,7 @@ class PlaceNamesTest {
             runCurrent()
 
             assertEquals(emptyMap(), store.names)
+            assertEquals(emptyMap(), store.nameless, "Schober's answer is about the account signed out")
             assertEquals(emptyMap(), controller.own.value.names)
         }
 

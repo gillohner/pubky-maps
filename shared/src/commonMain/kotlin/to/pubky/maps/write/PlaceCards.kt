@@ -9,6 +9,7 @@ import kotlinx.coroutines.sync.withPermit
 import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.place.PlaceCardInfo
 import to.pubky.maps.search.SourceAnswer
+import kotlin.time.Duration.Companion.days
 
 /**
  * The cards of places the user's homeserver data holds without a name: bookmarked, tagged or put in a
@@ -129,3 +130,11 @@ private const val FAILED_READS_TO_STOP = PARALLEL_NAME_READS
 
 /** Places asked in one round; the next round asks the rest once it is done. */
 internal const val NAME_READS_PER_ROUND = 50
+
+/**
+ * How long a place Pinakes answered with no name is not asked again ([WriteStore.namelessPlaces]),
+ * also over restarts: a cold start would otherwise ask about each of them again (for hundreds of
+ * unnamed OSM features or other web pages, bursts sharing Pinakes with the place pages, where a 429
+ * holds back the next server), while a name added in OSM reaches Pinakes and then the user within a week.
+ */
+internal val NAMELESS_KEPT_FOR = 7.days
