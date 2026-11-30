@@ -6,6 +6,7 @@ import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.currentTime
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
@@ -79,6 +80,13 @@ internal class FakeWebPagePlaces(
         if (place != null) given[uri] = if (place) PageAnswer.Place else PageAnswer.NotPlace
         return place
     }
+
+    /** How often [save] was called. */
+    var saved = 0
+
+    override suspend fun save() {
+        saved++
+    }
 }
 
 /** [NotPlacePages] in memory; it fails every call while [failure] is set, as a full or locked database. */
@@ -88,6 +96,9 @@ internal class MemoryNotPlacePages(
     var failure: Exception? = null
     var reads = 0
 
+    /** Each [write]'s pages, answered no place and place, in order. */
+    val writes = mutableListOf<Pair<Set<String>, Set<String>>>()
+
     override fun read(since: Long): Map<String, Long> {
         failure?.let { throw it }
         reads++
@@ -95,17 +106,14 @@ internal class MemoryNotPlacePages(
         return pages.toMap()
     }
 
-    override fun put(
-        uri: String,
-        answeredAt: Long,
+    override fun write(
+        notPlaces: Map<String, Long>,
+        places: Set<String>,
     ) {
         failure?.let { throw it }
-        pages[uri] = answeredAt
-    }
-
-    override fun remove(uri: String) {
-        failure?.let { throw it }
-        pages.remove(uri)
+        writes += notPlaces.keys to places
+        pages += notPlaces
+        pages -= places
     }
 
     override fun clear() {
@@ -319,6 +327,7 @@ class WebPagePlacesTest {
             val before = PinakesWebPagePlaces(rule = { true }, data = { data }, now = { clock }, remembered = stored)
             before.isPlace(MUSEUM)
             before.isPlace(ARTICLE)
+            before.save()
             assertEquals(mapOf(ARTICLE to 0L), stored.pages, "only the not-a-place answer is remembered")
 
             // The app starts again.
@@ -332,6 +341,7 @@ class WebPagePlacesTest {
             assertEquals(PageAnswer.NotPlaceToAskAgain, places.known(ARTICLE), "an hour old")
             assertEquals(false, places.isPlace(ARTICLE))
             assertEquals(listOf(MUSEUM, ARTICLE, ARTICLE), data.asked)
+            places.save()
             assertEquals(mapOf(ARTICLE to clock), stored.pages, "the new answer is remembered with its time")
             assertEquals(PageAnswer.NotPlace, places.known(ARTICLE))
             assertEquals(2, stored.reads, "read once per start")
@@ -346,6 +356,7 @@ class WebPagePlacesTest {
 
             assertEquals(PageAnswer.NotPlaceToAskAgain, places.known(MUSEUM))
             assertEquals(true, places.isPlace(MUSEUM))
+            places.save()
 
             assertEquals(PageAnswer.Place, places.known(MUSEUM))
             assertEquals(emptyMap(), stored.pages)
@@ -372,8 +383,57 @@ class WebPagePlacesTest {
 
             assertNull(places.known(MUSEUM), "nothing could be read")
             assertEquals(false, places.isPlace(ARTICLE))
+            places.save()
             assertEquals(PageAnswer.NotPlace, places.known(ARTICLE))
             assertEquals(mapOf(MUSEUM to 0L), stored.pages)
+        }
+
+    @Test
+    fun theAnswersOfARoundOfChecksAreWrittenInOneGoOnceTheChecksEnd() =
+        runTest {
+            val unknown = "https://unknown.example.org/"
+            val stored = MemoryNotPlacePages(mutableMapOf(MUSEUM to 0L))
+            val data = CardData(answerTime = 1.seconds)
+            val places = PinakesWebPagePlaces(rule = { true }, data = { data }, now = { 60 * 60 * 1000L }, remembered = stored)
+            val pages = listOf(MUSEUM, ARTICLE, unknown, "https://news.example.org/a-story")
+
+            val checks = async { notPlaces(pages, places, hidden = setOf(MUSEUM)) }
+            advanceTimeBy(1500)
+            assertEquals(PageAnswer.NotPlace, places.known(ARTICLE), "three answered")
+            assertEquals(emptyList(), stored.writes, "nothing written while checks run")
+
+            assertEquals(setOf(ARTICLE, unknown, "https://news.example.org/a-story"), checks.await())
+            assertEquals(listOf(setOf(ARTICLE, unknown, "https://news.example.org/a-story") to setOf(MUSEUM)), stored.writes)
+            assertEquals(setOf(ARTICLE, unknown, "https://news.example.org/a-story"), stored.pages.keys, "the museum is a place now")
+            notPlaces(listOf(ARTICLE), places)
+            assertEquals(1, stored.writes.size, "a round without new answers writes nothing")
+        }
+
+    @Test
+    fun checksCancelledByANewRefreshStillWriteTheAnswersTheyGot() =
+        runTest {
+            val stored = MemoryNotPlacePages()
+            val data = CardData(answerTime = 1.seconds)
+            val places = PinakesWebPagePlaces(rule = { true }, data = { data }, now = { 0L }, remembered = stored)
+            val pages = listOf(ARTICLE, "https://news.example.org/1", "https://news.example.org/2", "https://news.example.org/3")
+
+            assertNull(withTimeoutOrNull(1500) { notPlaces(pages, places) })
+
+            assertEquals(setOf(ARTICLE, "https://news.example.org/1", "https://news.example.org/2"), stored.pages.keys)
+        }
+
+    @Test
+    fun answersNotWrittenYetAreForgottenAtSignOut() =
+        runTest {
+            val stored = MemoryNotPlacePages()
+            val places = PinakesWebPagePlaces(rule = { true }, data = { CardData() }, now = { 0L }, remembered = stored)
+            places.isPlace(ARTICLE)
+
+            places.forget()
+            places.save()
+
+            assertEquals(emptyMap(), stored.pages)
+            assertEquals(emptyList(), stored.writes)
         }
 
     @Test
@@ -395,6 +455,7 @@ class WebPagePlacesTest {
             assertEquals(listOf(ARTICLE, MUSEUM, UNANSWERED), known.unchecked)
             val answered = notPlaces(known.unchecked, places, known.askedAgain)
             assertEquals(setOf(ARTICLE, UNANSWERED), answered, "no server answering keeps the earlier answer")
+            assertEquals(1, places.saved, "the answers are saved once the checks end")
             val kept = known.answered(known.account, answered)
             assertEquals(listOf("geo:1,2", MUSEUM), kept.bookmarks.map { it.place }, "a place now")
             assertEquals(listOf(MUSEUM), kept.tags.map { it.place })
@@ -615,7 +676,7 @@ class WebPagePlacesTest {
  * Pinakes with the Kunsthaus' card under [MUSEUM] and an article's under [ARTICLE]; nothing else is
  * asked. Each card read takes [answerTime].
  */
-private class CardData(
+internal class CardData(
     private val answerTime: Duration = Duration.ZERO,
 ) : PlaceData {
     var down = false

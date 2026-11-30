@@ -12,14 +12,14 @@ interface NotPlacePages {
     /** By page, when it was answered no place; the answers older than [since] are deleted first. */
     fun read(since: Long): Map<String, Long>
 
-    /** Keeps that [uri] was answered no place at [answeredAt]. */
-    fun put(
-        uri: String,
-        answeredAt: Long,
+    /**
+     * Keeps, by page, when [notPlaces] were answered no place and forgets the answers for [places]
+     * (their card is a place now), all in one write.
+     */
+    fun write(
+        notPlaces: Map<String, Long>,
+        places: Set<String>,
     )
-
-    /** Forgets the answer for [uri] (its card is a place now). */
-    fun remove(uri: String)
 
     /** Forgets every answer. */
     fun clear()
@@ -40,15 +40,15 @@ class SqlNotPlacePages(
             queries.notPlacePages().executeAsList().associate { it.uri to it.answered_at }
         }
 
-    override fun put(
-        uri: String,
-        answeredAt: Long,
+    override fun write(
+        notPlaces: Map<String, Long>,
+        places: Set<String>,
     ) {
-        queries.putNotPlacePage(uri, answeredAt)
-    }
-
-    override fun remove(uri: String) {
-        queries.deleteNotPlacePage(uri)
+        // One transaction: each write of its own waits for the disk (about 4 ms each on a desktop disk).
+        queries.transaction {
+            notPlaces.forEach { (uri, answeredAt) -> queries.putNotPlacePage(uri, answeredAt) }
+            places.forEach { queries.deleteNotPlacePage(it) }
+        }
     }
 
     override fun clear() {

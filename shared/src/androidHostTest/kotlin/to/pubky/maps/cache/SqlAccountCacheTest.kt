@@ -8,6 +8,7 @@ import java.util.Properties
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFails
 import kotlin.test.assertNull
 
 /** The SQLite cache on this machine's SQLite (the app uses Android's). */
@@ -96,7 +97,7 @@ class SqlAccountCacheTest {
         val (driver, cache) = open()
         val pages = SqlNotPlacePages(driver)
         cache.replace(account)
-        pages.put("https://news.example.org/a-story", 5)
+        pages.write(mapOf("https://news.example.org/a-story" to 5), emptySet())
 
         cache.clear()
 
@@ -108,11 +109,18 @@ class SqlAccountCacheTest {
     fun theWebPagesAnsweredNoPlaceAreReadAfterTheAppRestarts() {
         val (driver, _) = open()
         val pages = SqlNotPlacePages(driver)
-        pages.put("https://news.example.org/a-story", 5)
-        pages.put("https://news.example.org/old", 1)
-        pages.put("https://news.example.org/now-a-place", 5)
-        pages.put("https://news.example.org/a-story", 7)
-        pages.remove("https://news.example.org/now-a-place")
+        pages.write(
+            mapOf(
+                "https://news.example.org/a-story" to 5,
+                "https://news.example.org/old" to 1,
+                "https://news.example.org/now-a-place" to 5,
+            ),
+            emptySet(),
+        )
+        pages.write(
+            mapOf("https://news.example.org/a-story" to 7),
+            setOf("https://news.example.org/now-a-place", "https://news.example.org/never"),
+        )
         driver.close()
 
         val (again, _) = open()
@@ -120,6 +128,23 @@ class SqlAccountCacheTest {
         assertEquals(mapOf("https://news.example.org/a-story" to 7L), reopened.read(since = 2), "newest answer; older than since left out")
         assertEquals(mapOf("https://news.example.org/a-story" to 7L), reopened.read(since = 0), "the old one was deleted")
         again.close()
+    }
+
+    @Test
+    fun theWebPagesAnsweredNoPlaceAreWrittenAllOrNone() {
+        val (driver, _) = open()
+        val pages = SqlNotPlacePages(driver)
+        // A disk that fails on the second page, as a full one.
+        driver.execute(
+            null,
+            "CREATE TRIGGER full BEFORE INSERT ON not_place_page WHEN NEW.uri LIKE '%/2' BEGIN SELECT RAISE(ABORT, 'disk full'); END",
+            0,
+        )
+
+        assertFails { pages.write(mapOf("https://news.example.org/1" to 5, "https://news.example.org/2" to 5), emptySet()) }
+
+        assertEquals(emptyMap(), pages.read(since = 0), "one transaction")
+        driver.close()
     }
 
     @Test
@@ -172,7 +197,7 @@ class SqlAccountCacheTest {
 
         assertEquals(listOf("geo:1,2"), SqlAccountCache(driver).read()!!.bookmarks.map { it.place })
         val pages = SqlNotPlacePages(driver)
-        pages.put("https://news.example.org/a-story", 5)
+        pages.write(mapOf("https://news.example.org/a-story" to 5), emptySet())
         assertEquals(mapOf("https://news.example.org/a-story" to 5L), pages.read(since = 0))
         driver.close()
     }

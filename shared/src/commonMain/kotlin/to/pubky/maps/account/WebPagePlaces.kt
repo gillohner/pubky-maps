@@ -60,9 +60,16 @@ interface WebPagePlaces {
     /**
      * Whether the web page [uri] is a place: true when Pinakes' card for it is a place, false when
      * Pinakes does not know the page or knows it as something else, null when no Pinakes server
-     * answered.
+     * answered. Call [save] after a round of questions.
      */
     suspend fun isPlace(uri: String): Boolean?
+
+    /**
+     * Writes to the phone, in one go, what the answers [isPlace] got since the last save change in the
+     * kept not-a-place answers (a new one, or one whose card is a place now); [forget] drops those not
+     * written yet.
+     */
+    suspend fun save()
 }
 
 /**
@@ -72,12 +79,14 @@ interface WebPagePlaces {
  * was down, or a card retyped since, hides a bookmark, tag or collection item only until a refresh
  * after that. At most [kept] answers are kept.
  *
- * The not-a-place answers are also kept in [remembered] (read on the first question, written as
- * answers come, through [io]), for [REMEMBERED_MS]: after a restart a page answered no place is not
+ * The not-a-place answers are also kept in [remembered] (read on the first question, written by
+ * [save] through [io]), for [REMEMBERED_MS]: after a restart a page answered no place is not
  * shown again for the seconds until its answer, and one answered within the hour is not asked again.
  * At most half of [kept] are read back, the newest, so new answers still find room. A disk that fails
  * leaves the answers in memory only. An answer timed after [now] (the clock was set back since) is
- * asked again.
+ * asked again. The answers of a round of checks are written together and outside [lock]: a write per
+ * answer under it would hold the other reads for the disk, about 4 ms each on a desktop disk, 0.4 s for
+ * the 100 pages of a refresh.
  *
  * At most [PARALLEL_CHECKS] card reads run at a time, whoever asks: the account refresh and a collections
  * read both check pages at sign-in, and they share Pinakes with the place pages and the map's Pubky
@@ -97,6 +106,15 @@ class PinakesWebPagePlaces(
 ) : WebPagePlaces {
     private val lock = Mutex()
     private val permits = Semaphore(PARALLEL_CHECKS)
+
+    /** Held while [remembered] is written, so writes keep their order and [forget]'s comes last. */
+    private val writing = Mutex()
+
+    /**
+     * By page: the answer [save] writes next, when it was answered no place, or null when its card
+     * is a place now (after a not-a-place answer).
+     */
+    private val unsaved = LinkedHashMap<String, Long?>()
 
     /** By page: the answer of its card read that runs now. */
     private val reading = HashMap<String, CompletableDeferred<Boolean?>>()
@@ -150,25 +168,41 @@ class PinakesWebPagePlaces(
 
     override suspend fun forget() {
         withContext(NonCancellable) {
-            lock.withLock {
-                generation++
-                answers.clear()
-                rememberedRead = true
+            writing.withLock {
+                lock.withLock {
+                    generation++
+                    answers.clear()
+                    unsaved.clear()
+                    rememberedRead = true
+                }
                 remembered?.let { store -> runCatching { withContext(io) { store.clear() } } }
             }
         }
     }
 
-    /** Keeps the answer [place] for [uri] in [remembered]; under [lock]. */
-    private suspend fun remember(
+    override suspend fun save() {
+        val store = remembered ?: return
+        withContext(NonCancellable) {
+            writing.withLock {
+                val batch = lock.withLock { unsaved.toMap().also { unsaved.clear() } }
+                if (batch.isEmpty()) return@withLock
+                val notPlaces = HashMap<String, Long>()
+                val places = HashSet<String>()
+                batch.forEach { (uri, answeredAt) -> if (answeredAt == null) places += uri else notPlaces[uri] = answeredAt }
+                runCatching { withContext(io) { store.write(notPlaces, places) } }
+            }
+        }
+    }
+
+    /** Keeps the answer [place] for [uri] for [save] to write; under [lock]. */
+    private fun remember(
         uri: String,
         place: Boolean,
         answeredAt: Long,
         wasNotPlace: Boolean,
     ) {
-        val store = remembered ?: return
-        if (place && !wasNotPlace) return
-        runCatching { withContext(io) { if (place) store.remove(uri) else store.put(uri, answeredAt) } }
+        if (remembered == null || (place && !wasNotPlace)) return
+        unsaved[uri] = if (place) null else answeredAt
     }
 
     override suspend fun isPlace(uri: String): Boolean? {
@@ -319,7 +353,8 @@ internal suspend fun withKnownPlaces(
  * when no Pinakes server answered for it (a missing service never hides the user's data; once no
  * server answered, the pages not asked yet are not asked) and when no answer came within
  * [CHECKS_BUDGET], except a page of [hidden] (shown as no place by an earlier answer, asked again):
- * it is in the answer unless its card is a place now.
+ * it is in the answer unless its card is a place now. The answers are saved ([WebPagePlaces.save])
+ * once the checks end, also when they are cancelled.
  */
 internal suspend fun notPlaces(
     pages: List<String>,
@@ -327,6 +362,19 @@ internal suspend fun notPlaces(
     hidden: Set<String> = emptySet(),
 ): Set<String> {
     if (pages.isEmpty()) return hidden
+    try {
+        return askAbout(pages, places, hidden)
+    } finally {
+        places.save()
+    }
+}
+
+/** [notPlaces] for [pages] that are not empty, without saving the answers. */
+private suspend fun askAbout(
+    pages: List<String>,
+    places: WebPagePlaces,
+    hidden: Set<String>,
+): Set<String> {
     val permits = Semaphore(PARALLEL_CHECKS)
     val lock = Mutex()
     val notPlaces = HashSet<String>()
