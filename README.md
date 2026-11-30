@@ -156,9 +156,9 @@ map left in view (also under the notices below the search bar) once the sheet ha
 the page loads, once its growing header covers it; not after the user moved the map or the
 sheet. A search result or a link's place goes there in one move as its page opens. It shows the
 name, what the place is, the distance and the address, Directions, Start here, Share and Open in
-(the apps switched on in Settings, installed ones first), with Bookmark, Tag, Post and Add to
-collection after Start here for writes. On a phone they are one row of icon buttons (Directions filled),
-each saying its words on a long press and to TalkBack, the ones that do not fit under More; beside
+(the apps switched on in Settings, installed ones first); for writes, Bookmark comes between
+Directions and Start here, and Tag, Post and Add to collection after Start here. On a phone they
+are one row of icon buttons (Directions filled), each saying its words on a long press and to TalkBack, the ones that do not fit under More; beside
 the map on a wide screen they are labelled buttons on at most two lines, the rest under a labelled
 More; the Pinakes card's photo and text with
 their credits; OpenStreetMap details from the card's facts when Pinakes serves them, or, when the card brings none, those an offline area keeps (opening hours with open or closed now, phone,

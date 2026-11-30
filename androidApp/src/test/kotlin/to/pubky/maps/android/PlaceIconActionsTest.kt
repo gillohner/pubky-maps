@@ -188,7 +188,7 @@ class PlaceIconActionsTest {
         return this
     }
 
-    private val allEight = listOf("Directions", "Start here", "Bookmark", "Tag", "Post", "Add to collection", "Share", "Open in")
+    private val allEight = listOf("Directions", "Bookmark", "Start here", "Tag", "Post", "Add to collection", "Share", "Open in")
 
     @Test
     fun onAPhoneEveryActionIsAnIconButtonWithItsWords() {
@@ -201,6 +201,9 @@ class PlaceIconActionsTest {
             compose.onAllNodes(hasText(label) and hasClickAction()).assertCountEquals(if (label == "Add to collection") 1 else 0)
         }
         compose.onNode(hasContentDescription("More")).assertDoesNotExist()
+        // In the row's order, left to right: Bookmark right after Directions, before Start here.
+        val lefts = allEight.map { iconButton(it).getUnclippedBoundsInRoot().left.value }
+        assertEquals(lefts.sorted(), lefts)
         captureScreenRoboImage("screenshots/place-actions-phone-light.png")
     }
 
@@ -266,7 +269,7 @@ class PlaceIconActionsTest {
     /** A 360 dp phone has room for seven: Share and the Open in apps go under More, each by its words. */
     private fun openMore(screenshot: String?) {
         show()
-        listOf("Directions", "Start here", "Bookmark", "Tag", "Post", "Add to collection").forEach { iconButton(it).assertExists() }
+        listOf("Directions", "Bookmark", "Start here", "Tag", "Post", "Add to collection").forEach { iconButton(it).assertExists() }
         iconButton("Share").assertDoesNotExist()
         iconButton("Open in").assertDoesNotExist()
         iconButton("More").assertTouchTargetAtLeast48Dp().performClick()
@@ -306,7 +309,7 @@ class PlaceIconActionsTest {
         }
     }
 
-    private val inTheRow = listOf("Directions", "Start here", "Bookmark", "Tag")
+    private val inTheRow = listOf("Directions", "Bookmark", "Start here", "Tag")
     private val underMore = listOf("Post", "Share", "Open in")
 
     /**
@@ -324,6 +327,15 @@ class PlaceIconActionsTest {
                     .right.value
             assertTrue("$label ends at $right dp, outside the panel", right <= 412f - 8f)
         }
+
+        // Bookmark shares the first line with Directions; Start here starts the second.
+        fun top(label: String) =
+            compose
+                .onNode(hasText(label) and hasClickAction())
+                .getUnclippedBoundsInRoot()
+                .top.value
+        assertEquals(top("Directions"), top("Bookmark"))
+        assertTrue("Start here is not below Bookmark", top("Start here") > top("Bookmark"))
         underMore.forEach { label -> assertEquals(label, 0, labelledShown(label)) }
         // The buttons under More are measured but not placed: TalkBack does not see them either.
         inTheRow.forEach { label -> assertEquals(label, listOf(true), visibleToTalkBack(label)) }
@@ -371,6 +383,9 @@ class PlaceIconActionsTest {
         show()
         compose.onNode(hasText("Directions") and hasClickAction()).assertIsDisplayed()
         compose.onNode(hasText("More") and hasClickAction()).assertIsDisplayed()
+        // Bookmark, the place's own action, is the one that still fits; Start here goes under More.
+        assertEquals(1, labelledShown("Bookmark"))
+        assertEquals(0, labelledShown("Start here"))
         (inTheRow + "More").forEach { label ->
             val nodes = compose.onAllNodes(hasText(label) and hasClickAction())
             nodes.fetchSemanticsNodes().indices.filter { nodes[it].isDisplayed() }.forEach {
