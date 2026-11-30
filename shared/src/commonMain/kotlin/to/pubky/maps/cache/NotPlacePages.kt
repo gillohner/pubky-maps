@@ -20,6 +20,9 @@ interface NotPlacePages {
 
     /** Forgets the answer for [uri] (its card is a place now). */
     fun remove(uri: String)
+
+    /** Forgets every answer. */
+    fun clear()
 }
 
 /**
@@ -46,5 +49,9 @@ class SqlNotPlacePages(
 
     override fun remove(uri: String) {
         queries.deleteNotPlacePage(uri)
+    }
+
+    override fun clear() {
+        queries.deleteNotPlacePages()
     }
 }

@@ -271,5 +271,7 @@ object NoWebPages : WebPagePlaces {
 
     override suspend fun known(uri: String): PageAnswer? = null
 
+    override suspend fun forget() {}
+
     override suspend fun isPlace(uri: String): Boolean? = null
 }

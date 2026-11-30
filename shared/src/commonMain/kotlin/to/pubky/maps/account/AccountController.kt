@@ -114,6 +114,12 @@ class AccountController(
 
     /** Asks Pinakes about the bookmarked or tagged web pages the last refresh read (see [checkPages]). */
     private var pagesJob: Job? = null
+
+    /** Raised by each [checkPages]: the answers of an older one are not applied. */
+    private var pagesChecks = 0
+
+    /** Raised by each [updateCached] (the user's writes). */
+    private var edits = 0
     private var retryJob: Job? = null
     private var revokeJob: Job? = null
     private var retries = 0
@@ -293,7 +299,11 @@ class AccountController(
      * Applies [change] to the signed-in user's cached data and stores it: a write the homeserver took
      * shows at once, before the next refresh reads it back. Nothing happens while signed out.
      */
-    fun updateCached(change: (CachedAccount) -> CachedAccount) = enqueue { changeCached(change) }
+    fun updateCached(change: (CachedAccount) -> CachedAccount) =
+        enqueue {
+            edits++
+            changeCached(change)
+        }
 
     private suspend fun changeCached(change: (CachedAccount) -> CachedAccount) {
         val signedIn = state.value as? AccountState.SignedIn ?: return
@@ -681,12 +691,22 @@ class AccountController(
     private fun checkPages(known: KnownPlaces) {
         pagesJob?.cancel()
         pagesJob = null
+        val check = ++pagesChecks
         if (known.unchecked.isEmpty()) return
         val current = session
+        val editsBefore = edits
         pagesJob =
             scope.launch(guard) {
                 val answered = notPlaces(known.unchecked, webPages, hidden = known.askedAgain)
-                if (answered != known.askedAgain) enqueue { if (session == current) changeCached { known.answered(it, answered) } }
+                if (answered != known.askedAgain) {
+                    enqueue {
+                        // A page that is a place now comes back from the refresh's data only while the
+                        // user wrote nothing since: a bookmark removed meanwhile must not come back.
+                        if (session == current && check == pagesChecks) {
+                            changeCached { known.answered(it, answered, comeBack = edits == editsBefore) }
+                        }
+                    }
+                }
             }
     }
 
@@ -707,6 +727,8 @@ class AccountController(
         health.recovered(ServicePart.Homeserver)
         secrets.delete(SecretStore.SESSION)
         io { cache.clear() }
+        // Also the answers of the collections' checks still running.
+        webPages.forget()
         mutableState.value = AccountState.SignedOut(notice = notice)
     }
 }

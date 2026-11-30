@@ -235,6 +235,60 @@ class AccountControllerTest {
         }
 
     @Test
+    fun aPageThatIsAPlaceNowDoesNotComeBackOverAWriteSinceTheRefreshButAtTheNextRefresh() =
+        runTest {
+            core.bookmarks =
+                listOf(
+                    SavedPlace(MUSEUM, "/priv/social/v1/bookmarks/b.json"),
+                    SavedPlace("geo:47.1,8.5", "/priv/social/v1/bookmarks/d.json"),
+                )
+            val places = FakeWebPagePlaces(answerTime = 5.seconds, before = mapOf(MUSEUM to PageAnswer.NotPlaceToAskAgain))
+            val account = controller(webPages = places)
+            account.start()
+            account.onForeground()
+            signIn(account)
+            approve()
+            runCurrent()
+            // The user unbookmarks it meanwhile, from its place page.
+            account.updateCached { it.copy(bookmarks = it.bookmarks.filterNot { b -> b.place == MUSEUM }) }
+            runCurrent()
+            core.bookmarks = core.bookmarks.filterNot { it.place == MUSEUM }
+            advanceTimeBy(6.seconds)
+            runCurrent()
+            assertEquals(listOf("geo:47.1,8.5"), assertIs<AccountState.SignedIn>(account.state.value).cached.bookmarks.map { it.place })
+
+            core.bookmarks = core.bookmarks + SavedPlace(MUSEUM, "/priv/social/v1/bookmarks/b.json")
+            account.refresh()
+            runCurrent()
+            assertEquals(
+                setOf("geo:47.1,8.5", MUSEUM),
+                assertIs<AccountState.SignedIn>(account.state.value)
+                    .cached.bookmarks
+                    .map { it.place }
+                    .toSet(),
+                "its place answer is kept",
+            )
+        }
+
+    @Test
+    fun aSignOutForgetsTheWebPageAnswers() =
+        runTest {
+            val places = FakeWebPagePlaces()
+            val account = controller(webPages = places)
+            account.start()
+            account.onForeground()
+            signIn(account)
+            approve()
+            runCurrent()
+
+            account.signOut()
+            runCurrent()
+
+            assertIs<AccountState.SignedOut>(account.state.value)
+            assertEquals(1, places.forgotten)
+        }
+
+    @Test
     fun aNewRefreshStartsTheChecksOverAndASignOutStopsThem() =
         runTest {
             core.bookmarks = listOf(SavedPlace(ARTICLE, "/priv/social/v1/bookmarks/a.json"))
