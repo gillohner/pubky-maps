@@ -7,7 +7,8 @@
 # always with the app's User-Agent; presses Search, picks the result, goes back twice, opens typed
 # coordinates (no request), sees the picked place and the coordinates as recent searches, and finally
 # searches again from the typed point's view: each source is also asked for the view's box, and the
-# list titles the results outside it "Elsewhere".
+# list titles the results outside it "Elsewhere"; panning the map then offers "Search this area",
+# whose tap asks each source once more for the new view.
 # Usage: emulator-search.sh <apk> <out dir>
 set -euo pipefail
 
@@ -216,6 +217,38 @@ for path in ('/api', '/v1/search'):
         # The view around the typed point at zoom 16: a few hundred metres, holding the point.
         assert w < 8.54 < e and s < 47.37 < n and e - w < 0.05, f'{path} view box {box} is not the map in view'
 print('area search requests:', len(asked))" "$log" "$lines_before" || fail "the area search did not ask for the view"
+
+# Search this area: the map has fitted Kunsthaus; a swipe across the map above the half-open sheet
+# pans it east, the map offers "Search this area", and its tap asks each source once more, near the
+# new centre and for the new view (east of every box asked before), then the offer is gone.
+sleep 3
+size=$(adb shell wm size | grep -oE '[0-9]+x[0-9]+' | tail -1)
+width=${size%x*}
+height=${size#*x}
+lines_before_pan=$(wc -l < "$log")
+adb shell input swipe $((width * 7 / 10)) $((height * 3 / 10)) $((width * 3 / 10)) $((height * 3 / 10)) 400
+sleep 2
+xy=$(wait_for "Search this area" 10) || fail "no Search this area after panning the map with results open"
+screenshot search-this-area
+lines_before_tap=$(wc -l < "$log")
+[ "$lines_before_tap" = "$lines_before_pan" ] || fail "panning the map asked a source before Search this area was tapped"
+adb shell input tap $xy
+sleep 4
+check_alive "search this area"
+python3 -I -c "
+import json, sys
+lines = [json.loads(l) for l in open(sys.argv[1], encoding='utf-8') if l.strip()]
+before, after = lines[int(sys.argv[2]):int(sys.argv[3])], lines[int(sys.argv[3]):]
+for path in ('/api', '/v1/search'):
+    old = [float(l['bbox'].split(',')[0]) for l in before if l['path'] == path and l['bbox']]
+    new = [l for l in after if l['path'] == path and l['q'] == 'kunsthaus']
+    boxes = [l['bbox'] for l in new if l['bbox']]
+    assert len(boxes) == 1 and len(new) == 2, f'{path} was not asked once near and once for the view: {new}'
+    assert float(boxes[0].split(',')[0]) > max(old), f'{path} view box {boxes[0]} is not east of the boxes asked before'
+print('search this area requests:', len(after))" "$log" "$lines_before" "$lines_before_tap" || fail "Search this area did not ask for the new view"
+dump=$(dump_ui "after-this-area")
+if centre_of "$dump" "Search this area" > /dev/null; then fail "Search this area is still offered after its tap"; fi
+centre_of "$dump" "Kunsthaus" > /dev/null || fail "the results are gone after Search this area"
 # Search hid the keyboard: one back leaves the results.
 adb shell input keyevent KEYCODE_BACK
 wait_for "Search here" 10 > /dev/null || fail "back from the area search did not empty the bar"

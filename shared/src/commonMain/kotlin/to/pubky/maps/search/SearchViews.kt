@@ -7,10 +7,12 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListLayoutInfo
 import androidx.compose.foundation.lazy.LazyListState
@@ -47,9 +49,11 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.LinkAnnotation
 import androidx.compose.ui.text.SpanStyle
@@ -92,6 +96,8 @@ data class SearchActions(
     val onSelectRecent: (RecentSearch) -> Unit = {},
     val onClearQuery: () -> Unit = {},
     val onBack: () -> Unit = {},
+    /** "Search this area": the results' text asked again for the map in view. */
+    val onSearchThisArea: () -> Unit = {},
     /** Opens the user's bookmarks and collections; null where there are none. */
     val onOpenSaved: (() -> Unit)? = null,
     /** Removes one recent search (a long press on it); null where the history cannot be changed. */
@@ -539,3 +545,40 @@ fun distanceText(
 /** A panel's divider under the bar, as in the full-screen search page. */
 @Composable
 internal fun SearchDivider() = HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+/**
+ * "Search this area" over the map, once the user has moved it with results open
+ * ([SearchState.canSearchThisArea]): a pill under the search bar, as Google Maps and Organic Maps
+ * show theirs, in the primary colour so it reads as the one action on the map. 40 dp tall, its
+ * touch target the 48 dp Material asks for.
+ */
+@Composable
+fun SearchThisAreaButton(
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Surface(
+        onClick = onClick,
+        // TalkBack says "Search this area, button": a clickable Surface names no role of its own.
+        modifier = modifier.semantics { role = Role.Button },
+        shape = RoundedCornerShape(SearchThisAreaHeight / 2),
+        color = MapSurfaces.control,
+        contentColor = MaterialTheme.colorScheme.primary,
+        border = MapSurfaces.edge,
+        shadowElevation = 3.dp,
+    ) {
+        Row(
+            Modifier.heightIn(min = SearchThisAreaHeight).padding(start = 12.dp, end = 16.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(AppIcons.Search, contentDescription = null, modifier = Modifier.size(18.dp))
+            Spacer(Modifier.width(8.dp))
+            Text(SEARCH_THIS_AREA, style = MaterialTheme.typography.labelLarge)
+        }
+    }
+}
+
+/** The words of [SearchThisAreaButton], as Google Maps says it. */
+internal const val SEARCH_THIS_AREA = "Search this area"
+
+private val SearchThisAreaHeight = 40.dp

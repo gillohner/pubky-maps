@@ -76,6 +76,7 @@ import to.pubky.maps.search.SearchDivider
 import to.pubky.maps.search.SearchList
 import to.pubky.maps.search.SearchMode
 import to.pubky.maps.search.SearchState
+import to.pubky.maps.search.SearchThisAreaButton
 import to.pubky.maps.status.ServicePart
 import to.pubky.maps.ui.AppIcons
 import to.pubky.maps.ui.MapSurfaces
@@ -246,6 +247,18 @@ fun MapScreen(
             ) {
                 if (mapUnavailable) MapUnavailableNotice(onRetry = onRetryMap)
                 if (missing.isNotEmpty()) DegradedBanner(missing)
+            }
+            // Under the bar and the notices, in the middle of the map left in view (beside a wide
+            // screen's panel); not over a place's card or page, which are about one place.
+            if (search != null && search.state.canSearchThisArea && placeCard == null && placePage == null) {
+                SearchThisAreaButton(
+                    onClick = search.actions.onSearchThisArea,
+                    modifier =
+                        Modifier
+                            .align(Alignment.TopCenter)
+                            .padding(start = if (searchPanel) SidePanelWidth + MapControlMargin else 0.dp)
+                            .padding(top = TopControlSize + MapControlMargin + if (bannersHeight > 0.dp) bannersHeight + 8.dp else 0.dp),
+                )
             }
             if (pagePanel) {
                 placePage.panel(

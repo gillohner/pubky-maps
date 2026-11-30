@@ -949,4 +949,103 @@ class SearchControllerTest {
             advanceUntilIdle()
             assertEquals(listOf<GeoBox?>(null), search.photonWithin)
         }
+
+    /** The old town's view panned about 700 m east, along the lake. */
+    private val pannedView = GeoBox(west = 8.5508, south = 47.3692, east = 8.5552, north = 47.3758)
+    private val pannedArea = Fixtures.oldTownArea.copy(centre = GeoPoint(47.3725, 8.553), view = pannedView)
+
+    /** "cafe" searched over the old town, its results shown on the map and fitted. */
+    private fun TestScope.cafeResultsOnTheMap(): SearchController {
+        val c = oldTownSearch()
+        c.onQueryChange("cafe", Fixtures.oldTownArea)
+        c.submit(Fixtures.oldTownArea)
+        advanceUntilIdle()
+        c.resultsFitted("cafe")
+        search.photonWithin.clear()
+        search.pinakesWithin.clear()
+        search.photonQueries.clear()
+        return c
+    }
+
+    @Test
+    fun movingTheMapWithResultsOpenOffersToSearchThisArea() =
+        runTest {
+            val c = cafeResultsOnTheMap()
+            assertFalse(c.state.value.canSearchThisArea)
+            c.mapMovedByUser()
+            assertTrue(c.state.value.canSearchThisArea)
+            val before = c.state.value.results
+            val recentsBefore = recents.entries.value
+
+            c.searchThisArea(pannedArea)
+            // Asked at once, no typing pause; the offer is gone and the old results stay until answers come.
+            runCurrent()
+            assertEquals(listOf("cafe", "cafe"), search.photonQueries)
+            assertEquals(listOf(null, pannedView), search.photonWithin.sortedBy { it != null })
+            assertEquals(listOf(null, pannedView), search.pinakesWithin.sortedBy { it != null })
+            assertFalse(c.state.value.canSearchThisArea)
+            assertEquals(before, c.state.value.results)
+            assertTrue(c.state.value.searching)
+
+            advanceUntilIdle()
+            val after = c.state.value
+            assertEquals(SearchMode.Results, after.mode)
+            assertFalse(after.searching)
+            // Ranked for the new view: the old town's cafés are elsewhere now.
+            assertEquals(false, after.results.first { it.place.title == "Café Zähringer" }.inView)
+            // The map stays where the user put it, and the history gets no second entry.
+            assertNull(after.resultsToFit)
+            assertEquals(recentsBefore, recents.entries.value)
+        }
+
+    @Test
+    fun searchThisAreaIsOfferedOnlyForTheResultsOfATextSearch() =
+        runTest {
+            val c = controller()
+            // Not with search closed.
+            c.mapMovedByUser()
+            assertFalse(c.state.value.mapMovedSinceAsked)
+            // Not for typed coordinates on the map: no source was asked, there is no text to search for.
+            c.onQueryChange("47.37, 8.54", area)
+            c.back()
+            assertEquals(SearchMode.Results, c.state.value.mode)
+            c.mapMovedByUser()
+            assertFalse(c.state.value.canSearchThisArea)
+            c.searchThisArea(pannedArea)
+            advanceUntilIdle()
+            assertEquals(emptyList<String>(), search.photonQueries)
+        }
+
+    @Test
+    fun anotherSearchOrClosingAnswersTheMapAsItIs() =
+        runTest {
+            val c = cafeResultsOnTheMap()
+            c.mapMovedByUser()
+            // A new text asks for the map as it is now: nothing to offer once it is asked.
+            c.startEditing()
+            c.onQueryChange("cafes", pannedArea)
+            advanceUntilIdle()
+            c.submit(pannedArea)
+            advanceUntilIdle()
+            assertFalse(c.state.value.canSearchThisArea)
+
+            c.mapMovedByUser()
+            c.close()
+            assertFalse(c.state.value.mapMovedSinceAsked)
+        }
+
+    @Test
+    fun theMapMovedBesideAPickedPlaceOffersItBackInTheResults() =
+        runTest {
+            val c = cafeResultsOnTheMap()
+            c.select(
+                c.state.value.results
+                    .first(),
+            )
+            assertFalse(c.state.value.canSearchThisArea)
+            c.mapMovedByUser()
+            assertFalse(c.state.value.canSearchThisArea)
+            c.closeCard()
+            assertTrue(c.state.value.canSearchThisArea)
+        }
 }
