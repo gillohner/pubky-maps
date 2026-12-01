@@ -1,0 +1,34 @@
+# Map links
+
+Links from other map apps open in Pubky Maps. The map moves to the place, pins it and shows its
+place page.
+
+## What you can do
+
+- Tap a `geo:`, `om://` or `cm://` link in another app.
+- Tap a Google Maps, Apple Maps, Waze, OpenStreetMap, OsmAnd, Organic Maps, CoMaps or HERE web link,
+  once you let the app open them.
+- Share a link as text from another app's Share menu to Pubky Maps.
+- Open a place in another map app from the place page's **Open in** menu (see
+  [Settings](settings-and-servers.md#open-in-other-apps)).
+
+## How a link opens
+
+- The map moves to the place, pins it, and shows it with its name, where it is and **Share**, as a
+  place page. Share sends the name plus an openstreetmap.org link.
+- Short links (`maps.app.goo.gl`, `maps.apple/p/`) are followed by their redirect header only.
+- The place's name and point come from Pinakes when it knows the link, else from the link text.
+- Opening a link asks the Pinakes server list.
+- The link you had stays the place's URI. Tags and Posts go on it.
+
+## Code
+
+- `core/map-links`: the Rust crate that reads and builds map links. Its
+  [README](../../core/map-links/README.md) lists every format.
+- The core exposes it to Kotlin (see [core/README.md](../../core/README.md)).
+- `shared/src/commonMain/kotlin/to/pubky/maps/links/`: `MapLinks.kt`, `LinkedPlaces.kt`,
+  `IncomingLinks.kt`, `OpenIn.kt`.
+
+## Decisions
+
+[Map links](../decisions/map-links.md)

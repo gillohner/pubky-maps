@@ -1,0 +1,241 @@
+# Pubky social
+
+Signed in with [Pubky Ring](https://github.com/pubky/pubky-ring), you can Bookmark, Tag and Post
+about places, add photos, and keep Collections of places. Everything is written to your own
+homeserver, except what you choose to keep on the phone only. Writes work offline and are sent
+later.
+
+## What you can do
+
+- Sign in with Pubky Ring in Settings → Account, and sign out.
+- See your Profile name, Tags and Bookmarks on the Account page, also offline.
+- On a place page: Bookmark, Tag, Post, Add photo, Add to collection.
+- Open the **Bookmarks** screen from the search page: your Bookmarked places and your Collections.
+- See your Bookmarked places as purple badges on the map.
+
+## Sign-in
+
+The app opens Ring's `pubkyauth://` link, or shows it as a QR code when Ring is on another device.
+Ring sends you back with `pubkymaps://auth/…`.
+
+- Sign-in uses the Pkarr relay and sign-in relay server lists, from the next start after a change.
+- A running sign-in and the session are stored encrypted with an Android Keystore key, never in a
+  backup.
+- When the homeserver cannot be reached, the app stays signed in, shows the cached data and says so
+  in one line over the map.
+
+See [Architecture](../architecture.md#the-rust-core) for how the Rust core does the sign-in.
+
+## The Account page
+
+The Account page shows your Profile name, Tags and Bookmarks. They are kept on the phone, so they
+stay readable offline. A Tag or Bookmark row opens its place on the map, as a row of the Bookmarks
+page does.
+
+Its Tags and Bookmarks are those on places: map links and web pages (the core's `mayBeMapPlace`).
+These are not listed or counted:
+
+- Tags and Bookmarks other apps put on their own Pubky objects, such as pubky.app Posts and Profiles.
+- Bookmarks and Tags of web pages that Pinakes does not know or knows as no place (the same check as
+  on the Bookmarks screen, see [Web pages: place or not](#web-pages-place-or-not)).
+
+### Reading many Tags
+
+The Tags folder is shared with other apps, and a Tag file names its target only inside. So a refresh:
+
+1. lists up to 10 000 files;
+2. reads the ones it does not know from the last refresh, at most 2000 (the next refresh goes on
+   with the rest);
+3. keeps which ones are Tags on no place.
+
+So a user with many pubky.app Tags gets their place Tags without the same files being read each
+time.
+
+## Writing about a place
+
+You must be signed in. A write that needs the homeserver opens the sign-in first and continues
+after it.
+
+- The page's action row has **Bookmark**, **Tag**, **Post** and **Add to collection**.
+- Its sections have **Add tag**, **Add photo**, **Write a post** and **Add to collection**.
+- Every object is built by the core's spec builders.
+- Public writes show a Public badge first.
+
+### Tags
+
+Tags go on the link you had: the OpenStreetMap element when picked on the map, or a pasted Google or
+Apple link as pasted.
+
+- One tap on a label people used, or on a suggestion, tags the place. Suggestions are the place's
+  top Tags, its OpenStreetMap category and cuisine, folded to ASCII by the spec's label rules.
+- A tap on your own Tag removes it.
+
+### Posts
+
+A Post is a public `note` replying to the place, up to 2000 characters.
+
+### Photos
+
+A photo is picked or taken, then re-encoded on the phone as JPEG (HEIC too). This drops camera and
+phone details and, unless Photo locations is Public, its GPS spot. It is then uploaded and posted
+as an `image` Post embedding the place, with alt text.
+
+### Bookmarks
+
+**Bookmark** keeps the place privately on the homeserver, or on the phone only, per the setting
+(see [Privacy](privacy.md#what-is-stored-online)).
+
+The homeserver's bookmark holds only the link. So the place's name, point and summary are kept on
+the phone with the bookmark (by the link as the core spells it), and never sent. The summary says
+what and where the place is ("Café · Napfgasse 4, 8001 Zürich"), as its page says once its card and
+offline district and town are in.
+
+The map shows each Bookmarked place as a purple bookmark badge that opens it.
+
+### Collections
+
+Collections (`OwnList` in the code) are yours: read from your homeserver (public or private) or
+kept on the phone.
+
+- 100 items each.
+- A title and, as on pubky.app, an optional description: up to 500 characters, in the collection
+  post's `description`. The Bookmarks screen shows it under the name.
+- A collection shows only its places. Other Pubky apps' objects in it (pubky.app Posts and Profiles:
+  the folder is shared) are counted under its places ("3 other links not shown") and kept when the
+  app edits it.
+- A collection that holds only such objects is left out.
+- So are web pages in it that are no map link and that Pinakes answers it does not know or knows as
+  no place (see [Web pages: place or not](#web-pages-place-or-not)). Each list read sends up to 100
+  such pages not answered yet. A page with no answer stays. A collection you just took its last
+  place out of, or has a change waiting, stays until the next read or a restart of the app. The
+  answers are kept as for Bookmarks, so after a start such a page shows until its answer comes.
+
+#### Add to collection
+
+**Add to collection** lists your collections to tick, under a **New collection** row that opens the
+form for a new one: title, description and where it goes.
+
+- **Cancel** or back closes the form and puts the focus back on that row. The row is shown as
+  focused only after a key, not after a tap.
+- With no collections, the form is open from the start. The reading bar takes the "no collections"
+  line's place, so the form does not move.
+- Starting on the form (tapping into a field, typing, picking where it goes) opens it. It then stays
+  until Cancel, back or Create, also when the read finds collections.
+
+## The Bookmarks screen
+
+The **Bookmarks** screen opens from the search page.
+
+- It has one **Bookmarked places** row (how many, how many not sent yet) above the collections, as
+  pubky.app's collections page has its Bookmarks card first. So a long run of Bookmarks never pushes
+  the collections away.
+- The row opens the Bookmarked places as their own page.
+- A collection opens as its own page with all of its description and its places. Back returns to
+  Bookmarks.
+- The screen shows each place's summary under its name, also for the places in collections. Two
+  same-named places with the same summary (or none) are told apart by their points.
+
+Left out of the Bookmarked places:
+
+- Bookmarks of other Pubky apps' objects in the same folder, such as pubky.app Posts.
+- A Bookmarked web page that is no map link, when Pinakes answers that it does not know the page or
+  knows it as something other than a place, such as an article. When no Pinakes server answers, or
+  not within 10 seconds, it stays. It shows until the first answer comes, after the homeserver's
+  data. A page answered no place before stays hidden, also after the app restarts, until a Pinakes
+  server says it is a place.
+
+### A collection that goes away
+
+- A collection gone while its page is open (removed on another device, also the last one, or by a
+  sign-out) leaves its page and does not open again by itself.
+- An account's collection also leaves its page after a sign-out and sign-in again under the Account
+  page, also when the account's read brought it back before you went back, unless Android stopped
+  the app meanwhile. A collection on this phone stays open.
+- When Android restored the screen, its page waits for the account's collections.
+
+## Web pages: place or not
+
+To tell which Bookmarked or Tagged web pages are places, each refresh sends the addresses of up to
+100 Bookmarked or Tagged web pages to your Pinakes servers. This includes pages other apps
+Bookmarked or Tagged, such as a reading list.
+
+- One request per page, the next server when one fails.
+- At most 3 at a time for the refresh and the collection reads together. A page both Bookmarked and
+  in a collection is asked once when both check it at the same time.
+- Pages with an answer still kept on the phone are not sent again, so later refreshes reach the
+  pages after the first 100. A place answer is kept for as long as the app runs, a no-place answer
+  for an hour.
+- The no-place answers are stored with the account's data for 30 days and deleted at sign-out.
+- When you change the Pinakes server list, every page is asked again 2 s after the last edit: the
+  collections' pages at once, the Bookmarked or Tagged ones by an account refresh. A page answered no
+  place stays hidden while it is asked.
+
+## Naming your places
+
+A `geo:` link names its own point. A Bookmarked or Tagged place that the phone knows no name, point
+or summary for (Bookmarked on another device, before the last sign-out, or before summaries were
+kept) takes those its page shows when you open it. From then on it has its name on the Bookmarks and
+Account pages and, when Bookmarked, its badge on the map.
+
+Until then, online, the app asks your Pinakes servers for the card of each homeserver Bookmark, Tag
+and collection item it knows no name for. So a Bookmark made on another device reads "Zürich", not
+"OpenStreetMap relation 1682248".
+
+- Not asked: a `geo:` point, or anything kept on the phone only.
+- Once per start, 50 at a time, at most 3 requests at once.
+- The app keeps the card's name, and a Bookmark's point for its badge.
+- A place a server answered with no name is not asked again for a week. That answer is stored with
+  the account's data and deleted at sign-out. It is forgotten when you change the Pinakes server list,
+  which asks those places again 2 s after the last edit.
+
+When no server answers for a link (Pinakes answers 400 to a link with no scheme or over 2048 bytes):
+
+- It does not stop the places after it and is asked again after them.
+- Three reads in a row with no answer, or a round with none answered, stop asking, as Pinakes being
+  down. Until a read is answered, at most three start.
+- The rest is asked at the next refresh, reconnection, or collections read after the stop. The
+  places a collections read brought while the round ran wait for it too.
+- The failed ones are asked last, the one that failed longest ago first. So three refused links do
+  not keep a place whose read timed out once from being asked again.
+
+A summary kept stays, except one taken while Pinakes could not be reached and no card or address was
+known (the offline district and town only). The summary of a page Pinakes answered replaces it.
+
+## The outbox
+
+A write shows at once and goes into an outbox on the phone, sent in order.
+
+- A write without a connection waits and is retried. It goes out as soon as the phone is online
+  again: the homeserver is tried again then, not only on a timer.
+- This works with the app closed too. While writes wait, a JobScheduler job (`OutboxJobService`,
+  expedited from Android 12 on, kept over a restart of the phone) has Android start the app when the
+  phone has a network. It tries for one minute per run, and again after a backoff while the
+  homeserver cannot be reached. Through a short guard job, it also runs again when the app's process
+  dies during a run.
+- A write the homeserver refuses is taken back with a message.
+
+The same job sends waiting [map notes](map-notes.md#waiting-notes).
+
+## Where the data is kept
+
+- Your own data (Profile name, Tags, Bookmarks, collections) and the outbox of writes are cached in
+  SQLite (SQLDelight, `account-cache.db`) and deleted at sign-out.
+- What is kept on the phone only has its own database (`phone-data.db`), which sign-out keeps.
+
+See [Architecture](../architecture.md#data-on-the-phone).
+
+## Code
+
+Paths are under `shared/src/commonMain/kotlin/to/pubky/maps/` unless they start with `androidApp/`.
+
+- `account/AccountController.kt`, `account/AccountLoader.kt`, `account/AccountScreen.kt`: sign-in,
+  refresh and the Account page.
+- `account/WebPagePlaces.kt`, `account/AccountPlaces.kt`: web-page checks and naming places.
+- `write/WriteController.kt`, `write/PubkyWrites.kt`: writes and the outbox.
+- `write/TagPage.kt`, `write/PostPage.kt`, `write/PhotoPage.kt`, `write/ListPage.kt`: write pages.
+- `write/SavedScreen.kt`: the Bookmarks screen.
+- `androidApp/src/main/kotlin/to/pubky/maps/android/OutboxJob.kt`: the background job.
+
+## Decisions
+
+[Pubky and sign-in](../decisions/pubky-and-sign-in.md)

@@ -1,0 +1,146 @@
+# Directions and guidance
+
+A place page routes you to the place by car, bike or on foot, lists the turns, and guides you along
+the route with a voice.
+
+## What you can do
+
+- Tap **Directions** on a place page to see the route from your position.
+- Switch between car, bike and on foot, or swap the route to go back.
+- Open **Steps** to see each turn; tap a step to see it on the map.
+- Tap **Start here** to route from this place to other places.
+- Tap **Start** to be guided along the route, with voice prompts.
+
+## Directions
+
+**Directions** asks for your position as the my-location button does (the permission only then)
+and routes from there to the place.
+
+- Mode: car at first, then the mode picked last.
+- Routes come from the Valhalla server list: FOSSGIS' public server by default, at most one request
+  a second, the next server taking over when one fails.
+- The page shows the route's time and length, the server's credits and a link to report a map
+  error.
+- The map draws the line and fits it into the part the page leaves in view.
+
+### Steps
+
+**Steps** under the route opens its list of turns under the place's header: Valhalla's English
+sentences, each with its turn's icon and how far the route then goes.
+
+- On a phone the sheet rises to the top for them and, lowered again, keeps the map with the route in
+  view.
+- A tapped step is marked on the line, and the map moves to it (zoom 17, in the middle of the map the
+  page leaves in view). The route card shows the step with buttons to the previous and the next one.
+  On a phone the sheet goes down to its lowest stop for it.
+- The list stays open for the other modes. A new route marks no step.
+
+### Swap
+
+The swap button beside the modes routes the other way, from the place back to your position, and
+again to the place. The next place starts from you again.
+
+### Start here
+
+**Start here** on a place page (also a dropped pin, as CoMaps' "Route from") makes that place the
+start of the directions to every other place until you clear it, for as long as the app runs.
+
+- Those directions ask for no position, say "By car from" the start's name, and mark the start with
+  a white dot in a dark ring.
+- **From your location** in the route card routes from your position again.
+- The start's own page says "Starting here" on its Start here button (a tap clears it) and routes
+  from you.
+- Another place, or closing the page, ends those directions.
+
+### When something is missing
+
+Without a position, a route or a server, the page says which is missing and why, without asking you
+to guess:
+
+| Situation | What the page offers |
+| --- | --- |
+| Location access is off for good | **Allow location**, which opens the app's settings |
+| Location access was refused in the system's dialog | **Allow location**, which asks again |
+| The phone's location is off | **Turn on location** and **Try again**; asked again when the app comes back from that setting |
+| The position is slow to come | **Try again**; the route still starts once the position comes |
+| The routing server fails | **Try again** |
+
+When every server fails, the map's line of missing parts names routing.
+
+## Guidance
+
+**Start** on a route from your position to the place guides you along it, as Google Maps' Start
+does. It is not offered on a route from a chosen start or back to you.
+
+### What the screen shows
+
+- A banner on top with the next turn's icon, how far it is ("150 m", "Now" under 10 m) and
+  Valhalla's sentence for it.
+- A bar at the bottom with the time and the way left, when you get there, and **End**.
+- The routing server's credit and **Report a map error**, over the map's credits. OpenStreetMap's
+  credit is named once, in the map's line.
+
+### Following you
+
+- Each position is put on the route's line. Of two parts about as near (as on a street the route
+  comes back along), it takes the one closest to where you were on it, so one fix that jumped ahead
+  is undone by the next.
+- The map follows you at zoom 17, turned the way the route goes, with you low on the screen, until
+  you move it. **Re-centre** follows again.
+- The screen stays on.
+- While it guides, a tap or long-press on the map opens no place. Panning works.
+
+### Off the route
+
+You are off the route when you are more than 50 m from the line, or more than the fix's own
+accuracy when that is worse.
+
+- On two positions in a row off the route (one fix that jumped is not a wrong turn), a new route
+  from where you are is asked for by itself.
+- The old route stays on the map and guides you until the new one comes ("Finding a new route…").
+  Then guidance goes on along the new one.
+- Back on the old route first, the new route is no longer asked for.
+- When none comes (no route, no server reached), the banner says why and the old route still guides.
+- Another route is asked by itself at most every 10 s, and only once you moved 50 m from where the
+  last was asked. This also holds for one dropped on the way back, as a new route that starts on a
+  road out of reach would come again.
+- **Find a new route** in the banner asks at once.
+- A new route needs a connection.
+
+### Arriving and ending
+
+- Within 25 m of the end, the banner says you have arrived.
+- **Back** or **End** ends the guidance: the route card is back and the map turns north. A new route
+  still asked for comes to the card.
+
+### Voice
+
+Guidance speaks through the phone's speech engine, in US English, with Valhalla's spoken sentences.
+
+| Prompt | When | Spoken |
+| --- | --- | --- |
+| The way to start | At the start | once per route |
+| Warning before each step, with its distance ("In 400 meters, turn left onto Rudolf-Brun-Brücke.") | About 30 s ahead at the pace of the stretch; at least 500 m by car, 250 m by bike, 100 m on foot | once per route |
+| The step itself | Just before it: about 7 s ahead; at least 120 m by car, 50 m by bike, 25 m on foot | once per route |
+| How long a long stretch after a step is ("Continue for 2 kilometers.") | After the step | once per route |
+| Arriving | At the end | once per route |
+| Going off the route | Each time; again only after coming back within 35 m of the line | each time |
+
+- What was said is kept with the guidance, so a recreated screen does not say it again.
+- Other sound is turned down while it speaks.
+- The round speaker button over the bar switches the voice off and on. The choice is kept for the
+  next route.
+- A phone without a speech engine or an English voice shows no button.
+
+## Code
+
+Paths are under `shared/src/commonMain/kotlin/to/pubky/maps/`.
+
+- `routing/DirectionsController.kt`, `routing/DirectionsViews.kt`: directions, steps, start here.
+- `routing/Valhalla.kt`, `routing/Routing.kt`: the Valhalla client and server list.
+- `routing/Guidance.kt`, `routing/GuidanceViews.kt`, `map/GuidanceRoute.kt`: guidance.
+- `routing/VoicePrompts.kt`, `routing/Speaker.kt`: voice.
+
+## Decisions
+
+[Directions](../decisions/directions.md)

@@ -1,0 +1,244 @@
+# Development
+
+How to build, run and test Pubky Maps, what CI checks, and how releases and the update feed work.
+The binding rules (gates, screenshots, server lists, secrets) are in [AGENTS.md](../AGENTS.md).
+
+## Requirements
+
+- JDK 17 or newer to run Gradle.
+- The Android SDK (`ANDROID_HOME`, or `sdk.dir` in `local.properties`).
+- Rust (stable, via rustup).
+
+Gradle downloads a Java 21 toolchain for the unit tests if none is installed (Robolectric needs it
+for Android 15 and later).
+
+Building an APK also needs:
+
+- the Android NDK (`ANDROID_NDK_HOME`, r27 or newer);
+- `cargo install cargo-ndk`;
+- `rustup target add aarch64-linux-android x86_64-linux-android`.
+
+Set `CARGO_TARGET_DIR` to share one cargo build directory between checkouts.
+
+## Build
+
+```sh
+./gradlew check                        # unit tests, screenshot tests, Android lint, ktlint
+./gradlew verifyRoborazziDirectDebug   # compare the screens with the reference screenshots
+./gradlew recordRoborazziDirectDebug   # write new reference screenshots after a UI change
+./gradlew assembleDirectDebug          # androidApp/build/outputs/apk/direct/debug/androidApp-direct-debug.apk
+./gradlew ktlintFormat                 # fix formatting
+```
+
+For the Rust core alone (`cargo test`, bindings, Android libraries), see
+[core/README.md](../core/README.md#build-and-test).
+
+### Flavours
+
+| Flavour | What it is | Updater |
+| --- | --- | --- |
+| `direct` | The APK published on GitHub | In-app updater |
+| `store` | The bundle for app stores, which update the app themselves | No updater, no `REQUEST_INSTALL_PACKAGES` |
+
+Release builds are shrunk with R8 and signed outside Gradle.
+
+### Compiler warnings
+
+A Kotlin compiler warning in non-test code (a deprecated call, a check that is always true) fails
+the build, including the generated SQLDelight code and core bindings. Warnings in test code do not
+(`build.gradle.kts`). On Linux this covers the Android code; the iOS compiles have the same rule but
+run only on macOS.
+
+The iOS targets compile only on macOS; on Linux Gradle skips them.
+
+## Run
+
+Install the debug APK on a phone or emulator (Android 8.0, API 26, or newer):
+
+```sh
+./gradlew installDirectDebug
+```
+
+Every CI run also uploads the debug APK as an artifact (`pubky-maps-debug-apk`).
+
+## Tests
+
+| Kind | Where | What it covers |
+| --- | --- | --- |
+| JVM unit tests | `shared/src/commonTest` | Logic |
+| Host tests | `shared/src/androidHostTest` | Android-side code and real calls into the Rust core (they load a build of the core for this machine) |
+| Screenshot tests (Roborazzi) | `androidApp/src/test` | Screens |
+| Emulator tests | `scripts/ci/` | The real map, links, search, place pages, offline maps, sign-in, Synonym blocked, updates |
+| Rust tests | `core/` | The core and `map-links`; see the core READMEs |
+
+Recorded server answers for search and place pages are in `shared/src/commonTest/fixtures/`,
+refreshed by `scripts/search/record-fixtures.py` and `scripts/place/record-fixtures.py`.
+
+### Screenshots
+
+`androidApp/screenshots/` holds the reference screenshots of every screen: phone (412x915 dp) and
+tablet (1280x800 dp), light and dark.
+
+The JVM cannot draw the MapLibre map, so the map screen shows a flat placeholder under its controls
+there. The emulator tests screenshot the real map:
+
+- the smoke test screenshots the real map;
+- the search test (`scripts/ci/emulator-search.sh`, recorded answers served on the runner)
+  screenshots search with its pins;
+- the update probe screenshots each step of an in-app update.
+
+The rules for screenshots are in [AGENTS.md](../AGENTS.md#screenshot-rule).
+
+## Emulator tests in CI
+
+The `emulator-smoke` job of `.github/workflows/android.yml` runs, in order: the smoke test, the
+sign-in probe, the links, search, place, Pubky places and offline tests. Separate jobs run the
+Synonym-blocked test and the update probe.
+
+### Smoke test (`scripts/ci/emulator-smoke.sh`)
+
+- The map draws, Settings opens, back returns.
+- After a map link moved the map to Zürich, the next start opens it there.
+- A theme switch during a pan (the finger still down, so the map reports its camera moving) and Back
+  right after a pan still store the new view. For the theme switch, the view must be first written
+  within 1 s of MainActivity's destroy, so it was stored on leaving and not by the new map's 1 s
+  rest.
+- Start time: the app calls `reportFullyDrawn` once the map has drawn its first whole view (MapLibre
+  idle with a style from the list). The test reads Android's "Displayed" and "Fully drawn" times of
+  the first start and of a restart (`scripts/ci/start_time.py`), and fails when the map took longer
+  than the budget set in `emulator-smoke.sh`.
+
+### Links (`scripts/ci/emulator-links.sh`)
+
+A `geo:` link, a Google Maps link and a link shared as text each open Pubky Maps with the place's
+card (name and point). When Pinakes is unreachable from the emulator, the card comes from the link
+text, which is what is checked.
+
+### Search (`scripts/ci/emulator-search.sh`)
+
+Against recorded Photon and Pinakes answers served on the runner: the merged result, the debounce,
+the fallback to the next server, the User-Agent, typed coordinates (no request), recent searches,
+the view's box with "Elsewhere", and "Search this area".
+
+### Place page (`scripts/ci/emulator-place.sh`)
+
+Against recorded Pinakes and Nexus answers and a fixture Valhalla: the place page, directions,
+steps, the swap, a dropped pin, Start here, and guidance with rerouting as the GPS moves.
+
+### Pubky places (`scripts/ci/emulator-pubky-pois.sh`)
+
+A Pubky place the base map has as a point of interest is drawn highlighted on the light and dark
+maps, its name wins against the base map's labels, and a tap opens its page.
+
+### Offline maps (`scripts/ci/emulator-offline.sh`)
+
+Two tiny styles are served on the runner.
+
+- An area downloads from Settings → Offline maps until Ready, with at most 4 tile requests at a
+  time, the app's User-Agent and no tile twice.
+- After the server moves its tiles to a new release, the app updates the area by itself, and no tile
+  of the old release is linked to it afterwards (read from a copy of MapLibre's database).
+- With the server gone, the area draws in light and dark. The light style is served already expired,
+  the dark one `must-revalidate` too, so both are kept from the cache.
+- Search (its servers gone too) finds the bakery each fixture tile holds.
+- The area deletes.
+
+### Sign-in probe (`scripts/ci/sign-in-probe.py`)
+
+Pubky Ring cannot run in CI, so a fixture relay on the runner stands in for the sign-in relay. The
+probe opens Settings → Account, starts a sign-in, reads the QR code, checks the link and that the app
+listens on the relay. It then opens Ring's return links, kills the app in the middle, and checks the
+same sign-in continues and Ring's cancel ends it.
+
+### Synonym blocked (`scripts/ci/synonym-blocked.py`)
+
+The emulator gets a DNS server that blocks every host run by Synonym (`*.pubky.app`, `*.pubky.org`,
+`*.synonym.to`) and our development hosts. With a seeded signed-in account the app must:
+
+- start, draw the map, show the cached Profile and Tags, and name the missing homeserver in its
+  banner;
+- keep a place Bookmarked in airplane mode waiting;
+- with the app closed, be started by Android for the outbox job, again after its process is killed
+  during a run.
+
+The run counts as ended by the kill whichever way JobScheduler noticed the dead process. On the API
+35 emulator, Android sometimes restarts the job service at once and otherwise leaves it to the run's
+guard job; both pass. `scripts/ci/synonym-blocked-check.py` checks how the test reads the job states.
+
+A second run also blocks the first map style, and the map must draw from the next one.
+
+### Update probe (`scripts/ci/update-probe.py`)
+
+Two signed release builds, a tampered feed and a tampered APK refused, and the real update installed
+from inside the app.
+
+### StrictMode
+
+Debug builds turn StrictMode on before the app starts
+(`androidApp/src/debug/.../StrictModeProvider.kt`), on top of the platform's own policies. So
+network on the main thread and a `file://` URI handed to another app still crash the debug app as
+they crash the release app.
+
+On Android 9 or newer they log each disk access on the main thread and each leaked resource (seen
+when the garbage collector runs). Each report is blamed on the first frame outside Android, Java,
+Kotlin, AndroidX and the app's I/O layers (SQLDelight, okio, JNA). StrictMode sees only Java I/O,
+not the Rust core's native files and sockets.
+
+Every emulator test above reads the log at its end (`scripts/ci/strict_mode.py`), lists the reports
+and fails on one that blames our code.
+
+- A leaked activity is blamed on its class. The offline test switches the theme three times in one
+  process; each switch recreates `MainActivity`, and an old one still in memory at the second or
+  third fails it.
+- Reports about a library, and our lookups of the app's private folders (`filesDir`,
+  `noBackupFilesDir`: a microsecond check that the folder exists), are listed only.
+- MapLibre making its runtime (its native library's load) on the main thread counts as ours. The app
+  makes it in the background as its map screen is created (`startMapRuntime`).
+
+## CI behaviour
+
+| Workflow | Runs | Checks |
+| --- | --- | --- |
+| `android.yml` | Every branch push and pull requests from forks | Build, `check`, screenshots, emulator tests |
+| `core.yml` | Changes to `core/`, `Cargo.*`, the core scripts or the workflow | `cargo fmt`, `clippy`, `cargo test` |
+| `advisories.yml` | Changes to the crate graph or `deny.toml`, and every Monday on main | `cargo deny` advisories |
+| `gradle-advisories.yml` | Dependency changes, and every Monday on main | OSV advisories of shipped Maven libraries |
+| `release.yml` | Every push to `main`, `v*` tags, manual runs | Edge, stable and dev releases |
+
+On a branch, every job of `android.yml` tests the branch merged with main as the run's `changes` job
+found it (`scripts/ci/merge-main.py`; the "merge main" notice names that commit). A branch that
+conflicts with main fails. A run says nothing about a main that moved on after it: a branch merges
+only on a run that tested main's current head. Use "Re-run all jobs" otherwise; "Re-run failed
+jobs" keeps the old main.
+
+The `changes` job also picks which jobs a change needs: the Synonym-blocked test runs when the app,
+the core or CI changed, and the update probe when the updater or the release changed.
+
+## Releases
+
+[GitHub releases](https://github.com/gillohner/pubky-maps/releases) are made by
+`.github/workflows/release.yml`:
+
+| Release | How it is made |
+| --- | --- |
+| `edge` | A pre-release that every push to `main` replaces with a build of `main`'s head, unless edge already has that build (versionName `<x.y.z>-edge.<run>`). So pushes that come close together do not leave it on an older commit, and it never gets an older commit than the one it has. When `release.yml` itself changed between a run's commit and `main`'s head, that run builds its own commit, and edge can stay behind `main` until the next push to `main`. |
+| `v<x.y.z>` | A release, made by pushing that tag. The tag must match `pubkymaps.version` in `gradle.properties`. |
+| `dev` | A pre-release from a manual run of the workflow on any branch, to try release changes. It is signed with separate dev keys, so it cannot update an edge or stable install. |
+
+Each release has the signed APK, the signed `.aab`, `SHA256SUMS` and the signed update feed of its
+channel (`update-edge.json`, `update.json`, `update-dev.json`).
+
+- versionCodes only grow: see `scripts/release/version.py`.
+- Edge and stable APKs are signed with the release key whose certificate SHA-256 is in
+  `release/release-cert.sha256` (dev builds: `release/release-cert-dev.sha256`). Compare it with
+  `apksigner verify --print-certs`.
+- After publishing, the release workflow downloads the APK from the release, checks that
+  certificate and `SHA256SUMS`, installs it on an emulator and runs the smoke test.
+
+How the app uses the feed: [Updates](features/updates.md). Rules for keys and tags:
+[AGENTS.md](../AGENTS.md#releases).
+
+## Decisions
+
+[Toolchain and build](decisions/toolchain-and-build.md), [CI and tests](decisions/ci-and-tests.md),
+[Releases and updates](decisions/releases-and-updates.md)

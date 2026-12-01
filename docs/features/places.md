@@ -1,0 +1,106 @@
+# Place pages
+
+A place page shows what a place is, where it is, how to get there, and what people wrote about it
+on Pubky. It opens from search, from the map, and from links of other apps.
+
+## What you can do
+
+- Open a place from a search result, a link from another app, a point of interest tapped on the
+  base map (by its OpenStreetMap element), a Pubky place on the map, or a long-press anywhere on the
+  map.
+- Get [directions](directions.md) to it, or start directions from it (**Start here**).
+- Share it or open it in another map app (**Open in**).
+- Signed in: Bookmark it, Tag it, write a Post, add a photo, add it to a collection (see
+  [Pubky social](pubky-social.md)).
+- [Report a map problem](map-notes.md) to OpenStreetMap's mappers.
+- See [street-level photos](street-level-photos.md) of it.
+
+## Layout
+
+On a phone the page is a sheet over the map with three heights: header only, half the screen, or
+the whole screen. On a wide screen it is a panel beside the map.
+
+### Keeping the place in view
+
+- A place tapped on the map that its sheet or panel would hide moves to the middle of the map left
+  in view (also under the notices below the search bar). It moves once the sheet has opened, or,
+  while the page loads, once its growing header covers it. It does not move after you moved the map
+  or the sheet.
+- A search result or a link's place goes there in one move as its page opens.
+
+## What the page shows
+
+1. The name, what the place is, the distance and the address.
+2. The actions (see below).
+3. The Pinakes card's photo and text, with their credits.
+4. OpenStreetMap details: opening hours with open or closed now, phone, website, wheelchair access,
+   cuisine. They come from the card's facts when Pinakes serves them, or, when the card brings none,
+   from those an [offline area](offline.md#place-details-without-a-connection) keeps.
+5. Pubky Tags with their counts and who tagged. People you follow come first, and your own Tags are
+   marked.
+6. Photos and Posts about the place from Nexus, newest first.
+7. The public collections that hold it, each with how many places it holds. Other apps' objects in
+   a collection, such as pubky.app posts, are not counted, and no count is shown when none of its
+   items can be a place.
+8. The same place on other services ("Also on").
+9. [Street-level photos](street-level-photos.md), after "Also on".
+10. **Report a map problem**, at the end.
+
+Each part loads on its own and is hidden while it has nothing.
+
+### Actions
+
+The page has Directions, Start here, Share and Open in. Open in lists the apps switched on in
+Settings, installed ones first. For writes, Bookmark comes between Directions and Start here, and
+Tag, Post and Add to collection come after Start here.
+
+| Screen | How the actions show |
+| --- | --- |
+| Phone | One row of icon buttons (Directions filled). Each says its words on a long press and to TalkBack. The ones that do not fit go under More. |
+| Wide screen, beside the map | Labelled buttons on at most two lines. The rest go under a labelled More. |
+
+## The page offline
+
+What a page showed is kept on the phone (`place-cache.db`, no-backup folder), so a place reopens
+offline with a note saying when its copy is from. Your own Tags and collections in it are shown only
+to the account that saw them.
+
+## Dropped pins
+
+A long-press anywhere on the map drops a pin there, also on a point of interest. It does nothing
+while an area is picked for download. The pin's page is named by its coordinates and says
+"Dropped pin".
+
+Typed coordinates and a dropped pin open a page without any request. This holds also when they were
+bookmarked or added to a collection from that page and reopened from their pin or the Bookmarks
+page. The map's Pubky places wait until the map is next moved: by a gesture while the page is open,
+or by any move after it closes.
+
+The phone that bookmarked such a point keeps which `geo:` places were bookmarked so, because the
+homeserver's bookmark has no room for it. On another phone, or after the app's data was cleared,
+such a bookmark reopens as a `geo:` link from another app or a Pubky place with a `geo:` URI does: a
+public place, read with its card and Tags.
+
+## How the page loads
+
+`PlacePageController` loads each part on its own: the Pinakes card, then Nexus Tags, Posts and
+people for every link of the place, then the collections. It caches what was shown in its own SQLite
+database (`place-cache.db`, never in a backup). `OpeningSchedule` evaluates OSM opening hours parsed
+by osm-opening-hours.
+
+The readers are tested against recorded answers (`shared/src/commonTest/fixtures/place/`, refreshed
+by `scripts/place/record-fixtures.py`).
+
+## Code
+
+Paths are under `shared/src/commonMain/kotlin/to/pubky/maps/`.
+
+- `place/PlacePageController.kt`, `place/PlacePage.kt`, `place/PlaceSheet.kt`: loading and layout.
+- `place/PlaceActionRow.kt`: the actions.
+- `place/PlaceCache.kt`: the kept copy.
+- `place/OpeningHours.kt`, `place/OsmDetails.kt`: details and opening hours.
+- `map/KeepInView.kt`, `map/ShowPlace.kt`, `map/DroppedPin.kt`: moving the map, dropped pins.
+
+## Decisions
+
+[Places](../decisions/places.md), [UI and UX](../decisions/ui-ux.md)
