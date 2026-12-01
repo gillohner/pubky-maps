@@ -5,7 +5,9 @@ The workflow starts the emulator with a DNS server on the runner (dnsmasq) that 
 for *.pubky.app, *.pubky.org, *.synonym.to and *.coder.riginode.xyz (our development hosts), which
 covers Synonym's homeservers, Pkarr relays and sign-in relay; in the `openfreemap` case it also
 blocks tiles.openfreemap.org, the first map style. This script first waits until the phone's network
-has stayed up for a while (NETWORK_SETTLE_S) and checks from inside the phone that the block works, then:
+has stayed up for a while (NETWORK_SETTLE_S; the log says how long that took, how many checks missed and
+the phone's Wi-Fi state, which a failed wait names too) and checks from inside the phone that the block
+works, then:
 
 - seeds a signed-in account (debug builds read files/ci-fixture.json): a stored session made by
   core/examples/offline_session_fixture.rs, a cached profile name, two tags and a saved place;
@@ -28,6 +30,7 @@ import re
 import sys
 import time
 from pathlib import Path
+from typing import NamedTuple, Optional
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from emulator import PKG, Device, Failure, log  # noqa: E402
@@ -68,41 +71,70 @@ def resolves(dev, host):
 
 # How long the phone gets to have its network, and how long it must keep it before the test goes on.
 # The one drop seen came 2.2 s after Wi-Fi was validated and about 3 s after a passing check (run
-# 46040293875); 10 s covers that with room and costs about 12-16 s per case.
+# 46040293875); 10 s covers that with room. With the network up from the start a case takes about
+# 14-15 s from the script's start to its "blocked on the phone" line (run 46519872841: 13.8 s `synonym`,
+# 15.0 s `openfreemap`, with the checks of the blocked names); each case's log says how long its wait took.
 NETWORK_WAIT_S = 120
 NETWORK_SETTLE_S = 10
+
+
+class NetworkWait(NamedTuple):
+    """How a wait for the phone's network ended. `problem`: None once it was up, else what was wrong;
+    `seconds`: how long it took; `misses`: the rounds of checks in which a host did not resolve."""
+    problem: Optional[str]
+    seconds: float
+    misses: int
 
 
 def await_network(resolves, hosts, wait=NETWORK_WAIT_S, settle=NETWORK_SETTLE_S, now=time.monotonic,
                   sleep=time.sleep):
     """Waits until every one of `hosts` has kept resolving (`resolves(host)`) for `settle` s; a check where
-    one does not starts the settle time again. Returns None then, or what was wrong when the network was
-    not up after `wait` s (a network that is up then gets its settle time, and fails on its next miss).
+    one does not (a miss) starts the settle time again. Its NetworkWait has no problem then, or what was
+    wrong when the network was not up after `wait` s (a network that is up then gets its settle time, and
+    fails on its next miss).
 
     One check that resolves does not prove the phone has its network: after the emulator boots from its
     snapshot, Wi-Fi can connect and drop again (run 46040293875 attempt 1: Wi-Fi validated at 17:45:24.8,
     tiles.versatiles.org resolved at 17:45:27, the phone dropped Wi-Fi itself at 17:45:27.0, and the check
     made right after that failed the test).
     """
-    deadline = now() + wait
+    started = now()
+    deadline = started + wait
     up_since = None
     was_up = False
+    misses = 0
     while True:
         missing = [host for host in hosts if not resolves(host)]
         checked = now()
         if missing:
             up_since = None
+            misses += 1
         elif up_since is None:
-            up_since = was_up = checked
+            up_since = checked
+            was_up = True
         if up_since is not None and checked - up_since >= settle:
-            return None
+            return NetworkWait(None, checked - started, misses)
         if missing and checked >= deadline:
             names = ", ".join(missing)
             verb = "does" if len(missing) == 1 else "do"
             if was_up:
-                return f"the phone's network did not stay up for {settle} s in {wait} s ({names} {verb} not resolve)"
-            return f"{names} {verb} not resolve on the phone after {wait} s"
+                problem = f"the phone's network did not stay up for {settle} s in {wait} s ({names} {verb} not resolve)"
+            else:
+                problem = f"{names} {verb} not resolve on the phone after {wait} s"
+            return NetworkWait(problem, checked - started, misses)
         sleep(2)
+
+
+def wifi_state(status):
+    """What `adb shell cmd wifi status` says of the phone's Wi-Fi, in one line: its "Wifi is ..." lines
+    (enabled or disabled; connected to which network, or not connected), else its first line.
+
+    A wait that fails then says whether Wi-Fi was off, on but not connected, or connected while names
+    did not resolve, which points to the DNS server on the runner rather than the phone's Wi-Fi.
+    Connected means the phone joined the network, not that Android validated it."""
+    lines = [line.strip() for line in status.splitlines() if line.strip()]
+    said = [line for line in lines if line.startswith("Wifi is ")]
+    return "; ".join(said or lines[:1]) or "cmd wifi status said nothing"
 
 
 def main():
@@ -112,9 +144,17 @@ def main():
     allowed = OPEN + ([] if case == "openfreemap" else ["tiles.openfreemap.org"])
 
     # The block itself, from inside the phone: the others resolve (and keep resolving), blocked names do not.
-    problem = await_network(lambda host: resolves(dev, host), allowed)
-    if problem:
-        dev.fail(f"{problem}: no network, the test would prove nothing")
+    network = await_network(lambda host: resolves(dev, host), allowed)
+    try:
+        # adb writes its own errors (device offline, no Wi-Fi service) to stderr: check=True raises them.
+        wifi = wifi_state(dev.adb("shell", "cmd wifi status", check=True, timeout=30))
+    except Exception as e:  # The state only adds to the log: a failing adb must not hide the wait's problem.
+        wifi = f"cmd wifi status failed: {e}"
+    if network.problem:
+        dev.fail(f"{network.problem}, missed checks: {network.misses} (Wi-Fi: {wifi}): "
+                 "no network, the test would prove nothing")
+    log(f"the phone's network is up: {', '.join(allowed)} kept resolving for {NETWORK_SETTLE_S} s, "
+        f"after a wait of {network.seconds:.1f} s, missed checks: {network.misses} (Wi-Fi: {wifi})")
     for host in blocked:
         if resolves(dev, host):
             dev.fail(f"{host} still resolves on the phone: the Synonym block does not work")
