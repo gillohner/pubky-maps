@@ -209,14 +209,7 @@ fun SearchList(
     val shownRecents = recentsFor(state, recents)
     if (onFirstRowEnd != null) {
         val report by rememberUpdatedState(onFirstRowEnd)
-        // With no result under the chips, the line saying so is what the sheet's lowest height shows.
-        val firstKey =
-            when {
-                shownRecents != null -> null
-                state.listed.isNotEmpty() -> resultKey(state.listed.first())
-                state.offersScope && statusLine(state) != null -> STATUS_KEY
-                else -> null
-            }
+        val firstKey = firstRowKey(state, recentsShown = shownRecents != null)
         LaunchedEffect(listState, firstKey) {
             snapshotFlow { firstRowEnd(listState.layoutInfo, firstKey) }.filterNotNull().collect { report(it) }
         }
@@ -264,7 +257,23 @@ fun SearchList(
     }
 }
 
-private fun resultKey(result: SearchResult): String = "result:${result.place.uri}"
+internal fun resultKey(result: SearchResult): String = "result:${result.place.uri}"
+
+/**
+ * The key of the row the phone sheet's lowest height shows whole: the first result row drawn (the
+ * first of [resultGroups], which puts those in this area over the [SearchState.listed] elsewhere);
+ * with no result under the chips, the line saying so. Null for the list's first row (recent searches).
+ */
+internal fun firstRowKey(
+    state: SearchState,
+    recentsShown: Boolean,
+): String? =
+    when {
+        recentsShown -> null
+        state.listed.isNotEmpty() -> resultKey(resultGroups(state.listed, state.scope).first().results.first())
+        state.offersScope && statusLine(state) != null -> STATUS_KEY
+        else -> null
+    }
 
 private const val STATUS_KEY = "status"
 

@@ -73,8 +73,8 @@ place of that kind the map's tiles hold in view, beyond the list's pins.
 - The badges in the area searched are also in the list, after the results there (under "In this
   area" when some results are elsewhere), nearest the middle of the map first, up to 30. They have
   no address, as the tiles give none. **Everywhere** lists only the results.
-- The list gains the badges the map draws as it fits the results, and keeps them when you move the
-  map or pick a place; **Search this area** lists the new view's.
+- The list gains the badges the map draws as it fits the results, until it lists 30, and keeps
+  them when you move the map or pick a place; **Search this area** lists the new view's.
 - The text is a kind of place only when it is the whole text: "cafe odeon" searches for one
   place. Kinds that are mostly unnamed (toilets, parking, ATMs) are left out.
 - A search for a kind of place does not open a lone result at once, unlike a search for a name.

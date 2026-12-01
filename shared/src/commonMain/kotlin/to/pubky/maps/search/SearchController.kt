@@ -205,6 +205,13 @@ class SearchController(
     /** The answers behind the results shown, so another [SearchScope] lists them without asking again. */
     private var shown: Shown? = null
 
+    /**
+     * The area the [SearchState.marked] rows were listed for ([mapMarked]). Rows of another area
+     * ("Search this area" keeps the text's rows until its view's marks come) are no rows to keep: they
+     * compete with the new view's marks for its nearest [MAX_MARKED_ROWS].
+     */
+    private var marksListedFor: SearchArea? = null
+
     private fun cancelSearch() {
         submitJob?.cancel()
         searchJob?.cancel()
@@ -339,8 +346,9 @@ class SearchController(
      * area searched ([SearchState.markedArea]), so the list stays as it is once the user moves the
      * map ("Search this area" lists the new view's) or picks a place. The list gets those inside the
      * view searched that it does not list yet, added to those listed before for it (the map's own
-     * fit to the results draws other marks, and must not take rows away), up to [MAX_MARKED_ROWS]
-     * nearest its centre, each with the opening hours an offline area keeps for it.
+     * fit to the results draws other marks, and must not take rows away), the nearest its centre
+     * while fewer than [MAX_MARKED_ROWS] are listed, each with the opening hours an offline area
+     * keeps for it.
      */
     suspend fun mapMarked(
         query: String,
@@ -348,22 +356,34 @@ class SearchController(
     ) {
         val s = state.value
         val area = s.markedArea?.takeIf { s.takesMarksFor(query) } ?: return
-        val rows = markedRows(s.marked + places, area, s.results)
+
+        // The rows the area keeps, and the marks that may join them.
+        val keepsRows = marksListedFor == area
+
+        fun rowsFor(
+            now: SearchState,
+            drawn: List<SearchResult>,
+        ) = if (keepsRows) {
+            markedRows(now.marked, drawn, area, now.results)
+        } else {
+            markedRows(emptyList(), now.marked + drawn, area, now.results)
+        }
+        val rows = rowsFor(s, places)
         // Drawn again with nothing new (the map is idle after every frame): no look-up, no change.
-        if (rows.map { it.place.uri } == s.marked.map { it.place.uri }) return
+        if (rows.map { it.place.uri } == s.marked.map { it.place.uri }) {
+            marksListedFor = area
+            return
+        }
         val listedBefore = s.marked.map { it.place.uri }.toSet()
         val kept = keptHours(rows.filter { it.place.uri !in listedBefore }.map { it.place.osm })
         val found = places.map { it.withHours(kept) }
+        var listed = false
         _state.update { now ->
             // Another search, or its results changed meanwhile: these rows are of the state now.
-            if (now.takesMarksFor(query) &&
-                now.markedArea == area
-            ) {
-                now.copy(marked = markedRows(now.marked + found, area, now.results))
-            } else {
-                now
-            }
+            listed = now.takesMarksFor(query) && now.markedArea == area
+            if (listed) now.copy(marked = rowsFor(now, found)) else now
         }
+        if (listed) marksListedFor = area
     }
 
     /** The map's marks are listed for the results of [query] ([mapMarked]). */
@@ -827,24 +847,35 @@ internal fun coordinateResult(geo: GeoInput.Point): SearchResult =
 
 /**
  * The rows the map's marks of a kind of place add to [results] ([SearchController.mapMarked]): the
- * [places] inside the view of [area] (all of them when it is not known), once each, that are none of
- * the [results] (the same element or page), nearest the centre first, up to
- * [SearchController.MAX_MARKED_ROWS]. Each is in the area ([SearchResult.inView]), as the view is known.
+ * rows [listed] before, then the [places] they and the [results] do not hold yet (the same element
+ * or page), the nearest the centre of [area] first, until [SearchController.MAX_MARKED_ROWS] are
+ * listed; all of them nearest the centre first. A row listed stays while it is inside the view of
+ * [area] and none of the [results]: a full list gains no row, so none goes from under the user's
+ * finger. Only places inside the view count (all of them when it is not known); each is in the area
+ * ([SearchResult.inView]), as the view is known.
  */
 internal fun markedRows(
+    listed: List<SearchResult>,
     places: List<SearchResult>,
     area: SearchArea,
     results: List<SearchResult>,
 ): List<SearchResult> {
     val listedUris = results.map { it.place.uri }.toSet()
     val listedElements = results.mapNotNull { it.place.osm }.toSet()
-    return places
-        .asSequence()
-        .mapNotNull { p -> p.place.point?.let { p to it } }
-        .filter { (p, at) -> (area.view?.contains(at) ?: true) && p.place.uri !in listedUris && p.place.osm !in listedElements }
-        .distinctBy { (p, _) -> p.place.uri }
+
+    fun inArea(rows: List<SearchResult>) =
+        rows
+            .mapNotNull { p -> p.place.point?.let { p to it } }
+            .filter { (p, at) -> (area.view?.contains(at) ?: true) && p.place.uri !in listedUris && p.place.osm !in listedElements }
+            .distinctBy { (p, _) -> p.place.uri }
+    val kept = inArea(listed)
+    val keptUris = kept.map { (p, _) -> p.place.uri }.toSet()
+    val added =
+        inArea(places)
+            .filter { (p, _) -> p.place.uri !in keptUris }
+            .sortedBy { (_, at) -> distanceMeters(area.centre, at) }
+            .take((SearchController.MAX_MARKED_ROWS - kept.size).coerceAtLeast(0))
+    return (kept + added)
         .sortedBy { (_, at) -> distanceMeters(area.centre, at) }
-        .take(SearchController.MAX_MARKED_ROWS)
         .map { (p, _) -> p.copy(inView = if (area.view != null) true else null) }
-        .toList()
 }

@@ -1424,6 +1424,10 @@ class SearchControllerTest {
             // "This area" now lists the café the map marks there.
             assertTrue(c.state.value.offersScope)
             assertEquals(IN_THIS_AREA, resultGroups(c.state.value.listed, c.state.value.scope).first().title)
+            // The phone sheet's lowest height shows the first row drawn, the mark in this area, not
+            // the first result, which is drawn under it, elsewhere.
+            assertEquals(resultKey(nearMark), firstRowKey(c.state.value, recentsShown = false))
+            assertEquals(null, firstRowKey(c.state.value, recentsShown = true))
         }
 
     @Test
@@ -1514,10 +1518,59 @@ class SearchControllerTest {
     @Test
     fun markedRowsAreTheNearestThirtyInTheView() {
         val many = (0 until 40).map { mark(100L + it, "Café $it", 47.3725 + it * 0.00005, 8.544) }
-        val rows = markedRows(many.reversed(), Fixtures.oldTownArea, results = emptyList())
+        val rows = markedRows(listed = emptyList(), many.reversed(), Fixtures.oldTownArea, results = emptyList())
         assertEquals((0 until SearchController.MAX_MARKED_ROWS).map { "Café $it" }, rows.map { it.place.title })
         // Without a known view, every mark counts and none says it is in view.
-        val unknown = markedRows(listOf(outsideMark), Fixtures.zurich, results = emptyList())
+        val unknown = markedRows(listed = emptyList(), listOf(outsideMark), Fixtures.zurich, results = emptyList())
         assertEquals(listOf(null), unknown.map { it.inView })
     }
+
+    @Test
+    fun aFullListOfMarksKeepsItsRowsWhenALaterReadDrawsNearerOnes() {
+        // Thirty listed, the farthest last; a later read draws a nearer one, which would push it out.
+        val listed = (0 until SearchController.MAX_MARKED_ROWS).map { mark(200L + it, "Café $it", 47.3726 + it * 0.00005, 8.5441) }
+        val nearer = mark(300, "Café Mitte", 47.3725, 8.544)
+        val rows = markedRows(listed, listOf(nearer) + listed, Fixtures.oldTownArea, results = emptyList())
+        assertEquals(listed.map { it.place.uri }, rows.map { it.place.uri })
+        // One fewer listed: the nearer one joins, first.
+        val fewer = markedRows(listed.dropLast(1), listOf(nearer), Fixtures.oldTownArea, results = emptyList())
+        assertEquals(listOf(nearer.place.uri) + listed.dropLast(1).map { it.place.uri }, fewer.map { it.place.uri })
+    }
+
+    @Test
+    fun searchThisAreaListsTheNewViewsNearestMarksOverAFullListOfTheOldOnes() =
+        runTest {
+            val c = oldTownSearch()
+            c.startEditing()
+            c.onQueryChange("cafe", Fixtures.oldTownArea)
+            c.submit(Fixtures.oldTownArea)
+            advanceUntilIdle()
+            // Thirty listed north of the old town's centre.
+            val north = (0 until SearchController.MAX_MARKED_ROWS).map { mark(400L + it, "Café N$it", 47.3726 + it * 0.00005, 8.5441) }
+            c.mapMarked("cafe", north)
+            assertEquals(
+                north.map { it.place.uri },
+                c.state.value.marked
+                    .map { it.place.uri },
+            )
+            // The map moved a little south, so all thirty are still in view; the new centre has its own.
+            c.mapMovedByUser()
+            val south =
+                SearchArea(centre = GeoPoint(47.3715, 8.544), zoom = 16.0, halfDiagonalMeters = 400.0, view = Fixtures.oldTownArea.view)
+            c.searchThisArea(south)
+            runCurrent()
+            val nearSouth = mark(500, "Café Süd", 47.3715, 8.544)
+            c.mapMarked("cafe", listOf(nearSouth))
+            val marked = c.state.value.marked
+            assertEquals(nearSouth.place.uri, marked.first().place.uri)
+            assertEquals(SearchController.MAX_MARKED_ROWS, marked.size)
+            // From then on the new area's thirty are kept.
+            c.mapMarked("cafe", listOf(mark(501, "Café Mitte Süd", 47.37151, 8.544)))
+            assertEquals(
+                marked.map { it.place.uri },
+                c.state.value.marked
+                    .map { it.place.uri },
+            )
+            advanceUntilIdle()
+        }
 }
