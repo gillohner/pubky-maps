@@ -51,6 +51,9 @@ class FakePubkyCore : PubkyCore {
     /** When set, listing waits for it (a slow homeserver). */
     var listGate: CompletableDeferred<Unit>? = null
 
+    /** Thrown by the next listing (after [listGate]), then cleared: one read that fails. */
+    var listFailure: CoreFailure? = null
+
     fun link(n: Int) = SignInLink(url = "pubkyauth://signin_grant?flow=$n&secret=s$n", nonce = "nonce$n", pendingState = "state$n")
 
     override fun startSignIn(): SignInLink = link(++flows).also { current = it }
@@ -117,6 +120,10 @@ class FakePubkyCore : PubkyCore {
         cursor: String?,
     ): Page<String> {
         listGate?.await()
+        listFailure?.let {
+            listFailure = null
+            throw it
+        }
         failReads?.let { throw it }
         // Pages of [listPageSize], the cursor being the index of the next item. Like the homeserver, a folder
         // with nothing in it does not exist.

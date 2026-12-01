@@ -12,6 +12,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import to.pubky.maps.cache.AccountCache
@@ -661,12 +662,14 @@ class AccountController(
         val current = session
         refreshJob =
             scope.launch(guard) {
+                val ended = coroutineContext.job
                 try {
                     // The tag files the last refresh read are not read again.
                     val loaded = call { AccountLoader(core, now).load(publicKey, known = signedIn.cached) }
                     val known = call { withKnownPlaces(loaded, webPages) }
                     enqueue {
                         if (session == current) {
+                            refreshEnded(ended)
                             refreshed(known.account)
                             checkPages(known)
                             refreshFollows()
@@ -680,6 +683,7 @@ class AccountController(
                     // The homeserver answered, with something this version cannot read: keep what is cached.
                     enqueue {
                         if (session == current) {
+                            refreshEnded(ended)
                             refreshDone()
                             refreshFollows()
                         }
@@ -688,13 +692,22 @@ class AccountController(
             }
     }
 
-    /** Starts the refresh [refreshAgain] asked for (which clears it), as the last step of the one that ended. */
+    /**
+     * The refresh [ended] handed its result to the queue as its last step and may not count as
+     * finished yet (the queue runs on other threads): from here it holds off no other refresh, and a
+     * [refreshAfterChange] after this starts one instead of waiting for it. A newer refresh started
+     * meanwhile stays.
+     */
+    private fun refreshEnded(ended: Job) {
+        if (refreshJob === ended) refreshJob = null
+    }
+
+    /**
+     * Starts the refresh [refreshAgain] asked for (which clears it), as the last step of the one that
+     * ended; while a newer one runs, that one's end starts it.
+     */
     private fun refreshFollows() {
-        if (!refreshAgain) return
-        // The refresh that ended handed this here as its last step and may not count as finished yet;
-        // it must not hold off the next one.
-        refreshJob = null
-        refreshData()
+        if (refreshAgain) refreshData()
     }
 
     private suspend fun refreshed(loaded: CachedAccount) {

@@ -444,7 +444,7 @@ class AccountControllerTest {
             runCurrent()
             assertEquals(2, core.loads, "with none running, it reads once")
 
-            // A page opened while a refresh runs (the Bookmarks or Account page) takes that one's data.
+            // The Bookmarks page opened while a refresh runs takes that one's data.
             var gate = CompletableDeferred<Unit>()
             core.listGate = gate
             account.refresh()
@@ -469,6 +469,36 @@ class AccountControllerTest {
 
             assertEquals(5, core.loads, "two changes while one ran made one more refresh")
             val state = assertIs<AccountState.SignedIn>(account.state.value)
+            assertEquals(Connection.Online, state.connection)
+            assertEquals(false, state.refreshing)
+        }
+
+    @Test
+    fun aRefreshAfterAChangeAlsoFollowsARunningOneThatGotAnAnswerItCannotRead() =
+        runTest {
+            secrets.values[SecretStore.SESSION] = "grant-secret"
+            cache.stored = CachedAccount(USER, null, null, emptyList(), emptyList())
+            core.restore = { AccountSession(USER, "homeserver") }
+            profile(USER, "Ada")
+            val account = controller()
+            account.start()
+            runCurrent()
+            assertEquals(1, core.loads)
+
+            val gate = CompletableDeferred<Unit>()
+            core.listGate = gate
+            core.listFailure = CoreFailure.Other("a Tag folder this version cannot read")
+            account.refresh()
+            runCurrent()
+            account.refreshAfterChange()
+            runCurrent()
+            core.listGate = null
+            gate.complete(Unit)
+            runCurrent()
+
+            val state = assertIs<AccountState.SignedIn>(account.state.value)
+            assertEquals(3, core.loads, "the refresh asked for followed the one that failed")
+            assertEquals("Ada", state.user.name, "the one that followed read the data")
             assertEquals(Connection.Online, state.connection)
             assertEquals(false, state.refreshing)
         }
