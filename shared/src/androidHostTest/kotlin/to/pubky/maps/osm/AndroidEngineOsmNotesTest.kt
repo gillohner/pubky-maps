@@ -8,10 +8,12 @@ import java.net.InetSocketAddress
 import java.net.ServerSocket
 import java.net.Socket
 import java.net.SocketTimeoutException
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.concurrent.thread
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertTrue
 
 /**
  * Notes on Ktor's real Android engine (the JDK's HttpURLConnection on this machine), against servers
@@ -27,8 +29,18 @@ class AndroidEngineOsmNotesTest {
         closeAfter.asReversed().forEach { runCatching { it.close() } }
     }
 
-    private fun notes(vararg servers: String): HttpOsmNotes {
-        val client = osmHttpClient("test", connectTimeoutMs = 500, requestTimeoutMs = 2_000).also(closeAfter::add)
+    /**
+     * Notes through [servers], each request waiting [answerWaitMs] for its answer. A test that expects an
+     * answer waits long ([ANSWER_WAIT_MS]): on a busy machine (a CI runner also running the app's
+     * Robolectric tests) the local API server's answer can take seconds, and a short wait would turn the
+     * note it took into [NoteAnswer.NoAnswer]. Only the test of a server that never answers waits briefly,
+     * as it waits the whole wait out.
+     */
+    private fun notes(
+        vararg servers: String,
+        answerWaitMs: Long = ANSWER_WAIT_MS,
+    ): HttpOsmNotes {
+        val client = osmHttpClient("test", connectTimeoutMs = 500, requestTimeoutMs = answerWaitMs).also(closeAfter::add)
         return HttpOsmNotes(client) { servers.toList() }
     }
 
@@ -52,14 +64,23 @@ class AndroidEngineOsmNotesTest {
         error("the queue of connections never filled")
     }
 
-    /** A server that takes the connection and the request and never answers. */
-    private fun silentPort(): Int {
+    /**
+     * A server that takes the connection and the request and never answers; [tookRequest] is set once a
+     * byte of the request came in.
+     */
+    private fun silentPort(tookRequest: AtomicBoolean): Int {
         val server = ServerSocket(0, 50, loopback).also(closeAfter::add)
         thread(isDaemon = true) {
             runCatching {
                 while (true) {
                     val socket = server.accept().also(closeAfter::add)
-                    thread(isDaemon = true) { runCatching { socket.getInputStream().readBytes() } }
+                    thread(isDaemon = true) {
+                        runCatching {
+                            val input = socket.getInputStream()
+                            if (input.read() != -1) tookRequest.set(true)
+                            input.readBytes()
+                        }
+                    }
                 }
             }
         }
@@ -94,9 +115,15 @@ class AndroidEngineOsmNotesTest {
 
     @Test
     fun aServerThatTookTheNoteAndNeverAnsweredMayHaveIt() {
+        val tookRequest = AtomicBoolean(false)
+        val silent = silentPort(tookRequest)
         assertEquals(
             NoteAnswer.NoAnswer,
-            runBlocking { notes(url(silentPort()), url(apiPort())).create(pin, "A bench is missing here.") },
+            runBlocking { notes(url(silent), url(apiPort()), answerWaitMs = 2_000).create(pin, "A bench is missing here.") },
         )
+        assertTrue(tookRequest.get(), "the silent server never got the request, so the wait proved nothing")
     }
 }
+
+/** How long a request that should get its answer waits for it: far beyond a busy machine's stalls. */
+private const val ANSWER_WAIT_MS = 30_000L
