@@ -83,6 +83,9 @@ request.
 
 Recent searches stay on the phone. Clear them in Settings → Privacy → Clear search history.
 
+A recent search's row wraps as a result row does: its name takes up to 2 lines and its kind and
+address up to 3, so at Android's largest font a usual address keeps its town.
+
 ## Ranking
 
 `SearchRanking` ranks the merged answers by text match, distance, each source's order, prominence
