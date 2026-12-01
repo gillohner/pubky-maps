@@ -52,6 +52,7 @@ import androidx.compose.ui.unit.dp
 import io.github.alexzhirkevich.qrose.rememberQrCodePainter
 import to.pubky.maps.ui.AppIcons
 import to.pubky.maps.ui.rememberSafeLinkOpener
+import to.pubky.maps.write.ROW_LINES
 import to.pubky.maps.write.WriteIcons
 import to.pubky.maps.write.placeText
 
@@ -423,8 +424,8 @@ private fun ItemSection(
     }
     items.take(LISTED_ITEMS).forEach { row ->
         ListItem(
-            headlineContent = { Text(row.headline, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-            supportingContent = row.supporting?.let { { Text(it, maxLines = 1, overflow = TextOverflow.Ellipsis) } },
+            headlineContent = { Text(row.headline, maxLines = ROW_LINES, overflow = TextOverflow.Ellipsis) },
+            supportingContent = row.supporting?.let { { Text(it, maxLines = ROW_LINES, overflow = TextOverflow.Ellipsis) } },
             leadingContent = { Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.primary) },
             modifier = if (onOpen != null) Modifier.clickable { onOpen(row.place) } else Modifier,
         )

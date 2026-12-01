@@ -194,6 +194,21 @@ private const val NO_BOOKMARKS_HINT = "Places you bookmark show here. Tap Bookma
 private const val NO_BOOKMARKS_ROW = "None yet. Tap Bookmark on a place's page."
 
 /**
+ * The lines a place's or collection's name takes in a row of the Bookmarks and Account pages before
+ * it ends in "…". On one line, 200 % font cut "OpenStreetMap relation 1682248" to "OpenStreetMap
+ * relation…", so two places the phone knows no name for read the same; Google Maps' saved lists
+ * wrap a name to two lines too.
+ */
+internal const val ROW_LINES = 2
+
+/**
+ * The lines of what and where a bookmarked place is ("Supermarket · Bahnhofbrücke 1, 8001 Zürich").
+ * At 200 % font it breaks after the kind, and on two lines the street that tells two Coops apart
+ * was the part cut off.
+ */
+private const val SUMMARY_LINES = 3
+
+/**
  * The Bookmarks page: one row for the bookmarks (how many, how many still wait to be sent), then the
  * collections. Without bookmarks the row says how to make one and opens nothing: an empty page would
  * be a tap for nothing.
@@ -229,7 +244,7 @@ private fun BookmarksOverview(
         }
         items(state.lists, key = { "list:${it.uri}" }) { list ->
             ListItem(
-                headlineContent = { Text(list.name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                headlineContent = { Text(list.name, maxLines = ROW_LINES, overflow = TextOverflow.Ellipsis) },
                 supportingContent = {
                     Column {
                         // Under the name, as pubky.app's collection cards show it: two lines here, so a
@@ -321,8 +336,8 @@ private fun CollectionPage(
             val where = whereText(place, points[place]).takeIf { RowText(place, name, summary).key() in entriesToTellApart }
             val line = savedLine(summary, where)
             ListItem(
-                headlineContent = { Text(name ?: placeText(place), maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                supportingContent = line?.let { { Text(it, maxLines = 1, overflow = TextOverflow.Ellipsis) } },
+                headlineContent = { Text(name ?: placeText(place), maxLines = ROW_LINES, overflow = TextOverflow.Ellipsis) },
+                supportingContent = line?.let { { Text(it, maxLines = SUMMARY_LINES, overflow = TextOverflow.Ellipsis) } },
                 leadingContent = { Icon(AppIcons.Place, contentDescription = null, tint = MaterialTheme.colorScheme.primary) },
                 modifier = Modifier.clickable { onOpen(place, name) },
             )
@@ -350,11 +365,11 @@ private fun PlaceRow(
     onOpen: (place: String, name: String?) -> Unit,
 ) {
     ListItem(
-        headlineContent = { Text(row.name ?: placeText(row.place), maxLines = 1, overflow = TextOverflow.Ellipsis) },
+        headlineContent = { Text(row.name ?: placeText(row.place), maxLines = ROW_LINES, overflow = TextOverflow.Ellipsis) },
         supportingContent = {
             Column {
                 // Above the badge, as a map app's saved list puts what and where a place is under its name.
-                if (line != null) Text(line, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                if (line != null) Text(line, maxLines = SUMMARY_LINES, overflow = TextOverflow.Ellipsis)
                 if (row.pending) KeptLine(row.kept) { Text("Not sent yet") } else KeptBadge(row.kept)
             }
         },
