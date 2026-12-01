@@ -255,7 +255,15 @@ fun UpdateDialogHost(
                 onDismissRequest = onDismiss,
                 title = { Text("Update not installed") },
                 text = { Text(dialog.message) },
-                confirmButton = { TextButton(onClick = onDismiss) { Text("OK") } },
+                confirmButton = {
+                    // As Google Play's "Try again" after a failed download: one tap downloads it anew.
+                    if (dialog.canRetry) {
+                        TextButton(onClick = onInstall) { Text("Try again") }
+                    } else {
+                        TextButton(onClick = onDismiss) { Text("OK") }
+                    }
+                },
+                dismissButton = if (dialog.canRetry) ({ TextButton(onClick = onDismiss) { Text("Not now") } }) else null,
             )
         }
     }

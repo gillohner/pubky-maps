@@ -30,6 +30,7 @@ import to.pubky.maps.update.UpdateDialog
 import to.pubky.maps.update.UpdateStatus
 import to.pubky.maps.update.readyToInstall
 import java.io.File
+import java.io.IOException
 import java.security.MessageDigest
 
 /**
@@ -445,6 +446,38 @@ class ApkUpdaterTest {
             advanceUntilIdle()
             val refused = updater.state.value.dialog as UpdateDialog.NotInstalled
             assertTrue(refused.message, refused.message.contains("no longer on the update server"))
+            // The same download would fail the same way: Check for updates, not Try again.
+            assertFalse(refused.canRetry)
+        }
+
+    @Test
+    fun aDownloadThatBrokeOffCanBeTriedAgain() =
+        runTest {
+            var broken = true
+            val fake = FakePlatform(apk).apply { canInstall = true }
+            val platform =
+                object : UpdatePlatform by fake {
+                    override fun download(
+                        url: String,
+                        target: File,
+                        expectedSize: Long,
+                        onProgress: (Long) -> Unit,
+                    ): Long = if (broken) throw IOException("connection reset") else fake.download(url, target, expectedSize, onProgress)
+                }
+            val updater = updater(platform)
+            Robolectric.buildActivity(Activity::class.java).setup()
+            updater.checkNow()
+            advanceUntilIdle()
+            updater.install()
+            advanceUntilIdle()
+            val refused = updater.state.value.dialog as UpdateDialog.NotInstalled
+            assertTrue(refused.message, refused.message.contains("broke off"))
+            assertTrue(refused.canRetry)
+            broken = false
+            updater.install()
+            advanceUntilIdle()
+            assertNull(updater.state.value.dialog)
+            assertTrue(fake.handedToInstaller.single().contentEquals(apk))
         }
 
     @Test
@@ -541,9 +574,18 @@ class ApkUpdaterTest {
             updater.install()
             advanceUntilIdle()
             val refused = updater.state.value.dialog as UpdateDialog.NotInstalled
-            assertTrue(refused.message, refused.message.contains("SHA-256"))
+            // In the user's words; the SHA-256 is for the log.
+            assertEquals("The downloaded file came damaged or changed on its way, so nothing was installed.", refused.message)
+            assertTrue(refused.canRetry)
             assertTrue(platform.handedToInstaller.isEmpty())
             assertTrue(updatesDir().list()!!.isEmpty())
+
+            // Try again: the server now serves the right file, which goes to the installer.
+            platform.served = apk
+            updater.install()
+            advanceUntilIdle()
+            assertNull(updater.state.value.dialog)
+            assertTrue(platform.handedToInstaller.single().contentEquals(apk))
         }
 
     @Test
@@ -557,7 +599,10 @@ class ApkUpdaterTest {
             advanceUntilIdle()
             updater.install()
             advanceUntilIdle()
-            assertTrue((updater.state.value.dialog as UpdateDialog.NotInstalled).message.contains("not Pubky Maps"))
+            val refused = updater.state.value.dialog as UpdateDialog.NotInstalled
+            assertTrue(refused.message.contains("not Pubky Maps"))
+            // The signed feed names this very file: another download brings the same.
+            assertFalse(refused.canRetry)
             assertTrue(platform.handedToInstaller.isEmpty())
         }
 

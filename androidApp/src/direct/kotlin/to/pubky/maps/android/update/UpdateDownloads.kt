@@ -70,7 +70,7 @@ fun downloadTo(
         total
     }
 
-/** Why a downloaded APK is not installed, or null when it is the file the signed feed names. */
+/** Why a downloaded APK is not installed (for the log), or null when it is the file the signed feed names. */
 fun checkDownload(
     file: File,
     expectedSize: Long,
@@ -78,11 +78,10 @@ fun checkDownload(
 ): String? {
     val size = file.length()
     if (size != expectedSize) {
-        return "The downloaded file has the wrong size ($size instead of $expectedSize bytes). Nothing was installed."
+        return "wrong size ($size instead of $expectedSize bytes)"
     }
     if (sha256Hex(file) != expectedSha256) {
-        return "The downloaded file is not the one the signed update information names (its SHA-256 differs). " +
-            "Nothing was installed."
+        return "not the file the signed feed names (its SHA-256 differs)"
     }
     return null
 }
