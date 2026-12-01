@@ -78,6 +78,27 @@ internal fun pinnedTileIds(
 ): List<Long> = (results + listOfNotNull(selected)).mapNotNull { it.place.osm }.flatMap(::tileIdsOf).distinct()
 
 /**
+ * The tile ids [CategoryPins] gives no mark: the places search pins already ([pinnedTileIds]) and the
+ * Pubky places drawn highlighted ([highlights]), which keep their own look and open their Pubky place.
+ */
+internal fun categoryUnmarkedIds(
+    results: List<SearchResult>,
+    selected: SearchResult?,
+    highlights: List<PoiHighlight>,
+): List<Long> = (pinnedTileIds(results, selected) + highlights.flatMap { it.tileIds }).distinct()
+
+/**
+ * Whether a tap the map's layers did not take reads the base map's layer [id] (of the source layer
+ * [sourceLayer]) for a point of interest to open: those of [PoiSourceLayers], but not the marks of a
+ * category search, which take their own taps (they pick a result); a tap beside a mark must not open
+ * a place the base map may not even draw there.
+ */
+internal fun isTappablePoiLayer(
+    id: String,
+    sourceLayer: String?,
+): Boolean = sourceLayer in PoiSourceLayers && !id.startsWith(CATEGORY_LAYER_PREFIX)
+
+/**
  * The search result of a base map point of interest a category mark stands for: the place its tap
  * opens ([tappedPlace]), with the kind of its icon. Null without an OSM id or a name.
  */
@@ -96,9 +117,14 @@ internal fun categoryPinResult(
  * the category's glyph on each named point of interest of that kind the base map's tiles hold
  * ([categoryFilterOf]), so the map shows all the cafés of the old town when Photon lists ten. The
  * tiles hold every point of interest from zoom 14 (OpenMapTiles' `poi`, Shortbread's `pois`), so no
- * server is asked, and it works offline in a downloaded area too. A badge is drawn wherever it falls
- * (two can overlap) and leaves the base map's labels where they are, as the results' pins do; the
- * tile ids [pinned] (the places search already pins, the Pubky places drawn highlighted) have none. Tapping one picks it as a result ([onSelect]).
+ * server is asked, and it works offline in a downloaded area too. Where they crowd, the badges give
+ * way to each other, the better known first (OpenMapTiles' `rank`, lower first; Shortbread's points
+ * have none and rank the same), so the 532 restaurants a z14 tile of Zürich's old town holds make no
+ * red carpet at the zoom a city search ends on, as Google Maps' dots thin out; zooming in shows those
+ * that gave way. A badge also hides the base map's labels and icons under it (its own place's among
+ * them), as Google Maps' results do: MapLibre lets symbols collide with each other only by taking
+ * part in the placement every label takes part in. The tile ids [pinned] ([categoryUnmarkedIds])
+ * have none. Tapping one picks it as a result ([onSelect]).
  */
 @Composable
 internal fun CategoryPins(
@@ -121,9 +147,13 @@ internal fun CategoryPins(
                     sourceLayer = poiSource.sourceLayer,
                     filter = expressionOf(filter),
                     iconImage = image(painter, CategoryPinSize),
-                    iconAllowOverlap = const(true),
-                    // The map's own labels (the place's name among them) are placed as if the marks were not there.
-                    iconIgnorePlacement = const(true),
+                    sortKey = expressionOf(poiRank),
+                    // Placed before the base map's labels (the layer is above them), so a badge wins over
+                    // them and over the badges after it in [poiRank]'s order. With ignore-placement the
+                    // badges would not see each other either: a symbol that ignores placement is kept
+                    // out of the collision index every symbol is checked against.
+                    iconAllowOverlap = const(false),
+                    iconIgnorePlacement = const(false),
                     onClick = { clicked -> clickedCategoryPin(clicked.firstOrNull(), onSelect) },
                 )
             }

@@ -10,7 +10,7 @@
 # list titles the results outside it "Elsewhere" (no scope chips: none is in view); panning the map
 # then offers "Search this area", whose tap asks each source once more for the new view. Last,
 # "cafe" over the old town marks the base map's cafés in view (png_spots.py counts the red marks)
-# and a mark's tap opens its café.
+# and a mark's tap opens its café; "restaurants" at zoom 14 marks some without two touching.
 # Usage: emulator-search.sh <apk> <out dir>
 set -euo pipefail
 
@@ -295,6 +295,51 @@ adb shell input keyevent KEYCODE_BACK
 wait_for "Nothing to list for “cafe”: the map marks any in view." 10 > /dev/null || fail "back from the café did not return to the category's results"
 adb shell input keyevent KEYCODE_BACK
 wait_for "Search here" 10 > /dev/null || fail "back from the category search did not empty the bar"
+
+# Crowded marks give way to each other: "restaurants" over the old town at zoom 14, where one tile
+# holds 532 named restaurants, marks some (the better known) and no two marks touch (each spot is of
+# one mark's size; drawn overlapping, they made a red carpet of merged spots).
+xy=$(wait_for "Search here" 10) || fail "no search bar for the crowded category search"
+adb shell input tap $xy
+sleep 1
+adb shell input text "'geo:47.3717,8.5435?z=14'"
+adb shell input keyevent KEYCODE_ENTER
+wait_for "Coordinates" 15 > /dev/null || fail "the old town's geo: link did not open a card"
+adb shell input keyevent KEYCODE_BACK
+xy=$(wait_for "Search here" 10) || fail "no search bar after the old town's geo: link"
+sleep 5
+screenshot search-crowded-before
+spots search-crowded-before > "$out/spots-crowded-before.txt" || fail "png_spots could not read search-crowded-before.png"
+before=$(head -1 "$out/spots-crowded-before.txt")
+adb shell input tap $xy
+sleep 1
+adb shell input text restaurants
+adb shell input keyevent KEYCODE_ENTER
+wait_for "Nothing to list for “restaurants”: the map marks any in view." 30 > /dev/null || fail "the crowded category search did not end"
+for take in 1 2 3 4 5 6; do
+    sleep 2
+    screenshot search-crowded
+    found=$(spots search-crowded) || fail "png_spots could not read search-crowded.png"
+    marks=$(head -1 <<< "$found")
+    echo "crowded marks, take $take: $marks (before the search: $before)"
+    [ "$((marks - before))" -ge 5 ] && break
+done
+check_alive "crowded category search"
+[ "$((marks - before))" -ge 5 ] || fail "only $((marks - before)) restaurants marked in the old town at zoom 14 (search-crowded.png)"
+# The new spots (none of the map before the search) are whole marks (~880 red pixels each): none
+# of two or more merged, and not mostly the crescents a mark's white outline leaves of one under it.
+sizes=$(python3 -I -c "
+import sys
+before = [tuple(map(int, l.split())) for l in open(sys.argv[1]).read().splitlines()[1:]]
+spots = [tuple(map(int, l.split())) for l in sys.argv[2].splitlines()[1:]]
+new = sorted(s[2] for s in spots if all(abs(s[0] - b[0]) > 20 or abs(s[1] - b[1]) > 20 for b in before))
+print(new[-1], new[len(new) // 2])" "$out/spots-crowded-before.txt" "$found") || fail "no restaurant mark to measure"
+read -r largest median <<< "$sizes"
+echo "crowded marks: largest spot $largest, median $median red pixels"
+[ "$largest" -le 1300 ] || fail "restaurant marks overlap at zoom 14: a spot of $largest red pixels (search-crowded.png)"
+[ "$median" -ge 650 ] || fail "restaurant marks cover each other at zoom 14: the median spot is $median red pixels (search-crowded.png)"
+adb shell input keyevent KEYCODE_BACK
+wait_for "Search here" 10 > /dev/null || fail "back from the crowded category search did not empty the bar"
 check_alive "end"
 
 adb logcat -d > "$out/logcat.txt"

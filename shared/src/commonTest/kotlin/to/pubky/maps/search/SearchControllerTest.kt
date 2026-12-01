@@ -728,6 +728,33 @@ class SearchControllerTest {
         }
 
     @Test
+    fun aKindOfPlaceListingOneRowKeepsItsListAndMarks() =
+        runTest {
+            // "bakery" names a kind of place; the sources list one bakery, the map marks the others.
+            search.fixture = "conditorei-schober"
+            val c = controller()
+            c.startEditing()
+            c.onQueryChange("bakery", area)
+            c.submit(area)
+            advanceUntilIdle()
+            val row =
+                c.state.value.results
+                    .single()
+            // Not opened at once, as a lone result of a name is: the list stays with the marks.
+            assertEquals(SearchMode.Results, c.state.value.mode)
+            assertNotNull(c.state.value.categoryOnMap)
+            // Picked by hand, its card's close and Back go back to the list, as a mark's do.
+            c.select(row)
+            c.closeCard()
+            assertEquals(SearchMode.Results, c.state.value.mode)
+            assertNotNull(c.state.value.categoryOnMap)
+            c.select(row)
+            assertTrue(c.back())
+            assertEquals(SearchMode.Results, c.state.value.mode)
+            assertEquals("bakery", c.state.value.query)
+        }
+
+    @Test
     fun newTextCancelsTheSearchStillRunning() =
         runTest {
             search.photonDelay = 1_000

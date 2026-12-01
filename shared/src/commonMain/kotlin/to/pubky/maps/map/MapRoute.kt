@@ -329,10 +329,9 @@ fun MapRoute(
                     // Under the results' pins: every other place of a category search in view.
                     val category = pins.categoryOnMap
                     if (poiBase != null && category != null) {
-                        // The Pubky places' highlights keep their own look and open their Pubky place.
                         val pinned =
                             remember(pins.results, pins.selected, pubkyPois) {
-                                pinnedTileIds(pins.results, pins.selected) + pubkyPois.highlights.flatMap { it.tileIds }
+                                categoryUnmarkedIds(pins.results, pins.selected, pubkyPois.highlights)
                             }
                         CategoryPins(poiBase, category, pinned, onSelect = pick)
                     }
@@ -1064,11 +1063,9 @@ private suspend fun MapState.tappedAt(
     highlighted: List<PoiHighlight>,
 ): PlaceRef? {
     val nodes = highlightsByPoint(highlighted) { lat, lon -> screenLocationFromPosition(Position(longitude = lon, latitude = lat)) }
-    // Not the marks of a category search: they take their own taps (they pick a result), and a tap
-    // beside one must not open a place the base map may not even draw there.
     val layers =
         style.layers
-            .filter { it.sourceLayer in PoiSourceLayers && !it.id.startsWith(CATEGORY_LAYER_PREFIX) }
+            .filter { isTappablePoiLayer(it.id, it.sourceLayer) }
             .map { it.id }
             .toSet()
     val area = DpRect(offset.x - TAP_SLOP, offset.y - TAP_SLOP, offset.x + TAP_SLOP, offset.y + TAP_SLOP)

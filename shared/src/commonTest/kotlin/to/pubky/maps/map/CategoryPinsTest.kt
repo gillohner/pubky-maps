@@ -3,6 +3,7 @@ package to.pubky.maps.map
 import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.links.OsmId
 import to.pubky.maps.links.OsmType
+import to.pubky.maps.place.MapPlace
 import to.pubky.maps.place.PlaceRef
 import to.pubky.maps.place.PlaceSource
 import to.pubky.maps.search.OsmTag
@@ -11,8 +12,10 @@ import to.pubky.maps.search.SearchResult
 import to.pubky.maps.search.searchCategoryOf
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
 
 class CategoryPinsTest {
     private val cafes = assertNotNull(searchCategoryOf("cafe"))
@@ -67,6 +70,35 @@ class CategoryPinsTest {
         assertEquals(listOf(8932932431, 8932932430, 369164182), pinnedTileIds(listOf(node, result(null)), selected = way))
         assertEquals(listOf(8932932431, 8932932430), pinnedTileIds(listOf(node), selected = node))
         assertEquals(emptyList(), pinnedTileIds(emptyList(), selected = null))
+    }
+
+    @Test
+    fun thePubkyPlacesHighlightedGetNoMarkEither() {
+        val node =
+            SearchResult(
+                PlaceRef(
+                    uri = OsmId(OsmType.Node, 893293243).url,
+                    name = "x",
+                    point = GeoPoint(1.0, 2.0),
+                    osm = OsmId(OsmType.Node, 893293243),
+                    source = PlaceSource.Photon,
+                ),
+            )
+        val pubky = MapPlace("https://www.openstreetmap.org/node/5", "Kafi", 1.0, 2.0, "CafeOrCoffeeShop", "amenity/cafe")
+        val highlights = listOf(PoiHighlight(pubky, tileIds = listOf(51, 8932932431), kind = PlaceKind.Food))
+        assertEquals(listOf(8932932431, 8932932430, 51), categoryUnmarkedIds(listOf(node), selected = null, highlights))
+        assertEquals(listOf(51, 8932932431), categoryUnmarkedIds(emptyList(), selected = null, highlights))
+        assertEquals(emptyList(), categoryUnmarkedIds(emptyList(), selected = null, emptyList()))
+    }
+
+    @Test
+    fun aTapBesideAMarkReadsNoMark() {
+        assertTrue(isTappablePoiLayer("poi_r1", "poi"))
+        assertTrue(isTappablePoiLayer("pois", "pois"))
+        assertFalse(isTappablePoiLayer("${CATEGORY_LAYER_PREFIX}0", "poi"))
+        assertFalse(isTappablePoiLayer("${CATEGORY_LAYER_PREFIX}1", "pois"))
+        assertFalse(isTappablePoiLayer("road_label", "transportation_name"))
+        assertFalse(isTappablePoiLayer("background", null))
     }
 
     @Test
