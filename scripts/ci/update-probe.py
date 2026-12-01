@@ -134,10 +134,43 @@ class Fixture(http.server.BaseHTTPRequestHandler):
 
 
 def ui_nodes():
-    sh("rm", "-f", "/sdcard/ui.xml")
-    sh("uiautomator", "dump", "/sdcard/ui.xml", timeout=60)
-    xml = adb("exec-out", "cat", "/sdcard/ui.xml", check=False)
-    return re.findall(r"<node [^>]*>", xml)
+    """The nodes on screen, each as its opening tag. As emulator.py's dump: another app's "isn't
+    responding" dialog is dismissed with Wait and the screen read again (up to 3 reads, 1 s apart; a
+    failed read right after a dismissal is read again), so a check that something is not shown sees
+    the app, not the dialog; this app's own dialog fails the probe."""
+    nodes = []
+    for attempt in range(3):
+        if attempt:
+            time.sleep(1)
+        sh("rm", "-f", "/sdcard/ui.xml")
+        sh("uiautomator", "dump", "/sdcard/ui.xml", timeout=60)
+        xml = adb("exec-out", "cat", "/sdcard/ui.xml", check=False)
+        nodes = re.findall(r"<node [^>]*>", xml)
+        if not nodes and attempt == 0:
+            break  # a failed read is returned; find reads again
+        if nodes and not dismissed_anr(nodes):
+            break
+    return nodes
+
+
+def dismissed_anr(nodes):
+    """Raises on this app's "isn't responding" dialog; taps Wait on another app's. True on another
+    app's dialog (read the screen again)."""
+    for n in nodes:
+        m = re.search(r'text="([^"]*?) isn\S{0,6}t responding"', n)
+        if not m:
+            continue
+        if m.group(1) == "Pubky Maps":
+            shot("app-not-responding")
+            raise RuntimeError("Pubky Maps is not responding (ANR)")
+        wait = next((w for w in nodes if re.search(r'text="Wait"', w)), None)
+        if wait:
+            adb("shell", "input", "tap", *map(str, center(wait)))
+            log(f"dismissing an ANR dialog of {m.group(1)}")
+        else:
+            log(f"an ANR dialog of {m.group(1)} with no Wait button")
+        return True
+    return False
 
 
 def center(node):
@@ -150,27 +183,19 @@ def shot(name):
     (out / f"{name}.png").write_bytes(png)
 
 
+class Missing(RuntimeError):
+    """What find waited for did not show."""
+
+
 def find(pred, timeout, what):
     deadline = time.time() + timeout
     while time.time() < deadline:
-        nodes = ui_nodes()
-        anr = next((n for n in nodes if re.search(r"isn\S{0,6}t responding", n)), None)
-        if anr:
-            if "Pubky Maps" in anr:
-                shot("app-not-responding")
-                raise RuntimeError("Pubky Maps is not responding")
-            wait = next((n for n in nodes if re.search(r'text="Wait"', n)), None)
-            if wait:
-                adb("shell", "input", "tap", *map(str, center(wait)))
-                log("another app was not responding: tapped Wait")
-                time.sleep(2)
-                continue
-        hit = next((n for n in nodes if pred(n)), None)
+        hit = next((n for n in ui_nodes() if pred(n)), None)
         if hit:
             return hit
         time.sleep(2)
     shot("missing-" + re.sub(r"[^a-z0-9]+", "-", what.lower()).strip("-"))
-    raise RuntimeError(f"timed out waiting for {what}")
+    raise Missing(f"timed out waiting for {what}")
 
 
 def scroll_to(pred, what, swipes=6):
@@ -195,6 +220,20 @@ def has(text):
 
 def is_(text):
     return lambda n: re.search(r'(text|content-desc)="' + re.escape(text) + '"', n) is not None
+
+
+def update_offered(button, reads):
+    """Whether the map offers an update, read `reads` times 3 s apart: True at the first read that
+    shows an offer, False when none does and a read showed the map (its Settings button, labelled
+    `button`), None when no read showed the map (a failed read, a dialog over it)."""
+    seen = False
+    for _ in range(reads):
+        time.sleep(3)
+        nodes = ui_nodes()
+        if any(has("Update available")(n) or has("Update ready")(n) for n in nodes):
+            return True
+        seen = seen or any(is_(button)(n) for n in nodes)
+    return False if seen else None
 
 
 def tap(node, what):
@@ -262,11 +301,10 @@ def main():
         if not refused:
             failures.append("tampered feed: the start-up check did not refuse it")
         find(is_("Settings"), 120, "the map screen")
-        time.sleep(3)
-        nodes = ui_nodes()
-        if not any(is_("Settings")(n) for n in nodes):
+        offered = update_offered("Settings", 1)
+        if offered is None:
             failures.append("tampered feed: the screen could not be read to check that nothing was offered")
-        elif any(has("Update available")(n) or has("Update ready")(n) for n in nodes):
+        elif offered:
             failures.append("tampered feed: an update was offered")
         tap(find(is_("Settings"), 120, "the Settings button"), "Settings")
         scroll_to(has("not signed with the Pubky Maps key"), "the refused feed's reason in Settings")
@@ -308,12 +346,11 @@ def main():
         if not wait_log(r"updates: automatic check: \S+ \(\d+\) is available", 120):
             failures.append("restart: no start-up check confirmed the kept update")
         find(is_("Settings, update ready"), 120, "the Settings button with its update dot after a restart")
-        for _ in range(2):
-            time.sleep(3)
-            nodes = ui_nodes()
-            if any(has("Update ready")(n) or has("Update available")(n) for n in nodes):
-                failures.append("restart: the update was offered again over the map after the dialog had offered it")
-                break
+        offered = update_offered("Settings, update ready", 2)
+        if offered is None:
+            failures.append("restart: the screen could not be read to check that the update was not offered again")
+        elif offered:
+            failures.append("restart: the update was offered again over the map after the dialog had offered it")
         tap(find(is_("Settings, update ready"), 30, "the Settings button with its dot"), "Settings")
         card = f"Pubky Maps {NEW_NAME} is ready"
         find(lambda n: has(card)(n) and not has(card + " to install")(n), 60,
@@ -359,7 +396,7 @@ def main():
                             "Android's Open button")
                 shot("3-android-installed")
                 tap(node, "Open")
-            except RuntimeError:
+            except Missing:
                 log("no Open button after the install; starting the app directly")
             if not wait_log(start_line, 60):
                 adb("shell", "am", "start", "-W", "-n", f"{PKG}/.android.MainActivity", timeout=120)
@@ -400,4 +437,5 @@ def main():
     log("ok: a tampered feed and a tampered APK are refused; the update installs over the app and keeps its data")
 
 
-main()
+if __name__ == "__main__":
+    main()
