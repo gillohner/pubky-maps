@@ -244,13 +244,14 @@ adb shell input keyevent KEYCODE_ENTER
 wait_for "Coordinates" 15 > /dev/null || fail "the old town's coordinates did not open a card"
 adb shell input keyevent KEYCODE_BACK
 xy=$(wait_for "Search here" 10) || fail "no search bar after the old town's coordinates"
-# The tiles of the view drawn, for the red the map itself has: the marks are search's red (#d93025).
+# The tiles of the view drawn, for the red the map itself has. The marks are search's red #d93025,
+# which the emulator's map draws as #c32b21 (90 %: run 46554763539, every mark's fill).
 sleep 5
 screenshot search-category-before
 # spots NAME: the red marks of screenshot NAME on the map under the bar and over the results' sheet,
-# left of the map's buttons: their count, then one "x y pixels" per spot. An 18 dp mark is ~500 red pixels
-# on the emulator's screen, less its glyph; a red speck of the base map is not one.
-spots() { python3 -I "$here/png_spots.py" "$out/$1.png" 0.03 0.14 0.82 0.5 '#d93025' 120; }
+# left of the map's buttons: their count, then one "x y pixels" per spot. An 18 dp mark is ~880 red pixels
+# on the emulator's screen (its glyph and outline white); a red speck of the base map is not one.
+spots() { python3 -I "$here/png_spots.py" "$out/$1.png" 0.03 0.14 0.82 0.5 '#c32b21' 120; }
 spots search-category-before > "$out/spots-before.txt" || fail "png_spots could not read search-category-before.png"
 before=$(head -1 "$out/spots-before.txt")
 adb shell input tap $xy
