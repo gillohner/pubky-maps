@@ -7,8 +7,8 @@
 # always with the app's User-Agent; presses Search, picks the result, goes back twice, opens typed
 # coordinates (no request), sees the picked place and the coordinates as recent searches, and finally
 # searches again from the typed point's view: each source is also asked for the view's box, and the
-# list titles the results outside it "Elsewhere"; panning the map then offers "Search this area",
-# whose tap asks each source once more for the new view.
+# list titles the results outside it "Elsewhere" (no scope chips: none is in view); panning the map
+# then offers "Search this area", whose tap asks each source once more for the new view.
 # Usage: emulator-search.sh <apk> <out dir>
 set -euo pipefail
 
@@ -217,6 +217,11 @@ for path in ('/api', '/v1/search'):
         # The view around the typed point at zoom 16: a few hundred metres, holding the point.
         assert w < 8.54 < e and s < 47.37 < n and e - w < 0.05, f'{path} view box {box} is not the map in view'
 print('area search requests:', len(asked))" "$log" "$lines_before" || fail "the area search did not ask for the view"
+
+# No scope chips: every result is elsewhere (the map's fit moves to them), so "This area" would list
+# none of the places on screen and "Everywhere" the same list.
+dump=$(dump_ui "scope")
+if centre_of "$dump" "This area" > /dev/null; then fail "scope chips offered with every result elsewhere"; fi
 
 # Search this area: the map has fitted Kunsthaus; a swipe across the map above the half-open sheet
 # pans it east, the map offers "Search this area", and its tap asks each source once more, near the

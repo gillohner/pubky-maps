@@ -1063,4 +1063,204 @@ class SearchControllerTest {
             c.closeCard()
             assertTrue(c.state.value.canSearchThisArea)
         }
+
+    @Test
+    fun aScopeListsTheAnswersAgainWithoutAskingOrMovingTheMap() =
+        runTest {
+            val c = cafeResultsOnTheMap()
+            val areaFirst = c.state.value.results
+            assertTrue(c.state.value.offersScope)
+            assertTrue(areaFirst.any { it.inView == false })
+
+            c.setScope(SearchScope.ThisArea)
+            val inArea = c.state.value.results
+            assertEquals(areaFirst.filter { it.inView == true }, inArea)
+            assertEquals(SearchScope.ThisArea, c.state.value.scope)
+            // Still offered, so the pick can be undone though nothing elsewhere is listed now.
+            assertTrue(c.state.value.offersScope)
+
+            c.setScope(SearchScope.Everywhere)
+            val everywhere = c.state.value.results
+            assertEquals(areaFirst.map { it.place.uri }.toSet(), everywhere.map { it.place.uri }.toSet())
+            assertTrue(everywhere.take(4).any { it.inView == false }, everywhere.map { it.place.title }.toString())
+
+            c.setScope(SearchScope.AreaFirst)
+            assertEquals(areaFirst, c.state.value.results)
+            advanceUntilIdle()
+            assertEquals(emptyList<String>(), search.photonQueries)
+            assertEquals(emptyList<GeoBox?>(), search.pinakesWithin)
+            assertNull(c.state.value.resultsToFit)
+            assertEquals(SearchMode.Results, c.state.value.mode)
+        }
+
+    @Test
+    fun thePickedScopeHoldsForTheNextSearchesUntilSearchCloses() =
+        runTest {
+            val c = cafeResultsOnTheMap()
+            c.setScope(SearchScope.ThisArea)
+            // Picked before the answers come: they list for it.
+            c.startEditing()
+            c.onQueryChange("cafes", Fixtures.oldTownArea)
+            advanceUntilIdle()
+            val rows = c.state.value.results
+            assertTrue(rows.isNotEmpty() && rows.all { it.inView == true }, rows.map { it.place.title to it.inView }.toString())
+            c.clearQuery()
+            assertEquals(SearchScope.ThisArea, c.state.value.scope)
+            c.mapMovedByUser()
+            c.onQueryChange("cafe", Fixtures.oldTownArea)
+            c.submit(Fixtures.oldTownArea)
+            advanceUntilIdle()
+            c.mapMovedByUser()
+            c.searchThisArea(pannedArea)
+            advanceUntilIdle()
+            val inPanned = c.state.value.results
+            assertTrue(inPanned.isNotEmpty() && inPanned.all { it.inView == true }, inPanned.map { it.place.title }.toString())
+            c.close()
+            assertEquals(SearchScope.AreaFirst, c.state.value.scope)
+            assertFalse(c.state.value.offersScope)
+        }
+
+    /** A view in Bern: the old town's cafés are all elsewhere. */
+    private val bern =
+        Fixtures.oldTownArea.copy(
+            centre = GeoPoint(46.948, 7.447),
+            view = GeoBox(west = 7.44, south = 46.944, east = 7.454, north = 46.952),
+        )
+
+    @Test
+    fun nothingInTheAreaSaysSoAndKeepsTheChips() =
+        runTest {
+            val c = cafeResultsOnTheMap()
+            c.setScope(SearchScope.ThisArea)
+            c.startEditing()
+            c.onQueryChange("cafes", bern)
+            c.submit(bern)
+            advanceUntilIdle()
+            assertEquals(emptyList(), c.state.value.results)
+            assertEquals(SearchMode.Results, c.state.value.mode)
+            assertTrue(c.state.value.offersScope)
+            assertEquals("Nothing in this area matches “cafes”", statusLine(c.state.value))
+            // Typing again and Back return to these results, not out of search.
+            c.startEditing()
+            assertTrue(c.back())
+            assertEquals(SearchMode.Results, c.state.value.mode)
+            // Nothing listed, nothing fitted: the chips still must not fly the map off to the places elsewhere.
+            c.setScope(SearchScope.Everywhere)
+            val rows = c.state.value.results
+            assertTrue(rows.isNotEmpty() && rows.all { it.inView == false })
+            assertNull(c.state.value.resultsToFit)
+            c.setScope(SearchScope.AreaFirst)
+            assertEquals(
+                rows.map { it.place.uri }.toSet(),
+                c.state.value.results
+                    .map { it.place.uri }
+                    .toSet(),
+            )
+            assertNull(c.state.value.resultsToFit)
+            // The map stayed on the area: the chips stay too, so This area can be picked again.
+            assertTrue(c.state.value.offersScope)
+            c.setScope(SearchScope.ThisArea)
+            assertEquals(emptyList(), c.state.value.results)
+        }
+
+    @Test
+    fun chipsKeptAfterAnUnpickGoWithTheNextText() =
+        runTest {
+            val c = cafeResultsOnTheMap()
+            c.setScope(SearchScope.ThisArea)
+            c.startEditing()
+            c.onQueryChange("cafes", bern)
+            c.submit(bern)
+            advanceUntilIdle()
+            c.setScope(SearchScope.AreaFirst)
+            assertTrue(c.state.value.offersScope)
+            // A new text searched with every result elsewhere: no pick, no chips, and its fit moves the map.
+            c.startEditing()
+            c.onQueryChange("cafe", bern)
+            c.submit(bern)
+            advanceUntilIdle()
+            assertTrue(
+                c.state.value.results
+                    .all { it.inView == false },
+            )
+            assertFalse(c.state.value.offersScope)
+            assertNotNull(c.state.value.resultsToFit)
+            // The same text searched again later is a new search too: a chip tapped for it, another text, it again.
+            c.resultsFitted("cafe")
+            c.setScope(SearchScope.ThisArea)
+            c.setScope(SearchScope.AreaFirst)
+            assertTrue(c.state.value.offersScope)
+            for (text in listOf("cafes", "cafe")) {
+                c.startEditing()
+                c.onQueryChange(text, bern)
+                c.submit(bern)
+                advanceUntilIdle()
+            }
+            assertEquals("cafe", c.state.value.resultsQuery)
+            assertFalse(c.state.value.offersScope)
+        }
+
+    @Test
+    fun aChipTappedWhileTypingLeavesTheFitToSearch() =
+        runTest {
+            val c = oldTownSearch()
+            c.startEditing()
+            c.onQueryChange("cafe", Fixtures.oldTownArea)
+            advanceUntilIdle()
+            assertEquals(SearchMode.Editing, c.state.value.mode)
+            assertTrue(c.state.value.offersScope)
+            c.setScope(SearchScope.Everywhere)
+            c.submit(Fixtures.oldTownArea)
+            advanceUntilIdle()
+            assertEquals(SearchMode.Results, c.state.value.mode)
+            assertNotNull(c.state.value.resultsToFit)
+        }
+
+    @Test
+    fun aLonePlaceInThisAreaKeepsTheListAndItsChips() =
+        runTest {
+            // The panned view holds one of the cafés, the others are elsewhere.
+            val c = cafeResultsOnTheMap()
+            c.setScope(SearchScope.ThisArea)
+            c.startEditing()
+            c.onQueryChange("cafes", pannedArea)
+            c.submit(pannedArea)
+            advanceUntilIdle()
+            val rows = c.state.value.results
+            assertEquals(1, rows.size, rows.map { it.place.title }.toString())
+            // Search does not open it as it opens a lone result: the list stays with its chips.
+            assertEquals(SearchMode.Results, c.state.value.mode)
+            assertTrue(c.state.value.offersScope)
+            c.select(rows.single())
+            c.closeCard()
+            assertEquals(SearchMode.Results, c.state.value.mode)
+            assertEquals(SearchScope.ThisArea, c.state.value.scope)
+        }
+
+    @Test
+    fun noChipsWhereAScopeWouldChangeNothing() =
+        runTest {
+            val c = oldTownSearch()
+            // No view known: one list whatever the scope.
+            c.onQueryChange("cafe", Fixtures.oldTownArea.copy(view = null))
+            advanceUntilIdle()
+            assertTrue(
+                c.state.value.results
+                    .isNotEmpty(),
+            )
+            assertFalse(c.state.value.offersScope)
+            // Typed coordinates: no source asked.
+            c.onQueryChange("47.37, 8.54", area)
+            assertFalse(c.state.value.offersScope)
+            // Every result in view: This area and Everywhere list the same.
+            search.fixture = "cafe-oldtown-view"
+            search.viewFixture = "cafe-oldtown-view"
+            c.onQueryChange("cafes", Fixtures.oldTownArea)
+            advanceUntilIdle()
+            assertTrue(
+                c.state.value.results
+                    .all { it.inView == true },
+            )
+            assertFalse(c.state.value.offersScope)
+        }
 }
