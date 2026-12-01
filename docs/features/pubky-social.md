@@ -30,7 +30,7 @@ See [Architecture](../architecture.md#the-rust-core) for how the Rust core does 
 
 The Account page shows your Profile name, Tags and Bookmarks. They are kept on the phone, so they
 stay readable offline. A Tag or Bookmark row opens its place on the map, as a row of the Bookmarks
-page does.
+page does. A row's place and Tag take up to two lines each before they end in "…".
 
 Its Tags and Bookmarks are those on places: map links and web pages (the core's `mayBeMapPlace`).
 These are not listed or counted:
@@ -134,6 +134,9 @@ The **Bookmarks** screen opens from the search page.
   Bookmarks.
 - The screen shows each place's summary under its name, also for the places in collections. Two
   same-named places with the same summary (or none) are told apart by their points.
+- A place's or collection's name takes up to two lines and a summary up to three before they end in
+  "…", so at the largest font a place without a name keeps its number ("OpenStreetMap relation
+  1682248") and a summary its street.
 
 Left out of the Bookmarked places:
 

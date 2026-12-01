@@ -1,0 +1,209 @@
+package to.pubky.maps.android
+
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.unit.Density
+import com.github.takahirom.roborazzi.captureRoboImage
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+import to.pubky.maps.account.AccountScreen
+import to.pubky.maps.account.AccountState
+import to.pubky.maps.account.AccountUser
+import to.pubky.maps.account.Connection
+import to.pubky.maps.account.accountPlaceLabel
+import to.pubky.maps.cache.CachedAccount
+import to.pubky.maps.cache.CachedBookmark
+import to.pubky.maps.cache.CachedTag
+import to.pubky.maps.links.GeoPoint
+import to.pubky.maps.ui.PubkyMapsTheme
+import to.pubky.maps.write.Kept
+import to.pubky.maps.write.OwnList
+import to.pubky.maps.write.SavedRow
+import to.pubky.maps.write.SavedScreen
+import to.pubky.maps.write.SavedScreenState
+
+private const val RELATION = "https://www.openstreetmap.org/relation/1682248"
+private const val RELATION_TEXT = "OpenStreetMap relation 1682248"
+private const val COOP = "https://www.openstreetmap.org/node/1"
+private const val COOP_LINE = "Supermarket · Bahnhofbrücke 1, 8001 Zürich"
+private const val LONG_COLLECTION = "Coffee in the Altstadt and Niederdorf"
+
+/**
+ * At Android's largest font (200 %) on a phone, a row of the Account page, the Bookmarks page, its
+ * Bookmarked places page and a collection's page shows a place's or collection's name and its
+ * what-and-where line whole, on two lines, instead of cutting them at one line: a place the phone
+ * knows no name for is told from another only by the number at the end of its name.
+ */
+@RunWith(RobolectricTestRunner::class)
+@Config(qualifiers = "w412dp-h915dp-notnight-mdpi")
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+class PlaceRowsLargeFontTest {
+    @get:Rule
+    val compose = createComposeRule()
+
+    private fun show(content: @Composable () -> Unit) {
+        compose.setContent {
+            val density = LocalDensity.current
+            CompositionLocalProvider(LocalDensity provides Density(density.density, 2f)) {
+                PubkyMapsTheme { content() }
+            }
+        }
+        compose.waitForIdle()
+    }
+
+    /** The text layout of every [text] on the screen. */
+    private fun layoutsOf(text: String): List<TextLayoutResult> =
+        compose.onAllNodesWithText(text, useUnmergedTree = true).fetchSemanticsNodes().map { node ->
+            val results = mutableListOf<TextLayoutResult>()
+            node.config[SemanticsActions.GetTextLayoutResult].action?.invoke(results)
+            results.single()
+        }
+
+    /**
+     * Each of the [times] rows showing [text] draws it whole, no line of it ending in "…", on more
+     * than one line (on one, it would fit at 200 % and this would check nothing).
+     */
+    private fun assertWholeOnMoreLines(
+        text: String,
+        times: Int = 1,
+    ) {
+        val layouts = layoutsOf(text)
+        assertEquals("rows showing $text", times, layouts.size)
+        for (layout in layouts) {
+            assertFalse("$text is cut", layout.didOverflowHeight || (0 until layout.lineCount).any(layout::isLineEllipsized))
+            assertTrue("$text fits one line at 200 %, so this checks nothing", layout.lineCount > 1)
+        }
+    }
+
+    private val user = AccountUser("8pinxxgqs41n4aididenw5apqp1urfmzdztr8jt4abrkdn435ewo", "Ada Lovelace")
+
+    @Composable
+    private fun Account() {
+        AccountScreen(
+            state =
+                AccountState.SignedIn(
+                    user,
+                    CachedAccount(
+                        publicKey = user.publicKey,
+                        name = user.name,
+                        refreshedAt = 1,
+                        tags = listOf(CachedTag("/pub/social/v1/tags/1.json", RELATION, "quiet", 1)),
+                        bookmarks =
+                            listOf(
+                                CachedBookmark("/priv/social/v1/bookmarks/a.json", "https://www.openstreetmap.org/node/2405123"),
+                                CachedBookmark("/priv/social/v1/bookmarks/b.json", RELATION),
+                            ),
+                    ),
+                    Connection.Online,
+                ),
+            ringOnThisPhone = false,
+            onSignIn = {},
+            onOpenRing = {},
+            onCancelSignIn = {},
+            onRefresh = {},
+            onSignOut = {},
+            onBack = {},
+            placeLabel = { place ->
+                accountPlaceLabel(place, mapOf("https://www.openstreetmap.org/node/2405123" to "Café Henrici"), normalize = { it })
+            },
+            onOpenPlace = {},
+        )
+    }
+
+    private val collection =
+        OwnList("phone:1", Kept.Phone, LONG_COLLECTION, listOf(RELATION, COOP), names = mapOf(COOP to "Coop"))
+
+    @Composable
+    private fun Bookmarks() {
+        SavedScreen(
+            SavedScreenState(
+                places =
+                    listOf(
+                        SavedRow(RELATION, null, Kept.Private),
+                        SavedRow(COOP, "Coop", Kept.Private, point = GeoPoint(47.37586, 8.54253), summary = COOP_LINE),
+                    ),
+                lists = listOf(collection),
+                summaries = mapOf(COOP to COOP_LINE),
+                signedIn = true,
+            ),
+            onOpen = { _, _ -> },
+            onBack = {},
+        )
+    }
+
+    @Test
+    fun theAccountPageShowsAPlaceWithoutANameWhole() {
+        show { Account() }
+        // The tag's place and the bookmark: only the number tells them from another relation.
+        assertWholeOnMoreLines(RELATION_TEXT, times = 2)
+    }
+
+    @Test
+    fun theBookmarksPageShowsACollectionsLongNameWhole() {
+        show { Bookmarks() }
+        assertWholeOnMoreLines(LONG_COLLECTION)
+    }
+
+    @Test
+    fun theBookmarkedPlacesPageShowsANameAndItsLineWhole() {
+        show { Bookmarks() }
+        compose.onNodeWithText("Bookmarked places").performClick()
+        compose.waitForIdle()
+        assertWholeOnMoreLines(RELATION_TEXT)
+        assertWholeOnMoreLines(COOP_LINE)
+    }
+
+    @Test
+    fun aCollectionsPageShowsANameAndItsLineWhole() {
+        show { Bookmarks() }
+        compose.onNodeWithText(LONG_COLLECTION).performClick()
+        compose.waitForIdle()
+        assertWholeOnMoreLines(RELATION_TEXT)
+        assertWholeOnMoreLines(COOP_LINE)
+    }
+
+    @Test
+    fun bookmarkedPlacesLargeFontPhoneLight() {
+        show { Bookmarks() }
+        compose.onNodeWithText("Bookmarked places").performClick()
+        compose.waitForIdle()
+        compose.onRoot().captureRoboImage("screenshots/write-saved-bookmarks-open-large-font-phone-light.png")
+    }
+
+    @Test
+    @Config(qualifiers = "w412dp-h915dp-night-mdpi")
+    fun bookmarkedPlacesLargeFontPhoneDark() {
+        show { Bookmarks() }
+        compose.onNodeWithText("Bookmarked places").performClick()
+        compose.waitForIdle()
+        compose.onRoot().captureRoboImage("screenshots/write-saved-bookmarks-open-large-font-phone-dark.png")
+    }
+
+    @Test
+    fun signedInLargeFontPhoneLight() {
+        show { Account() }
+        compose.onRoot().captureRoboImage("screenshots/signed-in-large-font-phone-light.png")
+    }
+
+    @Test
+    @Config(qualifiers = "w412dp-h915dp-night-mdpi")
+    fun signedInLargeFontPhoneDark() {
+        show { Account() }
+        compose.onRoot().captureRoboImage("screenshots/signed-in-large-font-phone-dark.png")
+    }
+}
