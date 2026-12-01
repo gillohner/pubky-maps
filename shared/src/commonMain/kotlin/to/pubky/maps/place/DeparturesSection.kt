@@ -77,7 +77,7 @@ internal fun DeparturesSection(
             with(density) {
                 (departures.maxOfOrNull { measurer.measure(it.line, badgeStyle, maxLines = 1).size.width } ?: 0).toDp()
             } + BadgePadding * 2
-        departures.forEach { DepartureRow(it, nowSeconds, context.timeZone, badgeStyle, badgeWidth) }
+        departures.forEach { DepartureRow(it, nowSeconds, TIMETABLE_ZONE, badgeStyle, badgeWidth) }
         Column(Modifier.padding(horizontal = 16.dp)) {
             if (state.failed) SmallText("Not updated: can't reach the timetable")
             LicenceLine("Timetable: opentransportdata.swiss", TIMETABLE_TERMS, onOpenLink)
@@ -121,9 +121,7 @@ private fun DepartureRow(
                 Text(
                     buildAnnotatedString {
                         append(clockTime(departure.planned, zone))
-                        if (late !=
-                            null
-                        ) {
+                        if (late != null) {
                             withStyle(SpanStyle(color = lateColour, fontWeight = FontWeight.Medium)) { append("\u00A0+$late") }
                         }
                     },
@@ -199,6 +197,13 @@ internal fun clockTime(
     val time = Instant.fromEpochSeconds(epochSeconds).toLocalDateTime(zone)
     return "${time.hour.toString().padStart(2, '0')}:${time.minute.toString().padStart(2, '0')}"
 }
+
+/**
+ * The zone the departures' times are told in: the Swiss timetable's, whatever the phone's is, so a
+ * phone set to another zone (or looking at Zürich from abroad) reads the times on the stop's signs.
+ * The minutes until a departure do not depend on it.
+ */
+internal val TIMETABLE_ZONE: TimeZone = TimeZone.of("Europe/Zurich")
 
 private val BadgePadding = 6.dp
 

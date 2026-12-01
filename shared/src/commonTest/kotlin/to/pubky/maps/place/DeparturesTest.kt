@@ -15,7 +15,6 @@ import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
-import kotlinx.datetime.TimeZone
 import okio.FileSystem
 import okio.Path.Companion.toPath
 import to.pubky.maps.links.GeoPoint
@@ -178,10 +177,11 @@ class DeparturesTest {
 
     @Test
     fun aDepartureSaysWhenItLeavesForTheEyeAndForTalkBack() {
-        val zone = TimeZone.of("Europe/Zurich")
         // 2026-12-01 13:47 UTC is 14:47 in Zürich.
         val s2 = Departure("S2", "Ziegelbrücke", 1796132820, delay = 2, platform = "32")
-        assertEquals("14:47", clockTime(s2.planned, zone))
+        assertEquals("14:47", clockTime(s2.planned, TIMETABLE_ZONE))
+        // The timetable's zone keeps Zürich's summer time: 2026-07-01 10:00 UTC is 12:00 there.
+        assertEquals("12:00", clockTime(1782900000, TIMETABLE_ZONE))
         assertEquals("5 min", minutesUntil(s2, 1796132820 - 3 * 60))
         assertNull(minutesUntil(s2, 1796132820 - 70 * 60))
         // The minutes between the clock times, whatever second of the minute it is: at 14:45:40 and
@@ -192,11 +192,11 @@ class DeparturesTest {
         assertEquals("Now", minutesUntil(s2, 1796132820 + 2 * 60 + 30))
         assertEquals(
             "S2 to Ziegelbrücke at 14:47, 2 minutes late, platform 32, in 5 min",
-            departureDescription(s2, 1796132820 - 3 * 60, zone),
+            departureDescription(s2, 1796132820 - 3 * 60, TIMETABLE_ZONE),
         )
         assertEquals(
             "Tram 3 to Zürich, Klusplatz at 14:47, leaving now",
-            departureDescription(Departure("Tram 3", "Zürich, Klusplatz", 1796132820, delay = 0), 1796132820, zone),
+            departureDescription(Departure("Tram 3", "Zürich, Klusplatz", 1796132820, delay = 0), 1796132820, TIMETABLE_ZONE),
         )
     }
 
