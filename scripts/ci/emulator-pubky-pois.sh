@@ -10,7 +10,8 @@
 # the schema's layer is used, and there is no icon of the style's) it is a teal badge with its
 # kind's glyph: checked by the badge's teal at the centre. A tap at the badge opens the
 # place's page (a dot or the map's own icon there would open it too: this checks that the badge
-# leaves the page reachable). The name under the badge is checked for its teal, and every places
+# leaves the page reachable). The name under the badge is checked for its teal and for the base
+# map's labels in its way giving way (expect_name_wins), and every places
 # request for Pinakes' referenced filter. Zoomed out to 13, where the tiles hold only stations, halts
 # and ferry terminals as points of interest, Zürich Hauptbahnhof (node 1236383343, a recorded Pinakes
 # place) is highlighted too: the style's own train icon in the teal ring, where it was a dot before.
@@ -162,6 +163,47 @@ print(sum(float(subprocess.check_output([sys.executable, "-I", f"{here}/png_stat
         fail "the Conditorei Schober's name is not drawn in the Pubky teal ($2; share of $shade, $as_drawn or $as_drawn_bare: $share)"
 }
 
+# expect_name_wins SHADE NAME: the name is drawn (expect_name) and the base map's labels in its way
+# gave way: the highlight is placed before every label of the base map (MapPubkyPois.kt), so a road
+# name ('Wühre' and 'Storchengasse' cross the row) or a point's name there is left out. Only label
+# colours are counted, not the base map's icons. The CI emulator draws the base map's names with no
+# green (the green channel of a layer with no icon colour, see expect_name): Liberty's come out
+# ~#b00080 and #600060, OpenFreeMap Dark's ~#400040 to #900090; the highlight's name has its icon
+# colour's green (#00895c, #4d89ac) and is not counted, nor are roads, buildings, water or icons.
+# Counted in the name's row: a map whose labels gave way had 0 % (light and dark); one that drew
+# 'Wühre', 'Storchengasse' or 'Café Wühre' over or instead of the name 1.3-4.5 %. The bar is 0.2 %.
+# The same colours have to cover some of the whole map (0.1 %; the settled maps had 1-2.5 %): a renderer
+# that draws the labels in their own colours would otherwise pass this check unseen.
+expect_name_wins() {
+    local shares row map
+    expect_name "$1" "$2"
+    shares=$(python3 -I -c '
+import sys
+sys.path.insert(0, sys.argv[1])
+import png_stats
+width, height, bpp, rows = png_stats.read_png(sys.argv[2])
+def label(px):
+    r, g, b = px
+    return g <= 0x20 and r >= 0x30 and b >= 0x30
+def share(left, top, right, bottom, step):
+    hits = total = 0
+    for y in range(int(top * height), int(bottom * height), step):
+        row = rows[y]
+        for x in range(int(left * width), int(right * width), step):
+            total += 1
+            hits += label(row[x * bpp : x * bpp + 3])
+    return hits / total
+# The name row, and the map between the search bar and the attribution.
+print(f"{share(0.36, 0.515, 0.64, 0.533, 1):.4f} {share(0, 0.1, 1, 0.94, 2):.4f}")
+' "$here" "$out/$2.png") || fail "png_stats could not read $2.png"
+    read -r row map <<< "$shares"
+    echo "$2: base map label share in the name's row $row, on the map $map"
+    python3 -I -c "import sys; sys.exit(0 if float(sys.argv[1]) >= 0.001 else 1)" "$map" ||
+        fail "the base map's labels are not drawn in the colours this check counts ($2; their share of the map: $map)"
+    python3 -I -c "import sys; sys.exit(0 if float(sys.argv[1]) <= 0.002 else 1)" "$row" ||
+        fail "the base map's labels do not give way to the Conditorei Schober's name ($2; share of their colours in its row: $row)"
+}
+
 # expect_dense NAME: the base map's own points of interest are drawn from zoom 16 (PoiDensity.kt),
 # not only the ranks Liberty draws there (1-19: stations, schools, a few shops). Liberty's food and
 # drink icons are orange (#D97200) and its shop icons purple (#5D60BE); in the old town at 16 they
@@ -249,7 +291,8 @@ again() {
 adb shell cmd uimode night no
 open_at pois-z16-light 16
 again pois-z16-light expect_ring pois-z16-light
-expect_name '#00695c' pois-z16-light
+# The name is placed after the icon, once the map has laid out its labels again around the highlight.
+again pois-z16-light expect_name_wins '#00695c' pois-z16-light
 expect_dense pois-z16-light
 open_at pois-z14-light 14
 open_at pois-z13-station 13 47.3781008 8.5393635
@@ -260,7 +303,7 @@ adb shell cmd uimode night yes
 open_at pois-z16-dark 16
 # As on the light map, ~400 points of interest per screen now: the highlight waits for the map to be idle.
 again pois-z16-dark expect_badge pois-z16-dark
-expect_name '#4db6ac' pois-z16-dark
+again pois-z16-dark expect_name_wins '#4db6ac' pois-z16-dark
 expect_dense pois-z16-dark
 adb shell cmd uimode night no
 
