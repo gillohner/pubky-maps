@@ -213,7 +213,7 @@ fun SearchList(
         val firstKey =
             when {
                 shownRecents != null -> null
-                state.results.isNotEmpty() -> resultKey(state.results.first())
+                state.listed.isNotEmpty() -> resultKey(state.listed.first())
                 state.offersScope && statusLine(state) != null -> STATUS_KEY
                 else -> null
             }
@@ -252,14 +252,14 @@ fun SearchList(
                 )
             }
         } else {
-            for (group in resultGroups(state.results, state.scope)) {
+            for (group in resultGroups(state.listed, state.scope)) {
                 group.title?.let { title -> item(key = "group:$title") { ListTitle(title) } }
                 items(group.results, key = ::resultKey) { result ->
                     ResultRow(result, userLocation, now, selected = result == state.selected) { actions.onSelect(result) }
                 }
             }
             // The list may cover the map and its credits: the results' sources are named under them.
-            if (state.results.isNotEmpty() && credits.isNotEmpty()) item(key = "credits") { CreditsLine(credits) }
+            if (state.listed.isNotEmpty() && credits.isNotEmpty()) item(key = "credits") { CreditsLine(credits) }
         }
     }
 }
@@ -384,7 +384,7 @@ internal fun recentsFor(
     recents: List<RecentSearch>,
 ): List<RecentSearch>? {
     val text = state.query.trim()
-    if (state.results.isNotEmpty() || state.photon != SourceState.Idle || state.pinakes != SourceState.Idle) return null
+    if (state.listed.isNotEmpty() || state.photon != SourceState.Idle || state.pinakes != SourceState.Idle) return null
     if (text.isEmpty()) return recents
     if (text.length >= SearchController.MIN_QUERY_LENGTH) return null
     val prefix = normalizeForMatch(text)
@@ -397,7 +397,7 @@ internal fun recentsFor(
 internal fun statusLine(state: SearchState): String? =
     when {
         state.offline && state.offlineMaps == SourceState.Answered -> {
-            if (state.results.isEmpty() && state.resultsAreCurrent) {
+            if (state.listed.isEmpty() && state.resultsAreCurrent) {
                 if (state.scope == SearchScope.ThisArea && state.resultsViewKnown) {
                     "Search is offline, and nothing in this area of your offline maps matches “${state.query.trim()}”."
                 } else {
@@ -426,7 +426,7 @@ internal fun statusLine(state: SearchState): String? =
 
         !state.searching &&
             state.resultsAreCurrent &&
-            state.results.isEmpty() &&
+            state.listed.isEmpty() &&
             (state.photon == SourceState.Answered || state.pinakes == SourceState.Answered) -> {
             // A category's places in view are on the map, from its tiles (CategoryPins), list or not.
             if (state.categoryOnMap != null) {

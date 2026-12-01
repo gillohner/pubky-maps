@@ -10,7 +10,8 @@
 # list titles the results outside it "Elsewhere" (no scope chips: none is in view); panning the map
 # then offers "Search this area", whose tap asks each source once more for the new view. Last,
 # "cafe" over the old town marks the base map's cafés in view (png_spots.py counts the red marks)
-# and a mark's tap opens its café; "restaurants" at zoom 14 marks some without two touching.
+# and lists them as rows, a mark's tap and a row's tap each open its café; "restaurants" at zoom 14
+# marks and lists some, without two marks touching.
 # Usage: emulator-search.sh <apk> <out dir>
 set -euo pipefail
 
@@ -233,8 +234,9 @@ adb shell input keyevent KEYCODE_BACK
 wait_for "Search here" 10 > /dev/null || fail "back from the area search did not empty the bar"
 
 # A category: "cafe" marks every café of the base map's tiles in view (the fixtures answer it with no
-# result, so only the tiles' cafés can be on the map, and the list says the map marks them), and a
-# mark's tap opens that café's card; Back returns to the category's results. The
+# result, so only the tiles' cafés can be on the map) and lists them (rows "Café": the tiles give no
+# address), and a mark's tap opens that café's card; Back returns to the category's results, and a
+# row of a mark opens its café too. The
 # view: Zürich's old town at zoom 16 (typed coordinates), where the tiles hold dozens of cafés.
 xy=$(wait_for "Search here" 10) || fail "no search bar for the category search"
 adb shell input tap $xy
@@ -258,7 +260,12 @@ adb shell input tap $xy
 sleep 1
 adb shell input text cafe
 adb shell input keyevent KEYCODE_ENTER
-wait_for "Nothing to list for “cafe”: the map marks any in view." 30 > /dev/null || fail "the category search did not end"
+# The marks the map draws are the list's rows, once it has drawn them.
+wait_for "Café" 30 > /dev/null || fail "the category search lists none of the cafés the map marks"
+dump=$(dump_ui "category-list") || exit 1
+if centre_of "$dump" "Nothing to list for “cafe”: the map marks any in view." > /dev/null; then
+    fail "the category search lists the cafés the map marks and still says it has nothing to list (category-list.xml)"
+fi
 # The marks' layer comes with the answer and is drawn with the next frames of the software renderer:
 # taken again every 2 s, up to 12 s, until they are there.
 for take in 1 2 3 4 5 6; do
@@ -282,19 +289,35 @@ new = [s for s in spots if all(abs(s[0] - b[0]) > 20 or abs(s[1] - b[1]) > 20 fo
 one = sorted(new, key=lambda s: s[2])[len(new) // 2]
 print(one[0], one[1])" "$out/spots-before.txt" "$found") || fail "no café mark to tap"
 adb shell input tap $mark
+# The list's rows say "Café" too: the card is the one with a Close button.
 deadline=$((SECONDS + 15))
 while true; do
     dump=$(dump_ui "category-card") || exit 1
-    grep -qE 'text="Café( ·[^"]*)?"' "$dump" && break
+    grep -qE 'text="Café( ·[^"]*)?"' "$dump" && centre_of "$dump" "Close" > /dev/null && break
     ((SECONDS < deadline)) || fail "tapping a café's mark did not open its card (category-card.xml)"
     sleep 1
 done
-wait_for "Close" 5 > /dev/null || fail "the café's card has no Close button"
 screenshot search-category-card
 check_alive "category card"
-# Back: the category's results again, then the map.
+# Back: the category's results again, with the rows of its marks.
 adb shell input keyevent KEYCODE_BACK
-wait_for "Nothing to list for “cafe”: the map marks any in view." 10 > /dev/null || fail "back from the café did not return to the category's results"
+category_rows() {
+    local deadline=$((SECONDS + 10)) dump
+    while ((SECONDS < deadline)); do
+        dump=$(dump_ui "category-rows") || exit 1
+        if ! centre_of "$dump" "Close" > /dev/null && centre_of "$dump" "Café"; then return 0; fi
+        sleep 1
+    done
+    return 1
+}
+row=$(category_rows) || fail "back from the café did not return to the category's rows (category-rows.xml)"
+screenshot search-category-rows
+# A row of a mark opens its café's card, as its mark does.
+adb shell input tap $row
+wait_for "Close" 15 > /dev/null || fail "tapping a row of the cafés the map marks did not open its card"
+check_alive "category row card"
+adb shell input keyevent KEYCODE_BACK
+category_rows > /dev/null || fail "back from the café's row did not return to the category's rows"
 adb shell input keyevent KEYCODE_BACK
 wait_for "Search here" 10 > /dev/null || fail "back from the category search did not empty the bar"
 
@@ -317,7 +340,7 @@ adb shell input tap $xy
 sleep 1
 adb shell input text restaurants
 adb shell input keyevent KEYCODE_ENTER
-wait_for "Nothing to list for “restaurants”: the map marks any in view." 30 > /dev/null || fail "the crowded category search did not end"
+wait_for "Restaurant" 30 > /dev/null || fail "the crowded category search lists none of the restaurants the map marks"
 for take in 1 2 3 4 5 6; do
     sleep 2
     screenshot search-crowded

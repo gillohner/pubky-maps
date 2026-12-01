@@ -1,5 +1,9 @@
 package to.pubky.maps.map
 
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.receiveAsFlow
+import kotlinx.coroutines.flow.toList
+import kotlinx.coroutines.test.runTest
 import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.links.OsmId
 import to.pubky.maps.links.OsmType
@@ -144,4 +148,19 @@ class CategoryPinsTest {
         assertNull(categoryPinResult(null, mapOf("name" to "Cafe", "subclass" to "cafe"), 47.37, 8.54))
         assertEquals(listOf(OsmTag("amenity", "cafe")), cafes.tags)
     }
+
+    @Test
+    fun theMarksAreReadAtOnceAndEachTimeTheMapIsIdleLeavingOutReadsThatCannotTell() =
+        runTest {
+            val idle = Channel<Unit>(Channel.UNLIMITED)
+            val cafe =
+                categoryPinResult(893293243L * 10 + 1, mapOf("name" to "Cafe Neumärt", "subclass" to "cafe"), 47.372784, 8.546731)!!
+            // At once: no layer of the marks yet; then idle with one mark, then the style changing.
+            val reads = ArrayDeque(listOf(null, listOf(cafe), null))
+            repeat(2) { idle.send(Unit) }
+            idle.close()
+            val got = categoryMarkReads(idle.receiveAsFlow()) { reads.removeFirst() }.toList()
+            assertEquals(listOf(listOf(cafe)), got)
+            assertTrue(reads.isEmpty())
+        }
 }

@@ -1334,4 +1334,190 @@ class SearchControllerTest {
             )
             assertFalse(c.state.value.offersScope)
         }
+
+    /** A café the map's tiles mark at [lat], [lon] for a search for cafés ([SearchController.mapMarked]). */
+    private fun mark(
+        node: Long,
+        name: String,
+        lat: Double,
+        lon: Double,
+    ) = SearchResult(
+        PlaceRef(
+            uri = "https://www.openstreetmap.org/node/$node",
+            name = name,
+            point = GeoPoint(lat, lon),
+            osm = OsmId(OsmType.Node, node),
+            source = PlaceSource.Map,
+            category = "Café",
+        ),
+        kind = PlaceKind.Food,
+        inView = true,
+    )
+
+    // In the old town's view: near its centre (47.3725, 8.544), farther out, and outside it.
+    private val nearMark = mark(1, "Café Nahe", 47.3726, 8.5441)
+    private val farMark = mark(2, "Café Weiter", 47.3700, 8.5422)
+    private val outsideMark = mark(3, "Café Draussen", 47.3800, 8.5500)
+
+    // Café Zähringer, which Photon lists, as the map's tiles hold it.
+    private val listedMark = mark(288340413, "Café Zähringer", 47.3735998, 8.5447955)
+
+    @Test
+    fun aKindOfPlaceListsThePlacesTheMapMarksInTheAreaSearchedAfterThoseInView() =
+        runTest {
+            val c = oldTownSearch()
+            c.startEditing()
+            c.onQueryChange("cafe", Fixtures.oldTownArea)
+            c.submit(Fixtures.oldTownArea)
+            advanceUntilIdle()
+            val results = c.state.value.results
+            c.mapMarked("cafe", listOf(farMark, outsideMark, listedMark, nearMark, nearMark))
+            val s = c.state.value
+            // Outside the view searched, or listed already (once from each tile it lies on): no row.
+            assertEquals(listOf(nearMark, farMark), s.marked)
+            assertEquals(results + listOf(nearMark, farMark), s.listed)
+            // The list's "In this area" ends with them, nearest the centre first; "Elsewhere" follows.
+            val groups = resultGroups(s.listed, s.scope)
+            assertEquals(IN_THIS_AREA, groups.first().title)
+            assertEquals(
+                listOf("Café Nahe", "Café Weiter"),
+                groups
+                    .first()
+                    .results
+                    .takeLast(2)
+                    .map { it.place.title },
+            )
+            assertEquals(ELSEWHERE, groups.last().title)
+            assertTrue(groups.last().results.none { it.place.source == PlaceSource.Map })
+            // The map's pins stay those of the results: the marks keep their own marks.
+            assertEquals(results, s.results)
+            // This area lists them too; Everywhere, the best matches wherever they are, does not.
+            c.setScope(SearchScope.ThisArea)
+            assertEquals(
+                listOf("Café Nahe", "Café Weiter"),
+                c.state.value.listed
+                    .takeLast(2)
+                    .map { it.place.title },
+            )
+            c.setScope(SearchScope.Everywhere)
+            assertEquals(c.state.value.results, c.state.value.listed)
+        }
+
+    @Test
+    fun marksInViewOfferTheChipsWhenEveryResultIsElsewhere() =
+        runTest {
+            // Photon lists only cafés outside this small view of the old town (cafe-oldtown's near answer).
+            search.fixture = "cafe-oldtown"
+            search.viewDown = true
+            search.pinakesEmpty = true
+            val c = controller()
+            val view = GeoBox(west = 8.5435, south = 47.3722, east = 8.5445, north = 47.3728)
+            val small = SearchArea(centre = GeoPoint(47.3725, 8.544), zoom = 18.0, halfDiagonalMeters = 50.0, view = view)
+            c.startEditing()
+            c.onQueryChange("cafe", small)
+            c.submit(small)
+            advanceUntilIdle()
+            val results = c.state.value.results
+            assertTrue(results.isNotEmpty() && results.all { it.inView == false })
+            assertFalse(c.state.value.offersScope)
+            c.mapMarked("cafe", listOf(nearMark))
+            // "This area" now lists the café the map marks there.
+            assertTrue(c.state.value.offersScope)
+            assertEquals(IN_THIS_AREA, resultGroups(c.state.value.listed, c.state.value.scope).first().title)
+        }
+
+    @Test
+    fun theMarksListedStayOnceTheUserMovesTheMapUntilTheAreaIsSearchedAgain() =
+        runTest {
+            val c = oldTownSearch()
+            c.startEditing()
+            c.onQueryChange("cafe", Fixtures.oldTownArea)
+            c.submit(Fixtures.oldTownArea)
+            advanceUntilIdle()
+            c.mapMarked("cafe", listOf(farMark))
+            // The map's own fit draws other marks (zoomed in, fewer are in view): they add rows, none go.
+            c.mapMarked("cafe", listOf(nearMark))
+            assertEquals(listOf(nearMark, farMark), c.state.value.marked)
+            // A pan: the marks of the new view are not those of the area searched.
+            c.mapMovedByUser()
+            c.mapMarked("cafe", listOf(nearMark, mark(4, "Café Neu", 47.3725, 8.5445)))
+            assertEquals(listOf(nearMark, farMark), c.state.value.marked)
+            // Search this area, the map moved north: its view's marks, nearest its centre; the old ones
+            // in it stay listed, those outside it go.
+            val north = GeoBox(west = 8.5418, south = 47.3712, east = 8.5462, north = 47.3778)
+            val northArea = SearchArea(centre = GeoPoint(47.3745, 8.544), zoom = 16.0, halfDiagonalMeters = 400.0, view = north)
+            c.searchThisArea(northArea)
+            runCurrent()
+            val northMark = mark(5, "Café Nord", 47.3770, 8.5440)
+            c.mapMarked("cafe", listOf(northMark, farMark))
+            assertEquals(listOf(nearMark, northMark), c.state.value.marked)
+            advanceUntilIdle()
+            assertEquals(listOf(nearMark, northMark), c.state.value.marked)
+            // A pick moves the map: the list it goes back to is the one it left.
+            c.select(nearMark)
+            c.closeCard()
+            assertEquals(SearchMode.Results, c.state.value.mode)
+            c.mapMarked("cafe", listOf(mark(4, "Café Neu", 47.3745, 8.5445)))
+            assertEquals(listOf(nearMark, northMark), c.state.value.marked)
+        }
+
+    @Test
+    fun marksAreListedOnlyForTheKindOfPlaceSearchedAndGoWithItsText() =
+        runTest {
+            val c = oldTownSearch()
+            c.startEditing()
+            c.onQueryChange("cafe", Fixtures.oldTownArea)
+            c.submit(Fixtures.oldTownArea)
+            advanceUntilIdle()
+            // For another text than the results answer: nothing.
+            c.mapMarked("bakery", listOf(nearMark))
+            assertEquals(emptyList(), c.state.value.marked)
+            c.mapMarked("cafe", listOf(nearMark))
+            assertEquals(listOf(nearMark), c.state.value.marked)
+            // Another text drops them with its answers.
+            c.onQueryChange("cafe odeon", Fixtures.oldTownArea)
+            c.submit(Fixtures.oldTownArea)
+            advanceUntilIdle()
+            assertEquals(emptyList(), c.state.value.marked)
+            // "cafe odeon" names one place, not a kind: the map marks nothing to list.
+            c.mapMarked("cafe odeon", listOf(nearMark))
+            assertEquals(emptyList(), c.state.value.marked)
+            c.close()
+            assertEquals(emptyList(), c.state.value.listed)
+        }
+
+    @Test
+    fun aKindOfPlaceNothingIsListedForListsTheMarksWithTheirKeptHours() =
+        runTest {
+            search.photonDown = true
+            search.viewDown = true
+            search.pinakesEmpty = true
+            keptHours = mapOf(OsmId(OsmType.Node, 1) to "Mo-Su 07:00-19:00")
+            val c = controller()
+            c.startEditing()
+            c.onQueryChange("cafe", Fixtures.oldTownArea)
+            c.submit(Fixtures.oldTownArea)
+            advanceUntilIdle()
+            assertEquals(emptyList(), c.state.value.results)
+            c.mapMarked("cafe", listOf(farMark, nearMark))
+            val s = c.state.value
+            assertEquals(listOf("Café Nahe", "Café Weiter"), s.listed.map { it.place.title })
+            assertEquals("Mo-Su 07:00-19:00", s.listed.first().openingHours)
+            assertEquals(null, s.listed.last().openingHours)
+            // The rows are there: no line says there is nothing to list, and Back from the bar returns to them.
+            assertTrue(statusLine(s)?.startsWith("Nothing to list") != true)
+            c.startEditing()
+            assertTrue(c.back())
+            assertEquals(SearchMode.Results, c.state.value.mode)
+        }
+
+    @Test
+    fun markedRowsAreTheNearestThirtyInTheView() {
+        val many = (0 until 40).map { mark(100L + it, "Café $it", 47.3725 + it * 0.00005, 8.544) }
+        val rows = markedRows(many.reversed(), Fixtures.oldTownArea, results = emptyList())
+        assertEquals((0 until SearchController.MAX_MARKED_ROWS).map { "Café $it" }, rows.map { it.place.title })
+        // Without a known view, every mark counts and none says it is in view.
+        val unknown = markedRows(listOf(outsideMark), Fixtures.zurich, results = emptyList())
+        assertEquals(listOf(null), unknown.map { it.inView })
+    }
 }

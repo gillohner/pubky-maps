@@ -82,7 +82,31 @@ data class SearchState(
      * (another text, the same one again, "Search this area") or search closes.
      */
     val scopePickedFor: String? = null,
+    /**
+     * The places of a kind of place ([categoryOnMap]) the map marks in the area searched, beyond
+     * [results] ([SearchController.mapMarked]), nearest its centre first. The list shows them after
+     * the results in view ([listed]); the map keeps them as its marks, with no pin of their own.
+     */
+    val marked: List<SearchResult> = emptyList(),
+    /**
+     * The area searched while the map is still on it, so its marks may be listed ([marked]): from the
+     * time the sources are asked until the user moves the map or picks a place (the map then moves to
+     * it); null otherwise.
+     */
+    val markedArea: SearchArea? = null,
 ) {
+    /**
+     * The rows of the list: the [results], then the places the map [marked] beyond them. Not for
+     * [SearchScope.Everywhere], the best matches wherever they are: the marks are only those near.
+     */
+    val listed: List<SearchResult>
+        get() =
+            if (marked.isEmpty() || scope == SearchScope.Everywhere) {
+                results
+            } else {
+                results + marked.filter { m -> results.none { it.place.uri == m.place.uri } }
+            }
+
     /**
      * The pick the map still has to move to, once: the shown place's, until the map has moved for it.
      * Showing the same pick's card again (Back from the bar) is no new pick.
@@ -131,7 +155,7 @@ data class SearchState(
                 (
                     scope != SearchScope.AreaFirst ||
                         (resultsAreCurrent && scopePickedFor == resultsQuery.trim()) ||
-                        (results.any { it.inView == true } && results.any { it.inView == false })
+                        (listed.any { it.inView == true } && listed.any { it.inView == false })
                 )
 
     /** Neither source could be reached: search is offline. */
@@ -282,7 +306,8 @@ class SearchController(
                 ),
             )
         }
-        _state.update { it.copy(mode = SearchMode.Selected, selected = result, picks = it.picks + 1) }
+        // The map moves to the pick: its marks are no longer those of the area searched.
+        _state.update { it.copy(mode = SearchMode.Selected, selected = result, picks = it.picks + 1, markedArea = null) }
     }
 
     /**
@@ -303,7 +328,48 @@ class SearchController(
      * searched, and the results offer to search it ([SearchState.canSearchThisArea]).
      */
     fun mapMovedByUser() =
-        _state.update { if (it.mode == SearchMode.Idle || it.mapMovedSinceAsked) it else it.copy(mapMovedSinceAsked = true) }
+        _state.update {
+            if (it.mode == SearchMode.Idle || it.mapMovedSinceAsked) it else it.copy(mapMovedSinceAsked = true, markedArea = null)
+        }
+
+    /**
+     * The places a search for a kind of place ([SearchState.categoryOnMap]) marks on the map now
+     * ([places], from its tiles: CategoryPins), for the results of [query]. Called by the map each
+     * time it has drawn them while its results are listed; taken only while the map is still on the
+     * area searched ([SearchState.markedArea]), so the list stays as it is once the user moves the
+     * map ("Search this area" lists the new view's) or picks a place. The list gets those inside the
+     * view searched that it does not list yet, added to those listed before for it (the map's own
+     * fit to the results draws other marks, and must not take rows away), up to [MAX_MARKED_ROWS]
+     * nearest its centre, each with the opening hours an offline area keeps for it.
+     */
+    suspend fun mapMarked(
+        query: String,
+        places: List<SearchResult>,
+    ) {
+        val s = state.value
+        val area = s.markedArea?.takeIf { s.takesMarksFor(query) } ?: return
+        val rows = markedRows(s.marked + places, area, s.results)
+        // Drawn again with nothing new (the map is idle after every frame): no look-up, no change.
+        if (rows.map { it.place.uri } == s.marked.map { it.place.uri }) return
+        val listedBefore = s.marked.map { it.place.uri }.toSet()
+        val kept = keptHours(rows.filter { it.place.uri !in listedBefore }.map { it.place.osm })
+        val found = places.map { it.withHours(kept) }
+        _state.update { now ->
+            // Another search, or its results changed meanwhile: these rows are of the state now.
+            if (now.takesMarksFor(query) &&
+                now.markedArea == area
+            ) {
+                now.copy(marked = markedRows(now.marked + found, area, now.results))
+            } else {
+                now
+            }
+        }
+    }
+
+    /** The map's marks are listed for the results of [query] ([mapMarked]). */
+    private fun SearchState.takesMarksFor(query: String) =
+        markedArea != null && mode == SearchMode.Results && resultsAreCurrent && resultsQuery.trim() == query.trim() &&
+            categoryOnMap != null
 
     /**
      * "Search this area": the results' text asked again, at once, for [area] (the map the user moved
@@ -417,7 +483,7 @@ class SearchController(
     fun closeCard() {
         val s = state.value
         // The chips stay to go back to while a scope lists a lone place of the search.
-        if (s.results.size > 1 || s.offersScope || s.categoryOnMap != null) {
+        if (s.listed.size > 1 || s.offersScope || s.categoryOnMap != null) {
             _state.update { it.copy(mode = SearchMode.Results, selected = null) }
         } else {
             close()
@@ -439,7 +505,7 @@ class SearchController(
             SearchMode.Editing -> {
                 when {
                     s.selected != null -> _state.update { it.copy(mode = SearchMode.Selected) }
-                    (s.results.isNotEmpty() || s.offersScope) && s.resultsAreCurrent -> _state.update { it.copy(mode = SearchMode.Results) }
+                    (s.listed.isNotEmpty() || s.offersScope) && s.resultsAreCurrent -> _state.update { it.copy(mode = SearchMode.Results) }
                     else -> close()
                 }
             }
@@ -485,6 +551,7 @@ class SearchController(
                 pinakes = SourceState.Idle,
                 offlineMaps = SourceState.Idle,
                 resultsViewKnown = false,
+                marked = emptyList(),
             )
         }
 
@@ -499,6 +566,7 @@ class SearchController(
             pinakes = SourceState.Idle,
             offlineMaps = SourceState.Idle,
             resultsViewKnown = false,
+            marked = emptyList(),
         )
     }
 
@@ -531,7 +599,13 @@ class SearchController(
         // From here the results answer the map as it is now, until the user moves it.
         _state.update {
             if (it.stillFor(query)) {
-                it.copy(photon = SourceState.Loading, pinakes = SourceState.Loading, mapMovedSinceAsked = false, scopePickedFor = null)
+                it.copy(
+                    photon = SourceState.Loading,
+                    pinakes = SourceState.Loading,
+                    mapMovedSinceAsked = false,
+                    scopePickedFor = null,
+                    markedArea = area,
+                )
             } else {
                 it
             }
@@ -545,6 +619,8 @@ class SearchController(
                 listed = now
                 it.copy(
                     results = now.results,
+                    // The marks of another text's search are no places of this one.
+                    marked = if (it.resultsQuery.trim() == query.trim()) it.marked else emptyList(),
                     resultsQuery = query,
                     photon = a.photon.state,
                     pinakes = a.pinakes.state,
@@ -703,6 +779,12 @@ class SearchController(
         const val MIN_QUERY_LENGTH = 3
         val DEBOUNCE: Duration = 300.milliseconds
 
+        /**
+         * The most places the map marks that the list adds ([SearchController.mapMarked]), as many as
+         * the offline maps hand in view: a list for a few screens, not every café of a city.
+         */
+        const val MAX_MARKED_ROWS = 30
+
         /** The zoom a typed point is shown at. */
         const val COORDINATE_ZOOM = 16.0
     }
@@ -742,3 +824,27 @@ internal fun coordinateResult(geo: GeoInput.Point): SearchResult =
             ),
         kind = PlaceKind.Point,
     )
+
+/**
+ * The rows the map's marks of a kind of place add to [results] ([SearchController.mapMarked]): the
+ * [places] inside the view of [area] (all of them when it is not known), once each, that are none of
+ * the [results] (the same element or page), nearest the centre first, up to
+ * [SearchController.MAX_MARKED_ROWS]. Each is in the area ([SearchResult.inView]), as the view is known.
+ */
+internal fun markedRows(
+    places: List<SearchResult>,
+    area: SearchArea,
+    results: List<SearchResult>,
+): List<SearchResult> {
+    val listedUris = results.map { it.place.uri }.toSet()
+    val listedElements = results.mapNotNull { it.place.osm }.toSet()
+    return places
+        .asSequence()
+        .mapNotNull { p -> p.place.point?.let { p to it } }
+        .filter { (p, at) -> (area.view?.contains(at) ?: true) && p.place.uri !in listedUris && p.place.osm !in listedElements }
+        .distinctBy { (p, _) -> p.place.uri }
+        .sortedBy { (_, at) -> distanceMeters(area.centre, at) }
+        .take(SearchController.MAX_MARKED_ROWS)
+        .map { (p, _) -> p.copy(inView = if (area.view != null) true else null) }
+        .toList()
+}

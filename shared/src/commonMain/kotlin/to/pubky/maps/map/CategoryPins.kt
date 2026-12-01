@@ -1,12 +1,21 @@
 package to.pubky.maps.map
 
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.rememberVectorPainter
+import androidx.compose.ui.unit.DpOffset
+import androidx.compose.ui.unit.DpRect
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.filter
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.mapNotNull
+import kotlinx.coroutines.flow.onStart
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -14,14 +23,20 @@ import org.maplibre.compose.expressions.dsl.const
 import org.maplibre.compose.expressions.dsl.image
 import org.maplibre.compose.interaction.ClickResult
 import org.maplibre.compose.layers.SymbolLayer
+import org.maplibre.compose.map.MapEvent
+import org.maplibre.compose.map.MapState
 import org.maplibre.compose.sources.Source
 import org.maplibre.compose.sources.VectorSource
 import org.maplibre.compose.sources.getBaseSource
 import org.maplibre.spatialk.geojson.Feature
 import org.maplibre.spatialk.geojson.Point
 import to.pubky.maps.search.SearchCategory
+import to.pubky.maps.search.SearchController
+import to.pubky.maps.search.SearchMode
 import to.pubky.maps.search.SearchResult
+import to.pubky.maps.search.SearchState
 import to.pubky.maps.search.badgeIcon
+import to.pubky.maps.search.categoryOnMap
 import to.pubky.maps.search.osmIdFromUrl
 import to.pubky.maps.write.SavedEntry
 
@@ -181,4 +196,64 @@ private fun clickedCategoryPin(
             ?: return ClickResult.Pass
     onSelect(result)
     return ClickResult.Consume
+}
+
+/**
+ * Lists the places a search for a kind of place marks on the map ([CategoryPins]) under its results:
+ * while the results of [state] are listed and the map is still on the area searched
+ * ([SearchState.markedArea]), the marks in view go to [controller] ([SearchController.mapMarked]),
+ * as [categoryMarkReads] reads them. So a kind of place Photon lists few of, or none, lists the
+ * places the map shows.
+ */
+@Composable
+internal fun ListCategoryMarks(
+    controller: SearchController,
+    state: SearchState,
+    mapState: MapState,
+) {
+    val reading =
+        state
+            .takeIf { it.categoryOnMap != null && it.mode == SearchMode.Results && it.resultsAreCurrent }
+            ?.markedArea
+            ?.let { Triple(state.resultsQuery, state.results, it) }
+    LaunchedEffect(controller, mapState, reading) {
+        val query = reading?.first ?: return@LaunchedEffect
+        categoryMarkReads(mapState.events.filter { it == MapEvent.Idle }.map { }) { mapState.categoryMarks() }
+            .collect { controller.mapMarked(query, it) }
+    }
+}
+
+/**
+ * The marks [read] gives at once and each time the map is next [idle] (its marks drawn), leaving out
+ * the reads that could not tell (null: no layer of the marks yet, or the style changing), which
+ * would otherwise empty the list for a moment.
+ */
+internal fun categoryMarkReads(
+    idle: Flow<Unit>,
+    read: suspend () -> List<SearchResult>?,
+): Flow<List<SearchResult>> = idle.onStart { emit(Unit) }.mapNotNull { read() }
+
+/**
+ * The places the marks of a category search drawn in view stand for ([categoryPinResult]); null while
+ * the map draws none of its layers (not yet, or its style changing), so a read then changes no list.
+ */
+private suspend fun MapState.categoryMarks(): List<SearchResult>? {
+    val size = viewport?.size ?: return null
+    return try {
+        val layers =
+            style.layers
+                .filter { it.id.startsWith(CATEGORY_LAYER_PREFIX) }
+                .map { it.id }
+                .toSet()
+        if (layers.isEmpty()) return null
+        queryRenderedFeatures(DpRect(DpOffset.Zero, size), layers).mapNotNull { feature ->
+            val at = (feature.geometry as? Point)?.coordinates ?: return@mapNotNull null
+            categoryPinResult(tileIdOf(feature.id), feature.properties.strings(), at.latitude, at.longitude)
+        }
+    } catch (e: CancellationException) {
+        throw e
+    } catch (_: Exception) {
+        // A map that cannot answer (its style changing) is read again when next idle.
+        null
+    }
 }

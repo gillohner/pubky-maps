@@ -54,6 +54,7 @@ Format and how to add one: [README](README.md).
 - 2026-12-01 **Category badges collide with each other and the base labels, ordered by OpenMapTiles rank.** One tile of Zürich's old town holds 532 named restaurants, which drawn overlapping cover most of it.
 - 2026-12-01 **A category search with one result does not open it, and closing a card returns to the list.** The answer to "bakery" is the list and the badges.
 - 2026-12-01 **A Bookmarked place gets no category badge.** The badge hid the Bookmark badge and opened the place as a search result.
+- 2026-12-01 **The badges drawn in the area searched are also rows, after the results in view, up to 30 nearest its centre (not in Everywhere); each read adds to the rows, they keep their badges, and the rows stop changing once the user moves the map or picks a place.** "cafe" listed nothing while the map marked a dozen cafés; reading the drawn badges (not every place of the tiles) lists what the user sees; the map's own fit to the results draws other badges and must not take rows away; a list that changed under a pan would move the row about to be tapped ("Search this area" lists the new view's); Everywhere is the best matches wherever, and the badges are only the near ones.
 
 ## Offline search
 

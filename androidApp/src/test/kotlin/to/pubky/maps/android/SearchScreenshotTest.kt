@@ -593,6 +593,39 @@ class SearchScreenshotTest {
         Map(inArea.copy(results = emptyList()), userLocation = oldTown)
     }
 
+    /**
+     * A kind of place Photon lists one of in view: the places the map marks there (from its tiles, with
+     * no address) follow it under "In this area", nearest the centre first, before "Elsewhere".
+     */
+    private val marked =
+        inArea.copy(
+            results = cafes.drop(1).take(1) + cafes.drop(4),
+            marked =
+                listOf(
+                    Triple(901L, "Café Henrici", GeoPoint(47.37275, 8.54405)),
+                    Triple(902L, "Café Rathaus", GeoPoint(47.37185, 8.54285)),
+                    Triple(903L, "Kafi Schoffel", GeoPoint(47.37085, 8.54235)),
+                ).map { (id, name, point) ->
+                    SearchResult(
+                        place(name, point.lat, point.lon, OsmId(OsmType.Node, id), PlaceSource.Map, "Café", address = null),
+                        kind = PlaceKind.Food,
+                        inView = true,
+                    )
+                },
+        )
+
+    @Test
+    fun categoryMarkedPhoneLight() = capture("search-category-marked", Device.Phone, dark = false) { Map(marked, userLocation = oldTown) }
+
+    @Test
+    fun categoryMarkedPhoneDark() = capture("search-category-marked", Device.Phone, dark = true) { Map(marked, userLocation = oldTown) }
+
+    @Test
+    fun categoryMarkedTabletLight() = capture("search-category-marked", Device.Tablet, dark = false) { Map(marked, userLocation = oldTown) }
+
+    @Test
+    fun categoryMarkedTabletDark() = capture("search-category-marked", Device.Tablet, dark = true) { Map(marked, userLocation = oldTown) }
+
     /** "Everywhere" picked: the best matches in one list, those just outside the view among them. */
     private val everywhere =
         inArea.copy(

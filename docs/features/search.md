@@ -66,13 +66,19 @@ place of that kind the map's tiles hold in view, beyond the list's pins.
 - The marks are smaller red badges with the kind's icon. They need no request, so they also show
   offline in a [downloaded area](offline.md).
 - Where they crowd, the better-known places stay and the others show on zooming in.
-- Bookmarked places and highlighted Pubky places keep their own marks.
+- Bookmarked places and highlighted Pubky places keep their own marks, and are in the list only
+  when Photon or Pinakes lists them.
 - Tapping a badge opens that place as a result; closing its card goes back to the list and its
   badges.
+- The badges in the area searched are also in the list, after the results there (under "In this
+  area" when some results are elsewhere), nearest the middle of the map first, up to 30. They have
+  no address, as the tiles give none. **Everywhere** lists only the results.
+- The list gains the badges the map draws as it fits the results, and keeps them when you move the
+  map or pick a place; **Search this area** lists the new view's.
 - The text is a kind of place only when it is the whole text: "cafe odeon" searches for one
   place. Kinds that are mostly unnamed (toilets, parking, ATMs) are left out.
 - A search for a kind of place does not open a lone result at once, unlike a search for a name.
-- With nothing to list, the line under the bar says the map marks any in view.
+- With nothing to list, not even a badge, the line under the bar says the map marks any in view.
 
 ## Coordinates and codes
 
