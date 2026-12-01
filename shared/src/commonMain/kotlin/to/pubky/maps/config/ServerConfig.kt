@@ -10,7 +10,13 @@ import to.pubky.maps.update.UpdateChannel
 data class AttributionLink(
     val label: String,
     val url: String,
-)
+) {
+    /**
+     * [label] as a line of credits shows it: a no-break space after "©", so a wrapped line (a narrow
+     * screen, a large font) never leaves "©" at its end with what it credits on the next line.
+     */
+    val lineLabel: String get() = label.replace("© ", "©\u00A0")
+}
 
 /** One server of a [Service]: its address, a name to show, and (for map styles) the credits for what it draws. */
 data class ServerEntry(

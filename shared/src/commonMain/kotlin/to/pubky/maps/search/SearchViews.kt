@@ -364,7 +364,7 @@ private fun CreditsLine(credits: List<AttributionLink>) {
         buildAnnotatedString {
             credits.forEachIndexed { i, link ->
                 if (i > 0) append("  ")
-                withLink(LinkAnnotation.Url(link.url, linkStyles) { openLink(link.url) }) { append(link.label) }
+                withLink(LinkAnnotation.Url(link.url, linkStyles) { openLink(link.url) }) { append(link.lineLabel) }
             }
         }
     Text(

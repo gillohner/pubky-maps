@@ -217,9 +217,9 @@ every server failing names routing in the map's line of missing parts.
 **Start** on a route from the user's position to the place (not one from a chosen start or back to the
 user) guides them along it, as Google Maps' Start: the page gives way to a banner on top with the next
 turn's icon, how far it is ("150 m", "Now" under 10 m) and Valhalla's sentence for it, and a bar at the
-bottom with the time and the way left, when they get there and End, over the routing server's credits
-and Report a map error. Each position is put on the route's line (of two parts about as near, as on a
-street the route comes back along, the one closest to where the user was on it, so one fix that jumped
+bottom with the time and the way left, when they get there and End, the routing server's credit and
+Report a map error, over the map's credits (OpenStreetMap's is named once, in the map's line). Each
+position is put on the route's line (of two parts about as near, as on a street the route comes back along, the one closest to where the user was on it, so one fix that jumped
 ahead is undone by the next); the map follows the user at zoom 17, turned the way the route goes, with
 them low on the screen, until they move it (Re-centre follows again), and the screen stays on. More
 than 50 m from the line (or the fix's own accuracy, when worse) the user is off the route: on two
@@ -643,7 +643,8 @@ screenshots search with its pins, and the update probe screenshots each step of 
 - Icons: [Material icons](https://github.com/google/material-design-icons) (Apache-2.0).
 
 The map always shows the credits of the style it draws; Settings → Map data lists every source of the
-map and of search; a route shows its own under it.
+map and of search; a route shows its own under it. A credit's "©" stays on the line of the name it
+goes with when a line wraps.
 
 ## Licence
 

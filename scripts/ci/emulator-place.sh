@@ -113,8 +113,9 @@ check_alive "place page"
 xy=$(wait_for "Directions" 10) || fail "no Directions on the place page"
 adb shell input tap $xy
 wait_for "5 min · 1.4 km" 40 > /dev/null || fail "no route time and length after Directions"
-# A server the user added carries no credits of its own: OpenStreetMap's, and where to report errors.
-wait_for "© OpenStreetMap contributors · Report a map error" 5 > /dev/null || fail "no routing credits under the route"
+# A server the user added carries no credits of its own: OpenStreetMap's, and where to report errors
+# ("©" and its name joined by a no-break space, so a wrapped line keeps them together).
+wait_for "©"$'\xc2\xa0'"OpenStreetMap contributors · Report a map error" 5 > /dev/null || fail "no routing credits under the route"
 sleep 3
 screenshot place-directions
 check_alive "directions"

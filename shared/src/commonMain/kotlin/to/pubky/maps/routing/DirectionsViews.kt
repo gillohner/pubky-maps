@@ -434,7 +434,7 @@ internal fun RouteCredits(credits: List<AttributionLink>) {
         buildAnnotatedString {
             credits.forEachIndexed { i, link ->
                 if (i > 0) append(" · ")
-                withLink(LinkAnnotation.Url(link.url, styles) { openLink(link.url) }) { append(link.label) }
+                withLink(LinkAnnotation.Url(link.url, styles) { openLink(link.url) }) { append(link.lineLabel) }
             }
         }
     Text(

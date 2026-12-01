@@ -69,6 +69,7 @@ import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.routing.GuidanceBanner
 import to.pubky.maps.routing.GuidanceBar
 import to.pubky.maps.routing.GuidanceUi
+import to.pubky.maps.routing.creditsBesideMap
 import to.pubky.maps.search.RecentSearch
 import to.pubky.maps.search.SearchActions
 import to.pubky.maps.search.SearchBar
@@ -520,8 +521,9 @@ private fun BottomControls(
 /**
  * The map while a route guides the user, as Google Maps' and CoMaps' navigation: the next step's
  * banner on top (the missing parts of the app named under it), the time left and End at the bottom
- * over the credits; no search bar or place page. On a wide screen both keep a panel's width at the
- * start, as the place panel, so the map ahead of the user stays in view.
+ * over the map's credits, the bar given only the routing credits those lack ([creditsBesideMap]); no
+ * search bar or place page. On a wide screen both keep a panel's width at the start, as the place
+ * panel, so the map ahead of the user stays in view.
  */
 @Composable
 private fun GuidanceOverlay(
@@ -548,7 +550,7 @@ private fun GuidanceOverlay(
                 hostState = snackbarHostState,
                 modifier = Modifier.align(Alignment.CenterHorizontally).padding(bottom = MapControlMargin),
             )
-            GuidanceBar(guidance, width)
+            GuidanceBar(guidance.copy(credits = creditsBesideMap(guidance.credits, attribution)), width)
             AttributionBar(links = attribution, modifier = Modifier.padding(top = 8.dp))
         }
     }
@@ -645,7 +647,7 @@ internal fun AttributionBar(
         buildAnnotatedString {
             links.forEachIndexed { i, link ->
                 if (i > 0) append("  ")
-                withLink(LinkAnnotation.Url(link.url, linkStyles) { openLink(link.url) }) { append(link.label) }
+                withLink(LinkAnnotation.Url(link.url, linkStyles) { openLink(link.url) }) { append(link.lineLabel) }
             }
         }
     Surface(
