@@ -69,6 +69,9 @@ class ScreenshotTest {
     ) {
         Phone(412, 915),
         Tablet(1280, 800),
+
+        /** A phone tall enough to show a whole settings page at 200 % font. */
+        TallPhone(412, 2200),
     }
 
     /** [largeFont] captures at Android's largest font size (200 %) to check that nothing is cut off. */
@@ -386,6 +389,12 @@ class ScreenshotTest {
     fun serversTabletDark() = capture("servers", Device.Tablet, dark = true) { Servers() }
 
     @Test
+    fun serversLargeFontTallPhoneLight() = capture("servers", Device.TallPhone, dark = false, largeFont = true) { Servers() }
+
+    @Test
+    fun serversLargeFontTallPhoneDark() = capture("servers", Device.TallPhone, dark = true, largeFont = true) { Servers() }
+
+    @Test
     fun serverListPhoneLight() = capture("server-list", Device.Phone, dark = false) { ServerList() }
 
     @Test
@@ -416,7 +425,11 @@ class ScreenshotTest {
     fun storedOnlineTabletDark() = capture("stored-online", Device.Tablet, dark = true) { StoredOnline() }
 
     @Test
-    fun storedOnlineLargeFontPhoneLight() = capture("stored-online", Device.Phone, dark = false, largeFont = true) { StoredOnline() }
+    fun storedOnlineLargeFontTallPhoneLight() =
+        capture("stored-online", Device.TallPhone, dark = false, largeFont = true) { StoredOnline() }
+
+    @Test
+    fun storedOnlineLargeFontTallPhoneDark() = capture("stored-online", Device.TallPhone, dark = true, largeFont = true) { StoredOnline() }
 
     @Test
     fun openInPhoneLight() = capture("open-in", Device.Phone, dark = false) { OpenInApps() }

@@ -147,6 +147,9 @@ internal val DataKind.description: String
 /** Why a kind that is public by nature has no choice. */
 internal const val PUBLIC_BY_NATURE = "Always public: anyone can read them and see they are yours."
 
+/** The badge on a kind of data anyone can read. */
+internal const val PUBLIC_BADGE = "Public"
+
 internal val OpenInApp.title: String
     get() =
         when (this) {

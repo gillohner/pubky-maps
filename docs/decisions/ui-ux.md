@@ -30,6 +30,7 @@ Maps, CoMaps and OsmAnd handle the same screen.
 - 2026-11-27 **The Add photo tile centres its label with 8 dp side padding; the tile stays 120 dp.** At 200 % the label wraps and read as pushed to the side; the size matches the thumbnails beside it.
 - 2026-11-30 **Offline maps' Pause and Resume keep the text button's padding and move left by it.** A narrow label is centred in the button's minimum width, so it started off the status text.
 - 2026-12-01 **The licence list draws its own rows: a name wraps, the version stays at the end of the name's line only while the name fits there, and the links are Material buttons "Source code", "Website", "Sponsor", "Licence".** AboutLibraries' row cut a quarter of the names and, at 200 %, authors and links; the screen spells it "licences". Colours and paddings still come from AboutLibraries.
+- 2026-12-01 **A settings row's Public or Synonym badge sits at the end of the row's title line, or under a title too long to share that line (`TitleWithBadge`); it is not the row's trailing content.** A trailing badge took its width from every line of the description below, and at 200 % font left two or three words a line ("Pinakes / (development)").
 
 ## Dark theme
 
