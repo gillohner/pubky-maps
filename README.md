@@ -363,10 +363,11 @@ a bookmark's point, for its badge), so a bookmark made on another device reads "
 link no server answers for (Pinakes answers 400 to a link with no scheme or over 2048 bytes) does not
 stop the places after it and is asked again after them; three reads in a row with no answer, or a round
 with none answered, stop asking as Pinakes being down (until a read is answered, at most three start),
-and the rest is asked at the next refresh or collections read, the failed ones last. A summary kept
-stays, except one taken while Pinakes could not be reached and no card or address was known (the
-offline district and town only), which the summary of a page Pinakes answered replaces. Public writes
-show a Public badge first. A write shows at once and goes into an outbox on the phone, sent in order;
+and the rest is asked at the next refresh or collections read, the failed ones last, the one that
+failed longest ago first (three refused links do not keep a place whose read timed out once from
+being asked again). A summary kept stays, except one taken while Pinakes could not be reached and
+no card or address was known (the offline district and town only), which the summary of a page
+Pinakes answered replaces. Public writes show a Public badge first. A write shows at once and goes into an outbox on the phone, sent in order;
 one without a connection waits and is retried, and goes out as soon as the phone is online
 again (the homeserver is tried again then, not only on a timer), also with the app closed: while
 writes wait, a JobScheduler job (`OutboxJobService`, expedited from Android 12 on, kept over a
