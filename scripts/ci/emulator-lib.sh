@@ -14,8 +14,11 @@ screenshot() { adb exec-out screencap -p > "$out/$1.png"; }
 # is dismissed and the screen read again, up to 3 reads, so a caller reading a switch or a text sees
 # the app, not the dialog. A read right after a dismissal can fail while the dialog goes away (no
 # hierarchy in the file, at most cat's error, which adb exec-out passes on as output); it is read
-# again too. On this app's own dialog it fails and prints nothing: a caller reading the dump fails,
-# and one in a loop stops with `|| exit 1`. As scripts/ci/emulator.py's dump().
+# again too. On this app's own dialog it fails and prints nothing. Read it as
+# `name=$(dump_ui ...) || exit 1` on a line of its own, so the script stops there: inside another
+# command's arguments the failure ends only that command substitution, and a check that a node does
+# not show would pass (emulator-lib-check.py holds scripts/ci/*.sh to this). As
+# scripts/ci/emulator.py's dump().
 dump_ui() {
     local file="$out/$1.xml" dismissed=false read
     for read in 1 2 3; do

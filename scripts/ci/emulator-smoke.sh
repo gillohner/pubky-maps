@@ -76,7 +76,8 @@ for _ in $(seq 1 30); do
 done
 check_alive "map drawn"
 # The could-not-load notice means every style failed, even if the screen looks busy.
-if centre_of "$(dump_ui map)" "Retry" > /dev/null; then fail "the map could not load any style (Retry notice shown)"; fi
+dump=$(dump_ui map) || exit 1
+if centre_of "$dump" "Retry" > /dev/null; then fail "the map could not load any style (Retry notice shown)"; fi
 $drawn || fail "the map did not draw ($colours colours, most common $dominant in the middle of the screen)"
 
 # Let the remaining tiles and labels arrive: keep screenshotting until two in a row are identical.
@@ -112,9 +113,10 @@ visit() {
 # Swipes the page up until a node labelled $1 is on screen and clear of the bottom edge (the gesture
 # bar); prints its centre.
 scroll_to() {
-    local xy
+    local xy dump
     for _ in $(seq 1 8); do
-        if xy=$(centre_of "$(dump_ui scroll)" "$1") && [ "${xy#* }" -lt 1900 ]; then
+        dump=$(dump_ui scroll) || exit 1
+        if xy=$(centre_of "$dump" "$1") && [ "${xy#* }" -lt 1900 ]; then
             echo "$xy"
             return 0
         fi
@@ -171,12 +173,14 @@ theme_reads() {
 # of the first screen, its summary under it (no text off screen is in a dump): scroll it up first.
 # The list keeps its place under the dialog.
 xy=$(scroll_to "Theme") || fail "no Theme row"
-theme_reads "$(dump_ui theme-before)" "Same as the phone" || fail "Theme is not Same as the phone by default"
+dump=$(dump_ui theme-before) || exit 1
+theme_reads "$dump" "Same as the phone" || fail "Theme is not Same as the phone by default"
 adb shell input tap $xy
 xy=$(wait_for "Dark" 10) || fail "the Theme dialog did not open"
 adb shell input tap $xy
 sleep 2
-theme_reads "$(dump_ui theme-dark)" "Dark" || fail "Theme did not change to Dark"
+dump=$(dump_ui theme-dark) || exit 1
+theme_reads "$dump" "Dark" || fail "Theme did not change to Dark"
 screenshot settings-dark
 # Back on the map before the timed restart, so the dark style, its sprite and fonts are fetched here
 # and the restart has them in MapLibre's cache, as the budget assumes.
@@ -194,12 +198,14 @@ check_start_time restart "$restart_budget_ms"
 screenshot map-dark-after-restart
 open_settings
 xy=$(scroll_to "Theme") || fail "no Theme row after the restart"
-theme_reads "$(dump_ui theme-after)" "Dark" || fail "Theme Dark was not kept across the restart"
+dump=$(dump_ui theme-after) || exit 1
+theme_reads "$dump" "Dark" || fail "Theme Dark was not kept across the restart"
 adb shell input tap $xy
 xy=$(wait_for "Same as the phone" 10) || fail "the Theme dialog did not open after the restart"
 adb shell input tap $xy
 sleep 2
-theme_reads "$(dump_ui theme-back)" "Same as the phone" || fail "Theme did not go back to Same as the phone"
+dump=$(dump_ui theme-back) || exit 1
+theme_reads "$dump" "Same as the phone" || fail "Theme did not go back to Same as the phone"
 check_alive "settings after the restart"
 
 # The open-source licences: the Gradle libraries and the Rust crates of the core in one list. Swipe
@@ -243,20 +249,22 @@ PY
 # Taps Map layers, then the street-level photos switch, expects it at $1 afterwards, and closes the
 # panel with Back.
 switch_street_photos() {
-    local xy state
+    local xy state dump
     xy=$(wait_for "Map layers" 15) || fail "no Map layers button"
     adb shell input tap $xy
     xy=$(wait_for "Street-level photos" 10) || fail "the layers panel did not open"
     adb shell input tap $xy
     sleep 1
-    state=$(checked_of "$(dump_ui "layers-$1")" "Street-level photos") || true
+    dump=$(dump_ui "layers-$1") || exit 1
+    state=$(checked_of "$dump" "Street-level photos") || true
     [ "$state" = "$1" ] || fail "the switch did not turn street-level photos to $1 (it is ${state:-not found})"
     screenshot "layers-$1"
     adb shell input keyevent KEYCODE_BACK
     # Back closes the panel and leaves the map (my location is out of TalkBack's and uiautomator's
     # reach while the panel is open); a Back that left the app would show neither.
     wait_for "Show my location" 10 > /dev/null || fail "Back did not close the layers panel back to the map"
-    if centre_of "$(dump_ui "layers-closed-$1")" "Street-level photos" > /dev/null; then fail "Back did not close the layers panel"; fi
+    dump=$(dump_ui "layers-closed-$1") || exit 1
+    if centre_of "$dump" "Street-level photos" > /dev/null; then fail "Back did not close the layers panel"; fi
     check_alive "layers panel closed"
 }
 # The street-level photo layer on the live map, over Paris, where Panoramax has many photos: once a
@@ -273,7 +281,8 @@ adb shell input tap $xy
 switch_street_photos true
 shown=""
 for _ in $(seq 1 15); do
-    shown=$(street_photos_shown "$(dump_ui street-photos)") && break
+    dump=$(dump_ui street-photos) || exit 1
+    shown=$(street_photos_shown "$dump") && break
     sleep 2
 done
 case "$shown" in

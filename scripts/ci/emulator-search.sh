@@ -118,7 +118,7 @@ adb shell input keyevent KEYCODE_BACK
 wait_for "Museum · Heimplatz 1, 8001 Zürich" 10 > /dev/null || fail "back from the place did not return to the results"
 adb shell input keyevent KEYCODE_BACK
 sleep 1
-dump=$(dump_ui after-back)
+dump=$(dump_ui after-back) || exit 1
 centre_of "$dump" "Search here" > /dev/null || fail "back from the results did not empty the bar"
 if centre_of "$dump" "Museum · Heimplatz 1, 8001 Zürich" > /dev/null; then fail "the results stayed after back"; fi
 
@@ -185,7 +185,7 @@ print('area search requests:', len(asked))" "$log" "$lines_before" || fail "the 
 
 # No scope chips: every result is elsewhere (the map's fit moves to them), so "This area" would list
 # none of the places on screen and "Everywhere" the same list.
-dump=$(dump_ui "scope")
+dump=$(dump_ui "scope") || exit 1
 if centre_of "$dump" "This area" > /dev/null; then fail "scope chips offered with every result elsewhere"; fi
 
 # Search this area: the map has fitted Kunsthaus; a swipe across the map above the half-open sheet
@@ -193,7 +193,7 @@ if centre_of "$dump" "This area" > /dev/null; then fail "scope chips offered wit
 # new centre and for the new view (east of every box asked before), then the offer is gone.
 sleep 3
 # The map's own fit is no move of the user's: nothing offered yet.
-dump=$(dump_ui "before-pan")
+dump=$(dump_ui "before-pan") || exit 1
 if centre_of "$dump" "Search this area" > /dev/null; then fail "Search this area offered before the user moved the map"; fi
 size=$(adb shell wm size | grep -oE '[0-9]+x[0-9]+' | tail -1)
 width=${size%x*}
@@ -223,7 +223,7 @@ for path in ('/api', '/v1/search'):
     assert len(boxes) == 1 and len(new) == 2, f'{path} was not asked once near and once for the view: {new}'
     assert float(boxes[0].split(',')[0]) > max(old), f'{path} view box {boxes[0]} is not east of the boxes asked before'
 print('search this area requests:', len(after))" "$log" "$lines_before" "$lines_before_tap" || fail "Search this area did not ask for the new view"
-dump=$(dump_ui "after-this-area")
+dump=$(dump_ui "after-this-area") || exit 1
 if centre_of "$dump" "Search this area" > /dev/null; then fail "Search this area is still offered after its tap"; fi
 centre_of "$dump" "Kunsthaus" > /dev/null || fail "the results are gone after Search this area"
 # Search hid the keyboard: one back leaves the results.

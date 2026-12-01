@@ -2,14 +2,17 @@
 """Checks how scripts/ci/emulator-lib.sh reads the screen when a system "isn't responding" dialog
 covers it, against a fake adb that serves uiautomator dumps in turn (excerpts of real ones from the
 CI emulator, API 35). Another app's dialog is dismissed with "Wait" and the screen read again, so
-checked_of on a dump_ui read sees the app's switch, not the dialog (smoke once failed "Follow local
-rules is not on by default" on a Pixel Launcher dialog); a failed read right after a dismissal is
-read again; at most 3 reads, 1 s apart; this app's own dialog fails the read, and a wait there.
+checked_of on a dump_ui read sees the app's switch, not the dialog; a failed read right after a
+dismissal is read again; at most 3 reads, 1 s apart; this app's own dialog fails the read, and a
+wait there. Every dump_ui read in scripts/ci/*.sh is a whole `name=$(dump_ui ...) || exit 1` line, as
+a read inside another command's arguments only ends that command substitution on this app's own
+dialog: a check that a node does not show would then pass.
 CI: android.yml, build job.
 
 Usage: emulator-lib-check.py
 """
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -36,7 +39,7 @@ def hierarchy(*nodes):
 
 
 def anr(app):
-    """The dialog as run 46528201968 (attempt 4) dumped it over Settings: only the dialog's nodes."""
+    """The dialog of app over Settings, as the API 35 emulator dumps it: only the dialog's nodes."""
     return hierarchy(node("", "android.widget.FrameLayout", "android", "[28,979][1052,1485]", children=(
         node(f"{app} isn't responding", "android.widget.TextView", "android", "[133,1068][947,1131]")
         + node("Close app", "android.widget.Button", "android", "[70,1170][1010,1296]")
@@ -141,6 +144,26 @@ for wait in ('wait_for "Follow local rules" 10 > /dev/null || echo "went on"',
     status, stdout, stderr, dumps, taps, sleeps = run([anr("Pubky Maps"), SETTINGS], wait)
     expect((status, stdout, dumps, taps) == (1, "", 1, []), f"our own ANR in `{wait}`: {(status, stdout, dumps, taps)}, not a stop after one read")
     expect("::error::Pubky Maps is not responding (ANR)" in stderr, f"our own ANR in `{wait}` not named: {stderr!r}")
+
+# This app's own dialog in a check that a node does not show: read as every script reads (a whole
+# assignment with `|| exit 1`), it stops the script, at the top level and in a function called as a
+# condition (where set -e is off).
+for check in ('dump=$(dump_ui map) || exit 1; if centre_of "$dump" "Retry" > /dev/null; then echo shown; fi; echo "went on"',
+              'gone() { local dump; dump=$(dump_ui closed) || exit 1; ! centre_of "$dump" "Settings" > /dev/null; }; '
+              'if gone; then echo gone; fi; echo "went on"'):
+    status, stdout, stderr, dumps, taps, sleeps = run([anr("Pubky Maps"), SETTINGS], check)
+    expect((status, stdout, dumps, taps) == (1, "", 1, []), f"our own ANR in `{check}`: {(status, stdout, dumps, taps)}, not a stop after one read")
+    expect("::error::Pubky Maps is not responding (ANR)" in stderr, f"our own ANR in `{check}` not named: {stderr!r}")
+
+# Every read in the emulator scripts has that form: one inside another command's arguments
+# (`if centre_of "$(dump_ui map)" "Retry"`) passes on this app's own dialog, as the subshell's exit
+# ends only the subshell. A bare `dump_ui name > /dev/null` runs in the script's shell and stops it.
+READ = re.compile(r"\$\(\s*dump_ui\b")
+WHOLE_READ = re.compile(r"^\s*(local\s+)?[A-Za-z_][A-Za-z0-9_]*=\$\(dump_ui [^()$]*(\$\{?[A-Za-z0-9_]+\}?[^()$]*)*\) \|\| exit 1$")
+for script in sorted(LIB.parent.glob("*.sh")):
+    for number, line in enumerate(script.read_text().splitlines(), 1):
+        if READ.search(line) and not WHOLE_READ.match(line) and not line.lstrip().startswith("#"):
+            failures.append(f"{script.name}:{number}: read the dump as `name=$(dump_ui ...) || exit 1` on a line of its own: {line.strip()}")
 
 for failure in failures:
     print(f"FAIL: {failure}")

@@ -261,7 +261,7 @@ adb shell input keyevent KEYCODE_BACK
 # The map is drawn anew under the page: wait for the page (at its photos or its top) to be back.
 back=""
 for _ in 1 2 3 4 5 6; do
-    dump=$(dump_ui viewer-back)
+    dump=$(dump_ui viewer-back) || exit 1
     if centre_of "$dump" "Street-level photo by Koreller taken Jul 2025" > /dev/null ||
         centre_of "$dump" "Conditorei schober" > /dev/null; then
         back=1
@@ -271,12 +271,12 @@ for _ in 1 2 3 4 5 6; do
 done
 [ -n "$back" ] || fail "Back from the photo viewer did not return to the place page"
 sleep 1
-dump=$(dump_ui viewer-gone)
+dump=$(dump_ui viewer-gone) || exit 1
 centre_of "$dump" "Open in Panoramax" > /dev/null && fail "the photo viewer is still open after Back"
 
 adb shell input keyevent KEYCODE_BACK
 sleep 2
-dump=$(dump_ui after-back)
+dump=$(dump_ui after-back) || exit 1
 if centre_of "$dump" "Conditorei schober" > /dev/null; then fail "back did not close the place page"; fi
 centre_of "$dump" "Show my location" > /dev/null || fail "back did not return to the map"
 check_alive "after back"
