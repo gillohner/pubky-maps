@@ -1,18 +1,28 @@
 package to.pubky.maps.settings
 
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ListItem
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import to.pubky.maps.AppInfo
 import to.pubky.maps.account.AccountSettingsRow
@@ -21,6 +31,7 @@ import to.pubky.maps.config.AppSettings
 import to.pubky.maps.config.OpenInApp
 import to.pubky.maps.config.Service
 import to.pubky.maps.config.SynonymHosts
+import to.pubky.maps.config.ThemeChoice
 import to.pubky.maps.ui.rememberSafeLinkOpener
 import to.pubky.maps.update.UpdateDialog
 import to.pubky.maps.update.UpdateReadyCard
@@ -35,7 +46,7 @@ private const val LICENCE_URL = "$SOURCE_URL/blob/main/LICENSE"
  * Settings: a grouped list, one group per topic (the [account] where there is one, offline maps
  * where there are ([offlineMaps], their summary, not null) and the notes to OpenStreetMap waiting on
  * the phone while some do ([notesWaiting], their summary, not null), servers, privacy, other apps, local
- * rules, about, map data). Groups with more to set open their own page. About shows
+ * rules, display, about, map data). Groups with more to set open their own page. About shows
  * the update rows in builds that update themselves ([updates] not null); an update ready to install
  * also shows as a card above every group, with Install ([onInstallUpdate]). Privacy has "Clear search
  * history" where search keeps one ([recentSearchCount] not null).
@@ -48,6 +59,7 @@ fun SettingsScreen(
     onOpenStoredOnline: () -> Unit,
     onOpenOpenIn: () -> Unit,
     onFollowLocalRulesChange: (Boolean) -> Unit,
+    onThemeChange: (ThemeChoice) -> Unit,
     onOpenLicences: () -> Unit,
     onBack: () -> Unit,
     updates: UpdatesUiState? = null,
@@ -65,6 +77,7 @@ fun SettingsScreen(
 ) {
     val openLink = rememberSafeLinkOpener()
     var confirmClear by remember { mutableStateOf(false) }
+    var choosingTheme by rememberSaveable { mutableStateOf(false) }
     val withSynonym = Service.entries.count { service -> settings.servers[service].any { SynonymHosts.isSynonymServer(it.url) } }
     val appsOn = OpenInApp.entries.count { settings.isOpenInEnabled(it) }
     SettingsPage(title = "Settings", onBack = onBack) {
@@ -143,6 +156,15 @@ fun SettingsScreen(
                 onCheckedChange = onFollowLocalRulesChange,
             )
         }
+        // Under the switch the emulator smoke test turns off and on, which stays on its first screen.
+        item { SectionHeader("Display") }
+        item {
+            ListItem(
+                headlineContent = { Text("Theme") },
+                supportingContent = { Text(settings.theme.title) },
+                modifier = Modifier.clickable(onClickLabel = "Change") { choosingTheme = true },
+            )
+        }
         item { SectionHeader("About") }
         item {
             ListItem(
@@ -183,6 +205,16 @@ fun SettingsScreen(
             )
         }
     }
+    if (choosingTheme) {
+        ThemeChoiceDialog(
+            selected = settings.theme,
+            onSelect = { choice ->
+                choosingTheme = false
+                onThemeChange(choice)
+            },
+            onDismiss = { choosingTheme = false },
+        )
+    }
     if (confirmClear) {
         AlertDialog(
             onDismissRequest = { confirmClear = false },
@@ -197,4 +229,36 @@ fun SettingsScreen(
             dismissButton = { TextButton(onClick = { confirmClear = false }) { Text("Cancel") } },
         )
     }
+}
+
+/** Light or dark for the app and its map, or as the phone is; a tap picks one and closes the dialog. */
+@Composable
+private fun ThemeChoiceDialog(
+    selected: ThemeChoice,
+    onSelect: (ThemeChoice) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Theme") },
+        text = {
+            Column(Modifier.selectableGroup()) {
+                for (choice in ThemeChoice.entries) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier =
+                            Modifier
+                                .fillMaxWidth()
+                                .selectable(selected = choice == selected, role = Role.RadioButton) { onSelect(choice) }
+                                .padding(vertical = 12.dp),
+                    ) {
+                        RadioButton(selected = choice == selected, onClick = null)
+                        Text(choice.title, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.padding(start = 16.dp))
+                    }
+                }
+            }
+        },
+        confirmButton = {},
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+    )
 }

@@ -99,6 +99,8 @@ private data class StoredSettings(
     val voiceGuidance: Boolean? = null,
     /** Written only when on (its default is off), as [followLocalRules]. */
     val streetPhotosLayer: Boolean? = null,
+    /** A [ThemeChoice] key, written only when not [ThemeChoice.System]; a key this version does not know reads as it. */
+    val theme: String? = null,
 )
 
 private fun AppSettings.toStored(schemaVersion: Int) =
@@ -117,6 +119,7 @@ private fun AppSettings.toStored(schemaVersion: Int) =
         followLocalRules = if (followLocalRules) null else false,
         voiceGuidance = if (voiceGuidance) null else false,
         streetPhotosLayer = if (streetPhotosLayer) true else null,
+        theme = theme.takeUnless { it == ThemeChoice.System }?.key,
     )
 
 private fun StoredSettings.toSettings(): AppSettings {
@@ -154,5 +157,6 @@ private fun StoredSettings.toSettings(): AppSettings {
         followLocalRules ?: true,
         voiceGuidance ?: true,
         streetPhotosLayer ?: false,
+        theme?.let { ThemeChoice.fromKey(it) } ?: ThemeChoice.System,
     )
 }

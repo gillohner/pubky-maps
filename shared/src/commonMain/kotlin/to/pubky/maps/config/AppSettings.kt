@@ -90,6 +90,34 @@ enum class OpenInApp(
 }
 
 /**
+ * Whether the app and its map are light or dark. [key] is how the settings file stores it and never
+ * changes. Google Maps, CoMaps and OsmAnd all let the user keep the map light on a phone set to dark
+ * (a dark map is hard to read in sunlight) or dark on a light one.
+ */
+enum class ThemeChoice(
+    val key: String,
+    val title: String,
+) {
+    /** Light or dark as the phone's own dark theme is. */
+    System("system", "Same as the phone"),
+    Light("light", "Light"),
+    Dark("dark", "Dark"),
+    ;
+
+    /** Whether the app draws dark, on a phone whose own theme is dark when [phoneDark]. */
+    fun isDark(phoneDark: Boolean): Boolean =
+        when (this) {
+            System -> phoneDark
+            Light -> false
+            Dark -> true
+        }
+
+    companion object {
+        fun fromKey(key: String): ThemeChoice? = entries.firstOrNull { it.key == key }
+    }
+}
+
+/**
  * Everything the user can set. Only the user's own changes are kept ([serverOverrides],
  * [storageChoices], [openInChoices]); everything else follows the defaults, so a new app version's
  * defaults reach users who never changed that setting. A storage choice, once made, stays even when
@@ -104,6 +132,8 @@ data class AppSettings(
     val voiceGuidance: Boolean = true,
     /** The map draws where Panoramax has street-level photos; switched in the map's layers, off until the user turns it on. */
     val streetPhotosLayer: Boolean = false,
+    /** Light or dark for the app and its map; follows the phone until the user picks one in Settings. */
+    val theme: ThemeChoice = ThemeChoice.System,
 ) {
     companion object {
         /**

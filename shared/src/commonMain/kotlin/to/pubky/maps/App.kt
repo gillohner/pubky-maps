@@ -1,11 +1,17 @@
 package to.pubky.maps
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.ui.Modifier
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.NavController
@@ -28,6 +34,7 @@ import to.pubky.maps.account.accountRowTarget
 import to.pubky.maps.config.AppSettings
 import to.pubky.maps.config.Service
 import to.pubky.maps.config.SettingsRepository
+import to.pubky.maps.config.ThemeChoice
 import to.pubky.maps.links.AppLinks
 import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.links.LinkTarget
@@ -190,6 +197,11 @@ fun App(
     /** Called once the map has drawn its first whole view; Android reports it as the start's fully drawn time. */
     onMapDrawn: () -> Unit = {},
     lastMapView: LastMapViewStore? = null,
+    /**
+     * Called with whether the app draws dark (the user's Settings > Theme, the phone's own theme by
+     * default) at the start and on each change; Android sets the system bars' icons by it.
+     */
+    onDarkChange: (Boolean) -> Unit = {},
 ) {
     val loaded by settingsRepository.settings.collectAsStateWithLifecycle()
     // Place photos and profile pictures, with the app's User-Agent like every other request. Coil
@@ -202,7 +214,7 @@ fun App(
             .build()
     }
     val updatesState = updates?.state?.collectAsStateWithLifecycle()?.value
-    PubkyMapsTheme {
+    AppTheme(loaded, onDarkChange) {
         // The settings file is read in a few milliseconds at start-up; until then the window stays
         // blank instead of loading the default map style and switching to the user's own.
         loaded?.let { settings ->
@@ -233,6 +245,27 @@ fun App(
                 onDismiss = updates::dismissDialog,
             )
         }
+    }
+}
+
+/**
+ * The app's theme as the user's Settings > Theme ([settings], null until the file is read: the phone's
+ * own theme then) picks it, reported to [onDarkChange] at the start and on each change, over the
+ * theme's background.
+ */
+@Composable
+fun AppTheme(
+    settings: AppSettings?,
+    onDarkChange: (Boolean) -> Unit,
+    content: @Composable () -> Unit,
+) {
+    val dark = (settings?.theme ?: ThemeChoice.System).isDark(phoneDark = isSystemInDarkTheme())
+    val onDark by rememberUpdatedState(onDarkChange)
+    LaunchedEffect(dark) { onDark(dark) }
+    PubkyMapsTheme(darkTheme = dark) {
+        // The window's own background is the phone's theme (values-night); it would show through
+        // while one screen fades into the next.
+        Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) { content() }
     }
 }
 
@@ -404,6 +437,7 @@ private fun AppNavigation(
                 onOpenStoredOnline = { navController.open(StoredOnlineDestination) },
                 onOpenOpenIn = { navController.open(OpenInAppsDestination) },
                 onFollowLocalRulesChange = { on -> update { it.copy(followLocalRules = on) } },
+                onThemeChange = { choice -> update { it.copy(theme = choice) } },
                 onOpenLicences = { navController.open(LicencesDestination) },
                 onBack = back,
                 updates = updatesState,

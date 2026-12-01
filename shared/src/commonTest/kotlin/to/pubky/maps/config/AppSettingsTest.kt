@@ -27,6 +27,15 @@ class AppSettingsTest {
     }
 
     @Test
+    fun theAppIsDarkWhenThePhoneIsUntilTheUserPicksLightOrDark() {
+        assertEquals(ThemeChoice.System, defaults.theme)
+        assertTrue(defaults.theme.isDark(phoneDark = true))
+        assertFalse(defaults.theme.isDark(phoneDark = false))
+        assertFalse(ThemeChoice.Light.isDark(phoneDark = true))
+        assertTrue(ThemeChoice.Dark.isDark(phoneDark = false))
+    }
+
+    @Test
     fun privacyDefaultsKeepEverythingOffThePublicWebExceptWhatIsPublicByNature() {
         val expected =
             mapOf(

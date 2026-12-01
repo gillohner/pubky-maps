@@ -82,14 +82,28 @@ val MapSurfaces: MapSurfaceStyle
     @ReadOnlyComposable
     get() = LocalMapSurfaceStyle.current
 
-/** The app's Material 3 theme; light or dark follows the system. */
+private val LocalDarkTheme = staticCompositionLocalOf { false }
+
+/**
+ * Whether the app draws dark: the [PubkyMapsTheme] it is in, which is the user's Settings > Theme
+ * choice, not the phone's own (isSystemInDarkTheme). The map picks its light or dark style by it.
+ */
+val isAppDark: Boolean
+    @Composable
+    @ReadOnlyComposable
+    get() = LocalDarkTheme.current
+
+/** The app's Material 3 theme; light or dark as [darkTheme], the phone's own theme unless the user picked one. */
 @Composable
 fun PubkyMapsTheme(
     darkTheme: Boolean = isSystemInDarkTheme(),
     content: @Composable () -> Unit,
 ) {
     val scheme = if (darkTheme) DarkColors else LightColors
-    CompositionLocalProvider(LocalMapSurfaceStyle provides mapSurfaceStyle(scheme, darkTheme)) {
+    CompositionLocalProvider(
+        LocalMapSurfaceStyle provides mapSurfaceStyle(scheme, darkTheme),
+        LocalDarkTheme provides darkTheme,
+    ) {
         MaterialTheme(colorScheme = scheme, content = content)
     }
 }

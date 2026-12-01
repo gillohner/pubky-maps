@@ -1,8 +1,10 @@
 package to.pubky.maps.android
 
 import android.content.Intent
+import android.graphics.Color
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import kotlinx.coroutines.Dispatchers
@@ -60,8 +62,21 @@ class MainActivity : ComponentActivity() {
                 // to a budget by the emulator smoke test.
                 onMapDrawn = ::reportFullyDrawn,
                 lastMapView = app.lastMapView,
+                onDarkChange = ::setSystemBars,
             )
         }
+    }
+
+    /**
+     * The status and navigation bars' icons light on a [dark] app, dark on a light one. The app's theme
+     * can differ from the phone's (Settings > Theme), which enableEdgeToEdge's default follows. The
+     * scrims are enableEdgeToEdge's own, behind the navigation bar of 3-button navigation.
+     */
+    private fun setSystemBars(dark: Boolean) {
+        enableEdgeToEdge(
+            statusBarStyle = SystemBarStyle.auto(Color.TRANSPARENT, Color.TRANSPARENT) { dark },
+            navigationBarStyle = SystemBarStyle.auto(LIGHT_SCRIM, DARK_SCRIM) { dark },
+        )
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -101,3 +116,7 @@ class MainActivity : ComponentActivity() {
 
     private suspend fun readLicences(): String = withContext(Dispatchers.IO) { readLicenceList(resources) }
 }
+
+/** enableEdgeToEdge's scrims behind 3-button navigation (androidx.activity's DefaultLightScrim, DefaultDarkScrim). */
+private val LIGHT_SCRIM = Color.argb(0xe6, 0xff, 0xff, 0xff)
+private val DARK_SCRIM = Color.argb(0x80, 0x1b, 0x1b, 0x1b)
