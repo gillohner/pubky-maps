@@ -467,6 +467,11 @@ class ScreenshotTest {
             "Pubky Maps 0.1.0-edge.12 is no longer on the update server. A newer version may have replaced it.",
             UpdateDialog.NotInstalled.Next.CheckForUpdates,
         )
+    private val unreachable =
+        UpdateDialog.NotInstalled(
+            "The update server could not be reached. Check your connection.",
+            UpdateDialog.NotInstalled.Next.CheckAgain,
+        )
 
     @Test
     fun updateDownloadingPhoneLight() = capture("update-downloading", Device.Phone, dark = false) { Update(downloading) }
@@ -515,4 +520,16 @@ class ScreenshotTest {
 
     @Test
     fun updateGoneTabletDark() = capture("update-gone", Device.Tablet, dark = true) { Update(gone) }
+
+    @Test
+    fun updateUnreachablePhoneLight() = capture("update-unreachable", Device.Phone, dark = false) { Update(unreachable) }
+
+    @Test
+    fun updateUnreachablePhoneDark() = capture("update-unreachable", Device.Phone, dark = true) { Update(unreachable) }
+
+    @Test
+    fun updateUnreachableTabletLight() = capture("update-unreachable", Device.Tablet, dark = false) { Update(unreachable) }
+
+    @Test
+    fun updateUnreachableTabletDark() = capture("update-unreachable", Device.Tablet, dark = true) { Update(unreachable) }
 }

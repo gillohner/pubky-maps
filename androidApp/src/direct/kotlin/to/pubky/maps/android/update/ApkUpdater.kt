@@ -101,7 +101,8 @@ interface UpdatePlatform {
  * The in-app updater of the APK published on GitHub. It checks the signed feed of the build's channel
  * (at start at most once a day, and on request), offers a newer build (in a dialog after a check the
  * user asked for or one interrupted by "Install unknown apps"; after the daily check on the map, once
- * per version, see [UpdatesUiState.prompt]), keeps the signed feed of a found update so it stays
+ * per version, see [UpdatesUiState.prompt], unless the user joined that check from a dialog and
+ * cancelled it), keeps the signed feed of a found update so it stays
  * ready after a restart (read again with [UpdateChecker.reread] at start, then confirmed by a check) and
  * while no server gives a valid answer ([UpdatesUiState.ready]), downloads it into the app's
  * cache, checks its size and SHA-256 against the signed feed and its package and versionCode, checks
@@ -247,7 +248,9 @@ class ApkUpdater(
                                 installed.versionName,
                             )
                         }
-                    val prompt = update?.takeIf { automatic && offer == null && it.versionCode != prompted }
+                    // The user asked for this check in the dialog: it answers there or, cancelled, nowhere
+                    // (the update stays ready in Settings, and the map offers it at a later start).
+                    val prompt = update?.takeIf { automatic && !answerInDialog && offer == null && it.versionCode != prompted }
                     if (offer != null) markSeen(offer.update)
                     mutableState.update {
                         it.copy(
@@ -287,7 +290,7 @@ class ApkUpdater(
             CheckResult.Unreachable -> {
                 UpdateDialog.NotInstalled(
                     "The update server could not be reached. Check your connection.",
-                    UpdateDialog.NotInstalled.Next.CheckForUpdates,
+                    UpdateDialog.NotInstalled.Next.CheckAgain,
                 )
             }
 
@@ -338,7 +341,10 @@ class ApkUpdater(
     }
 
     override fun install() {
-        val feed = offered ?: return
+        // A check since the dialog showed found nothing to install (nothing newer, or a build that
+        // needs a newer Android): Install or Try again then checks in the dialog, which says why,
+        // instead of doing nothing.
+        val feed = offered ?: return checkNowInDialog()
         if (downloadJob?.isActive == true) return
         val update = AvailableUpdate.of(feed)
         markSeen(update)

@@ -18,7 +18,8 @@ import to.pubky.maps.update.UpdateDialogHost
 /**
  * An update that was not installed: when another download may work, the dialog offers Try again (it
  * installs anew) and Not now; when the update is gone from the server, Check for updates and Not now;
- * when it would fail the same way, only OK. The check started there shows in a dialog until it answers.
+ * when it would fail the same way, only OK. The check started there shows in a dialog until it answers;
+ * when it reached no server, Try again checks again.
  */
 @RunWith(RobolectricTestRunner::class)
 class UpdateRefusedTest {
@@ -108,6 +109,22 @@ class UpdateRefusedTest {
         compose.onNodeWithText("Not now").performClick()
         assertEquals(1, dismissals)
         assertEquals(0, checks)
+    }
+
+    @Test
+    fun aCheckThatReachedNoServerIsTriedAgainFromTheDialog() {
+        show(
+            UpdateDialog.NotInstalled(
+                "The update server could not be reached. Check your connection.",
+                UpdateDialog.NotInstalled.Next.CheckAgain,
+            ),
+        )
+        compose.onAllNodesWithText("Check for updates").assertCountEquals(0)
+        compose.onNodeWithText("Try again").performClick()
+        // Tries the check again, not a download.
+        assertEquals(1, checks)
+        assertEquals(0, installs)
+        assertEquals(0, dismissals)
     }
 
     @Test

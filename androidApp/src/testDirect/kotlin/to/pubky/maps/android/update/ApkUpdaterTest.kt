@@ -499,7 +499,7 @@ class ApkUpdaterTest {
             advanceUntilIdle()
             val answer = updater.state.value.dialog as UpdateDialog.NotInstalled
             assertTrue(answer.message, answer.message.contains("could not be reached"))
-            assertEquals(UpdateDialog.NotInstalled.Next.CheckForUpdates, answer.next)
+            assertEquals(UpdateDialog.NotInstalled.Next.CheckAgain, answer.next)
             serverDown = false
             feedVersionCode = 1002
             updater.checkNowInDialog()
@@ -543,6 +543,31 @@ class ApkUpdaterTest {
         }
 
     @Test
+    fun aClosedCheckingDialogOverTheCheckAtStartOpensNoAnswer() =
+        runTest {
+            val updater = updater(goneFromTheServer())
+            refusedAsGone(updater)
+            // The automatic check at the next start, still waiting for its answer, answers in the dialog.
+            feedVersionCode = 1002
+            answerGate = CompletableDeferred()
+            updater.onAppStart()
+            advanceUntilIdle()
+            updater.checkNowInDialog()
+            advanceUntilIdle()
+            updater.dismissDialog()
+            answerGate!!.complete(Unit)
+            advanceUntilIdle()
+            assertNull(updater.state.value.dialog)
+            // Cancelled: not offered on the map either, but ready in Settings.
+            assertNull(updater.state.value.prompt)
+            assertEquals(
+                1002L,
+                updater.state.value.ready
+                    ?.versionCode,
+            )
+        }
+
+    @Test
     fun aClosedCheckingDialogOpensNoAnswer() =
         runTest {
             val updater = updater(goneFromTheServer())
@@ -579,6 +604,40 @@ class ApkUpdaterTest {
             val refused = updater.state.value.dialog as UpdateDialog.NotInstalled
             assertTrue(refused.message, refused.message.contains("server had a problem"))
             assertEquals(UpdateDialog.NotInstalled.Next.TryAgain, refused.next)
+        }
+
+    @Test
+    fun tryAgainAfterACheckFoundNothingToInstallSaysWhyInTheDialog() =
+        runTest {
+            val platform =
+                object : UpdatePlatform by FakePlatform(apk) {
+                    override fun download(
+                        url: String,
+                        target: File,
+                        expectedSize: Long,
+                        onProgress: (Long) -> Unit,
+                    ): Long = throw IOException("connection reset")
+                }
+            val updater = updater(platform)
+            updater.checkNow()
+            advanceUntilIdle()
+            updater.install()
+            advanceUntilIdle()
+            assertEquals(UpdateDialog.NotInstalled.Next.TryAgain, (updater.state.value.dialog as UpdateDialog.NotInstalled).next)
+            // A check meanwhile finds the update taken back: nothing newer than the installed build.
+            feedVersionCode = 1000
+            feedVersionName = "0.0.1-probe.1"
+            updater.checkNow()
+            advanceUntilIdle()
+            answerGate = CompletableDeferred()
+            updater.install()
+            advanceUntilIdle()
+            assertEquals(UpdateDialog.Checking, updater.state.value.dialog)
+            answerGate!!.complete(Unit)
+            advanceUntilIdle()
+            val answer = updater.state.value.dialog as UpdateDialog.NotInstalled
+            assertTrue(answer.message, answer.message.contains("0.0.1-probe.1 is up to date"))
+            assertEquals(3, fetches)
         }
 
     @Test
