@@ -65,11 +65,11 @@ sealed interface UpdateDialog {
             /** Another download may work (it broke off, the server had a problem, the file arrived damaged). */
             TryAgain,
 
-            /**
-             * The update is gone from the update server (a newer build replaced it) or no server answered
-             * the check: a check may find what to install.
-             */
+            /** The update is gone from the update server (a newer build replaced it): a check may find what to install. */
             CheckForUpdates,
+
+            /** No update server answered the check: another check may reach one. */
+            CheckAgain,
         }
     }
 
@@ -116,7 +116,10 @@ interface UpdateController {
 
     fun setAutoCheck(enabled: Boolean)
 
-    /** Downloads the offered update, checks it and hands it to Android's installer. */
+    /**
+     * Downloads the offered update, checks it and hands it to Android's installer; with none offered
+     * any more (a check since found nothing to install), checks in a dialog as [checkNowInDialog].
+     */
     fun install()
 
     fun openInstallPermissionSettings()

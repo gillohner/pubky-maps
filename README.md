@@ -564,7 +564,11 @@ the log); when another download may work (it broke off, the server had a problem
 damaged or changed on its way or could not be kept on the phone) the dialog offers Try again, as
 Google Play does. When the update is no longer on the update server (a newer build replaced it), the
 dialog offers Check for updates, which checks in a dialog and then offers the newer build or says why
-there is none (no server reached offers it again). "Check for updates" answers in a dialog; the check at start opens none over the map (unless the app was stopped while the user was allowing
+there is none (when no server was reached, with Try again); Cancel closes the dialog, the check
+still ends, and a found update then waits behind Settings (the dot, the card) and the map offers
+it at a later start. When a later check no longer offers the update, Install or Try again checks
+in the dialog, which says why. "Check for updates" answers in a dialog; the check at start opens
+none over the map (unless the app was stopped while the user was allowing
 "Install unknown apps" for an update, which it then offers again): the map says "Update ready:
 Pubky Maps <version>" once per version in a snackbar with Install and a close button, which stays
 until one of them is tapped, and only while no place, search, route or guidance is open on it. While a found update waits to be

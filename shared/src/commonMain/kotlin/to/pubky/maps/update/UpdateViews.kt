@@ -270,6 +270,11 @@ fun UpdateDialogHost(
                             ) { Text("Check for updates") }
                         }
 
+                        // A failed network step reads "Try again" (as Google Play's), here for the check.
+                        UpdateDialog.NotInstalled.Next.CheckAgain -> {
+                            TextButton(onClick = onCheckForUpdates) { Text("Try again") }
+                        }
+
                         UpdateDialog.NotInstalled.Next.Close -> {
                             TextButton(onClick = onDismiss) { Text("OK") }
                         }
