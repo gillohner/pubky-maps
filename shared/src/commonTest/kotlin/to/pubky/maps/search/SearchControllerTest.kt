@@ -1178,7 +1178,12 @@ class SearchControllerTest {
             assertEquals(emptyList(), c.state.value.results)
             assertEquals(SearchMode.Results, c.state.value.mode)
             assertTrue(c.state.value.offersScope)
-            assertEquals("Nothing in this area matches “cafes”", statusLine(c.state.value))
+            // A kind of place: the map marks those of its tiles in view, so the line does not say there are none.
+            assertEquals("Nothing to list for “cafes”: the map marks any in view.", statusLine(c.state.value))
+            assertEquals(
+                "Nothing in this area matches “cafes odeon”",
+                statusLine(c.state.value.copy(query = "cafes odeon", resultsQuery = "cafes odeon")),
+            )
             // Typing again and Back return to these results, not out of search.
             c.startEditing()
             assertTrue(c.back())

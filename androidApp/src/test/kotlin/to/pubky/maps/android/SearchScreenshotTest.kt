@@ -567,7 +567,17 @@ class SearchScreenshotTest {
     @Test
     fun scopeNothingInAreaPhoneLight() =
         capture("search-scope-nothing-in-area", Device.Phone, dark = false) {
-            Map(inArea.copy(scope = SearchScope.ThisArea, results = emptyList()), userLocation = oldTown)
+            Map(
+                inArea.copy(scope = SearchScope.ThisArea, results = emptyList(), query = "cafe odeon", resultsQuery = "cafe odeon"),
+                userLocation = oldTown,
+            )
+        }
+
+    /** A kind of place with nothing listed: the line says the map marks them (the live map's badges, CategoryPins). */
+    @Test
+    fun categoryNothingListedPhoneLight() =
+        capture("search-category-nothing-listed", Device.Phone, dark = false) {
+            Map(inArea.copy(results = emptyList()), userLocation = oldTown)
         }
 
     /** "Everywhere" picked: the best matches in one list, those just outside the view among them. */
