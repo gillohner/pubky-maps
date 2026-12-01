@@ -44,7 +44,7 @@ private const val KEY_PENDING = "pending_version_code"
 private const val KEY_PROMPTED = "prompted_version_code"
 private const val KEY_FOUND = "found_feed"
 
-private const val DAMAGED = "The downloaded file came damaged or changed on its way, so nothing was installed."
+private const val DAMAGED = "The downloaded file arrived damaged or changed on its way, so nothing was installed."
 private const val NOT_SAVED = "The download could not be kept on this phone, so nothing was installed."
 
 /**
@@ -56,7 +56,7 @@ private class Refusal(
     val dialog: UpdateDialog.NotInstalled,
 ) {
     companion object {
-        /** A refusal another download may not meet again (it broke off, came damaged): the dialog offers Try again. */
+        /** A refusal another download may avoid (it broke off, arrived damaged): the dialog offers Try again. */
         fun retry(
             reason: String,
             message: String,
@@ -380,7 +380,7 @@ class ApkUpdater(
 
     /**
      * Null when the file is the one the signed feed names and Android reads it as the right package and
-     * version. A file that is not the one named came damaged or changed on its way: another download may
+     * version. A file that is not the one named arrived damaged or changed on its way: another download may
      * bring the right one. A named file that is another app or version will be the same next time.
      */
     private fun checkApk(

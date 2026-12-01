@@ -451,6 +451,28 @@ class ApkUpdaterTest {
         }
 
     @Test
+    fun aServerProblemCanBeTriedAgain() =
+        runTest {
+            val platform =
+                object : UpdatePlatform by FakePlatform(apk) {
+                    override fun download(
+                        url: String,
+                        target: File,
+                        expectedSize: Long,
+                        onProgress: (Long) -> Unit,
+                    ): Long = throw HttpStatusException(503, "example.org")
+                }
+            val updater = updater(platform)
+            updater.checkNow()
+            advanceUntilIdle()
+            updater.install()
+            advanceUntilIdle()
+            val refused = updater.state.value.dialog as UpdateDialog.NotInstalled
+            assertTrue(refused.message, refused.message.contains("server had a problem"))
+            assertTrue(refused.canRetry)
+        }
+
+    @Test
     fun aDownloadThatBrokeOffCanBeTriedAgain() =
         runTest {
             var broken = true
@@ -575,7 +597,7 @@ class ApkUpdaterTest {
             advanceUntilIdle()
             val refused = updater.state.value.dialog as UpdateDialog.NotInstalled
             // In the user's words; the SHA-256 is for the log.
-            assertEquals("The downloaded file came damaged or changed on its way, so nothing was installed.", refused.message)
+            assertEquals("The downloaded file arrived damaged or changed on its way, so nothing was installed.", refused.message)
             assertTrue(refused.canRetry)
             assertTrue(platform.handedToInstaller.isEmpty())
             assertTrue(updatesDir().list()!!.isEmpty())
@@ -623,8 +645,15 @@ class ApkUpdaterTest {
             platform.canInstall = true
             activity.pause().resume()
             advanceUntilIdle()
-            assertTrue(updater.state.value.dialog is UpdateDialog.NotInstalled)
+            val refused = updater.state.value.dialog as UpdateDialog.NotInstalled
+            assertTrue(refused.canRetry)
             assertTrue(platform.handedToInstaller.isEmpty())
+
+            // Try again downloads the file anew instead of handing over the changed one.
+            updater.install()
+            advanceUntilIdle()
+            assertNull(updater.state.value.dialog)
+            assertTrue(platform.handedToInstaller.single().contentEquals(apk))
         }
 
     @Test

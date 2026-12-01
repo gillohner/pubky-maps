@@ -452,7 +452,7 @@ class ScreenshotTest {
     private val permission = UpdateDialog.NeedsPermission(update)
     private val refused =
         UpdateDialog.NotInstalled(
-            "The downloaded file came damaged or changed on its way, so nothing was installed.",
+            "The downloaded file arrived damaged or changed on its way, so nothing was installed.",
             canRetry = true,
         )
 

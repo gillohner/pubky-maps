@@ -52,7 +52,7 @@ sealed interface UpdateDialog {
 
     /**
      * Nothing was installed, and why. [canRetry]: another download may work (it broke off, the server
-     * had a problem, the file came damaged), so the dialog offers Try again; otherwise only OK.
+     * had a problem, the file arrived damaged), so the dialog offers Try again; otherwise only OK.
      */
     data class NotInstalled(
         val message: String,
