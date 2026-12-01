@@ -34,13 +34,11 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import to.pubky.maps.config.AttributionLink
 import to.pubky.maps.search.formatDistance
 import to.pubky.maps.ui.AppIcons
 import to.pubky.maps.ui.LabelIcon
 import to.pubky.maps.ui.MapSurfaces
-import to.pubky.maps.ui.TextIcon
 
 /** A route guiding the user ([Directions.guiding]), and what they can do while it does. */
 data class GuidanceUi(

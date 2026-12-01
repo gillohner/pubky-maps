@@ -80,8 +80,8 @@ does. It is not offered on a route from a chosen start or back to you.
 - The routing server's credit and **Report a map error**, over the map's credits. OpenStreetMap's
   credit is named once, in the map's line.
 - At a larger font size the turn's icon grows with the distance beside it (60 dp instead of 40 dp
-  at 200 %), and the icons of **Re-centre** and **End** grow with their words, as **Start**'s and
-  **From your location**'s on the route card do. The voice button stays the size of the map's other
+  at 200 %), and the icons of **Re-centre** and **End** grow with their words, as the route card's
+  travel modes', **Start**'s and **Steps**' do. The voice button stays the size of the map's other
   round buttons.
 
 ### Following you

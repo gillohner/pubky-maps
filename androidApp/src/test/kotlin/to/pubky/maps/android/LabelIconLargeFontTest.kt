@@ -34,7 +34,7 @@ import to.pubky.maps.ui.PubkyMapsTheme
  * button's start padding (24 dp for Start, a filled button; 12 dp for a text button) and the 8 dp gap.
  */
 @RunWith(RobolectricTestRunner::class)
-// Real text measuring: the default graphics give every font size about the same width.
+// Real text layout, as the other large-font tests measure it.
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(qualifiers = "w412dp-h915dp")
 class LabelIconLargeFontTest {

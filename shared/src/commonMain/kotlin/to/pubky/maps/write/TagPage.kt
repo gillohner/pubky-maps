@@ -6,14 +6,11 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.FilterChip
-import androidx.compose.material3.Icon
 import androidx.compose.material3.InputChip
-import androidx.compose.material3.InputChipDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.SnackbarHostState
@@ -29,6 +26,7 @@ import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import to.pubky.maps.ui.AppIcons
+import to.pubky.maps.ui.LabelIcon
 import to.pubky.maps.ui.NoteWithAction
 import to.pubky.maps.ui.TextIcon
 
@@ -108,24 +106,8 @@ fun TagPage(
                             onClick = { onRemove(tag.label) },
                             label = { Text(tag.label) },
                             leadingIcon =
-                                if (tag.pending) {
-                                    {
-                                        Icon(
-                                            WriteIcons.Pending,
-                                            contentDescription = null,
-                                            modifier = Modifier.size(InputChipDefaults.IconSize),
-                                        )
-                                    }
-                                } else {
-                                    null
-                                },
-                            trailingIcon = {
-                                Icon(
-                                    AppIcons.Close,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(InputChipDefaults.IconSize),
-                                )
-                            },
+                                if (tag.pending) ({ LabelIcon(WriteIcons.Pending) }) else null,
+                            trailingIcon = { LabelIcon(AppIcons.Close) },
                             modifier =
                                 Modifier.semantics {
                                     contentDescription = listOfNotNull("Remove your tag ${tag.label}", pending).joinToString(". ")
