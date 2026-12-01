@@ -118,6 +118,7 @@ jobs:
           python3 -I scripts/ci/merge-main-check.py
           python3 -I scripts/ci/emulator-lib-check.py
           python3 -I scripts/ci/update-probe-check.py
+          python3 -I scripts/ci/rust-licences-check.py
       - name: check, screenshots, debug APK
         run: ./gradlew --continue check verifyRoborazziDirectDebug assembleDirectDebug
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

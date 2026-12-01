@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyItemScope
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -42,6 +43,7 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.takeOrElse
 import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.UriHandler
 import androidx.compose.ui.semantics.contentDescription
@@ -268,7 +270,9 @@ private fun NameAndVersion(
 
 /**
  * A licence's name in a pill tinted by its kind ([fallbackHue], the library's first licence's, when
- * its own has none), as AboutLibraries draws it, with its edge in high contrast; a long name wraps.
+ * its own has none), as AboutLibraries draws it, with its edge in high contrast. A long name wraps,
+ * and its badge keeps the corners of a one-line pill: rounded as a whole, a badge of several lines
+ * would cut off the first and last letters.
  */
 @Composable
 private fun LicenceBadge(
@@ -285,17 +289,34 @@ private fun LicenceBadge(
             (hue ?: colors.actionFilledContainer.takeOrElse { onBackground }).copy(alpha = if (highContrast) 0.22f else 0.15f)
         }
     val content = colors.licenseBadgeContent.takeOrElse { hue ?: colors.actionFilledContent.takeOrElse { onBackground } }
-    val shape = style.shapes.licenseTokenShape
+    val density = LocalDensity.current
+    // The height of the badge's first line with its padding, once the name wraps; null on one line.
+    var wrappedLine by remember { mutableStateOf<Dp?>(null) }
+    val shape = wrappedLine?.let { RoundedCornerShape(it / 2) } ?: style.shapes.licenseTokenShape
     Box(
         Modifier
             .clip(shape)
             .background(container)
             .then(if (highContrast) Modifier.border(1.dp, content.copy(alpha = 0.5f), shape) else Modifier)
-            .padding(horizontal = 10.dp, vertical = 3.dp),
+            .padding(horizontal = 10.dp, vertical = BADGE_PADDING),
     ) {
-        BasicText(licence.name, style = style.textStyles.licenseTextStyle.copy(color = content))
+        BasicText(
+            licence.name,
+            style = style.textStyles.licenseTextStyle.copy(color = content),
+            onTextLayout = { layout ->
+                wrappedLine =
+                    if (layout.lineCount > 1) {
+                        with(density) { (layout.getLineBottom(0) - layout.getLineTop(0)).toDp() } + BADGE_PADDING * 2
+                    } else {
+                        null
+                    }
+            },
+        )
     }
 }
+
+/** The space above and below a licence badge's name. */
+private val BADGE_PADDING = 3.dp
 
 /** The tint AboutLibraries gives [licence]'s kind, by its SPDX id or else its name; null when it has none. */
 private fun hueOf(

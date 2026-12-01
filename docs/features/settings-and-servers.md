@@ -86,7 +86,11 @@ file is read at start-up is in the phone's theme.
 - The open-source licences of the bundled libraries and of the Rust crates in the core, each with
   its whole name, version, author and licences at every font size. A tap shows its source code,
   website, sponsor and licence links; a library under several licences has a button for each,
-  named as the licence. A licence shows its text in the app when the list carries it (most do, so
+  named as the licence. A Rust crate under "MIT OR Apache-2.0" shows "MIT" (its own licence file,
+  with its copyright lines) and "Apache License 2.0". When a crate's own files also hold or point
+  to Apache-2.0 (its terms with their own copyright lines, a notice, an exception), their button
+  keeps the whole expression; with the terms in them, there is no second Apache-2.0 button. A licence name that wraps stays
+  whole in its badge. A licence shows its text in the app when the list carries it (most do, so
   it works offline), else opens its web page. TalkBack hears whether a library's links are shown,
   and each link with the library's name ("Website of pubky"). See
   [Architecture](../architecture.md#licence-list).

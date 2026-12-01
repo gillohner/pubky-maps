@@ -121,7 +121,11 @@ The open-source licence list is generated at build time:
 
 - The AboutLibraries Gradle plugin lists the app's Gradle dependencies.
 - `scripts/rust-licences.py` (Gradle task `listRustLicences`) lists the Rust crates linked into the
-  core with their licence files, from `cargo tree` for the Android targets.
+  core with their licence files, from `cargo tree` for the Android targets. The standard Apache-2.0
+  text is stored once for every crate; a crate's own files are one licence, named after the
+  licences they hold (a choice loses Apache-2.0 when that text is the shared one). A crate without
+  licence files links the SPDX page of each licence it offers. `scripts/ci/rust-licences-check.py`
+  checks the naming.
 
 ## Advisory checks
 
