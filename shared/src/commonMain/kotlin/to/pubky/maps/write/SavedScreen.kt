@@ -28,6 +28,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -62,6 +63,8 @@ data class SavedScreenState(
      * collection missing from it may still come (a restored screen, a sign-in, a read of the homeserver).
      */
     val listsKnown: Boolean = true,
+    /** The take of the account [lists] are for ([OwnData.take]); null while the account is not known yet. */
+    val take: AccountTake? = null,
     /** Names of places, for collection entries. */
     val names: Map<String, String> = emptyMap(),
     /** What and where places are ([SavedRow.summary]), for collection entries. */
@@ -91,14 +94,27 @@ fun SavedScreen(
     onBack: () -> Unit,
 ) {
     var openList by rememberSaveable { mutableStateOf<String?>(null) }
+    // The take of the account the open collection was last kept or opened for.
+    var openFor by rememberSaveable(stateSaver = AccountTakeSaver) { mutableStateOf<AccountTake?>(null) }
     var bookmarksOpen by rememberSaveable { mutableStateOf(false) }
-    // Read from the state each time, so the page shows the collection as it changes; a collection
-    // that is gone (removed on another device) leaves its page for the Bookmarks page.
-    val open = openList?.let { uri -> state.lists.firstOrNull { it.uri == uri } }
-    // Forgotten once all the collections are known without it (also none left, or signed out), so it
-    // does not come back on screen by itself if a later read has it again. Until then it is kept: a
-    // restored screen gets this phone's own collections before the account's, so its page comes back.
-    LaunchedEffect(open, state.listsKnown) { if (open == null && state.listsKnown) openList = null }
+    // Read from the state each time, so the page shows the collection as it changes. A collection
+    // missing from it is forgotten once all the collections are known without it (removed on another
+    // device, none left, signed out); until then it is kept, as a screen restored after Android
+    // stopped the app (an earlier run's take) gets this phone's own collections before the account's.
+    // An account's collection leaves its page at once when the account was taken again ([retaken]),
+    // also when its read already brought it back: here in composition, so its page does not show for
+    // one frame. One on this phone ([Kept.Phone]) stays open, as it outlives a sign-out.
+    val retaken = retaken(openFor, state.take)
+    val open =
+        openList
+            ?.let { uri -> state.lists.firstOrNull { it.uri == uri } }
+            ?.takeUnless { retaken && it.kept != Kept.Phone }
+    LaunchedEffect(open, state.listsKnown, state.take) {
+        when {
+            open == null && (state.listsKnown || retaken) -> openList = null
+            state.take != null -> openFor = state.take
+        }
+    }
     SystemBack(enabled = open != null || bookmarksOpen) {
         openList = null
         bookmarksOpen = false
@@ -113,6 +129,7 @@ fun SavedScreen(
     val openCollection = { uri: String ->
         bookmarksOpen = false
         openList = uri
+        openFor = state.take
     }
     Scaffold(
         topBar = {
@@ -150,6 +167,25 @@ fun SavedScreen(
         }
     }
 }
+
+/**
+ * Whether the account was taken again in this run of the app after [openFor], the take the open
+ * collection was last kept or opened for ([now] the current one): signed out and in again, also with
+ * the same account, while the page was in the back stack under the Account page. A run does not know
+ * the takes of an earlier one, so when Android stops the app during a sign-in in Pubky Ring after a
+ * sign-out, this is false and the page waits for the read as a restored one does.
+ */
+private fun retaken(
+    openFor: AccountTake?,
+    now: AccountTake?,
+): Boolean = now != null && openFor != null && openFor.run == now.run && openFor != now
+
+/** [AccountTake] in saved state: not saved when null. */
+private val AccountTakeSaver =
+    Saver<AccountTake?, LongArray>(
+        save = { take -> take?.let { longArrayOf(it.run, it.number.toLong()) } },
+        restore = { AccountTake(it[0], it[1].toInt()) },
+    )
 
 /** The row and the page title for the user's bookmarks, as pubky.app's Bookmarks card names its posts. */
 private const val BOOKMARKED_PLACES = "Bookmarked places"

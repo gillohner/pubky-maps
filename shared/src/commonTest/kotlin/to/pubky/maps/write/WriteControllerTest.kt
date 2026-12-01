@@ -35,6 +35,7 @@ import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.seconds
@@ -1447,6 +1448,29 @@ class WriteControllerTest {
             runCurrent()
             assertEquals(emptyList(), writer.own.value.lists)
             assertTrue(writer.own.value.listsKnown, "signed out, this phone's collections are all")
+        }
+
+    @Test
+    fun eachSignInAndSignOutIsANewTakeOfTheAccountInTheSameRun() =
+        runTest {
+            val writer = controller()
+            assertNull(writer.own.value.take, "at start the account is not known yet")
+
+            signedIn()
+            runCurrent()
+            val first = assertNotNull(writer.own.value.take)
+            writer.refreshLists()
+            runCurrent()
+            assertEquals(first, writer.own.value.take, "a read of the homeserver is the same take")
+
+            account.value = AccountState.SignedOut()
+            runCurrent()
+            val out = assertNotNull(writer.own.value.take)
+            signedIn()
+            runCurrent()
+            val again = assertNotNull(writer.own.value.take)
+            assertEquals(setOf(first.run), setOf(out.run, again.run), "one run of the app")
+            assertEquals(3, setOf(first, out, again).size, "signed in again with the same account is a new take")
         }
 
     @Test
