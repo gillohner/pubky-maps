@@ -118,7 +118,8 @@ text, which is what is checked.
 
 Against recorded Photon and Pinakes answers served on the runner: the merged result, the debounce,
 the fallback to the next server, the User-Agent, typed coordinates (no request), recent searches,
-the view's box with "Elsewhere", and "Search this area".
+the view's box with "Elsewhere", "Search this area", and a kind of place: its badges on the map
+and in the list, a badge and a row each opening their place, crowded badges giving way.
 
 ### Place page (`scripts/ci/emulator-place.sh`)
 

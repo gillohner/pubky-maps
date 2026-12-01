@@ -989,6 +989,9 @@ private fun rememberMapSearch(
             .collect { controller.mapMovedByUser() }
     }
 
+    // The places a search for a kind of place marks in the area searched, listed under its results.
+    ListCategoryMarks(controller, state, mapState)
+
     val userLocation = locationState.lastLocation?.position?.let { GeoPoint(it.latitude, it.longitude) }
     val actions =
         remember(controller, search.recents, mapState, onOpenSaved) {
@@ -1008,7 +1011,7 @@ private fun rememberMapSearch(
         }
     // The clock ticks only while a row has hours to say open or closed by.
     val now =
-        if (state.results.any { it.openingHours != null }) {
+        if (state.listed.any { it.openingHours != null }) {
             val instant by remember { minuteClock() }.collectAsStateWithLifecycle(Clock.System.now())
             instant.toLocalDateTime(TimeZone.currentSystemDefault())
         } else {

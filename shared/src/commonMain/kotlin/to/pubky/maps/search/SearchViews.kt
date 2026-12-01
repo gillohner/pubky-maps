@@ -209,14 +209,7 @@ fun SearchList(
     val shownRecents = recentsFor(state, recents)
     if (onFirstRowEnd != null) {
         val report by rememberUpdatedState(onFirstRowEnd)
-        // With no result under the chips, the line saying so is what the sheet's lowest height shows.
-        val firstKey =
-            when {
-                shownRecents != null -> null
-                state.results.isNotEmpty() -> resultKey(state.results.first())
-                state.offersScope && statusLine(state) != null -> STATUS_KEY
-                else -> null
-            }
+        val firstKey = firstRowKey(state, recentsShown = shownRecents != null)
         LaunchedEffect(listState, firstKey) {
             snapshotFlow { firstRowEnd(listState.layoutInfo, firstKey) }.filterNotNull().collect { report(it) }
         }
@@ -252,19 +245,35 @@ fun SearchList(
                 )
             }
         } else {
-            for (group in resultGroups(state.results, state.scope)) {
+            for (group in resultGroups(state.listed, state.scope)) {
                 group.title?.let { title -> item(key = "group:$title") { ListTitle(title) } }
                 items(group.results, key = ::resultKey) { result ->
                     ResultRow(result, userLocation, now, selected = result == state.selected) { actions.onSelect(result) }
                 }
             }
             // The list may cover the map and its credits: the results' sources are named under them.
-            if (state.results.isNotEmpty() && credits.isNotEmpty()) item(key = "credits") { CreditsLine(credits) }
+            if (state.listed.isNotEmpty() && credits.isNotEmpty()) item(key = "credits") { CreditsLine(credits) }
         }
     }
 }
 
-private fun resultKey(result: SearchResult): String = "result:${result.place.uri}"
+internal fun resultKey(result: SearchResult): String = "result:${result.place.uri}"
+
+/**
+ * The key of the row the phone sheet's lowest height shows whole: the first result row drawn (the
+ * first of [resultGroups], which puts those in this area over the [SearchState.listed] elsewhere);
+ * with no result under the chips, the line saying so. Null for the list's first row (recent searches).
+ */
+internal fun firstRowKey(
+    state: SearchState,
+    recentsShown: Boolean,
+): String? =
+    when {
+        recentsShown -> null
+        state.listed.isNotEmpty() -> resultKey(resultGroups(state.listed, state.scope).first().results.first())
+        state.offersScope && statusLine(state) != null -> STATUS_KEY
+        else -> null
+    }
 
 private const val STATUS_KEY = "status"
 
@@ -384,7 +393,7 @@ internal fun recentsFor(
     recents: List<RecentSearch>,
 ): List<RecentSearch>? {
     val text = state.query.trim()
-    if (state.results.isNotEmpty() || state.photon != SourceState.Idle || state.pinakes != SourceState.Idle) return null
+    if (state.listed.isNotEmpty() || state.photon != SourceState.Idle || state.pinakes != SourceState.Idle) return null
     if (text.isEmpty()) return recents
     if (text.length >= SearchController.MIN_QUERY_LENGTH) return null
     val prefix = normalizeForMatch(text)
@@ -397,7 +406,7 @@ internal fun recentsFor(
 internal fun statusLine(state: SearchState): String? =
     when {
         state.offline && state.offlineMaps == SourceState.Answered -> {
-            if (state.results.isEmpty() && state.resultsAreCurrent) {
+            if (state.listed.isEmpty() && state.resultsAreCurrent) {
                 if (state.scope == SearchScope.ThisArea && state.resultsViewKnown) {
                     "Search is offline, and nothing in this area of your offline maps matches “${state.query.trim()}”."
                 } else {
@@ -426,7 +435,7 @@ internal fun statusLine(state: SearchState): String? =
 
         !state.searching &&
             state.resultsAreCurrent &&
-            state.results.isEmpty() &&
+            state.listed.isEmpty() &&
             (state.photon == SourceState.Answered || state.pinakes == SourceState.Answered) -> {
             // A category's places in view are on the map, from its tiles (CategoryPins), list or not.
             if (state.categoryOnMap != null) {
