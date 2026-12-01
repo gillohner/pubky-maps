@@ -457,10 +457,7 @@ private fun ListRow(
     ListItem(
         headlineContent = { Text(list.name) },
         supportingContent = {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                KeptBadge(list.kept)
-                Text(detail + if (list.pending) " · not sent yet" else "")
-            }
+            KeptLine(list.kept) { Text(detail + if (list.pending) " · not sent yet" else "") }
         },
         leadingContent = { Checkbox(checked = choice.holds, onCheckedChange = null, enabled = enabled) },
         modifier =

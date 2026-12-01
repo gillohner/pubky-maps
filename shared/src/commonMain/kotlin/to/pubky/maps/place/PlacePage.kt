@@ -81,6 +81,7 @@ import to.pubky.maps.ui.AppIcons
 import to.pubky.maps.ui.TextIcon
 import to.pubky.maps.write.Kept
 import to.pubky.maps.write.KeptBadge
+import to.pubky.maps.write.KeptLine
 import to.pubky.maps.write.OwnList
 import to.pubky.maps.write.OwnPlace
 import to.pubky.maps.write.PublicTagDialog
@@ -1085,9 +1086,7 @@ private fun ListsSection(
         ownLists.forEach { list ->
             Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
                 Text(list.name, style = MaterialTheme.typography.bodyLarge)
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    KeptBadge(list.kept)
-                    Spacer(Modifier.width(8.dp))
+                KeptLine(list.kept) {
                     SmallText(placeListLine("Your collection", list.items.size) + if (list.pending) " · not sent yet" else "")
                 }
             }

@@ -5,7 +5,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -341,10 +340,7 @@ private fun CollectionPage(
 /** Where a collection is kept and how many places it holds ("Public · 2 places"). */
 @Composable
 private fun CollectionFacts(list: OwnList) {
-    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-        KeptBadge(list.kept)
-        Text(if (list.items.size == 1) "1 place" else "${list.items.size} places")
-    }
+    KeptLine(list.kept) { Text(if (list.items.size == 1) "1 place" else "${list.items.size} places") }
 }
 
 @Composable
@@ -359,10 +355,7 @@ private fun PlaceRow(
             Column {
                 // Above the badge, as a map app's saved list puts what and where a place is under its name.
                 if (line != null) Text(line, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    KeptBadge(row.kept)
-                    if (row.pending) Text("Not sent yet", maxLines = 1, overflow = TextOverflow.Ellipsis)
-                }
+                if (row.pending) KeptLine(row.kept) { Text("Not sent yet") } else KeptBadge(row.kept)
             }
         },
         leadingContent = { Icon(WriteIcons.Bookmark, contentDescription = null, tint = MaterialTheme.colorScheme.primary) },
