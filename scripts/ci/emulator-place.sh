@@ -217,14 +217,21 @@ done
 sleep 3
 # The route card stays at the top of the page while the rest scrolls under it, so the swipe that
 # brought the licence lines up can leave the section's title under the card: pulled back down a
-# little at a time until it shows (the photos and licences stay in view below it).
+# little at a time until it shows (the photos and licences stay in view below it). Each pull starts
+# beside the first licence line, inside the page's scroll view as the dump places it (page_pull.py):
+# a swipe that starts on the header drags the sheet, which snaps back, and the page stays put.
 found=""
-for _ in 1 2 3; do
+for i in 1 2 3 4 5; do
     if wait_for "Street-level photos" 3 > /dev/null; then found=1; break; fi
-    adb shell input swipe 540 1300 540 1550 400
+    dump=$(dump_ui "street-title-$i")
+    swipe=$(python3 -I "$here/page_pull.py" "$dump" "Street-level photos" "Photos: Panoramax, CC BY-SA 4.0") ||
+        fail "no Street-level photos title, and no way to pull the page back to it: $swipe"
+    if [ "$swipe" = shown ]; then found=1; break; fi
+    # shellcheck disable=SC2086 # four coordinates
+    adb shell input swipe $swipe 800
     sleep 1
 done
-[ -n "$found" ] || fail "no Street-level photos title"
+[ -n "$found" ] || fail "no Street-level photos title (the page's dumps while pulling it back: street-title-*.xml)"
 wait_for "Street-level photo by Koreller taken Jul 2025" 5 > /dev/null || fail "the first street-level photo is not shown"
 wait_for "Photos: Panoramax, CC BY-SA 4.0" 5 > /dev/null || fail "no CC BY-SA licence under the street-level photos"
 screenshot place-street-photos
