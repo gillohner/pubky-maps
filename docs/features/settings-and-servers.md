@@ -33,7 +33,9 @@ Every service has an ordered list of servers:
 - Pkarr relays
 - sign-in relay
 
-You can add, remove, reorder and reset them. Servers run by Synonym are marked.
+You can add, remove, reorder and reset them. Servers run by Synonym are marked: on Server lists a
+service that uses one has a Synonym badge at the end of its title's line (under the title when both
+do not fit on one line), and on a list page the server has the badge under its address.
 
 ### How each list is used
 
