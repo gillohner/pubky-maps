@@ -31,7 +31,7 @@ source "$here/emulator-lib.sh"
 wait_for() {
     local deadline=$((SECONDS + $2)) dump
     while ((SECONDS < deadline)); do
-        dump=$(dump_ui "wait")
+        dump=$(dump_ui "wait") || exit 1
         if centre_of "$dump" "$1"; then return 0; fi
         sleep 1
     done

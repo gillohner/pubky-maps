@@ -12,22 +12,22 @@ screenshot() { adb exec-out screencap -p > "$out/$1.png"; }
 # The UI as uiautomator sees it, as the file $out/$1.xml; prints its path. Another app's "isn't
 # responding" dialog (the emulator's launcher or System UI stall now and then, also long after boot)
 # is dismissed and the screen read again, up to 3 reads, so a caller reading a switch or a text sees
-# the app, not the dialog (smoke once read "Follow local rules" off a Pixel Launcher dialog). A read
-# right after a dismissal can come back empty while the dialog goes away; it is read again too. On
-# this app's own dialog it fails, and prints nothing, so a caller reading the dump fails too. As
-# scripts/ci/emulator.py's dump().
+# the app, not the dialog. A read right after a dismissal can fail while the dialog goes away (no
+# hierarchy in the file, at most cat's error, which adb exec-out passes on as output); it is read
+# again too. On this app's own dialog it fails and prints nothing: a caller reading the dump fails,
+# and one in a loop stops with `|| exit 1`. As scripts/ci/emulator.py's dump().
 dump_ui() {
-    local file="$out/$1.xml" dismissed=false
-    for _ in 1 2 3; do
+    local file="$out/$1.xml" dismissed=false read
+    for read in 1 2 3; do
         adb shell rm -f /sdcard/ui.xml || true
         adb shell uiautomator dump /sdcard/ui.xml > /dev/null 2>&1 || true
         adb exec-out cat /sdcard/ui.xml > "$file" 2>/dev/null || true
         if dismiss_anr_dialog "$file" >&2; then
             dismissed=true
-        elif ! $dismissed || [ -s "$file" ]; then
+        elif ! $dismissed || grep -q "<hierarchy" "$file"; then
             break
         fi
-        sleep 1
+        [ "$read" = 3 ] || sleep 1
     done
     echo "$file"
 }
@@ -88,7 +88,7 @@ PY
 wait_for() {
     local deadline=$((SECONDS + $2)) dump
     while ((SECONDS < deadline)); do
-        dump=$(dump_ui "wait")
+        dump=$(dump_ui "wait") || exit 1
         if centre_of "$dump" "$1"; then return 0; fi
         sleep 2
     done
