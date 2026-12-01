@@ -35,8 +35,10 @@ Google Maps lists them on a stop's page.
 ## Refreshing
 
 - The stop's next 12 departures are asked at once, and again every minute while the page stays
-  open on screen. Nothing is asked while the app is in the background or Settings is open; a missed
-  minute is asked on return.
+  open on screen. A refresh asks only for the departures of the stop the server matched before,
+  one question instead of two. When that question fails, the next server of the list answers;
+  the stop is matched again when the server no longer knows it, or when another stop opens. Nothing is asked while the app is
+  in the background or Settings is open; a missed minute is asked on return.
 - The minutes count by the clock, as the stop's signs do: at 14:05 the 14:07 tram leaves in
   2 min. The page's clock moves on as each minute begins, so a departure that has left drops off
   and "Now" moves to the next one with the phone's clock.

@@ -227,6 +227,9 @@ class DeparturesTest {
 
     private val requests = ArrayList<String>()
 
+    /** The questions asked, as host and path. */
+    private fun asked() = requests.map { it.substringBefore(' ') }
+
     /** Serves by host: "ok" the recorded answers, "none" no stop near, the others as named. */
     private fun api(
         servers: List<String>,
@@ -243,6 +246,14 @@ class DeparturesTest {
 
                     "none" -> {
                         respond("""{"stations":[]}""", HttpStatusCode.OK, json)
+                    }
+
+                    "unknown" -> {
+                        respond(
+                            if (path.endsWith("locations")) locations else """{"station":null,"stationboard":[]}""",
+                            HttpStatusCode.OK,
+                            json,
+                        )
                     }
 
                     "board-down" -> {
@@ -306,7 +317,7 @@ class DeparturesTest {
         runTest {
             val a = api(listOf("https://a.test", "https://b.test")) { if (it == "a.test") "none" else "ok" }
             assertEquals(DeparturesAnswer.Found(null), a.from(tramStop))
-            assertEquals(listOf("a.test/v1/locations"), requests.map { it.substringBefore(' ') })
+            assertEquals(listOf("a.test/v1/locations"), asked())
         }
 
     @Test
@@ -315,7 +326,78 @@ class DeparturesTest {
             val a = api(listOf("https://a.test", "https://b.test")) { if (it == "a.test") "busy" else "ok" }
             a.from(tramStop)
             a.from(tramStop)
-            assertEquals(listOf("a.test", "b.test", "b.test", "b.test", "b.test"), requests.map { it.substringBefore('/') })
+            // The second time b.test is asked only for the departures of the stop it matched.
+            assertEquals(listOf("a.test", "b.test", "b.test", "b.test"), requests.map { it.substringBefore('/') })
+        }
+
+    @Test
+    fun aRefreshAsksOnlyForTheDeparturesOfTheStopMatchedBefore() =
+        runTest {
+            val a = api(listOf("https://a.test"))
+            a.from(tramStop)
+            val found = assertIs<DeparturesAnswer.Found>(a.from(tramStop))
+            assertEquals("Zürich, Bahnhofplatz/HB", found.board?.stop)
+            assertEquals(13, found.board?.departures?.size)
+            assertEquals(listOf("a.test/v1/locations", "a.test/v1/stationboard", "a.test/v1/stationboard"), asked())
+            // Another stop (or the same one renamed by its card) is matched again, and so is the first after it.
+            a.from(tramStop.copy(name = "Zürich, Bahnhofplatz/HB"))
+            a.from(tramStop)
+            val match = listOf("a.test/v1/locations", "a.test/v1/stationboard")
+            assertEquals(match + "a.test/v1/stationboard" + match + match, asked())
+        }
+
+    @Test
+    fun aDeparturesQuestionFailingByTheKeptStopHandsOverAndTheStopIsKept() =
+        runTest {
+            var aDown = false
+            val api = api(listOf("https://a.test", "https://b.test")) { if (it == "a.test" && aDown) "500" else "ok" }
+            api.from(tramStop)
+            aDown = true
+            val found = assertIs<DeparturesAnswer.Found>(api.from(tramStop))
+            assertEquals(13, found.board?.departures?.size)
+            aDown = false
+            api.from(tramStop)
+            assertEquals(
+                listOf(
+                    "a.test/v1/locations",
+                    "a.test/v1/stationboard",
+                    // The kept stop's departures fail: b.test, which matched nothing yet, matches the stop.
+                    "a.test/v1/stationboard",
+                    "b.test/v1/locations",
+                    "b.test/v1/stationboard",
+                    // a.test answers again by the stop it kept.
+                    "a.test/v1/stationboard",
+                ),
+                asked(),
+            )
+        }
+
+    @Test
+    fun aKeptStopTheServerNoLongerKnowsIsMatchedAgainAtOnce() =
+        runTest {
+            // The third question, the refresh's departures by the kept stop, names no station.
+            val api = api(listOf("https://a.test")) { if (requests.size == 3) "unknown" else "ok" }
+            api.from(tramStop)
+            val found = assertIs<DeparturesAnswer.Found>(api.from(tramStop))
+            assertEquals("Zürich, Bahnhofplatz/HB", found.board?.stop)
+            assertEquals(13, found.board?.departures?.size)
+            // The stop matched again is kept: the next refresh asks only its departures.
+            api.from(tramStop)
+            val match = listOf("a.test/v1/locations", "a.test/v1/stationboard")
+            assertEquals(match + "a.test/v1/stationboard" + match + "a.test/v1/stationboard", asked())
+        }
+
+    @Test
+    fun aMatchedStopWhoseDeparturesNameNoStationIsNotKept() =
+        runTest {
+            val api = api(listOf("https://a.test")) { "unknown" }
+            val found = assertIs<DeparturesAnswer.Found>(api.from(tramStop))
+            // The name the stop's match gave.
+            assertEquals("Zürich, Bahnhofplatz/HB", found.board?.stop)
+            assertEquals(emptyList(), found.board?.departures)
+            api.from(tramStop)
+            val match = listOf("a.test/v1/locations", "a.test/v1/stationboard")
+            assertEquals(match + match, asked())
         }
 
     @Test

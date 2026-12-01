@@ -37,6 +37,7 @@ import to.pubky.maps.search.normalizeForMatch
 import to.pubky.maps.search.placeKindOf
 import to.pubky.maps.status.ServiceHealth
 import to.pubky.maps.status.ServicePart
+import kotlin.concurrent.Volatile
 import kotlin.time.Duration.Companion.seconds
 
 /** A public transport stop whose departures a place page shows: its name on the map and its point. */
@@ -91,6 +92,11 @@ fun interface Departures {
  * question) for the stops near the place, takes the one that is the place ([stationOf]) and asks the
  * same server for its next departures. A failing server (no connection, timeout, error status, an
  * answer it cannot read; a 429 is skipped until its Retry-After) hands over to the next.
+ *
+ * The stop each server matched is kept for the last stop asked, so its refreshes ask only for the
+ * departures: one question a minute instead of two. A server whose departures question fails hands
+ * over to the next and keeps its stop; one that does not know the kept stop (no station in its
+ * answer) matches it again at once.
  */
 class HttpTransportApi(
     private val client: HttpClient,
@@ -98,21 +104,57 @@ class HttpTransportApi(
 ) : Departures {
     private val fallback = ServerFallback()
 
-    override suspend fun from(stop: TransitStop): DeparturesAnswer =
-        when (
-            val answer =
-                fallback.first(servers()) { server ->
-                    val stations =
-                        withContext(Dispatchers.Default) { parseTransportStations(get(transportLocationsUrl(server, stop.point))) }
-                    val station = stationOf(stations, stop.name) ?: return@first null
-                    val departures =
-                        withContext(Dispatchers.Default) { parseStationboard(get(transportStationboardUrl(server, station.id))) }
-                    StopBoard(departures.stop ?: station.name, departures.departures)
-                }
-        ) {
+    /** The stop each server matched to [MatchedStations.stop], the last stop asked. */
+    @Volatile
+    private var matched = MatchedStations(null, emptyMap())
+
+    override suspend fun from(stop: TransitStop): DeparturesAnswer {
+        if (matched.stop != stop) matched = MatchedStations(stop, emptyMap())
+        return when (val answer = fallback.first(servers()) { server -> boardOf(server, stop) }) {
             is SourceAnswer.Answered -> DeparturesAnswer.Found(answer.value)
             SourceAnswer.Unreachable -> DeparturesAnswer.Unreachable
         }
+    }
+
+    /** [stop]'s departures from [server], by the stop it matched before or else by matching it now; null when it has none. */
+    private suspend fun boardOf(
+        server: String,
+        stop: TransitStop,
+    ): StopBoard? {
+        val kept = matched.takeIf { it.stop == stop }?.byServer?.get(server)
+        if (kept != null) {
+            // A failure hands over to the next server and keeps the stop: matching again would find the same.
+            val departures = stationboard(server, kept)
+            // A station the server does not know (`"station": null`) is asked for by place again.
+            if (departures.stop != null) return StopBoard(departures.stop, departures.departures)
+            forget(stop, server)
+        }
+        val stations = withContext(Dispatchers.Default) { parseTransportStations(get(transportLocationsUrl(server, stop.point))) }
+        val station = stationOf(stations, stop.name) ?: return null
+        val departures = stationboard(server, station)
+        // Kept only when its departures name it, so a refresh never asks three questions.
+        if (departures.stop != null) {
+            matched.takeIf { it.stop == stop }?.let { matched = it.copy(byServer = it.byServer + (server to station)) }
+        }
+        return StopBoard(departures.stop ?: station.name, departures.departures)
+    }
+
+    private suspend fun stationboard(
+        server: String,
+        station: TransportStation,
+    ): StationboardAnswer = withContext(Dispatchers.Default) { parseStationboard(get(transportStationboardUrl(server, station.id))) }
+
+    private fun forget(
+        stop: TransitStop,
+        server: String,
+    ) {
+        matched.takeIf { it.stop == stop }?.let { matched = it.copy(byServer = it.byServer - server) }
+    }
+
+    private data class MatchedStations(
+        val stop: TransitStop?,
+        val byServer: Map<String, TransportStation>,
+    )
 
     private suspend fun get(url: String): String {
         val response = client.get(url)
