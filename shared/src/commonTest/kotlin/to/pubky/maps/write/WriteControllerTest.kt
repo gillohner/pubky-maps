@@ -58,6 +58,9 @@ class WriteControllerTest {
     private var accountRefreshes = 0
     private var webPages: WebPagePlaces = NoWebPages
 
+    /** The Pinakes server list of the settings. */
+    private val pinakes = MutableStateFlow(listOf("https://pinakes.example.org"))
+
     /** The controller's `io` dispatcher (its disk work and calls into the core) when set. */
     private var diskDispatcher: CoroutineDispatcher? = null
     private val messages = mutableListOf<String>()
@@ -93,6 +96,7 @@ class WriteControllerTest {
                 io = diskDispatcher ?: StandardTestDispatcher(testScheduler),
                 now = { 1_000L },
                 webPages = webPages,
+                pinakesServers = pinakes,
             )
         backgroundScope.launch {
             controller.messages.collect {
@@ -924,6 +928,79 @@ class WriteControllerTest {
             assertEquals(2, shown.otherItems)
             assertEquals(listOf(MUSEUM, ARTICLE, UNANSWERED), places.asked, "map links are never asked about")
             assertEquals(listOf(mixed), store.lists(), "the stored list keeps every item")
+        }
+
+    @Test
+    fun theCollectionsPagesAreAskedAgainOnceTheUserChangedThePinakesList() =
+        runTest {
+            val places = FakeWebPagePlaces(answerTime = 1.seconds)
+            webPages = places
+            val mixed = coffeeList.copy(items = listOf("geo:1,2", MUSEUM, ARTICLE))
+            writes.scans = mapOf(false to ListScan(listOf(mixed), emptyList()), true to ListScan(emptyList(), emptyList()))
+            signedIn()
+            val writer = controller()
+            advanceTimeBy(2.seconds)
+            runCurrent()
+            assertEquals(
+                listOf("geo:1,2", MUSEUM),
+                writer.own.value.lists
+                    .single()
+                    .items,
+            )
+            assertEquals(listOf(MUSEUM, ARTICLE), places.asked)
+
+            // The new list's Pinakes knows the article's page as a place.
+            places.answers = mapOf(MUSEUM to true, ARTICLE to true)
+            pinakes.value = listOf("https://better.example.org")
+            advanceTimeBy(PINAKES_SETTLES)
+            runCurrent()
+            assertEquals(1, places.askedAgain)
+            assertEquals(listOf(MUSEUM, ARTICLE, MUSEUM, ARTICLE), places.asked)
+            assertEquals(
+                listOf("geo:1,2", MUSEUM),
+                writer.own.value.lists
+                    .single()
+                    .items,
+                "hidden while it is asked again",
+            )
+            assertEquals(1, accountRefreshes, "the bookmarks' and tags' pages are asked by the refresh")
+
+            advanceTimeBy(2.seconds)
+            runCurrent()
+            assertEquals(
+                listOf("geo:1,2", MUSEUM, ARTICLE),
+                writer.own.value.lists
+                    .single()
+                    .items,
+            )
+            assertEquals(listOf(mixed), store.lists(), "the stored list is the same")
+        }
+
+    @Test
+    fun offlineAChangedPinakesListLeavesTheCollectionsAsTheyAreUntilTheNextRead() =
+        runTest {
+            val places = FakeWebPagePlaces()
+            places.isPlace(ARTICLE)
+            places.asked.clear()
+            webPages = places
+            store.putList(coffeeList.copy(items = listOf("geo:1,2", ARTICLE)))
+            signedIn(Connection.Offline)
+            val writer = controller()
+            runCurrent()
+
+            pinakes.value = listOf("https://better.example.org")
+            advanceTimeBy(PINAKES_SETTLES)
+            runCurrent()
+
+            assertEquals(1, places.askedAgain)
+            assertEquals(emptyList(), places.asked, "offline, nothing is asked")
+            assertEquals(
+                listOf("geo:1,2"),
+                writer.own.value.lists
+                    .single()
+                    .items,
+                "hidden until it is asked again",
+            )
         }
 
     @Test

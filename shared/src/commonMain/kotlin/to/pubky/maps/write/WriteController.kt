@@ -6,12 +6,17 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import to.pubky.maps.account.AccountState
@@ -60,6 +65,12 @@ class WriteMessage(
 /** [PhoneStore] flag: the user was told that tags are public. */
 internal const val PUBLIC_TAGS_EXPLAINED = "public_tags_explained"
 
+/**
+ * How long the Pinakes server list stays the same after an edit before its earlier answers are asked
+ * again ([WriteController]): each edit of the list in Settings is saved at once.
+ */
+internal val PINAKES_SETTLES = 2.seconds
+
 internal const val SESSION_ENDED_MESSAGE = "Your sign-in has ended, so the change was not sent. Please sign in again."
 
 /**
@@ -81,7 +92,7 @@ class WriteController(
     private val account: StateFlow<AccountState>,
     /** Applies a change to the account's cached data (tags, saved places) once the homeserver took it. */
     private val updateAccount: ((CachedAccount) -> CachedAccount) -> Unit,
-    /** Reads the account again (a write found the session ended). */
+    /** Reads the account again (a write found the session ended, or the Pinakes server list changed). */
     private val refreshAccount: () -> Unit,
     private val settings: () -> AppSettings,
     private val scope: CoroutineScope,
@@ -97,6 +108,11 @@ class WriteController(
      * without it they are named by their link.
      */
     private val cards: PlaceCards? = null,
+    /**
+     * The addresses of the user's Pinakes servers, in order, as the settings hold them: when they change,
+     * the answers the earlier list gave are asked again ([pinakesChanged]).
+     */
+    private val pinakesServers: Flow<List<String>> = emptyFlow(),
     /** Waits between attempts while offline; the last one repeats. */
     private val retryDelays: List<Duration> = listOf(15.seconds, 30.seconds, 60.seconds, 120.seconds, 300.seconds),
 ) {
@@ -251,6 +267,15 @@ class WriteController(
             }
         }
         scope.launch { account.collect { state -> enqueue { accountChanged(state) } } }
+        scope.launch {
+            // The list as the settings first hold it is the one the kept answers came from (or the
+            // last one of an earlier run: one changed since a run ended is not told apart).
+            pinakesServers.distinctUntilChanged().drop(1).collectLatest {
+                // Adding a server and moving it up, or a few edits in a row, ask again once.
+                delay(PINAKES_SETTLES)
+                enqueue { pinakesChanged() }
+            }
+        }
     }
 
     private fun enqueue(action: suspend () -> Unit) {
@@ -1118,6 +1143,29 @@ class WriteController(
         // The next round, unless Pinakes could not be reached: then at the next account change or collections
         // read (the places a collections read brought while this round ran wait for it too).
         if (!reads.down) nameMissing()
+    }
+
+    /**
+     * The user changed the Pinakes server list: the places answered with no name are asked again at
+     * once (not after [NAMELESS_KEPT_FOR]), also those kept on the phone, and a round still reading
+     * keeps none of its answers (they come from the earlier list, in part). The web pages' answers are
+     * asked again ([WebPagePlaces.askAgain]: one shown as no place stays hidden while it is asked), those
+     * of the collections at once and the bookmarks' and tags' by an account refresh. Offline, the next
+     * collections read and refresh ask them.
+     */
+    private suspend fun pinakesChanged() {
+        webPages.askAgain()
+        namesJob?.cancel()
+        namesJob = null
+        namesRound++
+        namesReading = false
+        cardsAsked = emptySet()
+        cardsFailed = emptySet()
+        ioOrNull { store.forgetNamelessPlaces() }
+        if (viewer == null) return
+        if (canSend()) checkListPages(ask = true)
+        nameMissing()
+        refreshAccount()
     }
 
     // --- State ------------------------------------------------------------------------------

@@ -10,6 +10,8 @@ import to.pubky.maps.account.AccountController
 import to.pubky.maps.account.SharedCore
 import to.pubky.maps.account.WebPagePlaces
 import to.pubky.maps.config.AppSettings
+import to.pubky.maps.config.Service
+import to.pubky.maps.config.serverUrls
 import to.pubky.maps.write.db.PhoneDataDatabase
 import java.io.File
 import java.io.IOException
@@ -20,7 +22,8 @@ import java.util.UUID
  * ([accountDriver], deleted at sign-out), what is kept on the phone only in its own database, and
  * photos waiting to be sent in the no-backup folder. Create it once per process. Collection items on
  * web pages that [webPages] says are not places show as other links; places of the account the phone
- * knows no name for are named by [cards].
+ * knows no name for are named by [cards]; the answers of both are asked again when the user changes
+ * the Pinakes server list in [settings].
  */
 fun androidWriteController(
     context: Context,
@@ -48,6 +51,7 @@ fun androidWriteController(
         now = System::currentTimeMillis,
         webPages = webPages,
         cards = cards,
+        pinakesServers = settings.serverUrls(Service.Pinakes),
     )
 }
 

@@ -1,5 +1,8 @@
 package to.pubky.maps.config
 
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.toList
+import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -17,6 +20,32 @@ class AppSettingsTest {
     ): AppSettings = assertIs<AppSettings.AddServerResult.Added>(withServerAdded(service, url, name)).settings
 
     private fun AppSettings.urls(service: Service) = servers[service].map { it.url }
+
+    @Test
+    fun aServiceListIsToldOnlyWhenItsAddressesChange() =
+        runTest {
+            val pinakes = defaults.urls(Service.Pinakes)
+            val added = defaults.added(Service.Pinakes, "https://pinakes.example.org")
+            val settings =
+                flowOf(
+                    null,
+                    defaults,
+                    defaults.copy(theme = ThemeChoice.Dark),
+                    defaults.added(Service.Photon, "https://photon.example.org"),
+                    added,
+                    added.copy(theme = ThemeChoice.Light),
+                    added.withServerMoved(Service.Pinakes, "https://pinakes.example.org", -1),
+                )
+
+            assertEquals(
+                listOf(
+                    pinakes,
+                    pinakes + "https://pinakes.example.org",
+                    added.withServerMoved(Service.Pinakes, "https://pinakes.example.org", -1).urls(Service.Pinakes),
+                ),
+                settings.serverUrls(Service.Pinakes).toList(),
+            )
+        }
 
     @Test
     fun startsWithTheDefaultServers() {

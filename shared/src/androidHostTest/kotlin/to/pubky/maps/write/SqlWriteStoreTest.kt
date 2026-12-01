@@ -166,6 +166,22 @@ class SqlWriteStoreTest {
     }
 
     @Test
+    fun theNoNameAnswersAreForgottenTogetherAndTheOtherDataStays() {
+        val driver = accountDb()
+        val store = SqlWriteStore(driver)
+        SqlAccountCache(driver).begin(USER)
+        store.putLabel("geo:1,2", "Bench")
+        store.putNamelessPlaces(setOf("https://osm.org/node/1", "https://osm.org/node/2"), answeredAt = 5)
+
+        store.forgetNamelessPlaces()
+
+        assertEquals(emptySet(), store.namelessPlaces(since = 0, until = 10))
+        assertEquals(mapOf("geo:1,2" to "Bench"), store.labels(), "the names found stay")
+        store.putNamelessPlaces(setOf("https://osm.org/node/3"), answeredAt = 6)
+        assertEquals(setOf("https://osm.org/node/3"), store.namelessPlaces(since = 0, until = 10))
+    }
+
+    @Test
     fun anotherAccountStartsWithAnEmptyOutbox() {
         val driver = accountDb()
         val store = SqlWriteStore(driver)

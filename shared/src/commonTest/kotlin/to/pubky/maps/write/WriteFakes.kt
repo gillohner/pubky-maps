@@ -240,6 +240,11 @@ class MemoryWriteStore : WriteStore {
         check(!namelessFails) { "disk I/O error" }
         places.forEach { nameless[it] = answeredAt }
     }
+
+    override fun forgetNamelessPlaces() {
+        check(!namelessFails) { "disk I/O error" }
+        nameless.clear()
+    }
 }
 
 class MemoryPhoneStore : PhoneStore {
@@ -299,6 +304,8 @@ object NoWebPages : WebPagePlaces {
     override suspend fun known(uri: String): PageAnswer? = null
 
     override suspend fun forget() {}
+
+    override suspend fun askAgain() {}
 
     override suspend fun isPlace(uri: String): Boolean? = null
 
