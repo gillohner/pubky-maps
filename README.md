@@ -93,7 +93,8 @@ the word, so it does not read every place with the word (under 100 ms for a word
 places of `OfflinePlaceIndexDatabaseTest`, where reading them took more);
 when the query names a town or district, the other words are looked up around it too ("cafe uster"
 from Zürich). The map in view (up to a region's size, as the online sources are asked for it) is read
-as well, its places nearest the centre first, the same way with the boxes cut to the view: up to 30
+as well, its places nearest the centre first, the same way with the boxes cut to the view (a view
+that holds all of the nearest few hundred has them as its own and reads nothing more): up to 30
 places in view go to the ranking, then up to 30 elsewhere, so This area lists an upright phone's
 places near its top and bottom also when others just beside the view lie nearer its centre (a street's
 piece in view stands for its pieces beside it). A place named exactly as typed passes also when farther than the others, and a town's

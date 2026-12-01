@@ -150,11 +150,19 @@ class SqlOfflinePlaceIndex internal constructor(
             // others may match where it lies: "bahnhofstrasse winterthur", and a town's name finds
             // the town and its streets, not every shop in it.
             val asked = words.sortedBy { counts.getValue(it) }.filterIndexed { i, w -> i == 0 || counts.getValue(w) <= COMMON }
-            val nearCentre = asked.flatMap { named(it, centre, counts.getValue(it)) }
+            val candidates = asked.associateWith { candidates(it, centre, counts.getValue(it)) }
+            val nearCentre = candidates.values.flatMap { it.all }
             // The map in view too: an upright phone's view reaches twice as far up and down as to its
             // sides, so the places nearest its centre can all lie beside it while its own lie farther.
+            // A view that holds all the nearest were read from (zoomed out) has them as its nearest already.
             val view = area.viewToAsk
-            val inView = view?.let { v -> asked.flatMap { within(it, v, centre, counts.getValue(it)) } }.orEmpty()
+            val inView =
+                view
+                    ?.let { v ->
+                        asked
+                            .filterNot { candidates.getValue(it).nearestIn(v, centre) }
+                            .flatMap { within(it, v, centre, counts.getValue(it)) }
+                    }.orEmpty()
             // "cafe uster": the other words, common ones too (but not one or two letters still being
             // typed), are looked up around the town or district as well, which can be farther than
             // the nearest few hundred cafés.
@@ -222,7 +230,14 @@ class SqlOfflinePlaceIndex internal constructor(
         word: String,
         at: GeoPoint,
         count: Long = queries.countWordFrom(word, word.until()).executeAsOne(),
-    ): List<OfflinePlace> {
+    ): List<OfflinePlace> = candidates(word, at, count).all
+
+    /** [named]'s places, those with a word that starts with [word] apart from those with the word itself. */
+    private fun candidates(
+        word: String,
+        at: GeoPoint,
+        count: Long,
+    ): Candidates {
         val until = word.until()
         val starting =
             nearest(at, count) {
@@ -234,14 +249,14 @@ class SqlOfflinePlaceIndex internal constructor(
                         .executeAsList()
                 }
             }
-        if (count <= CANDIDATES) return starting
+        if (count <= CANDIDATES) return Candidates(starting)
         // Too many start with it for the nearest few hundred to hold every one: those with
         // the word itself ("Uster", not "Usterstrasse") are looked up too, town and
         // district labels first.
         val exact = queries.countWord(word).executeAsOne()
-        if (exact <= boxFrom) return starting + queries.withWord(word, at.lat, at.lon, CANDIDATES, placeOfRow).executeAsList()
+        if (exact <= boxFrom) return Candidates(starting, queries.withWord(word, at.lat, at.lon, CANDIDATES, placeOfRow).executeAsList())
         val labels = queries.labelsWithWord(word, at.lat, at.lon, CANDIDATES, placeOfRow).executeAsList()
-        if (labels.size >= CANDIDATES) return starting + labels
+        if (labels.size >= CANDIDATES) return Candidates(starting, labels)
         val others =
             nearest(at, exact) {
                 if (it == null) {
@@ -250,7 +265,33 @@ class SqlOfflinePlaceIndex internal constructor(
                     queries.withWordIn(it.south, it.north, it.west, it.east, word, at.lat, at.lon, CANDIDATES, placeOfRow).executeAsList()
                 }
             }
-        return starting + labels + others.take(CANDIDATES.toInt() - labels.size)
+        return Candidates(starting, labels + others.take(CANDIDATES.toInt() - labels.size))
+    }
+
+    /**
+     * A word's candidates: [starting], the [CANDIDATES] places nearest the centre with a word that
+     * starts with it (all of them when fewer), and [more] with the word itself.
+     */
+    private class Candidates(
+        val starting: List<OfflinePlace>,
+        val more: List<OfflinePlace> = emptyList(),
+    ) {
+        val all: List<OfflinePlace>
+            get() = starting + more
+
+        /**
+         * Whether [starting] are also the nearest to [at] in [view]: they are all the word's places,
+         * or [view] holds the circle around [at] they lie in (in degrees, as the queries measure).
+         */
+        fun nearestIn(
+            view: GeoBox,
+            at: GeoPoint,
+        ): Boolean {
+            if (starting.size < CANDIDATES) return true
+            val reach = sqrt(starting.maxOf { squared(it.point.lat - at.lat) + squared(it.point.lon - at.lon) })
+            return view.south <= at.lat - reach && view.north >= at.lat + reach && view.west <= at.lon - reach &&
+                view.east >= at.lon + reach
+        }
     }
 
     /**
