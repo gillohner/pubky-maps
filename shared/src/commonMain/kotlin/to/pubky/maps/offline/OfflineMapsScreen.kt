@@ -27,6 +27,7 @@ import to.pubky.maps.settings.PageIntro
 import to.pubky.maps.settings.SectionHeader
 import to.pubky.maps.settings.SettingsPage
 import to.pubky.maps.ui.AppIcons
+import to.pubky.maps.ui.LabelIcon
 import to.pubky.maps.update.formatMegabytes
 
 /**
@@ -57,7 +58,7 @@ fun OfflineMapsScreen(
                 contentPadding = ButtonDefaults.ButtonWithIconContentPadding,
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
             ) {
-                Icon(AppIcons.Add, contentDescription = null, modifier = Modifier.size(ButtonDefaults.IconSize))
+                LabelIcon(AppIcons.Add)
                 Spacer(Modifier.size(ButtonDefaults.IconSpacing))
                 Text("Download an area")
             }

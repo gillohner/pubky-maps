@@ -25,6 +25,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
+import to.pubky.maps.ui.LabelIcon
 
 /** Picks or takes a photo for the photo page. On Android: the system photo picker and the camera app. */
 class PhotoInput(
@@ -128,13 +129,13 @@ fun PhotoPage(
         // large font.
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             OutlinedButton(onClick = onChoose, enabled = !state.preparing) {
-                Icon(WriteIcons.Gallery, contentDescription = null, modifier = Modifier.size(18.dp))
+                LabelIcon(WriteIcons.Gallery)
                 Spacer(Modifier.width(8.dp))
                 Text(if (photo == null) "Choose a photo" else "Choose another")
             }
             if (onTake != null && state.canTake) {
                 OutlinedButton(onClick = onTake, enabled = !state.preparing) {
-                    Icon(WriteIcons.Camera, contentDescription = null, modifier = Modifier.size(18.dp))
+                    LabelIcon(WriteIcons.Camera)
                     Spacer(Modifier.width(8.dp))
                     Text("Take a photo")
                 }

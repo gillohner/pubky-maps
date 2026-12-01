@@ -42,6 +42,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import to.pubky.maps.routing.RoutingIcons
 import to.pubky.maps.ui.AppIcons
+import to.pubky.maps.ui.LabelIcon
 import to.pubky.maps.write.WriteIcons
 
 /**
@@ -260,7 +261,7 @@ private fun LabelledMore(rest: List<PlaceAction>) {
     var open by remember { mutableStateOf(false) }
     Box {
         OutlinedButton(onClick = { open = true }) {
-            Icon(AppIcons.MoreVert, contentDescription = null, modifier = Modifier.size(18.dp))
+            LabelIcon(AppIcons.MoreVert)
             Spacer(Modifier.width(8.dp))
             Text("More")
         }
@@ -273,7 +274,7 @@ private fun LabelledAction(action: PlaceAction) {
     var open by remember { mutableStateOf(false) }
     val onClick = if (action.choices.isEmpty()) action.onClick else ({ open = true })
     val content: @Composable RowScope.() -> Unit = {
-        Icon(action.icon, contentDescription = null, modifier = Modifier.size(18.dp))
+        LabelIcon(action.icon)
         Spacer(Modifier.width(8.dp))
         Text(action.label)
     }

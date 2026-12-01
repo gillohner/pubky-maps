@@ -38,6 +38,7 @@ import androidx.compose.ui.unit.sp
 import to.pubky.maps.config.AttributionLink
 import to.pubky.maps.search.formatDistance
 import to.pubky.maps.ui.AppIcons
+import to.pubky.maps.ui.LabelIcon
 import to.pubky.maps.ui.MapSurfaces
 import to.pubky.maps.ui.TextIcon
 
@@ -207,8 +208,9 @@ fun GuidanceBanner(
  * there, End, the routing server's credits under them while its route is on the map; over it at the
  * end, Re-centre once they moved the map away from where they are, and the voice's switch where the
  * phone can speak (a round button with a speaker, as Google Maps' sound button beside the map).
- * Re-centre's and End's icons grow with their words ([TextIcon]), so End's cross does not shrink to
- * a dot beside a large "End"; the voice's switch stays the size of the map's other round buttons.
+ * Re-centre's and End's icons grow with their words ([LabelIcon]), as every labelled button's do, so
+ * End's cross does not shrink to a dot beside a large "End"; the voice's switch stays the size of the
+ * map's other round buttons.
  */
 @Composable
 fun GuidanceBar(
@@ -220,7 +222,7 @@ fun GuidanceBar(
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                 if (!ui.following) {
                     Button(onClick = ui.onRecenter) {
-                        TextIcon(RoutingIcons.Navigation, contentDescription = null, size = BUTTON_ICON_SIZE)
+                        LabelIcon(RoutingIcons.Navigation)
                         Spacer(Modifier.width(8.dp))
                         Text("Re-centre")
                     }
@@ -254,7 +256,7 @@ fun GuidanceBar(
                     }
                     Spacer(Modifier.width(12.dp))
                     OutlinedButton(onClick = ui.onEnd) {
-                        TextIcon(AppIcons.Close, contentDescription = null, size = BUTTON_ICON_SIZE)
+                        LabelIcon(AppIcons.Close)
                         Spacer(Modifier.width(8.dp))
                         Text("End")
                     }
@@ -309,9 +311,6 @@ private val VOICE_SWITCH_SIZE = 48.dp
 
 /** The banner's turn icon at the normal font size. */
 private val TURN_ICON_SIZE = 40.dp
-
-/** A button's icon beside its label, as Material's 18 dp at the normal font size. */
-private val BUTTON_ICON_SIZE = 18.sp
 
 /**
  * This size grown in the ratio the user's font size grows text of [fontSize], an sp size (Android's

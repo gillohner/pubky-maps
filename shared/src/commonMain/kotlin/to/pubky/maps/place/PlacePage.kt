@@ -84,6 +84,7 @@ import to.pubky.maps.routing.DirectionsCard
 import to.pubky.maps.routing.DirectionsUi
 import to.pubky.maps.routing.RouteStepList
 import to.pubky.maps.ui.AppIcons
+import to.pubky.maps.ui.LabelIcon
 import to.pubky.maps.ui.TextIcon
 import to.pubky.maps.write.Kept
 import to.pubky.maps.write.KeptBadge
@@ -493,7 +494,7 @@ private fun SectionAction(
     onClick: () -> Unit,
 ) {
     TextButton(onClick = onClick, modifier = Modifier.heightIn(min = 48.dp)) {
-        Icon(icon, contentDescription = null, modifier = Modifier.size(18.dp))
+        LabelIcon(icon)
         Spacer(Modifier.width(8.dp))
         Text(text)
     }
@@ -1203,7 +1204,7 @@ private fun ReportProblemButton(onClick: () -> Unit) {
         contentPadding = PaddingValues(start = 12.dp, end = 16.dp),
         modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 24.dp).heightIn(min = 48.dp),
     ) {
-        Icon(AppIcons.Flag, contentDescription = null, modifier = Modifier.size(18.dp))
+        LabelIcon(AppIcons.Flag)
         Spacer(Modifier.width(8.dp))
         Text("Report a map problem")
     }

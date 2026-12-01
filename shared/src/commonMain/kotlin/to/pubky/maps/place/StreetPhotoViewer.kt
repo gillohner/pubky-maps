@@ -65,6 +65,7 @@ import androidx.compose.ui.unit.max
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.ui.AppIcons
+import to.pubky.maps.ui.LabelIcon
 import to.pubky.maps.ui.rememberSafeLinkOpener
 import kotlin.math.roundToInt
 
@@ -271,7 +272,7 @@ private fun PhotoDetails(
                 onOpenLink,
             )
             OutlinedButton(onClick = { onOpenLink(photo.viewerUrl) }) {
-                Icon(PlaceIcons.OpenInNew, contentDescription = null, modifier = Modifier.size(18.dp))
+                LabelIcon(PlaceIcons.OpenInNew)
                 Spacer(Modifier.size(8.dp))
                 Text("Open in Panoramax")
             }

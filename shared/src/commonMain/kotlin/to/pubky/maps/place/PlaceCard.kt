@@ -25,6 +25,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import to.pubky.maps.links.LinkProvider
 import to.pubky.maps.ui.AppIcons
+import to.pubky.maps.ui.LabelIcon
 import to.pubky.maps.ui.MapSurfaces
 
 /** The widest the place card gets; on a tablet it stays a card instead of a banner. */
@@ -102,7 +103,7 @@ fun PlaceCard(
             if (onShare != null) {
                 Spacer(Modifier.size(12.dp))
                 FilledTonalButton(onClick = onShare) {
-                    Icon(AppIcons.Share, contentDescription = null, modifier = Modifier.size(18.dp))
+                    LabelIcon(AppIcons.Share)
                     Spacer(Modifier.size(8.dp))
                     Text("Share")
                 }

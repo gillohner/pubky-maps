@@ -46,6 +46,7 @@ import to.pubky.maps.config.ServerEntry
 import to.pubky.maps.config.Service
 import to.pubky.maps.config.SynonymHosts
 import to.pubky.maps.ui.AppIcons
+import to.pubky.maps.ui.LabelIcon
 
 /**
  * One service's servers in the order the app tries them: drag a row (by its handle, or anywhere after
@@ -137,7 +138,7 @@ fun ServerListScreen(
                     modifier = Modifier.padding(16.dp),
                 ) {
                     FilledTonalButton(onClick = onAddServer) {
-                        Icon(AppIcons.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                        LabelIcon(AppIcons.Add)
                         Spacer(Modifier.size(8.dp))
                         Text("Add server")
                     }

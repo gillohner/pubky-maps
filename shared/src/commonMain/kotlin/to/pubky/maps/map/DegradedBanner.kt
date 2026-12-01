@@ -16,6 +16,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import to.pubky.maps.status.ServicePart
 import to.pubky.maps.ui.AppIcons
+import to.pubky.maps.ui.LabelIcon
 import to.pubky.maps.ui.MapSurfaces
 
 /** One line over the map naming what is missing; the map stays usable around it. */
@@ -37,7 +38,7 @@ internal fun DegradedBanner(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            Icon(AppIcons.CloudOff, contentDescription = null, modifier = Modifier.size(18.dp))
+            LabelIcon(AppIcons.CloudOff)
             Text(
                 text = missing.sortedBy { it.ordinal }.joinToString(" · ") { it.missingText },
                 style = MaterialTheme.typography.bodyMedium,
