@@ -18,7 +18,7 @@ class SettingsCodecTest {
             .withServerRemoved(Service.PkarrRelay, "https://pkarr.pubky.org")
             .withStorage(DataKind.CheckIns, StorageChoice.Public)
             .withOpenIn(OpenInApp.Waze, false)
-            .copy(followLocalRules = false, voiceGuidance = false, streetPhotosLayer = true)
+            .copy(followLocalRules = false, voiceGuidance = false, streetPhotosLayer = true, theme = ThemeChoice.Dark)
 
     private fun assertAdded(result: AppSettings.AddServerResult) = (result as AppSettings.AddServerResult.Added).settings
 
@@ -48,6 +48,19 @@ class SettingsCodecTest {
         assertTrue("\"voiceGuidance\": false" in codec.encode(AppSettings(voiceGuidance = false)))
         assertFalse("streetPhotosLayer" in text, text)
         assertTrue("\"streetPhotosLayer\": true" in codec.encode(AppSettings(streetPhotosLayer = true)))
+        assertFalse("theme" in text, text)
+        assertTrue("\"theme\": \"light\"" in codec.encode(AppSettings(theme = ThemeChoice.Light)))
+    }
+
+    @Test
+    fun theThemeFollowsThePhoneUntilTheUserPicksOne() {
+        assertEquals(ThemeChoice.System, codec.decode("{}").theme)
+        assertEquals(ThemeChoice.Light, codec.decode("""{"schemaVersion": $SETTINGS_SCHEMA_VERSION, "theme": "light"}""").theme)
+        assertEquals(ThemeChoice.Dark, codec.decode("""{"schemaVersion": $SETTINGS_SCHEMA_VERSION, "theme": "dark"}""").theme)
+        // A theme a later version added reads as the phone's, and the rest of the file is kept.
+        val later = codec.decode("""{"schemaVersion": $SETTINGS_SCHEMA_VERSION, "theme": "sepia", "voiceGuidance": false}""")
+        assertEquals(ThemeChoice.System, later.theme)
+        assertFalse(later.voiceGuidance)
     }
 
     @Test

@@ -3,12 +3,12 @@
 A maps app on OpenStreetMap with Pubky social data on top. It runs on Android; the shared Kotlin
 code also declares iOS targets, which are not built yet.
 
-The app shows a full-screen online map in light or dark (following the system), the user's location
-on request, a compass when the map is rotated, search, and Settings. The map opens where the user
-left it (centre, zoom, turn and tilt, stored on the phone only in the no-backup folder once the
-camera has rested for a second, or when the map leaves the screen: where the user's own gesture had
-it, also mid-pan or mid-fling, but not a view the app's own move to a place passes through); the
-first start opens on the whole world.
+The app shows a full-screen online map in light or dark (as the phone, or as picked in Settings),
+the user's location on request, a compass when the map is rotated, search, and Settings. The map
+opens where the user left it (centre, zoom, turn and tilt, stored on the phone only in the no-backup
+folder once the camera has rested for a second, or when the map leaves the screen: where the user's
+own gesture had it, also mid-pan or mid-fling, but not a view the app's own move to a place passes
+through); the first start opens on the whole world.
 
 **Search** (the bar at the top of the map) finds places, addresses, streets and towns as you type,
 from [Photon](https://github.com/komoot/photon) (OpenStreetMap data, biased to the map's centre) and
@@ -151,6 +151,10 @@ Settings:
 - **Open in other apps:** a switch per app a place can be opened in from the place page's Open in
   menu (`links/OpenIn.kt` builds the list).
 - **Follow local rules:** hides features a country forbids (stored; no feature has a rule yet).
+- **Display > Theme:** Same as the phone (the default), Light or Dark, for the app, its map style and
+  the system bars' icons, as Google Maps, CoMaps and OsmAnd let a dark phone keep a light map in
+  daylight. The app draws its theme's background under every screen; only the blank window before
+  the settings file is read at start-up is in the phone's theme.
 - **About:** version, updates (in the APK from GitHub releases, which updates itself from a signed
   update feed), licence, source code and the open-source licences of the bundled libraries and of
   the Rust crates in the core.

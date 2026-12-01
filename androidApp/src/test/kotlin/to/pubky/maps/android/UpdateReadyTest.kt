@@ -83,6 +83,7 @@ class UpdateReadyTest {
                     onOpenStoredOnline = {},
                     onOpenOpenIn = {},
                     onFollowLocalRulesChange = {},
+                    onThemeChange = {},
                     onOpenLicences = {},
                     onBack = {},
                     updates = UpdatesUiState(UpdateChannel.Edge, autoCheck = true, status = status, dialog = dialog, ready = ready),

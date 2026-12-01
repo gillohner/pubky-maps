@@ -1,6 +1,5 @@
 package to.pubky.maps.map
 
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
@@ -13,6 +12,7 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -76,6 +76,7 @@ import org.maplibre.spatialk.geojson.BoundingBox
 import org.maplibre.spatialk.geojson.Point
 import org.maplibre.spatialk.geojson.Position
 import org.maplibre.spatialk.units.extensions.inMeters
+import to.pubky.maps.config.ServerEntry
 import to.pubky.maps.config.ServerLists
 import to.pubky.maps.config.Service
 import to.pubky.maps.links.GeoPoint
@@ -118,6 +119,7 @@ import to.pubky.maps.search.distanceText
 import to.pubky.maps.search.pointsToFit
 import to.pubky.maps.status.ServicePart
 import to.pubky.maps.ui.SystemBack
+import to.pubky.maps.ui.isAppDark
 import to.pubky.maps.ui.rememberSafeLinkOpener
 import to.pubky.maps.update.AvailableUpdate
 import to.pubky.maps.update.UpdatePrompt
@@ -197,8 +199,8 @@ fun MapRoute(
     streetPhotosLayer: Boolean = false,
     onStreetPhotosLayerChange: (Boolean) -> Unit = {},
 ) {
-    val dark = isSystemInDarkTheme()
-    val sources = servers.mapStyles(dark)
+    val dark = isAppDark
+    val sources = mapStylesShown(servers)
     // Saved, so a trip to Settings does not start again from a style that already failed.
     var fallbackIndex by rememberSaveable(sources) { mutableIntStateOf(0) }
     val fallback = StyleFallback(sources, fallbackIndex)
@@ -1502,3 +1504,11 @@ private fun MapState.keepInViewMap(): KeepInViewMap =
             animateCamera(CameraUpdate(center = target))
         }
     }
+
+/**
+ * The style list the map draws from: dark or light as the app's theme ([isAppDark], the user's
+ * Settings > Theme, the phone's own by default), like the controls over the map.
+ */
+@Composable
+@ReadOnlyComposable
+fun mapStylesShown(servers: ServerLists): List<ServerEntry> = servers.mapStyles(isAppDark)
