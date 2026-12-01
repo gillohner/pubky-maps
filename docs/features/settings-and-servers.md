@@ -104,7 +104,10 @@ Settings are one JSON file with a schema version, written by AndroidX DataStore
 - While the file cannot be opened at all (failing storage), the app goes on with those settings and
   tries again after 1 s, waiting 1 s longer each time, up to 30 s. They are not taken as yours: a
   waiting map note is sent only to your own OpenStreetMap API list, so it waits until the file is
-  read, and your own Pinakes list, once read, is not taken as a change of it.
+  read, and your own Pinakes list, once read, is not taken as a change of it. So what the built-in
+  Pinakes list answered meanwhile is kept: a page it did not know as a place stays hidden for up to
+  1 h, also after a restart; a page it knew as a place stays shown until the app restarts; a place
+  it knew no name for is not asked for one again for 7 days.
 
 ## Code
 

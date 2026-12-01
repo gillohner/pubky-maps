@@ -1,5 +1,6 @@
 package to.pubky.maps.osm
 
+import io.ktor.client.HttpClient
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
@@ -9,11 +10,16 @@ import kotlinx.coroutines.channels.consumeEach
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import to.pubky.maps.config.Service
+import to.pubky.maps.config.SettingsRepository
+import to.pubky.maps.config.loadedServers
 import kotlin.time.Clock
 
 /** Where a note of one note page is: on its way, taken, waiting for a connection, or not sent and why. */
@@ -48,18 +54,19 @@ data class NotesWaiting(
  *
  * A note no server could be reached for ([NoteAnswer.Unreachable]: the request reached none, so it
  * cannot become two) waits in the [outbox] on the phone instead of being lost, and goes when asked
- * ([flush]: the phone has a network again, the app comes to the front or starts, the outbox job
- * runs), oldest first, until the servers still cannot be reached. A waiting note that is not taken
- * otherwise (refused, failed, or no answer in time: it may be on the map) leaves the outbox, and the
- * page, when still open, says why. The first round waits for [ready] (on Android: the user's settings
- * read from the phone, so a note never goes to a server the user removed). Each try is marked in the
- * outbox before it goes: a note still marked when the app starts (it stopped before the answer, or the
- * phone could not delete the note) may be on the map, so it leaves as one with no answer, never going
- * twice; a note that cannot be marked is not tried. While the app runs, a note that reached no server
- * but could not be unmarked is remembered and still waits, and a note that got its answer but could not
- * be deleted is remembered too: the next round only deletes it, and its page keeps the answer it had.
- * The user may delete a waiting note ([withdraw]) until its try starts; a round never tries a note
- * deleted after it read the outbox. Without an outbox such a note is not sent, and the page keeps its text to send again.
+ * ([flush]: the phone has a network again, the app comes to the front or starts, the outbox job runs),
+ * oldest first, until the servers still cannot be reached. A waiting note that is not taken otherwise
+ * (refused, failed, or no answer in time: it may be on the map) leaves the outbox, and the page, when
+ * still open, says why. The first round waits for [ready], and waiting notes go through [waitingNotes]
+ * ([settingsNoteController]: the user's own list read from the phone, so a note never goes to a server
+ * the user removed). Each try is marked in the outbox before it goes: a note still marked when the app
+ * starts (it stopped before the answer, or the phone could not delete the note) may be on the map, so
+ * it leaves as one with no answer, never going twice; a note that cannot be marked is not tried. While
+ * the app runs, a note that reached no server but could not be unmarked is remembered and still waits,
+ * and a note that got its answer but could not be deleted is remembered too: the next round only
+ * deletes it, and its page keeps the answer it had. The user may delete a waiting note ([withdraw])
+ * until its try starts; a round never tries a note deleted after it read the outbox. Without an outbox
+ * such a note is not sent, and the page keeps its text to send again.
  */
 class NoteController(
     private val notes: OsmNotes,
@@ -67,6 +74,8 @@ class NoteController(
     private val outbox: NoteOutbox? = null,
     private val io: CoroutineDispatcher = Dispatchers.Default,
     private val clock: Clock = Clock.System,
+    /** Sends the outbox's waiting notes; the user's own notes go through [notes]. */
+    private val waitingNotes: OsmNotes = notes,
     private val ready: suspend () -> Unit = {},
 ) {
     private val _sends = MutableStateFlow<Map<String, NoteSend>>(emptyMap())
@@ -220,7 +229,7 @@ class NoteController(
                     }
                 }
             if (!marked) continue
-            val answer = notes.create(note.target, note.text)
+            val answer = waitingNotes.create(note.target, note.text)
             if (answer == NoteAnswer.Unreachable) {
                 outboxLock.withLock {
                     // A mark left on a note that reached no server would settle it as maybe sent: remember it.
@@ -286,3 +295,29 @@ class NoteController(
             }
         }
 }
+
+/**
+ * The notes of the app, sent through [client] to the OpenStreetMap API servers of [settings]. A note
+ * the user sends goes to the list in use: the built-in one while the settings file cannot be opened,
+ * so it never waits on failing storage. The notes waiting in [outbox] go only once the settings were
+ * read from the phone, and only to the user's own list ([SettingsRepository.stored]), never to a
+ * built-in server the user removed.
+ */
+fun settingsNoteController(
+    client: HttpClient,
+    settings: SettingsRepository,
+    scope: CoroutineScope,
+    outbox: NoteOutbox,
+    io: CoroutineDispatcher,
+    clock: Clock = Clock.System,
+): NoteController =
+    NoteController(
+        HttpOsmNotes(client, servers = { settings.settings.filterNotNull().loadedServers(Service.OsmApi) }),
+        scope,
+        outbox = outbox,
+        io = io,
+        clock = clock,
+        // Before any note is marked: one stopped while it waits for its servers would look maybe sent.
+        ready = { settings.stored.first() },
+        waitingNotes = HttpOsmNotes(client, servers = { settings.stored.loadedServers(Service.OsmApi) }),
+    )

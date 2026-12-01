@@ -12,11 +12,7 @@ import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.JsonObject
 import okio.FileSystem
-import okio.ForwardingFileSystem
-import okio.IOException
-import okio.Path
 import okio.Path.Companion.toPath
-import okio.Source
 import okio.fakefilesystem.FakeFileSystem
 import to.pubky.maps.map.StyleFallback
 import kotlin.test.AfterTest
@@ -50,18 +46,6 @@ class SettingsRepositoryTest {
     }
 
     private suspend fun SettingsRepository.loaded(): AppSettings = settings.filterNotNull().first()
-
-    /** The test file, which cannot be opened for reading (as on a failing storage) until [opens]. */
-    private class UnopenableFiles(
-        files: FileSystem,
-    ) : ForwardingFileSystem(files) {
-        var opens = false
-
-        override fun source(file: Path): Source {
-            if (!opens) throw IOException("cannot open $file")
-            return super.source(file)
-        }
-    }
 
     @Test
     fun withoutAFileTheDefaultsApply() =

@@ -4,7 +4,9 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
@@ -27,7 +29,9 @@ import to.pubky.maps.cache.CachedBookmark
 import to.pubky.maps.cache.CachedTag
 import to.pubky.maps.config.AppSettings
 import to.pubky.maps.config.DataKind
+import to.pubky.maps.config.Service
 import to.pubky.maps.config.StorageChoice
+import to.pubky.maps.config.unopenableSettings
 import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.place.PlaceSource
 import kotlin.coroutines.ContinuationInterceptor
@@ -38,6 +42,7 @@ import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
 
 private const val ME = "8pinxxgqs41n4aididenw5apqp1urfmzdztr8jt4abrkdn435ewo"
@@ -60,6 +65,9 @@ class WriteControllerTest {
 
     /** The Pinakes server list of the settings. */
     private val pinakes = MutableStateFlow(listOf("https://pinakes.example.org"))
+
+    /** The Pinakes lists the controller follows: [pinakes] unless a test reads them from a settings file. */
+    private var pinakesLists: Flow<List<String>> = pinakes
 
     /** The controller's `io` dispatcher (its disk work and calls into the core) when set. */
     private var diskDispatcher: CoroutineDispatcher? = null
@@ -96,7 +104,7 @@ class WriteControllerTest {
                 io = diskDispatcher ?: StandardTestDispatcher(testScheduler),
                 now = { 1_000L },
                 webPages = webPages,
-                pinakesServers = pinakes,
+                pinakesServers = pinakesLists,
             )
         backgroundScope.launch {
             controller.messages.collect {
@@ -974,6 +982,35 @@ class WriteControllerTest {
                     .items,
             )
             assertEquals(listOf(mixed), store.lists(), "the stored list is the same")
+        }
+
+    @Test
+    fun theUsersOwnPinakesListReadAfterTheSettingsFileCouldNotBeOpenedAsksNothingAgain() =
+        runTest {
+            val own = "https://pinakes.own.test"
+            val stored = (AppSettings().withServerAdded(Service.Pinakes, own, "Own") as AppSettings.AddServerResult.Added).settings
+            val (repository, files) = unopenableSettings(stored, backgroundScope)
+            pinakesLists = repository.pinakesServers()
+            val places = FakeWebPagePlaces()
+            webPages = places
+            signedIn()
+            controller()
+            // The app runs on the built-in lists while the file cannot be opened, then reads the user's.
+            advanceTimeBy(5.seconds)
+            runCurrent()
+            files.opens = true
+            assertEquals(stored, repository.stored.first())
+            advanceTimeBy(1.minutes)
+            runCurrent()
+            assertEquals(0, places.askedAgain, "the built-in list was no change of the user's")
+            assertEquals(0, accountRefreshes)
+
+            // A change the user makes is one.
+            repository.update { it.withServerRemoved(Service.Pinakes, own) }
+            advanceTimeBy(PINAKES_SETTLES * 2)
+            runCurrent()
+            assertEquals(1, places.askedAgain)
+            assertEquals(1, accountRefreshes)
         }
 
     @Test

@@ -29,12 +29,22 @@ import to.pubky.maps.cache.CachedBookmark
 import to.pubky.maps.cache.CachedTag
 import to.pubky.maps.config.AppSettings
 import to.pubky.maps.config.DataKind
+import to.pubky.maps.config.Service
+import to.pubky.maps.config.SettingsRepository
 import to.pubky.maps.config.StorageChoice
+import to.pubky.maps.config.serverUrls
 import to.pubky.maps.links.GeoPoint
 import kotlin.concurrent.Volatile
 import kotlin.random.Random
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
+
+/**
+ * The user's Pinakes lists for [WriteController]'s `pinakesServers`: as read from the phone, then each
+ * one stored ([SettingsRepository.stored]). The built-in list used while the settings file cannot be
+ * opened is no change of the user's, so the user's own list read after it asks nothing again.
+ */
+fun SettingsRepository.pinakesServers(): Flow<List<String>> = stored.serverUrls(Service.Pinakes)
 
 /** Photos waiting in the outbox, as files on this phone (in the no-backup folder on Android). */
 interface OutboxFiles {

@@ -4,21 +4,17 @@ import android.content.Context
 import app.cash.sqldelight.driver.android.AndroidSqliteDriver
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.flow.filterNotNull
-import kotlinx.coroutines.flow.first
 import to.pubky.maps.config.AppSettings
 import to.pubky.maps.config.Service
 import to.pubky.maps.config.SettingsRepository
-import to.pubky.maps.config.loadedServers
 import to.pubky.maps.core.mayBeMapPlace
 import to.pubky.maps.map.MapPlacesLayer
 import to.pubky.maps.map.StyleIcons
 import to.pubky.maps.offline.KeptPubkyPlaces
-import to.pubky.maps.osm.HttpOsmNotes
-import to.pubky.maps.osm.NoteController
 import to.pubky.maps.osm.SqlNoteOutbox
 import to.pubky.maps.osm.db.NoteOutboxDatabase
 import to.pubky.maps.osm.osmHttpClient
+import to.pubky.maps.osm.settingsNoteController
 import to.pubky.maps.place.db.PlaceCacheDatabase
 import to.pubky.maps.routing.DirectionsController
 import to.pubky.maps.routing.HttpRouting
@@ -87,18 +83,15 @@ fun androidPlaceServices(
                 health = health,
             ),
         notes =
-            NoteController(
-                // A note the user sends goes to the list in use (the built-in one while the file cannot
-                // be opened, so it never waits on failing storage); waiting notes wait for [ready].
-                HttpOsmNotes(osmHttpClient(appVersion), servers = { settings.settings.filterNotNull().loadedServers(Service.OsmApi) }),
+            settingsNoteController(
+                osmHttpClient(appVersion),
+                settings,
                 main,
                 outbox =
                     SqlNoteOutbox(
                         AndroidSqliteDriver(NoteOutboxDatabase.Schema, context, File(context.noBackupFilesDir, "note-outbox.db").path),
                     ),
                 io = Dispatchers.IO,
-                // Waiting notes go as the app starts: only to the user's own list, once it was read.
-                ready = { settings.stored.first() },
             ),
         styleIcons = StyleIcons(client),
         streetPhotos = StreetPhotosController(HttpPanoramax(client, servers = { servers(Service.Panoramax) }), main, health),

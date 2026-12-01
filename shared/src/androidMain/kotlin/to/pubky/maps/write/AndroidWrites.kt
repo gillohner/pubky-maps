@@ -9,9 +9,7 @@ import to.pubky.maps.account.AccountController
 import to.pubky.maps.account.SharedCore
 import to.pubky.maps.account.WebPagePlaces
 import to.pubky.maps.config.AppSettings
-import to.pubky.maps.config.Service
 import to.pubky.maps.config.SettingsRepository
-import to.pubky.maps.config.serverUrls
 import to.pubky.maps.write.db.PhoneDataDatabase
 import java.io.File
 import java.io.IOException
@@ -52,7 +50,7 @@ fun androidWriteController(
         now = System::currentTimeMillis,
         webPages = webPages,
         cards = cards,
-        pinakesServers = settings.stored.serverUrls(Service.Pinakes),
+        pinakesServers = settings.pinakesServers(),
     )
 }
 
