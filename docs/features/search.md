@@ -41,6 +41,7 @@ referenced on Pubky). Without a connection it answers from your
   open now and when that changes: "Open · Closes 18:00" in green, "Closed · Opens Thu 10:00" in red.
   This works online too, as Photon's and Pinakes' answers carry no hours. Each answer's elements are
   looked up in the kept details before its rows show, so a row has its hours from the start.
+  The line turns as the minute it names begins: at 18:00 the row says closed.
 - Photon is credited under the results and in Settings → Map data.
 
 ### This area and Everywhere

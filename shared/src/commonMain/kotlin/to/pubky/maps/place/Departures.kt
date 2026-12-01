@@ -392,15 +392,15 @@ class DeparturesController(
 }
 
 /**
- * The departures a stop's page lists at [nowSeconds]: those not yet gone (one leaving this minute
- * stays), in the order they leave, at most [MAX_DEPARTURES_SHOWN].
+ * The departures a stop's page lists at [nowSeconds]: those not yet gone (one leaving in this minute
+ * of the clock stays, as its "Now" does), in the order they leave, at most [MAX_DEPARTURES_SHOWN].
  */
 fun shownDepartures(
     board: StopBoard,
     nowSeconds: Long,
 ): List<Departure> =
     board.departures
-        .filter { it.expected >= nowSeconds - 59 }
+        .filter { it.expected.floorDiv(60) >= nowSeconds.floorDiv(60) }
         .sortedBy { it.expected }
         .take(MAX_DEPARTURES_SHOWN)
 
