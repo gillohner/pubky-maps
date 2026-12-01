@@ -43,6 +43,9 @@ class FakePubkyCore : PubkyCore {
 
     /** How many pages of [bookmarkPages] were asked for. */
     var bookmarkReads = 0
+
+    /** How often the bookmarks were listed from their first page: once per read of the user's data. */
+    var loads = 0
     var failReads: CoreFailure? = null
 
     /** When set, listing waits for it (a slow homeserver). */
@@ -125,6 +128,7 @@ class FakePubkyCore : PubkyCore {
     }
 
     override suspend fun listBookmarks(cursor: String?): Page<SavedPlace> {
+        if (cursor == null) loads++
         failReads?.let { throw it }
         bookmarkPages?.let { pages ->
             // The cursor is the index of the next page; a page can be empty and not be the last.

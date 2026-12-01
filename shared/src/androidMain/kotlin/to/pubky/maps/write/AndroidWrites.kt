@@ -44,7 +44,7 @@ fun androidWriteController(
         files = DirectoryOutboxFiles(File(context.noBackupFilesDir, "outbox-photos")),
         account = account.state,
         updateAccount = account::updateCached,
-        refreshAccount = account::refresh,
+        refreshAccount = account::refreshAfterChange,
         settings = { settings.value ?: AppSettings() },
         scope = scope,
         io = Dispatchers.IO,

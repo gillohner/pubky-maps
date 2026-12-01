@@ -168,7 +168,8 @@ Bookmarked or Tagged, such as a reading list.
 - The no-place answers are stored with the account's data for 30 days and deleted at sign-out.
 - When you change the Pinakes server list, every page is asked again 2 s after the last edit: the
   collections' pages at once, the Bookmarked or Tagged ones by an account refresh. A page answered no
-  place stays hidden while it is asked.
+  place stays hidden while it is asked. When a refresh is already running then, one more follows it,
+  so a page the new list knows as a place comes back.
 
 ## Naming your places
 

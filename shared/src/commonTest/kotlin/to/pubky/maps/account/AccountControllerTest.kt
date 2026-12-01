@@ -382,6 +382,98 @@ class AccountControllerTest {
         }
 
     @Test
+    fun aPinakesListChangeDuringARefreshBringsBackAPageThatIsAPlaceUnderTheNewList() =
+        runTest {
+            core.bookmarks =
+                listOf(
+                    SavedPlace(ARTICLE, "/priv/social/v1/bookmarks/a.json"),
+                    SavedPlace("geo:47.1,8.5", "/priv/social/v1/bookmarks/d.json"),
+                )
+            val places = FakeWebPagePlaces()
+            val account = controller(webPages = places)
+            account.start()
+            account.onForeground()
+            signIn(account)
+            approve()
+            runCurrent()
+            assertEquals(listOf("geo:47.1,8.5"), assertIs<AccountState.SignedIn>(account.state.value).cached.bookmarks.map { it.place })
+
+            // A refresh has read the kept answers (the article: no place) and is still running when
+            // the user's new Pinakes list, which knows the article as a place, asks the pages again.
+            val gate = CompletableDeferred<Unit>()
+            places.knownGate = gate
+            account.refresh()
+            runCurrent()
+            places.answers += ARTICLE to true
+            places.askAgain()
+            account.refreshAfterChange()
+            runCurrent()
+            places.knownGate = null
+            gate.complete(Unit)
+            runCurrent()
+
+            assertEquals(3, core.loads, "one more refresh followed the running one")
+            assertEquals(
+                setOf(ARTICLE, "geo:47.1,8.5"),
+                assertIs<AccountState.SignedIn>(account.state.value)
+                    .cached.bookmarks
+                    .map { it.place }
+                    .toSet(),
+            )
+            assertEquals(
+                setOf(ARTICLE, "geo:47.1,8.5"),
+                cache.stored
+                    ?.bookmarks
+                    ?.map { it.place }
+                    ?.toSet(),
+            )
+        }
+
+    @Test
+    fun aRefreshAfterAChangeFollowsTheRunningOneOnceAndAPlainRefreshCountsTheRunningOne() =
+        runTest {
+            secrets.values[SecretStore.SESSION] = "grant-secret"
+            cache.stored = CachedAccount(USER, null, null, emptyList(), emptyList())
+            core.restore = { AccountSession(USER, "homeserver") }
+            val account = controller()
+            account.start()
+            runCurrent()
+            assertEquals(1, core.loads, "the restore read the data once")
+
+            account.refreshAfterChange()
+            runCurrent()
+            assertEquals(2, core.loads, "with none running, it reads once")
+
+            // A page opened while a refresh runs (the Bookmarks or Account page) takes that one's data.
+            var gate = CompletableDeferred<Unit>()
+            core.listGate = gate
+            account.refresh()
+            runCurrent()
+            account.refresh()
+            runCurrent()
+            core.listGate = null
+            gate.complete(Unit)
+            runCurrent()
+            assertEquals(3, core.loads, "a plain refresh while one ran made none")
+
+            gate = CompletableDeferred()
+            core.listGate = gate
+            account.refresh()
+            runCurrent()
+            account.refreshAfterChange()
+            account.refreshAfterChange()
+            runCurrent()
+            core.listGate = null
+            gate.complete(Unit)
+            runCurrent()
+
+            assertEquals(5, core.loads, "two changes while one ran made one more refresh")
+            val state = assertIs<AccountState.SignedIn>(account.state.value)
+            assertEquals(Connection.Online, state.connection)
+            assertEquals(false, state.refreshing)
+        }
+
+    @Test
     fun ringsReturnLinkForThisSignInIsShownAndOthersAreIgnored() =
         runTest {
             val account = controller()

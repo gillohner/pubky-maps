@@ -131,6 +131,12 @@ class AccountController(
     private var retryAsked = false
 
     /**
+     * [refreshAfterChange] was called while a refresh ran: one more refresh follows that one once it
+     * ends with the homeserver's answer.
+     */
+    private var refreshAgain = false
+
+    /**
      * Counts session changes (signed in, restored, signing out, signed out). A restore, refresh or
      * revoke result is applied only while the session it was made for is still the current one.
      */
@@ -288,11 +294,24 @@ class AccountController(
 
     fun cancelSignIn() = enqueue { endSignIn(notice = null) }
 
-    /** Reads the user's data from the homeserver again. */
+    /** Reads the user's data from the homeserver again; a refresh running now counts as this one. */
     fun refresh() =
         enqueue {
             val signedIn = state.value as? AccountState.SignedIn ?: return@enqueue
             if (!signedIn.signingOut) reconnect()
+        }
+
+    /**
+     * Reads the user's data again after a change that a refresh running now may have read before: a
+     * changed Pinakes server list asks the web pages again, but the running refresh hid the ones its
+     * kept answers called no place; a write the homeserver refused as signed out may come after the
+     * running refresh's reads. When a refresh runs, one more follows it, once for several calls.
+     */
+    fun refreshAfterChange() =
+        enqueue {
+            val signedIn = state.value as? AccountState.SignedIn ?: return@enqueue
+            if (signedIn.signingOut) return@enqueue
+            if (refreshJob?.isActive == true) refreshAgain = true else reconnect()
         }
 
     /**
@@ -635,6 +654,9 @@ class AccountController(
         val signedIn = state.value as? AccountState.SignedIn ?: return
         if (signedIn.signingOut) return
         mutableState.value = signedIn.copy(refreshing = true)
+        // This one reads after every call that asked for another, also when the refresh that was
+        // running then ended without starting one (offline, the session ended, a cache write failed).
+        refreshAgain = false
         val publicKey = signedIn.user.publicKey
         val current = session
         refreshJob =
@@ -647,6 +669,7 @@ class AccountController(
                         if (session == current) {
                             refreshed(known.account)
                             checkPages(known)
+                            refreshFollows()
                         }
                     }
                 } catch (_: CoreFailure.Auth) {
@@ -655,9 +678,23 @@ class AccountController(
                     enqueue { if (session == current) offline() }
                 } catch (_: CoreFailure) {
                     // The homeserver answered, with something this version cannot read: keep what is cached.
-                    enqueue { if (session == current) refreshDone() }
+                    enqueue {
+                        if (session == current) {
+                            refreshDone()
+                            refreshFollows()
+                        }
+                    }
                 }
             }
+    }
+
+    /** Starts the refresh [refreshAgain] asked for (which clears it), as the last step of the one that ended. */
+    private fun refreshFollows() {
+        if (!refreshAgain) return
+        // The refresh that ended handed this here as its last step and may not count as finished yet;
+        // it must not hold off the next one.
+        refreshJob = null
+        refreshData()
     }
 
     private suspend fun refreshed(loaded: CachedAccount) {

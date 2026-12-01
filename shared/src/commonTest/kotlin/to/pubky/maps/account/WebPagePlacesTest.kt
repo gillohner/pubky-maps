@@ -1,6 +1,7 @@
 package to.pubky.maps.account
 
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.awaitCancellation
@@ -63,7 +64,14 @@ internal class FakeWebPagePlaces(
 
     override fun needsCard(target: String): Boolean = target.startsWith("https://") && "openstreetmap.org" !in target
 
-    override suspend fun known(uri: String): PageAnswer? = given[uri]
+    /** When set, [known] reads its answer and then waits for this: a refresh held after it read the answers. */
+    var knownGate: CompletableDeferred<Unit>? = null
+
+    override suspend fun known(uri: String): PageAnswer? {
+        val answer = given[uri]
+        knownGate?.await()
+        return answer
+    }
 
     /** How often [forget] was called. */
     var forgotten = 0
