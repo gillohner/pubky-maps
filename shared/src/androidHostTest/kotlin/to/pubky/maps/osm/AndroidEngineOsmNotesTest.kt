@@ -8,7 +8,8 @@ import java.net.InetSocketAddress
 import java.net.ServerSocket
 import java.net.Socket
 import java.net.SocketTimeoutException
-import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import kotlin.concurrent.thread
 import kotlin.test.AfterTest
 import kotlin.test.Test
@@ -65,10 +66,10 @@ class AndroidEngineOsmNotesTest {
     }
 
     /**
-     * A server that takes the connection and the request and never answers; [tookRequest] is set once a
-     * byte of the request came in.
+     * A server that takes the connection and the request and never answers; [tookRequest] counts down once
+     * a byte of the request came in.
      */
-    private fun silentPort(tookRequest: AtomicBoolean): Int {
+    private fun silentPort(tookRequest: CountDownLatch): Int {
         val server = ServerSocket(0, 50, loopback).also(closeAfter::add)
         thread(isDaemon = true) {
             runCatching {
@@ -77,7 +78,7 @@ class AndroidEngineOsmNotesTest {
                     thread(isDaemon = true) {
                         runCatching {
                             val input = socket.getInputStream()
-                            if (input.read() != -1) tookRequest.set(true)
+                            if (input.read() != -1) tookRequest.countDown()
                             input.readBytes()
                         }
                     }
@@ -115,13 +116,18 @@ class AndroidEngineOsmNotesTest {
 
     @Test
     fun aServerThatTookTheNoteAndNeverAnsweredMayHaveIt() {
-        val tookRequest = AtomicBoolean(false)
+        val tookRequest = CountDownLatch(1)
         val silent = silentPort(tookRequest)
         assertEquals(
             NoteAnswer.NoAnswer,
             runBlocking { notes(url(silent), url(apiPort()), answerWaitMs = 2_000).create(pin, "A bench is missing here.") },
         )
-        assertTrue(tookRequest.get(), "the silent server never got the request, so the wait proved nothing")
+        // The client sends into the kernel's queue before the server's threads run, so on a busy machine they
+        // can read the request after the client gave up: wait for them, bounded.
+        assertTrue(
+            tookRequest.await(ANSWER_WAIT_MS, TimeUnit.MILLISECONDS),
+            "the silent server never got the request, so the wait proved nothing",
+        )
     }
 }
 
