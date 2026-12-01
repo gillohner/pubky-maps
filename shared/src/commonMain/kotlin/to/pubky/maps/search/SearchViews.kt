@@ -515,8 +515,9 @@ internal const val RECENT_OPTIONS = "Show options"
 /**
  * A past search. A long press opens a menu to remove it ([onRemove], when the history can change): the
  * row keeps the distance as its only trailing item, as quiet as Google Maps' and CoMaps' history rows.
- * Its name and its kind and address stay on one line each, also at a large font: a recent search is a
- * place the user picked before and knows by name, and short rows keep more of the history in view.
+ * Its name and its kind and address wrap as a result row's do (name to 2 lines, kind and address to 3):
+ * at normal size a usual name and address take one line each, and at Android's largest font the row
+ * still names the place and its town, so two recent places of the same name stay apart.
  * TalkBack lists "Remove from recent searches" among the row's actions, which removes it at once.
  */
 @Composable
@@ -530,11 +531,11 @@ private fun RecentRow(
     var menuOpen by remember { mutableStateOf(false) }
     Box {
         ListItem(
-            headlineContent = { Text(place?.title ?: entry.query, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+            headlineContent = { Text(place?.title ?: entry.query, maxLines = 2, overflow = TextOverflow.Ellipsis) },
             supportingContent =
                 place?.let { p ->
                     listOfNotNull(p.category, p.address ?: p.locality).joinToString(" · ").takeIf { it.isNotEmpty() }?.let { detail ->
-                        { Text(detail, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                        { Text(detail, maxLines = 3, overflow = TextOverflow.Ellipsis) }
                     }
                 },
             leadingContent = { Icon(AppIcons.History, contentDescription = null) },

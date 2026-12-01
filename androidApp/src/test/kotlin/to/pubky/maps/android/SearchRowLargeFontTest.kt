@@ -21,6 +21,7 @@ import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.place.PlaceRef
 import to.pubky.maps.place.PlaceSource
 import to.pubky.maps.search.PlaceKind
+import to.pubky.maps.search.RecentSearch
 import to.pubky.maps.search.SearchActions
 import to.pubky.maps.search.SearchList
 import to.pubky.maps.search.SearchMode
@@ -32,6 +33,7 @@ import to.pubky.maps.ui.PubkyMapsTheme
 /**
  * At Android's largest font size (200 %) on a phone, a search result row shows the place's whole name
  * and its whole kind and address, beside the distance and the "On Pubky" mark: no line ends in "…".
+ * A recent search's row under the empty search bar shows its whole name, kind and address too.
  * Native graphics, so text is measured with real fonts.
  */
 @RunWith(RobolectricTestRunner::class)
@@ -68,23 +70,29 @@ class SearchRowLargeFontTest {
     private fun showAtLargeFont(
         vararg results: SearchResult,
         now: LocalDateTime? = null,
+        recents: List<RecentSearch> = emptyList(),
     ) {
+        // With no results asked for, the empty bar lists the recent searches instead.
         val state =
-            SearchState(
-                mode = SearchMode.Editing,
-                query = "kunsthaus",
-                resultsQuery = "kunsthaus",
-                results = results.toList(),
-                photon = SourceState.Answered,
-                pinakes = SourceState.Answered,
-            )
+            if (results.isEmpty()) {
+                SearchState(mode = SearchMode.Editing)
+            } else {
+                SearchState(
+                    mode = SearchMode.Editing,
+                    query = "kunsthaus",
+                    resultsQuery = "kunsthaus",
+                    results = results.toList(),
+                    photon = SourceState.Answered,
+                    pinakes = SourceState.Answered,
+                )
+            }
         compose.setContent {
             val density = LocalDensity.current
             CompositionLocalProvider(LocalDensity provides Density(density.density, fontScale = 2f)) {
                 PubkyMapsTheme {
                     SearchList(
                         state,
-                        recents = emptyList(),
+                        recents = recents,
                         userLocation = here,
                         actions = SearchActions(),
                         modifier = Modifier.fillMaxSize(),
@@ -133,5 +141,25 @@ class SearchRowLargeFontTest {
             now = LocalDateTime(2026, 11, 25, 19, 0),
         )
         assertShownWhole("Kunsthaus", "Museum · Heimplatz 1, 8001 Zürich", "Closed · Opens Thu 10:00")
+    }
+
+    @Test
+    fun aRecentPlaceShowsItsWholeAddress() {
+        val place = result("Conditorei Schober", "Café", "Napfgasse 4, 8001 Zürich").place
+        showAtLargeFont(recents = listOf(RecentSearch("conditorei schober", place)))
+        assertShownWhole("Conditorei Schober", "Café · Napfgasse 4, 8001 Zürich")
+    }
+
+    @Test
+    fun aLongRecentNameWraps() {
+        val place = result("Kunsthaus Zürich Shop", "Bookshop", "Heimplatz 1, 8001 Zürich").place
+        showAtLargeFont(recents = listOf(RecentSearch("kunsthaus shop", place)))
+        assertShownWhole("Kunsthaus Zürich Shop", "Bookshop · Heimplatz 1, 8001 Zürich")
+    }
+
+    @Test
+    fun aRecentTextWraps() {
+        showAtLargeFont(recents = listOf(RecentSearch("bahnhofstrasse 1, 8001 zürich")))
+        assertShownWhole("bahnhofstrasse 1, 8001 zürich")
     }
 }

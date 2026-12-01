@@ -289,6 +289,12 @@ class SearchScreenshotTest {
     fun recentTabletDark() = capture("search-recent", Device.Tablet, dark = true) { Map(emptyBar) }
 
     @Test
+    fun recentLargeFontPhoneLight() = capture("search-recent", Device.Phone, dark = false, largeFont = true) { Map(emptyBar) }
+
+    @Test
+    fun recentLargeFontPhoneDark() = capture("search-recent", Device.Phone, dark = true, largeFont = true) { Map(emptyBar) }
+
+    @Test
     fun typingPhoneLight() = capture("search-typing", Device.Phone, dark = false) { Map(typing) }
 
     @Test
