@@ -170,7 +170,8 @@ A second run also blocks the first map style, and the map must draw from the nex
 ### Update probe (`scripts/ci/update-probe.py`)
 
 Two signed release builds, a tampered feed and a tampered APK refused, and the real update installed
-from inside the app.
+from inside the app. `scripts/ci/update-probe-check.py` checks how the probe reads the screen under
+an "isn't responding" dialog and when a read shows no map.
 
 ### StrictMode
 
