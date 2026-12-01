@@ -23,54 +23,19 @@ mkdir -p "$out"
 log="$out/requests.jsonl"
 : > "$log"
 
-fail() {
-    echo "::error::$*"
-    adb logcat -d > "$out/logcat.txt" || true
-    exit 1
-}
+# shellcheck source=scripts/ci/emulator-lib.sh
+source "$here/emulator-lib.sh"
 
-screenshot() { adb exec-out screencap -p > "$out/$1.png"; }
-
-dump_ui() {
-    adb shell rm -f /sdcard/ui.xml || true
-    adb shell uiautomator dump /sdcard/ui.xml > /dev/null 2>&1 || true
-    adb exec-out cat /sdcard/ui.xml > "$out/$1.xml" 2>/dev/null || true
-    echo "$out/$1.xml"
-}
-
-# Centre of the first node whose content-desc or text is $2 in dump $1, as "x y".
-centre_of() {
-    python3 -I - "$1" "$2" <<'PY'
-import re, sys, xml.etree.ElementTree as ET
-try:
-    root = ET.parse(sys.argv[1]).getroot()
-except ET.ParseError:
-    sys.exit(1)
-for node in root.iter("node"):
-    if sys.argv[2] in (node.get("content-desc"), node.get("text")):
-        x1, y1, x2, y2 = map(int, re.findall(r"\d+", node.get("bounds")))
-        print((x1 + x2) // 2, (y1 + y2) // 2)
-        sys.exit(0)
-sys.exit(1)
-PY
-}
-
-# Waits up to $2 seconds for a node labelled $1; prints its centre.
+# Waits up to $2 seconds for a node labelled $1; prints its centre. Reads every second, not every 2 s
+# as emulator-lib.sh's, as several waits here are 5 s.
 wait_for() {
     local deadline=$((SECONDS + $2)) dump
     while ((SECONDS < deadline)); do
-        dump=$(dump_ui "wait")
+        dump=$(dump_ui "wait") || exit 1
         if centre_of "$dump" "$1"; then return 0; fi
         sleep 1
     done
     return 1
-}
-
-check_alive() {
-    adb logcat -d -b crash > "$out/crash.txt" || true
-    if grep -qE "Process: $pkg|>>> $pkg <<<" "$out/crash.txt"; then fail "the app crashed ($1); see crash.txt"; fi
-    adb shell dumpsys activity activities | grep -E "topResumedActivity|mResumedActivity" > "$out/resumed.txt" || true
-    grep -q "$pkg/" "$out/resumed.txt" || fail "the app is not the resumed activity ($1): $(cat "$out/resumed.txt")"
 }
 
 # Photon and Pinakes lines that ask for exactly $1, and every request line.

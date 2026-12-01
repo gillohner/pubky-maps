@@ -35,8 +35,7 @@ source "$here/emulator-lib.sh"
 wait_for_start() {
     local deadline=$((SECONDS + $2)) dump
     while ((SECONDS < deadline)); do
-        dump=$(dump_ui "wait")
-        handle_anr_dialog "$dump" >&2
+        dump=$(dump_ui "wait") || exit 1
         if python3 -I - "$dump" "$1" <<'PY'; then return 0; fi
 import re, sys, xml.etree.ElementTree as ET
 try:

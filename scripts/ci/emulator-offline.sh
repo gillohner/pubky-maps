@@ -103,7 +103,7 @@ open_offline_maps() {
 wait_ready() {
     local deadline=$((SECONDS + $2)) dump
     while ((SECONDS < deadline)); do
-        dump=$(dump_ui "$1")
+        dump=$(dump_ui "$1") || exit 1
         if grep -q 'text="Ready · ' "$dump"; then return 0; fi
         sleep 3
     done
