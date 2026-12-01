@@ -37,7 +37,7 @@ fun notesWaitingSummary(waiting: NotesWaiting?): String? =
     }
 
 /** Where a waiting note is about, in words: the place's name, else its point. */
-private fun WaitingNote.placeText(): String = target.name ?: target.pointText()
+private fun WaitingNote.placeText(): String = target.placeText()
 
 /**
  * Notes waiting: the notes to OpenStreetMap that no server could be reached for, oldest first, each

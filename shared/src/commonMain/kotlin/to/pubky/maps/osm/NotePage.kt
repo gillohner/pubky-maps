@@ -53,6 +53,16 @@ fun notSentText(answer: NoteAnswer): String =
 /** Where the note goes on the map, in words. */
 internal fun NoteTarget.pointText(): String = "${formatCoordinate(point.lat)}, ${formatCoordinate(point.lon)}"
 
+/** What a page names the note's place by: its name, else its point. */
+internal fun NoteTarget.placeText(): String = name ?: pointText()
+
+/**
+ * Where the page's text says the note goes: the point, under a place's name in the top bar; "the point
+ * above" when the top bar ([placeText]) already names the place by its point (a dropped pin), so the
+ * page does not show the same coordinates twice.
+ */
+internal fun NoteTarget.whereText(): String = pointText().let { if (placeText() == it) "the point above" else it }
+
 /**
  * Report a problem with the map at a place: a note to OpenStreetMap's mappers, public and without the
  * user's name, at the place's point. [send] is how the page's note went, null before Send.
@@ -69,7 +79,7 @@ fun NotePage(
     val sending = send == NoteSend.Sending
     WritePage(
         title = "Report a map problem",
-        place = target.name ?: target.pointText(),
+        place = target.placeText(),
         onClose = onClose,
         action =
             if (send == NoteSend.Sent || send == NoteSend.Waiting) {
@@ -95,7 +105,7 @@ fun NotePage(
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 KeptBadge(Kept.Public)
                 Text(
-                    "Anyone can read it on OpenStreetMap. It goes without your name, at ${target.pointText()}.",
+                    "Anyone can read it on OpenStreetMap. It goes without your name, at ${target.whereText()}.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
