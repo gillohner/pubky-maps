@@ -105,16 +105,49 @@ fun KeptNote(
     modifier: Modifier = Modifier,
     more: String? = null,
 ) {
+    BadgeWithText(
+        kept = kept,
+        centred = false,
+        modifier = modifier,
+        text = { NoteText(listOfNotNull(kept.explanation, more).joinToString(" ")) },
+    )
+}
+
+/**
+ * The badge of a collection or bookmark with a short line of facts after it ("2 places", "Full: 100 of
+ * 100 places", "Not sent yet"), in the [text]'s own style. By [KeptNote]'s rule the line goes under the
+ * badge when beside it would take more lines than on the whole width: at 200 % font the badge takes a
+ * third of a phone's row and "0 places" broke into "0 / places" beside it. Beside, the two are centred
+ * on each other, as a Row draws them. It takes the whole width it is given, as the Column or list item
+ * it sits in does.
+ */
+@Composable
+fun KeptLine(
+    kept: Kept,
+    modifier: Modifier = Modifier,
+    text: @Composable () -> Unit,
+) {
+    BadgeWithText(kept = kept, centred = true, modifier = modifier, text = text)
+}
+
+/**
+ * [KeptBadge] with [text] beside it when the text takes no more lines there than on the whole width,
+ * else under it on the whole width. Beside, [centred] centres the two on each other; otherwise both
+ * start at the top, as a note's first line reads next to the badge.
+ */
+@Composable
+private fun BadgeWithText(
+    kept: Kept,
+    centred: Boolean,
+    modifier: Modifier,
+    text: @Composable () -> Unit,
+) {
     Layout(
-        contents =
-            listOf(
-                { KeptBadge(kept) },
-                { NoteText(listOfNotNull(kept.explanation, more).joinToString(" ")) },
-            ),
+        contents = listOf({ KeptBadge(kept) }, text),
         modifier = modifier,
     ) { (badgeParts, textParts), constraints ->
         val badgePart = badgeParts.single()
-        val text = textParts.single()
+        val textPart = textParts.single()
         val sideGap = KeptNoteSideGap.roundToPx()
         // The badge's own width from its intrinsics, not from its placeable: when a parent asks this
         // layout for its intrinsic height, Compose measures stand-ins as wide as the constraints.
@@ -123,24 +156,36 @@ fun KeptNote(
             if (constraints.hasBoundedWidth) {
                 constraints.maxWidth
             } else {
-                constraints.constrainWidth(badgeWidth + sideGap + text.maxIntrinsicWidth(Constraints.Infinity))
+                constraints.constrainWidth(badgeWidth + sideGap + textPart.maxIntrinsicWidth(Constraints.Infinity))
             }
         val badge = badgePart.measure(Constraints(maxWidth = width))
         val sideWidth = (width - badgeWidth - sideGap).coerceAtLeast(0)
         // Text of the same style grows by whole lines, so the taller one is the one with more lines.
-        val beside = sideWidth > 0 && text.minIntrinsicHeight(sideWidth) <= text.minIntrinsicHeight(width)
-        val note = text.measure(Constraints(maxWidth = if (beside) sideWidth else width))
+        val beside = sideWidth > 0 && textPart.minIntrinsicHeight(sideWidth) <= textPart.minIntrinsicHeight(width)
+        val placed = textPart.measure(Constraints(maxWidth = if (beside) sideWidth else width))
         val underGap = KeptNoteUnderGap.roundToPx()
         val height =
-            constraints.constrainHeight(if (beside) maxOf(badge.height, note.height) else badge.height + underGap + note.height)
+            constraints.constrainHeight(
+                if (beside) maxOf(badge.height, placed.height) else badge.height + underGap + placed.height,
+            )
         layout(width, height) {
-            badge.placeRelative(0, 0)
-            if (beside) note.placeRelative(badgeWidth + sideGap, 0) else note.placeRelative(0, badge.height + underGap)
+            if (!beside) {
+                badge.placeRelative(0, 0)
+                placed.placeRelative(0, badge.height + underGap)
+            } else if (centred) {
+                val line = maxOf(badge.height, placed.height)
+                // As Row's CenterVertically rounds, so a line beside the badge draws where a Row drew it.
+                badge.placeRelative(0, Alignment.CenterVertically.align(badge.height, line))
+                placed.placeRelative(badgeWidth + sideGap, Alignment.CenterVertically.align(placed.height, line))
+            } else {
+                badge.placeRelative(0, 0)
+                placed.placeRelative(badgeWidth + sideGap, 0)
+            }
         }
     }
 }
 
-/** The space between [KeptBadge] and its sentence beside it, and under it. */
+/** The space between [KeptBadge] and its text beside it, and under it. */
 private val KeptNoteSideGap = 8.dp
 private val KeptNoteUnderGap = 4.dp
 

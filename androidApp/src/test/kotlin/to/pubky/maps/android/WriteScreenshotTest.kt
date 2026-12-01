@@ -492,6 +492,13 @@ class WriteScreenshotTest {
     @Test
     fun listPageTabletDark() = capture("write-lists", Device.Tablet, dark = true) { ListPageShot() }
 
+    /** At 200 % font a count that does not fit beside its badge goes under it ("0 places", "Full: ..."). */
+    @Test
+    fun listPageLargeFontPhoneLight() = capture("write-lists", Device.Phone, dark = false, largeFont = true) { ListPageShot() }
+
+    @Test
+    fun listPageLargeFontPhoneDark() = capture("write-lists", Device.Phone, dark = true, largeFont = true) { ListPageShot() }
+
     @Composable
     private fun ListPageEmptyShot() {
         ListPage(
@@ -575,6 +582,12 @@ class WriteScreenshotTest {
 
     @Test
     fun savedScreenTabletDark() = capture("write-saved", Device.Tablet, dark = true) { SavedScreenShot() }
+
+    @Test
+    fun savedScreenLargeFontPhoneLight() = capture("write-saved", Device.Phone, dark = false, largeFont = true) { SavedScreenShot() }
+
+    @Test
+    fun savedScreenLargeFontPhoneDark() = capture("write-saved", Device.Phone, dark = true, largeFont = true) { SavedScreenShot() }
 
     @Composable
     private fun SavedScreenEmptyShot() {
