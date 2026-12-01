@@ -4,6 +4,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeoutOrNull
 import to.pubky.maps.cache.NotPlacePages
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CountDownLatch
@@ -11,6 +12,7 @@ import java.util.concurrent.TimeUnit
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
+import kotlin.time.Duration.Companion.seconds
 
 /** [PinakesWebPagePlaces] writing to the phone on a real thread, as on Android. */
 class WebPagePlacesWriteOrderTest {
@@ -32,6 +34,32 @@ class WebPagePlacesWriteOrderTest {
 
             assertEquals(emptyMap(), stored.pages, "the earlier account's answer is not left on the phone")
         }
+
+    @Test
+    fun answersAndNewReadsDoNotWaitForAWrite() =
+        runBlocking {
+            val stored = BlockingNotPlacePages()
+            val places =
+                PinakesWebPagePlaces(rule = { true }, data = { CardData() }, now = { 0L }, remembered = stored, io = Dispatchers.IO)
+            places.isPlace(ARTICLE)
+
+            val saving = async(Dispatchers.Default) { places.save() }
+            try {
+                assertTrue(stored.writing.await(5, TimeUnit.SECONDS), "the write started")
+                // The write is held by the gate: a look at the answers or a new card read that waited
+                // for the write would time out.
+                val known = withTimeoutOrNull(1.seconds) { places.known(ARTICLE) }
+                assertEquals(PageAnswer.NotPlace, known, "the kept answer is read while the phone is written")
+                val read = withTimeoutOrNull(1.seconds) { places.isPlace(MUSEUM) }
+                assertEquals(true, read, "a page's card is read while the phone is written")
+                assertTrue(saving.isActive, "the write was still held")
+            } finally {
+                stored.gate.countDown()
+            }
+            saving.await()
+
+            assertEquals(setOf(ARTICLE), stored.pages.keys, "the held write ended")
+        }
 }
 
 /** [NotPlacePages] in memory whose [write] waits for [gate], as a slow disk. */
@@ -47,7 +75,7 @@ private class BlockingNotPlacePages : NotPlacePages {
         places: Set<String>,
     ) {
         writing.countDown()
-        check(gate.await(5, TimeUnit.SECONDS)) { "gate never opened" }
+        check(gate.await(10, TimeUnit.SECONDS)) { "gate never opened" }
         pages += notPlaces
         places.forEach { pages.remove(it) }
     }
