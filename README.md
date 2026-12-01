@@ -34,7 +34,8 @@ shows light and dark without a connection. One download may take at most 3,000 t
 tiles, with at most 4 requests at a time and the app's User-Agent (OpenFreeMap's terms for offline
 downloads, applied to every map server); the picker refuses a larger area and a download that grows
 past the limit stops. The two styles download one after the other, so the tiles they share are
-fetched once. The list shows each area's progress and size; a download paused or the app was closed
+fetched once. The list shows each area's progress (at most 99 % until the area reads "Ready") and
+size; a download paused or the app was closed
 during resumes from there (its bar stays where it stopped; a paused update shows none, as MapLibre
 may count it complete), and an area deletes. 20 seconds after the start and every 30 minutes the
 app walks each ready area again: unchanged, this costs no request; when the map server has moved

@@ -88,7 +88,7 @@ class OfflineMapRowTest {
 
     @Test
     fun aPausedUpdateShowsNoBarAsMapLibreMayCountItComplete() {
-        list(OfflineMap("c", "Zürich", 1, OfflineMapStatus.Paused(100, update = true), 18_400_000))
+        list(OfflineMap("c", "Zürich", 1, OfflineMapStatus.Paused(99, update = true), 18_400_000))
         compose.onNode(anyBar, useUnmergedTree = true).assertDoesNotExist()
         compose.onNodeWithText("Resume").assertExists()
     }

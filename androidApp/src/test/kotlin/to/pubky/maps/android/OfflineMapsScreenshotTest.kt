@@ -141,7 +141,7 @@ class OfflineMapsScreenshotTest {
             List(
                 OfflineMapsState.Ready(
                     listOf(
-                        OfflineMap("b", "Zürich", 2, OfflineMapStatus.Paused(100, update = true), 18_400_000),
+                        OfflineMap("b", "Zürich", 2, OfflineMapStatus.Paused(99, update = true), 18_400_000),
                         OfflineMap("a", "Bern", 1, OfflineMapStatus.Ready, 6_300_000),
                     ),
                 ),
