@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Smoke test on a running emulator: install the APK, start the app, wait until the map has drawn
-# and hold the start time to a budget, open Settings and each settings page, switch "Follow local
-# rules" off and check it stays off after a restart (a second start held to a budget), open the
+# and hold the start time to a budget, open Settings and each settings page, pick the Dark
+# theme and check it stays after a restart (a second start held to a budget), open the
 # open-source licences and swipe to their end, then go back with the system back button; move the
 # map with a link and check that the next start opens it there, then switch the theme during a pan
 # or press Back right after one and check that the panned view is stored. Before that, turn the
@@ -153,23 +153,53 @@ wait_for "What is stored online" 15 > /dev/null || fail "back from Server lists 
 visit "What is stored online" "Bookmarks" stored-online "Open in other apps"
 visit "Open in other apps" "Organic Maps" open-in "What is stored online"
 
-# A setting survives a restart: switch "Follow local rules" off, restart the app, look again, and
-# switch it back on.
-xy=$(wait_for "Follow local rules" 10) || fail "no Follow local rules switch"
-[ "$(checked_of "$(dump_ui rules-before)" "Follow local rules")" = "true" ] || fail "Follow local rules is not on by default"
+# Whether dump $1 shows Settings' Theme row reading $2 with no theme dialog over it: of the three
+# choices only that one is on screen (the dialog lists all three).
+theme_reads() {
+    local choice
+    for choice in "Same as the phone" "Light" "Dark"; do
+        if [ "$choice" = "$2" ]; then
+            grep -q "text=\"$choice\"" "$1" || return 1
+        elif grep -q "text=\"$choice\"" "$1"; then
+            return 1
+        fi
+    done
+}
+
+# A setting survives a restart: pick Dark in Settings > Theme, restart the app, look again (the map
+# starts in its dark style), and go back to Same as the phone. The Theme row sits at the bottom edge
+# of the first screen, its summary under it (no text off screen is in a dump): scroll it up first.
+# The list keeps its place under the dialog.
+xy=$(scroll_to "Theme") || fail "no Theme row"
+theme_reads "$(dump_ui theme-before)" "Same as the phone" || fail "Theme is not Same as the phone by default"
+adb shell input tap $xy
+xy=$(wait_for "Dark" 10) || fail "the Theme dialog did not open"
 adb shell input tap $xy
 sleep 2
-[ "$(checked_of "$(dump_ui rules-off)" "Follow local rules")" = "false" ] || fail "Follow local rules did not switch off"
+theme_reads "$(dump_ui theme-dark)" "Dark" || fail "Theme did not change to Dark"
+screenshot settings-dark
+# Back on the map before the timed restart, so the dark style, its sprite and fonts are fetched here
+# and the restart has them in MapLibre's cache, as the budget assumes.
+adb shell input keyevent KEYCODE_BACK
+wait_for "Show my location" 15 > /dev/null || fail "back from Settings did not return to the map in Dark"
+sleep 10
+screenshot map-dark
+check_alive "the map in Dark"
 adb shell am force-stop "$pkg"
 started=$(adb shell am start -W -n "$pkg/.android.MainActivity" 2>&1) || true
 if grep -q "Error" <<< "$started"; then fail "the app did not start again: $started"; fi
 wait_for "Show my location" 60 > /dev/null || fail "the map screen did not appear after the restart"
 # Before Settings: the map leaves the screen there and would not report.
 check_start_time restart "$restart_budget_ms"
+screenshot map-dark-after-restart
 open_settings
-xy=$(wait_for "Follow local rules" 10) || fail "no Follow local rules switch after the restart"
-[ "$(checked_of "$(dump_ui rules-after)" "Follow local rules")" = "false" ] || fail "Follow local rules was not kept across the restart"
+xy=$(scroll_to "Theme") || fail "no Theme row after the restart"
+theme_reads "$(dump_ui theme-after)" "Dark" || fail "Theme Dark was not kept across the restart"
 adb shell input tap $xy
+xy=$(wait_for "Same as the phone" 10) || fail "the Theme dialog did not open after the restart"
+adb shell input tap $xy
+sleep 2
+theme_reads "$(dump_ui theme-back)" "Same as the phone" || fail "Theme did not go back to Same as the phone"
 check_alive "settings after the restart"
 
 # The open-source licences: the Gradle libraries and the Rust crates of the core in one list. Swipe

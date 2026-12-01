@@ -45,8 +45,8 @@ private const val LICENCE_URL = "$SOURCE_URL/blob/main/LICENSE"
 /**
  * Settings: a grouped list, one group per topic (the [account] where there is one, offline maps
  * where there are ([offlineMaps], their summary, not null) and the notes to OpenStreetMap waiting on
- * the phone while some do ([notesWaiting], their summary, not null), servers, privacy, other apps, local
- * rules, display, about, map data). Groups with more to set open their own page. About shows
+ * the phone while some do ([notesWaiting], their summary, not null), servers, privacy, other apps,
+ * display, about, map data). Groups with more to set open their own page. About shows
  * the update rows in builds that update themselves ([updates] not null); an update ready to install
  * also shows as a card above every group, with Install ([onInstallUpdate]). Privacy has "Clear search
  * history" where search keeps one ([recentSearchCount] not null).
@@ -58,7 +58,6 @@ fun SettingsScreen(
     onOpenServers: () -> Unit,
     onOpenStoredOnline: () -> Unit,
     onOpenOpenIn: () -> Unit,
-    onFollowLocalRulesChange: (Boolean) -> Unit,
     onThemeChange: (ThemeChoice) -> Unit,
     onOpenLicences: () -> Unit,
     onBack: () -> Unit,
@@ -147,16 +146,8 @@ fun SettingsScreen(
                 onClick = onOpenOpenIn,
             )
         }
-        item { SectionHeader("Local rules") }
-        item {
-            SwitchRow(
-                title = "Follow local rules",
-                summary = "Hides features the country you are in forbids, such as speed camera warnings.",
-                checked = settings.followLocalRules,
-                onCheckedChange = onFollowLocalRulesChange,
-            )
-        }
-        // Under the switch the emulator smoke test turns off and on, which stays on its first screen.
+        // No Local rules group: no feature has a rule a country sets yet, and a switch that changes
+        // nothing is not shown.
         item { SectionHeader("Display") }
         item {
             ListItem(

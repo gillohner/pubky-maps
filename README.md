@@ -150,7 +150,6 @@ Settings:
   them would change nothing; a choice stored for them stays in the settings file.
 - **Open in other apps:** a switch per app a place can be opened in from the place page's Open in
   menu (`links/OpenIn.kt` builds the list).
-- **Follow local rules:** hides features a country forbids (stored; no feature has a rule yet).
 - **Display > Theme:** Same as the phone (the default), Light or Dark, for the app, its map style and
   the system bars' icons, as Google Maps, CoMaps and OsmAnd let a dark phone keep a light map in
   daylight. The app draws its theme's background under every screen; only the blank window before

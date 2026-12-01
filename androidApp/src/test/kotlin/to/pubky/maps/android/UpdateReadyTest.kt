@@ -82,7 +82,6 @@ class UpdateReadyTest {
                     onOpenServers = {},
                     onOpenStoredOnline = {},
                     onOpenOpenIn = {},
-                    onFollowLocalRulesChange = {},
                     onThemeChange = {},
                     onOpenLicences = {},
                     onBack = {},
