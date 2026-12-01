@@ -14,6 +14,7 @@ on Pubky. It opens from search, from the map, and from links of other apps.
   [Pubky social](pubky-social.md)).
 - [Report a map problem](map-notes.md) to OpenStreetMap's mappers.
 - See [street-level photos](street-level-photos.md) of it.
+- At a public transport stop in and around Switzerland, see its next [departures](departures.md).
 
 ## Layout
 
@@ -32,19 +33,20 @@ the whole screen. On a wide screen it is a panel beside the map.
 
 1. The name, what the place is, the distance and the address.
 2. The actions (see below).
-3. The Pinakes card's photo and text, with their credits.
-4. OpenStreetMap details: opening hours with open or closed now, phone, website, wheelchair access,
+3. At a public transport stop, its next [departures](departures.md).
+4. The Pinakes card's photo and text, with their credits.
+5. OpenStreetMap details: opening hours with open or closed now, phone, website, wheelchair access,
    cuisine. They come from the card's facts when Pinakes serves them, or, when the card brings none,
    from those an [offline area](offline.md#place-details-without-a-connection) keeps.
-5. Pubky Tags with their counts and who tagged. People you follow come first, and your own Tags are
+6. Pubky Tags with their counts and who tagged. People you follow come first, and your own Tags are
    marked.
-6. Photos and Posts about the place from Nexus, newest first.
-7. The public collections that hold it, each with how many places it holds. Other apps' objects in
+7. Photos and Posts about the place from Nexus, newest first.
+8. The public collections that hold it, each with how many places it holds. Other apps' objects in
    a collection, such as pubky.app posts, are not counted, and no count is shown when none of its
    items can be a place.
-8. The same place on other services ("Also on").
-9. [Street-level photos](street-level-photos.md), after "Also on".
-10. **Report a map problem**, at the end.
+9. The same place on other services ("Also on").
+10. [Street-level photos](street-level-photos.md), after "Also on".
+11. **Report a map problem**, at the end.
 
 Each part loads on its own and is hidden while it has nothing.
 

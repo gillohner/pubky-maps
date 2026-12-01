@@ -25,7 +25,7 @@ enum class PlaceKind {
 
 private val FOOD_AMENITIES = setOf("restaurant", "cafe", "bar", "pub", "fast_food", "ice_cream", "biergarten", "food_court")
 private val FOOD_SHOPS = setOf("bakery", "pastry", "confectionery", "deli", "chocolate", "coffee")
-private val TRANSIT_TAGS =
+internal val TRANSIT_TAGS =
     mapOf(
         "highway" to setOf("bus_stop", "platform"),
         "railway" to setOf("station", "halt", "stop", "tram_stop", "platform", "subway_entrance"),

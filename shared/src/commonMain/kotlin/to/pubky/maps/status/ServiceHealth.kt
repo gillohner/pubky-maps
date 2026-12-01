@@ -23,6 +23,9 @@ enum class ServicePart(
 
     /** No Panoramax server answered for the last place opened, or for the map's street-level photo layer. */
     StreetPhotos("Can't reach street-level photos"),
+
+    /** No timetable server answered for the public transport stop opened last. */
+    Departures("Can't reach departures"),
 }
 
 /**

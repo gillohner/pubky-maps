@@ -28,6 +28,8 @@ app updates itself from it: see [Updates](docs/features/updates.md).
   writes wait offline. [Pubky social](docs/features/pubky-social.md)
 - **Directions and guidance:** car, bike and on foot, with turn-by-turn voice.
   [Directions](docs/features/directions.md)
+- **Departures:** the next trams, buses and trains at a stop in and around Switzerland.
+  [Departures](docs/features/departures.md)
 - **Street-level photos:** Panoramax photos of a place and a coverage layer.
   [Street-level photos](docs/features/street-level-photos.md)
 - **Report a map problem:** anonymous OpenStreetMap notes, kept until sent.
@@ -72,6 +74,7 @@ Read [AGENTS.md](AGENTS.md) before you change anything: it has the gates every c
 - Features: [Map](docs/features/map.md), [Search](docs/features/search.md),
   [Offline maps](docs/features/offline.md), [Place pages](docs/features/places.md),
   [Pubky social](docs/features/pubky-social.md), [Directions](docs/features/directions.md),
+  [Departures](docs/features/departures.md),
   [Street-level photos](docs/features/street-level-photos.md),
   [Map notes](docs/features/map-notes.md), [Map links](docs/features/map-links.md),
   [Settings and servers](docs/features/settings-and-servers.md),

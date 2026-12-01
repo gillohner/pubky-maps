@@ -81,3 +81,14 @@ Format and how to add one: [README](README.md).
 - 2026-11-28 **The viewer's stage is dark in both themes while its bars keep the app's theme.** Photos read best on dark, and a forced-dark bar would leave dark status icons on black in light.
 - 2026-11-28 **A 360° photo is shown flat at the least size covering the stage, turned so the place is in the middle, using the 2048 px copy.** A sphere renderer is a dependency of its own, and full-size 360° photos decode to about 66 MB.
 - 2026-11-28 **The viewer switches photos by a thumbnail row, not swipes.** A 360° photo's drag turns it and would fight a pager.
+
+## Departures
+
+- 2026-12-01 **A stop's departures come from Opendata.ch's Transport API, a server list of its own (Departures, in Settings' Directions group), only inside the box around Switzerland and Liechtenstein.** It is keyless and serves the Swiss national timetable with real-time data; no keyless, stable source covers Germany yet.
+- 2026-12-01 **The departures are the page's first section under the actions (after an open route's steps).** Google Maps puts them first on a stop's page; they are what a stop is opened for.
+- 2026-12-01 **The stop is the nearest within 300 m named as the place (one name ending the other counts, as the timetable puts the town first), else the nearest within 50 m, else none.** A big station's middle lies far from its map point, and its tram stop is a stop of its own: Zürich HB and Bahnhofplatz/HB are 124 m apart.
+- 2026-12-01 **Only places the card, the map or search name a transit stop are asked; airports are not.** The timetable has an airport's railway station, which is a stop of its own on the map.
+- 2026-12-01 **Twelve departures are asked and six shown, and an open stop is asked again every 60 s only while the map is on screen.** The API asks apps to cache and not repeat a question every few seconds; twelve keep the list full for a few minutes between questions.
+- 2026-12-01 **A delay shows in red after the timetable's time ("12:03 +3").** The SBB app shows it this way, and the planned time is the one on the stop's signs.
+- 2026-12-01 **An answer with no stop for a place whose departures were shown keeps them with "Not updated".** A server further down the list, or a moment's empty answer, is not believed over the departures shown.
+- 2026-12-01 **The timetable's credit sits under the departures, not on the server entry.** Any server of this API serves the same Swiss timetable, whose terms ask for the source to be named.

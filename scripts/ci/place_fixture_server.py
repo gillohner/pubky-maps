@@ -5,14 +5,18 @@ Schober's card, its lists, tags, posts and people, and the places in Zürich's o
 are unknown (404), as on a real Pinakes. Valhalla's /route answers FOSSGIS' recorded route from
 Zürich HB for any request. Panoramax' /api/search answers the federation's recorded answer for a
 place in Nantes (fixtures/panoramax) for any place, its thumbnails and viewer copies served here as one small PNG.
+Pinakes knows the tram stop Bahnhofplatz/HB too (pinakes-card-bahnhofplatz.json), and the Transport
+API's /v1/locations answers its recorded stops near it (fixtures/transport) for any point, its
+/v1/stationboard the stop's recorded departures moved to leave from a minute from now on.
 Every request is logged as one JSON line (method, path, uri or uris, Pinakes' referenced filter, a
-route's costing and locations, Panoramax' place_position, User-Agent).
+route's costing and locations, Panoramax' place_position, the Transport API's x, y and id, User-Agent).
 
 Usage: place_fixture_server.py <port> <fixture dir> <request log>
 """
 import json
 import struct
 import sys
+import time
 import zlib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
@@ -32,6 +36,11 @@ SPELLINGS = {CARD["uri"], *CARD["refs"], *CARD.get("aliases", [])}
 VIEWS = load("nexus-by-ids-zurich.json")
 with open(f"{fixtures}/../search/hauptbahnhof-kunsthaus.valhalla.json", encoding="utf-8") as f:
     ROUTE = json.load(f)
+STOP_CARD = load("pinakes-card-bahnhofplatz.json")
+with open(f"{fixtures}/../transport/locations-bahnhofplatz.json", encoding="utf-8") as f:
+    STOPS = json.load(f)
+with open(f"{fixtures}/../transport/stationboard-bahnhofplatz.json", encoding="utf-8") as f:
+    BOARD = json.load(f)
 SCHOBER_ID = next(v["details"]["id"] for v in VIEWS if v["details"]["uri"] == CARD["uri"])
 with open(f"{fixtures}/../panoramax/search-nantes.json", encoding="utf-8") as f:
     STREET_PHOTOS = json.load(f)
@@ -52,6 +61,16 @@ def png(width: int, height: int, rgb: tuple[int, int, int]) -> bytes:
 
 
 THUMBNAIL = png(160, 120, (122, 106, 90))
+
+
+def departures_now() -> dict:
+    """The recorded departures, the first leaving a minute from now, the others as far after it as recorded."""
+    first = min(j["stop"]["departureTimestamp"] for j in BOARD["stationboard"])
+    shift = int(time.time()) + 60 - first
+    board = json.loads(json.dumps(BOARD))
+    for journey in board["stationboard"]:
+        journey["stop"]["departureTimestamp"] += shift
+    return board
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -75,6 +94,9 @@ class Handler(BaseHTTPRequestHandler):
         extra = {"uri": uri, "referenced": query.get("referenced", [None])[0]}
         if "place_position" in query:
             extra["place_position"] = query["place_position"][0]
+        for key in ("x", "y", "id"):
+            if key in query:
+                extra[key] = query[key][0]
         self.log_request_line(extra)
         path = url.path
         if path == "/api/search":
@@ -85,13 +107,21 @@ class Handler(BaseHTTPRequestHandler):
             self.send_header("Content-Length", str(len(THUMBNAIL)))
             self.end_headers()
             self.wfile.write(THUMBNAIL)
+        elif path == "/v1/locations":
+            self.answer(200, STOPS)
+        elif path == "/v1/stationboard":
+            self.answer(200, departures_now() if query.get("id", [None])[0] == "8587348" else {"station": None, "stationboard": []})
         elif path == "/v1/resources/by-uri":
             if uri in SPELLINGS:
                 self.answer(200, CARD)
+            elif uri == STOP_CARD["uri"]:
+                self.answer(200, STOP_CARD)
             else:
                 self.answer(404, {"error": "unknown link"})
         elif path == f"/v1/resources/{CARD['id']}/collections":
             self.answer(200, load("pinakes-collections-schober.json"))
+        elif path == f"/v1/resources/{STOP_CARD['id']}/collections":
+            self.answer(200, {"items": [], "cursor": None})
         elif path == "/v1/search":
             self.answer(200, load("pinakes-bbox-zurich.json") if "bbox" in query else {"items": [], "cursor": None})
         elif path == f"/v1/resource/{SCHOBER_ID}/replies":

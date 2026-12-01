@@ -12,7 +12,7 @@
 # next directions: the link opened again, Directions route from the pin to the place, and From your
 # location from the fix again; Start then guides the user along the route as the GPS moves (the next
 # turn, the map following, off the route and a new route by itself, then on request), Back ends it;
-# back closes the page.
+# back closes the page. A tram stop's page from its link starts with its next departures.
 # Checks that Pinakes, Nexus and Valhalla were asked with the app's User-Agent, Nexus for every
 # spelling people used for the place.
 # Usage: emulator-place.sh <apk> <out dir>
@@ -71,7 +71,8 @@ cat > "$out/settings.json" <<JSON
   "pinakes": [{"name": "Fixtures", "url": "http://127.0.0.1:$port"}],
   "nexus": [{"name": "Fixtures", "url": "http://127.0.0.1:$port"}],
   "valhalla": [{"name": "Fixtures", "url": "http://127.0.0.1:$port"}],
-  "panoramax": [{"name": "Fixtures", "url": "http://127.0.0.1:$port"}]}}
+  "panoramax": [{"name": "Fixtures", "url": "http://127.0.0.1:$port"}],
+  "departures": [{"name": "Fixtures", "url": "http://127.0.0.1:$port"}]}}
 JSON
 adb push "$out/settings.json" /data/local/tmp/pubky-maps-settings.json > /dev/null
 adb shell chmod 644 /data/local/tmp/pubky-maps-settings.json
@@ -412,6 +413,28 @@ adb shell input keyevent KEYCODE_BACK
 sleep 2
 wait_for "Show my location" 10 > /dev/null || fail "back did not return to the map from the place opened again"
 
+# A tram stop's page from its link (the card says railway/tram_stop) starts with its next departures
+# from the fixture Transport API: the stops recorded near it, its departures moved to leave from a
+# minute from now on. The timetable names the stop with its town; a departure is one TalkBack stop
+# with its line, destination and time; the timetable is credited.
+started=$(adb shell am start -W -a android.intent.action.VIEW -d "'https://www.openstreetmap.org/node/4881705897'" -p "$pkg" 2>&1) || true
+if grep -q "Error" <<< "$started"; then fail "the tram stop's link did not reach the app: $started"; fi
+wait_for "Bahnhofplatz/HB" 30 > /dev/null || fail "no place page for the tram stop Bahnhofplatz/HB from its link"
+wait_for "Departures" 20 > /dev/null || fail "no Departures on the tram stop's page"
+wait_for "From Zürich, Bahnhofplatz/HB" 20 > /dev/null || fail "the tram stop's departures did not come"
+dump=$(dump_ui "departures") || exit 1
+python3 -I - "$dump" <<'PY' || fail "no departure of tram 3 to Klusplatz on the stop's page (dump: departures.xml)"
+import sys, xml.etree.ElementTree as ET
+nodes = ET.parse(sys.argv[1]).getroot().iter("node")
+sys.exit(0 if any((n.get("content-desc") or "").startswith("Tram 3 to Zürich, Klusplatz at ") for n in nodes) else 1)
+PY
+sleep 2
+screenshot place-departures
+check_alive "departures"
+adb shell input keyevent KEYCODE_BACK
+sleep 2
+wait_for "Show my location" 10 > /dev/null || fail "back did not return to the map from the tram stop's page"
+
 python3 -I - "$log" <<'PY' || fail "the place page did not ask Pinakes and Nexus as expected"
 import json, sys
 lines = [json.loads(l) for l in open(sys.argv[1], encoding="utf-8") if l.strip()]
@@ -430,12 +453,20 @@ assert all(a.startswith(("PubkyMaps/", "pubky-maps-core/")) for a in agents), ag
 assert all(l["ua"].startswith("PubkyMaps/") for l in lines if l["path"].startswith("/v1/stream/")), agents
 # Street-level photos: Panoramax asked once for the Schober, for the card's point, with the app's
 # User-Agent (the link opened again shows the kept answer); the dropped pin's point asked of no
-# server; the thumbnails and the viewer's larger copy loaded.
+# server; the thumbnails and the viewer's larger copy loaded. The tram stop's page asks for its own.
 photos = [l for l in lines if l["path"] == "/api/search"]
-assert len(photos) == 1 and photos[0]["ua"].startswith("PubkyMaps/"), photos
+assert all(l["ua"].startswith("PubkyMaps/") for l in photos), photos
 assert photos[0]["place_position"] == "8.5418241,47.3708689", photos[0]
+assert [l["place_position"] for l in photos] in (["8.5418241,47.3708689"], ["8.5418241,47.3708689", "8.53951,47.37717"]), photos
 assert any(l["path"].startswith("/panoramax/thumb/") for l in lines), paths
 assert any(l["path"].startswith("/panoramax/sd/") for l in lines), paths
+# Departures: the stops near the card's point asked (x the latitude, y the longitude), then the
+# departures of the one named as the place, with the app's User-Agent; none for the Schober.
+stops = [l for l in lines if l["path"] == "/v1/locations"]
+assert len(stops) >= 1 and all(l["ua"].startswith("PubkyMaps/") for l in stops), stops
+assert {(l["x"], l["y"]) for l in stops} == {("47.37717", "8.53951")}, stops
+boards = [l for l in lines if l["path"] == "/v1/stationboard"]
+assert boards and {l["id"] for l in boards} == {"8587348"}, boards
 print("requests:", len(lines), sorted(set(paths)))
 PY
 # The directions asked for, in order, from where (scripts/ci/place_routes.py).

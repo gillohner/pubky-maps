@@ -1,0 +1,522 @@
+package to.pubky.maps.place
+
+import io.ktor.client.HttpClient
+import io.ktor.client.engine.mock.MockEngine
+import io.ktor.client.engine.mock.respond
+import io.ktor.client.engine.mock.respondError
+import io.ktor.client.plugins.UserAgent
+import io.ktor.http.HttpHeaders
+import io.ktor.http.HttpStatusCode
+import io.ktor.http.headersOf
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
+import kotlinx.datetime.TimeZone
+import okio.FileSystem
+import okio.Path.Companion.toPath
+import to.pubky.maps.links.GeoPoint
+import to.pubky.maps.search.searchUserAgent
+import to.pubky.maps.status.ServiceHealth
+import to.pubky.maps.status.ServicePart
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
+import kotlin.test.assertIs
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+/**
+ * Departures from the Swiss Transport API. `fixtures/transport` holds its real answers
+ * (transport.opendata.ch, 2026-12-01 13:47 UTC) to the questions [transportLocationsUrl] and
+ * [transportStationboardUrl] ask: the stops near the tram stop Bahnhofplatz/HB in Zürich, and the next
+ * departures from it and from Zürich HB.
+ */
+class DeparturesTest {
+    private fun fixture(name: String) = FileSystem.SYSTEM.read("src/commonTest/fixtures/transport/$name".toPath()) { readUtf8() }
+
+    private val locations = fixture("locations-bahnhofplatz.json")
+    private val bahnhofplatz = fixture("stationboard-bahnhofplatz.json")
+    private val hb = fixture("stationboard-hb.json")
+    private val tramStop = TransitStop("Bahnhofplatz/HB", GeoPoint(47.37717, 8.53951))
+    private val json = headersOf(HttpHeaders.ContentType, "application/json")
+
+    @Test
+    fun theQuestionsAskForTheNearestStopsAndTheirNextDeparturesWithOnlyTheFieldsRead() {
+        assertEquals(
+            "https://transport.opendata.ch/v1/locations?x=47.37717&y=8.53951&type=station" +
+                "&fields%5B%5D=stations%2Fid&fields%5B%5D=stations%2Fname&fields%5B%5D=stations%2Fdistance",
+            transportLocationsUrl("https://transport.opendata.ch", tramStop.point),
+        )
+        val board = transportStationboardUrl("https://transport.opendata.ch", "8587348")
+        assertTrue(
+            board.startsWith("https://transport.opendata.ch/v1/stationboard?id=8587348&limit=12&fields%5B%5D=station%2Fname&"),
+            board,
+        )
+        assertTrue("fields%5B%5D=stationboard%2Fstop%2Fprognosis%2Fplatform" in board, board)
+        // A server address with a path keeps it, as an instance behind a proxy.
+        assertTrue(
+            transportLocationsUrl(
+                "https://example.org/transport/",
+                tramStop.point,
+            ).startsWith("https://example.org/transport/v1/locations?"),
+        )
+    }
+
+    @Test
+    fun theStopsComeNearestFirstWithTheirDistance() {
+        val stations = parseTransportStations(locations)
+        assertEquals(10, stations.size)
+        assertEquals(TransportStation("8587348", "Zürich, Bahnhofplatz/HB", 15.0), stations.first())
+        assertEquals(TransportStation("8503000", "Zürich HB", 124.0), stations[2])
+    }
+
+    @Test
+    fun theStopIsTheOneNamedAsThePlaceTheTimetablePuttingItsTownFirst() {
+        val stations = parseTransportStations(locations)
+        assertEquals("8587348", stationOf(stations, "Bahnhofplatz/HB")?.id)
+        assertEquals("8587348", stationOf(stations, "Zürich, Bahnhofplatz/HB")?.id)
+        // The railway station 124 m away, by its name: not the tram stop nearer the point.
+        assertEquals("8503000", stationOf(stations, "Zürich HB")?.id)
+        // Central's tram stop, not the Polybahn's station nearer the point that ends otherwise.
+        val central =
+            listOf(TransportStation("8503499", "Zürich Central (Polybahn)", 20.0), TransportStation("8588078", "Zürich, Central", 40.0))
+        assertEquals("8588078", stationOf(central, "Central")?.id)
+    }
+
+    @Test
+    fun aStopNamedOtherwiseIsThePlaceOnlyWhenRightBesideIt() {
+        val stations = parseTransportStations(locations)
+        // 15 m: the stop the map names otherwise, or a place without a name.
+        assertEquals("8587348", stationOf(stations, "Tramhaltestelle")?.id)
+        assertEquals("8587348", stationOf(stations, null)?.id)
+        // Nothing within 50 m and none by the place's name: no other stop's departures.
+        val far = stations.drop(1)
+        assertNull(stationOf(far, "Tramhaltestelle"))
+        // A stop of the place's name too far away to be it.
+        assertNull(stationOf(listOf(TransportStation("1", "Zürich, Central", 900.0)), "Central"))
+        assertNull(stationOf(emptyList(), "Central"))
+    }
+
+    @Test
+    fun aStopsDeparturesComeWithLineDestinationTimeAndPlatform() {
+        val tram = parseStationboard(bahnhofplatz)
+        assertEquals("Zürich, Bahnhofplatz/HB", tram.stop)
+        assertEquals(13, tram.departures.size)
+        assertEquals(Departure("Tram 3", "Zürich, Klusplatz", 1796132820), tram.departures.first())
+        assertEquals("Bus 31", tram.departures[1].line)
+        val trains = parseStationboard(hb)
+        assertEquals(Departure("S2", "Ziegelbrücke", 1796132820, platform = "32"), trains.departures.first())
+        assertEquals(Departure("S19", "Effretikon", 1796132940, delay = 0, platform = "34"), trains.departures[3])
+        assertEquals(Departure("IR 36", "Zürich Flughafen", 1796133120, platform = "33"), trains.departures[6])
+    }
+
+    @Test
+    fun aDelayAndAChangedPlatformComeFromTheRealTimeData() {
+        val answer =
+            """{"station":{"name":"Zürich HB"},"stationboard":[
+              {"stop":{"departureTimestamp":100,"delay":3,"platform":"33","prognosis":{"platform":"34"}},"category":"IC","number":"5","to":"Genève-Aéroport"},
+              {"stop":{"departureTimestamp":200,"delay":null,"platform":"  ","prognosis":null},"category":"BAT","number":"","to":" Rapperswil "},
+              {"stop":{"departureTimestamp":null},"category":"S","number":"3","to":"Aarau"},
+              {"stop":{"departureTimestamp":300},"category":"S","number":"3","to":null},
+              {"category":"S","number":"3","to":"Aarau"}]}"""
+        val departures = parseStationboard(answer).departures
+        assertEquals(
+            listOf(
+                Departure("IC 5", "Genève-Aéroport", 100, delay = 3, platform = "34"),
+                Departure("BAT", "Rapperswil", 200),
+            ),
+            departures,
+        )
+        assertEquals(100L + 180, departures.first().expected)
+    }
+
+    @Test
+    fun anAnswerThatIsNoTimetableIsRefused() {
+        assertFailsWith<IllegalArgumentException> { parseTransportStations("""{"error":"x"}""") }
+        assertFailsWith<IllegalArgumentException> { parseStationboard("""{"station":{}}""") }
+    }
+
+    @Test
+    fun linesAreNamedAsTheStopsSignsNameThem() {
+        assertEquals("Tram 4", lineName("T", "4"))
+        assertEquals("Bus 31", lineName("B", "31"))
+        assertEquals("Bus N1", lineName("BN", "N1"))
+        assertEquals("S2", lineName("S", "2"))
+        assertEquals("SN5", lineName("SN", "5"))
+        assertEquals("IR 36", lineName("IR", "36"))
+        assertEquals("EC", lineName("EC", null))
+        assertEquals("12", lineName(null, "12"))
+    }
+
+    @Test
+    fun aStopsPageListsTheDeparturesNotYetGoneInTheOrderTheyLeave() {
+        val board =
+            StopBoard(
+                "Zürich HB",
+                listOf(
+                    Departure("S2", "Ziegelbrücke", 1000),
+                    Departure("S7", "Winterthur", 1060, delay = 5),
+                    Departure("S14", "Affoltern am Albis", 1100),
+                    Departure("S19", "Effretikon", 900),
+                ) + (1..10).map { Departure("S$it", "Uster", 2000L + it) },
+            )
+        val shown = shownDepartures(board, nowSeconds = 1050)
+        // S2 left 50 s ago: still this minute. S19 is gone. S7 leaves 5 minutes late, after S14.
+        assertEquals(listOf("S2", "S14", "S7", "S1", "S2", "S3"), shown.map { it.line })
+        assertEquals(MAX_DEPARTURES_SHOWN, shown.size)
+    }
+
+    @Test
+    fun aDepartureSaysWhenItLeavesForTheEyeAndForTalkBack() {
+        val zone = TimeZone.of("Europe/Zurich")
+        // 2026-12-01 13:47 UTC is 14:47 in Zürich.
+        val s2 = Departure("S2", "Ziegelbrücke", 1796132820, delay = 2, platform = "32")
+        assertEquals("14:47", clockTime(s2.planned, zone))
+        assertEquals("5 min", minutesUntil(s2, 1796132820 - 3 * 60))
+        assertEquals("Now", minutesUntil(s2, 1796132820 + 2 * 60 - 30))
+        assertNull(minutesUntil(s2, 1796132820 - 70 * 60))
+        assertEquals(
+            "S2 to Ziegelbrücke at 14:47, 2 minutes late, platform 32, in 5 min",
+            departureDescription(s2, 1796132820 - 3 * 60, zone),
+        )
+        assertEquals(
+            "Tram 3 to Zürich, Klusplatz at 14:47, leaving now",
+            departureDescription(Departure("Tram 3", "Zürich, Klusplatz", 1796132820, delay = 0), 1796132820, zone),
+        )
+    }
+
+    @Test
+    fun aStopIsKnownByItsCardOrTheKindTheMapOrSearchGaveIt() {
+        assertTrue(isTransitStop("railway/tram_stop", emptyList(), null))
+        assertTrue(isTransitStop("highway/bus_stop", emptyList(), null))
+        assertTrue(isTransitStop("public_transport/station", emptyList(), null))
+        assertTrue(isTransitStop(null, listOf("Thing", "Place", "CivicStructure", "TrainStation"), null))
+        listOf("Tram stop", "Bus stop", "Station", "Halt", "Bus station", "Ferry terminal", "Stop position").forEach {
+            assertTrue(isTransitStop(null, emptyList(), it), it)
+        }
+        // Airports and other places are asked nothing.
+        assertFalse(isTransitStop("aeroway/aerodrome", listOf("Airport"), "Aerodrome"))
+        assertFalse(isTransitStop("amenity/cafe", listOf("CafeOrCoffeeShop"), "Café"))
+        assertFalse(isTransitStop(null, emptyList(), "Fire station"))
+        assertFalse(isTransitStop(null, emptyList(), null))
+    }
+
+    @Test
+    fun onlyStopsInTheTimetablesCountryAreAsked() {
+        assertTrue(inTransportApiArea(GeoPoint(47.37717, 8.53951)))
+        assertTrue(inTransportApiArea(GeoPoint(46.0037, 8.9511))) // Lugano
+        assertTrue(inTransportApiArea(GeoPoint(47.1410, 9.5215))) // Vaduz
+        assertFalse(inTransportApiArea(GeoPoint(48.1372, 11.5755))) // München
+        assertFalse(inTransportApiArea(GeoPoint(45.4642, 9.19))) // Milano
+    }
+
+    private val requests = ArrayList<String>()
+
+    /** Serves by host: "ok" the recorded answers, "none" no stop near, the others as named. */
+    private fun api(
+        servers: List<String>,
+        behaviour: (host: String) -> String = { "ok" },
+    ): HttpTransportApi {
+        val engine =
+            MockEngine { request ->
+                requests += "${request.url.host}${request.url.encodedPath} ${request.headers[HttpHeaders.UserAgent]}"
+                val path = request.url.encodedPath
+                when (behaviour(request.url.host)) {
+                    "ok" -> {
+                        respond(if (path.endsWith("locations")) locations else bahnhofplatz, HttpStatusCode.OK, json)
+                    }
+
+                    "none" -> {
+                        respond("""{"stations":[]}""", HttpStatusCode.OK, json)
+                    }
+
+                    "board-down" -> {
+                        if (path.endsWith(
+                                "locations",
+                            )
+                        ) {
+                            respond(locations, HttpStatusCode.OK, json)
+                        } else {
+                            respondError(HttpStatusCode.BadGateway)
+                        }
+                    }
+
+                    "page" -> {
+                        respond("<html>Welcome</html>", HttpStatusCode.OK)
+                    }
+
+                    "busy" -> {
+                        respond("", HttpStatusCode.TooManyRequests, headersOf(HttpHeaders.RetryAfter, "60"))
+                    }
+
+                    "500" -> {
+                        respondError(HttpStatusCode.InternalServerError)
+                    }
+
+                    else -> {
+                        throw okio.IOException("connection refused")
+                    }
+                }
+            }
+        return HttpTransportApi(HttpClient(engine) { install(UserAgent) { agent = searchUserAgent("1.2.3") } }, { servers })
+    }
+
+    @Test
+    fun theStopIsLookedUpThenItsDeparturesAskedOfTheSameServer() =
+        runTest {
+            val found = assertIs<DeparturesAnswer.Found>(api(listOf("https://transport.opendata.ch")).from(tramStop))
+            assertEquals("Zürich, Bahnhofplatz/HB", found.board?.stop)
+            assertEquals(13, found.board?.departures?.size)
+            assertEquals(
+                listOf("transport.opendata.ch/v1/locations PubkyMaps/1.2.3", "transport.opendata.ch/v1/stationboard PubkyMaps/1.2.3"),
+                requests,
+            )
+        }
+
+    @Test
+    fun aFailingServerHandsOverToTheNextAlsoBetweenItsTwoQuestions() =
+        runTest {
+            val servers = listOf("https://down.test", "https://broken.test", "https://page.test", "https://half.test", "https://up.test")
+            val behaviour = mapOf("broken.test" to "500", "page.test" to "page", "half.test" to "board-down", "up.test" to "ok")
+            val found = assertIs<DeparturesAnswer.Found>(api(servers) { behaviour[it] ?: "down" }.from(tramStop))
+            assertEquals(13, found.board?.departures?.size)
+            assertEquals(
+                listOf("down.test", "broken.test", "page.test", "half.test", "half.test", "up.test", "up.test"),
+                requests.map { it.substringBefore('/') },
+            )
+        }
+
+    @Test
+    fun noStopThatIsThePlaceIsAnAnswerAndItsDeparturesAreNotAsked() =
+        runTest {
+            val a = api(listOf("https://a.test", "https://b.test")) { if (it == "a.test") "none" else "ok" }
+            assertEquals(DeparturesAnswer.Found(null), a.from(tramStop))
+            assertEquals(listOf("a.test/v1/locations"), requests.map { it.substringBefore(' ') })
+        }
+
+    @Test
+    fun aBusyServerIsLeftAloneUntilItsRetryAfter() =
+        runTest {
+            val a = api(listOf("https://a.test", "https://b.test")) { if (it == "a.test") "busy" else "ok" }
+            a.from(tramStop)
+            a.from(tramStop)
+            assertEquals(listOf("a.test", "b.test", "b.test", "b.test", "b.test"), requests.map { it.substringBefore('/') })
+        }
+
+    @Test
+    fun noServerAnsweringIsUnreachable() =
+        runTest {
+            assertEquals(DeparturesAnswer.Unreachable, api(listOf("https://a.test", "https://b.test")) { "down" }.from(tramStop))
+        }
+
+    private val board = StopBoard("Zürich, Bahnhofplatz/HB", listOf(Departure("Tram 3", "Zürich, Klusplatz", 1796132820)))
+    private val later = StopBoard("Zürich, Bahnhofplatz/HB", listOf(Departure("Tram 6", "Zürich, Zoo", 1796133120)))
+    private val central = TransitStop("Central", GeoPoint(47.37684, 8.54394))
+
+    @Test
+    fun anOpenStopIsAskedAtOnceAndAgainEveryMinute() =
+        runTest {
+            var answer = board
+            var asked = 0
+            val controller =
+                DeparturesController({
+                    asked++
+                    DeparturesAnswer.Found(answer)
+                }, backgroundScope)
+            watch(controller)
+            controller.open(tramStop)
+            assertEquals(DeparturesState(tramStop), controller.state.value)
+            runCurrent()
+            assertEquals(DeparturesState(tramStop, board, loading = false), controller.state.value)
+            // A recomposition or a rotation opens it again: not asked again.
+            controller.open(tramStop)
+            runCurrent()
+            assertEquals(1, asked)
+            answer = later
+            advanceTimeBy(DeparturesController.REFRESH)
+            runCurrent()
+            assertEquals(2, asked)
+            assertEquals(DeparturesState(tramStop, later, loading = false), controller.state.value)
+            controller.close()
+            advanceTimeBy(DeparturesController.REFRESH * 3)
+            runCurrent()
+            assertEquals(2, asked)
+            assertNull(controller.state.value)
+        }
+
+    /** The page on screen: the map collects the departures. */
+    private fun TestScope.watch(controller: DeparturesController): Job = backgroundScope.launch { controller.state.collect {} }
+
+    @Test
+    fun noOneLookingTheRefreshWaitsAndComesAsSoonAsTheMapIsBack() =
+        runTest {
+            var asked = 0
+            val controller =
+                DeparturesController({
+                    asked++
+                    DeparturesAnswer.Found(board)
+                }, backgroundScope)
+            val page = watch(controller)
+            controller.open(tramStop)
+            runCurrent()
+            // The app goes to the background (or Settings opens): the map stops collecting.
+            page.cancel()
+            advanceTimeBy(DeparturesController.REFRESH * 5)
+            runCurrent()
+            assertEquals(1, asked)
+            watch(controller)
+            runCurrent()
+            assertEquals(2, asked)
+        }
+
+    @Test
+    fun aLaterAnswerWithNoStopKeepsTheDeparturesShown() =
+        runTest {
+            var answer = DeparturesAnswer.Found(board)
+            val health = ServiceHealth()
+            val controller = DeparturesController({ answer }, backgroundScope, health)
+            watch(controller)
+            controller.open(tramStop)
+            runCurrent()
+            answer = DeparturesAnswer.Found(null)
+            advanceTimeBy(DeparturesController.REFRESH)
+            runCurrent()
+            assertEquals(DeparturesState(tramStop, board, loading = false, failed = true), controller.state.value)
+            assertEquals(emptySet(), health.missing.value)
+            // And it goes on asking: the next answer with the stop is shown.
+            answer = DeparturesAnswer.Found(later)
+            advanceTimeBy(DeparturesController.REFRESH)
+            runCurrent()
+            assertEquals(DeparturesState(tramStop, later, loading = false), controller.state.value)
+        }
+
+    @Test
+    fun theSameStopRenamedByItsCardKeepsItsDeparturesWhileAskedAgain() =
+        runTest {
+            val second = CompletableDeferred<DeparturesAnswer>()
+            var asked = 0
+            val controller =
+                DeparturesController({
+                    asked++
+                    if (asked == 1) DeparturesAnswer.Found(board) else second.await()
+                }, backgroundScope)
+            controller.open(TransitStop(null, tramStop.point))
+            runCurrent()
+            controller.open(tramStop)
+            runCurrent()
+            assertEquals(DeparturesState(tramStop, board, loading = false), controller.state.value)
+            second.complete(DeparturesAnswer.Found(later))
+            runCurrent()
+            assertEquals(DeparturesState(tramStop, later, loading = false), controller.state.value)
+            assertEquals(2, asked)
+        }
+
+    @Test
+    fun aPlaceWithNoStopInTheTimetableIsNotAskedAgain() =
+        runTest {
+            var asked = 0
+            val controller =
+                DeparturesController({
+                    asked++
+                    DeparturesAnswer.Found(null)
+                }, backgroundScope)
+            controller.open(tramStop)
+            runCurrent()
+            assertEquals(DeparturesState(tramStop, null, loading = false), controller.state.value)
+            advanceTimeBy(DeparturesController.REFRESH * 3)
+            runCurrent()
+            controller.open(tramStop)
+            runCurrent()
+            assertEquals(1, asked)
+        }
+
+    @Test
+    fun theAnswerForAStopLeftIsNotShownForTheNext() =
+        runTest {
+            val first = CompletableDeferred<DeparturesAnswer>()
+            val controller =
+                DeparturesController(
+                    { if (it == tramStop) first.await() else DeparturesAnswer.Found(later) },
+                    backgroundScope,
+                )
+            controller.open(tramStop)
+            runCurrent()
+            controller.open(central)
+            runCurrent()
+            first.complete(DeparturesAnswer.Found(board))
+            runCurrent()
+            assertEquals(DeparturesState(central, later, loading = false), controller.state.value)
+        }
+
+    @Test
+    fun anOutageKeepsTheDeparturesShownIsNamedOnTheMapAndTheNextOpeningAsksAgain() =
+        runTest {
+            val health = ServiceHealth()
+            var answer: DeparturesAnswer = DeparturesAnswer.Found(board)
+            var asked = 0
+            val controller =
+                DeparturesController({
+                    asked++
+                    answer
+                }, backgroundScope, health)
+            watch(controller)
+            controller.open(tramStop)
+            runCurrent()
+            answer = DeparturesAnswer.Unreachable
+            advanceTimeBy(DeparturesController.REFRESH)
+            runCurrent()
+            assertEquals(DeparturesState(tramStop, board, loading = false, failed = true), controller.state.value)
+            assertEquals(setOf(ServicePart.Departures), health.missing.value)
+            answer = DeparturesAnswer.Found(later)
+            // Opened again (the page left and came back): asked at once.
+            controller.open(tramStop)
+            runCurrent()
+            assertEquals(3, asked)
+            assertEquals(DeparturesState(tramStop, later, loading = false), controller.state.value)
+            assertEquals(emptySet(), health.missing.value)
+        }
+
+    @Test
+    fun noAnswerAtAllEndsTheLoading() =
+        runTest {
+            val health = ServiceHealth()
+            val controller = DeparturesController({ DeparturesAnswer.Unreachable }, backgroundScope, health)
+            controller.open(tramStop)
+            runCurrent()
+            assertEquals(DeparturesState(tramStop, null, loading = false, failed = true), controller.state.value)
+            assertEquals(setOf(ServicePart.Departures), health.missing.value)
+        }
+
+    @Test
+    fun aFailureOutsideTheServersEndsTheLoadingAndTheNextOpeningAsksAgain() =
+        runTest {
+            var asked = 0
+            val controller =
+                DeparturesController({
+                    asked++
+                    if (asked == 1) throw IllegalStateException("settings unreadable")
+                    DeparturesAnswer.Found(board)
+                }, backgroundScope)
+            controller.open(tramStop)
+            runCurrent()
+            assertEquals(DeparturesState(tramStop, null, loading = false, failed = true), controller.state.value)
+            controller.open(tramStop)
+            runCurrent()
+            assertEquals(DeparturesState(tramStop, board, loading = false), controller.state.value)
+        }
+
+    @Test
+    fun closingOrAPlaceThatIsNoStopShowsNone() =
+        runTest {
+            val controller = DeparturesController({ DeparturesAnswer.Found(board) }, backgroundScope)
+            controller.open(tramStop)
+            runCurrent()
+            controller.open(null)
+            assertNull(controller.state.value)
+        }
+}

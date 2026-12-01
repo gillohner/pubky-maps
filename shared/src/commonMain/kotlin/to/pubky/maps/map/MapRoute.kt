@@ -103,6 +103,9 @@ import to.pubky.maps.place.PlaceSource
 import to.pubky.maps.place.PlaceWriteActions
 import to.pubky.maps.place.SheetStop
 import to.pubky.maps.place.StreetPhotoLayerState
+import to.pubky.maps.place.TransitStop
+import to.pubky.maps.place.inTransportApiArea
+import to.pubky.maps.place.isTransitStop
 import to.pubky.maps.place.summary
 import to.pubky.maps.place.summaryPartial
 import to.pubky.maps.place.title
@@ -1105,6 +1108,13 @@ private fun rememberPlacePage(
     val pageState by places.pages.state.collectAsStateWithLifecycle()
     val photoPoint = pageState?.takeIf { shown != null && it.place.uri == shown.place.uri }?.streetPhotoPoint
     LaunchedEffect(photoPoint) { places.streetPhotos?.open(photoPoint) }
+    val transitStop = pageState?.takeIf { shown != null && it.place.uri == shown.place.uri }?.departureStop
+    LaunchedEffect(transitStop) { places.departures?.open(transitStop) }
+    val departures =
+        places.departures
+            ?.state
+            ?.collectAsStateWithLifecycle()
+            ?.value
     val streetPhotos =
         places.streetPhotos
             ?.state
@@ -1164,6 +1174,7 @@ private fun rememberPlacePage(
             routeStart = routeStartChoice(places.directions.takeIf { startDirections != null }, chosenStart, page),
             streetPhotos = streetPhotos?.takeIf { it.point == page.streetPhotoPoint }?.photos.orEmpty(),
             onOpenStreetPhoto = { photo -> streetPhotos?.point?.let { onOpenStreetPhoto(it, photo.id) } },
+            departures = departures?.takeIf { it.stop == page.departureStop },
         )
     return PlacePageSlot(
         full = stop == SheetStop.Full,
@@ -1198,6 +1209,19 @@ internal val PlacePageState.placePoint: GeoPoint? get() = place.point?.takeIf { 
  * coordinates, such a point bookmarked as home): those are asked of no server.
  */
 internal val PlacePageState.streetPhotoPoint: GeoPoint? get() = placePoint.takeUnless { place.source == PlaceSource.Coordinates }
+
+/**
+ * The public transport stop whose departures the page shows: a place the card, the map or search names
+ * a stop ([isTransitStop]), with its own point in the timetable's area. Not for a point of the user's
+ * own, which is asked of no server.
+ */
+internal val PlacePageState.departureStop: TransitStop?
+    get() {
+        if (place.source == PlaceSource.Coordinates) return null
+        val point = placePoint?.takeIf(::inTransportApiArea) ?: return null
+        if (!isTransitStop(card?.category, card?.typePath.orEmpty(), place.category)) return null
+        return TransitStop(card?.name ?: place.name, point)
+    }
 
 /**
  * What a note about the page's place is about: its own point (none without one), its name and OSM

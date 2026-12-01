@@ -13,7 +13,7 @@ private val serviceGroups =
     listOf(
         "Map" to listOf(Service.MapStyleLight, Service.MapStyleDark),
         "Search and places" to listOf(Service.Photon, Service.Pinakes, Service.Overpass, Service.Panoramax),
-        "Directions" to listOf(Service.Valhalla),
+        "Directions" to listOf(Service.Valhalla, Service.Departures),
         "OpenStreetMap" to listOf(Service.OsmApi),
         "Pubky" to listOf(Service.Nexus, Service.PkarrRelay, Service.AuthRelay),
     )
