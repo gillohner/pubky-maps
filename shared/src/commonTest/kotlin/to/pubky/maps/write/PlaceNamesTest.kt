@@ -454,6 +454,67 @@ class PlaceNamesTest {
         }
 
     @Test
+    fun aCollectionsReadWhileARoundFindsPinakesDownAsksNothingMoreUntilTheNextRefresh() =
+        runTest {
+            // The account's round asks only Zürich, which no server answers for: the round finds
+            // Pinakes down. Its collections, read while it runs, bring Schober.
+            refused = setOf(ZURICH)
+            holding = true
+            cards = mapOf(SCHOBER to card(SCHOBER, "Conditorei schober"))
+            val list = OwnList("pubky://$ME/pub/social/v1/posts/L1", Kept.Public, "Cafés", listOf(SCHOBER))
+            writes.scans = mapOf(true to ListScan(emptyList(), emptyList()), false to ListScan(listOf(list), emptyList()))
+            signedIn(bookmarks = listOf(ZURICH))
+            val controller = controller()
+            runCurrent()
+            assertEquals(listOf(ZURICH), asked)
+            assertEquals(
+                listOf(SCHOBER),
+                controller.own.value.lists
+                    .flatMap { it.items },
+                "the collections were read while the round ran",
+            )
+
+            // The collections read started no round of its own; a round with none answered counts as
+            // Pinakes down (here for one refused link), so none starts after it either: were Pinakes down,
+            // another round would cost up to three more reads that fail.
+            holding = false
+            holds.single().complete(Unit)
+            runCurrent()
+            assertEquals(listOf(ZURICH), asked)
+            assertNull(controller.own.value.names[SCHOBER])
+
+            // The next refresh asks Schober first (it was not asked yet), then Zürich, refused again; one
+            // was answered, so the round after asks Zürich alone, finds Pinakes down and stops.
+            signedIn(bookmarks = listOf(ZURICH), refreshedAt = 600)
+            runCurrent()
+            assertEquals(listOf(ZURICH, SCHOBER, ZURICH, ZURICH), asked)
+            assertEquals("Conditorei schober", controller.own.value.names[SCHOBER])
+        }
+
+    @Test
+    fun aCollectionsReadWhileARoundRunsIsAskedByTheRoundAfterIt() =
+        runTest {
+            holding = true
+            cards = mapOf(ZURICH to card(ZURICH, "Zürich"), SCHOBER to card(SCHOBER, "Conditorei schober"))
+            val list = OwnList("pubky://$ME/pub/social/v1/posts/L1", Kept.Public, "Cafés", listOf(SCHOBER))
+            writes.scans = mapOf(true to ListScan(emptyList(), emptyList()), false to ListScan(listOf(list), emptyList()))
+            signedIn(bookmarks = listOf(ZURICH))
+            val controller = controller()
+            runCurrent()
+            // A refresh of the same account while the round runs starts no round of its own either.
+            signedIn(bookmarks = listOf(ZURICH), refreshedAt = 600)
+            runCurrent()
+            assertEquals(listOf(ZURICH), asked, "the collections were read and the account refreshed while the round ran")
+
+            holding = false
+            holds.single().complete(Unit)
+            runCurrent()
+            // Zürich was answered: the next round asks what the collections brought.
+            assertEquals(listOf(ZURICH, SCHOBER), asked)
+            assertEquals("Conditorei schober", controller.own.value.names[SCHOBER])
+        }
+
+    @Test
     fun aSignOutWhileTheCardsAreReadKeepsNoName() =
         runTest {
             gate = CompletableDeferred()
