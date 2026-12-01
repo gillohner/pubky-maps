@@ -156,7 +156,8 @@ Settings:
   the settings file is read at start-up is in the phone's theme.
 - **About:** version, updates (in the APK from GitHub releases, which updates itself from a signed
   update feed), licence, source code and the open-source licences of the bundled libraries and of
-  the Rust crates in the core.
+  the Rust crates in the core (each with its whole name, version, author and licence at every font
+  size; a tap shows its source code, website, sponsor and licence links).
 - **Map data:** the credits of every map source.
 
 **Place pages** open from a search result, a link from another app, a point of interest tapped on
