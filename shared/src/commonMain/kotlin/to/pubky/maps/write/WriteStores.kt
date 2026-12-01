@@ -80,6 +80,9 @@ interface WriteStore {
         places: Set<String>,
         answeredAt: Long,
     )
+
+    /** Forgets every no-name answer: they came from a Pinakes server list the user changed since. */
+    fun forgetNamelessPlaces()
 }
 
 /**
@@ -194,6 +197,10 @@ class SqlWriteStore(
     ) {
         // One transaction: a round answers up to 50 places, and each write of its own waits for the disk.
         queries.transaction { places.forEach { queries.putNamelessPlace(it, answeredAt) } }
+    }
+
+    override fun forgetNamelessPlaces() {
+        queries.deleteNamelessPlaces()
     }
 }
 

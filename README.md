@@ -357,14 +357,18 @@ refresh sends the addresses of up to 100 bookmarked or tagged web pages (also th
 or tagged, such as a reading list) to the user's Pinakes servers, one request per page, the next server when one fails,
 at most 3 at a time for the refresh and the collection reads together, and a page both bookmarked and in a collection asked once when both check it at the same time;
 pages with an answer still kept on the phone (a place for as long as the app runs, no place for an
-hour; the no-place answers are stored with the account's data for 30 days and deleted at sign-out) are not sent again, so later refreshes reach the pages after the first 100. A `geo:` link names its own point. A bookmarked or tagged place
+hour; the no-place answers are stored with the account's data for 30 days and deleted at sign-out) are not sent again, so later refreshes reach the pages after the first 100.
+When the user changes the Pinakes server list, every page is asked again 2 s after the last edit (the
+collections' pages at once, the bookmarked or tagged ones by an account refresh), a page answered no
+place staying hidden while it is asked. A `geo:` link names its own point. A bookmarked or tagged place
 the phone knows no name, point or summary for (bookmarked on another device, before the last sign-out,
 or before summaries were kept) keeps those its page shows when the user opens it, and from then on
 has its name on the Bookmarks and Account pages and, when bookmarked, its badge on the map. Until then,
 online, the app asks the user's Pinakes servers for the card of each homeserver bookmark, tag and
 collection item it knows no name for (not a `geo:` point, nothing kept on the phone only), once per start
 (one a server answered with no name not again for a week: that answer is stored with the account's
-data and deleted at sign-out), 50 at a time, at most 3 requests at once, and keeps the card's name (and
+data and deleted at sign-out, and forgotten when the user changes the Pinakes server list, which asks
+those places again 2 s after the last edit), 50 at a time, at most 3 requests at once, and keeps the card's name (and
 a bookmark's point, for its badge), so a bookmark made on another device reads "Zürich", not "OpenStreetMap relation 1682248". A
 link no server answers for (Pinakes answers 400 to a link with no scheme or over 2048 bytes) does not
 stop the places after it and is asked again after them; three reads in a row with no answer, or a round

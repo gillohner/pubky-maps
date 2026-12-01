@@ -39,13 +39,15 @@ import kotlin.time.Duration.Companion.seconds
 internal const val MUSEUM = "https://www.kunsthaus.ch/"
 internal const val ARTICLE = "https://blog.example.org/an-article"
 internal const val UNANSWERED = "https://down.example.org/"
+private const val NEWS = "https://news.example.org/today"
 
 /**
  * Web pages are those starting with https:// that are no OpenStreetMap link; [answers] by page, the
  * rest no place. An answer given is kept, as Pinakes' are.
  */
 internal class FakeWebPagePlaces(
-    private val answers: Map<String, Boolean?> = mapOf(MUSEUM to true, ARTICLE to false, UNANSWERED to null),
+    /** Changed by a test as another Pinakes server list would answer. */
+    var answers: Map<String, Boolean?> = mapOf(MUSEUM to true, ARTICLE to false, UNANSWERED to null),
     /** Pages whose answer never comes. */
     private val hanging: Set<String> = emptySet(),
     /** How long each answer takes. */
@@ -69,6 +71,15 @@ internal class FakeWebPagePlaces(
     override suspend fun forget() {
         forgotten++
         given.clear()
+    }
+
+    /** How often [askAgain] was called. */
+    var askedAgain = 0
+
+    override suspend fun askAgain() {
+        askedAgain++
+        given.entries.removeAll { it.value == PageAnswer.Place }
+        given.entries.forEach { it.setValue(PageAnswer.NotPlaceToAskAgain) }
     }
 
     override suspend fun isPlace(uri: String): Boolean? {
@@ -489,6 +500,46 @@ class WebPagePlacesTest {
             assertNull(places.known(ARTICLE))
             assertNull(places.known(MUSEUM))
             assertEquals(emptyMap(), stored.pages)
+        }
+
+    @Test
+    fun afterTheServerListChangedEveryPageIsAskedAgainNotAPlaceOnesHiddenMeanwhile() =
+        runTest {
+            // Answered no place a minute ago, before this start.
+            val stored = MemoryNotPlacePages(mutableMapOf(NEWS to 0L))
+            val data = CardData(answerTime = 1.seconds)
+            var clock = 60_000L
+            val places = PinakesWebPagePlaces(rule = { true }, data = { data }, now = { clock }, remembered = stored)
+            places.isPlace(MUSEUM)
+            places.isPlace(ARTICLE)
+            val running = async { places.isPlace(UNANSWERED) }
+            runCurrent()
+
+            places.askAgain()
+
+            assertNull(places.known(MUSEUM), "a place answer is asked again, shown meanwhile")
+            assertEquals(PageAnswer.NotPlaceToAskAgain, places.known(ARTICLE))
+            assertEquals(PageAnswer.NotPlaceToAskAgain, places.known(NEWS), "also one kept on the phone")
+            assertEquals(false, running.await(), "the caller still gets its answer")
+            assertNull(places.known(UNANSWERED), "a read started before keeps no answer")
+            clock = 0L
+            assertEquals(PageAnswer.NotPlaceToAskAgain, places.known(ARTICLE), "also with the clock set back since")
+            clock = 120_000L
+            assertEquals(false, places.isPlace(ARTICLE))
+            assertEquals(listOf(MUSEUM, ARTICLE, UNANSWERED, ARTICLE), data.asked)
+            assertEquals(PageAnswer.NotPlace, places.known(ARTICLE), "the new list's answer is kept")
+        }
+
+    @Test
+    fun aServerListChangedBeforeAnyQuestionAsksThePhonesAnswersAgainToo() =
+        runTest {
+            // Answered no place a minute before the list changed, in the run before this one.
+            val stored = MemoryNotPlacePages(mutableMapOf(NEWS to 0L))
+            val places = PinakesWebPagePlaces(rule = { true }, data = { CardData() }, now = { 60_000L }, remembered = stored)
+
+            places.askAgain()
+
+            assertEquals(PageAnswer.NotPlaceToAskAgain, places.known(NEWS))
         }
 
     @Test

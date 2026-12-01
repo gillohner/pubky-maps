@@ -1,5 +1,20 @@
 package to.pubky.maps.config
 
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.map
+
+/**
+ * The addresses of [service]'s servers, in order, each time they change in these settings (null while
+ * they load): a change of the theme or of another list emits nothing, though the settings flow
+ * holds a new value for each.
+ */
+fun Flow<AppSettings?>.serverUrls(service: Service): Flow<List<String>> =
+    filterNotNull()
+        .map { settings -> settings.servers[service].map { it.url } }
+        .distinctUntilChanged()
+
 /** Where data of one kind is kept. [key] is how the settings file stores it and never changes. */
 enum class StorageChoice(
     val key: String,

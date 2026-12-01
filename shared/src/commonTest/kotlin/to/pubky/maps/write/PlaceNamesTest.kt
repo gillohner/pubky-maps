@@ -5,11 +5,13 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import to.pubky.maps.account.AccountState
@@ -28,6 +30,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.days
+import kotlin.time.Duration.Companion.milliseconds
 
 private const val ME = "8pinxxgqs41n4aididenw5apqp1urfmzdztr8jt4abrkdn435ewo"
 private const val ZURICH = "https://www.openstreetmap.org/relation/1682248"
@@ -106,6 +109,15 @@ class PlaceNamesTest {
     private fun TestScope.appRun(): CoroutineScope =
         CoroutineScope(backgroundScope.coroutineContext + Job(backgroundScope.coroutineContext.job))
 
+    /**
+     * The Pinakes server list of the settings; not a StateFlow, so an equal list emitted again reaches
+     * the controller, as one does when other settings change in the app.
+     */
+    private val pinakes = MutableSharedFlow<List<String>>(replay = 1).apply { tryEmit(listOf("https://pinakes.example.org")) }
+
+    /** How often the controller asked the account to be read again. */
+    private var accountRefreshes = 0
+
     private fun TestScope.controller(
         withCards: Boolean = true,
         run: CoroutineScope = backgroundScope,
@@ -118,13 +130,14 @@ class PlaceNamesTest {
                 files = MemoryOutboxFiles(),
                 account = account,
                 updateAccount = {},
-                refreshAccount = {},
+                refreshAccount = { accountRefreshes++ },
                 settings = { AppSettings() },
                 scope = run,
                 io = StandardTestDispatcher(testScheduler),
                 now = { clock },
                 webPages = NoWebPages,
                 cards = placeCards.takeIf { withCards },
+                pinakesServers = pinakes,
             )
         runCurrent()
         return controller
@@ -214,6 +227,101 @@ class PlaceNamesTest {
             assertEquals(setOf(ZURICH, SCHOBER), asked.toSet())
             assertEquals("Conditorei schober", controller.own.value.names[SCHOBER])
             assertEquals(setOf(ZURICH, HENRICI), store.nameless.keys, "Zürich answered again; Henrici's answer a day younger")
+        }
+
+    @Test
+    fun aPlaceAnsweredWithNoNameIsAskedAgainOnceTheUserChangedThePinakesList() =
+        runTest {
+            // Answered with no name before this start, by the list the user had then.
+            store.nameless[ZURICH] = 900L
+            signedIn(bookmarks = listOf(ZURICH, SCHOBER))
+            val controller = controller()
+            runCurrent()
+            assertEquals(listOf(SCHOBER), asked, "Zürich was answered with no name before")
+            assertEquals(setOf(ZURICH, SCHOBER), store.nameless.keys)
+
+            pinakes.tryEmit(listOf("https://pinakes.example.org"))
+            runCurrent()
+            advanceTimeBy(PINAKES_SETTLES * 2)
+            runCurrent()
+            assertEquals(listOf(SCHOBER), asked, "the same list asks nothing again")
+            assertEquals(0, accountRefreshes)
+
+            // A Pinakes that knows both places comes first in the list.
+            cards = mapOf(ZURICH to card(ZURICH, "Zürich"), SCHOBER to card(SCHOBER, "Conditorei schober"))
+            pinakes.tryEmit(listOf("https://better.example.org", "https://pinakes.example.org"))
+            runCurrent()
+            advanceTimeBy(PINAKES_SETTLES - 1.milliseconds)
+            runCurrent()
+            assertEquals(listOf(SCHOBER), asked, "not while the list may still be edited")
+            advanceTimeBy(1.milliseconds)
+            runCurrent()
+
+            assertEquals(setOf(ZURICH, SCHOBER), asked.drop(1).toSet())
+            assertEquals("Zürich", nameOf(controller, ZURICH))
+            assertEquals("Conditorei schober", nameOf(controller, SCHOBER))
+            assertEquals(emptyMap(), store.nameless, "the earlier list's answers are gone from the phone too")
+            assertEquals(1, accountRefreshes, "the refresh asks about the bookmarked and tagged web pages again")
+        }
+
+    @Test
+    fun editsOfThePinakesListInARowAskAgainOnce() =
+        runTest {
+            signedIn(bookmarks = listOf(ZURICH))
+            controller()
+            runCurrent()
+            assertEquals(listOf(ZURICH), asked)
+
+            pinakes.tryEmit(listOf("https://pinakes.example.org", "https://better.example.org"))
+            runCurrent()
+            advanceTimeBy(PINAKES_SETTLES / 2)
+            pinakes.tryEmit(listOf("https://better.example.org", "https://pinakes.example.org"))
+            runCurrent()
+            advanceTimeBy(PINAKES_SETTLES * 2)
+            runCurrent()
+
+            assertEquals(listOf(ZURICH, ZURICH), asked)
+            assertEquals(1, accountRefreshes)
+        }
+
+    @Test
+    fun aRoundReadingWhenThePinakesListChangesKeepsNoAnswer() =
+        runTest {
+            holding = true
+            signedIn(bookmarks = listOf(ZURICH))
+            val controller = controller()
+            runCurrent()
+            assertEquals(listOf(ZURICH), asked)
+
+            pinakes.tryEmit(listOf("https://better.example.org"))
+            advanceTimeBy(PINAKES_SETTLES)
+            runCurrent()
+            assertEquals(listOf(ZURICH, ZURICH), asked, "asked again at once, not after the round reading")
+            // The earlier list's read answers no name (were it still running).
+            holds[0].complete(Unit)
+            runCurrent()
+            assertEquals(emptyMap(), store.nameless)
+
+            cards = mapOf(ZURICH to card(ZURICH, "Zürich"))
+            holds[1].complete(Unit)
+            runCurrent()
+            assertEquals("Zürich", nameOf(controller, ZURICH))
+            assertEquals(emptyMap(), store.nameless)
+        }
+
+    @Test
+    fun aPinakesListChangedWhileSignedOutAsksNothing() =
+        runTest {
+            account.value = AccountState.SignedOut()
+            controller()
+            runCurrent()
+
+            pinakes.tryEmit(listOf("https://better.example.org"))
+            advanceTimeBy(PINAKES_SETTLES * 2)
+            runCurrent()
+
+            assertEquals(emptyList(), asked)
+            assertEquals(0, accountRefreshes)
         }
 
     @Test

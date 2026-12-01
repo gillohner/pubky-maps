@@ -58,6 +58,15 @@ interface WebPagePlaces {
     suspend fun forget()
 
     /**
+     * Asks every page again, as the user changed the Pinakes server list: a place answer is dropped
+     * (the page shows while it is asked), a not-a-place one is to ask again ([PageAnswer.NotPlaceToAskAgain]:
+     * hidden while it is asked), and the reads running now keep no answer (they came from the earlier
+     * list). Those kept on the phone stay until a new answer replaces them; read back after a restart,
+     * one answered within the hour before it is not asked again for the rest of that hour.
+     */
+    suspend fun askAgain()
+
+    /**
      * Whether the web page [uri] is a place: true when Pinakes' card for it is a place, false when
      * Pinakes does not know the page or knows it as something else, null when no Pinakes server
      * answered. Call [save] after a round of questions.
@@ -127,7 +136,7 @@ class PinakesWebPagePlaces(
     /** Whether [remembered] was read into [answers] (or failed to be). */
     private var rememberedRead = false
 
-    /** Raised by [forget]: a read started before it keeps no answer. */
+    /** Raised by [forget] and [askAgain]: a read started before it keeps no answer. */
     private var generation = 0
 
     override fun needsCard(target: String): Boolean = rule(target)
@@ -178,6 +187,17 @@ class PinakesWebPagePlaces(
                     rememberedRead = true
                 }
                 remembered?.let { store -> runCatching { withContext(io) { store.clear() } } }
+            }
+        }
+    }
+
+    override suspend fun askAgain() {
+        withContext(NonCancellable) {
+            lock.withLock {
+                readRemembered()
+                generation++
+                answers.entries.removeAll { (_, answer) -> answer.first }
+                answers.entries.forEach { it.setValue(false to LONG_AGO) }
             }
         }
     }
@@ -278,6 +298,12 @@ class PinakesWebPagePlaces(
     private companion object {
         const val KEPT = 2000
         const val NOT_PLACE_KEPT_MS = 60 * 60 * 1000L
+
+        /**
+         * When [askAgain] says its not-a-place answers were given: older than any [notPlaceKept], whatever
+         * the clock says later (half of Long's range, so `now() - LONG_AGO` cannot overflow).
+         */
+        const val LONG_AGO = Long.MIN_VALUE / 2
 
         /**
          * How long a not-a-place answer is remembered on the phone: each refresh that asks a page
