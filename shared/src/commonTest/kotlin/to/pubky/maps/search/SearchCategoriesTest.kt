@@ -1,0 +1,128 @@
+package to.pubky.maps.search
+
+import to.pubky.maps.place.PlaceRef
+import to.pubky.maps.place.PlaceSource
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+class SearchCategoriesTest {
+    private fun tagsOf(text: String) = searchCategoryOf(text)?.tags?.map { "${it.key}=${it.value}" }
+
+    @Test
+    fun aTypedCategoryNamesItsTag() {
+        for (text in listOf("cafe", "Café", "  CAFÉS ", "cafes", "coffee", "coffee shops")) {
+            assertEquals(listOf("amenity=cafe"), tagsOf(text), text)
+        }
+        assertEquals(listOf("amenity=restaurant"), tagsOf("restaurants"))
+        assertEquals(listOf("shop=bakery"), tagsOf("bakeries"))
+        assertEquals(listOf("shop=bakery"), tagsOf("Bakery"))
+        // The label ("Bookshop") and the tag's value ("books").
+        assertEquals(listOf("shop=books"), tagsOf("bookshop"))
+        assertEquals(listOf("shop=books"), tagsOf("books"))
+        assertEquals(listOf("amenity=fast_food"), tagsOf("fast food"))
+        assertEquals(listOf("amenity=fuel"), tagsOf("petrol stations"))
+        assertEquals(listOf("amenity=fuel"), tagsOf("gas station"))
+        assertEquals(listOf("tourism=hotel"), tagsOf("hotels"))
+    }
+
+    @Test
+    fun aWordOfSeveralTagsNamesThemAll() {
+        assertEquals(listOf("amenity=bar", "amenity=pub"), tagsOf("bars"))
+        assertEquals(listOf("amenity=pub"), tagsOf("pub"))
+        assertEquals(listOf("amenity=pharmacy", "shop=chemist"), tagsOf("chemist"))
+        assertEquals(listOf("shop=chemist"), tagsOf("drugstore"))
+    }
+
+    @Test
+    fun theCategoryGivesTheKindOfItsIcon() {
+        assertEquals(PlaceKind.Food, searchCategoryOf("cafe")?.kind)
+        assertEquals(PlaceKind.Shop, searchCategoryOf("florist")?.kind)
+        assertEquals(PlaceKind.Culture, searchCategoryOf("museums")?.kind)
+    }
+
+    @Test
+    fun textWithMoreThanACategoryIsASearchForAPlace() {
+        assertNull(searchCategoryOf("cafe odeon"))
+        assertNull(searchCategoryOf("bakery wollishofen"))
+        assertNull(searchCategoryOf("kunsthaus"))
+        assertNull(searchCategoryOf("caf"))
+        assertNull(searchCategoryOf(""))
+        // Mostly unnamed on the map: their points open no place page.
+        assertNull(searchCategoryOf("toilets"))
+        assertNull(searchCategoryOf("parking"))
+    }
+
+    @Test
+    fun everyTagOfTheListIsFoundByItsLabel() {
+        for (tag in CATEGORY_TAGS) {
+            val label = assertNotNull(categoryOf(tag.key, tag.value, photonType = null), "$tag")
+            val tags = assertNotNull(searchCategoryOf(label)?.tags, label)
+            assertTrue(tag in tags, "$label finds $tags, not $tag")
+        }
+    }
+
+    @Test
+    fun pluralsOfTheWords() {
+        assertEquals(setOf("bakery", "bakeries"), withPlural("bakery"))
+        assertEquals(setOf("key", "keys"), withPlural("key"))
+        assertEquals(setOf("church", "churches"), withPlural("church"))
+        assertEquals(setOf("books"), withPlural("books"))
+        assertEquals(setOf("post office", "post offices"), withPlural("post office"))
+    }
+
+    @Test
+    fun theMapShowsTheCategoryWhileTheResultsAreOnIt() {
+        val cafe = listOf(OsmTag("amenity", "cafe"))
+        val results =
+            SearchState(
+                mode = SearchMode.Results,
+                query = "cafe",
+                resultsQuery = "cafe",
+                photon = SourceState.Answered,
+                pinakes = SourceState.Answered,
+            )
+        assertEquals(cafe, results.categoryOnMap?.tags)
+        assertEquals(cafe, results.copy(mode = SearchMode.Selected).categoryOnMap?.tags)
+        // Back in the bar with the same text the marks stay, as the results' pins do; other text drops them.
+        assertEquals(cafe, results.copy(mode = SearchMode.Editing).categoryOnMap?.tags)
+        assertNull(results.copy(mode = SearchMode.Editing, query = "cafe o").categoryOnMap)
+        assertNull(results.copy(mode = SearchMode.Idle).categoryOnMap)
+        assertNull(results.copy(resultsQuery = "cafe odeon", query = "cafe odeon").categoryOnMap)
+        // Offline, the tiles of a downloaded area still hold the cafés.
+        assertEquals(cafe, results.copy(photon = SourceState.Unreachable, pinakes = SourceState.Unreachable).categoryOnMap?.tags)
+        // A recent place opened again ("Kiosk") asks no source: no search for a kind.
+        val recent = SearchState(mode = SearchMode.Selected, query = "Kiosk", resultsQuery = "Kiosk")
+        assertNull(recent.categoryOnMap)
+    }
+
+    @Test
+    fun aPickNotInTheListGoesByItsPlace() {
+        fun result(
+            uri: String,
+            name: String,
+        ) = SearchResult(PlaceRef(uri = uri, name = name, point = null, osm = null, source = PlaceSource.Photon))
+        val row = result("https://www.openstreetmap.org/node/1", "Odeon")
+        // The same place with another source's fields merged in since it was picked is still the row.
+        assertEquals(false, notListed(row.copy(collections = 3), listOf(row)))
+        assertEquals(true, notListed(result("https://www.openstreetmap.org/node/2", "Schober"), listOf(row)))
+        assertEquals(true, notListed(row, emptyList()))
+        assertEquals(false, notListed(null, listOf(row)))
+    }
+
+    @Test
+    fun aCategoryWithNothingListedSaysTheMapMarksThem() {
+        val state =
+            SearchState(
+                mode = SearchMode.Results,
+                query = "cafe",
+                resultsQuery = "cafe",
+                photon = SourceState.Answered,
+                pinakes = SourceState.Answered,
+            )
+        assertEquals("Nothing to list for “cafe”: the map marks any in view.", statusLine(state))
+        assertEquals("No results for “cafe odeon”", statusLine(state.copy(query = "cafe odeon", resultsQuery = "cafe odeon")))
+    }
+}

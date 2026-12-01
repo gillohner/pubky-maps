@@ -62,12 +62,13 @@ class SearchInAreaTest {
         results: List<SearchResult>,
         scope: SearchScope = SearchScope.AreaFirst,
         viewKnown: Boolean = true,
+        query: String = "cafe",
     ) {
         val state =
             SearchState(
                 mode = SearchMode.Editing,
-                query = "cafe",
-                resultsQuery = "cafe",
+                query = query,
+                resultsQuery = query,
                 results = results,
                 photon = SourceState.Answered,
                 pinakes = SourceState.Answered,
@@ -141,9 +142,17 @@ class SearchInAreaTest {
 
     @Test
     fun nothingInTheAreaSaysSoUnderTheChips() {
+        show(emptyList(), scope = SearchScope.ThisArea, query = "cafe odeon")
+        compose.onNodeWithText("This area").assertIsSelected()
+        compose.onNodeWithText("Nothing in this area matches “cafe odeon”").assertExists()
+    }
+
+    @Test
+    fun aKindOfPlaceWithNothingListedSaysTheMapMarksThem() {
+        // The map marks the cafés of its tiles in view (CategoryPins): "nothing in this area" would deny them.
         show(emptyList(), scope = SearchScope.ThisArea)
         compose.onNodeWithText("This area").assertIsSelected()
-        compose.onNodeWithText("Nothing in this area matches “cafe”").assertExists()
+        compose.onNodeWithText("Nothing to list for “cafe”: the map marks any in view.").assertExists()
     }
 
     @Test

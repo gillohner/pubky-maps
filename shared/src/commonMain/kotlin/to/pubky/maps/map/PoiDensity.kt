@@ -87,7 +87,7 @@ fun poiDensityEdits(layers: List<PoiLayerSpec>): List<PoiLayerEdit> =
         }.map { layer ->
             val layout =
                 buildMap {
-                    put("symbol-sort-key", rank)
+                    put("symbol-sort-key", poiRank)
                     put("text-optional", JsonPrimitive(true))
                     unnamedIconSize(layer.iconSize)?.let { put("icon-size", it) }
                 }
@@ -95,7 +95,7 @@ fun poiDensityEdits(layers: List<PoiLayerSpec>): List<PoiLayerEdit> =
         }
 
 /** A point's rank; one without (no OpenMapTiles point has none) after every ranked one. */
-private val rank: JsonElement = expr("coalesce", expr("get", "rank"), 1000)
+internal val poiRank: JsonElement = expr("coalesce", expr("get", "rank"), 1000)
 
 private val named = expr("has", "name")
 
@@ -123,7 +123,7 @@ internal fun densityFilter(
     return expr(
         "step",
         expr("zoom"),
-        if (ownMinZoom <= POI_TOP_FROM_ZOOM) asOwn else expr("all", own, named, notClutter, expr("<", rank, POI_TOP_RANK)),
+        if (ownMinZoom <= POI_TOP_FROM_ZOOM) asOwn else expr("all", own, named, notClutter, expr("<", poiRank, POI_TOP_RANK)),
         POI_NAMED_FROM_ZOOM,
         if (ownMinZoom <= POI_NAMED_FROM_ZOOM) asOwn else expr("all", own, named, notClutter),
         POI_UNNAMED_FROM_ZOOM,
@@ -362,7 +362,7 @@ val addedPoiLayers: List<AddedPoiLayer> =
             iconSize = unnamedIconSize(null)!!,
             textField = libertyName,
             beside = false,
-            sortKey = rank,
+            sortKey = poiRank,
         )
     } +
         AddedPoiLayer(
@@ -373,5 +373,5 @@ val addedPoiLayers: List<AddedPoiLayer> =
             iconSize = JsonPrimitive(0.7),
             textField = libertyName,
             beside = true,
-            sortKey = rank,
+            sortKey = poiRank,
         )

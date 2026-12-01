@@ -218,7 +218,10 @@ class SearchController(
         }
     }
 
-    /** The Search key: show the results on the map; a single result opens at once. */
+    /**
+     * The Search key: show the results on the map; a single result opens at once, but for a kind of
+     * place ([categoryOnMap]: its list and the map's marks are the answer) or in "This area".
+     */
     fun submit(area: SearchArea) {
         val text = state.value.query.trim()
         if (text.isEmpty()) return
@@ -252,8 +255,10 @@ class SearchController(
             scope.launch {
                 asking?.join()
                 val now = state.value
-                // A lone place in "This area" is one of many elsewhere: the list stays, with its chips.
-                if (now.results.size == 1 && now.mode == SearchMode.Results && now.scope != SearchScope.ThisArea) {
+                // A lone place in "This area" is one of many elsewhere: the list stays, with its chips. A
+                // kind of place is marked all over the map ([categoryOnMap]): the list stays with its marks.
+                val lone = now.results.size == 1 && now.mode == SearchMode.Results
+                if (lone && now.scope != SearchScope.ThisArea && now.categoryOnMap == null) {
                     select(now.results.single())
                 }
             }
@@ -404,11 +409,19 @@ class SearchController(
         _state.update { SearchState(textSetBySearch = it.textSetBySearch + 1, picks = it.picks, mapMovedFor = it.mapMovedFor) }
     }
 
-    /** The place card's close button: back to the results, or out of search for a lone result. */
+    /**
+     * The place card's close button: back to the results, or out of search for a lone result. A
+     * search for a kind of place goes back to its results and their marks ([categoryOnMap]) however
+     * few rows they have, whether the place was a row or a mark (no row of the list, [select]).
+     */
     fun closeCard() {
         val s = state.value
         // The chips stay to go back to while a scope lists a lone place of the search.
-        if (s.results.size > 1 || s.offersScope) _state.update { it.copy(mode = SearchMode.Results, selected = null) } else close()
+        if (s.results.size > 1 || s.offersScope || s.categoryOnMap != null) {
+            _state.update { it.copy(mode = SearchMode.Results, selected = null) }
+        } else {
+            close()
+        }
     }
 
     /**

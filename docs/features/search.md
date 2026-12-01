@@ -58,6 +58,22 @@ Move the map with results open and **Search this area** shows under the bar. Its
 the new view and leaves the map where you put it. With the results sheet raised to full height the
 button is under it, and TalkBack skips it there.
 
+### A kind of place
+
+A search for a kind of place ("cafe", "restaurants", "bakery", "hotels") also marks every named
+place of that kind the map's tiles hold in view, beyond the list's pins.
+
+- The marks are smaller red badges with the kind's icon. They need no request, so they also show
+  offline in a [downloaded area](offline.md).
+- Where they crowd, the better-known places stay and the others show on zooming in.
+- Bookmarked places and highlighted Pubky places keep their own marks.
+- Tapping a badge opens that place as a result; closing its card goes back to the list and its
+  badges.
+- The text is a kind of place only when it is the whole text: "cafe odeon" searches for one
+  place. Kinds that are mostly unnamed (toilets, parking, ATMs) are left out.
+- A search for a kind of place does not open a lone result at once, unlike a search for a name.
+- With nothing to list, the line under the bar says the map marks any in view.
+
 ## Coordinates and codes
 
 Coordinates (`47.37, 8.54`, `47°22'N 8°32'E`), `geo:` URIs and plus codes open a pin without any
@@ -155,6 +171,7 @@ Paths are under `shared/src/commonMain/kotlin/to/pubky/maps/`.
 - `search/Photon.kt`, `search/Pinakes.kt`, `search/SearchSources.kt`: the sources.
 - `search/GeoInput.kt`: coordinates, `geo:` and plus codes.
 - `search/KeptHours.kt`: opening hours from offline areas.
+- `search/SearchCategories.kt`, `map/CategoryPins.kt`: kinds of place and their badges.
 - `search/RecentSearches.kt`: recent searches (`recent-searches.json`, no-backup folder).
 - `offline/OfflinePlaceIndex.kt`, `offline/OfflinePlaceIndexer.kt`, `offline/Localities.kt`:
   offline index and district and town.

@@ -14,6 +14,7 @@ import to.pubky.maps.links.OsmType
 import to.pubky.maps.offline.OfflinePlace
 import to.pubky.maps.offline.OfflinePlaceSearch
 import to.pubky.maps.place.GeoBox
+import to.pubky.maps.place.PlaceRef
 import to.pubky.maps.place.PlaceSource
 import to.pubky.maps.status.ServiceHealth
 import to.pubky.maps.status.ServicePart
@@ -689,6 +690,71 @@ class SearchControllerTest {
         }
 
     @Test
+    fun aPlacePickedOnTheMapGoesBackToTheResultsHoweverFewTheyAre() =
+        runTest {
+            // A category search the sources list nothing for; the map marks the cafés of its tiles.
+            search.photonDown = true
+            search.pinakesEmpty = true
+            val c = controller()
+            c.startEditing()
+            c.onQueryChange("cafe", area)
+            c.submit(area)
+            advanceUntilIdle()
+            assertEquals(SearchMode.Results, c.state.value.mode)
+            assertEquals(emptyList(), c.state.value.results)
+            val mark =
+                SearchResult(
+                    PlaceRef(
+                        uri = "https://www.openstreetmap.org/node/893293243",
+                        name = "Cafe Neumärt",
+                        point = GeoPoint(47.372784, 8.546731),
+                        osm = OsmId(OsmType.Node, 893293243),
+                        source = PlaceSource.Map,
+                        category = "Café",
+                    ),
+                    kind = PlaceKind.Food,
+                )
+            c.select(mark)
+            assertEquals(SearchMode.Selected, c.state.value.mode)
+            c.closeCard()
+            assertEquals(SearchMode.Results, c.state.value.mode)
+            assertEquals("cafe", c.state.value.resultsQuery)
+            assertEquals(null, c.state.value.selected)
+            // Back from its card does the same.
+            c.select(mark)
+            assertTrue(c.back())
+            assertEquals(SearchMode.Results, c.state.value.mode)
+            assertEquals("cafe", c.state.value.query)
+        }
+
+    @Test
+    fun aKindOfPlaceListingOneRowKeepsItsListAndMarks() =
+        runTest {
+            // "bakery" names a kind of place; the sources list one bakery, the map marks the others.
+            search.fixture = "conditorei-schober"
+            val c = controller()
+            c.startEditing()
+            c.onQueryChange("bakery", area)
+            c.submit(area)
+            advanceUntilIdle()
+            val row =
+                c.state.value.results
+                    .single()
+            // Not opened at once, as a lone result of a name is: the list stays with the marks.
+            assertEquals(SearchMode.Results, c.state.value.mode)
+            assertNotNull(c.state.value.categoryOnMap)
+            // Picked by hand, its card's close and Back go back to the list, as a mark's do.
+            c.select(row)
+            c.closeCard()
+            assertEquals(SearchMode.Results, c.state.value.mode)
+            assertNotNull(c.state.value.categoryOnMap)
+            c.select(row)
+            assertTrue(c.back())
+            assertEquals(SearchMode.Results, c.state.value.mode)
+            assertEquals("bakery", c.state.value.query)
+        }
+
+    @Test
     fun newTextCancelsTheSearchStillRunning() =
         runTest {
             search.photonDelay = 1_000
@@ -1139,7 +1205,12 @@ class SearchControllerTest {
             assertEquals(emptyList(), c.state.value.results)
             assertEquals(SearchMode.Results, c.state.value.mode)
             assertTrue(c.state.value.offersScope)
-            assertEquals("Nothing in this area matches “cafes”", statusLine(c.state.value))
+            // A kind of place: the map marks those of its tiles in view, so the line does not say there are none.
+            assertEquals("Nothing to list for “cafes”: the map marks any in view.", statusLine(c.state.value))
+            assertEquals(
+                "Nothing in this area matches “cafes odeon”",
+                statusLine(c.state.value.copy(query = "cafes odeon", resultsQuery = "cafes odeon")),
+            )
             // Typing again and Back return to these results, not out of search.
             c.startEditing()
             assertTrue(c.back())
