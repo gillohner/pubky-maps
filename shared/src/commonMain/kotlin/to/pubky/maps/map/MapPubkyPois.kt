@@ -21,7 +21,6 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.emitAll
@@ -116,7 +115,7 @@ internal class PoiTiles {
 
 /**
  * Keeps [tiles] up to date for [places]: the style's sources each time a style from the list is in
- * place, and from [POI_HIGHLIGHT_MIN_ZOOM], each time the map is idle (its tiles drawn) or the places
+ * place ([poiBasesOf]), and from [POI_HIGHLIGHT_MIN_ZOOM], each time the map is idle (its tiles drawn) or the places
  * change, which of the places the tiles hold as a point of interest ([poisFoundOf]). Below that
  * zoom, or before a style is in place, none (every place is a dot). Once a place is highlighted, the style's own icons
  * of its points of interest are read through [styleIcons] (none without it).
@@ -129,11 +128,15 @@ internal fun TrackPubkyPois(
     styleIcons: StyleIcons?,
 ) {
     LaunchedEffect(tiles, mapState) {
-        // Keyed on the style too: another style (the other theme, the next server) has other sources.
-        snapshotFlow {
-            (mapState.style.loadState is StyleLoadState.Ready && mapState.style.baseStyle is BaseStyle.Uri) to
-                mapState.style.baseStyle
-        }.collectLatest { (ready, style) -> tiles.base = if (ready) mapState.poiBase((style as? BaseStyle.Uri)?.uri) else null }
+        // By the style's URL: another style (the other theme, the next server) has other sources.
+        poiBasesOf(
+            styles =
+                snapshotFlow {
+                    (mapState.style.baseStyle as? BaseStyle.Uri)?.uri?.takeIf { mapState.style.loadState is StyleLoadState.Ready }
+                },
+            idle = mapState.events.filter { it == MapEvent.Idle }.map { },
+        ) { mapState.poiBase(it) }
+            .collect { tiles.base = it }
     }
     val shown by rememberUpdatedState(places)
     val base = tiles.base
@@ -201,6 +204,30 @@ internal fun poisFoundOf(
         )
     }
 
+/**
+ * The [PoiBase] of each style in place ([styles]: its URL once it is ready, null while none is),
+ * read through [read]; null while no style is in place. A style that changes or loads again is
+ * read again anyway ([styles] passes through null or another URL); a read that fails while the
+ * style stays in place (null: the map could not list its layers) is read again each time the map is
+ * next [idle], until one succeeds or another style comes. One read at a bad moment would otherwise
+ * leave that style without highlights and added points of interest, and its street-level photo
+ * lines over its labels, until the next style. [idle] is listened to once the first read is made:
+ * the map reads its style and sends its events on the main thread, so none comes during that read.
+ */
+@OptIn(ExperimentalCoroutinesApi::class)
+internal fun poiBasesOf(
+    styles: Flow<String?>,
+    idle: Flow<Unit>,
+    read: suspend (String) -> PoiBase?,
+): Flow<PoiBase?> =
+    styles.transformLatest { url ->
+        if (url == null) {
+            emit(null)
+            return@transformLatest
+        }
+        idle.onStart { emit(Unit) }.first { read(url).also { emit(it) } != null }
+    }
+
 /** Whose icons to read: the style at [styleUrl], for its sources of points of interest. */
 internal data class IconsAsk(
     val styleUrl: String,
@@ -251,7 +278,7 @@ private suspend fun MapState.poiBase(styleUrl: String?): PoiBase? =
     } catch (e: CancellationException) {
         throw e
     } catch (_: Exception) {
-        // A style changing under the read: read again when it is ready.
+        // The map could not list the style's layers: read again when another style is ready, or the map is next idle (poiBasesOf).
         null
     }
 
