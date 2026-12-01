@@ -109,8 +109,9 @@ class WriteController(
      */
     private val cards: PlaceCards? = null,
     /**
-     * The addresses of the user's Pinakes servers, in order, as the settings hold them: when they change,
-     * the answers the earlier list gave are asked again ([pinakesChanged]).
+     * The addresses of the user's Pinakes servers, in order, as read from the phone and then stored
+     * (never the built-in list used while the settings file cannot be opened): when they change, the
+     * answers the earlier list gave are asked again ([pinakesChanged]).
      */
     private val pinakesServers: Flow<List<String>> = emptyFlow(),
     /** Waits between attempts while offline; the last one repeats. */
@@ -268,8 +269,9 @@ class WriteController(
         }
         scope.launch { account.collect { state -> enqueue { accountChanged(state) } } }
         scope.launch {
-            // The list as the settings first hold it is the one the kept answers came from (or the
-            // last one of an earlier run: one changed since a run ended is not told apart).
+            // The list as first read from the phone is the one the kept answers came from (or the
+            // last one of an earlier run: one changed since a run ended is not told apart; nor are
+            // answers of the built-in list, used before the file is read or while it cannot be opened).
             pinakesServers.distinctUntilChanged().drop(1).collectLatest {
                 // Adding a server and moving it up, or a few edits in a row, ask again once.
                 delay(PINAKES_SETTLES)

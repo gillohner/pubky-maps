@@ -8,6 +8,7 @@ import io.ktor.http.HttpStatusCode
 import io.ktor.http.headersOf
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
@@ -382,7 +383,7 @@ class NoteControllerTest {
                     )
                 }
             val settings = MutableStateFlow<AppSettings?>(null)
-            val notes = HttpOsmNotes(HttpClient(engine)) { settings.loadedServers(Service.OsmApi) }
+            val notes = HttpOsmNotes(HttpClient(engine)) { settings.filterNotNull().loadedServers(Service.OsmApi) }
             val controller = controller(notes, FakeOutbox(waiting("a", "Closed.", 10)))
             runCurrent()
             // The settings are still being read: the built-in list may hold a server the user removed.
