@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.calculateStartPadding
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -25,6 +26,7 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -52,6 +54,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -64,6 +67,9 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
@@ -374,7 +380,11 @@ fun PlaceSections(
         if (photos.isNotEmpty() || writes != null) PhotosSection(photos, actions)
         val posts = ownRows.filter { it.images.isEmpty() || it.content.isNotEmpty() } + page.posts
         if (posts.isNotEmpty() || writes != null) {
-            SectionTitle("Posts", action = writes?.let { w -> { SectionAction(WriteIcons.Post, "Write a post", w.onPost) } })
+            SectionTitle(
+                "Posts",
+                action = writes?.let { w -> { SectionAction(WriteIcons.Post, "Write a post", w.onPost) } },
+                actionInset = SectionActionInset,
+            )
             posts.forEach { post -> PostRow(post, page.people[post.author], context) }
             if (page.morePosts) MorePostsRow(page.loadingMorePosts, actions.onLoadMorePosts)
         }
@@ -398,28 +408,78 @@ fun PlaceSections(
     }
 }
 
+/**
+ * A section's title, its [action] (an add button, a badge) at the end of the same line while the
+ * title fits beside it on one line, else under the title, its visible start ([actionInset] inside
+ * its bounds) in line with the title's, so a long title at a large font keeps its words whole
+ * instead of breaking inside them in the room the action leaves.
+ */
 @Composable
 internal fun SectionTitle(
     text: String,
     action: (@Composable () -> Unit)? = null,
+    actionInset: Dp = 0.dp,
 ) {
     Column {
         HorizontalDivider(Modifier.padding(top = 8.dp), color = MaterialTheme.colorScheme.outlineVariant)
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(
-                text,
-                style = MaterialTheme.typography.titleLarge,
-                fontWeight = SectionTitleWeight,
-                modifier =
-                    Modifier
-                        .weight(1f)
-                        .padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 8.dp)
-                        .semantics { heading() },
-            )
-            action?.let { Box(Modifier.padding(end = 8.dp, top = 8.dp)) { it() } }
+        if (action == null) {
+            SectionTitleText(text, Modifier.fillMaxWidth())
+            return@Column
+        }
+        Layout(content = {
+            SectionTitleText(text)
+            action()
+        }) { measurables, constraints ->
+            val (title, button) = measurables
+            val width = constraints.maxWidth
+            val underStart = (SectionTitleStart - actionInset).roundToPx()
+            val actionPlaceable =
+                button.measure(
+                    Constraints(maxWidth = (width - underStart).coerceAtLeast(0), maxHeight = constraints.maxHeight),
+                )
+            val besideEnd = 8.dp.roundToPx()
+            val besideTop = 8.dp.roundToPx()
+            val room = width - actionPlaceable.width - besideEnd
+            if (title.maxIntrinsicWidth(constraints.maxHeight) <= room) {
+                // As a Row centring the title and the action (8 dp from its top and end) on one line.
+                val titlePlaceable = title.measure(Constraints.fixedWidth(room.coerceAtLeast(0)))
+                val boxHeight = actionPlaceable.height + besideTop
+                val height = maxOf(titlePlaceable.height, boxHeight)
+                layout(width, height) {
+                    titlePlaceable.placeRelative(0, Alignment.CenterVertically.align(titlePlaceable.height, height))
+                    actionPlaceable.placeRelative(room, Alignment.CenterVertically.align(boxHeight, height) + besideTop)
+                }
+            } else {
+                val titlePlaceable = title.measure(Constraints.fixedWidth(width))
+                layout(width, titlePlaceable.height + actionPlaceable.height) {
+                    titlePlaceable.placeRelative(0, 0)
+                    actionPlaceable.placeRelative(underStart, titlePlaceable.height)
+                }
+            }
         }
     }
 }
+
+@Composable
+private fun SectionTitleText(
+    text: String,
+    modifier: Modifier = Modifier,
+) {
+    Text(
+        text,
+        style = MaterialTheme.typography.titleLarge,
+        fontWeight = SectionTitleWeight,
+        modifier =
+            modifier
+                .padding(start = SectionTitleStart, end = 16.dp, top = 16.dp, bottom = 8.dp)
+                .semantics { heading() },
+    )
+}
+
+private val SectionTitleStart = 16.dp
+
+/** Where a [SectionAction]'s icon starts inside it: its text button's padding. */
+private val SectionActionInset = ButtonDefaults.TextButtonContentPadding.calculateStartPadding(LayoutDirection.Ltr)
 
 /** A section's add button beside its title ("Write a post", "Add to collection"). */
 @Composable
@@ -1082,6 +1142,7 @@ private fun ListsSection(
                 else -> "In $count collections"
             },
             action = writes?.let { w -> { SectionAction(WriteIcons.AddToList, "Add to collection", w.onAddToList) } },
+            actionInset = SectionActionInset,
         )
         ownLists.forEach { list ->
             Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
