@@ -44,6 +44,6 @@ One decision per line, under the matching heading of its topic file:
 3. When the decision replaces an older one, merge the old line into the new one with
    `(Replaces: …)`.
 
-`.gitattributes` sets `docs/decisions/*.md merge=union`, so lines that parallel branches add to the
+`.gitattributes` sets `docs/decisions/*.md merge=union` (not for this README), so lines that parallel branches add to the
 same file merge without conflicts. After such a merge, check that the new lines sit under the right
 heading.

@@ -30,7 +30,6 @@ Update the docs in the same pull request as the change.
 - Use the Pubky terms the app uses: pubky, homeserver, Pubky Ring, Profile, Tags, Posts,
   Bookmarks, Collections. Settings' "server lists" keep their name.
 - Write plain, short English; say what the user can do first, then the detail.
-- Write bitcoin amounts as ₿1,000.
 
 ## Gates
 
