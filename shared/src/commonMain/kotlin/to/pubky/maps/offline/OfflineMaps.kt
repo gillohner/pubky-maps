@@ -796,11 +796,11 @@ internal fun visible(packs: List<StoredPack>): List<StoredPack> =
 
 /**
  * The [visible] packs grouped by area, newest first. An area in [checking] shows as it was (Ready, its size
- * before the check) unless it is in [updating], which shows as an update downloading, below 100 %, until
+ * before the check) unless it is in [updating], which shows as an update downloading until
  * the walk of its last style is complete: MapLibre reports a pack the check walks next Complete from before its walk for a few
  * seconds, and "Update paused" with Resume would be wrong then. Otherwise an area with a pack whose
  * update has not finished is never Ready ([PackMetadata.updating]). The percent is each style's share: the styles
- * download one after the other, and one not started yet reports nothing to do.
+ * download one after the other, and one not started yet reports nothing to do; it stays below 100 % until the area is Ready.
  */
 internal fun areas(
     packs: List<StoredPack>,
@@ -822,7 +822,9 @@ internal fun areas(
                         }
                     }.div(progress.size)
                     .toInt()
-                    .coerceIn(0, 100)
+                    // Not Ready is never 100 %: a pack MapLibre has not reported Complete can count every
+                    // resource done (a failure or the tile limit keeps the last report's counts, MapLibrePackStore).
+                    .coerceIn(0, 99)
             val before = checking[id]
             val unfinishedUpdate = area.any { it.metadata?.updating == true }
             OfflineMap(
@@ -841,7 +843,7 @@ internal fun areas(
 
                         id in updating -> {
                             OfflineMapStatus.Downloading(
-                                percent.coerceAtMost(99),
+                                percent,
                                 progress.firstNotNullOfOrNull { it.error },
                                 update = true,
                             )

@@ -964,6 +964,34 @@ class OfflineMapsTest {
     }
 
     @Test
+    fun anAreaThatIsNotReadyNeverSaysAHundredPercent() {
+        val metadata = PackMetadata("area-1", "Map", 1, 8.448, 47.32, 8.625, 47.435)
+
+        fun status(
+            lightProgress: PackProgress,
+            darkProgress: PackProgress,
+            updating: Boolean = false,
+        ) = areas(
+            listOf(
+                StoredPack(Pack(light), metadata.copy(updating = updating), lightProgress, light),
+                StoredPack(Pack(dark), metadata, darkProgress, dark),
+            ),
+        ).single().status
+        val complete = PackProgress(PackState.Complete, 100, 100)
+        // A pack not reported Complete with every counted resource done (a failure keeps the last report's counts).
+        assertEquals(OfflineMapStatus.Paused(99), status(complete, PackProgress(PackState.Paused, 250, 250)))
+        assertEquals(OfflineMapStatus.Paused(99), status(complete, PackProgress(PackState.Unknown, 250, 250)))
+        assertEquals(OfflineMapStatus.Downloading(99), status(complete, PackProgress(PackState.Downloading, 250, 250)))
+        assertEquals(
+            OfflineMapStatus.Downloading(99, update = true),
+            status(PackProgress(PackState.Downloading, 100, 100), complete, updating = true),
+        )
+        // Below that, the percent is the styles' shares as before.
+        assertEquals(OfflineMapStatus.Paused(75), status(complete, PackProgress(PackState.Paused, 125, 250)))
+        assertEquals(OfflineMapStatus.Ready, status(complete, complete))
+    }
+
+    @Test
     fun aWalkThatFetchesTilesWithinSecondsStaysReadyWithNewMapData() =
         runTest(UnconfinedTestDispatcher()) {
             val (store, offline) = readyArea()
@@ -1007,7 +1035,7 @@ class OfflineMapsTest {
             offline.pause("area-1")
             // MapLibre counts the release before's tiles too, so it reports a paused update complete.
             store.progress(light, PackProgress(PackState.Complete, 100, 100, 3_000_000, 80, 2_500_000))
-            assertEquals(OfflineMapStatus.Paused(100, update = true), offline.maps().single().status)
+            assertEquals(OfflineMapStatus.Paused(99, update = true), offline.maps().single().status)
             assertEquals(
                 "Update paused. Until it finishes, parts of this map may not show without a connection.",
                 statusText(offline.maps().single()),
@@ -1049,7 +1077,7 @@ class OfflineMapsTest {
                     ),
                 )
             val offline = offlineMaps(store)
-            assertEquals(OfflineMapStatus.Paused(100, update = true), offline.maps().single().status)
+            assertEquals(OfflineMapStatus.Paused(99, update = true), offline.maps().single().status)
 
             advanceTimeBy(FIRST_CHECK)
             runCurrent()
@@ -1102,7 +1130,7 @@ class OfflineMapsTest {
                     ?.newData,
             )
             store.progress(light, PackProgress(PackState.Complete, 100, 100))
-            assertEquals(OfflineMapStatus.Paused(100, update = true), offline.maps().single().status)
+            assertEquals(OfflineMapStatus.Paused(99, update = true), offline.maps().single().status)
             assertFalse(offline.downloading)
             advanceTimeBy(CHECK_INTERVAL)
             runCurrent()
@@ -1125,7 +1153,7 @@ class OfflineMapsTest {
                 listOf(StoredPack(Pack(light), metadata, complete, light), StoredPack(Pack(dark), metadata, complete, dark)),
             )
         val offline = offlineMaps(store, unmetered = { false })
-        assertEquals(OfflineMapStatus.Paused(100, update = true), offline.maps().single().status)
+        assertEquals(OfflineMapStatus.Paused(99, update = true), offline.maps().single().status)
         return store to offline
     }
 
@@ -1170,7 +1198,7 @@ class OfflineMapsTest {
             store.progress(light, PackProgress(PackState.Complete, 100, 100))
             val stored = (store.packs.value as PackStoreState.Ready).packs.first { (it.handle as Pack).styleUrl == light }
             assertEquals(true, stored.metadata?.newData)
-            assertEquals(OfflineMapStatus.Paused(100, update = true), offline.maps().single().status)
+            assertEquals(OfflineMapStatus.Paused(99, update = true), offline.maps().single().status)
             assertFalse(offline.downloading)
             // The new data is known: later checks on mobile data leave it.
             advanceTimeBy(CHECK_INTERVAL * 3)
