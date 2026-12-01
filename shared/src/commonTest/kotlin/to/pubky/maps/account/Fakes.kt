@@ -43,10 +43,16 @@ class FakePubkyCore : PubkyCore {
 
     /** How many pages of [bookmarkPages] were asked for. */
     var bookmarkReads = 0
+
+    /** How often the bookmarks were listed from their first page: once per read of the user's data. */
+    var loads = 0
     var failReads: CoreFailure? = null
 
     /** When set, listing waits for it (a slow homeserver). */
     var listGate: CompletableDeferred<Unit>? = null
+
+    /** Thrown by the next listing (after [listGate]), then cleared: one read that fails. */
+    var listFailure: CoreFailure? = null
 
     fun link(n: Int) = SignInLink(url = "pubkyauth://signin_grant?flow=$n&secret=s$n", nonce = "nonce$n", pendingState = "state$n")
 
@@ -114,6 +120,10 @@ class FakePubkyCore : PubkyCore {
         cursor: String?,
     ): Page<String> {
         listGate?.await()
+        listFailure?.let {
+            listFailure = null
+            throw it
+        }
         failReads?.let { throw it }
         // Pages of [listPageSize], the cursor being the index of the next item. Like the homeserver, a folder
         // with nothing in it does not exist.
@@ -125,6 +135,7 @@ class FakePubkyCore : PubkyCore {
     }
 
     override suspend fun listBookmarks(cursor: String?): Page<SavedPlace> {
+        if (cursor == null) loads++
         failReads?.let { throw it }
         bookmarkPages?.let { pages ->
             // The cursor is the index of the next page; a page can be empty and not be the last.

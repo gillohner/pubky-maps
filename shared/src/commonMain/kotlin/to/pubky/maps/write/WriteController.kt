@@ -92,7 +92,7 @@ class WriteController(
     private val account: StateFlow<AccountState>,
     /** Applies a change to the account's cached data (tags, saved places) once the homeserver took it. */
     private val updateAccount: ((CachedAccount) -> CachedAccount) -> Unit,
-    /** Reads the account again (a write found the session ended, or the Pinakes server list changed). */
+    /** Reads the account again after a change (a write found the session ended, or the Pinakes server list changed), also when a refresh runs. */
     private val refreshAccount: () -> Unit,
     private val settings: () -> AppSettings,
     private val scope: CoroutineScope,

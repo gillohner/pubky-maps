@@ -12,6 +12,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import to.pubky.maps.cache.AccountCache
@@ -129,6 +130,12 @@ class AccountController(
      * one fails, it was likely made before the network worked, and one more attempt follows at once.
      */
     private var retryAsked = false
+
+    /**
+     * [refreshAfterChange] was called while a refresh ran: one more refresh follows that one once it
+     * ends with the homeserver's answer.
+     */
+    private var refreshAgain = false
 
     /**
      * Counts session changes (signed in, restored, signing out, signed out). A restore, refresh or
@@ -288,11 +295,24 @@ class AccountController(
 
     fun cancelSignIn() = enqueue { endSignIn(notice = null) }
 
-    /** Reads the user's data from the homeserver again. */
+    /** Reads the user's data from the homeserver again; a refresh running now counts as this one. */
     fun refresh() =
         enqueue {
             val signedIn = state.value as? AccountState.SignedIn ?: return@enqueue
             if (!signedIn.signingOut) reconnect()
+        }
+
+    /**
+     * Reads the user's data again after a change that a refresh running now may have read before: a
+     * changed Pinakes server list asks the web pages again, but the running refresh hid the ones its
+     * kept answers called no place; a write the homeserver refused as signed out may come after the
+     * running refresh's reads. When a refresh runs, one more follows it, once for several calls.
+     */
+    fun refreshAfterChange() =
+        enqueue {
+            val signedIn = state.value as? AccountState.SignedIn ?: return@enqueue
+            if (signedIn.signingOut) return@enqueue
+            if (refreshJob?.isActive == true) refreshAgain = true else reconnect()
         }
 
     /**
@@ -635,18 +655,24 @@ class AccountController(
         val signedIn = state.value as? AccountState.SignedIn ?: return
         if (signedIn.signingOut) return
         mutableState.value = signedIn.copy(refreshing = true)
+        // This one reads after every call that asked for another, also when the refresh that was
+        // running then ended without starting one (offline, the session ended, a cache write failed).
+        refreshAgain = false
         val publicKey = signedIn.user.publicKey
         val current = session
         refreshJob =
             scope.launch(guard) {
+                val ended = coroutineContext.job
                 try {
                     // The tag files the last refresh read are not read again.
                     val loaded = call { AccountLoader(core, now).load(publicKey, known = signedIn.cached) }
                     val known = call { withKnownPlaces(loaded, webPages) }
                     enqueue {
                         if (session == current) {
+                            refreshEnded(ended)
                             refreshed(known.account)
                             checkPages(known)
+                            refreshFollows()
                         }
                     }
                 } catch (_: CoreFailure.Auth) {
@@ -655,9 +681,33 @@ class AccountController(
                     enqueue { if (session == current) offline() }
                 } catch (_: CoreFailure) {
                     // The homeserver answered, with something this version cannot read: keep what is cached.
-                    enqueue { if (session == current) refreshDone() }
+                    enqueue {
+                        if (session == current) {
+                            refreshEnded(ended)
+                            refreshDone()
+                            refreshFollows()
+                        }
+                    }
                 }
             }
+    }
+
+    /**
+     * The refresh [ended] handed its result to the queue as its last step and may not count as
+     * finished yet (the queue runs on other threads): from here it holds off no other refresh, and a
+     * [refreshAfterChange] after this starts one instead of waiting for it. A newer refresh started
+     * meanwhile stays.
+     */
+    private fun refreshEnded(ended: Job) {
+        if (refreshJob === ended) refreshJob = null
+    }
+
+    /**
+     * Starts the refresh [refreshAgain] asked for (which clears it), as the last step of the one that
+     * ended; while a newer one runs, that one's end starts it.
+     */
+    private fun refreshFollows() {
+        if (refreshAgain) refreshData()
     }
 
     private suspend fun refreshed(loaded: CachedAccount) {
