@@ -34,8 +34,8 @@ class AndroidEngineOsmNotesTest {
      * Notes through [servers], each request waiting [answerWaitMs] for its answer. A test that expects an
      * answer waits long ([ANSWER_WAIT_MS]): on a busy machine (a CI runner also running the app's
      * Robolectric tests) the local API server's answer can take seconds, and a short wait would turn the
-     * note it took into [NoteAnswer.NoAnswer]. Only the test of a server that never answers waits briefly,
-     * as it waits the whole wait out.
+     * note it took into [NoteAnswer.NoAnswer]. Only the test of a server that never answers waits less
+     * ([SILENT_WAIT_MS]), as it waits the whole wait out.
      */
     private fun notes(
         vararg servers: String,
@@ -66,10 +66,10 @@ class AndroidEngineOsmNotesTest {
     }
 
     /**
-     * A server that takes the connection and the request and never answers; [tookRequest] counts down once
-     * a byte of the request came in.
+     * A server that takes the connection and the request and never answers; [tookNote] counts down once the
+     * note's text (form-encoded in the request body) came in.
      */
-    private fun silentPort(tookRequest: CountDownLatch): Int {
+    private fun silentPort(tookNote: CountDownLatch): Int {
         val server = ServerSocket(0, 50, loopback).also(closeAfter::add)
         thread(isDaemon = true) {
             runCatching {
@@ -78,8 +78,14 @@ class AndroidEngineOsmNotesTest {
                     thread(isDaemon = true) {
                         runCatching {
                             val input = socket.getInputStream()
-                            if (input.read() != -1) tookRequest.countDown()
-                            input.readBytes()
+                            val received = StringBuilder()
+                            val chunk = ByteArray(4096)
+                            while (true) {
+                                val read = input.read(chunk)
+                                if (read == -1) break
+                                received.append(String(chunk, 0, read, Charsets.ISO_8859_1))
+                                if (FORM_NOTE in received) tookNote.countDown()
+                            }
                         }
                     }
                 }
@@ -104,32 +110,43 @@ class AndroidEngineOsmNotesTest {
 
     @Test
     fun aRefusedConnectionReachedNoServer() {
-        assertEquals(NoteAnswer.Unreachable, runBlocking { notes(url(closedPort())).create(pin, "A bench is missing here.") })
+        assertEquals(NoteAnswer.Unreachable, runBlocking { notes(url(closedPort())).create(pin, NOTE) })
     }
 
     @Test
     fun aConnectTimeoutReachedNoServerAndHandsOverToTheNext() {
         val full = fullPort()
-        assertEquals(NoteAnswer.Unreachable, runBlocking { notes(url(full)).create(pin, "A bench is missing here.") })
-        assertEquals(NoteAnswer.Sent, runBlocking { notes(url(full), url(apiPort())).create(pin, "A bench is missing here.") })
+        assertEquals(NoteAnswer.Unreachable, runBlocking { notes(url(full)).create(pin, NOTE) })
+        assertEquals(NoteAnswer.Sent, runBlocking { notes(url(full), url(apiPort())).create(pin, NOTE) })
     }
 
     @Test
     fun aServerThatTookTheNoteAndNeverAnsweredMayHaveIt() {
-        val tookRequest = CountDownLatch(1)
-        val silent = silentPort(tookRequest)
+        val tookNote = CountDownLatch(1)
+        val silent = silentPort(tookNote)
         assertEquals(
             NoteAnswer.NoAnswer,
-            runBlocking { notes(url(silent), url(apiPort()), answerWaitMs = 2_000).create(pin, "A bench is missing here.") },
+            runBlocking { notes(url(silent), url(apiPort()), answerWaitMs = SILENT_WAIT_MS).create(pin, NOTE) },
         )
         // The client sends into the kernel's queue before the server's threads run, so on a busy machine they
-        // can read the request after the client gave up: wait for them, bounded.
+        // can read the note after the client gave up: wait for them, bounded.
         assertTrue(
-            tookRequest.await(ANSWER_WAIT_MS, TimeUnit.MILLISECONDS),
-            "the silent server never got the request, so the wait proved nothing",
+            tookNote.await(ANSWER_WAIT_MS, TimeUnit.MILLISECONDS),
+            "the silent server never got the note, so the wait proved nothing",
         )
     }
 }
 
 /** How long a request that should get its answer waits for it: far beyond a busy machine's stalls. */
 private const val ANSWER_WAIT_MS = 30_000L
+
+/**
+ * How long the request to a server that never answers waits. The wait also covers connecting and sending
+ * the note, so it stays well beyond a busy machine's stalls before the note goes out.
+ */
+private const val SILENT_WAIT_MS = 10_000L
+
+private const val NOTE = "A bench is missing here."
+
+/** [NOTE] as the form-encoded request body holds it. */
+private const val FORM_NOTE = "A+bench+is+missing+here."
