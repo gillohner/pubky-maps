@@ -194,6 +194,21 @@ class OsmNotesTest {
     }
 
     @Test
+    fun theLengthIsCountedOnlyNearTheLimit() {
+        val room = noteCharactersLeft(pin, "")
+        assertNull(noteCountText(noteCharactersLeft(pin, "")))
+        assertNull(noteCountText(noteCharactersLeft(pin, "a".repeat(room - NOTE_COUNT_FROM - 1))))
+        assertEquals("$NOTE_COUNT_FROM characters left", noteCountText(noteCharactersLeft(pin, "a".repeat(room - NOTE_COUNT_FROM))))
+        assertEquals("0 characters left", noteCountText(noteCharactersLeft(pin, "a".repeat(room))))
+        assertEquals("3 characters too long", noteCountText(noteCharactersLeft(pin, "a".repeat(room + 3))))
+        // The place line counts too: the same text is nearer the limit for a named place.
+        val text = "a".repeat(noteCharactersLeft(schober, "") - 10)
+        assertEquals("10 characters left", noteCountText(noteCharactersLeft(schober, text)))
+        assertEquals("${noteCharactersLeft(pin, text)} characters left", noteCountText(noteCharactersLeft(pin, text)))
+        assertTrue(noteCharactersLeft(pin, text) > 10)
+    }
+
+    @Test
     fun theDefaultServerIsOpenStreetMapsApi() {
         assertEquals(listOf("https://api.openstreetmap.org"), ServerDefaults.lists[Service.OsmApi].map { it.url })
         assertEquals("https://api.openstreetmap.org/api/0.6/notes.json", osmNotesUrl("https://api.openstreetmap.org"))

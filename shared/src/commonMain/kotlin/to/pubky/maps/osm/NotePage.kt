@@ -117,7 +117,7 @@ fun NotePage(
                 enabled = !sending,
                 label = { Text("What is wrong or missing?") },
                 placeholder = { Text("For example: it closed, it moved, the opening hours changed, the entrance is round the back.") },
-                supportingText = { Text(if (left < 0) "${-left} characters too long" else "$left characters left") },
+                supportingText = noteCountText(left)?.let { { Text(it) } },
                 isError = left < 0,
                 minLines = 6,
                 keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),

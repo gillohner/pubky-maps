@@ -10,6 +10,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTextReplacement
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -33,6 +34,7 @@ import to.pubky.maps.osm.NoteRoute
 import to.pubky.maps.osm.NoteTarget
 import to.pubky.maps.osm.OsmNotes
 import to.pubky.maps.osm.WaitingNote
+import to.pubky.maps.osm.noteCharactersLeft
 import to.pubky.maps.place.PlacePageActions
 import to.pubky.maps.place.PlacePageContext
 import to.pubky.maps.place.PlacePageState
@@ -102,6 +104,24 @@ class NotePageTest {
         }
         compose.onNodeWithText("Conditorei Schober").assertExists()
         compose.onNodeWithText("Anyone can read it on OpenStreetMap. It goes without your name, at 47.3722, 8.5446.").assertExists()
+    }
+
+    @Test
+    fun theLengthIsCountedOnlyNearTheLimitAndTooLongCannotBeSent() {
+        val notes = FakeNotes(NoteAnswer.Sent)
+        compose.setContent {
+            PubkyMapsTheme { NoteRoute(NoteController(notes, CoroutineScope(Dispatchers.Unconfined)), schober, onClose = {}) }
+        }
+        val field = compose.onNodeWithText("What is wrong or missing?")
+        field.performTextInput("Closed for good.")
+        compose.onNodeWithText("characters left", substring = true).assertDoesNotExist()
+        val room = noteCharactersLeft(schober, "")
+        field.performTextReplacement("a".repeat(room - 5))
+        compose.onNodeWithText("5 characters left").assertExists()
+        compose.onNodeWithText("Send").assertIsEnabled()
+        field.performTextReplacement("a".repeat(room + 2))
+        compose.onNodeWithText("2 characters too long").assertExists()
+        compose.onNodeWithText("Send").assertIsNotEnabled()
     }
 
     @Test
