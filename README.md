@@ -413,6 +413,9 @@ badge with an icon of its kind where the style has no icon for it, with its name
 before the map's own labels (zoomed out below 14, after the names of towns and districts, which
 stay) and whatever zoom the map would show that point at, each drawn even where two of them meet (a
 name with no room is left out); tapping it opens its page. The others stay teal dots.
+Which of the style's layers hold points of interest is read once the style is in place; a read
+that fails while the style stays in place is made again each time the map comes to rest, so the
+highlights and the points of interest the map adds come back without another style.
 A tap on the map's own points of interest opens the one whose point is nearest to it (of those
 whose icon or name covers the tap's point, else of those that touch the 12 dp around it: a tap on a
 name opens that place, not the neighbour whose icon is next to the name), and a highlighted place's

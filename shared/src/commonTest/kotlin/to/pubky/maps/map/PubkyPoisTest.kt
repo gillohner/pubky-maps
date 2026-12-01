@@ -319,6 +319,89 @@ class PubkyPoisTest {
             assertEquals(emptyMap(), map.answers.last())
             assertEquals(2, map.asks)
         }
+
+    /** [poiBasesOf] on a map whose style reads fail while [failing] is true; its answers and reads by style URL. */
+    private class StyleBases(
+        scope: TestScope,
+        var failing: Boolean,
+    ) {
+        val styles = MutableStateFlow<String?>(null)
+        val idle = MutableSharedFlow<Unit>()
+        val answers = mutableListOf<PoiBase?>()
+        val reads = mutableListOf<String>()
+
+        init {
+            scope.backgroundScope.launch(UnconfinedTestDispatcher(scope.testScheduler)) {
+                poiBasesOf(styles, idle) { url ->
+                    reads += url
+                    if (failing) null else baseOf(url)
+                }.collect { answers += it }
+            }
+        }
+
+        fun baseOf(url: String) = PoiBase(listOf(PoiSource("openmaptiles", "poi")), font = null, styleUrl = url, placeNames = null)
+    }
+
+    @Test
+    fun aStyleWhoseReadFailedIsReadAgainOnceTheMapIsIdleUntilAReadSucceeds() =
+        runTest {
+            val map = StyleBases(this, failing = true)
+            map.styles.value = LIBERTY
+            assertEquals(listOf<PoiBase?>(null, null), map.answers)
+            // Still failing on the next rest: read again, still none.
+            map.idle.emit(Unit)
+            assertEquals(listOf(LIBERTY, LIBERTY), map.reads)
+            assertNull(map.answers.last())
+            // The map can list the style's layers now: its sources are there on the next rest.
+            map.failing = false
+            map.idle.emit(Unit)
+            assertEquals(map.baseOf(LIBERTY), map.answers.last())
+            // Read, the style is not read again each time the map rests.
+            map.idle.emit(Unit)
+            map.idle.emit(Unit)
+            assertEquals(3, map.reads.size)
+        }
+
+    @Test
+    fun aStyleReadOnceIsNotReadAgainAndAnotherStyleIsReadAtOnce() =
+        runTest {
+            val map = StyleBases(this, failing = false)
+            // No style in place: none, nothing read.
+            map.idle.emit(Unit)
+            assertEquals(listOf<PoiBase?>(null), map.answers)
+            assertEquals(emptyList<String>(), map.reads)
+            map.styles.value = LIBERTY
+            assertEquals(map.baseOf(LIBERTY), map.answers.last())
+            map.idle.emit(Unit)
+            assertEquals(listOf(LIBERTY), map.reads)
+            // The dark style loading: none until it is ready, then read at once.
+            map.styles.value = null
+            assertNull(map.answers.last())
+            map.styles.value = DARK
+            assertEquals(map.baseOf(DARK), map.answers.last())
+            assertEquals(listOf(LIBERTY, DARK), map.reads)
+        }
+
+    @Test
+    fun aFailedReadIsNotRetriedForAStyleNoLongerInPlace() =
+        runTest {
+            val map = StyleBases(this, failing = true)
+            map.styles.value = LIBERTY
+            // The style went away before the map rested (another one loading): its retry is dropped.
+            map.styles.value = null
+            map.failing = false
+            map.idle.emit(Unit)
+            assertEquals(listOf(LIBERTY), map.reads)
+            assertNull(map.answers.last())
+            map.styles.value = DARK
+            assertEquals(map.baseOf(DARK), map.answers.last())
+            assertEquals(listOf(LIBERTY, DARK), map.reads)
+        }
+
+    private companion object {
+        const val LIBERTY = "https://tiles.openfreemap.org/styles/liberty"
+        const val DARK = "https://tiles.openfreemap.org/styles/dark"
+    }
 }
 
 /**
