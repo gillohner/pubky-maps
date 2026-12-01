@@ -87,6 +87,7 @@ private val PeekStep = HandleHeight
  * [PeekStep] below half (a short window at a large font), the sheet has only half and full. At its
  * lowest height the list is put back at its start, so a sheet lowered from a scrolled list, or given
  * new rows above the one it shows, shows the whole first row, not a part of a later one.
+ * [sheetModifier] goes on the sheet itself (not on the room it moves in, as [modifier] does).
  */
 @Composable
 internal fun ResultsSheet(
@@ -95,6 +96,7 @@ internal fun ResultsSheet(
     bottomInset: Dp,
     above: @Composable () -> Unit,
     modifier: Modifier = Modifier,
+    sheetModifier: Modifier = Modifier,
     content: @Composable (list: LazyListState, onFirstRowEnd: (Int) -> Unit) -> Unit,
 ) {
     val density = LocalDensity.current
@@ -136,6 +138,7 @@ internal fun ResultsSheet(
                 { if (state.currentValue != SheetHeight.Full) above() },
                 {
                     Surface(
+                        modifier = sheetModifier,
                         shape = RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp),
                         color = MaterialTheme.colorScheme.surface,
                         shadowElevation = 3.dp,

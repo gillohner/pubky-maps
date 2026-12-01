@@ -20,6 +20,7 @@ Maps, CoMaps and OsmAnd handle the same screen.
 - 2026-11-26 **The results sheet's lowest height is the handle plus the measured first result plus the navigation bar, at most half the screen; the sheet keeps its height when heights change.** Google Maps' collapsed results show exactly one whole result, and a fixed 120 dp cut it at 200 % font.
 - 2026-11-26 **The lowest height exists only when it lies at least 24 dp below half; a sheet settled there scrolls its list to the start.** A lowest height next to half looked the same, so the handle's tap seemed to do nothing, and a scrolled list there showed a cut row.
 - 2026-11-27 **Every phone sheet settles by one rule: a release at 400 dp/s or faster goes to the next height in its direction, a slower one to the nearest (`ui/SheetFling.kt`).** The sheets used different speeds, some in pixels, so a flick that moved a sheet on one phone fell back on another.
+- 2026-12-01 **The map's notices and the "Search this area" pill leave TalkBack's reach while a phone's results or place sheet reaches over them (its top edge at or above theirs), and come back once it is lowered; decided by the edges, not by the sheet's stop.** The sheet covers them there, but Compose's own check of covered nodes counts only the sheet's handle and rows, not the empty part under a short list, so TalkBack read lines no one sees and the Retry button under the sheet. A short place page's top stop ends below the notices, where they are seen and must stay readable.
 
 ## Large fonts
 

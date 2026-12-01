@@ -127,7 +127,10 @@ the bottom with one switch, **Street-level photos**. See
 The map always shows the credits of the style it draws (see
 [Data sources](../data-sources.md)). When a service is missing because every server of its list
 failed, the map names it in one line (see
-[Settings and servers](settings-and-servers.md#when-a-service-is-missing)).
+[Settings and servers](settings-and-servers.md#when-a-service-is-missing)). A phone's results or
+place sheet raised over that line and "The map could not load" covers them; TalkBack then skips
+them too, and reads them again once the sheet is lowered. A short place page ends below them even
+at its top, so TalkBack still reads them there.
 
 ## Code
 

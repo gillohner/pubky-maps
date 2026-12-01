@@ -55,7 +55,8 @@ The chips over the list narrow it to **This area** (only what is in view) or wid
 ### Search this area
 
 Move the map with results open and **Search this area** shows under the bar. Its tap asks again for
-the new view and leaves the map where you put it.
+the new view and leaves the map where you put it. With the results sheet raised to full height the
+button is under it, and TalkBack skips it there.
 
 ## Coordinates and codes
 

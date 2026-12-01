@@ -35,9 +35,12 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -48,7 +51,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -186,6 +191,21 @@ fun MapScreen(
             if (pagePanel && areaPicker == null) panelUncoveredMap(maxWidth, maxHeight, roomTop, LocalLayoutDirection.current) else null
         if (!pageSheet || areaPicker != null) SideEffect { report(panelRoom) }
         val sheetAtTop = pageSheet && areaPicker == null && placePage.full
+        // A phone's results or place sheet raised over a notice under the search bar or the "Search this
+        // area" pill covers it: TalkBack skips each one while the sheet's top edge is at or above its own
+        // (the sheet runs to the bottom, so it covers it whole). Compose's own check of covered nodes
+        // counts only the sheet's handle and rows, not the empty part under a short list. By the edges,
+        // not the stop: a short place page's top stop ends low on the screen, under the notices. In the
+        // root's pixels; the sheet's is infinite while no sheet is there.
+        var sheetTop by remember { mutableFloatStateOf(Float.POSITIVE_INFINITY) }
+        var unavailableTop by remember { mutableFloatStateOf(0f) }
+        var bannerTop by remember { mutableFloatStateOf(0f) }
+        var pillTop by remember { mutableFloatStateOf(0f) }
+        val unavailableCovered by remember { derivedStateOf { sheetTop.isFinite() && sheetTop <= unavailableTop } }
+        val bannerCovered by remember { derivedStateOf { sheetTop.isFinite() && sheetTop <= bannerTop } }
+        val pillCovered by remember { derivedStateOf { sheetTop.isFinite() && sheetTop <= pillTop } }
+        val reportsSheetTop = Modifier.onGloballyPositioned { sheetTop = it.positionInRoot().y }
+        if (sheetShown || pageSheet) DisposableEffect(pageSheet) { onDispose { sheetTop = Float.POSITIVE_INFINITY } }
         val reportAtTop by rememberUpdatedState(onSheetAtTop)
         SideEffect { reportAtTop(sheetAtTop) }
         map()
@@ -246,8 +266,10 @@ fun MapScreen(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                if (mapUnavailable) MapUnavailableNotice(onRetry = onRetryMap)
-                if (missing.isNotEmpty()) DegradedBanner(missing)
+                if (mapUnavailable) {
+                    MapUnavailableNotice(onRetry = onRetryMap, modifier = Modifier.underSheet(unavailableCovered) { unavailableTop = it })
+                }
+                if (missing.isNotEmpty()) DegradedBanner(missing, Modifier.underSheet(bannerCovered) { bannerTop = it })
             }
             // Under the bar and the notices, in the middle of the map left in view (beside a wide
             // screen's panel); not over a place's card or page, which are about one place.
@@ -258,7 +280,8 @@ fun MapScreen(
                         Modifier
                             .align(Alignment.TopCenter)
                             .padding(start = if (searchPanel) SidePanelWidth + MapControlMargin else 0.dp)
-                            .padding(top = TopControlSize + MapControlMargin + if (bannersHeight > 0.dp) bannersHeight + 8.dp else 0.dp),
+                            .padding(top = TopControlSize + MapControlMargin + if (bannersHeight > 0.dp) bannersHeight + 8.dp else 0.dp)
+                            .underSheet(pillCovered) { pillTop = it },
                 )
             }
             if (pagePanel) {
@@ -324,6 +347,7 @@ fun MapScreen(
                 height = screenHeight,
                 topSpace = insets.calculateTopPadding() + MapControlMargin + TopControlSize + 8.dp,
                 bottomInset = insets.calculateBottomPadding(),
+                sheetModifier = reportsSheetTop,
                 above = {
                     Box(Modifier.padding(horizontal = MapControlMargin).padding(bottom = 8.dp)) {
                         BottomControls(attribution, onMyLocation, snackbarHostState)
@@ -360,7 +384,7 @@ fun MapScreen(
                         }
                     }
                 },
-                sheet = { placePage.sheet(screenHeight - underBar, insets.calculateBottomPadding()) },
+                sheet = { Box(reportsSheetTop) { placePage.sheet(screenHeight - underBar, insets.calculateBottomPadding()) } },
                 // The sheet's own host, always laid out: a write's Undo or its failure shows at every stop.
                 snackbars = { SnackbarHost(snackbarHostState, Modifier.padding(horizontal = MapControlMargin)) },
                 modifier = Modifier.fillMaxSize(),
@@ -390,6 +414,12 @@ fun MapScreen(
         }
     }
 }
+
+/** Tells [onTop] where this element's top edge is in the root's pixels; out of TalkBack's reach while [covered] by a sheet. */
+private fun Modifier.underSheet(
+    covered: Boolean,
+    onTop: (Float) -> Unit,
+): Modifier = onGloballyPositioned { onTop(it.positionInRoot().y) }.then(if (covered) Modifier.clearAndSetSemantics {} else Modifier)
 
 /**
  * Where the map left in view starts, under a safe area of [safeTop]: under the search bar, or under
