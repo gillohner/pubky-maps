@@ -1,0 +1,134 @@
+#!/usr/bin/env python3
+"""Checks how scripts/ci/emulator-lib.sh reads the screen when a system "isn't responding" dialog
+covers it, against a fake adb that serves uiautomator dumps in turn (excerpts of real ones from the
+CI emulator, API 35). Another app's dialog is dismissed with "Wait" and the screen read again, so
+checked_of on a dump_ui read sees the app's switch, not the dialog (smoke once failed "Follow local
+rules is not on by default" on a Pixel Launcher dialog); an empty read right after a dismissal is
+read again; at most 3 reads; this app's own dialog fails the read.
+CI: android.yml, build job.
+
+Usage: emulator-lib-check.py
+"""
+import os
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+LIB = Path(__file__).resolve().with_name("emulator-lib.sh")
+failures = []
+
+
+def expect(cond, what):
+    if not cond:
+        failures.append(what)
+
+
+def node(text, cls, pkg, bounds, checkable="false", checked="false", children=""):
+    return (f'<node index="0" text="{text}" resource-id="" class="{cls}" package="{pkg}" content-desc="" '
+            f'checkable="{checkable}" checked="{checked}" clickable="{checkable}" enabled="true" focusable="false" '
+            f'focused="false" scrollable="false" long-clickable="false" password="false" selected="false" '
+            f'bounds="{bounds}">{children}</node>')
+
+
+def hierarchy(*nodes):
+    return "<?xml version='1.0' encoding='UTF-8' standalone='yes' ?><hierarchy rotation=\"0\">" + "".join(nodes) + "</hierarchy>"
+
+
+def anr(app):
+    """The dialog as run 46528201968 (attempt 4) dumped it over Settings: only the dialog's nodes."""
+    return hierarchy(node("", "android.widget.FrameLayout", "android", "[28,979][1052,1485]", children=(
+        node(f"{app} isn't responding", "android.widget.TextView", "android", "[133,1068][947,1131]")
+        + node("Close app", "android.widget.Button", "android", "[70,1170][1010,1296]")
+        + node("Wait", "android.widget.Button", "android", "[70,1296][1010,1422]"))))
+
+
+# Settings with "Follow local rules" on: the text sits in the switch row, which is checkable.
+SETTINGS = hierarchy(node("", "android.view.View", "to.pubky.maps", "[0,0][1080,2400]", children=(
+    node("Settings", "android.widget.TextView", "to.pubky.maps", "[148,175][356,249]")
+    + node("", "android.view.View", "to.pubky.maps", "[0,2338][1080,2400]", "true", "true", children=(
+        node("Follow local rules", "android.widget.TextView", "to.pubky.maps", "[42,2370][388,2400]"))))))
+WAIT_CENTRE = "540 1359"
+
+# A fake adb: "shell uiautomator dump" moves to the next screen (screens/1, 2, ...; the last one
+# stays), "exec-out cat" prints it (nothing for an empty screen, as a failed dump), "shell input tap"
+# is logged, everything else does nothing.
+FAKE_ADB = r"""#!/usr/bin/env bash
+state="$FAKE_ADB_STATE"
+case "$*" in
+    "shell uiautomator dump"*)
+        n=$(( $(cat "$state/at") + 1 ))
+        [ -e "$state/screens/$n" ] && echo "$n" > "$state/at"
+        echo "$n" >> "$state/dumps" ;;
+    "exec-out cat /sdcard/ui.xml") cat "$state/screens/$(cat "$state/at")" ;;
+    "shell input tap"*) echo "$4 $5" >> "$state/taps" ;;
+esac
+exit 0
+"""
+
+
+def run(screens, script):
+    """Runs bash script (with emulator-lib.sh sourced) against adb serving screens in turn; returns
+    (exit status, stdout, stderr, the number of dumps taken, the taps)."""
+    with tempfile.TemporaryDirectory() as tmp:
+        tmp = Path(tmp)
+        (tmp / "bin").mkdir()
+        adb = tmp / "bin" / "adb"
+        adb.write_text(FAKE_ADB)
+        adb.chmod(0o755)
+        state = tmp / "state"
+        (state / "screens").mkdir(parents=True)
+        for i, screen in enumerate(screens, 1):
+            (state / "screens" / str(i)).write_text(screen)
+        (state / "at").write_text("0")
+        (tmp / "out").mkdir()
+        env = {**os.environ, "PATH": f"{tmp / 'bin'}:{os.environ['PATH']}", "FAKE_ADB_STATE": str(state)}
+        done = subprocess.run(
+            ["bash", "-c", f'set -euo pipefail; out="$1"; pkg=to.pubky.maps; source "$2"; {script}', "check", str(tmp / "out"), str(LIB)],
+            capture_output=True, text=True, env=env, timeout=60)
+        dumps = len((state / "dumps").read_text().split()) if (state / "dumps").exists() else 0
+        taps = (state / "taps").read_text().splitlines() if (state / "taps").exists() else []
+        return done.returncode, done.stdout.strip(), done.stderr, dumps, taps
+
+
+READ_SWITCH = 'checked_of "$(dump_ui rules-before)" "Follow local rules"'
+
+# The flake: Pixel Launcher's dialog over Settings, then Settings.
+status, stdout, stderr, dumps, taps = run([anr("Pixel Launcher"), SETTINGS], READ_SWITCH)
+expect((status, stdout) == (0, "true"), f"a launcher ANR over Settings: switch read {stdout!r} (exit {status}), not 'true'; {stderr}")
+expect(taps == [WAIT_CENTRE], f"a launcher ANR: taps {taps}, not one on Wait")
+expect(dumps == 2, f"a launcher ANR: {dumps} dumps, not 2")
+expect("dismissing an ANR dialog of Pixel Launcher" in stderr, f"a launcher ANR: not logged on stderr: {stderr!r}")
+
+# No dialog: one read, no tap.
+status, stdout, stderr, dumps, taps = run([SETTINGS], READ_SWITCH)
+expect((status, stdout, dumps, taps) == (0, "true", 1, []), f"no dialog: {(status, stdout, dumps, taps)}, not one read of 'true'; {stderr}")
+
+# The dialog going away: an empty read after the dismissal is read again.
+status, stdout, stderr, dumps, taps = run([anr("System UI"), "", SETTINGS], READ_SWITCH)
+expect((status, stdout, dumps, taps) == (0, "true", 3, [WAIT_CENTRE]),
+       f"an empty read after a dismissal: {(status, stdout, dumps, taps)}, not 'true' on the third read; {stderr}")
+
+# An empty read with no dialog before it is not read again (a caller's wait reads again itself).
+status, stdout, stderr, dumps, taps = run(["", SETTINGS], 'f=$(dump_ui empty); [ -s "$f" ] && echo full || echo empty')
+expect((stdout, dumps) == ("empty", 1), f"an empty read without a dialog: {stdout!r} after {dumps} dumps, not 'empty' after 1")
+
+# A dialog that stays: 3 reads, each dismissed, then the dump holds the dialog (the caller's check fails).
+status, stdout, stderr, dumps, taps = run([anr("Pixel Launcher")], READ_SWITCH)
+expect(status != 0 and stdout == "", f"a dialog that stays: switch read {stdout!r} (exit {status}), not a failure")
+expect((dumps, taps) == (3, [WAIT_CENTRE] * 3), f"a dialog that stays: {dumps} dumps and taps {taps}, not 3 of each")
+
+# This app's own dialog: no tap, the read fails and names it.
+status, stdout, stderr, dumps, taps = run([anr("Pubky Maps"), SETTINGS], READ_SWITCH)
+expect(status != 0 and stdout == "" and taps == [], f"our own ANR: {(status, stdout, taps)}, not a failed read without a tap")
+expect("::error::Pubky Maps is not responding (ANR)" in stderr, f"our own ANR not named: {stderr!r}")
+
+# wait_for reads through another app's dialog too (it no longer dismisses one itself).
+status, stdout, stderr, dumps, taps = run([anr("Pixel Launcher"), SETTINGS], 'wait_for "Follow local rules" 10')
+expect((status, stdout, taps) == (0, "215 2385", [WAIT_CENTRE]), f"wait_for through a dialog: {(status, stdout, taps)}; {stderr}")
+
+for failure in failures:
+    print(f"FAIL: {failure}")
+if failures:
+    sys.exit(1)
+print("emulator-lib.sh: all checks passed")
