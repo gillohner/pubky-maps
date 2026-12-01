@@ -54,6 +54,9 @@ class PlaceNamesTest {
     /** Links every server refuses (as Pinakes answers 400 to a link with no scheme): no server answers for them. */
     private var refused: Set<String> = emptySet()
 
+    /** Links no server answers for the first time they are asked (a timeout, a 5xx): answered after. */
+    private val failOnce = mutableSetOf<String>()
+
     /** No server answers once this many cards were asked for. */
     private var downAfter = Int.MAX_VALUE
 
@@ -69,7 +72,7 @@ class PlaceNamesTest {
             asked += place
             gate?.await()
             if (holding) CompletableDeferred<Unit>().also { holds += it }.await()
-            if (unreachable || place in refused || asked.size > downAfter) {
+            if (unreachable || place in refused || failOnce.remove(place) || asked.size > downAfter) {
                 SourceAnswer.Unreachable
             } else {
                 SourceAnswer.Answered(cards[place], "pinakes")
@@ -301,11 +304,42 @@ class PlaceNamesTest {
             assertEquals(places, asked.filter { it !in bad }.sorted(), "each answered place asked once")
             assertEquals(bad.toSet(), asked.filter { it in bad }.toSet())
 
-            // The refused links are asked again, the named places not; three failing in a row stop the round.
+            // The refused links are asked again, the named places not; three failing in a row stop the
+            // round. The run's last round asked the first three (they failed longest ago; the collections
+            // read came while the account's round ran, so it started no run of its own), so this one asks
+            // the other three: those that failed longest ago come first.
             val before = asked.size
             signedIn(bookmarks = bad + places, refreshedAt = 600)
             runCurrent()
-            assertEquals(bad.take(3), asked.drop(before))
+            assertEquals(bad.drop(3), asked.drop(before))
+        }
+
+    @Test
+    fun aPlaceWhoseReadFailedOnceBehindThreeRefusedLinksIsAskedFirstNextTime() =
+        runTest {
+            val bad = (1..3).map { "https://www.openstreetmap.org/node/$it bad" }
+            // After the refused links in page order (sorted by link).
+            val once = "https://www.openstreetmap.org/node/4"
+            val named = "https://www.openstreetmap.org/node/5"
+            refused = bad.toSet()
+            failOnce += once
+            cards = listOf(once, named).associateWith { card(it, "Place ${it.substringAfterLast('/')}") }
+            signedIn(bookmarks = bad + listOf(once, named))
+            val controller = controller()
+            runCurrent()
+            // The account's round: the three refused links first in page order stop it. Its collections'
+            // round asks the two not asked yet first (one read fails, one is named), then the refused
+            // links, which stop it again.
+            assertEquals(bad + listOf(once, named) + bad, asked)
+            assertNull(nameOf(controller, once))
+
+            // The next refresh asks first the place that failed longest ago, not the refused links
+            // ahead of it in page order (which would stop this round, and every later one, before it).
+            asked.clear()
+            signedIn(bookmarks = bad + listOf(once, named), refreshedAt = 600)
+            runCurrent()
+            assertEquals(listOf(once) + bad, asked)
+            assertEquals("Place 4", nameOf(controller, once))
         }
 
     @Test
@@ -552,6 +586,13 @@ class PlaceNamesTest {
         assertEquals(listOf(ZURICH), namelessPlaces(own.copy(names = mapOf(SCHOBER to "Schober", "https://kunsthaus.ch/" to "Kunsthaus"))))
         assertEquals(emptyList(), namelessPlaces(own.copy(viewer = null)), "signed out")
     }
+
+    private fun nameOf(
+        controller: WriteController,
+        place: String,
+    ) = controller.own.value.saved
+        .single { it.place == place }
+        .name
 
     private fun card(
         uri: String,

@@ -195,8 +195,10 @@ class WriteController(
     private var cardsAsked: Set<String> = emptySet()
 
     /**
-     * The places whose card read no server answered for ([NameReads.failed]): asked again after the
-     * places not asked yet, so links a server refuses do not hold the others back.
+     * The places whose card read no server answered for ([NameReads.failed]), the one that failed
+     * longest ago first: asked again after the places not asked yet, in this order, so links a server
+     * refuses do not hold the others back, also not a place whose read failed once behind three such
+     * links (in page order they would stop every round before it).
      */
     private var cardsFailed: Set<String> = emptySet()
 
@@ -1054,10 +1056,12 @@ class WriteController(
     private fun nameMissing() {
         val cards = cards ?: return
         if (namesReading || core == null || !canSend()) return
+        // Not asked yet first (-1), then the failed ones by when they failed last (a stable sort).
+        val failedOrder = cardsFailed.withIndex().associate { (index, place) -> place to index }
         val missing =
             namelessPlaces(mutableOwn.value)
                 .filterNot { it in cardsAsked }
-                .sortedBy { it in cardsFailed }
+                .sortedBy { failedOrder[it] ?: -1 }
                 .take(NAME_READS_PER_ROUND)
         if (missing.isEmpty()) return
         val round = ++namesRound
@@ -1080,7 +1084,8 @@ class WriteController(
         namesReading = false
         val found = reads.names
         cardsAsked = cardsAsked + found.keys
-        cardsFailed = cardsFailed + reads.failed
+        // Those failed again go to the end, in the order they failed.
+        cardsFailed = cardsFailed - found.keys - reads.failed + reads.failed
         val own = mutableOwn.value
         val unplaced =
             own.saved
@@ -1105,7 +1110,7 @@ class WriteController(
         // So the next start does not ask about them again (a named place is not asked anyway).
         val nameless = found.filterValues { it.name == null }.keys
         if (nameless.isNotEmpty()) ioOrNull { store.putNamelessPlaces(nameless, now()) }
-        // The next round, unless Pinakes could not be reached: then at the next account change.
+        // The next round, unless Pinakes could not be reached: then at the next account change or collections read.
         if (!reads.down) nameMissing()
     }
 
