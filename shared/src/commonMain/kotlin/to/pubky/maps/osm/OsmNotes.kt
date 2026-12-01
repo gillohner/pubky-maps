@@ -105,6 +105,22 @@ fun noteCharactersLeft(
     text: String,
 ): Int = NOTE_MAX - noteText(target, text).codePointCount()
 
+/** From how many characters left on, the note page counts them down. */
+internal const val NOTE_COUNT_FROM = 200
+
+/**
+ * What the note page says under the text about its length, from the characters [left] as
+ * [noteCharactersLeft] counts them; null while far from the limit. The count starts at
+ * [NOTE_COUNT_FROM] left, as Google Maps' report page shows none and a count from the start would read
+ * an odd number (OpenStreetMap's 2000 less the place line and tag the app adds).
+ */
+fun noteCountText(left: Int): String? =
+    when {
+        left < 0 -> "${-left} characters too long"
+        left <= NOTE_COUNT_FROM -> "$left characters left"
+        else -> null
+    }
+
 /** True when a note can be sent: something to say, within OpenStreetMap's limit. */
 fun canSendNote(
     target: NoteTarget,
