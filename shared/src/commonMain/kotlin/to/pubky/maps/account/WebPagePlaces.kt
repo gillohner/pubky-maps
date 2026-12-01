@@ -65,9 +65,11 @@ interface WebPagePlaces {
     suspend fun isPlace(uri: String): Boolean?
 
     /**
-     * Writes to the phone, in one go, what the answers [isPlace] got since the last save change in the
-     * kept not-a-place answers (a new one, or one whose card is a place now); [forget] drops those not
-     * written yet.
+     * Writes to the phone, in one go, the changes to the kept not-a-place answers that the answers of
+     * [isPlace] since the last save make: a page answered no place is added (or its time renewed), and
+     * a page answered no place before whose card is a place now is removed. Until then those changes
+     * are in memory only: [forget] drops them, and when the process dies they are lost and their pages
+     * asked again after the next start (one whose card became a place stays hidden while it is asked).
      */
     suspend fun save()
 }
