@@ -186,6 +186,11 @@ fun MapScreen(
             if (pagePanel && areaPicker == null) panelUncoveredMap(maxWidth, maxHeight, roomTop, LocalLayoutDirection.current) else null
         if (!pageSheet || areaPicker != null) SideEffect { report(panelRoom) }
         val sheetAtTop = pageSheet && areaPicker == null && placePage.full
+        var resultsFull by remember { mutableStateOf(false) }
+        // A phone's sheet at its top stop reaches up to the search bar, over the notices and the
+        // "Search this area" pill under it: TalkBack skips them there. Compose's own check of covered
+        // nodes counts only the sheet's handle and rows, not the empty part under a short list.
+        val underTheSheet = if ((sheetShown && resultsFull) || sheetAtTop) Modifier.clearAndSetSemantics {} else Modifier
         val reportAtTop by rememberUpdatedState(onSheetAtTop)
         SideEffect { reportAtTop(sheetAtTop) }
         map()
@@ -242,7 +247,8 @@ fun MapScreen(
                         .padding(top = TopControlSize + MapControlMargin)
                         .padding(start = if (panelShown) SidePanelWidth + MapControlMargin else 0.dp)
                         .widthIn(max = 480.dp)
-                        .onSizeChanged { bannersHeight = with(density) { it.height.toDp() } },
+                        .onSizeChanged { bannersHeight = with(density) { it.height.toDp() } }
+                        .then(underTheSheet),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
@@ -258,7 +264,8 @@ fun MapScreen(
                         Modifier
                             .align(Alignment.TopCenter)
                             .padding(start = if (searchPanel) SidePanelWidth + MapControlMargin else 0.dp)
-                            .padding(top = TopControlSize + MapControlMargin + if (bannersHeight > 0.dp) bannersHeight + 8.dp else 0.dp),
+                            .padding(top = TopControlSize + MapControlMargin + if (bannersHeight > 0.dp) bannersHeight + 8.dp else 0.dp)
+                            .then(underTheSheet),
                 )
             }
             if (pagePanel) {
@@ -324,6 +331,7 @@ fun MapScreen(
                 height = screenHeight,
                 topSpace = insets.calculateTopPadding() + MapControlMargin + TopControlSize + 8.dp,
                 bottomInset = insets.calculateBottomPadding(),
+                onFull = { resultsFull = it },
                 above = {
                     Box(Modifier.padding(horizontal = MapControlMargin).padding(bottom = 8.dp)) {
                         BottomControls(attribution, onMyLocation, snackbarHostState)

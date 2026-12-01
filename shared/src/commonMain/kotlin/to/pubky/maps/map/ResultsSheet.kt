@@ -23,12 +23,15 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
@@ -87,6 +90,7 @@ private val PeekStep = HandleHeight
  * [PeekStep] below half (a short window at a large font), the sheet has only half and full. At its
  * lowest height the list is put back at its start, so a sheet lowered from a scrolled list, or given
  * new rows above the one it shows, shows the whole first row, not a part of a later one.
+ * [onFull] is told whether the sheet rests at its full height (false while it moves, and once it leaves the screen).
  */
 @Composable
 internal fun ResultsSheet(
@@ -95,6 +99,7 @@ internal fun ResultsSheet(
     bottomInset: Dp,
     above: @Composable () -> Unit,
     modifier: Modifier = Modifier,
+    onFull: (Boolean) -> Unit = {},
     content: @Composable (list: LazyListState, onFirstRowEnd: (Int) -> Unit) -> Unit,
 ) {
     val density = LocalDensity.current
@@ -115,6 +120,13 @@ internal fun ResultsSheet(
     // New heights (a measured first row, a turned screen) keep the sheet at the height it is at, or
     // at half when that height is gone.
     SideEffect { state.updateAnchors(anchors, state.targetValue.takeIf(anchors::hasPositionFor) ?: SheetHeight.Half) }
+    // By position, as keepListStartAtPeek: `currentValue` turns Full halfway up a drag.
+    val atFull by remember(state) { derivedStateOf { abs(state.offset - state.anchors.positionOf(SheetHeight.Full)) < 1f } }
+    // Read here, not in the effect, so that its change runs the effect again.
+    val full = atFull
+    val reportFull by rememberUpdatedState(onFull)
+    SideEffect { reportFull(full) }
+    DisposableEffect(Unit) { onDispose { reportFull(false) } }
     val list = rememberLazyListState()
     LaunchedEffect(state, list) { keepListStartAtPeek(state, list) }
     val flingVelocity = with(density) { SheetFlingVelocity.toPx() }
