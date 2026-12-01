@@ -50,14 +50,34 @@ sealed interface UpdateDialog {
         val update: AvailableUpdate,
     ) : UpdateDialog
 
-    /**
-     * Nothing was installed, and why. [canRetry]: another download may work (it broke off, the server
-     * had a problem, the file arrived damaged), so the dialog offers Try again; otherwise only OK.
-     */
+    /** Nothing was installed, and why; [next] is what the dialog offers besides closing it. */
     data class NotInstalled(
         val message: String,
-        val canRetry: Boolean = false,
-    ) : UpdateDialog
+        val next: Next = Next.Close,
+    ) : UpdateDialog {
+        enum class Next {
+            /**
+             * Nothing the dialog could do next would help (the same download would fail the same way, or
+             * nothing newer is there): only OK.
+             */
+            Close,
+
+            /** Another download may work (it broke off, the server had a problem, the file arrived damaged). */
+            TryAgain,
+
+            /**
+             * The update is gone from the update server (a newer build replaced it) or no server answered
+             * the check: a check may find what to install.
+             */
+            CheckForUpdates,
+        }
+    }
+
+    /**
+     * The check the user started from an "Update not installed" dialog: it answers in a dialog, an
+     * offer or why there is none.
+     */
+    data object Checking : UpdateDialog
 }
 
 /**
@@ -90,6 +110,9 @@ interface UpdateController {
     val state: StateFlow<UpdatesUiState>
 
     fun checkNow()
+
+    /** Checks as [checkNow] does, showing [UpdateDialog.Checking] and then the answer in a dialog. */
+    fun checkNowInDialog()
 
     fun setAutoCheck(enabled: Boolean)
 
