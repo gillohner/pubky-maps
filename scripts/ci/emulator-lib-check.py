@@ -155,11 +155,18 @@ for check in ('dump=$(dump_ui map) || exit 1; if centre_of "$dump" "Retry" > /de
     expect((status, stdout, dumps, taps) == (1, "", 1, []), f"our own ANR in `{check}`: {(status, stdout, dumps, taps)}, not a stop after one read")
     expect("::error::Pubky Maps is not responding (ANR)" in stderr, f"our own ANR in `{check}` not named: {stderr!r}")
 
-# Every read in the emulator scripts has that form: one inside another command's arguments
-# (`if centre_of "$(dump_ui map)" "Retry"`) passes on this app's own dialog, as the subshell's exit
-# ends only the subshell. A bare `dump_ui name > /dev/null` runs in the script's shell and stops it.
-READ = re.compile(r"\$\(\s*dump_ui\b")
-WHOLE_READ = re.compile(r"^\s*(local\s+)?[A-Za-z_][A-Za-z0-9_]*=\$\(dump_ui [^()$]*(\$\{?[A-Za-z0-9_]+\}?[^()$]*)*\) \|\| exit 1$")
+# A read inside another command's arguments goes on past this app's own dialog: the exit ends only
+# the command substitution, and the check that the node does not show passes.
+status, stdout, stderr, dumps, taps, sleeps = run(
+    [anr("Pubky Maps"), SETTINGS], 'if centre_of "$(dump_ui map)" "Retry" > /dev/null; then echo shown; fi; echo "went on"')
+expect((status, stdout) == (0, "went on"), f"an inline read on our own ANR: {(status, stdout)}, not the pass the scan below rules out")
+
+# So every read in the emulator scripts has that form, the assignment alone (`local dump=$(...)`
+# returns local's status, 0) and nothing but dump_ui and its words inside (`$(dump_ui x | cat)`
+# returns cat's). A bare `dump_ui name > /dev/null` is not scanned: in the script's own shell it
+# stops the script (emulator-smoke.sh's map wait).
+READ = re.compile(r"(\$\(|`)\s*dump_ui\b")
+WHOLE_READ = re.compile(r"^\s*[A-Za-z_][A-Za-z0-9_]*=\$\(dump_ui [^()$;|&`]*(\$\{?[A-Za-z0-9_]+\}?[^()$;|&`]*)*\) \|\| exit 1$")
 for script in sorted(LIB.parent.glob("*.sh")):
     for number, line in enumerate(script.read_text().splitlines(), 1):
         if READ.search(line) and not WHOLE_READ.match(line) and not line.lstrip().startswith("#"):
