@@ -7,10 +7,16 @@ import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.UriHandler
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsNode
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
@@ -36,8 +42,14 @@ private const val PHONE_DARK = "w412dp-h915dp-night-mdpi"
 
 private const val LONG_NAME = "SQLDelight Multiplatform Runtime (Experimental)"
 private const val LONG_AUTHOR = "Square, Inc. and the SQLDelight contributors"
+private const val APACHE_TEXT = "Apache License, Version 2.0, January 2004"
+private const val PUBKY_TEXT = "Copyright the pubky authors"
 
-/** Real long entries of the shipped list (names up to 47 characters), and a licence that has only its text. */
+/**
+ * Real long entries of the shipped list (names up to 47 characters), and a crate under two licences
+ * as most of the core's are: its own licence text without a page, and Apache-2.0 with its text and a
+ * page. BSD-3-Clause has a page and no text.
+ */
 private const val LONG_LICENCES_JSON = """
     {
       "libraries": [
@@ -62,13 +74,13 @@ private const val LONG_LICENCES_JSON = """
           "uniqueId": "crates.io:pubky",
           "artifactVersion": "0.5.0",
           "name": "pubky",
-          "licenses": ["rust-mit"]
+          "licenses": ["rust-mit", "Apache-2.0"]
         }
       ],
       "licenses": {
-        "Apache-2.0": { "name": "Apache License 2.0", "url": "https://spdx.org/licenses/Apache-2.0.html", "spdxId": "Apache-2.0" },
+        "Apache-2.0": { "name": "Apache License 2.0", "url": "https://spdx.org/licenses/Apache-2.0.html", "spdxId": "Apache-2.0", "content": "$APACHE_TEXT" },
         "BSD-3-Clause": { "name": "BSD 3-Clause License", "url": "https://spdx.org/licenses/BSD-3-Clause.html", "spdxId": "BSD-3-Clause" },
-        "rust-mit": { "name": "MIT License", "hash": "rust-mit", "content": "Copyright the pubky authors" }
+        "rust-mit": { "name": "MIT License", "hash": "rust-mit", "content": "$PUBKY_TEXT" }
       }
     }
 """
@@ -113,7 +125,8 @@ class LicenceRowTest {
         compose.waitForIdle()
     }
 
-    private fun node(text: String): SemanticsNode = compose.onNodeWithText(text, useUnmergedTree = true).fetchSemanticsNode()
+    /** The first [text] on the screen, from the top (two libraries share the Apache-2.0 badge). */
+    private fun node(text: String): SemanticsNode = compose.onAllNodesWithText(text, useUnmergedTree = true).onFirst().fetchSemanticsNode()
 
     private fun layoutOf(text: String): TextLayoutResult {
         val results = mutableListOf<TextLayoutResult>()
@@ -210,37 +223,89 @@ class LicenceRowTest {
     }
 
     @Test
-    fun theLinksOpenTheSourceTheWebsiteAndTheLicencePage() {
+    fun theLinksOpenTheSourceTheWebsiteTheSponsorAndTheLicencesText() {
         show()
         tap(LONG_NAME)
 
         compose.onNodeWithText("Source code").performClick()
         compose.onNodeWithText("Website").performClick()
         compose.onNodeWithText("Sponsor").performClick()
-        compose.onNodeWithText("Licence").performClick()
-
         assertEquals(
             listOf(
                 "https://sqldelight.example.org/source",
                 "https://sqldelight.example.org",
                 "https://sqldelight.example.org/sponsor",
-                "https://spdx.org/licenses/Apache-2.0.html",
             ),
             opened,
         )
+
+        // The list carries Apache-2.0's text, so it shows in the app, also offline.
+        compose.onNodeWithText("Licence").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText(APACHE_TEXT, substring = true).assertExists()
+        assertEquals(3, opened.size)
     }
 
     @Test
-    fun aLicenceWithoutAPageShowsItsTextInADialog() {
+    fun aLicenceWithoutItsTextOpensItsPage() {
         show()
-        tap("pubky")
+        tap("MapLibre Compose")
 
         compose.onNodeWithText("Licence").performClick()
+
+        assertEquals(listOf("https://spdx.org/licenses/BSD-3-Clause.html"), opened)
+    }
+
+    @Test
+    fun aLibraryUnderSeveralLicencesHasAButtonForEachThatOpensItsOwn() {
+        show()
+        tap("pubky")
+        compose.onNode(hasText("Licence") and hasClickAction()).assertDoesNotExist()
+
+        compose.onNode(hasContentDescription("MIT License, licence of pubky") and hasText("MIT License")).performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText(PUBKY_TEXT, substring = true).assertExists()
+        compose.onNodeWithText(APACHE_TEXT, substring = true).assertDoesNotExist()
+        compose.onNodeWithText("OK").performClick()
         compose.waitForIdle()
 
-        compose.onNodeWithText("Copyright the pubky authors", substring = true).assertExists()
+        compose.onNode(hasContentDescription("Apache License 2.0, licence of pubky") and hasClickAction()).performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText(APACHE_TEXT, substring = true).assertExists()
+        compose.onNodeWithText(PUBKY_TEXT, substring = true).assertDoesNotExist()
         assertTrue(opened.isEmpty())
     }
+
+    @Test
+    fun talkBackHearsEachLinkWithTheLibrarysName() {
+        show()
+        tap(LONG_NAME)
+
+        for ((shown, spoken) in listOf(
+            "Source code" to "Source code of $LONG_NAME",
+            "Website" to "Website of $LONG_NAME",
+            "Sponsor" to "Sponsor $LONG_NAME",
+            "Licence" to "Licence of $LONG_NAME",
+        )) {
+            compose.onNode(hasText(shown) and hasClickAction()).assert(hasContentDescription(spoken))
+        }
+    }
+
+    @Test
+    fun talkBackHearsWhetherARowsLinksAreShown() {
+        show()
+        val row = compose.onNodeWithText("MapLibre Compose")
+        row.assert(stateDescription("Collapsed"))
+
+        tap("MapLibre Compose")
+        row.assert(stateDescription("Expanded"))
+
+        tap("MapLibre Compose")
+        row.assert(stateDescription("Collapsed"))
+    }
+
+    private fun stateDescription(state: String) =
+        SemanticsMatcher("state description $state") { it.config.getOrNull(SemanticsProperties.StateDescription) == state }
 
     private fun onClickLabel(label: String) =
         SemanticsMatcher("on click label $label") { it.config.getOrNull(SemanticsActions.OnClick)?.label == label }
@@ -248,9 +313,10 @@ class LicenceRowTest {
     private fun capture(
         file: String,
         fontScale: Float = 1f,
+        tapped: String = LONG_NAME,
     ) {
         show(fontScale)
-        tap(LONG_NAME)
+        tap(tapped)
         compose.onRoot().captureRoboImage("screenshots/$file.png")
     }
 
@@ -267,4 +333,11 @@ class LicenceRowTest {
     @Test
     @Config(qualifiers = PHONE_DARK)
     fun tappedLargeFontPhoneDark() = capture("licences-tapped-large-font-phone-dark", fontScale = 2f)
+
+    @Test
+    fun tappedSeveralLicencesPhoneLight() = capture("licences-tapped-several-licences-phone-light", tapped = "pubky")
+
+    @Test
+    @Config(qualifiers = PHONE_DARK)
+    fun tappedSeveralLicencesPhoneDark() = capture("licences-tapped-several-licences-phone-dark", tapped = "pubky")
 }
