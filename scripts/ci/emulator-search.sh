@@ -259,12 +259,17 @@ sleep 1
 adb shell input text cafe
 adb shell input keyevent KEYCODE_ENTER
 wait_for "Nothing to list for “cafe”: the map marks any in view." 30 > /dev/null || fail "the category search did not end"
-sleep 3
-screenshot search-category
+# The marks' layer comes with the answer and is drawn with the next frames of the software renderer:
+# taken again every 2 s, up to 12 s, until they are there.
+for take in 1 2 3 4 5 6; do
+    sleep 2
+    screenshot search-category
+    found=$(spots search-category) || fail "png_spots could not read search-category.png"
+    marks=$(head -1 <<< "$found")
+    echo "category marks, take $take: $marks (before the search: $before)"
+    [ "$((marks - before))" -ge 5 ] && break
+done
 check_alive "category search"
-found=$(spots search-category) || fail "png_spots could not read search-category.png"
-marks=$(head -1 <<< "$found")
-echo "category marks: $marks (before the search: $before)"
 [ "$((marks - before))" -ge 5 ] || fail "only $((marks - before)) cafés marked in the old town at zoom 16 (search-category.png)"
 # A mark's tap picks its café: a card titled with its name, "Café" under it. The mark tapped is a
 # spot of one mark's size (the median spot: several marks that overlap make a larger one, whose
