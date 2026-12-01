@@ -15,7 +15,8 @@ private val storeJson =
 
 /**
  * The signed-in user's writes on this phone: the outbox, their lists as last read, the posts known
- * not to be lists, and the names, points and summaries of places they wrote about. It lives in the account cache's
+ * not to be lists, the names, points and summaries of places they wrote about, and the places Pinakes
+ * knows no name for. It lives in the account cache's
  * database, so sign-out deletes it with the rest of the account. Calls block on disk.
  */
 interface WriteStore {
@@ -63,6 +64,21 @@ interface WriteStore {
     fun putSummary(
         place: String,
         summary: KeptSummary,
+    )
+
+    /**
+     * The places a Pinakes server answered a card read for with no name between [since] and [until]
+     * (epoch ms); the answers outside that time (older, or timed after a clock set back) are deleted first.
+     */
+    fun namelessPlaces(
+        since: Long,
+        until: Long,
+    ): Set<String>
+
+    /** Keeps that a card read for each of [places] was answered with no name at [answeredAt], all in one write. */
+    fun putNamelessPlaces(
+        places: Set<String>,
+        answeredAt: Long,
     )
 }
 
@@ -161,6 +177,23 @@ class SqlWriteStore(
         summary: KeptSummary,
     ) {
         queries.putPlaceSummary(place, summary.text, if (summary.partial) 1L else 0L)
+    }
+
+    override fun namelessPlaces(
+        since: Long,
+        until: Long,
+    ): Set<String> =
+        queries.transactionWithResult {
+            queries.deleteNamelessPlacesOutside(since, until)
+            queries.namelessPlaces().executeAsList().toSet()
+        }
+
+    override fun putNamelessPlaces(
+        places: Set<String>,
+        answeredAt: Long,
+    ) {
+        // One transaction: a round answers up to 50 places, and each write of its own waits for the disk.
+        queries.transaction { places.forEach { queries.putNamelessPlace(it, answeredAt) } }
     }
 }
 

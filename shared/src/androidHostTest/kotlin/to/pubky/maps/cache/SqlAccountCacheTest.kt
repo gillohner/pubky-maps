@@ -2,6 +2,7 @@ package to.pubky.maps.cache
 
 import app.cash.sqldelight.driver.jdbc.sqlite.JdbcSqliteDriver
 import to.pubky.maps.cache.db.CacheDatabase
+import to.pubky.maps.write.SqlWriteStore
 import java.io.File
 import java.nio.file.Files
 import java.util.Properties
@@ -166,13 +167,14 @@ class SqlAccountCacheTest {
     @Test
     fun aVersionFourCacheKeepsItsTagsAndGainsOtherTagFiles() {
         val driver = JdbcSqliteDriver("jdbc:sqlite:${File(dir, "v4.db").path}", Properties())
-        // The schema before the other tag files were kept: every table but other_tag and not_place_page.
+        // The schema before the other tag files were kept: every table but other_tag, not_place_page and nameless_place.
         CacheDatabase.Schema.create(driver)
         driver.execute(null, "DROP TABLE other_tag", 0)
         driver.execute(null, "DROP TABLE not_place_page", 0)
+        driver.execute(null, "DROP TABLE nameless_place", 0)
         driver.execute(null, "INSERT INTO account VALUES ('${account.publicKey}', 'Ada', 7)", 0)
         driver.execute(null, "INSERT INTO tag VALUES ('/pub/social/v1/tags/a.json', 'geo:47.1,8.5', 'bench', 10)", 0)
-        assertEquals(6L, CacheDatabase.Schema.version)
+        assertEquals(7L, CacheDatabase.Schema.version)
 
         CacheDatabase.Schema.migrate(driver, 4, CacheDatabase.Schema.version)
 
@@ -187,9 +189,10 @@ class SqlAccountCacheTest {
     @Test
     fun aVersionFiveCacheKeepsItsDataAndGainsTheWebPagesAnsweredNoPlace() {
         val driver = JdbcSqliteDriver("jdbc:sqlite:${File(dir, "v5.db").path}", Properties())
-        // The schema before the not-a-place answers were kept: every table but not_place_page.
+        // The schema before the not-a-place answers were kept: every table but not_place_page and nameless_place.
         CacheDatabase.Schema.create(driver)
         driver.execute(null, "DROP TABLE not_place_page", 0)
+        driver.execute(null, "DROP TABLE nameless_place", 0)
         driver.execute(null, "INSERT INTO account VALUES ('${account.publicKey}', 'Ada', 7)", 0)
         driver.execute(null, "INSERT INTO bookmark VALUES ('/priv/social/v1/bookmarks/x.json', 'geo:1,2')", 0)
 
@@ -199,6 +202,25 @@ class SqlAccountCacheTest {
         val pages = SqlNotPlacePages(driver)
         pages.write(mapOf("https://news.example.org/a-story" to 5), emptySet())
         assertEquals(mapOf("https://news.example.org/a-story" to 5L), pages.read(since = 0))
+        driver.close()
+    }
+
+    @Test
+    fun aVersionSixCacheKeepsItsDataAndGainsThePlacesAnsweredWithNoName() {
+        val driver = JdbcSqliteDriver("jdbc:sqlite:${File(dir, "v6.db").path}", Properties())
+        // The schema before the places answered with no name were kept: every table but nameless_place.
+        CacheDatabase.Schema.create(driver)
+        driver.execute(null, "DROP TABLE nameless_place", 0)
+        driver.execute(null, "INSERT INTO account VALUES ('${account.publicKey}', 'Ada', 7)", 0)
+        driver.execute(null, "INSERT INTO not_place_page VALUES ('https://news.example.org/a-story', 5)", 0)
+
+        CacheDatabase.Schema.migrate(driver, 6, CacheDatabase.Schema.version)
+
+        assertEquals("Ada", SqlAccountCache(driver).read()?.name)
+        assertEquals(mapOf("https://news.example.org/a-story" to 5L), SqlNotPlacePages(driver).read(since = 0))
+        val store = SqlWriteStore(driver)
+        store.putNamelessPlaces(setOf("https://osm.org/node/1"), answeredAt = 5)
+        assertEquals(setOf("https://osm.org/node/1"), store.namelessPlaces(since = 0, until = 10))
         driver.close()
     }
 }

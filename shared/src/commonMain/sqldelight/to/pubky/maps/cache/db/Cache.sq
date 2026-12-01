@@ -148,6 +148,14 @@ INSERT OR REPLACE INTO other_post(private, id) VALUES (?, ?);
 deleteOtherPosts:
 DELETE FROM other_post;
 
+-- The places of the user's homeserver data a Pinakes server answered a card read for with no name (a
+-- card that is no place, or none), with when (epoch milliseconds), so a cold start does not ask about
+-- them again (see WriteController.nameMissing).
+CREATE TABLE nameless_place (
+    place TEXT NOT NULL PRIMARY KEY,
+    answered_at INTEGER NOT NULL
+);
+
 -- Where the places the user wrote about are (WGS84), for the pins of their saved places on the map.
 CREATE TABLE place_point (
     place TEXT NOT NULL PRIMARY KEY,
@@ -191,3 +199,15 @@ INSERT OR REPLACE INTO place_summary(place, summary, partial) VALUES (?, ?, ?);
 
 deletePlaceSummaries:
 DELETE FROM place_summary;
+
+namelessPlaces:
+SELECT place FROM nameless_place;
+
+putNamelessPlace:
+INSERT OR REPLACE INTO nameless_place(place, answered_at) VALUES (?, ?);
+
+deleteNamelessPlacesOutside:
+DELETE FROM nameless_place WHERE answered_at < :since OR answered_at > :until;
+
+deleteNamelessPlaces:
+DELETE FROM nameless_place;

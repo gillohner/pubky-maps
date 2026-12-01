@@ -188,8 +188,9 @@ class WriteController(
     private var pagesChecks = 0
 
     /**
-     * The places of this account a server answered a card read for in this process ([nameMissing]):
-     * not asked again until the next start, also when the card named nothing.
+     * The places of this account a server answered a card read for ([nameMissing]): in this process, and
+     * those it answered with no name within [NAMELESS_KEPT_FOR], kept on the phone. Not asked again
+     * (a place named is not asked anyway).
      */
     private var cardsAsked: Set<String> = emptySet()
 
@@ -255,6 +256,22 @@ class WriteController(
     }
 
     private suspend fun <T> io(block: () -> T): T = withContext(io) { block() }
+
+    /**
+     * [block] on disk, or null when the disk fails: for what only saves requests, so a failing disk
+     * neither stops the action it is part of nor tells the user a change of theirs was not stored.
+     */
+    private suspend fun <T> ioOrNull(block: () -> T): T? =
+        try {
+            io(block)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (
+            // Any disk failure (SQLiteException, IOException...): what it would have saved is asked again.
+            @Suppress("TooGenericExceptionCaught") e: Exception,
+        ) {
+            null
+        }
 
     private fun tell(message: String) {
         mutableMessages.tryEmit(WriteMessage(message))
@@ -716,6 +733,9 @@ class WriteController(
                 labels = io { store.labels() }
                 points = io { store.points() }
                 summaries = io { store.summaries() }
+                val time = now()
+                cardsAsked =
+                    ioOrNull { store.namelessPlaces(since = time - NAMELESS_KEPT_FOR.inWholeMilliseconds, until = time) }.orEmpty()
                 // The answers Pinakes gave in this process apply at once; the next scan asks about the rest.
                 checkListPages(ask = false)
                 // Photos of writes that are no longer queued (sent, or dropped by a sign-out) are not needed.
@@ -1029,6 +1049,7 @@ class WriteController(
      * when its page opens, and the web pages among them at each refresh ([webPages]). Online only;
      * a place no server answered for is asked again after the others, in the same run of rounds unless
      * Pinakes could not be reached ([NameReads.down]), else at the next account change or collections read.
+     * A place a server answered with no name is not asked again for [NAMELESS_KEPT_FOR], also after a restart.
      */
     private fun nameMissing() {
         val cards = cards ?: return
@@ -1081,6 +1102,9 @@ class WriteController(
             }
         }
         if (changed) publish()
+        // So the next start does not ask about them again (a named place is not asked anyway).
+        val nameless = found.filterValues { it.name == null }.keys
+        if (nameless.isNotEmpty()) ioOrNull { store.putNamelessPlaces(nameless, now()) }
         // The next round, unless Pinakes could not be reached: then at the next account change.
         if (!reads.down) nameMissing()
     }

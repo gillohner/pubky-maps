@@ -127,5 +127,6 @@ class SqlAccountCache(
         queries.deletePlaceLabels()
         queries.deletePlacePoints()
         queries.deletePlaceSummaries()
+        queries.deleteNamelessPlaces()
     }
 }
