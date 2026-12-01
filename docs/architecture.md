@@ -1,0 +1,142 @@
+# Architecture
+
+Pubky Maps is a Kotlin Multiplatform app with a Rust core. The UI and logic are shared Kotlin, so
+iOS can reuse them later; the Rust core does the Pubky work. This page explains the modules, how
+the core is built and bound, where data is kept, and how servers and checks are set up.
+
+## Product constraints
+
+These shape most of the design:
+
+- **OpenStreetMap plus Pubky.** Map, search, routing and details come from OpenStreetMap-based
+  public services. Tags, Posts, Bookmarks and Collections are written to the user's own homeserver.
+- **Android first, iOS from the same code.** `shared` already declares iOS targets; they are not
+  built yet.
+- **Works without Synonym.** Every server is an editable, ordered list with fallbacks. With every
+  Synonym host blocked, the app must start and show the map; a missing service makes a feature
+  degrade, never the app stop (see [AGENTS.md](../AGENTS.md#works-without-synonym)).
+- **The user chooses what is stored online** (see [Privacy](features/privacy.md)).
+
+## Modules
+
+| Module | What it holds |
+| --- | --- |
+| `shared` | UI and logic in Kotlin Multiplatform with Compose Multiplatform. Targets Android, `iosArm64` and `iosSimulatorArm64`. |
+| `androidApp` | The Android app (`to.pubky.maps`): activity, application, background job, flavours. |
+| `core` | The Rust core: sign-in, the homeserver, the social objects. See [core/README.md](../core/README.md). |
+| `core/map-links` | Rust crate that reads and builds map links, with no network or FFI dependencies. See [core/map-links/README.md](../core/map-links/README.md). |
+
+- The map is drawn by MapLibre Native through
+  [maplibre-compose](https://github.com/maplibre/maplibre-compose) (OpenGL runtime).
+- Versions of every tool and library are in `gradle/libs.versions.toml`.
+- `shared` code is under `shared/src/commonMain/kotlin/to/pubky/maps/`, one folder per area:
+  `account`, `cache`, `config`, `links`, `map`, `offline`, `osm`, `place`, `routing`, `search`,
+  `settings`, `status`, `ui`, `update`, `write`.
+
+## The Rust core
+
+The core (`core/`) does the Pubky work: sign-in with Pubky Ring, the homeserver, and the social
+objects (Tags, Posts, photos, Collections, Bookmarks). Map links are read and built by
+`core/map-links`, exposed through the core.
+
+Gradle builds it:
+
+- `:shared:generateCoreBindings` builds the core for this machine and generates its Kotlin bindings
+  (UniFFI, called through JNA). The JVM host tests also use that build for real calls.
+- `:androidApp:buildCoreForAndroid` builds `libpubky_maps_core.so` for arm64-v8a and x86_64 with
+  cargo-ndk and packages it into the APK.
+
+For the core's API, its build scripts and its advisory check, see
+[core/README.md](../core/README.md).
+
+## Sign-in and the session
+
+1. The app opens Ring's `pubkyauth://` link, or shows it as a QR code when Ring is on another device.
+2. Ring sends the user back with `pubkymaps://auth/…`.
+3. A running sign-in and the session are stored encrypted with an Android Keystore key, never in a
+   backup (`SecretStore`).
+4. When the homeserver cannot be reached, the app stays signed in, shows the cached data and says so
+   in one line over the map.
+
+The rules for secrets are in [AGENTS.md](../AGENTS.md#secrets-on-the-phone).
+
+## Data on the phone
+
+All of these are in the app's no-backup folder (`noBackupFilesDir`) unless noted, so they are never
+in an Android backup.
+
+| File | What it keeps | At sign-out |
+| --- | --- | --- |
+| `datastore/settings.json` (in `filesDir`) | Settings: one JSON file with a schema version, written by AndroidX DataStore; only the user's own changes | Kept |
+| `map-view.json` | The map's last view | Kept |
+| `recent-searches.json` | Recent searches | Kept |
+| `secrets/` | The session and a running sign-in, encrypted with an Android Keystore key | Session removed |
+| `account-cache.db` | The user's Profile name, Tags, Bookmarks and Collections; the names, points and summaries kept for homeserver Bookmarks; the outbox of writes; Pinakes' no-place and no-name answers (SQLDelight) | Deleted |
+| `outbox-photos/` | Photos waiting in the outbox | Deleted |
+| `phone-data.db` | What the user keeps on the phone only (Bookmarks, Collections) with their names, points and summaries; which `geo:` places were Bookmarked from a dropped pin or typed coordinates | Kept |
+| `place-cache.db` | What each place page showed, for reopening offline | Kept (own Tags and collections shown only to the account that saw them) |
+| `maplibre.db` | MapLibre's map cache and offline maps | Kept |
+| `offline-places.db` | The offline place index and the OSM details of offline areas | Kept |
+| `offline-pubky-places.db` | Pubky places of offline areas and their Tags from Nexus | Kept |
+| `note-outbox.db` | Map notes waiting to be sent | Kept |
+
+Other files:
+
+- `maplibre-copy.db` (in `cacheDir`): the copy of MapLibre's database the offline place index reads.
+- SharedPreferences `updates` (`direct` flavour): a found update's signed feed file.
+
+## Settings
+
+Settings are one JSON file with a schema version, written by AndroidX DataStore
+(`config/SettingsRepository.kt`, `config/SettingsCodec.kt`).
+
+- Only the user's own changes are stored, so new defaults reach everyone who did not change that
+  setting.
+- A file from an older version is migrated step by step.
+- A file from a newer version is read as far as it is understood.
+
+## Server lists and fallback
+
+Server addresses are ordered lists.
+
+- The defaults live in `shared/src/commonMain/kotlin/to/pubky/maps/config/ServerDefaults.kt`. Users
+  edit the lists in Settings.
+- When a server fails, the next one in the list takes over. When a map style fails to load, the map
+  tries the next one in the list.
+- A part that is missing because every server of its list failed goes into `ServiceHealth`, and
+  the map names it in one line.
+- The update feeds are fixed per build and not part of the user's settings.
+
+Which feature uses which list: [Settings and servers](features/settings-and-servers.md#server-lists).
+
+## Networking
+
+- Kotlin HTTP goes through Ktor. Requests carry `User-Agent: PubkyMaps/<version>`.
+- The core uses its own HTTP client with its own Mozilla root store, so Kotlin needs no TLS setup.
+- Plain http is allowed only to `localhost` and `127.0.0.1`.
+
+## Licence list
+
+The open-source licence list is generated at build time:
+
+- The AboutLibraries Gradle plugin lists the app's Gradle dependencies.
+- `scripts/rust-licences.py` (Gradle task `listRustLicences`) lists the Rust crates linked into the
+  core with their licence files, from `cargo tree` for the Android targets.
+
+## Advisory checks
+
+- **Maven libraries:** the libraries the app ships (the release APK and bundle of both flavours,
+  Gradle task `listShippedLibraries`, which fails when one does not resolve; not the test, lint and
+  build tools) are checked against the advisories of [OSV](https://osv.dev)
+  (`scripts/ci/gradle-advisories.py`, CI `.github/workflows/gradle-advisories.yml`, when a
+  dependency changes and every Monday). An advisory fails the check unless
+  `gradle/advisory-ignores.toml` ignores it with a reason. An ignore that matches nothing any more
+  fails too, and so does OSV not answering.
+- **Rust crates:** `cargo deny` against RustSec. See
+  [core/README.md](../core/README.md#advisories).
+
+## Decisions
+
+[Toolchain and build](decisions/toolchain-and-build.md),
+[Privacy and servers](decisions/privacy-and-servers.md),
+[Pubky and sign-in](decisions/pubky-and-sign-in.md)

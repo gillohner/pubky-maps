@@ -1,0 +1,2 @@
+# Decision records: lines appended on parallel branches merge without conflicts.
+docs/decisions/*.md merge=union

@@ -1,0 +1,63 @@
+# Privacy
+
+You choose where your Bookmarks, Collections and photo locations are kept. This page also lists
+what stays on the phone and what each server learns from the app.
+
+## What is stored online
+
+Settings → **What is stored online** has a choice per kind of data the app has:
+
+| Kind | Choices | Default |
+| --- | --- | --- |
+| Bookmarks | Phone only, homeserver private | Homeserver private |
+| Collections | Phone only, homeserver private, public | Homeserver private (a new collection asks) |
+| Photo locations | Phone only (the GPS spot is removed), public | Phone only |
+| Tags, Posts | Always public, by nature | Public |
+
+The defaults and choices are in `DataKind` (`config/AppSettings.kt`).
+
+Kinds the app does not have (home and work, check-ins, tracks, location history) are not listed,
+since a choice for them would change nothing. A choice stored for them stays in the settings file.
+
+"Homeserver, private" means on your homeserver, not public, but readable by the homeserver
+operator: `/priv` is alpha in Pubky.
+
+## What stays on the phone
+
+These are kept in the no-backup folder, so they are never in an Android backup:
+
+- the map's last view (`map-view.json`);
+- recent searches (`recent-searches.json`; Settings → Privacy → Clear search history);
+- the session and a running sign-in, encrypted with an Android Keystore key;
+- what you chose to keep on the phone only (`phone-data.db`, kept at sign-out);
+- the names, points and summaries of your Bookmarked places (never sent).
+
+Typed coordinates and dropped pins open a page without any request. See
+[Place pages](places.md#dropped-pins).
+
+For every file, see [Architecture](../architecture.md#data-on-the-phone).
+
+## What servers learn
+
+| Server | Learns |
+| --- | --- |
+| Map style servers | The tiles the map shows |
+| Photon, Pinakes | What you search, near the map's view |
+| Pinakes | The map's view (widened to a 1/16° grid); which areas are downloaded (the area widened to a 1/16° grid); the links of your Bookmarked and Tagged web pages and of places it names for you |
+| Nexus | The places you open; which places are in your downloaded areas |
+| Overpass | Which areas you keep |
+| Valhalla | The start and end of each route |
+| OpenStreetMap API | The notes you send (public, anonymous) |
+| Panoramax | The point of each place opened; with the layer on, the tiles the map shows |
+
+Details are on each feature page: [Search](search.md), [Offline maps](offline.md),
+[Pubky social](pubky-social.md), [Street-level photos](street-level-photos.md).
+
+## Code
+
+- `shared/src/commonMain/kotlin/to/pubky/maps/settings/StoredOnlineScreen.kt`
+- `shared/src/commonMain/kotlin/to/pubky/maps/config/AppSettings.kt`
+
+## Decisions
+
+[Privacy and servers](../decisions/privacy-and-servers.md)

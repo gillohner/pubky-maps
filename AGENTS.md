@@ -1,6 +1,36 @@
 # Working on Pubky Maps as an agent
 
-How agents (and people) work in this repository. Read it before changing anything.
+How agents (and people) work in this repository. Read it before changing anything. The rules here
+are binding; [docs/development.md](docs/development.md) explains the tools and CI behind them.
+
+## Read first
+
+1. This file.
+2. [README.md](README.md): what the app is and where everything lives.
+3. The feature doc of the area you change, in [docs/features/](docs/features/).
+4. The matching decisions file in [docs/decisions/](docs/decisions/README.md), so you know why the
+   code is as it is before you change it.
+5. [docs/architecture.md](docs/architecture.md) for modules, data stores and servers, and
+   [docs/development.md](docs/development.md) for build, tests and CI.
+
+## Where to write what
+
+Update the docs in the same pull request as the change.
+
+| You changed | Write it in |
+| --- | --- |
+| Behaviour a user can see (limits, timings, texts, edge cases) | The matching `docs/features/*.md`. Never append feature prose to `README.md`. |
+| A product, UX or technical decision | One line in the matching `docs/decisions/<topic>.md` ([format](docs/decisions/README.md#format)) |
+| Build, tests, CI or releases | `docs/development.md` |
+| Modules, data stores, server lists, networking | `docs/architecture.md` |
+| A new top-level area, the install steps or the quick start | `README.md` (keep it short; link to the feature doc) |
+
+## Wording
+
+- Use the Pubky terms the app uses: pubky, homeserver, Pubky Ring, Profile, Tags, Posts,
+  Bookmarks, Collections. Settings' "server lists" keep their name.
+- Write plain, short English; say what the user can do first, then the detail.
+- Write bitcoin amounts as ₿1,000.
 
 ## Gates
 
@@ -35,6 +65,7 @@ A change is done when all of these pass on its head commit:
 Every behaviour gets a test: logic in JVM unit tests (`shared/src/commonTest`), Android-side code
 and real calls into the Rust core in host tests (`shared/src/androidHostTest`, which load a build of
 the core for this machine), screens in Roborazzi screenshot tests (`androidApp/src/test`).
+What each CI job and emulator test proves: [docs/development.md](docs/development.md#emulator-tests-in-ci).
 
 ## Screenshot rule
 
@@ -101,8 +132,10 @@ stays out until its owner provides one.
 ## Decisions
 
 Product, UX and technical decisions are made by whoever does the work and written down with their
-reason (in the pull request and in the code where it matters). The reason is what lets the next person
-change the decision safely.
+reason: one line in the matching `docs/decisions/<topic>.md` in the same pull request, and in the
+code where it matters. The reason is what lets the next person change the decision safely. When a
+decision replaces an earlier one, merge the old line into the new one (`Replaces: …`). Format and
+topics: [docs/decisions/README.md](docs/decisions/README.md).
 
 ## Conventions
 

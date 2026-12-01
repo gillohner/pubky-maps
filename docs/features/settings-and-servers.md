@@ -1,0 +1,106 @@
+# Settings and servers
+
+Settings holds your account, the server lists of every service, privacy choices, which apps a place
+opens in, the theme, offline maps, and information about the app.
+
+## What you can do
+
+| Setting | What it does | Details |
+| --- | --- | --- |
+| Account | Sign in with Pubky Ring, see your Profile, Tags and Bookmarks, sign out | [Pubky social](pubky-social.md#the-account-page) |
+| Server lists | Add, remove, reorder and reset the servers of each service | [Server lists](#server-lists) |
+| What is stored online | Choose where Bookmarks, Collections and photo locations go | [Privacy](privacy.md#what-is-stored-online) |
+| Privacy → Clear search history | Delete recent searches | [Search](search.md#recent-searches) |
+| Open in other apps | Choose which apps the Open in menu lists | [Open in other apps](#open-in-other-apps) |
+| Display → Theme | Same as the phone, Light or Dark | [Display](#display) |
+| Offline maps | Download and manage areas | [Offline maps](offline.md) |
+| Notes waiting | Map notes not sent yet (shown only while some wait) | [Report a map problem](map-notes.md#notes-waiting-in-settings) |
+| About | Version, updates, licence, source code, open-source licences | [About](#about) |
+| Map data | The credits of every map source | [Data sources](../data-sources.md) |
+
+## Server lists
+
+Every service has an ordered list of servers:
+
+- map styles
+- Photon
+- Pinakes
+- Nexus
+- Overpass
+- Valhalla
+- OpenStreetMap API
+- Panoramax
+- Pkarr relays
+- sign-in relay
+
+You can add, remove, reorder and reset them. Servers run by Synonym are marked.
+
+### How each list is used
+
+| Feature | Lists used | Behaviour |
+| --- | --- | --- |
+| Map | map styles | In order; the next style takes over when one fails to load |
+| Sign-in | Pkarr relays, sign-in relay | From the next start after a change |
+| Opening a map link | Pinakes | In order |
+| Search | Photon, Pinakes | The next server takes over on an error, a timeout or "too many requests" |
+| Place pages, the map's Pubky places | Pinakes, Nexus | The same way |
+| Offline areas' place details | Overpass | The same way |
+| Directions | Valhalla | The same way |
+| Map notes | OpenStreetMap API | The same way |
+| A place page's street-level photos | Panoramax | The same way |
+
+The update feeds are a server list too (`ServerDefaults.updateFeeds`), but they are fixed per
+build and not part of your settings (see [Updates](updates.md)).
+
+The defaults live in `shared/src/commonMain/kotlin/to/pubky/maps/config/ServerDefaults.kt`. The
+rule for adding servers is in [AGENTS.md](../../AGENTS.md#server-list-rule).
+
+### When a service is missing
+
+A part that is missing because every server of its list failed goes into `ServiceHealth`, and the
+map names it in one line.
+
+## Open in other apps
+
+A switch per app a place can be opened in from the place page's **Open in** menu.
+`links/OpenIn.kt` builds the list.
+
+## Display
+
+**Theme**: Same as the phone (the default), Light or Dark. It sets the app, its map style and the
+system bars' icons, as Google Maps, CoMaps and OsmAnd let a dark phone keep a light map in daylight.
+
+The app draws its theme's background under every screen. Only the blank window before the settings
+file is read at start-up is in the phone's theme.
+
+## About
+
+- Version.
+- Updates: in the APK from GitHub releases, which updates itself from a signed update feed. See
+  [Updates](updates.md).
+- Licence, source code.
+- The open-source licences of the bundled libraries and of the Rust crates in the core, each with
+  its whole name, version, author and licence at every font size. A tap shows its source code,
+  website, sponsor and licence links. See [Architecture](../architecture.md#licence-list).
+
+## How settings are stored
+
+Settings are one JSON file with a schema version, written by AndroidX DataStore
+(`config/SettingsRepository.kt`, `config/SettingsCodec.kt`).
+
+- Only your own changes are stored, so new defaults reach everyone who did not change that setting.
+- A file from an older version is migrated step by step.
+- A file from a newer version is read as far as it is understood.
+
+## Code
+
+Paths are under `shared/src/commonMain/kotlin/to/pubky/maps/`.
+
+- `settings/SettingsScreen.kt`, `settings/ServersScreen.kt`, `settings/ServerListScreen.kt`,
+  `settings/AddServerScreen.kt`, `settings/StoredOnlineScreen.kt`, `settings/OpenInAppsScreen.kt`.
+- `config/ServerDefaults.kt`, `config/ServerUrl.kt`, `config/SynonymHosts.kt`.
+- `status/ServiceHealth.kt`.
+
+## Decisions
+
+[Privacy and servers](../decisions/privacy-and-servers.md), [UI and UX](../decisions/ui-ux.md)

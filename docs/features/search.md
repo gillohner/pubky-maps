@@ -1,0 +1,162 @@
+# Search
+
+The search bar at the top of the map finds places, addresses, streets and towns as you type. It
+asks [Photon](https://github.com/komoot/photon) (OpenStreetMap data) and Pinakes (places people
+referenced on Pubky). Without a connection it answers from your
+[offline maps](offline.md).
+
+## What you can do
+
+- Type a name, address, street or town and pick a result. Its [place page](places.md) opens.
+- Narrow the list to **This area** or widen it to **Everywhere**.
+- Move the map and tap **Search this area** to search the new view.
+- Type coordinates, a `geo:` URI or a plus code to open a pin without any request.
+- Clear your recent searches in Settings → Privacy → Clear search history.
+
+## How a search runs
+
+- Typing is debounced (300 ms). Nothing is asked under 3 characters.
+- Photon results are biased to the map's centre. Pinakes is asked for places near the map.
+- Each source is asked both for the map in view and near its centre.
+- Signed in, places the people you follow referenced on Pubky rank higher.
+- Requests carry `User-Agent: PubkyMaps/<version>`.
+- Either source failing never holds back the other. With both unreachable, the list and the map's
+  degraded line say search is offline, and pressing Search asks again.
+- Each server list is used in order: the next server takes over on an error, a timeout or "too many
+  requests" (see [Settings and servers](settings-and-servers.md#server-lists)).
+
+## Results
+
+- The same OpenStreetMap place from both sources is one result, and a stop's platforms are one
+  stop.
+- The list starts with what is on screen ("In this area") and still has what you may have meant
+  further away ("Elsewhere"). "Elsewhere" keeps at least five rows when there are that many. When
+  every result is in view, the list has no titles.
+- Results show in a list and as pins with an icon of their kind. On a phone the list is a sheet
+  that drags between its first row, half and full height.
+- Picking a result opens its place page and moves the map so the place is in the middle of the map
+  the page leaves in view.
+- A result whose OpenStreetMap element has opening hours kept by an
+  [offline area](offline.md#place-details-without-a-connection) says under its address whether it is
+  open now and when that changes: "Open · Closes 18:00" in green, "Closed · Opens Thu 10:00" in red.
+  This works online too, as Photon's and Pinakes' answers carry no hours. Each answer's elements are
+  looked up in the kept details before its rows show, so a row has its hours from the start.
+- Photon is credited under the results and in Settings → Map data.
+
+### This area and Everywhere
+
+The chips over the list narrow it to **This area** (only what is in view) or widen it to
+**Everywhere** (the best matches wherever they are, as one list).
+
+- A chip does not ask again and does not move the map.
+- The pick holds until search closes.
+
+### Search this area
+
+Move the map with results open and **Search this area** shows under the bar. Its tap asks again for
+the new view and leaves the map where you put it.
+
+## Coordinates and codes
+
+Coordinates (`47.37, 8.54`, `47°22'N 8°32'E`), `geo:` URIs and plus codes open a pin without any
+request.
+
+## Recent searches
+
+Recent searches stay on the phone. Clear them in Settings → Privacy → Clear search history.
+
+## Ranking
+
+`SearchRanking` ranks the merged answers by text match, distance, each source's order, prominence
+and Pubky collections. The ranking is checked against a fixed Zürich query set with recorded answers
+(`shared/src/commonTest/fixtures/search/`, refreshed by `scripts/search/record-fixtures.py`).
+
+## Search without a connection
+
+When Photon cannot be reached, search answers from the named places of your downloaded areas.
+
+### The offline place index
+
+Once an area is ready, and again after every update that fetched tiles (the area's `newDataAt`,
+kept with its places), the app reads the named places of its zoom 14 tiles into its own database
+(`no_backup/offline-places.db`): points of interest, towns and districts, streets, peaks and lakes.
+Deleting an area deletes its places.
+
+- It reads only the newest tile of each source at each place, as the release before's tiles stay
+  linked to an area whose packs could not be replaced.
+- It reads from a copy of MapLibre's database, taken while no download or update check fetches
+  tiles. MapLibre's own SQLite writes the file, and a second SQLite in the process must not open it.
+  A copy taken during a write is refused and taken again later.
+
+Each place gets the district and town it lies in from the area's own place labels: the nearest of
+each, its distance divided by how far a label of its kind reaches.
+
+| Label kind | Reach |
+| --- | --- |
+| City | 12 km |
+| Town | 5 km |
+| Village | 2 km |
+| Suburb | 2.5 km |
+| Quarter | 1.2 km |
+
+So a place near a boundary can be named after the neighbour.
+
+### How offline search matches
+
+- Every typed word starts a word of the name, the category or the district and town
+  ("bahnhofstrasse winterthur").
+- At least one word must match the name or category, so a town's name finds the town and its
+  streets, not every shop in it.
+- The rarest word, and every other word that is not in thousands of places, looks them up nearest
+  first.
+- A word in more than 5,000 places ("s" as you start typing "street") is looked up within a box
+  around the point. The box grows until it holds the nearest few hundred, while it holds fewer
+  places than the word. So it does not read every place with the word: under 100 ms for a word of
+  all 60,000 places of `OfflinePlaceIndexDatabaseTest`, where reading them took more.
+- When the query names a town or district, the other words are looked up around it too ("cafe
+  uster" from Zürich).
+- The map in view is read as well, up to a region's size (as the online sources are asked for it):
+  its places nearest the centre first, the same way, with the boxes cut to the view. A view that
+  holds all of the nearest few hundred has them as its own and reads nothing more.
+- Up to 30 places in view go to the ranking, then up to 30 elsewhere. So **This area** lists an
+  upright phone's places near its top and bottom also when others just beside the view lie nearer
+  its centre. A street's piece in view stands for its pieces beside it.
+- A place named exactly as typed passes also when farther than the others, and a town's label comes
+  before the places named after it.
+- The offline places are merged with Pinakes when it answers.
+
+### How offline results show
+
+- A result shows its district and town where an address goes, and so does its page until its
+  Pinakes card gives the street address.
+- The list says the places are from the offline maps and that street addresses need a connection.
+  The map's credits stand under them.
+
+### District and town on place pages
+
+A place opened from the map (a tapped point of interest, a Pubky pin, a bookmarked place, a link),
+a dropped pin or typed coordinates without an address get the same line on their page, unless a
+saved card gives the street address. The line is:
+
+- the district and town stored with its OpenStreetMap element, else
+- those the labels around its point give (a town's page is not named after the town),
+
+when the areas have a place within 500 m north, south, east or west of it. Farther out, a nearer
+label may lie outside their tiles.
+
+## Code
+
+Paths are under `shared/src/commonMain/kotlin/to/pubky/maps/`.
+
+- `search/SearchController.kt`: debounce, asking both sources, publishing answers.
+- `search/SearchRanking.kt`: ranking.
+- `search/Photon.kt`, `search/Pinakes.kt`, `search/SearchSources.kt`: the sources.
+- `search/GeoInput.kt`: coordinates, `geo:` and plus codes.
+- `search/KeptHours.kt`: opening hours from offline areas.
+- `search/RecentSearches.kt`: recent searches (`recent-searches.json`, no-backup folder).
+- `offline/OfflinePlaceIndex.kt`, `offline/OfflinePlaceIndexer.kt`, `offline/Localities.kt`:
+  offline index and district and town.
+
+## Decisions
+
+[Search](../decisions/search.md), [Offline](../decisions/offline.md)
