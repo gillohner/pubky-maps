@@ -428,7 +428,10 @@ internal fun statusLine(state: SearchState): String? =
             state.resultsAreCurrent &&
             state.results.isEmpty() &&
             (state.photon == SourceState.Answered || state.pinakes == SourceState.Answered) -> {
-            if (state.scope == SearchScope.ThisArea && state.resultsViewKnown) {
+            // A category's places in view are on the map, from its tiles (CategoryPins), list or not.
+            if (state.categoryOnMap != null) {
+                "Nothing to list for “${state.query.trim()}”: the map marks any in view."
+            } else if (state.scope == SearchScope.ThisArea && state.resultsViewKnown) {
                 "Nothing in this area matches “${state.query.trim()}”"
             } else {
                 "No results for “${state.query.trim()}”"

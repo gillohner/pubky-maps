@@ -14,6 +14,7 @@ import to.pubky.maps.links.OsmType
 import to.pubky.maps.offline.OfflinePlace
 import to.pubky.maps.offline.OfflinePlaceSearch
 import to.pubky.maps.place.GeoBox
+import to.pubky.maps.place.PlaceRef
 import to.pubky.maps.place.PlaceSource
 import to.pubky.maps.status.ServiceHealth
 import to.pubky.maps.status.ServicePart
@@ -686,6 +687,44 @@ class SearchControllerTest {
             c.selectRecent(RecentSearch("zoo"), area)
             runCurrent()
             assertEquals(listOf("zoo"), search.photonQueries)
+        }
+
+    @Test
+    fun aPlacePickedOnTheMapGoesBackToTheResultsHoweverFewTheyAre() =
+        runTest {
+            // A category search the sources list nothing for; the map marks the cafés of its tiles.
+            search.photonDown = true
+            search.pinakesEmpty = true
+            val c = controller()
+            c.startEditing()
+            c.onQueryChange("cafe", area)
+            c.submit(area)
+            advanceUntilIdle()
+            assertEquals(SearchMode.Results, c.state.value.mode)
+            assertEquals(emptyList(), c.state.value.results)
+            val mark =
+                SearchResult(
+                    PlaceRef(
+                        uri = "https://www.openstreetmap.org/node/893293243",
+                        name = "Cafe Neumärt",
+                        point = GeoPoint(47.372784, 8.546731),
+                        osm = OsmId(OsmType.Node, 893293243),
+                        source = PlaceSource.Map,
+                        category = "Café",
+                    ),
+                    kind = PlaceKind.Food,
+                )
+            c.select(mark)
+            assertEquals(SearchMode.Selected, c.state.value.mode)
+            c.closeCard()
+            assertEquals(SearchMode.Results, c.state.value.mode)
+            assertEquals("cafe", c.state.value.resultsQuery)
+            assertEquals(null, c.state.value.selected)
+            // Back from its card does the same.
+            c.select(mark)
+            assertTrue(c.back())
+            assertEquals(SearchMode.Results, c.state.value.mode)
+            assertEquals("cafe", c.state.value.query)
         }
 
     @Test

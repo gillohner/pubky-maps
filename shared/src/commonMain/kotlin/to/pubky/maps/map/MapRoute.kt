@@ -112,10 +112,13 @@ import to.pubky.maps.search.RecentSearch
 import to.pubky.maps.search.SearchActions
 import to.pubky.maps.search.SearchArea
 import to.pubky.maps.search.SearchMode
+import to.pubky.maps.search.SearchResult
 import to.pubky.maps.search.SearchServices
 import to.pubky.maps.search.SearchState
 import to.pubky.maps.search.SourceState
+import to.pubky.maps.search.categoryOnMap
 import to.pubky.maps.search.distanceText
+import to.pubky.maps.search.notListed
 import to.pubky.maps.search.pointsToFit
 import to.pubky.maps.status.ServicePart
 import to.pubky.maps.ui.SystemBack
@@ -321,7 +324,25 @@ fun MapRoute(
             // Above the place's pin: the route's last step (its first, swapped) is at the place.
             markedStep?.let { RouteStepMark(it) }
             searchPins?.let { pins ->
-                if (search != null) SearchPins(pins.results, pins.selected, onSelect = { if (!guiding) search.controller.select(it) })
+                if (search != null) {
+                    val pick = { result: SearchResult -> if (!guiding) search.controller.select(result) }
+                    // Under the results' pins: every other place of a category search in view.
+                    val category = pins.categoryOnMap
+                    if (poiBase != null && category != null) {
+                        // The Pubky places' highlights keep their own look and open their Pubky place.
+                        val pinned =
+                            remember(pins.results, pins.selected, pubkyPois) {
+                                pinnedTileIds(pins.results, pins.selected) + pubkyPois.highlights.flatMap { it.tileIds }
+                            }
+                        CategoryPins(poiBase, category, pinned, onSelect = pick)
+                    }
+                    // A place picked from those marks is no row of the list, and gets its pin too.
+                    val pinnedResults =
+                        remember(pins.results, pins.selected) {
+                            pins.selected?.takeIf { notListed(it, pins.results) }?.let { pins.results + it } ?: pins.results
+                        }
+                    SearchPins(pinnedResults, pins.selected, onSelect = pick)
+                }
             }
         }
 
@@ -1043,9 +1064,11 @@ private suspend fun MapState.tappedAt(
     highlighted: List<PoiHighlight>,
 ): PlaceRef? {
     val nodes = highlightsByPoint(highlighted) { lat, lon -> screenLocationFromPosition(Position(longitude = lon, latitude = lat)) }
+    // Not the marks of a category search: they take their own taps (they pick a result), and a tap
+    // beside one must not open a place the base map may not even draw there.
     val layers =
         style.layers
-            .filter { it.sourceLayer in PoiSourceLayers }
+            .filter { it.sourceLayer in PoiSourceLayers && !it.id.startsWith(CATEGORY_LAYER_PREFIX) }
             .map { it.id }
             .toSet()
     val area = DpRect(offset.x - TAP_SLOP, offset.y - TAP_SLOP, offset.x + TAP_SLOP, offset.y + TAP_SLOP)

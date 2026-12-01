@@ -8,7 +8,9 @@
 # coordinates (no request), sees the picked place and the coordinates as recent searches, and finally
 # searches again from the typed point's view: each source is also asked for the view's box, and the
 # list titles the results outside it "Elsewhere" (no scope chips: none is in view); panning the map
-# then offers "Search this area", whose tap asks each source once more for the new view.
+# then offers "Search this area", whose tap asks each source once more for the new view. Last,
+# "cafe" over the old town marks the base map's cafés in view (png_spots.py counts the red marks)
+# and a mark's tap opens its café.
 # Usage: emulator-search.sh <apk> <out dir>
 set -euo pipefail
 
@@ -229,6 +231,64 @@ centre_of "$dump" "Kunsthaus" > /dev/null || fail "the results are gone after Se
 # Search hid the keyboard: one back leaves the results.
 adb shell input keyevent KEYCODE_BACK
 wait_for "Search here" 10 > /dev/null || fail "back from the area search did not empty the bar"
+
+# A category: "cafe" marks every café of the base map's tiles in view (the fixtures answer it with no
+# result, so only the tiles' cafés can be on the map, and the list says the map marks them), and a
+# mark's tap opens that café's card; Back returns to the category's results. The
+# view: Zürich's old town at zoom 16 (typed coordinates), where the tiles hold dozens of cafés.
+xy=$(wait_for "Search here" 10) || fail "no search bar for the category search"
+adb shell input tap $xy
+sleep 1
+adb shell input text "47.3717,8.5435"
+adb shell input keyevent KEYCODE_ENTER
+wait_for "Coordinates" 15 > /dev/null || fail "the old town's coordinates did not open a card"
+adb shell input keyevent KEYCODE_BACK
+xy=$(wait_for "Search here" 10) || fail "no search bar after the old town's coordinates"
+# The tiles of the view drawn, for the red the map itself has: the marks are search's red (#d93025).
+sleep 5
+screenshot search-category-before
+# spots NAME: the red marks of screenshot NAME on the map under the bar and over the results' sheet,
+# left of the map's buttons: their count, then one "x y pixels" per spot. An 18 dp mark is ~500 red pixels
+# on the emulator's screen, less its glyph; a red speck of the base map is not one.
+spots() { python3 -I "$here/png_spots.py" "$out/$1.png" 0.03 0.14 0.82 0.5 '#d93025' 120; }
+spots search-category-before > "$out/spots-before.txt" || fail "png_spots could not read search-category-before.png"
+before=$(head -1 "$out/spots-before.txt")
+adb shell input tap $xy
+sleep 1
+adb shell input text cafe
+adb shell input keyevent KEYCODE_ENTER
+wait_for "Nothing to list for “cafe”: the map marks any in view." 30 > /dev/null || fail "the category search did not end"
+sleep 3
+screenshot search-category
+check_alive "category search"
+found=$(spots search-category) || fail "png_spots could not read search-category.png"
+marks=$(head -1 <<< "$found")
+echo "category marks: $marks (before the search: $before)"
+[ "$((marks - before))" -ge 5 ] || fail "only $((marks - before)) cafés marked in the old town at zoom 16 (search-category.png)"
+# A mark's tap picks its café: a card titled with its name, "Café" under it. The mark tapped is a
+# spot of one mark's size (the median spot: several marks that overlap make a larger one, whose
+# centre can lie between them) and no spot of the map before the search.
+mark=$(python3 -I -c "
+import sys
+before = [tuple(map(int, l.split())) for l in open(sys.argv[1]).read().splitlines()[1:]]
+spots = [tuple(map(int, l.split())) for l in sys.argv[2].splitlines()[1:]]
+new = [s for s in spots if all(abs(s[0] - b[0]) > 20 or abs(s[1] - b[1]) > 20 for b in before)]
+one = sorted(new, key=lambda s: s[2])[len(new) // 2]
+print(one[0], one[1])" "$out/spots-before.txt" "$found") || fail "no café mark to tap"
+adb shell input tap $mark
+deadline=$((SECONDS + 15))
+until dump=$(dump_ui "category-card") && grep -qE 'text="Café( ·[^"]*)?"' "$dump"; do
+    ((SECONDS < deadline)) || fail "tapping a café's mark did not open its card (category-card.xml)"
+    sleep 1
+done
+wait_for "Close" 5 > /dev/null || fail "the café's card has no Close button"
+screenshot search-category-card
+check_alive "category card"
+# Back: the category's results again, then the map.
+adb shell input keyevent KEYCODE_BACK
+wait_for "Nothing to list for “cafe”: the map marks any in view." 10 > /dev/null || fail "back from the café did not return to the category's results"
+adb shell input keyevent KEYCODE_BACK
+wait_for "Search here" 10 > /dev/null || fail "back from the category search did not empty the bar"
 check_alive "end"
 
 adb logcat -d > "$out/logcat.txt"

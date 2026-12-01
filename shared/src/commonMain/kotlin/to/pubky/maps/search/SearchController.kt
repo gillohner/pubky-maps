@@ -404,11 +404,19 @@ class SearchController(
         _state.update { SearchState(textSetBySearch = it.textSetBySearch + 1, picks = it.picks, mapMovedFor = it.mapMovedFor) }
     }
 
-    /** The place card's close button: back to the results, or out of search for a lone result. */
+    /**
+     * The place card's close button: back to the results, or out of search for a lone result. A place
+     * picked on the map that is no row of the list (a category search's mark, [select]) goes back to
+     * the results however few rows they have.
+     */
     fun closeCard() {
         val s = state.value
         // The chips stay to go back to while a scope lists a lone place of the search.
-        if (s.results.size > 1 || s.offersScope) _state.update { it.copy(mode = SearchMode.Results, selected = null) } else close()
+        if (s.results.size > 1 || s.offersScope || notListed(s.selected, s.results)) {
+            _state.update { it.copy(mode = SearchMode.Results, selected = null) }
+        } else {
+            close()
+        }
     }
 
     /**
