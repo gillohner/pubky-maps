@@ -330,8 +330,8 @@ fun MapRoute(
                     val category = pins.categoryOnMap
                     if (poiBase != null && category != null) {
                         val pinned =
-                            remember(pins.results, pins.selected, pubkyPois) {
-                                categoryUnmarkedIds(pins.results, pins.selected, pubkyPois.highlights)
+                            remember(pins.results, pins.selected, pubkyPois, savedPins) {
+                                categoryUnmarkedIds(pins.results, pins.selected, pubkyPois.highlights, savedPins)
                             }
                         CategoryPins(poiBase, category, pinned, onSelect = pick)
                     }

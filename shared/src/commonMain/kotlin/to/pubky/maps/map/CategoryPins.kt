@@ -22,6 +22,8 @@ import org.maplibre.spatialk.geojson.Point
 import to.pubky.maps.search.SearchCategory
 import to.pubky.maps.search.SearchResult
 import to.pubky.maps.search.badgeIcon
+import to.pubky.maps.search.osmIdFromUrl
+import to.pubky.maps.write.SavedEntry
 
 /** Search's red ([SearchPins]), on the smaller marks of the other places of a category. */
 private val CategoryPinColor = Color(0xFFD93025)
@@ -78,14 +80,21 @@ internal fun pinnedTileIds(
 ): List<Long> = (results + listOfNotNull(selected)).mapNotNull { it.place.osm }.flatMap(::tileIdsOf).distinct()
 
 /**
- * The tile ids [CategoryPins] gives no mark: the places search pins already ([pinnedTileIds]) and the
- * Pubky places drawn highlighted ([highlights]), which keep their own look and open their Pubky place.
+ * The tile ids [CategoryPins] gives no mark: the places search pins already ([pinnedTileIds]), the
+ * Pubky places drawn highlighted ([highlights]) and the saved places [SavedPins] draws under the
+ * marks ([saved]), which keep their own look and open their own page: a mark over a saved place
+ * would hide its bookmark badge and open it as a search result.
  */
 internal fun categoryUnmarkedIds(
     results: List<SearchResult>,
     selected: SearchResult?,
     highlights: List<PoiHighlight>,
-): List<Long> = (pinnedTileIds(results, selected) + highlights.flatMap { it.tileIds }).distinct()
+    saved: List<SavedEntry>,
+): List<Long> =
+    (
+        pinnedTileIds(results, selected) + highlights.flatMap { it.tileIds } +
+            saved.mapNotNull { osmIdFromUrl(it.place) }.flatMap(::tileIdsOf)
+    ).distinct()
 
 /**
  * Whether a tap the map's layers did not take reads the base map's layer [id] (of the source layer

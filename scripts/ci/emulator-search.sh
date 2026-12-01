@@ -283,7 +283,7 @@ one = sorted(new, key=lambda s: s[2])[len(new) // 2]
 print(one[0], one[1])" "$out/spots-before.txt" "$found") || fail "no café mark to tap"
 adb shell input tap $mark
 deadline=$((SECONDS + 15))
-until dump=$(dump_ui "category-card") && grep -qE 'text="Café( ·[^"]*)?"' "$dump"; do
+until dump=$(dump_ui "category-card") || exit 1; grep -qE 'text="Café( ·[^"]*)?"' "$dump"; do
     ((SECONDS < deadline)) || fail "tapping a café's mark did not open its card (category-card.xml)"
     sleep 1
 done

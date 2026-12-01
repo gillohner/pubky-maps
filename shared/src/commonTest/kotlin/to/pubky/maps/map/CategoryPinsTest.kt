@@ -10,6 +10,8 @@ import to.pubky.maps.search.OsmTag
 import to.pubky.maps.search.PlaceKind
 import to.pubky.maps.search.SearchResult
 import to.pubky.maps.search.searchCategoryOf
+import to.pubky.maps.write.Kept
+import to.pubky.maps.write.SavedEntry
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -86,9 +88,23 @@ class CategoryPinsTest {
             )
         val pubky = MapPlace("https://www.openstreetmap.org/node/5", "Kafi", 1.0, 2.0, "CafeOrCoffeeShop", "amenity/cafe")
         val highlights = listOf(PoiHighlight(pubky, tileIds = listOf(51, 8932932431), kind = PlaceKind.Food))
-        assertEquals(listOf(8932932431, 8932932430, 51), categoryUnmarkedIds(listOf(node), selected = null, highlights))
-        assertEquals(listOf(51, 8932932431), categoryUnmarkedIds(emptyList(), selected = null, highlights))
-        assertEquals(emptyList(), categoryUnmarkedIds(emptyList(), selected = null, emptyList()))
+        assertEquals(
+            listOf(8932932431, 8932932430, 51),
+            categoryUnmarkedIds(listOf(node), selected = null, highlights, saved = emptyList()),
+        )
+        assertEquals(listOf(51, 8932932431), categoryUnmarkedIds(emptyList(), selected = null, highlights, saved = emptyList()))
+        assertEquals(emptyList(), categoryUnmarkedIds(emptyList(), selected = null, emptyList(), saved = emptyList()))
+    }
+
+    @Test
+    fun theUsersSavedPlacesGetNoMarkEither() {
+        val cafe = SavedEntry(place = OsmId(OsmType.Node, 893293243).url, kept = Kept.Public, name = "Kafi", point = GeoPoint(1.0, 2.0))
+        val bar = SavedEntry(place = OsmId(OsmType.Way, 7).url, kept = Kept.Public, name = "Bar", point = GeoPoint(1.0, 2.0))
+        val point = SavedEntry(place = "geo:1.0,2.0", kept = Kept.Public, name = "Home", point = GeoPoint(1.0, 2.0))
+        assertEquals(
+            listOf(8932932431, 8932932430, 72),
+            categoryUnmarkedIds(emptyList(), selected = null, emptyList(), saved = listOf(cafe, bar, point)),
+        )
     }
 
     @Test
