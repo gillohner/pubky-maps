@@ -346,7 +346,8 @@ open_at "$zurich"
 open_offline_maps
 wait_ready offline-final 20 || fail "the offline map is not Ready on the list"
 
-xy=$(python3 -I - "$(dump_ui offline-delete)" <<'PY'
+dump=$(dump_ui offline-delete) || exit 1
+xy=$(python3 -I - "$dump" <<'PY'
 import re, sys, xml.etree.ElementTree as ET
 for node in ET.parse(sys.argv[1]).getroot().iter("node"):
     if (node.get("content-desc") or "").startswith("Delete Fixture Town"):
