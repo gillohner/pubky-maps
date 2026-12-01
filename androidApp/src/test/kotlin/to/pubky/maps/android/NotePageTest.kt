@@ -1,9 +1,11 @@
 package to.pubky.maps.android
 
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
@@ -26,6 +28,7 @@ import to.pubky.maps.links.OsmType
 import to.pubky.maps.osm.NoteAnswer
 import to.pubky.maps.osm.NoteController
 import to.pubky.maps.osm.NoteOutbox
+import to.pubky.maps.osm.NotePage
 import to.pubky.maps.osm.NoteRoute
 import to.pubky.maps.osm.NoteTarget
 import to.pubky.maps.osm.OsmNotes
@@ -77,6 +80,28 @@ class NotePageTest {
         assertEquals(listOf(schober to "Closed for good."), notes.sent)
         compose.onNodeWithText("Done").performClick()
         assertEquals(1, closed)
+    }
+
+    /** A dropped pin's top bar names it by its point, so the page's text points there instead of repeating it. */
+    @Test
+    fun aPointsPageShowsItsCoordinatesOnce() {
+        compose.setContent {
+            PubkyMapsTheme {
+                NotePage(NoteTarget(GeoPoint(47.37689, 8.54169)), "", onTextChange = {}, send = null, onSend = {}, onClose = {})
+            }
+        }
+        compose.onAllNodesWithText("47.37689, 8.54169", substring = true).assertCountEquals(1)
+        compose.onNodeWithText("Anyone can read it on OpenStreetMap. It goes without your name, at the point above.").assertExists()
+    }
+
+    /** A place's top bar names it by its name, so the page's text says at which point the note goes. */
+    @Test
+    fun aNamedPlacesPageSaysItsPoint() {
+        compose.setContent {
+            PubkyMapsTheme { NotePage(schober, "", onTextChange = {}, send = null, onSend = {}, onClose = {}) }
+        }
+        compose.onNodeWithText("Conditorei Schober").assertExists()
+        compose.onNodeWithText("Anyone can read it on OpenStreetMap. It goes without your name, at 47.3722, 8.5446.").assertExists()
     }
 
     @Test
