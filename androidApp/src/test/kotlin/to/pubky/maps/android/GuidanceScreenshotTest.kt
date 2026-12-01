@@ -37,8 +37,9 @@ import to.pubky.maps.status.ServicePart
 /**
  * Screenshots of the map while a route guides the user (phone 412x915 dp, tablet 1280x800 dp, light
  * and dark): the next step's banner on top, the time left and End at the bottom; off the route with a
- * new route to ask for and Re-centre after the user moved the map; arrived; at the largest font; the
- * voice's switch on, off, and missing where the phone cannot speak.
+ * new route to ask for and Re-centre after the user moved the map; arrived; at the largest font (the
+ * next step, and off the route with Re-centre); the voice's switch on, off, and missing where the
+ * phone cannot speak.
  */
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
@@ -170,6 +171,22 @@ class GuidanceScreenshotTest {
 
     @Test
     fun nextStepLargeFontPhoneLight() = capture("guidance", Device.Phone, dark = false, largeFont = true) { Guiding(guidance(onTheWay)) }
+
+    @Test
+    fun nextStepLargeFontPhoneDark() = capture("guidance", Device.Phone, dark = true, largeFont = true) { Guiding(guidance(onTheWay)) }
+
+    /** At the largest font, off the route with the map moved: Re-centre's and End's icons beside their large words. */
+    @Test
+    fun offRouteLargeFontPhoneLight() =
+        capture("guidance-off-route", Device.Phone, dark = false, largeFont = true) {
+            Guiding(guidance(onTheWay.copy(offRoute = true, offBy = 120.0), following = false))
+        }
+
+    @Test
+    fun offRouteLargeFontPhoneDark() =
+        capture("guidance-off-route", Device.Phone, dark = true, largeFont = true) {
+            Guiding(guidance(onTheWay.copy(offRoute = true, offBy = 120.0), following = false))
+        }
 
     /** The voice switched off: the speaker crossed out, in the control colour instead of the app's. */
     @Test
