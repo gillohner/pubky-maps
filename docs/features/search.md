@@ -136,7 +136,7 @@ So a place near a boundary can be named after the neighbour.
 
 A place opened from the map (a tapped point of interest, a Pubky pin, a bookmarked place, a link),
 a dropped pin or typed coordinates without an address get the same line on their page, unless a
-saved card gives the street address. The line is:
+card kept on the phone gives the street address. The line is:
 
 - the district and town stored with its OpenStreetMap element, else
 - those the labels around its point give (a town's page is not named after the town),

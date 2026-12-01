@@ -84,7 +84,7 @@ public place, read with its card and Tags.
 ## How the page loads
 
 `PlacePageController` loads each part on its own: the Pinakes card, then Nexus Tags, Posts and
-people for every link of the place, then the lists. It caches what was shown in its own SQLite
+people for every link of the place, then the collections. It caches what was shown in its own SQLite
 database (`place-cache.db`, never in a backup). `OpeningSchedule` evaluates OSM opening hours parsed
 by osm-opening-hours.
 

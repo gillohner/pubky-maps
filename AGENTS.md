@@ -132,8 +132,8 @@ stays out until its owner provides one.
 ## Decisions
 
 Product, UX and technical decisions are made by whoever does the work and written down with their
-reason: one line in the matching `docs/decisions/<topic>.md` in the same pull request, and in the
-code where it matters. The reason is what lets the next person change the decision safely. When a
+reason: in the pull request, as one line in the matching `docs/decisions/<topic>.md` in the same
+pull request, and in the code where it matters. The reason is what lets the next person change the decision safely. When a
 decision replaces an earlier one, merge the old line into the new one (`Replaces: …`). Format and
 topics: [docs/decisions/README.md](docs/decisions/README.md).
 
@@ -143,4 +143,5 @@ topics: [docs/decisions/README.md](docs/decisions/README.md).
 - No compiler warnings in non-test Kotlin: they fail the build. Fix the cause; a `@Suppress` carries its reason.
 - No dead code and no stubs that pretend a feature works. A control is shown only when it works.
 - Conventional commit messages (`feat(map): ...`, `fix: ...`, `ci: ...`).
-- Docs describe the code as it is: no plans, no history.
+- Docs describe the code as it is: no plans, no history. The reasons behind it live in
+  `docs/decisions/`.

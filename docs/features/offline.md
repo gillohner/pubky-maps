@@ -96,7 +96,7 @@ Their Tags and counts come from Nexus with them:
 - No viewer, at most 20 requests of 100 links per area.
 - When Nexus did not answer, only Nexus is asked again, every 15 minutes, and the old Tags keep their
   date.
-- When Nexus cannot be reached, a place page shows them (if newer than the Tags the page saved) with
+- When Nexus cannot be reached, a place page shows them (if newer than the Tags in the page's kept copy) with
   the date they were fetched, also for a place never opened before.
 
 These requests tell Pinakes which areas are downloaded (the area widened to a 1/16° grid) and Nexus
