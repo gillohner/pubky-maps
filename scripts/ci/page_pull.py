@@ -5,8 +5,8 @@ PULL_PX, ending at least BOTTOM_MARGIN_PX above the scroll view's bottom (the ge
 
 A swipe that starts outside the scroll view moves something else: on the place page the header with the
 route card stays above the scrolling sections and drags the sheet, which snaps back to its stop, so the
-page does not move. Run 46567649012 attempt 1 failed 'no Street-level photos title' that way: the fixed
-pull-backs started at y=1300 and the page's ScrollView began at y=1303 under the header.
+page does not move (in run 46567649012 attempt 1 the page's ScrollView began at y=1303, 3 px below where
+a fixed swipe started).
 
 Prints "shown" when a node whose text or content-desc is <title> is in the dump (as centre_of in
 emulator-lib.sh), else the swipe as "X1 Y1 X2 Y2" for 'adb shell input swipe'. Exit 0: either; 1: no
@@ -52,7 +52,8 @@ def pull(root, title, anchor):
     y = (ay1 + ay2) // 2
     if not vy1 < y < vy2:
         return "no", f"'{anchor}' at y={y} is outside its scroll view {vy1}-{vy2}"
-    # Beside the line, not on it: a line can be a link, and a swipe that does not start a drag is a tap.
+    # Beside the line's text where there is room, off anything a tap would open (a licence line with a
+    # link is clickable across the page's width, and then this starts on it: a 300 px move is a drag).
     x = (ax2 + vx2) // 2 if vx2 - ax2 >= 100 else (vx1 + vx2) // 2
     end = min(y + PULL_PX, vy2 - BOTTOM_MARGIN_PX)
     if end - y < MIN_PULL_PX:
