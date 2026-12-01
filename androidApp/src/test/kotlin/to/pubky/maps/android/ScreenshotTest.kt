@@ -337,6 +337,9 @@ class ScreenshotTest {
     @Test
     fun licencesTabletDark() = capture("licences", Device.Tablet, dark = true) { Licences() }
 
+    @Test
+    fun licencesLargeFontPhoneLight() = capture("licences", Device.Phone, dark = false, largeFont = true) { Licences() }
+
     private val updateReady get() = UpdateStatus.Available(update)
 
     @Test

@@ -1,22 +1,62 @@
 package to.pubky.maps.settings
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.LazyItemScope
+import androidx.compose.foundation.text.BasicText
+import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.takeOrElse
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.UriHandler
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.dp
 import com.mikepenz.aboutlibraries.Libs
+import com.mikepenz.aboutlibraries.entity.Library
+import com.mikepenz.aboutlibraries.entity.License
 import com.mikepenz.aboutlibraries.ui.compose.m3.LibrariesContainer
+import com.mikepenz.aboutlibraries.ui.compose.style.ContrastLevel
+import com.mikepenz.aboutlibraries.ui.compose.style.LibrariesStyle
+import com.mikepenz.aboutlibraries.ui.compose.util.author
+import com.mikepenz.aboutlibraries.ui.compose.variant.LibrariesDensity
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
@@ -25,6 +65,7 @@ import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonObject
 import to.pubky.maps.ui.AppIcons
+import kotlin.math.max
 
 /** Reads the licence list with [loadLicences] off the main thread, then shows [LicencesScreen]. */
 @Composable
@@ -59,7 +100,10 @@ fun mergeLicenceLists(vararg documents: String): String {
     return JsonObject(mapOf("libraries" to JsonArray(libraries), "licenses" to JsonObject(licences))).toString()
 }
 
-/** Every library bundled in the app, with its licence; a tap shows the licence text. */
+/**
+ * Every library bundled in the app, with its licence; a tap on a library shows its links (source
+ * code, website, sponsor, licence) under it.
+ */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun LicencesScreen(
@@ -82,11 +126,20 @@ fun LicencesScreen(
         // that can open them (no browser) that would throw and crash the app.
         val uriHandler = LocalUriHandler.current
         val safeUriHandler = remember(uriHandler) { SafeUriHandler(uriHandler) }
+        // The licence text of a licence without a web page opens in the list's own dialog.
+        var licenceShown by remember { mutableStateOf<Library?>(null) }
         CompositionLocalProvider(LocalUriHandler provides safeUriHandler) {
             LibrariesContainer(
                 libraries = libraries,
+                dialogLibrary = licenceShown,
+                sheetLibrary = null,
+                onDialogLibraryChange = { licenceShown = it },
+                onSheetLibraryChange = {},
                 modifier = Modifier.fillMaxSize(),
                 contentPadding = padding,
+                libraryRow = { _, library, expanded, toggle, style ->
+                    LicenceRow(library, expanded, toggle, style, onLicenceText = { licenceShown = it })
+                },
             )
         }
     }
@@ -98,5 +151,183 @@ private class SafeUriHandler(
 ) : UriHandler {
     override fun openUri(uri: String) {
         runCatching { delegate.openUri(uri) }
+    }
+}
+
+/**
+ * One library in the list, in AboutLibraries' colours, text styles and paddings and laid out like its
+ * own (Traditional) row, except that nothing is cut: its name, author and licences wrap, the version
+ * stays beside a name that fits on one line beside it and goes under it otherwise ([NameAndVersion]),
+ * and a tap shows its links as Material buttons that wrap onto more lines ([LicenceLinks]).
+ * AboutLibraries' row keeps a name to one line beside the version and its links to one row, so at
+ * Android's largest font they end in "…" after a few letters, and a long name does at every font size.
+ */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun LazyItemScope.LicenceRow(
+    library: Library,
+    expanded: Boolean,
+    onToggle: () -> Unit,
+    style: LibrariesStyle,
+    onLicenceText: (Library) -> Unit,
+) {
+    val colors = style.colors
+    val onBackground = colors.rowOnBackground.takeOrElse { MaterialTheme.colorScheme.onSurface }
+    val subtle = colors.rowSubtleContent.takeOrElse { onBackground.copy(alpha = 0.6f) }
+    val background by animateColorAsState(
+        if (expanded) {
+            colors.rowExpandedBackground.takeOrElse {
+                Color.Transparent
+            }
+        } else {
+            colors.rowBackground.takeOrElse { Color.Transparent }
+        },
+        animationSpec = tween(durationMillis = 200),
+        label = "licenceRowBackground",
+    )
+    Column(Modifier.animateItem().fillMaxWidth().drawBehind { drawRect(background) }) {
+        Column(
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .clickable(onClickLabel = if (expanded) "Hide links" else "Show links", onClick = onToggle)
+                    .padding(style.padding.rowPaddingFor(LibrariesDensity.Cozy)),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            NameAndVersion(
+                name = { BasicText(library.name, style = style.textStyles.nameTextStyle.copy(color = onBackground)) },
+                version =
+                    library.artifactVersion?.takeIf { it.isNotBlank() }?.let { version ->
+                        {
+                            BasicText(
+                                version,
+                                style = style.textStyles.versionTextStyle.copy(color = subtle, fontFamily = FontFamily.Monospace),
+                            )
+                        }
+                    },
+                gap = style.dimensions.rowElementSpacing,
+            )
+            library.author.takeIf { it.isNotBlank() }?.let {
+                BasicText(it, style = style.textStyles.authorTextStyle.copy(color = subtle))
+            }
+            if (library.licenses.isNotEmpty()) {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    val firstHue = hueOf(library.licenses.first(), style)
+                    library.licenses.forEach { LicenceBadge(it, firstHue, style, onBackground) }
+                }
+            }
+        }
+        // AboutLibraries' own unfolding: no bounce, a little slower than the default.
+        val unfold = spring<IntSize>(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessMediumLow)
+        AnimatedVisibility(visible = expanded, enter = expandVertically(unfold), exit = shrinkVertically(unfold)) {
+            LicenceLinks(library, style, onLicenceText)
+        }
+    }
+}
+
+/**
+ * [name] with [version] at the end of its first line while the name fits there on one line, as
+ * AboutLibraries places them; a longer name takes the whole width and the version goes under it.
+ */
+@Composable
+private fun NameAndVersion(
+    name: @Composable () -> Unit,
+    version: (@Composable () -> Unit)?,
+    gap: Dp,
+) {
+    Layout(contents = listOf(name, version ?: {})) { (nameMeasurables, versionMeasurables), constraints ->
+        val loose = constraints.copy(minWidth = 0, minHeight = 0)
+        val width = constraints.maxWidth
+        val nameMeasurable = nameMeasurables.first()
+        val versionPlaceable = versionMeasurables.firstOrNull()?.measure(loose)
+        if (versionPlaceable == null) {
+            val namePlaceable = nameMeasurable.measure(loose)
+            return@Layout layout(width, namePlaceable.height) { namePlaceable.placeRelative(0, 0) }
+        }
+        val room = width - versionPlaceable.width - gap.roundToPx()
+        if (room > 0 && nameMeasurable.maxIntrinsicWidth(Constraints.Infinity) <= room) {
+            val namePlaceable = nameMeasurable.measure(loose.copy(maxWidth = room))
+            layout(width, max(namePlaceable.height, versionPlaceable.height)) {
+                namePlaceable.placeRelative(0, 0)
+                versionPlaceable.placeRelative(width - versionPlaceable.width, 0)
+            }
+        } else {
+            val namePlaceable = nameMeasurable.measure(loose)
+            layout(width, namePlaceable.height + versionPlaceable.height) {
+                namePlaceable.placeRelative(0, 0)
+                versionPlaceable.placeRelative(0, namePlaceable.height)
+            }
+        }
+    }
+}
+
+/**
+ * A licence's name in a pill tinted by its kind ([fallbackHue], the library's first licence's, when
+ * its own has none), as AboutLibraries draws it, with its edge in high contrast; a long name wraps.
+ */
+@Composable
+private fun LicenceBadge(
+    licence: License,
+    fallbackHue: Color?,
+    style: LibrariesStyle,
+    onBackground: Color,
+) {
+    val colors = style.colors
+    val hue = hueOf(licence, style) ?: fallbackHue
+    val highContrast = colors.contrastLevel == ContrastLevel.High
+    val container =
+        colors.licenseBadgeContainer.takeOrElse {
+            (hue ?: colors.actionFilledContainer.takeOrElse { onBackground }).copy(alpha = if (highContrast) 0.22f else 0.15f)
+        }
+    val content = colors.licenseBadgeContent.takeOrElse { hue ?: colors.actionFilledContent.takeOrElse { onBackground } }
+    val shape = style.shapes.licenseTokenShape
+    Box(
+        Modifier
+            .clip(shape)
+            .background(container)
+            .then(if (highContrast) Modifier.border(1.dp, content.copy(alpha = 0.5f), shape) else Modifier)
+            .padding(horizontal = 10.dp, vertical = 3.dp),
+    ) {
+        BasicText(licence.name, style = style.textStyles.licenseTextStyle.copy(color = content))
+    }
+}
+
+/** The tint AboutLibraries gives [licence]'s kind, by its SPDX id or else its name; null when it has none. */
+private fun hueOf(
+    licence: License,
+    style: LibrariesStyle,
+): Color? = licence.spdxId?.let { style.colors.licenseHueResolver.colorFor(it) } ?: style.colors.licenseHueResolver.colorFor(licence.name)
+
+/**
+ * The links a tapped library shows: its source code, website and sponsor page where it has them, and
+ * its licence (the licence's web page, or its text in a dialog when it has none). They wrap onto
+ * more lines when they do not fit on one.
+ */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun LicenceLinks(
+    library: Library,
+    style: LibrariesStyle,
+    onLicenceText: (Library) -> Unit,
+) {
+    val uriHandler = LocalUriHandler.current
+    val licence = library.licenses.firstOrNull()
+    FlowRow(
+        modifier = Modifier.padding(style.padding.inlineActionsPadding),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        library.scm
+            ?.url
+            ?.takeIf { it.isNotBlank() }
+            ?.let { OutlinedButton(onClick = { uriHandler.openUri(it) }) { Text("Source code") } }
+        library.website?.takeIf { it.isNotBlank() }?.let { OutlinedButton(onClick = { uriHandler.openUri(it) }) { Text("Website") } }
+        library.funding.firstOrNull()?.url?.takeIf { it.isNotBlank() }?.let {
+            OutlinedButton(onClick = { uriHandler.openUri(it) }) { Text("Sponsor") }
+        }
+        if (licence != null) {
+            val url = licence.url?.takeIf { it.isNotBlank() }
+            Button(onClick = { if (url != null) uriHandler.openUri(url) else onLicenceText(library) }) { Text("Licence") }
+        }
     }
 }
