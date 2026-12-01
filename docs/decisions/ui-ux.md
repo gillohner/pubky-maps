@@ -8,6 +8,8 @@ Maps, CoMaps and OsmAnd handle the same screen.
 - 2026-11-25 **Settings is a grouped list with section headers (the CoMaps and OsmAnd pattern), not Google Maps' flat list; a topic with more than one control opens its own page; pages are at most 720 dp wide and centred on tablets.** A switch then stays next to its label on a wide screen.
 - 2026-11-25 **Adding a server is a page of its own (address, optional name, Add), not a dialog.** A dialog with text fields never settled under Robolectric at phone width, and a full page keeps the fields usable with the keyboard up and 200 % fonts, like Android's Add network screen.
 - 2026-11-26 **The Settings account row's subtitle wraps without a line limit and its headline to 2 lines.** At 200 % font the text hid what signing in is for.
+- 2026-12-01 **A licence row tells TalkBack "Expanded" or "Collapsed", and its link buttons say whose they are ("Source code of pubky") while showing only "Source code".** TalkBack reaches the buttons after the row, and four "Licence, button" in a row could belong to any library; the spoken label starts with the shown word, so Voice Access still finds it.
+- 2026-12-01 **A library under several licences gets one licence button per licence, named as its badge; one licence keeps "Licence". A licence shows its text from the list in the app, and opens its web page only when the list has no text.** One button opened only the first licence, so Java Native Access never showed its Apache-2.0 licence and JavaCPP two of its three; text first keeps the Apache-2.0 text of the core's Rust crates readable offline once it has a button of its own.
 
 ## Sheets and pages
 

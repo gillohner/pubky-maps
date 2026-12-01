@@ -84,8 +84,12 @@ file is read at start-up is in the phone's theme.
   [Updates](updates.md).
 - Licence, source code.
 - The open-source licences of the bundled libraries and of the Rust crates in the core, each with
-  its whole name, version, author and licence at every font size. A tap shows its source code,
-  website, sponsor and licence links. See [Architecture](../architecture.md#licence-list).
+  its whole name, version, author and licences at every font size. A tap shows its source code,
+  website, sponsor and licence links; a library under several licences has a button for each,
+  named as the licence. A licence shows its text in the app when the list carries it (most do, so
+  it works offline), else opens its web page. TalkBack hears whether a library's links are shown,
+  and each link with the library's name ("Website of pubky"). See
+  [Architecture](../architecture.md#licence-list).
 
 ## How settings are stored
 

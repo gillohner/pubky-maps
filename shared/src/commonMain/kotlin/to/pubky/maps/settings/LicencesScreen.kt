@@ -44,6 +44,9 @@ import androidx.compose.ui.graphics.takeOrElse
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.UriHandler
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
@@ -101,7 +104,7 @@ fun mergeLicenceLists(vararg documents: String): String {
 }
 
 /**
- * Every library bundled in the app, with its licence; a tap on a library shows its links (source
+ * Every library bundled in the app, with its licences; a tap on a library shows its links (source
  * code, website, sponsor, licence) under it.
  */
 @OptIn(ExperimentalMaterial3Api::class)
@@ -158,7 +161,8 @@ private class SafeUriHandler(
  * One library in the list, in AboutLibraries' colours, text styles and paddings and laid out like its
  * own (Traditional) row, except that nothing is cut: its name, author and licences wrap, the version
  * stays beside a name that fits on one line beside it and goes under it otherwise ([NameAndVersion]),
- * and a tap shows its links as Material buttons that wrap onto more lines ([LicenceLinks]).
+ * and a tap shows its links as Material buttons that wrap onto more lines ([LicenceLinks]). TalkBack
+ * hears whether the links are shown (Expanded or Collapsed) and what a tap does (Show links or Hide links).
  * AboutLibraries' row keeps a name to one line beside the version and its links to one row, so at
  * Android's largest font they end in "…" after a few letters, and a long name does at every font size.
  */
@@ -191,6 +195,7 @@ private fun LazyItemScope.LicenceRow(
                 Modifier
                     .fillMaxWidth()
                     .clickable(onClickLabel = if (expanded) "Hide links" else "Show links", onClick = onToggle)
+                    .semantics { stateDescription = if (expanded) "Expanded" else "Collapsed" }
                     .padding(style.padding.rowPaddingFor(LibrariesDensity.Cozy)),
             verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
@@ -300,8 +305,10 @@ private fun hueOf(
 
 /**
  * The links a tapped library shows: its source code, website and sponsor page where it has them, and
- * its licence (the licence's web page, or its text in a dialog when it has none). They wrap onto
- * more lines when they do not fit on one.
+ * its licence (its text in a dialog when the list carries it, which works offline, else its web
+ * page). A library under several licences gets one button per licence, named as its badge. They wrap
+ * onto more lines when they do not fit on one. TalkBack hears each with the library's name ("Source
+ * code of pubky"): it reaches them after the row, and the words alone could belong to any library.
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -311,7 +318,7 @@ private fun LicenceLinks(
     onLicenceText: (Library) -> Unit,
 ) {
     val uriHandler = LocalUriHandler.current
-    val licence = library.licenses.firstOrNull()
+    val name = library.name
     FlowRow(
         modifier = Modifier.padding(style.padding.inlineActionsPadding),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -320,14 +327,44 @@ private fun LicenceLinks(
         library.scm
             ?.url
             ?.takeIf { it.isNotBlank() }
-            ?.let { OutlinedButton(onClick = { uriHandler.openUri(it) }) { Text("Source code") } }
-        library.website?.takeIf { it.isNotBlank() }?.let { OutlinedButton(onClick = { uriHandler.openUri(it) }) { Text("Website") } }
+            ?.let { LinkButton("Source code", "Source code of $name") { uriHandler.openUri(it) } }
+        library.website?.takeIf { it.isNotBlank() }?.let { LinkButton("Website", "Website of $name") { uriHandler.openUri(it) } }
         library.funding.firstOrNull()?.url?.takeIf { it.isNotBlank() }?.let {
-            OutlinedButton(onClick = { uriHandler.openUri(it) }) { Text("Sponsor") }
+            LinkButton("Sponsor", "Sponsor $name") { uriHandler.openUri(it) }
         }
-        if (licence != null) {
+        val licences = library.licenses
+        for (licence in licences) {
             val url = licence.url?.takeIf { it.isNotBlank() }
-            Button(onClick = { if (url != null) uriHandler.openUri(url) else onLicenceText(library) }) { Text("Licence") }
+            val open = {
+                // AboutLibraries' dialog shows every licence text of the library it gets, so it gets
+                // one holding this licence alone.
+                if (!licence.licenseContent.isNullOrBlank() || url == null) {
+                    onLicenceText(library.copy(licenses = setOf(licence)))
+                } else {
+                    uriHandler.openUri(url)
+                }
+            }
+            if (licences.size == 1) {
+                LinkButton("Licence", "Licence of $name", filled = true, onClick = open)
+            } else {
+                LinkButton(licence.name, "${licence.name}, licence of $name", filled = true, onClick = open)
+            }
         }
+    }
+}
+
+/** One of [LicenceLinks]' buttons, showing [label] and read by TalkBack as [spoken]. */
+@Composable
+private fun LinkButton(
+    label: String,
+    spoken: String,
+    filled: Boolean = false,
+    onClick: () -> Unit,
+) {
+    val modifier = Modifier.semantics { contentDescription = spoken }
+    if (filled) {
+        Button(onClick = onClick, modifier = modifier) { Text(label) }
+    } else {
+        OutlinedButton(onClick = onClick, modifier = modifier) { Text(label) }
     }
 }
