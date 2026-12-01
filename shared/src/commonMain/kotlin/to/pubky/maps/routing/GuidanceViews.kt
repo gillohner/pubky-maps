@@ -22,6 +22,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -30,11 +31,15 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import to.pubky.maps.config.AttributionLink
 import to.pubky.maps.search.formatDistance
 import to.pubky.maps.ui.AppIcons
 import to.pubky.maps.ui.MapSurfaces
+import to.pubky.maps.ui.TextIcon
 
 /** A route guiding the user ([Directions.guiding]), and what they can do while it does. */
 data class GuidanceUi(
@@ -140,6 +145,8 @@ fun guidanceLeftText(directions: Directions): String? {
  * The banner on top of the map while a route guides the user, as Google Maps' and CoMaps' next-turn
  * banner: the turn's icon, how far it is, the server's sentence for it. What it says is read out when
  * the step or the state changes, not each time a distance does ([GuidanceText.titleIsDistance]).
+ * The turn's icon grows with the distance beside it at a larger font size ([grownLike]), so it stays
+ * as easy to make out at a glance as the words.
  */
 @Composable
 fun GuidanceBanner(
@@ -156,13 +163,18 @@ fun GuidanceBanner(
         shadowElevation = 3.dp,
     ) {
         Column(Modifier.padding(16.dp)) {
+            val titleStyle = MaterialTheme.typography.headlineSmall
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(text.icon.vector(ui.directions), contentDescription = null, modifier = Modifier.size(40.dp))
+                Icon(
+                    text.icon.vector(ui.directions),
+                    contentDescription = null,
+                    modifier = Modifier.size(TURN_ICON_SIZE.grownLike(titleStyle.fontSize)),
+                )
                 Spacer(Modifier.width(16.dp))
                 Column(Modifier.weight(1f)) {
                     Text(
                         text.title,
-                        style = MaterialTheme.typography.headlineSmall,
+                        style = titleStyle,
                         fontWeight = FontWeight.Medium,
                         modifier =
                             Modifier.semantics {
@@ -195,6 +207,8 @@ fun GuidanceBanner(
  * there, End, the routing server's credits under them while its route is on the map; over it at the
  * end, Re-centre once they moved the map away from where they are, and the voice's switch where the
  * phone can speak (a round button with a speaker, as Google Maps' sound button beside the map).
+ * Re-centre's and End's icons grow with their words ([TextIcon]), so End's cross does not shrink to
+ * a dot beside a large "End"; the voice's switch stays the size of the map's other round buttons.
  */
 @Composable
 fun GuidanceBar(
@@ -206,7 +220,7 @@ fun GuidanceBar(
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                 if (!ui.following) {
                     Button(onClick = ui.onRecenter) {
-                        Icon(RoutingIcons.Navigation, contentDescription = null, modifier = Modifier.size(18.dp))
+                        TextIcon(RoutingIcons.Navigation, contentDescription = null, size = BUTTON_ICON_SIZE)
                         Spacer(Modifier.width(8.dp))
                         Text("Re-centre")
                     }
@@ -240,7 +254,7 @@ fun GuidanceBar(
                     }
                     Spacer(Modifier.width(12.dp))
                     OutlinedButton(onClick = ui.onEnd) {
-                        Icon(AppIcons.Close, contentDescription = null, modifier = Modifier.size(18.dp))
+                        TextIcon(AppIcons.Close, contentDescription = null, size = BUTTON_ICON_SIZE)
                         Spacer(Modifier.width(8.dp))
                         Text("End")
                     }
@@ -292,6 +306,19 @@ private fun VoiceSwitch(
 
 /** As the map's own round buttons beside it. */
 private val VOICE_SWITCH_SIZE = 48.dp
+
+/** The banner's turn icon at the normal font size. */
+private val TURN_ICON_SIZE = 40.dp
+
+/** A button's icon beside its label, as Material's 18 dp at the normal font size. */
+private val BUTTON_ICON_SIZE = 18.sp
+
+/**
+ * This size grown in the ratio the user's font size grows text of [fontSize], an sp size (Android's
+ * font scale is non-linear: at 200 % 24 sp is drawn 36 dp tall, so a 40 dp icon beside it becomes 60 dp).
+ */
+@Composable
+private fun Dp.grownLike(fontSize: TextUnit): Dp = this * (with(LocalDensity.current) { fontSize.toDp() } / fontSize.value.dp)
 
 private fun GuidanceIcon.vector(directions: Directions): ImageVector =
     when (this) {
