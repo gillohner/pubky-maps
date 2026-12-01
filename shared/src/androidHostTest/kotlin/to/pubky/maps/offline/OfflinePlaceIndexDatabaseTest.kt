@@ -439,6 +439,52 @@ class OfflinePlaceIndexDatabaseTest {
     }
 
     @Test
+    fun aCommonWordsPlacesInViewAreReadBeyondTheNearestToTheCentre() {
+        // The upright zoom-14 view (1.3 km wide, 3 km tall). The word's nearest 400 to the centre
+        // are 10 in view near the centre and 390 of 500 just beside the view's sides; 60 more lie in view
+        // near its top and bottom, farther than all of those. 5,100 elsewhere make the word common,
+        // so the nearest are read in boxes, the box around the centre cut to the view for the view's.
+        // The nearest 400 reach past the view's sides, so they are not the view's nearest.
+        val view = GeoBox(west = 8.5329, south = 47.3636, east = 8.5505, north = 47.3902)
+        val area = zurich.copy(halfDiagonalMeters = 1_620.0, view = view)
+        val random = Random(37)
+
+        fun sign(i: Int) = if (i % 2 == 0) 1 else -1
+        val nearCentre = (0 until 10).map { i -> GeoPoint(47.3769 + sign(i) * 0.002, 8.5417 + (i - 5) * 0.0005 + i * 0.00001) }
+        val beside =
+            (0 until 500).map { i ->
+                GeoPoint(
+                    47.3769 + (random.nextDouble() - 0.5) * 0.006,
+                    8.5417 + sign(i) * (0.0090 + random.nextDouble() * 0.001),
+                )
+            }
+        val farInView =
+            (0 until 60).map { i ->
+                GeoPoint(
+                    47.3769 + sign(i) * (0.0110 + random.nextDouble() * 0.002),
+                    8.5417 + (random.nextDouble() - 0.5) * 0.008,
+                )
+            }
+        val elsewhere = (0 until 5_100).map { GeoPoint(47.0 + random.nextDouble() * 0.1, 8.0 + random.nextDouble() * 0.1) }
+        val all = nearCentre + beside + farInView + elsewhere
+        assertTrue((nearCentre + farInView).all(view::contains) && beside.none(view::contains))
+        val index = index()
+        index.replace("a", 0, all.asSequence().mapIndexed { i, p -> place("Bäckerei $i", p.lat, p.lon, osm = i.toLong() + 1) })
+
+        fun nearest(points: List<GeoPoint>) = points.sortedBy { distanceMeters(it, area.centre) }.take(30)
+        val inView = nearest(nearCentre + farInView)
+        assertTrue(inView.count { it in farInView } == 20, "the view's nearest 30 are mostly beyond the nearest 400")
+        JdbcSqliteDriver("jdbc:sqlite:${File(dir, "offline-places.db").path}", Properties()).use { driver ->
+            val readEverything = SqlOfflinePlaceIndex(driver, io = Dispatchers.Unconfined, boxFrom = Long.MAX_VALUE)
+            for ((how, search) in listOf("in boxes" to index, "through the word's index" to readEverything)) {
+                val found = runBlocking { search.search("bäckerei", area) }!!.map { it.point }
+                assertEquals(inView, found.take(30), how)
+                assertEquals(nearest(beside), found.drop(30), how)
+            }
+        }
+    }
+
+    @Test
     fun aCityOfPlacesIsSearchedWellUnderATenthOfASecond() {
         val index = index()
         val places =
