@@ -141,10 +141,10 @@ Settings:
   places use the Pinakes and Nexus lists the same way, the offline areas' place details the
   Overpass list, directions the Valhalla list, map notes the OpenStreetMap API list, and a place
   page's street-level photos the Panoramax list.
-- **What is stored online:** per kind of data (bookmarks, home and work, collections, check-ins, tracks,
-  location history, photo locations) phone only, homeserver private or public. Tags and reviews are
-  public by nature. Bookmarks, collections and photo locations follow the choices; the other kinds are
-  not stored by the app yet.
+- **What is stored online:** per kind of data the app has (bookmarks, collections, photo locations)
+  phone only, homeserver private or public; tags and posts are public by nature. Kinds the app does
+  not have (home and work, check-ins, tracks, location history) are not listed, since a choice for
+  them would change nothing; a choice stored for them stays in the settings file.
 - **Open in other apps:** a switch per app a place can be opened in from the place page's Open in
   menu (`links/OpenIn.kt` builds the list).
 - **Follow local rules:** hides features a country forbids (stored; no feature has a rule yet).

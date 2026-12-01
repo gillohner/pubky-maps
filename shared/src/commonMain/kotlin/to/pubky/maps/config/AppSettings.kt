@@ -21,8 +21,9 @@ enum class StorageChoice(
 
 /**
  * A kind of data the user makes, with the places it can be kept and where it goes until the user
- * chooses. The reasons for each default are in the project's decision log; in short: nothing is
- * public until the user says so, and data that shows where someone lives or goes stays on the phone.
+ * chooses; [inApp] says which kinds Pubky Maps has. The reasons for each default are in the project's
+ * decision log; in short: nothing is public until the user says so, and data that shows where someone
+ * lives or goes stays on the phone.
  */
 enum class DataKind(
     val key: String,
@@ -49,6 +50,17 @@ enum class DataKind(
 
     /** True when the user can choose; false for kinds that are public by nature. */
     val hasChoice: Boolean get() = choices.size > 1
+
+    /**
+     * True when Pubky Maps makes or keeps this kind of data. "What is stored online" lists only these:
+     * a choice for data the app does not have would change nothing. The others keep a stored choice.
+     */
+    val inApp: Boolean
+        get() =
+            when (this) {
+                SavedPlaces, Lists, PhotoLocations, Tags, ReviewsAndPosts -> true
+                HomeAndWork, CheckIns, RecordedTracks, LocationHistory -> false
+            }
 
     companion object {
         fun fromKey(key: String): DataKind? = entries.firstOrNull { it.key == key }
