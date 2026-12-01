@@ -26,7 +26,8 @@ Google Maps lists them on a stop's page.
 
 - Up to six departures. Each has its line ("S2", "IR 36", "Tram 3", "Bus 31"), where it goes, its
   time by the timetable with the minutes it is late in red ("12:03 +3"), its platform, and in how
-  many minutes it leaves ("Now" within the minute; none for an hour or more ahead).
+  many minutes it leaves ("Now" in the clock minute it leaves; none for an hour or more ahead).
+- The times are Swiss time, as on the stop's signs, also on a phone set to another time zone.
 - Each departure is one TalkBack stop that says all of it.
 - A stop with no departure left in its answer says "No departures soon".
 - Under the list: "Timetable: opentransportdata.swiss", which opens its terms.

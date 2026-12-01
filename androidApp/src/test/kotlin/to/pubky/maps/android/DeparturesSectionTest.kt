@@ -47,7 +47,7 @@ class DeparturesSectionTest {
     @get:Rule
     val compose = createComposeRule()
 
-    /** 2026-11-25 12:00 UTC. */
+    /** 2026-11-25 12:00 UTC, 13:00 in Zürich. */
     private val now = 1_795_608_000L
 
     private val context =
@@ -86,7 +86,10 @@ class DeparturesSectionTest {
 
     private val opened = ArrayList<String>()
 
-    private fun show(state: DeparturesState?) {
+    private fun show(
+        state: DeparturesState?,
+        context: PlacePageContext = this.context,
+    ) {
         val actions =
             PlacePageActions(
                 onClose = {},
@@ -107,13 +110,24 @@ class DeparturesSectionTest {
     fun eachDepartureNotYetGoneIsOneStopSayingLineDestinationTimeDelayPlatformAndMinutes() {
         show(DeparturesState(stop, board, loading = false))
         compose.onNodeWithText("Departures").assertExists()
-        compose.onNodeWithContentDescription("Tram 3 to Zürich, Klusplatz at 12:02, 2 minutes late, platform B, in 4 min").assertExists()
-        compose.onNodeWithContentDescription("Bus 31 to Zürich, Kienastenwies at 12:05, in 5 min").assertExists()
+        compose.onNodeWithContentDescription("Tram 3 to Zürich, Klusplatz at 13:02, 2 minutes late, platform B, in 4 min").assertExists()
+        compose.onNodeWithContentDescription("Bus 31 to Zürich, Kienastenwies at 13:05, in 5 min").assertExists()
         // Its lines are part of that one stop, not stops of their own; the one gone two minutes ago is not listed.
         compose.onAllNodesWithText("Zürich, Klusplatz").assertCountEquals(0)
         compose.onAllNodesWithContentDescription("Tram 3 to Zürich, Albisrieden", substring = true).assertCountEquals(0)
         // The page calls the stop as the map does; the timetable's name says which stop these are.
         compose.onNodeWithText("From Zürich, Bahnhofplatz/HB").assertExists()
+    }
+
+    @Test
+    fun theTimesAreTheTimetablesInZurichWhateverThePhonesZone() {
+        // The page's context is in UTC (an hour behind Zürich in November); a phone set to New York
+        // reads the same times too, as on the stop's signs, and the same minutes until each leaves.
+        show(DeparturesState(stop, board, loading = false), context.copy(timeZone = TimeZone.of("America/New_York")))
+        compose.onNodeWithText("13:05", useUnmergedTree = true).assertExists()
+        compose.onNodeWithContentDescription("Bus 31 to Zürich, Kienastenwies at 13:05, in 5 min").assertExists()
+        compose.onAllNodesWithText("07:05", useUnmergedTree = true).assertCountEquals(0)
+        compose.onAllNodesWithText("12:05", useUnmergedTree = true).assertCountEquals(0)
     }
 
     @Test
@@ -127,7 +141,7 @@ class DeparturesSectionTest {
     fun departuresKeptThroughAnOutageSayTheyAreNotUpdated() {
         show(DeparturesState(stop, board, loading = false, failed = true))
         compose.onNodeWithText("Not updated: can't reach the timetable").assertExists()
-        compose.onNodeWithContentDescription("Bus 31 to Zürich, Kienastenwies at 12:05, in 5 min").assertExists()
+        compose.onNodeWithContentDescription("Bus 31 to Zürich, Kienastenwies at 13:05, in 5 min").assertExists()
     }
 
     @Test
