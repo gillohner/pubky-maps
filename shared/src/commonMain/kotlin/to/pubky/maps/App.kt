@@ -436,7 +436,6 @@ private fun AppNavigation(
                 onOpenServers = { navController.open(ServersDestination) },
                 onOpenStoredOnline = { navController.open(StoredOnlineDestination) },
                 onOpenOpenIn = { navController.open(OpenInAppsDestination) },
-                onFollowLocalRulesChange = { on -> update { it.copy(followLocalRules = on) } },
                 onThemeChange = { choice -> update { it.copy(theme = choice) } },
                 onOpenLicences = { navController.open(LicencesDestination) },
                 onBack = back,

@@ -149,7 +149,6 @@ class ScreenshotTest {
             onOpenServers = {},
             onOpenStoredOnline = {},
             onOpenOpenIn = {},
-            onFollowLocalRulesChange = {},
             onThemeChange = {},
             onOpenLicences = {},
             onBack = {},

@@ -185,7 +185,6 @@ class NotesWaitingTest {
         onOpenServers = {},
         onOpenStoredOnline = {},
         onOpenOpenIn = {},
-        onFollowLocalRulesChange = {},
         onThemeChange = {},
         onOpenLicences = {},
         onBack = {},
