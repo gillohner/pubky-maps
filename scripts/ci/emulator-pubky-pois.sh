@@ -165,33 +165,43 @@ print(sum(float(subprocess.check_output([sys.executable, "-I", f"{here}/png_stat
 
 # expect_name_wins SHADE NAME: the name is drawn (expect_name) and the base map's labels in its way
 # gave way: the highlight is placed before every label of the base map (MapPubkyPois.kt), so a road
-# name ('Wühre' and 'Storchengasse' cross the row) or a point's name or icon there is left out. The
-# CI emulator draws the base map's names with no green (the green channel of a layer with no icon
-# colour, see expect_name): Liberty's come out ~#b00080 and #600060, OpenFreeMap Dark's ~#400040;
-# the highlight's own teal, also as this emulator draws it (#00005c, #4d00ac), has more blue than 1.5
-# times its red and is not counted. Counted in the name's row: a map whose labels gave way had 0 %
-# (light and dark); one that drew 'Wühre' and 'Storchengasse' over or instead of the name 1.3-3.2 %.
-# The bar is 0.2 %.
+# name ('Wühre' and 'Storchengasse' cross the row) or a point's name there is left out. Only label
+# colours are counted, not the base map's icons. The CI emulator draws the base map's names with no
+# green (the green channel of a layer with no icon colour, see expect_name): Liberty's come out
+# ~#b00080 and #600060, OpenFreeMap Dark's ~#400040 to #900090; the highlight's name has its icon
+# colour's green (#00895c, #4d89ac) and is not counted, nor are roads, buildings, water or icons.
+# Counted in the name's row: a map whose labels gave way had 0 % (light and dark); one that drew
+# 'Wühre', 'Storchengasse' or 'Café Wühre' over or instead of the name 1.3-4.5 %. The bar is 0.2 %.
+# The same colours have to cover some of the whole map (0.1 %; the settled maps had 1-2.5 %): a renderer
+# that draws the labels in their own colours would otherwise pass this check unseen.
 expect_name_wins() {
-    local share
+    local shares row map
     expect_name "$1" "$2"
-    share=$(python3 -I -c '
+    shares=$(python3 -I -c '
 import sys
 sys.path.insert(0, sys.argv[1])
 import png_stats
 width, height, bpp, rows = png_stats.read_png(sys.argv[2])
-base = total = 0
-for y in range(int(0.515 * height), int(0.533 * height)):
-    row = rows[y]
-    for x in range(int(0.36 * width), int(0.64 * width)):
-        r, g, b = row[x * bpp : x * bpp + 3]
-        total += 1
-        base += g <= 0x20 and r >= 0x30 and b >= 0x30 and b <= 1.5 * r
-print(f"{base / total:.4f}")
+def label(px):
+    r, g, b = px
+    return g <= 0x20 and r >= 0x30 and b >= 0x30
+def share(left, top, right, bottom, step):
+    hits = total = 0
+    for y in range(int(top * height), int(bottom * height), step):
+        row = rows[y]
+        for x in range(int(left * width), int(right * width), step):
+            total += 1
+            hits += label(row[x * bpp : x * bpp + 3])
+    return hits / total
+# The name row, and the map between the search bar and the attribution.
+print(f"{share(0.36, 0.515, 0.64, 0.533, 1):.4f} {share(0, 0.1, 1, 0.94, 2):.4f}")
 ' "$here" "$out/$2.png") || fail "png_stats could not read $2.png"
-    echo "$2: base map label share in the name's row $share"
-    python3 -I -c "import sys; sys.exit(0 if float(sys.argv[1]) <= 0.002 else 1)" "$share" ||
-        fail "the base map's labels do not give way to the Conditorei Schober's name ($2; share of their colours in its row: $share)"
+    read -r row map <<< "$shares"
+    echo "$2: base map label share in the name's row $row, on the map $map"
+    python3 -I -c "import sys; sys.exit(0 if float(sys.argv[1]) >= 0.001 else 1)" "$map" ||
+        fail "the base map's labels are not drawn in the colours this check counts ($2; their share of the map: $map)"
+    python3 -I -c "import sys; sys.exit(0 if float(sys.argv[1]) <= 0.002 else 1)" "$row" ||
+        fail "the base map's labels do not give way to the Conditorei Schober's name ($2; share of their colours in its row: $row)"
 }
 
 # expect_dense NAME: the base map's own points of interest are drawn from zoom 16 (PoiDensity.kt),
