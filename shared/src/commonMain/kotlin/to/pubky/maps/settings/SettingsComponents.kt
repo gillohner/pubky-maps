@@ -25,10 +25,12 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import to.pubky.maps.ui.AppIcons
 
@@ -161,3 +163,56 @@ internal fun Badge(
         )
     }
 }
+
+/**
+ * A row's [title] with its [badge] ("Public", "Synonym") at the end of the title's line while the
+ * title fits beside it on one line, else under the title. A list row takes it as its headline, not
+ * the badge as trailing content, so the row's supporting text keeps the row's full width: a trailing
+ * badge would take its width from every line of that text, at a large font most of each line.
+ */
+@Composable
+internal fun TitleWithBadge(
+    title: String,
+    badge: String,
+    modifier: Modifier = Modifier,
+) {
+    Layout(
+        content = {
+            Text(title)
+            Badge(badge)
+        },
+        modifier = modifier,
+    ) { measurables, constraints ->
+        val (titleText, badgeBox) = measurables
+        val badgePlaceable = badgeBox.measure(constraints.copy(minWidth = 0, minHeight = 0))
+        val titleWidth = titleText.maxIntrinsicWidth(constraints.maxHeight)
+        val gap = BadgeGap.roundToPx()
+        val width =
+            if (constraints.hasBoundedWidth) constraints.maxWidth else titleWidth + gap + badgePlaceable.width
+        val room = width - gap - badgePlaceable.width
+        if (titleWidth <= room) {
+            val titlePlaceable = titleText.measure(Constraints(maxWidth = room))
+            val height = maxOf(titlePlaceable.height, badgePlaceable.height)
+            layout(width, height) {
+                titlePlaceable.placeRelative(0, Alignment.CenterVertically.align(titlePlaceable.height, height))
+                badgePlaceable.placeRelative(
+                    width - badgePlaceable.width,
+                    Alignment.CenterVertically.align(badgePlaceable.height, height),
+                )
+            }
+        } else {
+            val titlePlaceable = titleText.measure(Constraints(maxWidth = width))
+            val under = BadgeUnderTitle.roundToPx()
+            layout(width, titlePlaceable.height + under + badgePlaceable.height) {
+                titlePlaceable.placeRelative(0, 0)
+                badgePlaceable.placeRelative(0, titlePlaceable.height + under)
+            }
+        }
+    }
+}
+
+/** The least room between a title and the badge on its line. */
+private val BadgeGap = 8.dp
+
+/** The room between a title and the badge under it, as a server row's badge under its address. */
+private val BadgeUnderTitle = 4.dp

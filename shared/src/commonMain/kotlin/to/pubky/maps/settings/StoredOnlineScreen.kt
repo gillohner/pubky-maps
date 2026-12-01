@@ -49,9 +49,10 @@ fun StoredOnlineScreen(
             item {
                 val choice = settings.storage(kind)
                 ListItem(
-                    headlineContent = { Text(kind.title) },
+                    headlineContent = {
+                        if (choice == StorageChoice.Public) TitleWithBadge(kind.title, PUBLIC_BADGE) else Text(kind.title)
+                    },
                     supportingContent = { Text("${choice.title}. ${choice.explanation}") },
-                    trailingContent = if (choice == StorageChoice.Public) ({ Badge("Public") }) else null,
                     modifier = Modifier.clickable(onClickLabel = "Change") { choosingKey = kind.key },
                 )
             }
@@ -60,9 +61,8 @@ fun StoredOnlineScreen(
         for (kind in DataKind.entries.filter { it.inApp && !it.hasChoice }) {
             item {
                 ListItem(
-                    headlineContent = { Text(kind.title) },
+                    headlineContent = { TitleWithBadge(kind.title, PUBLIC_BADGE) },
                     supportingContent = { Text(PUBLIC_BY_NATURE) },
-                    trailingContent = { Badge("Public") },
                     modifier = Modifier.semantics(mergeDescendants = true) {},
                 )
             }

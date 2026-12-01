@@ -54,9 +54,8 @@ private fun ServiceRow(
             if (!settings.isDefaultServerList(service)) append(". Changed by you")
         }
     ListItem(
-        headlineContent = { Text(service.title) },
+        headlineContent = { if (usesSynonym) TitleWithBadge(service.title, SYNONYM_BADGE) else Text(service.title) },
         supportingContent = { Text(summary) },
-        trailingContent = if (usesSynonym) ({ Badge(SYNONYM_BADGE) }) else null,
         modifier = Modifier.clickable(onClickLabel = "Open", onClick = onClick),
     )
 }
