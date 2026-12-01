@@ -161,12 +161,16 @@ private fun PlaceholderRow() {
     }
 }
 
-/** When a departure leaves, as "Now" (within the minute) or "7 min"; null an hour or more ahead, where its time says it. */
+/**
+ * When a departure leaves, as "Now" (in the minute it leaves) or "7 min"; null an hour or more ahead,
+ * where its time says it. The minutes are those between the clock times, as the stop's signs count
+ * them: at 14:05:40 the 14:07 tram leaves in 2 min, as it does at 14:05:00.
+ */
 internal fun minutesUntil(
     departure: Departure,
     nowSeconds: Long,
 ): String? {
-    val minutes = (departure.expected - nowSeconds) / 60
+    val minutes = departure.expected.floorDiv(60) - nowSeconds.floorDiv(60)
     return when {
         minutes <= 0 -> "Now"
         minutes < 60 -> "$minutes min"

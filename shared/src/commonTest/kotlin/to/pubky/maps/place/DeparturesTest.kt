@@ -159,15 +159,20 @@ class DeparturesTest {
             StopBoard(
                 "Zürich HB",
                 listOf(
-                    Departure("S2", "Ziegelbrücke", 1000),
-                    Departure("S7", "Winterthur", 1060, delay = 5),
-                    Departure("S14", "Affoltern am Albis", 1100),
-                    Departure("S19", "Effretikon", 900),
+                    Departure("S2", "Ziegelbrücke", 1020),
+                    Departure("S7", "Winterthur", 1080, delay = 5),
+                    Departure("S14", "Affoltern am Albis", 1140),
+                    Departure("S19", "Effretikon", 960),
                 ) + (1..10).map { Departure("S$it", "Uster", 2000L + it) },
             )
-        val shown = shownDepartures(board, nowSeconds = 1050)
+        val shown = shownDepartures(board, nowSeconds = 1070)
         // S2 left 50 s ago: still this minute. S19 is gone. S7 leaves 5 minutes late, after S14.
         assertEquals(listOf("S2", "S14", "S7", "S1", "S2", "S3"), shown.map { it.line })
+        // Once the next minute of the clock begins, S2 is gone, as its "Now" is: also a time with seconds.
+        assertEquals("S14", shownDepartures(board, nowSeconds = 1080).first().line)
+        val halfPast = StopBoard("Zürich HB", listOf(Departure("Tram 4", "Tiefenbrunnen", 1050)))
+        assertEquals(listOf("Tram 4"), shownDepartures(halfPast, nowSeconds = 1079).map { it.line })
+        assertEquals(emptyList(), shownDepartures(halfPast, nowSeconds = 1080))
         assertEquals(MAX_DEPARTURES_SHOWN, shown.size)
     }
 
@@ -178,8 +183,13 @@ class DeparturesTest {
         val s2 = Departure("S2", "Ziegelbrücke", 1796132820, delay = 2, platform = "32")
         assertEquals("14:47", clockTime(s2.planned, zone))
         assertEquals("5 min", minutesUntil(s2, 1796132820 - 3 * 60))
-        assertEquals("Now", minutesUntil(s2, 1796132820 + 2 * 60 - 30))
         assertNull(minutesUntil(s2, 1796132820 - 70 * 60))
+        // The minutes between the clock times, whatever second of the minute it is: at 14:45:40 and
+        // at 14:45:00 the S2 expected at 14:49 leaves in 4 min, and at 14:49:30 it leaves now.
+        assertEquals("4 min", minutesUntil(s2, 1796132820 - 2 * 60 + 40))
+        assertEquals("4 min", minutesUntil(s2, 1796132820 - 2 * 60))
+        assertEquals("1 min", minutesUntil(s2, 1796132820 + 60 + 59))
+        assertEquals("Now", minutesUntil(s2, 1796132820 + 2 * 60 + 30))
         assertEquals(
             "S2 to Ziegelbrücke at 14:47, 2 minutes late, platform 32, in 5 min",
             departureDescription(s2, 1796132820 - 3 * 60, zone),

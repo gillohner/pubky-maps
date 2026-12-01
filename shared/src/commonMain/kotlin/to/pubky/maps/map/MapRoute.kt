@@ -989,12 +989,7 @@ private fun rememberMapSearch(
     // The clock ticks only while a row has hours to say open or closed by.
     val now =
         if (state.results.any { it.openingHours != null }) {
-            val instant by produceState(Clock.System.now()) {
-                while (true) {
-                    delay(CLOCK_TICK_MS)
-                    value = Clock.System.now()
-                }
-            }
+            val instant by remember { minuteClock() }.collectAsStateWithLifecycle(Clock.System.now())
             instant.toLocalDateTime(TimeZone.currentSystemDefault())
         } else {
             null
@@ -1128,12 +1123,7 @@ private fun rememberPlacePage(
             ?.collectAsStateWithLifecycle()
             ?.value
     var stop by rememberSaveable(shown?.place?.uri) { mutableStateOf(shown?.initialStop ?: SheetStop.Peek) }
-    val now by produceState(Clock.System.now()) {
-        while (true) {
-            delay(CLOCK_TICK_MS)
-            value = Clock.System.now()
-        }
-    }
+    val now by remember { minuteClock() }.collectAsStateWithLifecycle(Clock.System.now())
     if (shown == null) return null
     SystemBack { shown.onClose() }
     val page = pageState?.takeIf { it.place.uri == shown.place.uri } ?: PlacePageState(shown.place)
@@ -1321,9 +1311,6 @@ internal fun placeWriteActions(
         busy = own.busy,
     )
 }
-
-/** The place page's clock moves on once a minute (open now, post ages). */
-private const val CLOCK_TICK_MS = 60_000L
 
 /** A phone screen's half diagonal in dp, for a map whose size is not known yet. */
 private const val FALLBACK_HALF_DIAGONAL_DP = 500.0
