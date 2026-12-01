@@ -50,7 +50,11 @@ data class GuidanceUi(
     /** Asks for a new route from the user's position at once: off the route, also after a new route was not found. */
     val onRouteAgain: () -> Unit,
     val onEnd: () -> Unit,
-    /** The routing server's credits and the link to report a map error, as under the route on its card. */
+    /**
+     * The routing server's credits and the link to report a map error, as under the route on its card;
+     * all shown by [GuidanceBar]. Over the map, the guidance overlay hands it only those the map's
+     * credit line under it lacks ([creditsBesideMap]).
+     */
     val credits: List<AttributionLink>,
     /** Whether guidance speaks ([VoicePrompts]); null where the phone cannot speak, which shows no voice button. */
     val voice: Boolean? = null,
@@ -246,6 +250,19 @@ fun GuidanceBar(
         }
     }
 }
+
+/**
+ * The route's [credits] that the map's own credit line ([mapCredits]) does not show already (the
+ * same name and address). Guidance draws that line right under its bar, so OpenStreetMap's credit, which both
+ * name, shows once and the bar keeps the routing server and Report a map error (FOSSGIS' terms ask
+ * for the OSM credit and that link on screen, not for the credit twice). Google Maps' and CoMaps'
+ * navigation show no credits on their bars; the route card keeps them all, as a place sheet at its
+ * top stop covers the map's line.
+ */
+fun creditsBesideMap(
+    credits: List<AttributionLink>,
+    mapCredits: List<AttributionLink>,
+): List<AttributionLink> = credits.filterNot { it in mapCredits }
 
 /** Guidance's voice on or off: TalkBack reads it as the switch "Voice guidance", on or off. */
 @Composable

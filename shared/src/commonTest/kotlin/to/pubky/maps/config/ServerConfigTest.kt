@@ -85,4 +85,11 @@ class ServerConfigTest {
         for (service in Service.entries) assertEquals(service, Service.fromKey(service.key))
         assertEquals(null, Service.fromKey("not_a_service"))
     }
+
+    @Test
+    fun aCreditLineKeepsTheCopyrightSignWithWhatItCredits() {
+        assertEquals("©\u00A0OpenStreetMap contributors", ServerDefaults.openStreetMap.lineLabel)
+        assertEquals("©\u00A0OpenMapTiles", AttributionLink("© OpenMapTiles", "https://www.openmaptiles.org/").lineLabel)
+        assertEquals("Routing: Valhalla by FOSSGIS", ServerDefaults.fossgisRouting.lineLabel)
+    }
 }

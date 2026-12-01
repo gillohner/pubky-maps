@@ -1,8 +1,11 @@
 package to.pubky.maps.routing
 
 import kotlinx.datetime.TimeZone
+import to.pubky.maps.config.AttributionLink
+import to.pubky.maps.config.ServerDefaults
 import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.map.arrivalText
+import to.pubky.maps.map.routeCredits
 import to.pubky.maps.search.Fixtures
 import to.pubky.maps.search.formatDistance
 import kotlin.test.Test
@@ -184,5 +187,26 @@ class GuidanceTest {
         val a = route.points[i]
         val b = route.points[i + 1]
         return GeoPoint(a.lat + t * (b.lat - a.lat), a.lon + t * (b.lon - a.lon))
+    }
+
+    @Test
+    fun theBarOverTheMapLeavesOutTheCreditsTheMapsLineShows() {
+        val map =
+            ServerDefaults.lists
+                .mapStyles(darkTheme = false)
+                .first()
+                .attribution
+        assertEquals(
+            listOf(ServerDefaults.fossgisRouting, ServerDefaults.fixTheMap),
+            creditsBesideMap(routeCredits(ServerDefaults.lists, null), map),
+        )
+        // A routing server the user added credits OpenStreetMap alone, which the map's line shows.
+        val own = listOf(ServerDefaults.openStreetMap, ServerDefaults.fixTheMap)
+        assertEquals(listOf(ServerDefaults.fixTheMap), creditsBesideMap(own, map))
+        assertEquals(own, creditsBesideMap(own, emptyList()))
+        // A routing server on the map style's own server keeps its name in the bar.
+        val host = "https://maps.example.org"
+        val routing = AttributionLink("My routing", host)
+        assertEquals(listOf(routing), creditsBesideMap(listOf(routing), listOf(AttributionLink("My map", host))))
     }
 }

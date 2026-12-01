@@ -1,6 +1,7 @@
 package to.pubky.maps.android
 
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import kotlinx.datetime.LocalDate
@@ -15,6 +16,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import to.pubky.maps.config.ServerDefaults
 import to.pubky.maps.links.GeoPoint
+import to.pubky.maps.map.MapScreen
 import to.pubky.maps.map.routeCredits
 import to.pubky.maps.place.PlaceHeader
 import to.pubky.maps.place.PlacePageActions
@@ -37,7 +39,7 @@ import to.pubky.maps.ui.PubkyMapsTheme
 /**
  * Start on a found route's card (only for a route from the user's position to the place), and what
  * the guidance banner and bar do: End, Find a new route off the route, Re-centre once the user moved
- * the map, the routing server's credits.
+ * the map, the routing server's credits (over the map, only those its credit line lacks).
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(qualifiers = "w412dp-h915dp")
@@ -122,6 +124,7 @@ class GuidanceViewsTest {
         following: Boolean,
         rerouting: Boolean = false,
         noNewRoute: RouteStatus? = null,
+        overMap: Boolean = false,
     ) {
         compose.setContent {
             PubkyMapsTheme(darkTheme = false) {
@@ -146,9 +149,24 @@ class GuidanceViewsTest {
                         onEnd = { ended++ },
                         credits = routeCredits(ServerDefaults.lists, found.server),
                     )
-                androidx.compose.foundation.layout.Column {
-                    GuidanceBanner(ui)
-                    GuidanceBar(ui)
+                if (overMap) {
+                    MapScreen(
+                        attribution =
+                            ServerDefaults.lists
+                                .mapStyles(darkTheme = false)
+                                .first()
+                                .attribution,
+                        mapUnavailable = false,
+                        onRetryMap = {},
+                        onMyLocation = {},
+                        onOpenSettings = {},
+                        guidance = ui,
+                    ) {}
+                } else {
+                    androidx.compose.foundation.layout.Column {
+                        GuidanceBanner(ui)
+                        GuidanceBar(ui)
+                    }
                 }
             }
         }
@@ -170,7 +188,15 @@ class GuidanceViewsTest {
     @Test
     fun theBarCreditsTheRoutingServerAndNamesReportAMapError() {
         guiding(onTheWay, following = true)
-        compose.onNodeWithText("Routing: Valhalla by FOSSGIS · © OpenStreetMap contributors · Report a map error").assertExists()
+        compose.onNodeWithText("Routing: Valhalla by FOSSGIS · ©\u00A0OpenStreetMap contributors · Report a map error").assertExists()
+    }
+
+    @Test
+    fun overTheMapTheBarLeavesOpenStreetMapsCreditToTheMapsLineUnderIt() {
+        guiding(onTheWay, following = true, overMap = true)
+        compose.onNodeWithText("Routing: Valhalla by FOSSGIS · Report a map error").assertExists()
+        compose.onNodeWithText("OpenFreeMap  ©\u00A0OpenMapTiles  ©\u00A0OpenStreetMap contributors").assertExists()
+        assertEquals(1, compose.onAllNodesWithText("OpenStreetMap contributors", substring = true).fetchSemanticsNodes().size)
     }
 
     @Test
@@ -190,7 +216,7 @@ class GuidanceViewsTest {
         compose.onNodeWithText("You're about 120 m off the route").assertExists()
         compose.onNodeWithText("Find a new route").assertDoesNotExist()
         compose.onNodeWithText("3 min · 900 m").assertExists()
-        compose.onNodeWithText("Routing: Valhalla by FOSSGIS · © OpenStreetMap contributors · Report a map error").assertExists()
+        compose.onNodeWithText("Routing: Valhalla by FOSSGIS · ©\u00A0OpenStreetMap contributors · Report a map error").assertExists()
     }
 
     @Test
