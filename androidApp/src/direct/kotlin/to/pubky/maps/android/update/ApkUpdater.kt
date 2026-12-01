@@ -44,6 +44,26 @@ private const val KEY_PENDING = "pending_version_code"
 private const val KEY_PROMPTED = "prompted_version_code"
 private const val KEY_FOUND = "found_feed"
 
+private const val DAMAGED = "The downloaded file arrived damaged or changed on its way, so nothing was installed."
+private const val NOT_SAVED = "The download could not be kept on this phone, so nothing was installed."
+
+/**
+ * Why an update was not installed: [reason] for the log (sizes, SHA-256, HTTP status), [dialog] in
+ * the user's words.
+ */
+private class Refusal(
+    val reason: String,
+    val dialog: UpdateDialog.NotInstalled,
+) {
+    companion object {
+        /** A refusal another download may avoid (it broke off, arrived damaged): the dialog offers Try again. */
+        fun retry(
+            reason: String,
+            message: String,
+        ) = Refusal(reason, UpdateDialog.NotInstalled(message, canRetry = true))
+    }
+}
+
 /** What Android reads from an APK file: its package and versionCode. */
 data class ArchiveFacts(
     val packageName: String,
@@ -291,10 +311,10 @@ class ApkUpdater(
         downloadJob =
             scope.launch {
                 previous?.join()
-                val problem = download(feed, update)
-                if (problem != null) {
-                    Log.w(TAG, "updates: not installed: $problem")
-                    mutableState.update { it.copy(dialog = UpdateDialog.NotInstalled(problem)) }
+                val refusal = download(feed, update)
+                if (refusal != null) {
+                    Log.w(TAG, "updates: not installed: ${refusal.reason}")
+                    mutableState.update { it.copy(dialog = refusal.dialog) }
                 } else {
                     mutableState.update { it.copy(dialog = null) }
                     handOff()
@@ -306,7 +326,7 @@ class ApkUpdater(
     private suspend fun download(
         feed: UpdateFeed,
         update: AvailableUpdate,
-    ): String? {
+    ): Refusal? {
         val file = File(updatesDir, "pubky-maps-${feed.versionCode}.apk")
         val part = File(updatesDir, "${file.name}.part")
         verified = null
@@ -324,7 +344,10 @@ class ApkUpdater(
                     }
                 }
             }
-            val problem = withContext(io) { checkApk(part, feed) ?: if (part.renameTo(file)) null else "The download could not be saved." }
+            val problem =
+                withContext(io) {
+                    checkApk(part, feed) ?: if (part.renameTo(file)) null else Refusal.retry("could not rename ${part.name}", NOT_SAVED)
+                }
             if (problem == null) {
                 keep = true
                 verified = file to feed
@@ -335,12 +358,17 @@ class ApkUpdater(
             Log.w(TAG, "updates: download failed", e)
             // A newer build replaced it (edge removes the APKs of older builds): only a new check helps.
             if (e.code == 404 || e.code == 410) {
-                return "Pubky Maps ${update.versionName} is no longer on the update server. Check for updates to get the newest version."
+                return Refusal(
+                    "HTTP ${e.code}",
+                    UpdateDialog.NotInstalled(
+                        "Pubky Maps ${update.versionName} is no longer on the update server. Check for updates to get the newest version.",
+                    ),
+                )
             }
-            return "The download of ${update.versionName} failed. Try again later."
+            return Refusal.retry("HTTP ${e.code}", "The update server had a problem with the download of ${update.versionName}.")
         } catch (e: IOException) {
             Log.w(TAG, "updates: download failed", e)
-            return "The download of ${update.versionName} failed. Check your connection and try again."
+            return Refusal.retry(e.javaClass.simpleName, "The download of ${update.versionName} broke off. Check your connection.")
         } finally {
             // Also when cancelled: no partial or refused file stays in the cache.
             withContext(NonCancellable + io) {
@@ -350,15 +378,22 @@ class ApkUpdater(
         }
     }
 
-    /** The file is the one the signed feed names, and Android reads it as the right package and version. */
+    /**
+     * Null when the file is the one the signed feed names and Android reads it as the right package and
+     * version. A file that is not the one named arrived damaged or changed on its way: another download may
+     * bring the right one. A named file that is another app or version will be the same next time.
+     */
     private fun checkApk(
         file: File,
         feed: UpdateFeed,
-    ): String? {
-        checkDownload(file, feed.apk.size, feed.apk.sha256)?.let { return it }
+    ): Refusal? {
+        checkDownload(file, feed.apk.size, feed.apk.sha256)?.let { return Refusal.retry(it, DAMAGED) }
         val facts = platform.readArchive(file)
         if (facts?.packageName != installed.appId || facts.versionCode != feed.versionCode) {
-            return "The downloaded file is not Pubky Maps ${feed.versionName}. Nothing was installed."
+            return Refusal(
+                "the file reads as ${facts?.packageName} ${facts?.versionCode}",
+                UpdateDialog.NotInstalled("The downloaded file is not Pubky Maps ${feed.versionName}. Nothing was installed."),
+            )
         }
         return null
     }
@@ -379,12 +414,12 @@ class ApkUpdater(
             return
         }
         scope.launch {
-            val problem = withContext(io) { if (file.exists()) checkApk(file, feed) else "The download is gone." }
+            val problem = withContext(io) { if (file.exists()) checkApk(file, feed) else Refusal.retry("${file.name} is gone", NOT_SAVED) }
             if (problem != null) {
                 verified = null
                 withContext(io) { file.delete() }
-                Log.w(TAG, "updates: not installed: $problem")
-                mutableState.update { it.copy(dialog = UpdateDialog.NotInstalled(problem)) }
+                Log.w(TAG, "updates: not installed: ${problem.reason}")
+                mutableState.update { it.copy(dialog = problem.dialog) }
                 return@launch
             }
             val activity = resumed.get()

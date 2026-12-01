@@ -292,7 +292,9 @@ def main():
         report["steps"]["tampered_version_code"] = version_code()
         if version_code() != OLD_CODE:
             failures.append(f"tampered APK: versionCode is {version_code()} afterwards, not {OLD_CODE}")
-        tap(find(is_("OK"), 30, "OK"), "OK")
+        # A file that came damaged may come right next time: the dialog offers Try again, and Not now closes it.
+        find(is_("Try again"), 30, "Try again on the refusal of the tampered APK")
+        tap(find(is_("Not now"), 30, "Not now"), "Not now")
 
         # 2b. The app stops and starts again the same day: the update found in 2 is ready at once, read
         # again from its kept signed feed, stays so while the start-up check confirms it (it runs while
