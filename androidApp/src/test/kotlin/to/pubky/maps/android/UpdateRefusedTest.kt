@@ -1,6 +1,7 @@
 package to.pubky.maps.android
 
 import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
@@ -16,7 +17,8 @@ import to.pubky.maps.update.UpdateDialogHost
 
 /**
  * An update that was not installed: when another download may work, the dialog offers Try again (it
- * installs anew) and Not now; when it would fail the same way, only OK.
+ * installs anew) and Not now; when the update is gone from the server, Check for updates and Not now;
+ * when it would fail the same way, only OK. The check started there shows in a dialog until it answers.
  */
 @RunWith(RobolectricTestRunner::class)
 class UpdateRefusedTest {
@@ -25,8 +27,9 @@ class UpdateRefusedTest {
 
     private var installs = 0
     private var dismissals = 0
+    private var checks = 0
 
-    private fun show(dialog: UpdateDialog.NotInstalled) {
+    private fun show(dialog: UpdateDialog) {
         compose.setContent {
             PubkyMapsTheme {
                 UpdateDialogHost(
@@ -35,6 +38,7 @@ class UpdateRefusedTest {
                     onOpenSettings = {},
                     onCancelDownload = {},
                     onDismiss = { dismissals++ },
+                    onCheckForUpdates = { checks++ },
                 )
             }
         }
@@ -42,7 +46,12 @@ class UpdateRefusedTest {
 
     @Test
     fun tryAgainDownloadsTheUpdateAnew() {
-        show(UpdateDialog.NotInstalled("The download of 0.1.0-edge.12 broke off. Check your connection.", canRetry = true))
+        show(
+            UpdateDialog.NotInstalled(
+                "The download of 0.1.0-edge.12 broke off. Check your connection.",
+                UpdateDialog.NotInstalled.Next.TryAgain,
+            ),
+        )
         compose.onNodeWithText("Try again").performClick()
         assertEquals(1, installs)
         assertEquals(0, dismissals)
@@ -51,7 +60,12 @@ class UpdateRefusedTest {
 
     @Test
     fun notNowClosesTheDialog() {
-        show(UpdateDialog.NotInstalled("The download of 0.1.0-edge.12 broke off. Check your connection.", canRetry = true))
+        show(
+            UpdateDialog.NotInstalled(
+                "The download of 0.1.0-edge.12 broke off. Check your connection.",
+                UpdateDialog.NotInstalled.Next.TryAgain,
+            ),
+        )
         compose.onNodeWithText("Not now").performClick()
         assertEquals(1, dismissals)
         assertEquals(0, installs)
@@ -65,5 +79,42 @@ class UpdateRefusedTest {
         compose.onNodeWithText("OK").performClick()
         assertEquals(1, dismissals)
         assertEquals(0, installs)
+    }
+
+    @Test
+    fun anUpdateGoneFromTheServerIsCheckedForFromTheDialog() {
+        show(
+            UpdateDialog.NotInstalled(
+                "Pubky Maps 0.1.0-edge.12 is no longer on the update server. A newer version may have replaced it.",
+                UpdateDialog.NotInstalled.Next.CheckForUpdates,
+            ),
+        )
+        compose.onAllNodesWithText("OK").assertCountEquals(0)
+        compose.onAllNodesWithText("Try again").assertCountEquals(0)
+        compose.onNodeWithText("Check for updates").performClick()
+        assertEquals(1, checks)
+        assertEquals(0, installs)
+        assertEquals(0, dismissals)
+    }
+
+    @Test
+    fun notNowClosesTheGoneUpdatesDialog() {
+        show(
+            UpdateDialog.NotInstalled(
+                "Pubky Maps 0.1.0-edge.12 is no longer on the update server. A newer version may have replaced it.",
+                UpdateDialog.NotInstalled.Next.CheckForUpdates,
+            ),
+        )
+        compose.onNodeWithText("Not now").performClick()
+        assertEquals(1, dismissals)
+        assertEquals(0, checks)
+    }
+
+    @Test
+    fun cancelClosesTheCheck() {
+        show(UpdateDialog.Checking)
+        compose.onNodeWithText("Checking for updates").assertIsDisplayed()
+        compose.onNodeWithText("Cancel").performClick()
+        assertEquals(1, dismissals)
     }
 }

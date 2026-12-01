@@ -433,7 +433,14 @@ class ScreenshotTest {
     @Composable
     private fun Update(dialog: UpdateDialog = UpdateDialog.Offer(update, installedVersionName = "0.1.0-edge.11")) {
         Map()
-        UpdateDialogHost(dialog = dialog, onInstall = {}, onOpenSettings = {}, onCancelDownload = {}, onDismiss = {})
+        UpdateDialogHost(
+            dialog = dialog,
+            onInstall = {},
+            onOpenSettings = {},
+            onCancelDownload = {},
+            onDismiss = {},
+            onCheckForUpdates = {},
+        )
     }
 
     @Test
@@ -453,7 +460,12 @@ class ScreenshotTest {
     private val refused =
         UpdateDialog.NotInstalled(
             "The downloaded file arrived damaged or changed on its way, so nothing was installed.",
-            canRetry = true,
+            UpdateDialog.NotInstalled.Next.TryAgain,
+        )
+    private val gone =
+        UpdateDialog.NotInstalled(
+            "Pubky Maps 0.1.0-edge.12 is no longer on the update server. A newer version may have replaced it.",
+            UpdateDialog.NotInstalled.Next.CheckForUpdates,
         )
 
     @Test
@@ -491,4 +503,16 @@ class ScreenshotTest {
 
     @Test
     fun updateRefusedTabletDark() = capture("update-refused", Device.Tablet, dark = true) { Update(refused) }
+
+    @Test
+    fun updateGonePhoneLight() = capture("update-gone", Device.Phone, dark = false) { Update(gone) }
+
+    @Test
+    fun updateGonePhoneDark() = capture("update-gone", Device.Phone, dark = true) { Update(gone) }
+
+    @Test
+    fun updateGoneTabletLight() = capture("update-gone", Device.Tablet, dark = false) { Update(gone) }
+
+    @Test
+    fun updateGoneTabletDark() = capture("update-gone", Device.Tablet, dark = true) { Update(gone) }
 }

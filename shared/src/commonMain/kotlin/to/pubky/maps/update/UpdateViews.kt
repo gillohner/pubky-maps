@@ -206,6 +206,7 @@ fun UpdateDialogHost(
     onOpenSettings: () -> Unit,
     onCancelDownload: () -> Unit,
     onDismiss: () -> Unit,
+    onCheckForUpdates: () -> Unit,
 ) {
     when (dialog) {
         is UpdateDialog.Offer -> {
@@ -256,14 +257,40 @@ fun UpdateDialogHost(
                 title = { Text("Update not installed") },
                 text = { Text(dialog.message) },
                 confirmButton = {
-                    // As Google Play's "Try again" after a failed download: one tap downloads it anew.
-                    if (dialog.canRetry) {
-                        TextButton(onClick = onInstall) { Text("Try again") }
-                    } else {
-                        TextButton(onClick = onDismiss) { Text("OK") }
+                    when (dialog.next) {
+                        // As Google Play's "Try again" after a failed download: one tap downloads it anew.
+                        UpdateDialog.NotInstalled.Next.TryAgain -> {
+                            TextButton(onClick = onInstall) { Text("Try again") }
+                        }
+
+                        // The check runs from here, instead of Settings > About > Check for updates.
+                        UpdateDialog.NotInstalled.Next.CheckForUpdates -> {
+                            TextButton(
+                                onClick = onCheckForUpdates,
+                            ) { Text("Check for updates") }
+                        }
+
+                        UpdateDialog.NotInstalled.Next.Close -> {
+                            TextButton(onClick = onDismiss) { Text("OK") }
+                        }
                     }
                 },
-                dismissButton = if (dialog.canRetry) ({ TextButton(onClick = onDismiss) { Text("Not now") } }) else null,
+                dismissButton =
+                    if (dialog.next != UpdateDialog.NotInstalled.Next.Close) {
+                        { TextButton(onClick = onDismiss) { Text("Not now") } }
+                    } else {
+                        null
+                    },
+            )
+        }
+
+        UpdateDialog.Checking -> {
+            AlertDialog(
+                onDismissRequest = onDismiss,
+                title = { Text("Checking for updates") },
+                text = { LinearProgressIndicator(Modifier.fillMaxWidth()) },
+                confirmButton = {},
+                dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
             )
         }
     }

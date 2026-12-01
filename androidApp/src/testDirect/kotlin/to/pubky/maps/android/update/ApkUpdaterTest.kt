@@ -427,27 +427,136 @@ class ApkUpdaterTest {
             assertFalse(kept.contains("0.0.1-probe.2"))
         }
 
+    /** A platform whose download of the update finds it gone from the server (HTTP 404). */
+    private fun goneFromTheServer() =
+        object : UpdatePlatform by FakePlatform(apk) {
+            override fun download(
+                url: String,
+                target: File,
+                expectedSize: Long,
+                onProgress: (Long) -> Unit,
+            ): Long = throw HttpStatusException(404, "example.org")
+        }
+
+    /** Checks, taps Install on the offer and gets the update's download refused as gone from the server. */
+    private fun TestScope.refusedAsGone(updater: ApkUpdater): UpdateDialog.NotInstalled {
+        updater.checkNow()
+        advanceUntilIdle()
+        updater.install()
+        advanceUntilIdle()
+        return updater.state.value.dialog as UpdateDialog.NotInstalled
+    }
+
     @Test
-    fun aDownloadGoneFromTheServerSaysToCheckAgain() =
+    fun aDownloadGoneFromTheServerOffersToCheckForUpdates() =
         runTest {
-            val platform =
-                object : UpdatePlatform by FakePlatform(apk) {
-                    override fun download(
-                        url: String,
-                        target: File,
-                        expectedSize: Long,
-                        onProgress: (Long) -> Unit,
-                    ): Long = throw HttpStatusException(404, "example.org")
-                }
-            val updater = updater(platform)
-            updater.checkNow()
-            advanceUntilIdle()
-            updater.install()
-            advanceUntilIdle()
-            val refused = updater.state.value.dialog as UpdateDialog.NotInstalled
+            val refused = refusedAsGone(updater(goneFromTheServer()))
             assertTrue(refused.message, refused.message.contains("no longer on the update server"))
             // The same download would fail the same way: Check for updates, not Try again.
-            assertFalse(refused.canRetry)
+            assertEquals(UpdateDialog.NotInstalled.Next.CheckForUpdates, refused.next)
+        }
+
+    @Test
+    fun checkForUpdatesInTheDialogOffersTheBuildThatReplacedTheGoneOne() =
+        runTest {
+            val updater = updater(goneFromTheServer())
+            refusedAsGone(updater)
+            feedVersionCode = 1002
+            feedVersionName = "0.0.1-probe.3"
+            answerGate = CompletableDeferred()
+            updater.checkNowInDialog()
+            advanceUntilIdle()
+            assertEquals(UpdateDialog.Checking, updater.state.value.dialog)
+            answerGate!!.complete(Unit)
+            advanceUntilIdle()
+            val offer = updater.state.value.dialog as UpdateDialog.Offer
+            assertEquals("0.0.1-probe.3", offer.update.versionName)
+            assertEquals(2, fetches)
+        }
+
+    @Test
+    fun checkForUpdatesInTheDialogSaysWhenNothingNewerIsThere() =
+        runTest {
+            val updater = updater(goneFromTheServer())
+            refusedAsGone(updater)
+            // The release was taken back: the feed names the installed build again.
+            feedVersionCode = 1000
+            feedVersionName = "0.0.1-probe.1"
+            updater.checkNowInDialog()
+            advanceUntilIdle()
+            val answer = updater.state.value.dialog as UpdateDialog.NotInstalled
+            assertTrue(answer.message, answer.message.contains("0.0.1-probe.1 is up to date"))
+            assertEquals(UpdateDialog.NotInstalled.Next.Close, answer.next)
+        }
+
+    @Test
+    fun checkForUpdatesInTheDialogCanBeAskedAgainWhenNoServerAnswers() =
+        runTest {
+            val updater = updater(goneFromTheServer())
+            refusedAsGone(updater)
+            serverDown = true
+            updater.checkNowInDialog()
+            advanceUntilIdle()
+            val answer = updater.state.value.dialog as UpdateDialog.NotInstalled
+            assertTrue(answer.message, answer.message.contains("could not be reached"))
+            assertEquals(UpdateDialog.NotInstalled.Next.CheckForUpdates, answer.next)
+            serverDown = false
+            feedVersionCode = 1002
+            updater.checkNowInDialog()
+            advanceUntilIdle()
+            assertTrue(updater.state.value.dialog is UpdateDialog.Offer)
+        }
+
+    @Test
+    fun checkForUpdatesInTheDialogSaysWhyARefusedAnswerOffersNothing() =
+        runTest {
+            val updater = updater(goneFromTheServer())
+            refusedAsGone(updater)
+            tampered = true
+            updater.checkNowInDialog()
+            advanceUntilIdle()
+            val answer = updater.state.value.dialog as UpdateDialog.NotInstalled
+            assertEquals(FeedProblem.BadSignature.message, answer.message)
+            assertEquals(UpdateDialog.NotInstalled.Next.Close, answer.next)
+        }
+
+    @Test
+    fun aCheckAlreadyRunningAnswersInTheDialog() =
+        runTest {
+            val updater = updater(goneFromTheServer())
+            refusedAsGone(updater)
+            // The automatic check at the next start, still waiting for its answer.
+            feedVersionCode = 1002
+            answerGate = CompletableDeferred()
+            updater.onAppStart()
+            advanceUntilIdle()
+            assertEquals(2, fetches)
+            updater.checkNowInDialog()
+            advanceUntilIdle()
+            assertEquals(UpdateDialog.Checking, updater.state.value.dialog)
+            answerGate!!.complete(Unit)
+            advanceUntilIdle()
+            assertEquals(2, fetches)
+            assertEquals(1002L, (updater.state.value.dialog as UpdateDialog.Offer).update.versionCode)
+            // Offered in the dialog: not again on the map.
+            assertNull(updater.state.value.prompt)
+        }
+
+    @Test
+    fun aClosedCheckingDialogOpensNoAnswer() =
+        runTest {
+            val updater = updater(goneFromTheServer())
+            refusedAsGone(updater)
+            feedVersionCode = 1002
+            answerGate = CompletableDeferred()
+            updater.checkNowInDialog()
+            advanceUntilIdle()
+            updater.dismissDialog()
+            answerGate!!.complete(Unit)
+            advanceUntilIdle()
+            assertNull(updater.state.value.dialog)
+            // The answer still shows under "Check for updates".
+            assertEquals(1002L, (updater.state.value.status as UpdateStatus.Available).update.versionCode)
         }
 
     @Test
@@ -469,7 +578,7 @@ class ApkUpdaterTest {
             advanceUntilIdle()
             val refused = updater.state.value.dialog as UpdateDialog.NotInstalled
             assertTrue(refused.message, refused.message.contains("server had a problem"))
-            assertTrue(refused.canRetry)
+            assertEquals(UpdateDialog.NotInstalled.Next.TryAgain, refused.next)
         }
 
     @Test
@@ -494,7 +603,7 @@ class ApkUpdaterTest {
             advanceUntilIdle()
             val refused = updater.state.value.dialog as UpdateDialog.NotInstalled
             assertTrue(refused.message, refused.message.contains("broke off"))
-            assertTrue(refused.canRetry)
+            assertEquals(UpdateDialog.NotInstalled.Next.TryAgain, refused.next)
             broken = false
             updater.install()
             advanceUntilIdle()
@@ -598,7 +707,7 @@ class ApkUpdaterTest {
             val refused = updater.state.value.dialog as UpdateDialog.NotInstalled
             // In the user's words; the SHA-256 is for the log.
             assertEquals("The downloaded file arrived damaged or changed on its way, so nothing was installed.", refused.message)
-            assertTrue(refused.canRetry)
+            assertEquals(UpdateDialog.NotInstalled.Next.TryAgain, refused.next)
             assertTrue(platform.handedToInstaller.isEmpty())
             assertTrue(updatesDir().list()!!.isEmpty())
 
@@ -624,7 +733,7 @@ class ApkUpdaterTest {
             val refused = updater.state.value.dialog as UpdateDialog.NotInstalled
             assertTrue(refused.message.contains("not Pubky Maps"))
             // The signed feed names this very file: another download brings the same.
-            assertFalse(refused.canRetry)
+            assertEquals(UpdateDialog.NotInstalled.Next.Close, refused.next)
             assertTrue(platform.handedToInstaller.isEmpty())
         }
 
@@ -646,7 +755,7 @@ class ApkUpdaterTest {
             activity.pause().resume()
             advanceUntilIdle()
             val refused = updater.state.value.dialog as UpdateDialog.NotInstalled
-            assertTrue(refused.canRetry)
+            assertEquals(UpdateDialog.NotInstalled.Next.TryAgain, refused.next)
             assertTrue(platform.handedToInstaller.isEmpty())
 
             // Try again downloads the file anew instead of handing over the changed one.

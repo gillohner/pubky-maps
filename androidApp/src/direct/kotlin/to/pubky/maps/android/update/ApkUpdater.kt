@@ -60,7 +60,7 @@ private class Refusal(
         fun retry(
             reason: String,
             message: String,
-        ) = Refusal(reason, UpdateDialog.NotInstalled(message, canRetry = true))
+        ) = Refusal(reason, UpdateDialog.NotInstalled(message, UpdateDialog.NotInstalled.Next.TryAgain))
     }
 }
 
@@ -146,6 +146,9 @@ class ApkUpdater(
     private var prompted = 0L
     private var verified: Pair<File, UpdateFeed>? = null
     private var checkJob: Job? = null
+
+    /** The running check answers in a dialog ([checkNowInDialog]) while [UpdateDialog.Checking] shows. */
+    private var answerInDialog = false
     private var downloadJob: Job? = null
     private var awaitingPermission = false
     private var handOffPending = false
@@ -192,6 +195,17 @@ class ApkUpdater(
 
     override fun checkNow() = check(automatic = false)
 
+    /**
+     * From "Update not installed": shows [UpdateDialog.Checking], then the check's answer in a dialog.
+     * A check already running (the one at start) answers there too.
+     */
+    override fun checkNowInDialog() {
+        if (downloadJob?.isActive == true) return
+        answerInDialog = true
+        mutableState.update { it.copy(dialog = UpdateDialog.Checking) }
+        check(automatic = false)
+    }
+
     override fun setAutoCheck(enabled: Boolean) {
         mutableState.update { it.copy(autoCheck = enabled) }
         scope.launch { withContext(io) { prefs.edit().putBoolean(KEY_AUTO_CHECK, enabled).apply() } }
@@ -220,27 +234,31 @@ class ApkUpdater(
                     Log.i(TAG, "updates: ${if (automatic) "automatic" else "manual"} check: ${describe(answer)}$stillReady")
                     offered = found?.feed
                     val update = foundUpdate()
-                    // A check the user asked for answers in a dialog when it found an update. The automatic
-                    // one at start does not open a dialog over the map: the map offers a version once, in a
-                    // snackbar.
+                    // Asked for in the dialog, and the user has not closed it (Cancel) meanwhile.
+                    val inDialog = answerInDialog && state.value.dialog == UpdateDialog.Checking
+                    // A check the user asked for answers in a dialog when it found an update; one asked for
+                    // in the dialog only while that dialog shows. The automatic one at start does not open a
+                    // dialog over the map: the map offers a version once, in a snackbar.
+                    val answers = if (answerInDialog) inDialog else !automatic
                     val offer =
-                        update?.takeIf { !automatic && answer is CheckResult.Available }?.let {
+                        update?.takeIf { answers && answer is CheckResult.Available }?.let {
                             UpdateDialog.Offer(
                                 it,
                                 installed.versionName,
                             )
                         }
-                    val prompt = update?.takeIf { automatic && it.versionCode != prompted }
+                    val prompt = update?.takeIf { automatic && offer == null && it.versionCode != prompted }
                     if (offer != null) markSeen(offer.update)
                     mutableState.update {
                         it.copy(
                             status = answer.toStatus(),
                             ready = update,
-                            dialog = offer ?: it.dialog,
+                            dialog = offer ?: if (inDialog) noOffer(answer) else it.dialog,
                             prompt = prompt,
                         )
                     }
                 } finally {
+                    answerInDialog = false
                     // Cancelled or failed: never left showing "Checking…".
                     mutableState.update {
                         if (it.status != UpdateStatus.Checking) {
@@ -252,6 +270,32 @@ class ApkUpdater(
                 }
             }
     }
+
+    /** Why a check asked for in the dialog offers nothing to install, in that dialog. */
+    private fun noOffer(answer: CheckResult): UpdateDialog.NotInstalled? =
+        when (answer) {
+            // Offered instead.
+            is CheckResult.Available -> {
+                null
+            }
+
+            is CheckResult.UpToDate -> {
+                UpdateDialog.NotInstalled("No newer version is on the update server. Pubky Maps ${installed.versionName} is up to date.")
+            }
+
+            // Another check may reach a server.
+            CheckResult.Unreachable -> {
+                UpdateDialog.NotInstalled(
+                    "The update server could not be reached. Check your connection.",
+                    UpdateDialog.NotInstalled.Next.CheckForUpdates,
+                )
+            }
+
+            // As under "Check for updates" (toStatus makes both a Failed status).
+            is CheckResult.NeedsNewerAndroid, is CheckResult.Refused -> {
+                UpdateDialog.NotInstalled((answer.toStatus() as UpdateStatus.Failed).message)
+            }
+        }
 
     private fun foundUpdate(): AvailableUpdate? = found?.let { AvailableUpdate.of(it.feed) }
 
@@ -356,12 +400,14 @@ class ApkUpdater(
             return problem
         } catch (e: HttpStatusException) {
             Log.w(TAG, "updates: download failed", e)
-            // A newer build replaced it (edge removes the APKs of older builds): only a new check helps.
+            // A newer build replaced it (edge removes the APKs of older builds): only a new check helps,
+            // and the dialog runs it.
             if (e.code == 404 || e.code == 410) {
                 return Refusal(
                     "HTTP ${e.code}",
                     UpdateDialog.NotInstalled(
-                        "Pubky Maps ${update.versionName} is no longer on the update server. Check for updates to get the newest version.",
+                        "Pubky Maps ${update.versionName} is no longer on the update server. A newer version may have replaced it.",
+                        UpdateDialog.NotInstalled.Next.CheckForUpdates,
                     ),
                 )
             }

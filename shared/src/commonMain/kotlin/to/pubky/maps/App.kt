@@ -243,6 +243,7 @@ fun App(
                 onOpenSettings = updates::openInstallPermissionSettings,
                 onCancelDownload = updates::cancelDownload,
                 onDismiss = updates::dismissDialog,
+                onCheckForUpdates = updates::checkNowInDialog,
             )
         }
     }
