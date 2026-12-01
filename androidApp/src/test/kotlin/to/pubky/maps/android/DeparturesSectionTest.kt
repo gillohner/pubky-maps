@@ -1,0 +1,169 @@
+package to.pubky.maps.android
+
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithContentDescription
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import kotlinx.datetime.LocalDate
+import kotlinx.datetime.LocalDateTime
+import kotlinx.datetime.LocalTime
+import kotlinx.datetime.TimeZone
+import org.junit.Assert.assertEquals
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import to.pubky.maps.links.GeoPoint
+import to.pubky.maps.place.Departure
+import to.pubky.maps.place.DeparturesState
+import to.pubky.maps.place.PlacePageActions
+import to.pubky.maps.place.PlacePageContext
+import to.pubky.maps.place.PlacePageState
+import to.pubky.maps.place.PlaceRef
+import to.pubky.maps.place.PlaceSections
+import to.pubky.maps.place.PlaceSource
+import to.pubky.maps.place.StopBoard
+import to.pubky.maps.place.TransitStop
+import to.pubky.maps.ui.PubkyMapsTheme
+
+/**
+ * A stop's departures on its place page: each departure one TalkBack stop that says it all, departures
+ * already gone left out, the stop's timetable name when the page calls it otherwise, the timetable's
+ * credit opening its terms, placeholder lines while the first answer is awaited, and no section for a
+ * place the timetable has no stop for.
+ */
+@RunWith(RobolectricTestRunner::class)
+@Config(qualifiers = "w412dp-h915dp-notnight-mdpi")
+class DeparturesSectionTest {
+    @get:Rule
+    val compose = createComposeRule()
+
+    /** 2026-11-25 12:00 UTC. */
+    private val now = 1_795_608_000L
+
+    private val context =
+        PlacePageContext(
+            now = LocalDateTime(LocalDate.parse("2026-11-25"), LocalTime(12, 0)),
+            nowMillis = now * 1000,
+            timeZone = TimeZone.UTC,
+            language = "en",
+            distance = null,
+        )
+
+    private val point = GeoPoint(47.37717, 8.53951)
+    private val page =
+        PlacePageState(
+            place =
+                PlaceRef(
+                    "https://www.openstreetmap.org/node/2609394",
+                    "Bahnhofplatz/HB",
+                    point,
+                    null,
+                    PlaceSource.Map,
+                    category = "Tram stop",
+                ),
+            loading = emptySet(),
+        )
+    private val stop = TransitStop("Bahnhofplatz/HB", point)
+    private val board =
+        StopBoard(
+            "Zürich, Bahnhofplatz/HB",
+            listOf(
+                Departure("Tram 3", "Zürich, Albisrieden", now - 120),
+                Departure("Tram 3", "Zürich, Klusplatz", now + 120, delay = 2, platform = "B"),
+                Departure("Bus 31", "Zürich, Kienastenwies", now + 300),
+            ),
+        )
+
+    private val opened = ArrayList<String>()
+
+    private fun show(state: DeparturesState?) {
+        val actions =
+            PlacePageActions(
+                onClose = {},
+                onShare = null,
+                openIn = emptyList(),
+                onOpenIn = {},
+                onOpenLink = { opened += it },
+                onLoadMorePosts = {},
+                departures = state,
+            )
+        compose.setContent {
+            PubkyMapsTheme { Column(Modifier.verticalScroll(rememberScrollState())) { PlaceSections(page, context, actions) } }
+        }
+        compose.waitForIdle()
+    }
+
+    @Test
+    fun eachDepartureNotYetGoneIsOneStopSayingLineDestinationTimeDelayPlatformAndMinutes() {
+        show(DeparturesState(stop, board, loading = false))
+        compose.onNodeWithText("Departures").assertExists()
+        compose.onNodeWithContentDescription("Tram 3 to Zürich, Klusplatz at 12:02, 2 minutes late, platform B, in 4 min").assertExists()
+        compose.onNodeWithContentDescription("Bus 31 to Zürich, Kienastenwies at 12:05, in 5 min").assertExists()
+        // Its lines are part of that one stop, not stops of their own; the one gone two minutes ago is not listed.
+        compose.onAllNodesWithText("Zürich, Klusplatz").assertCountEquals(0)
+        compose.onAllNodesWithContentDescription("Tram 3 to Zürich, Albisrieden", substring = true).assertCountEquals(0)
+        // The page calls the stop as the map does; the timetable's name says which stop these are.
+        compose.onNodeWithText("From Zürich, Bahnhofplatz/HB").assertExists()
+    }
+
+    @Test
+    fun theTimetableIsCreditedAndItsTermsOpen() {
+        show(DeparturesState(stop, board, loading = false))
+        compose.onNodeWithText("Timetable: opentransportdata.swiss").performScrollTo().performClick()
+        assertEquals(listOf("https://opentransportdata.swiss/en/terms-of-use/"), opened)
+    }
+
+    @Test
+    fun departuresKeptThroughAnOutageSayTheyAreNotUpdated() {
+        show(DeparturesState(stop, board, loading = false, failed = true))
+        compose.onNodeWithText("Not updated: can't reach the timetable").assertExists()
+        compose.onNodeWithContentDescription("Bus 31 to Zürich, Kienastenwies at 12:05, in 5 min").assertExists()
+    }
+
+    @Test
+    fun aBoardWithNothingLeftSaysSo() {
+        show(
+            DeparturesState(
+                stop,
+                StopBoard("Zürich, Bahnhofplatz/HB", listOf(Departure("Tram 3", "Zürich, Klusplatz", now - 600))),
+                loading = false,
+            ),
+        )
+        compose.onNodeWithText("No departures soon").assertExists()
+    }
+
+    @Test
+    fun whileTheFirstAnswerIsAwaitedTheSectionKeepsItsRoom() {
+        show(DeparturesState(stop))
+        compose.onNodeWithText("Departures").assertExists()
+        compose.onAllNodesWithText("Timetable: opentransportdata.swiss").assertCountEquals(0)
+    }
+
+    @Test
+    fun noStopInTheTimetableNoSection() {
+        show(DeparturesState(stop, null, loading = false))
+        compose.onAllNodesWithText("Departures").assertCountEquals(0)
+    }
+
+    @Test
+    fun noAnswerForTheFirstQuestionNoSection() {
+        show(DeparturesState(stop, null, loading = false, failed = true))
+        compose.onAllNodesWithText("Departures").assertCountEquals(0)
+    }
+
+    @Test
+    fun aPlaceThatIsNoStopNoSection() {
+        show(null)
+        compose.onAllNodesWithText("Departures").assertCountEquals(0)
+    }
+}

@@ -1,0 +1,54 @@
+{
+  "id": "b7f2c4d1e0a94e57a3c58f6e2d1b9a07",
+  "uri": "https://www.openstreetmap.org/node/4881705897",
+  "status": "ok",
+  "type": "Place",
+  "type_path": [
+    "Thing",
+    "Place"
+  ],
+  "name": "Bahnhofplatz/HB",
+  "description": null,
+  "image": null,
+  "embed": null,
+  "site": "OpenStreetMap",
+  "point": {
+    "lat": 47.37717,
+    "lon": 8.53951
+  },
+  "start": null,
+  "end": null,
+  "group": null,
+  "also_on": [],
+  "refs": [
+    "https://www.openstreetmap.org/node/4881705897"
+  ],
+  "collections": 0,
+  "open_in": [],
+  "attribution": "© OpenStreetMap contributors (ODbL)",
+  "credits": [],
+  "category": "railway/tram_stop",
+  "address": {
+    "city": "Zürich",
+    "country_code": "ch"
+  },
+  "bbox": [
+    8.53946,
+    47.37712,
+    8.53956,
+    47.37722
+  ],
+  "tz": null,
+  "all_day": null,
+  "event_status": null,
+  "attendance": null,
+  "venue": null,
+  "organizer": null,
+  "from": null,
+  "facts": null,
+  "related": [],
+  "related_total": null,
+  "keys": [],
+  "aliases": [],
+  "updated_at": "2026-12-01T13:47:00Z"
+}

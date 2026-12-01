@@ -13,6 +13,9 @@ The app uses only public sources that need no key. Each one is credited where it
 - Place details of offline areas: Overpass (OpenStreetMap data).
 - Routes: [Valhalla](https://github.com/valhalla/valhalla) on [FOSSGIS](https://www.fossgis.de)' public
   server (OpenStreetMap data), credited under each route.
+- Departures: Opendata.ch's [Transport API](https://transport.opendata.ch), from the Swiss national
+  timetable on [opentransportdata.swiss](https://opentransportdata.swiss), credited under a stop's
+  departures.
 - Street-level photos: Panoramax (CC BY-SA 4.0, Etalab 2.0), credited under each photo.
 - Pubky data: Pinakes (place cards with their own credits) and Nexus (Tags, Posts, counts).
 - Icons: [Material icons](https://github.com/google/material-design-icons) (Apache-2.0).

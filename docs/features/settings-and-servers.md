@@ -30,6 +30,7 @@ Every service has an ordered list of servers:
 - Valhalla
 - OpenStreetMap API
 - Panoramax
+- Departures (Transport API)
 - Pkarr relays
 - sign-in relay
 
@@ -50,6 +51,7 @@ do not fit on one line), and on a list page the server has the badge under its a
 | Directions | Valhalla | The same way |
 | Map notes | OpenStreetMap API | The same way |
 | A place page's street-level photos | Panoramax | The same way |
+| A stop's [departures](departures.md) | Departures | The same way |
 
 The update feeds are a server list too (`ServerDefaults.updateFeeds`), but they are fixed per
 build and not part of your settings (see [Updates](updates.md)).

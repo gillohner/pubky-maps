@@ -42,6 +42,7 @@ enum class Service(
     Valhalla("valhalla"),
     OsmApi("osm_api"),
     Panoramax("panoramax"),
+    Departures("departures"),
     PkarrRelay("pkarr_relay"),
     AuthRelay("auth_relay"),
     ;

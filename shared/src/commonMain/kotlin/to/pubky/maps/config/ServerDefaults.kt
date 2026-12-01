@@ -88,6 +88,13 @@ object ServerDefaults {
                         ServerEntry("Panoramax OpenStreetMap France", "https://panoramax.openstreetmap.fr"),
                         ServerEntry("Panoramax IGN", "https://panoramax.ign.fr"),
                     ),
+                // Departures from public transport stops: Opendata.ch's Transport API, keyless, the Swiss
+                // national timetable and its real-time data (opentransportdata.swiss, credited under the
+                // departures). No fixed limit per client; it asks apps to cache and not to ask the same every
+                // few seconds (transport.opendata.ch/docs.html), so an open stop is asked once a minute. It
+                // passes no request on and keeps its access log 30 days (transport.opendata.ch/privacy.html).
+                // No other keyless server answers the same API; the list lets a user add one.
+                Service.Departures to listOf(ServerEntry("Transport API (Opendata.ch)", "https://transport.opendata.ch")),
                 // The Pubky SDK's default relays (pkarr::DEFAULT_RELAYS).
                 Service.PkarrRelay to
                     listOf(

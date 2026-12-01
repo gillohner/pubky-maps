@@ -123,6 +123,8 @@ data class PlacePageActions(
     val streetPhotos: List<StreetPhoto> = emptyList(),
     /** Opens one of [streetPhotos] in the app's photo viewer. */
     val onOpenStreetPhoto: (StreetPhoto) -> Unit = {},
+    /** The next departures when the place is a public transport stop the timetable has; null for other places. */
+    val departures: DeparturesState? = null,
 )
 
 /** "Start here" on a place page: the place as the start of directions to the places opened next. */
@@ -328,7 +330,7 @@ private val SectionTitleWeight = FontWeight.SemiBold
 
 /**
  * The sections under the header, each shown only when it has something, each from its own source:
- * the steps of the route the user opened, the card's photo and text, OSM details, Pubky tags, photos, posts, lists, "Also on",
+ * the steps of the route the user opened, a stop's departures, the card's photo and text, OSM details, Pubky tags, photos, posts, lists, "Also on",
  * street-level photos and the data credits (with the card text's credit).
  */
 @Composable
@@ -346,6 +348,8 @@ fun PlaceSections(
             RouteStepList(directions.directions, directions.onStep)
         }
         val card = page.card
+        // What a stop's page is opened for, as Google Maps has it first.
+        actions.departures?.let { DeparturesSection(it, card?.name ?: page.place.name, context, actions.onOpenLink) }
         if (page.cardLoading) LoadingBlock()
         card?.image?.let { image -> CardImage(image, card.credit("image"), actions) }
         card?.description?.let { Description(it) }

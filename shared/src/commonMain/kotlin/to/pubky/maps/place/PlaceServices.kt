@@ -17,7 +17,8 @@ import to.pubky.maps.routing.DirectionsController
  * ([data]) for keeping the offline areas' Pubky places, [directions] to the open place (null
  * where routing is not available), and [notes] to OpenStreetMap about a place's map problems (null
  * where there are none), and [streetPhotos] of the open place from Panoramax and the map's
- * [streetPhotoLayer] of where Panoramax has photos (null where there are none).
+ * [streetPhotoLayer] of where Panoramax has photos, and the [departures] of the open public transport
+ * stop (null where there are none).
  */
 class PlaceServices(
     val pages: PlacePageController,
@@ -29,6 +30,7 @@ class PlaceServices(
     val styleIcons: StyleIcons? = null,
     val streetPhotos: StreetPhotosController? = null,
     val streetPhotoLayer: StreetPhotoLayer? = null,
+    val departures: DeparturesController? = null,
 )
 
 /** What "Open in" offers for a place, and how an entry is opened; none where map links are missing. */

@@ -1,0 +1,205 @@
+package to.pubky.maps.place
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import kotlinx.datetime.TimeZone
+import kotlinx.datetime.toLocalDateTime
+import to.pubky.maps.search.normalizeForMatch
+import kotlin.time.Instant
+
+/**
+ * The next departures from a public transport stop, as Google Maps lists them on a stop's page: each
+ * with its line, where it goes, when it leaves (late in red, as the SBB app shows it) and from which
+ * platform, and in how many minutes. Under the title, the timetable's name of the stop when the page
+ * calls it otherwise (a big station's tram stop is a stop of its own); under the list, the timetable's
+ * credit. While the first answer is awaited, a placeholder row per departure it will list holds the
+ * list's room, so the sections under it do not jump when the answer comes; with no stop that is the
+ * place, or no answer, there is no section.
+ */
+@Composable
+internal fun DeparturesSection(
+    state: DeparturesState,
+    placeName: String?,
+    context: PlacePageContext,
+    onOpenLink: (String) -> Unit,
+) {
+    val board = state.board
+    if (board == null && !state.loading) return
+    Column {
+        SectionTitle("Departures")
+        if (board == null) {
+            repeat(MAX_DEPARTURES_SHOWN) { PlaceholderRow() }
+            return@Column
+        }
+        if (placeName == null || normalizeForMatch(placeName) != normalizeForMatch(board.stop)) {
+            SmallText("From ${board.stop}", Modifier.padding(horizontal = 16.dp))
+        }
+        val nowSeconds = context.nowMillis / 1000
+        val departures = shownDepartures(board, nowSeconds)
+        if (departures.isEmpty()) {
+            Text(
+                "No departures soon",
+                style = MaterialTheme.typography.bodyMedium,
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+            )
+        }
+        // Every badge as wide as the widest line, so the destinations start in one column.
+        val measurer = rememberTextMeasurer()
+        val badgeStyle = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold)
+        val density = LocalDensity.current
+        val badgeWidth =
+            with(density) {
+                (departures.maxOfOrNull { measurer.measure(it.line, badgeStyle, maxLines = 1).size.width } ?: 0).toDp()
+            } + BadgePadding * 2
+        departures.forEach { DepartureRow(it, nowSeconds, context.timeZone, badgeStyle, badgeWidth) }
+        Column(Modifier.padding(horizontal = 16.dp)) {
+            if (state.failed) SmallText("Not updated: can't reach the timetable")
+            LicenceLine("Timetable: opentransportdata.swiss", TIMETABLE_TERMS, onOpenLink)
+        }
+    }
+}
+
+/** One departure: its line's badge, where it goes, its time and platform, the minutes until it leaves; one TalkBack stop. */
+@Composable
+private fun DepartureRow(
+    departure: Departure,
+    nowSeconds: Long,
+    zone: TimeZone,
+    badgeStyle: TextStyle,
+    badgeWidth: Dp,
+) {
+    val description = departureDescription(departure, nowSeconds, zone)
+    val late = departure.delay?.takeIf { it > 0 }
+    val lateColour = MaterialTheme.colorScheme.error
+    Row(
+        Modifier
+            .heightIn(min = 56.dp)
+            .padding(horizontal = 16.dp, vertical = 6.dp)
+            .clearAndSetSemantics { contentDescription = description },
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Box(
+            Modifier
+                .width(maxOf(badgeWidth, MinBadgeWidth))
+                .background(MaterialTheme.colorScheme.secondaryContainer, RoundedCornerShape(6.dp))
+                .padding(horizontal = BadgePadding, vertical = 2.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(departure.line, style = badgeStyle, color = MaterialTheme.colorScheme.onSecondaryContainer, maxLines = 1, softWrap = false)
+        }
+        Column(Modifier.weight(1f)) {
+            Text(departure.to, style = MaterialTheme.typography.bodyLarge, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            // The time and the platform side by side, the platform under the time when both do not fit.
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text(
+                    buildAnnotatedString {
+                        append(clockTime(departure.planned, zone))
+                        if (late !=
+                            null
+                        ) {
+                            withStyle(SpanStyle(color = lateColour, fontWeight = FontWeight.Medium)) { append("\u00A0+$late") }
+                        }
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                departure.platform?.let { SmallText("Platform\u00A0$it") }
+            }
+        }
+        minutesUntil(departure, nowSeconds)?.let {
+            Text(
+                it,
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.Bold,
+                color = if (late != null) lateColour else MaterialTheme.colorScheme.onSurface,
+            )
+        }
+    }
+}
+
+/** A departure row's shape while the departures are asked: its badge and two lines, static so the page does not flicker. */
+@Composable
+private fun PlaceholderRow() {
+    val shade = MaterialTheme.colorScheme.surfaceContainerHighest
+    Row(
+        Modifier.heightIn(min = 56.dp).padding(horizontal = 16.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Box(Modifier.width(MinBadgeWidth).height(20.dp).background(shade, RoundedCornerShape(6.dp)))
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Box(Modifier.width(160.dp).height(14.dp).background(shade, RoundedCornerShape(7.dp)))
+            Box(Modifier.width(96.dp).height(10.dp).background(shade, RoundedCornerShape(5.dp)))
+        }
+    }
+}
+
+/** When a departure leaves, as "Now" (within the minute) or "7 min"; null an hour or more ahead, where its time says it. */
+internal fun minutesUntil(
+    departure: Departure,
+    nowSeconds: Long,
+): String? {
+    val minutes = (departure.expected - nowSeconds) / 60
+    return when {
+        minutes <= 0 -> "Now"
+        minutes < 60 -> "$minutes min"
+        else -> null
+    }
+}
+
+/** What TalkBack says of a departure: "S2 to Ziegelbrücke at 14:47, 2 minutes late, platform 32, in 5 min". */
+internal fun departureDescription(
+    departure: Departure,
+    nowSeconds: Long,
+    zone: TimeZone,
+): String =
+    listOfNotNull(
+        "${departure.line} to ${departure.to} at ${clockTime(departure.planned, zone)}",
+        departure.delay?.takeIf { it > 0 }?.let { if (it == 1) "1 minute late" else "$it minutes late" },
+        departure.platform?.let { "platform $it" },
+        minutesUntil(departure, nowSeconds)?.let { if (it == "Now") "leaving now" else "in $it" },
+    ).joinToString(", ")
+
+/** "14:07", in [zone]. */
+internal fun clockTime(
+    epochSeconds: Long,
+    zone: TimeZone,
+): String {
+    val time = Instant.fromEpochSeconds(epochSeconds).toLocalDateTime(zone)
+    return "${time.hour.toString().padStart(2, '0')}:${time.minute.toString().padStart(2, '0')}"
+}
+
+private val BadgePadding = 6.dp
+
+/** A short line's badge ("S2") as wide as a thumb's tap, so a list of them reads as one column. */
+private val MinBadgeWidth = 48.dp
+
+/** opentransportdata.swiss' terms of use, which ask for the source to be named. */
+private const val TIMETABLE_TERMS = "https://opentransportdata.swiss/en/terms-of-use/"
