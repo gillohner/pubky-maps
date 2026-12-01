@@ -3,16 +3,21 @@ package to.pubky.maps.android
 import android.view.View
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.material3.Text
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import kotlinx.datetime.LocalDate
+import kotlinx.datetime.LocalDateTime
+import kotlinx.datetime.LocalTime
+import kotlinx.datetime.TimeZone
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -24,8 +29,15 @@ import to.pubky.maps.links.OsmType
 import to.pubky.maps.map.MapScreen
 import to.pubky.maps.map.MapSearch
 import to.pubky.maps.map.PlacePageSlot
+import to.pubky.maps.place.PlacePageActions
+import to.pubky.maps.place.PlacePageContext
+import to.pubky.maps.place.PlacePageState
+import to.pubky.maps.place.PlacePanel
+import to.pubky.maps.place.PlacePart
 import to.pubky.maps.place.PlaceRef
+import to.pubky.maps.place.PlaceSheet
 import to.pubky.maps.place.PlaceSource
+import to.pubky.maps.place.SheetStop
 import to.pubky.maps.search.SearchActions
 import to.pubky.maps.search.SearchMode
 import to.pubky.maps.search.SearchResult
@@ -35,9 +47,10 @@ import to.pubky.maps.status.ServicePart
 import to.pubky.maps.ui.PubkyMapsTheme
 
 /**
- * A phone's sheet at its top stop covers the map's notices under the search bar and the "Search this
- * area" pill: TalkBack does not read them there (as it reads nothing else the sheet covers), and reads
- * them again once the sheet comes down.
+ * A phone's sheet raised over the map's notices under the search bar and the "Search this area" pill
+ * covers them: TalkBack does not read them there (as it reads nothing else the sheet covers), and
+ * reads them again once the sheet comes down. A short place page's top stop ends under them, so
+ * TalkBack reads them there.
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(qualifiers = "w412dp-h915dp")
@@ -115,14 +128,60 @@ class CoveredBySheetTest {
 
     @Test
     fun thePlaceSheetAtItsTopHidesTheNoticesFromTalkBack() {
-        val page = mutableStateOf<PlacePageSlot?>(slot(full = false))
+        // While its card loads, the page takes the whole room: at the top stop it reaches the search bar.
+        val page = mutableStateOf<PlacePageSlot?>(slot(PlacePageState(place = cafe.place), SheetStop.Half))
         show(page)
         assertEquals("below the top", notices.map { true }, notices.map(::readByTalkBack))
-        page.value = slot(full = true)
+        page.value = slot(PlacePageState(place = cafe.place), SheetStop.Full)
         compose.waitForIdle()
         assertEquals("at the top", notices.map { false }, notices.map(::readByTalkBack))
+        page.value = slot(PlacePageState(place = cafe.place), SheetStop.Peek)
+        compose.waitForIdle()
+        assertEquals("lowered again", notices.map { true }, notices.map(::readByTalkBack))
     }
 
-    private fun slot(full: Boolean) =
-        PlacePageSlot(full = full, sheet = { _, _ -> Text("Café Yucca's page") }, panel = { Text("Café Yucca's page") })
+    /** A page with little to show (its card failed, as it does when services fail) ends low on the screen. */
+    @Test
+    fun aShortPlacePageAtItsTopLeavesTheNoticesToTalkBack() {
+        val short = PlacePageState(place = cafe.place, loading = emptySet(), failed = setOf(PlacePart.Card))
+        show(mutableStateOf(slot(short, SheetStop.Full)))
+        assertEquals("at the top of a short page", notices.map { true }, notices.map(::readByTalkBack))
+        val sheetTop = compose.onNodeWithText("Café Yucca", useUnmergedTree = true).getUnclippedBoundsInRoot().top
+        val noticesBottom =
+            compose.onNodeWithText("Can't reach Pinakes", substring = true, useUnmergedTree = true).getUnclippedBoundsInRoot().bottom
+        assertTrue("the sheet's header at $sheetTop, the notices end at $noticesBottom", sheetTop > noticesBottom)
+    }
+
+    /** The place sheet that takes over from the results sheet at its top says where it ends itself. */
+    @Test
+    fun aShortPlacePageOpenedFromResultsAtTheirTopLeavesTheNoticesToTalkBack() {
+        val page = mutableStateOf<PlacePageSlot?>(null)
+        show(page)
+        stepResults(from = "half")
+        assertEquals("results at the top", notices.map { false }, notices.map(::readByTalkBack))
+        page.value = slot(PlacePageState(place = cafe.place, loading = emptySet(), failed = setOf(PlacePart.Card)), SheetStop.Full)
+        compose.waitForIdle()
+        assertEquals("a short page at the top", notices.map { true }, notices.map(::readByTalkBack))
+    }
+
+    private val context =
+        PlacePageContext(
+            now = LocalDateTime(LocalDate.parse("2026-11-25"), LocalTime(12, 0)),
+            nowMillis = 1_795_608_000_000,
+            timeZone = TimeZone.UTC,
+            language = "en",
+            distance = null,
+        )
+
+    private val actions =
+        PlacePageActions(onClose = {}, onShare = {}, openIn = emptyList(), onOpenIn = {}, onOpenLink = {}, onLoadMorePosts = {})
+
+    private fun slot(
+        page: PlacePageState,
+        stop: SheetStop,
+    ) = PlacePageSlot(
+        full = stop == SheetStop.Full,
+        sheet = { maxHeight, inset -> PlaceSheet(page, context, actions, stop, {}, maxHeight, bottomInset = inset) },
+        panel = { modifier -> PlacePanel(page, context, actions, modifier) },
+    )
 }
