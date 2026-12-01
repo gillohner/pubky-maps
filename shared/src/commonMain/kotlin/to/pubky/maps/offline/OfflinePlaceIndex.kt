@@ -467,20 +467,22 @@ private const val SAME_PIECE_METERS = 1_500.0
 
 /**
  * Keeps the first of the places without an OSM element that share a name and a category within
- * [SAME_PIECE_METERS]: the tiles cut a street into a piece per tile.
+ * [SAME_PIECE_METERS]: the tiles cut a street into a piece per tile. Each name is normalized once,
+ * and a place is compared only with the kept pieces of its own name and category.
  */
 private fun List<OfflinePlace>.withoutRepeatedPieces(): List<OfflinePlace> {
     val kept = ArrayList<OfflinePlace>(size)
+    val keptPieces = HashMap<Pair<String?, String>, MutableList<GeoPoint>>()
     for (place in this) {
-        val repeat =
-            place.osm == null &&
-                kept.any { k ->
-                    k.osm == null &&
-                        k.category == place.category &&
-                        normalizeForMatch(k.name) == normalizeForMatch(place.name) &&
-                        distanceMeters(k.point, place.point) <= SAME_PIECE_METERS
-                }
-        if (!repeat) kept += place
+        if (place.osm != null) {
+            kept += place
+            continue
+        }
+        val pieces = keptPieces.getOrPut(place.category to normalizeForMatch(place.name)) { ArrayList() }
+        if (pieces.none { distanceMeters(it, place.point) <= SAME_PIECE_METERS }) {
+            pieces += place.point
+            kept += place
+        }
     }
     return kept
 }
