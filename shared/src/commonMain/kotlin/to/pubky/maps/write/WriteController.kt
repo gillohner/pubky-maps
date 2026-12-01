@@ -1050,7 +1050,12 @@ class WriteController(
      * "OpenStreetMap node 123". The bookmarks are private, but Pinakes is asked about each of them anyway
      * when its page opens, and the web pages among them at each refresh ([webPages]). Online only;
      * a place no server answered for is asked again after the others, in the same run of rounds unless
-     * Pinakes could not be reached ([NameReads.down]), else at the next account change or collections read.
+     * Pinakes could not be reached ([NameReads.down]), else at the next account change or collections read
+     * that comes after the round. A refresh, reconnection or collections read of the same account while
+     * a round runs starts no round of its own: a later round of the run asks the places it brought,
+     * and when the running round finds Pinakes down (it then starts no next round), those places wait
+     * for the next account change or collections read too (were Pinakes down, another round would
+     * cost up to three more reads that fail, at nearly every sign-in).
      * A place a server answered with no name is not asked again for [NAMELESS_KEPT_FOR], also after a restart.
      */
     private fun nameMissing() {
@@ -1110,7 +1115,8 @@ class WriteController(
         // So the next start does not ask about them again (a named place is not asked anyway).
         val nameless = found.filterValues { it.name == null }.keys
         if (nameless.isNotEmpty()) ioOrNull { store.putNamelessPlaces(nameless, now()) }
-        // The next round, unless Pinakes could not be reached: then at the next account change or collections read.
+        // The next round, unless Pinakes could not be reached: then at the next account change or collections
+        // read (the places a collections read brought while this round ran wait for it too).
         if (!reads.down) nameMissing()
     }
 
