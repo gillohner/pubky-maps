@@ -43,7 +43,7 @@ internal val Service.description: String
             }
 
             Service.Nexus -> {
-                "Nexus servers: tags, reviews and posts people wrote about places."
+                "Nexus servers: tags and posts people wrote about places."
             }
 
             Service.Overpass -> {
@@ -101,7 +101,7 @@ internal val DataKind.title: String
             DataKind.LocationHistory -> "Location history"
             DataKind.PhotoLocations -> "Photo locations"
             DataKind.Tags -> "Tags"
-            DataKind.ReviewsAndPosts -> "Reviews and posts"
+            DataKind.ReviewsAndPosts -> "Posts"
         }
 
 internal val DataKind.description: String
@@ -140,7 +140,7 @@ internal val DataKind.description: String
             }
 
             DataKind.ReviewsAndPosts -> {
-                "What you write about places."
+                "Posts you write about places."
             }
         }
 

@@ -362,39 +362,52 @@ class SettingsInteractionTest {
     @Config(qualifiers = "$TABLET-night-mdpi")
     fun serverDraggedTabletDark() = draggingShot("server-list-dragging-tablet-dark")
 
-    // Where check-ins are kept: the choices with their one-line explanations.
+    // Where new collections are kept: the choices with their one-line explanations.
 
-    private fun chooseCheckIns(name: String) {
+    private fun chooseCollections(name: String) {
         show { onUpdate -> StoredOnlineScreen(settings, onUpdate, onBack = {}) }
-        compose.onNodeWithText("Check-ins").performClick()
+        compose.onNodeWithText("Collections").performClick()
         compose.onNodeWithText("Homeserver, private").assertExists()
         capture(name)
     }
 
     @Test
     @Config(qualifiers = "$PHONE-notnight-mdpi")
-    fun storageChoicePhoneLight() = chooseCheckIns("storage-choice-phone-light")
+    fun storageChoicePhoneLight() = chooseCollections("storage-choice-phone-light")
 
     @Test
     @Config(qualifiers = "$PHONE-night-mdpi")
-    fun storageChoicePhoneDark() = chooseCheckIns("storage-choice-phone-dark")
+    fun storageChoicePhoneDark() = chooseCollections("storage-choice-phone-dark")
 
     @Test
     @Config(qualifiers = "$TABLET-notnight-mdpi")
-    fun storageChoiceTabletLight() = chooseCheckIns("storage-choice-tablet-light")
+    fun storageChoiceTabletLight() = chooseCollections("storage-choice-tablet-light")
 
     @Test
     @Config(qualifiers = "$TABLET-night-mdpi")
-    fun storageChoiceTabletDark() = chooseCheckIns("storage-choice-tablet-dark")
+    fun storageChoiceTabletDark() = chooseCollections("storage-choice-tablet-dark")
 
     @Test
     @Config(qualifiers = "$PHONE-notnight-mdpi")
     fun choosingAnOptionStoresItAndClosesTheDialog() {
         show { onUpdate -> StoredOnlineScreen(settings, onUpdate, onBack = {}) }
-        compose.onNodeWithText("Recorded tracks").performClick()
+        compose.onNodeWithText("Collections").performClick()
         compose.onNode(hasText("Public") and isSelectable()).performClick()
 
-        assertEquals(StorageChoice.Public, settings.storage(DataKind.RecordedTracks))
+        assertEquals(StorageChoice.Public, settings.storage(DataKind.Lists))
         compose.onNodeWithText("Cancel").assertDoesNotExist()
+    }
+
+    @Test
+    @Config(qualifiers = "$PHONE-notnight-mdpi")
+    fun theListNamesOnlyTheDataTheAppHas() {
+        show { onUpdate -> StoredOnlineScreen(settings, onUpdate, onBack = {}) }
+
+        for (title in listOf("Bookmarks", "Collections", "Photo locations", "Tags", "Posts")) {
+            compose.onNodeWithText(title).assertExists()
+        }
+        for (title in listOf("Home and work", "Check-ins", "Recorded tracks", "Location history")) {
+            compose.onNodeWithText(title).assertDoesNotExist()
+        }
     }
 }

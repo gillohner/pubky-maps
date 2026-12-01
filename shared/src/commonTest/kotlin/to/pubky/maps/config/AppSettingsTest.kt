@@ -51,6 +51,14 @@ class AppSettingsTest {
     }
 
     @Test
+    fun theAppHasBookmarksCollectionsPhotoLocationsTagsAndPostsOnly() {
+        assertEquals(
+            listOf(DataKind.SavedPlaces, DataKind.Lists, DataKind.PhotoLocations, DataKind.Tags, DataKind.ReviewsAndPosts),
+            DataKind.entries.filter { it.inApp },
+        )
+    }
+
+    @Test
     fun tagsAndReviewsArePublicByNature() {
         assertFalse(DataKind.Tags.hasChoice)
         assertFalse(DataKind.ReviewsAndPosts.hasChoice)

@@ -30,8 +30,8 @@ import to.pubky.maps.config.DataKind
 import to.pubky.maps.config.StorageChoice
 
 /**
- * "What is stored online": for each kind of data, where it is kept. Kinds that are public by nature
- * say so instead of offering a choice.
+ * "What is stored online": for each kind of data the app has ([DataKind.inApp]), where it is kept.
+ * Kinds that are public by nature say so instead of offering a choice.
  */
 @Composable
 fun StoredOnlineScreen(
@@ -42,13 +42,10 @@ fun StoredOnlineScreen(
     var choosingKey by rememberSaveable { mutableStateOf<String?>(null) }
     SettingsPage(title = "What is stored online", onBack = onBack) {
         item {
-            PageIntro(
-                "Choose where each kind of data is kept. Bookmarks, collections, tags, posts and photos follow " +
-                    "these choices; Pubky Maps does not store the other kinds yet.",
-            )
+            PageIntro("Choose where Pubky Maps keeps each kind of data you make.")
         }
         item { SectionHeader("You choose") }
-        for (kind in DataKind.entries.filter { it.hasChoice }) {
+        for (kind in DataKind.entries.filter { it.inApp && it.hasChoice }) {
             item {
                 val choice = settings.storage(kind)
                 ListItem(
@@ -60,7 +57,7 @@ fun StoredOnlineScreen(
             }
         }
         item { SectionHeader("Public by nature") }
-        for (kind in DataKind.entries.filter { !it.hasChoice }) {
+        for (kind in DataKind.entries.filter { it.inApp && !it.hasChoice }) {
             item {
                 ListItem(
                     headlineContent = { Text(kind.title) },
