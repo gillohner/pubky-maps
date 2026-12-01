@@ -92,7 +92,11 @@ around the point that grows until it holds the nearest few hundred, while it hol
 the word, so it does not read every place with the word (under 100 ms for a word of all 60,000
 places of `OfflinePlaceIndexDatabaseTest`, where reading them took more);
 when the query names a town or district, the other words are looked up around it too ("cafe uster"
-from Zürich). A place named exactly as typed passes also when farther than the others, and a town's
+from Zürich). The map in view (up to a region's size, as the online sources are asked for it) is read
+as well, its places nearest the centre first, the same way with the boxes cut to the view: up to 30
+places in view go to the ranking, then up to 30 elsewhere, so This area lists an upright phone's
+places near its top and bottom also when others just beside the view lie nearer its centre (a street's
+piece in view stands for its pieces beside it). A place named exactly as typed passes also when farther than the others, and a town's
 label before the places named after it. They are merged with Pinakes when it answers. A result
 shows its district and town where an address goes, and so does its page until its Pinakes card
 gives the street address; the list says the places are from the offline maps and that street

@@ -7,7 +7,9 @@ import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.links.OsmId
 import to.pubky.maps.links.OsmType
 import to.pubky.maps.offline.db.OfflinePlacesDatabase
+import to.pubky.maps.place.GeoBox
 import to.pubky.maps.search.SearchArea
+import to.pubky.maps.search.distanceMeters
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.RandomAccessFile
@@ -400,6 +402,43 @@ class OfflinePlaceIndexDatabaseTest {
     }
 
     @Test
+    fun thePlacesInViewComeFirstAlsoWhenOthersOutsideItAreNearerItsCentre() {
+        // A phone held upright at zoom 14 (1.3 km wide, 3 km tall): 40 bakeries in view near its top
+        // and bottom edges, 40 just outside its sides, nearer the centre than those in view.
+        val view = GeoBox(west = 8.5329, south = 47.3636, east = 8.5505, north = 47.3902)
+        val area = zurich.copy(halfDiagonalMeters = 1_620.0, view = view)
+        val inView =
+            (0 until 40).map { i ->
+                place("Bäckerei oben $i", 47.3769 + (if (i % 2 == 0) 1 else -1) * (0.0110 + i * 0.00005), 8.534 + i * 0.0004)
+            }
+        val beside =
+            (0 until 40).map { i ->
+                place("Bäckerei daneben $i", 47.3740 + i * 0.00015, 8.5417 + (if (i % 2 == 0) 1 else -1) * (0.0095 + i * 0.00003))
+            }
+        val index = index()
+        index.replace("a", 0, (inView + beside).asSequence())
+
+        fun nearest(places: List<OfflinePlace>) = places.sortedBy { distanceMeters(it.point, area.centre) }.take(30).map { it.name }
+        val found = runBlocking { index.search("bäckerei", area) }!!.map { it.name }
+        // The map's own places first, nearest its centre first, as many as the ranking can list in view;
+        // the nearest of those beside it after them, for the places elsewhere.
+        assertEquals(nearest(inView), found.take(30))
+        assertEquals(nearest(beside), found.drop(30))
+        // Without a view, the nearest to the centre.
+        assertEquals(nearest(beside), index.find("bäckerei"))
+        // A street cut into tiles, its nearest piece beside the view: its piece in view is the result.
+        index.replace(
+            "b",
+            0,
+            sequenceOf(
+                place("Seestrasse", 47.3769, 8.5320, key = "highway", value = "minor", category = "Street"),
+                place("Seestrasse", 47.3680, 8.5335, key = "highway", value = "minor", category = "Street"),
+            ),
+        )
+        assertEquals(listOf(GeoPoint(47.3680, 8.5335)), runBlocking { index.search("seestrasse", area) }!!.map { it.point })
+    }
+
+    @Test
     fun aCityOfPlacesIsSearchedWellUnderATenthOfASecond() {
         val index = index()
         val places =
@@ -446,6 +485,25 @@ class OfflinePlaceIndexDatabaseTest {
             }
         println("'place' through its word's index in $throughWord, around the centre in $aroundCentre")
         assertTrue(aroundCentre * 3 < throughWord, "'place' around the centre took $aroundCentre, through its word's index $throughWord")
+        // With the map in view, its places are read too: an upright phone at zoom 14 (1.3 km by 3 km),
+        // and one at zoom 11 that shows all of the city, where a common word's places are read around
+        // the centre as without a view, not all of them in the view.
+        val views =
+            listOf(
+                GeoBox(west = 8.5329, south = 47.3636, east = 8.5505, north = 47.3902),
+                GeoBox(west = 8.40, south = 47.20, east = 8.70, north = 47.55),
+            )
+        for (view in views) {
+            for (word in listOf("bäck", "place", "p")) {
+                val tookInView =
+                    fastestOf {
+                        val found = runBlocking { index.search(word, zurich.copy(view = view)) }.orEmpty()
+                        assertTrue(found.size >= 30 && found.take(30).all { view.contains(it.point) }, "'$word': 30 in view first")
+                    }
+                println("'$word' with $view in $tookInView")
+                assertTrue(tookInView < SEARCH_BOUND, "search for '$word' in $view took $tookInView at best")
+            }
+        }
         // Two words, one a town's: looked up around the map centre and around the town.
         val inTown = fastestOf { assertEquals(30, index.find("bäck ${TOWNS[0]}")?.size) }
         println("'bäck ${TOWNS[0]}' in $inTown")
@@ -501,11 +559,20 @@ class OfflinePlaceIndexDatabaseTest {
         for (centre in centres) {
             // The nearest few hundred, which the search picks its results from.
             for (word in words) assertEquals(throughTheWord.named(word, centre), index.named(word, centre), "'$word' at $centre")
-            val area = SearchArea(centre, zoom = 14.0, halfDiagonalMeters = 3_000.0)
+            // Without a view, with one around the centre (2.6 km by 6 km), and with a wide one (about 45 km by
+            // 45 km: all of the city from its middle, none of it from the centre off to its south-west).
+            val area = SearchArea(centre, zoom = 13.0, halfDiagonalMeters = 3_300.0)
+            val areas =
+                listOf(area) +
+                    listOf(0.0176 to 0.0266, 0.3 to 0.2).map { (lon, lat) ->
+                        area.copy(view = GeoBox(centre.lon - lon, centre.lat - lat, centre.lon + lon, centre.lat + lat))
+                    }
             for (query in queries) {
-                val expected = runBlocking { throughTheWord.search(query, area) }
-                assertTrue(expected.orEmpty().isNotEmpty(), "'$query' finds places")
-                assertEquals(expected, runBlocking { index.search(query, area) }, "'$query' at $centre")
+                for (a in areas) {
+                    val expected = runBlocking { throughTheWord.search(query, a) }
+                    assertTrue(expected.orEmpty().isNotEmpty(), "'$query' finds places")
+                    assertEquals(expected, runBlocking { index.search(query, a) }, "'$query' at $centre, view ${a.view}")
+                }
             }
         }
     }

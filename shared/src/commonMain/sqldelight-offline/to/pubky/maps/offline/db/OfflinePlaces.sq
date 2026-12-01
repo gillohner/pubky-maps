@@ -125,6 +125,16 @@ AND EXISTS (SELECT 1 FROM word WHERE word.place = place.id AND word.word >= :fro
 ORDER BY (place.lat - :lat) * (place.lat - :lat) + (place.lon - :lon) * (place.lon - :lon)
 LIMIT :limit;
 
+-- withWordFrom within a box (the map in view), through the word's index: for a word in no more
+-- places than the box holds, or rare enough to read whole. CROSS JOIN keeps the word's index the
+-- outer loop.
+withWordFromWithin:
+SELECT DISTINCT place.* FROM word CROSS JOIN place ON place.id = word.place
+WHERE word.word >= :from AND word.word < :until
+AND place.lat BETWEEN :south AND :north AND place.lon BETWEEN :west AND :east
+ORDER BY (place.lat - :lat) * (place.lat - :lat) + (place.lon - :lon) * (place.lon - :lon)
+LIMIT :limit;
+
 withWordIn:
 SELECT place.* FROM place
 WHERE place.tag_key != 'place' AND place.lat BETWEEN :south AND :north AND place.lon BETWEEN :west AND :east
