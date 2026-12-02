@@ -125,7 +125,8 @@ dump=$(dump_ui after-back) || exit 1
 centre_of "$dump" "Search here" > /dev/null || fail "back from the results did not empty the bar"
 if centre_of "$dump" "Museum · Heimplatz 1, 8001 Zürich" > /dev/null; then fail "the results stayed after back"; fi
 
-# Coordinates: no request, a card titled with the point.
+# Coordinates: no request, not even for their first half ("47.", "47.37,") when adb pauses between keys
+# longer than the search's typing pause, and a card titled with the point.
 lines_before=$(wc -l < "$log")
 xy=$(wait_for "Search here" 10) || fail "no search bar after back"
 adb shell input tap $xy

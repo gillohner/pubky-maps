@@ -4,6 +4,7 @@ import to.pubky.maps.links.GeoPoint
 import kotlin.math.abs
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
@@ -23,6 +24,69 @@ class GeoInputTest {
             abs(expected.lat - actual.lat) < tolerance && abs(expected.lon - actual.lon) < tolerance,
             "expected $expected, got $actual",
         )
+    }
+
+    @Test
+    fun everyPrefixOfATypedPointIsHeldUntilItIsRead() {
+        val points =
+            listOf(
+                "47.37, 8.54",
+                "47.37,8.54",
+                "47.37 8.54",
+                "47.37; 8.54",
+                "-33.8568, 151.2153",
+                "47.37N 8.54E",
+                "N 47.37 E 8.54",
+                "47°22'N 8°32'E",
+                "47°22'12.5\"N 8°32'4\"E",
+                "8FVC9G8F+6X",
+                "9G8F+6X",
+                "9G8F+6XQ",
+                "CFGH+2W",
+            )
+        for (typed in points) {
+            assertTrue(point(typed, Fixtures.zurich.centre) != null, typed)
+            // Every prefix the search would ask for (3 characters or more) that is not read as a point yet.
+            val asked = (3..typed.length).map { typed.take(it) }.filter { parseGeoInput(it, Fixtures.zurich.centre) == null }
+            val sent = asked.filterNot { mayBePointBeingTyped(it) }
+            // A whole-degree latitude with a hemisphere letter before it ("N 47") reads like a road's
+            // name and names a band of 100 km or more. A plus code's start waits from its 3rd character
+            // on: a short one's first 3 ("9G8") and the map centre the search sends name a 300 m strip.
+            val expected = if (typed.startsWith("N ")) listOf("N 4", "N 47") else emptyList()
+            assertEquals(expected, sent, typed)
+        }
+    }
+
+    @Test
+    fun wholeNumbersAndWordsAreNoPointBeingTyped() {
+        val words =
+            listOf(
+                "",
+                "  ",
+                "8001",
+                "8001 2",
+                "E35",
+                "N47",
+                "A12",
+                "M2 5",
+                "1.5 km",
+                "SEW 5.1",
+                "Route 66, Zürich",
+                "Gare",
+                "2345",
+                ".,;",
+            )
+        for (text in words) {
+            assertFalse(mayBePointBeingTyped(text), text)
+        }
+    }
+
+    @Test
+    fun namesMadeOfPlusCodeCharactersWaitForSearch() {
+        // A short code's characters can come in any order, so no shape tells these from one.
+        for (text in listOf("9G8", "CFG", "M25", "WC2H", "3584CX", "2595cg", "CHF")) {
+            assertTrue(mayBePointBeingTyped(text), text)
+        }
     }
 
     @Test
@@ -78,6 +142,10 @@ class GeoInputTest {
             parseGeoInput("geo:0,0?q=47.1,8.2(Grandma%27s)"),
         )
         assertEquals(GeoInput.Query("Kunsthaus Zürich"), parseGeoInput("geo:0,0?q=Kunsthaus+Z%C3%BCrich"))
+        // A label whose ")" is not typed yet still names the point.
+        assertEquals(GeoInput.Point(GeoPoint(47.1, 8.2), label = "Ho"), parseGeoInput("geo:0,0?q=47.1,8.2(Ho"))
+        assertEquals(GeoInput.Point(GeoPoint(47.1, 8.2)), parseGeoInput("geo:0,0?q=47.1,8.2("))
+        assertEquals(GeoInput.Query("47.1,8.2(Home) x"), parseGeoInput("geo:0,0?q=47.1,8.2(Home) x"))
         assertNull(parseGeoInput("geo:47.37,8.54;crs=utm"))
         assertNull(parseGeoInput("geo:147.37,8.54"))
         assertNull(parseGeoInput("geo:hello"))

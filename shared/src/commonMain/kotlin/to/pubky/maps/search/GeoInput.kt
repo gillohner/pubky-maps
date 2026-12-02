@@ -40,6 +40,61 @@ fun parseGeoInput(
     return parseCoordinates(input)?.let { GeoInput.Point(it) }
 }
 
+/**
+ * True when [text] may be a point that is still being typed, which [parseGeoInput] does not read yet:
+ * - coordinates (`47.`, `-33`, `47.37,`, `47.37, 8.`, `47°22'`): digits with a decimal point, a comma,
+ *   a semicolon, a degree, minute or second sign or a leading `+`/`-`, and nothing else but spaces
+ *   and single hemisphere letters;
+ * - a plus code before its `+` (`9G8`, `CFG`, `8FVC9G8F`: 3 to 8 characters of the plus-code
+ *   alphabet with a letter) or just after it (`8FVC9G8F+6`).
+ *
+ * Search does not ask for such text as the user types, so a pause halfway through a point does not
+ * send its first part. Whole numbers (`8001`, `8001 2`) and other words (`E35`, `N47`, `A12`,
+ * `1.5 km`) stay text searches. Some road names, postcodes and short words are made of plus-code
+ * characters (`M25`, `WC2H`, `3584CX`, `CHF`): they wait for Search too, as no shape tells them from
+ * a short code. A plus code that starts with digits only (`2222+22`) reads as a postcode until its
+ * first letter or `+`.
+ */
+fun mayBePointBeingTyped(text: String): Boolean {
+    val input = text.trim()
+    if (input.isEmpty() || input.length > MAX_INPUT) return false
+    return mayBeCoordinatesBeingTyped(input) || mayBePlusCodeBeingTyped(input)
+}
+
+private fun mayBeCoordinatesBeingTyped(input: String): Boolean {
+    if (!input.all { it.isDigit() || it in COORDINATE_MARKS || it in COORDINATE_FILLER || it.uppercaseChar() in HEMISPHERES }) {
+        return false
+    }
+    // "SEW 5" is a word, not three hemisphere letters.
+    if (input.zipWithNext().any { (a, b) -> a.isLetter() && b.isLetter() }) return false
+    val signed = SIGNED_NUMBER.containsMatchIn(input)
+    return input.any { it.isDigit() } && (signed || input.any { it in COORDINATE_MARKS })
+}
+
+private fun mayBePlusCodeBeingTyped(input: String): Boolean =
+    PLUS_CODE.matches(input) ||
+        (
+            input.length in PLUS_CODE_START_LENGTHS &&
+                input.all { it.uppercaseChar() in OLC_ALPHABET } &&
+                input.any { it.isLetter() }
+        )
+
+/** A decimal point, a separator between the two numbers, or a degree, minute or second sign. */
+private const val COORDINATE_MARKS = ".,;°º'′’\"″”"
+private const val COORDINATE_FILLER = "+- "
+private const val HEMISPHERES = "NSEW"
+
+/** A number with its sign (`-33`, `N -33`): no place is searched by such a name. */
+private val SIGNED_NUMBER = Regex("(^|\\s)[+-]\\d")
+
+/**
+ * A plus code's characters before its `+` (8 for a full code, 4 or 6 for a short one), from the
+ * third on: a short code is placed near the map centre, which every search request sends, so its
+ * first 3 characters (`9G8` of `9G8F+6X`) name a strip of about 300 m by 4 km around the point.
+ * Under 3 characters nothing is searched as you type.
+ */
+private val PLUS_CODE_START_LENGTHS = 3..8
+
 private const val MAX_INPUT = 256
 private const val PLUS_CODE_ZOOM = 18.0
 
@@ -125,7 +180,11 @@ private fun coordinate(
 private const val MINUTES = 60.0
 
 private val GEO_POINT = Regex("^([+-]?\\d{1,3}(?:\\.\\d+)?),([+-]?\\d{1,3}(?:\\.\\d+)?)(?:,[+-]?\\d+(?:\\.\\d+)?)?$")
-private val GEO_QUERY_POINT = Regex("^\\s*([+-]?\\d{1,3}(?:\\.\\d+)?)\\s*,\\s*([+-]?\\d{1,3}(?:\\.\\d+)?)\\s*(?:\\((.*)\\))?\\s*$")
+
+// The label's `)` may be missing: `q=47.37,8.54(Ho` is still the point (and is not searched for while
+// the label is typed).
+private val GEO_QUERY_POINT =
+    Regex("^\\s*([+-]?\\d{1,3}(?:\\.\\d+)?)\\s*,\\s*([+-]?\\d{1,3}(?:\\.\\d+)?)\\s*(?:\\((.*)\\)|\\(([^)]*))?\\s*$")
 
 /** `geo:lat,lon[,alt][;params][?z=..&q=..]` (RFC 5870 plus Android's `q` and `z`). */
 private fun parseGeoUri(input: String): GeoInput? {
@@ -146,7 +205,8 @@ private fun parseGeoUri(input: String): GeoInput? {
         val m = GEO_QUERY_POINT.matchEntire(q)
         if (m != null) {
             val point = geoPointOrNull(m.groupValues[1].toDouble(), m.groupValues[2].toDouble()) ?: return null
-            return GeoInput.Point(point, label = m.groupValues[3].trim().ifEmpty { null }, zoom = zoom)
+            val label = m.groupValues[3].ifEmpty { m.groupValues[4] }
+            return GeoInput.Point(point, label = label.trim().ifEmpty { null }, zoom = zoom)
         }
         return GeoInput.Query(q)
     }

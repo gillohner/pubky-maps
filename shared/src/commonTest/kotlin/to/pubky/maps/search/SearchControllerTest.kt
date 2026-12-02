@@ -419,12 +419,76 @@ class SearchControllerTest {
         }
 
     @Test
+    fun coordinatesTypedWithPausesNeverGoToTheNetwork() =
+        runTest {
+            val c = controller()
+            c.startEditing()
+            // A pause after every character, as a slow typist (or a slow emulator's adb) makes.
+            val typed = "47.37,8.54"
+            for (i in 1..typed.length) {
+                c.onQueryChange(typed.take(i), area)
+                advanceTimeBy(1_000)
+            }
+            advanceUntilIdle()
+            assertEquals(emptyList<String>(), search.photonQueries)
+            assertEquals(emptyList<Pair<String, String?>>(), search.pinakesQueries)
+            assertEquals(emptyList<String>(), offlineQueries)
+            assertEquals(
+                PlaceSource.Coordinates,
+                c.state.value.results
+                    .single()
+                    .place.source,
+            )
+        }
+
+    @Test
+    fun theStartOfCoordinatesIsSearchedOnlyWhenSearchIsPressed() =
+        runTest {
+            val c = controller()
+            c.onQueryChange("47.37, 8.", area)
+            advanceUntilIdle()
+            assertEquals(emptyList<String>(), search.photonQueries)
+            assertNull(statusLine(c.state.value))
+            c.submit(area)
+            runCurrent()
+            assertEquals(listOf("47.37, 8."), search.photonQueries)
+            // A plus code's first part waits too; a whole number (a postcode) is still searched as it is typed.
+            c.onQueryChange("8FVC9G", area)
+            advanceUntilIdle()
+            c.onQueryChange("8001", area)
+            advanceUntilIdle()
+            assertEquals(listOf("47.37, 8.", "8001"), search.photonQueries)
+        }
+
+    @Test
     fun aGeoSearchLinkSearchesItsText() =
         runTest {
             val c = controller()
             c.onQueryChange("geo:0,0?q=kunsthaus", area)
             advanceUntilIdle()
             assertEquals(listOf("kunsthaus"), search.photonQueries)
+        }
+
+    @Test
+    fun aGeoSearchLinkTypedByHandDoesNotSendTheFirstPartOfAPoint() =
+        runTest {
+            val c = controller()
+            for (typed in listOf("geo:0,0?q=47.37,8.54", "geo:0,0?q=47.37,8.54(Home)")) {
+                for (i in "geo:0,0?q=".length + 1..typed.length) {
+                    c.onQueryChange(typed.take(i), area)
+                    advanceTimeBy(1_000)
+                }
+                advanceUntilIdle()
+                assertEquals(emptyList<String>(), search.photonQueries, typed)
+                assertEquals(emptyList<Pair<String, String?>>(), search.pinakesQueries, typed)
+                assertEquals(
+                    GeoPoint(47.37, 8.54),
+                    c.state.value.results
+                        .single()
+                        .place.point,
+                    typed,
+                )
+            }
         }
 
     @Test
