@@ -148,10 +148,15 @@ fun PhotoPage(
                 isError = state.alt.length > ALT_MAX,
                 modifier = Modifier.fillMaxWidth(),
             )
+            // The caption is the photo Post's text, so it has the Post's limit; its count is shown as
+            // the description's and the Post page's are, else Post would turn off past it unexplained.
+            val captionLength = postLength(state.caption)
             OutlinedTextField(
                 value = state.caption,
                 onValueChange = onCaptionChange,
                 label = { Text("Caption (optional)") },
+                supportingText = { Text("$captionLength / $POST_MAX") },
+                isError = captionLength > POST_MAX,
                 minLines = 2,
                 modifier = Modifier.fillMaxWidth().heightIn(min = 72.dp),
             )
