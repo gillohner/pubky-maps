@@ -415,7 +415,7 @@ class WriteController(
         target: WriteTarget,
         text: String,
     ) = enqueue {
-        val trimmed = text.trim()
+        val trimmed = frozenTrim(text)
         val built = build { core, author -> core.buildPost(author, target.uri, trimmed) } ?: return@enqueue
         add(target, WriteOp.Post(target.uri, trimmed, now(), built.path, built.uri, built.json))
         send()
@@ -428,10 +428,10 @@ class WriteController(
         alt: String?,
         caption: String?,
     ) = enqueue {
-        val shownCaption = caption?.trim()?.ifEmpty { null }
+        val shownCaption = caption?.let(::frozenTrim)?.ifEmpty { null }
         val built =
             build { core, author ->
-                core.buildPhoto(author, target.uri, photo.bytes, photo.mimeType, alt?.trim()?.ifEmpty { null }, shownCaption)
+                core.buildPhoto(author, target.uri, photo.bytes, photo.mimeType, photoAlt(alt), shownCaption)
             } ?: return@enqueue
         val file = io { files.write(photo.bytes) }
         add(

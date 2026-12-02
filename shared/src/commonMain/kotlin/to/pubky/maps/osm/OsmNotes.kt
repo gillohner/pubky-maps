@@ -25,6 +25,7 @@ import to.pubky.maps.links.OsmId
 import to.pubky.maps.links.OsmType
 import to.pubky.maps.search.searchHttpEngine
 import to.pubky.maps.search.searchUserAgent
+import to.pubky.maps.write.codePointCount
 
 /** The place a note is about: where it goes on the map, and what the place is when the app knows. */
 data class NoteTarget(
@@ -103,7 +104,7 @@ fun noteText(
 fun noteCharactersLeft(
     target: NoteTarget,
     text: String,
-): Int = NOTE_MAX - noteText(target, text).codePointCount()
+): Int = NOTE_MAX - codePointCount(noteText(target, text))
 
 /** From how many characters left on, the note page counts them down. */
 internal const val NOTE_COUNT_FROM = 200
@@ -126,16 +127,6 @@ fun canSendNote(
     target: NoteTarget,
     text: String,
 ): Boolean = text.isNotBlank() && noteCharactersLeft(target, text) >= 0
-
-private fun String.codePointCount(): Int {
-    var count = 0
-    var i = 0
-    while (i < length) {
-        i += if (this[i].isHighSurrogate() && i + 1 < length && this[i + 1].isLowSurrogate()) 2 else 1
-        count++
-    }
-    return count
-}
 
 /** The notes endpoint of the OpenStreetMap API at [server]. */
 fun osmNotesUrl(server: String): String = URLBuilder(server).apply { appendPathSegments("api", "0.6", "notes.json") }.buildString()

@@ -34,10 +34,13 @@ private val FROZEN_WHITESPACE =
         0x3000,
     )
 
-/** [text] without the spec's whitespace at either end (`frozen_trim`). */
-internal fun frozenTrim(text: String): String = text.trim { it.code in FROZEN_WHITESPACE }
+/** True when [c] is the spec's whitespace (`is_frozen_whitespace`); every one of them is a single UTF-16 unit. */
+internal fun isFrozenWhitespace(c: Char): Boolean = c.code in FROZEN_WHITESPACE
 
-/** Characters as the spec counts them: code points, so an emoji is one. */
+/** [text] without the spec's whitespace at either end (`frozen_trim`). */
+internal fun frozenTrim(text: String): String = text.trim(::isFrozenWhitespace)
+
+/** Characters as the spec (and OpenStreetMap) counts them: code points, so most emoji are one (a flag is two). */
 internal fun codePointCount(text: String): Int {
     var count = 0
     var i = 0
