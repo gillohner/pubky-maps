@@ -104,7 +104,9 @@ place of that kind the map's tiles hold in view, beyond the list's pins.
 
 Coordinates (`47.37, 8.54`, `47°22'N 8°32'E`), `geo:` URIs and plus codes open a pin without any
 request. A `geo:` URI whose `q=` holds coordinates in any of these forms or a plus code is that
-point too. A full plus code keeps its `+` there (`geo:0,0?q=8FVC9G8F+6X`). In a short one write the
+point too, also with a label after it in brackets (`q=8FVC9G8F+6X(Home)`, `q=47.37N+8.54E(Home)`),
+which names the pin. A full plus code keeps its `+` there (`geo:0,0?q=8FVC9G8F+6X`, also
+`q=8FVC9G8F+` with nothing after it, as in the bar: its area of about 275 m). In a short one write the
 `+` as `%2B` (`q=9G8F%2B6X`): a URI's `+` is a space, and `q=3584+CX` is a postcode, searched when
 you press Search.
 
@@ -114,7 +116,7 @@ leading `+`/`-` (`47.37,`, `47.37, 8.`, `47°22'`, `-33`), and 3 to 8 plus-code 
 (`9G8`, `CFG`, `8FVC9G`). The same holds for the text after `q=` in a `geo:` URI you type, also
 while a percent escape is not typed to its end (`q=47.37%2`, the start of `%2C`, a comma, or
 `q=47%C2`, the start of `%C2%B0`, a degree sign), and
-`geo:0,0?q=47.37,8.54(Ho` already shows the point. Press Search to look such text up as a name.
+`geo:0,0?q=47.37,8.54(Ho` or `geo:0,0?q=8FVC9G8F+6X(Ho` already shows the point. Press Search to look such text up as a name.
 Some road names, postcodes and short words are made of plus-code characters (`M25`, `WC2H`,
 `3584CX`, `CHF`): they also wait for Search. Whole numbers (`8001`) and other words (`E35`, `N47`,
 `A12`) are searched as you type, so a plus code that starts with digits only (`2222+22`) is searched
