@@ -56,7 +56,7 @@ For the core's API, its build scripts and its advisory check, see
 3. A running sign-in and the session are stored encrypted with an Android Keystore key, never in a
    backup (`SecretStore`).
 4. When the homeserver cannot be reached, the app stays signed in, shows the cached data and says so
-   in one line over the map.
+   in the status line at the top of the map.
 
 The rules for secrets are in [AGENTS.md](../AGENTS.md#secrets-on-the-phone).
 
@@ -104,7 +104,7 @@ Server addresses are ordered lists.
 - When a server fails, the next one in the list takes over. When a map style fails to load, the map
   tries the next one in the list.
 - A part that is missing because every server of its list failed goes into `ServiceHealth`, and
-  the map names it in one line.
+  the map names it in its status line at the top.
 - The update feeds are fixed per build and not part of the user's settings.
 
 Which feature uses which list: [Settings and servers](features/settings-and-servers.md#server-lists).
