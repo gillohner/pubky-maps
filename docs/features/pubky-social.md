@@ -43,6 +43,13 @@ These are not listed or counted:
 - Bookmarks and Tags of web pages that Pinakes does not know or knows as no place (the same check as
   on the Bookmarks screen, see [Web pages: place or not](#web-pages-place-or-not)).
 
+While a refresh reads, the Account and Bookmarks pages show a progress bar and the Account page's
+Refresh button is greyed out; when your homeserver answered last, the page says "Reading your data
+from your homeserver…" instead of "Up to date with your homeserver". This lasts while a refresh still
+reads, also when an older refresh's result comes in meanwhile or a write could not be stored on the
+phone. An older refresh that found your homeserver unreachable leaves the answer to the one still
+reading.
+
 ### Reading many Tags
 
 The Tags folder is shared with other apps, and a Tag file names its target only inside. So a refresh:
