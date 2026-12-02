@@ -3,6 +3,8 @@ package to.pubky.maps.map
 import kotlinx.coroutines.test.runTest
 import org.maplibre.compose.location.LocationPermission
 import to.pubky.maps.links.GeoPoint
+import to.pubky.maps.links.OsmId
+import to.pubky.maps.links.OsmType
 import to.pubky.maps.place.PlacePageState
 import to.pubky.maps.place.PlaceRef
 import to.pubky.maps.place.PlaceSource
@@ -65,6 +67,28 @@ class RouteStartChoiceTest {
             val noPoint = PlacePageState(PlaceRef("osm:node/9", "Hotel Adler", null, osm = null, source = PlaceSource.Photon))
             assertNull(routeStartChoice(DirectionsController(noRouting, this), null, noPoint))
         }
+
+    @Test
+    fun theShopBesideTheStartIsNotStartingHereAndATapMovesTheStartToIt() =
+        runTest {
+            val directions = DirectionsController(noRouting, this)
+            val bakery = page("osm:node/21", "Bakery", GeoPoint(47.37000, 8.54000), OsmId(OsmType.Node, 21))
+            val florist = page("osm:node/22", "Florist", GeoPoint(47.37002, 8.54002), OsmId(OsmType.Node, 22))
+            assertNotNull(routeStartChoice(directions, null, bakery)).onToggle()
+            assertEquals(OsmId(OsmType.Node, 21), directions.chosenStart.value?.osm)
+            assertTrue(assertNotNull(routeStartChoice(directions, directions.chosenStart.value, bakery)).chosen)
+            val next = assertNotNull(routeStartChoice(directions, directions.chosenStart.value, florist))
+            assertFalse(next.chosen)
+            next.onToggle()
+            assertEquals("Florist", directions.chosenStart.value?.name)
+        }
+
+    private fun page(
+        uri: String,
+        name: String,
+        point: GeoPoint,
+        osm: OsmId,
+    ) = PlacePageState(PlaceRef(uri, name, point, osm = osm, source = PlaceSource.Map))
 
     @Test
     fun theStartReachedThroughAnotherLinkIsChosenOnItsPage() =

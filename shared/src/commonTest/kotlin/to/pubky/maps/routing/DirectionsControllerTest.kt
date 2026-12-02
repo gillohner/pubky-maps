@@ -8,6 +8,8 @@ import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import to.pubky.maps.links.GeoPoint
+import to.pubky.maps.links.OsmId
+import to.pubky.maps.links.OsmType
 import to.pubky.maps.status.ServiceHealth
 import to.pubky.maps.status.ServicePart
 import kotlin.test.Test
@@ -553,6 +555,31 @@ class DirectionsControllerTest {
             c.start("osm:node/2", kunsthaus, here)
             advanceUntilIdle()
             assertEquals(Triple(hotel.point, kunsthaus, TravelMode.Car), routing.asked.last())
+        }
+
+    @Test
+    fun aShopBesideTheChosenStartIsAnotherPlaceWhenBothKnowTheirElement() =
+        runTest {
+            val routing = FakeRouting { RouteAnswer.Found(route, "s") }
+            val c = controller(routing)
+            val bakery = RouteStart("osm:node/21", GeoPoint(47.37000, 8.54000), "Bakery", OsmId(OsmType.Node, 21))
+            c.chooseStart(bakery)
+            // The florist next door, about 3 m away: its own element, so the route starts at the bakery.
+            val florist = GeoPoint(47.37002, 8.54002)
+            assertEquals(bakery, c.startFor("osm:node/22", florist, OsmId(OsmType.Node, 22)))
+            c.start("osm:node/22", florist, null, placeOsm = OsmId(OsmType.Node, 22))
+            assertEquals(bakery, c.directions.value?.from)
+            assertEquals(OsmId(OsmType.Node, 22), c.directions.value?.placeOsm)
+            advanceUntilIdle()
+            assertEquals(listOf(Triple(bakery.point, florist, TravelMode.Car)), routing.asked)
+            // The bakery itself through another link and another point (a way's centre 40 m off): the
+            // same element, the same place.
+            assertNull(c.startFor("https://www.openstreetmap.org/node/21", GeoPoint(47.37036, 8.54), OsmId(OsmType.Node, 21)))
+            // A place with no element known (a dropped pin, a link's text) is still told by its point.
+            assertNull(c.startFor("geo:47.37002,8.54002", florist))
+            // A dropped pin as the start: the shop on it is told by its point, as the pin knows no element.
+            c.chooseStart(RouteStart("geo:47.37,8.54", GeoPoint(47.37000, 8.54000), "Dropped pin"))
+            assertNull(c.startFor("osm:node/22", florist, OsmId(OsmType.Node, 22)))
         }
 
     @Test

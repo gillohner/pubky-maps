@@ -17,6 +17,11 @@ import to.pubky.maps.config.AttributionLink
 import to.pubky.maps.config.ServerDefaults
 import to.pubky.maps.config.Service
 import to.pubky.maps.links.GeoPoint
+import to.pubky.maps.links.OsmId
+import to.pubky.maps.links.OsmType
+import to.pubky.maps.place.PlaceRef
+import to.pubky.maps.place.PlaceSource
+import to.pubky.maps.routing.Directions
 import to.pubky.maps.routing.DirectionsController
 import to.pubky.maps.routing.NoLocationReason
 import to.pubky.maps.routing.RouteAnswer
@@ -322,4 +327,27 @@ class DirectionsRouteTest {
             advanceTimeBy(LocationRetryGrace)
             assertNull(directions.directions.value)
         }
+
+    @Test
+    fun aPagesDirectionsAndTheirAskingAgainTellThePlacesElement() {
+        val asked = mutableListOf<List<Any?>>()
+        val start: StartDirections = { uri, to, osm, reversed -> asked += listOf(uri, to, osm, reversed) }
+        val florist = GeoPoint(47.37002, 8.54002)
+        val place = PlaceRef("osm:node/22", "Florist", florist, osm = OsmId(OsmType.Node, 22), source = PlaceSource.Map)
+        assertNull(directionsAction(start, place, null))
+        directionsAction(start, place, florist)!!.invoke()
+        assertEquals(listOf<Any?>("osm:node/22", florist, OsmId(OsmType.Node, 22), false), asked.single())
+        val open =
+            Directions(
+                "osm:node/22",
+                florist,
+                TravelMode.Walk,
+                null,
+                RouteStatus.Locating,
+                reversed = true,
+                placeOsm = OsmId(OsmType.Node, 22),
+            )
+        start.again(open)
+        assertEquals(listOf<Any?>("osm:node/22", florist, OsmId(OsmType.Node, 22), true), asked.last())
+    }
 }
