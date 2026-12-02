@@ -69,6 +69,13 @@ class GeoInputTest {
                 "geo:0,0?q=8FVC9G8F+6X",
                 "geo:0,0?q=8FVC9G8F%2B6X",
                 "geo:0,0?q=8FVC9G8F+6X+",
+                // A label typed after a plus code or hemisphere coordinates.
+                "geo:0,0?q=8FVC9G8F+6X(Home)",
+                "geo:0,0?q=8FVC9G8F+6X+(Home)",
+                "geo:0,0?q=47.37N+8.54E(Home)",
+                "geo:0,0?q=47%C2%B022%27N+8%C2%B032%27E%28Home%29",
+                "geo:0,0?q=8FVC9G8F+6X%28Home%29",
+                "geo:0,0?q=8FVC9G8F+6X+%28Home%29",
                 "geo:0,0?q=9G8F%2B6X",
                 "geo:0,0?z=15&q=CFGH%2B2W",
                 // Every character as an escape, degree and minute signs of 2 and 1 bytes.
@@ -218,6 +225,57 @@ class GeoInputTest {
         assertNear(GeoPoint(47.365562, 8.524813), point("geo:0,0?q=9G8F%2B6W", Fixtures.zurich.centre))
         assertEquals(GeoInput.Query("9G8F+6W"), parseGeoInput("geo:0,0?q=9G8F%2B6W"))
         assertNear(GeoPoint(47.365562, 8.524813), point("geo:0,0?q=+8FVC9G8F+6W+"))
+    }
+
+    @Test
+    fun aFullPlusCodeWithNothingAfterItsPlusIsItsAreaInAGeoLink() {
+        // As in the bar: the 8 characters name an area of about 275 m, which is the point, not a search.
+        val area = parseGeoInput("8FVC9G8F+")
+        assertEquals(GeoInput.Point(point("8FVC9G8F+")!!, zoom = 18.0), area)
+        assertEquals(area, parseGeoInput("geo:0,0?q=8FVC9G8F+"))
+        assertEquals(area, parseGeoInput("geo:0,0?q=8FVC9G8F%2B"))
+        assertEquals(area, parseGeoInput("geo:0,0?q=+8FVC9G8F+++"))
+        // With no "+" it is no point, as in the bar ("8FVC9G8F" is held while typed, searched on Search).
+        assertNull(parseGeoInput("8FVC9G8F"))
+        assertEquals(GeoInput.Query("8FVC9G8F"), parseGeoInput("geo:0,0?q=8FVC9G8F"))
+        // Not a full code: a word and a space, searched.
+        assertEquals(GeoInput.Query("9G8F"), parseGeoInput("geo:0,0?q=9G8F+", Fixtures.zurich.centre))
+    }
+
+    @Test
+    fun aLabelAfterAnyPointInAGeoLinkNamesIt() {
+        val zurich = GeoPoint(47.365562, 8.524813)
+        for ((link, label) in listOf(
+            "geo:0,0?q=8FVC9G8F+6W(Home)" to "Home",
+            "geo:0,0?q=8FVC9G8F%2B6W(Home)" to "Home",
+            "geo:0,0?q=8FVC9G8F+6W+(My+home)" to "My home",
+            "geo:0,0?q=8FVC9G8F+6W(Ho" to "Ho",
+            "geo:0,0?q=8FVC9G8F+6W%28Caf%C3%A9%29" to "Café",
+            "geo:0,0?q=8FVC9G8F+6W(" to null,
+            // A character whose escapes are not all typed yet is left out of the label.
+            "geo:0,0?q=8FVC9G8F+6W(Caf%C3" to "Caf",
+            "geo:0,0?q=8FVC9G8F+6W(Caf%" to "Caf",
+        )) {
+            val read = parseGeoInput(link) as? GeoInput.Point
+            requireNotNull(read) { link }
+            assertNear(zurich, read.point)
+            assertEquals(label, read.label, link)
+            assertEquals(18.0, read.zoom, link)
+        }
+        assertNear(zurich, point("geo:0,0?q=9G8F%2B6W(Home)", Fixtures.zurich.centre))
+        assertEquals(
+            GeoInput.Point(GeoPoint(47.37, 8.54), label = "Home", zoom = 15.0),
+            parseGeoInput("geo:0,0?q=47.37N+8.54E(Home)&z=15"),
+        )
+        assertEquals(GeoInput.Point(GeoPoint(47.37, 8.54), label = "Ho"), parseGeoInput("geo:0,0?q=47.37+8.54(Ho"))
+        assertEquals(GeoInput.Point(GeoPoint(47.37, 8.54), label = "Ho"), parseGeoInput("geo:0,0?q=47.37N+8.54E%28Ho"))
+        // A postcode written the URI way stays a search with a bracket after it too.
+        assertEquals(GeoInput.Query("3584 CX (Utrecht)"), parseGeoInput("geo:0,0?q=3584+CX+(Utrecht)", Fixtures.zurich.centre))
+        // Text after the label's ")" is a search, as after decimal coordinates.
+        assertEquals(GeoInput.Query("8FVC9G8F 6W(Home) x"), parseGeoInput("geo:0,0?q=8FVC9G8F+6W(Home)+x"))
+        assertEquals(GeoInput.Query("47.37N 8.54E(Home) x"), parseGeoInput("geo:0,0?q=47.37N+8.54E(Home)+x"))
+        // A search with brackets stays a search.
+        assertEquals(GeoInput.Query("Café (Zürich)"), parseGeoInput("geo:0,0?q=Caf%C3%A9+(Z%C3%BCrich)"))
     }
 
     @Test

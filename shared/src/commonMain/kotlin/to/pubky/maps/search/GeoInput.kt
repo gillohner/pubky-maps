@@ -25,8 +25,9 @@ sealed interface GeoInput {
  * `47.37N 8.54E`), degrees, minutes and seconds (`47°22'N 8°32'E`, `47°22'12.5"N 8°32'4"E`), `geo:`
  * URIs (with `z=`, `q=lat,lon(label)` or `q=text`) and plus codes (`8FVC9G8F+6X`; a short one like
  * `9G8F+6X` is placed near [reference], the map centre). A `geo:` URI's `q=` holding any of these
- * forms is that point too; there a full plus code's `+` is its own (`q=8FVC9G8F+6X`), not a space
- * (a short code needs `%2B`: `q=3584+CX` is a postcode). Null for anything else.
+ * forms is that point too, also with a `(label)` after it; there a full plus code's `+` is its own
+ * (`q=8FVC9G8F+6X`, `q=8FVC9G8F+`), not a space (a short code needs `%2B`: `q=3584+CX` is a
+ * postcode). Null for anything else.
  *
  * Two bare numbers count as coordinates only with a comma between them or a decimal point in both,
  * so "8001 2" stays a text search.
@@ -78,12 +79,12 @@ private fun mayBeGeoQueryPointBeingTyped(input: String): Boolean {
     val raw = geoUriParts(input).query["q"] ?: return false
     val typed = listOf(decodeQueryPart(raw).trim(), plusCodeText(raw))
     if (typed.any { it.isNotEmpty() && mayBeBarPointBeingTyped(it) }) return true
-    // The escape not typed to its end may become a coordinate's mark (`47%C2` is `47°` being typed)
-    // or a plus code's `+` (`9G8F%2`).
+    // The escape not typed to its end may become a coordinate's mark (`47%C2` is `47°` being typed),
+    // a plus code's `+` (`9G8F%2`) or a label's `(` (`8FVC9G8F+6X%2`, the start of `%28`).
     val finished = withoutUnfinishedEscape(raw)
     if (finished == raw) return false
-    val before = decodeQueryPart(finished).trim()
-    return before.isNotEmpty() && (mayBeBarPointBeingTyped(before) || mayBeBarPointBeingTyped("$before,"))
+    val before = listOf(decodeQueryPart(finished).trim(), plusCodeText(finished)).filter { it.isNotEmpty() }
+    return before.any { mayBeBarPointBeingTyped(it) || mayBeBarPointBeingTyped("$it,") }
 }
 
 /** [raw] without the escapes at its end that are not a whole character yet. */
@@ -101,6 +102,13 @@ private const val ESCAPE_LENGTH = 3
 
 /** A query part with its `+` as typed and none at its ends (`q=8FVC9G8F+6X+` while a town is added). */
 private fun plusCodeText(raw: String): String = decodeQueryPart(raw, plusIsSpace = false).trim { it == '+' || it.isWhitespace() }
+
+/**
+ * [plusCodeText] with the `+` it ends in (`q=8FVC9G8F+`, also `q=+8FVC9G8F++`): a full code with nothing
+ * after its `+` is its area, as in the bar. Null when [raw] ends in no `+`.
+ */
+private fun plusCodeAreaText(raw: String): String? =
+    "${plusCodeText(raw)}+".takeIf { decodeQueryPart(raw, plusIsSpace = false).trimEnd().endsWith('+') }
 
 private fun mayBeCoordinatesBeingTyped(input: String): Boolean {
     if (!input.all { it.isDigit() || it in COORDINATE_MARKS || it in COORDINATE_FILLER || it.uppercaseChar() in HEMISPHERES }) {
@@ -267,13 +275,21 @@ private fun parseGeoUri(
             val label = m.groupValues[3].ifEmpty { m.groupValues[4] }
             return GeoInput.Point(point, label = label.trim().ifEmpty { null }, zoom = zoom)
         }
+        // A plus code or other coordinates may carry a label too (`q=8FVC9G8F+6X(Home)`, its `)` not
+        // typed yet or typed): the point is read without it, so a label being typed sends nothing.
+        val (pointRaw, label) = withoutLabel(rawQ.orEmpty())
+        val pointText = decodeQueryPart(pointRaw).trim()
         // A plus code: `%2B` is its `+`, and so is a `+` typed into a full one (8 characters before
-        // it). In a short one a `+` may be a space (`q=3584+CX`, a postcode): that stays a search.
+        // it, also with nothing after it: `q=8FVC9G8F+`). In a short one a `+` may be a space
+        // (`q=3584+CX`, a postcode): that stays a search.
         val code =
-            parsePlusCode(q, reference)
-                ?: plusCodeText(rawQ.orEmpty()).takeIf { it.indexOf('+') == OLC_SEPARATOR_POSITION }?.let { parsePlusCode(it, null) }
-        if (code != null) return GeoInput.Point(code, zoom = zoom ?: PLUS_CODE_ZOOM)
-        parseCoordinates(q)?.let { return GeoInput.Point(it, zoom = zoom) }
+            parsePlusCode(pointText, reference)
+                ?: listOfNotNull(plusCodeText(pointRaw), plusCodeAreaText(pointRaw))
+                    .firstNotNullOfOrNull { typed ->
+                        typed.takeIf { it.indexOf('+') == OLC_SEPARATOR_POSITION }?.let { parsePlusCode(it, null) }
+                    }
+        if (code != null) return GeoInput.Point(code, label = label, zoom = zoom ?: PLUS_CODE_ZOOM)
+        parseCoordinates(pointText)?.let { return GeoInput.Point(it, label = label, zoom = zoom) }
         return GeoInput.Query(q)
     }
     val m = GEO_POINT.matchEntire(pathParts.first()) ?: return null
@@ -284,6 +300,21 @@ private fun parseGeoUri(
 }
 
 private const val MAX_GEO_ZOOM = 23.0
+
+/**
+ * A query part ([raw], not decoded) split at its label's `(` (`%28` too): the part before it and the
+ * label, decoded, without its `)` and null when empty. Text after the label's `)` (`(Home) x`) makes it
+ * no label, as for decimal coordinates: then the whole part comes back and no label.
+ */
+private fun withoutLabel(raw: String): Pair<String, String?> {
+    val open = LABEL_START.find(raw) ?: return raw to null
+    // A label's character whose escapes are not all typed yet (`Caf%C3` of `Caf%C3%A9`) is left out.
+    val label = decodeQueryPart(withoutUnfinishedEscape(raw.substring(open.range.last + 1))).trim()
+    if (')' in label && !label.endsWith(')')) return raw to null
+    return raw.substring(0, open.range.first) to label.removeSuffix(")").trim().ifEmpty { null }
+}
+
+private val LABEL_START = Regex("\\(|%28")
 
 /** Percent-decoding of a query part, `+` as a space unless not [plusIsSpace]. Malformed escapes stay as typed. */
 private fun decodeQueryPart(
