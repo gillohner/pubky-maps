@@ -32,6 +32,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
@@ -94,7 +95,8 @@ private val PeekStep = HandleHeight
  * [rest] is the height the list asks for: [SheetHeight.Peek] while it holds only a line on why
  * nothing is listed ("No results for …"; a kind of place's marks are on the map above it), so the
  * sheet does not hide half the map behind an empty list; [SheetHeight.Half] once it holds results;
- * null to stay where it is (a search still running). The sheet opens there (at half when it is null
+ * null to stay where it is (a search still running; a slide already on its way ends at the height it
+ * was going to). The sheet opens there (at half when it is null
  * or the screen has no lowest height) and follows it until the user moves the sheet (a drag of the
  * handle or the list, a tap on the handle, TalkBack's resize): from then on it stays where they put it.
  */
@@ -130,12 +132,23 @@ internal fun ResultsSheet(
     var movedByUser by remember { mutableStateOf(false) }
     val handleDrags = remember { MutableInteractionSource() }
     LaunchedEffect(handleDrags) { handleDrags.interactions.collect { if (it is DragInteraction.Start) movedByUser = true } }
-    // Again when the lowest height comes or goes (the first row measured), so a sheet sent to half
-    // for want of it goes down once it is there.
-    LaunchedEffect(rest, anchors.hasPositionFor(SheetHeight.Peek)) {
-        if (rest == null || movedByUser) return@LaunchedEffect
-        val to = rest.takeIf(state.anchors::hasPositionFor) ?: SheetHeight.Half
-        if (state.targetValue != to) state.animateTo(to)
+    // Keyed on each ask, not on `rest`: a null (a search running again, a kind of place's marks read
+    // again) leaves the sheet where it is going, so a slide it interrupts still ends at a height, and
+    // the height asked for again after it is a new ask. Again when the lowest height comes or goes (the
+    // first row measured), so a sheet sent to half for want of it goes down once it is there. By
+    // position, not `targetValue`: a slide that was cut short targets the height it stopped nearest
+    // to, though it is not there.
+    val asks = remember { RestAsks() }
+    val asked by rememberUpdatedState(rest)
+    LaunchedEffect(asks.see(rest), anchors.hasPositionFor(SheetHeight.Peek)) {
+        val wanted = asks.last
+        if (wanted == null || movedByUser) return@LaunchedEffect
+        // While the list asks for nothing, only a slide cut short goes on: a sheet at a height stays
+        // there, also when a lowest height comes (the shorter first row of a running search).
+        val nearest = state.anchors.closestAnchor(state.offset)
+        if (asked == null && nearest != null && abs(state.offset - state.anchors.positionOf(nearest)) < 1f) return@LaunchedEffect
+        val to = wanted.takeIf(state.anchors::hasPositionFor) ?: SheetHeight.Half
+        if (abs(state.offset - state.anchors.positionOf(to)) >= 1f) state.animateTo(to)
     }
     val list = rememberLazyListState()
     LaunchedEffect(state, list) { keepListStartAtPeek(state, list) }
@@ -212,6 +225,31 @@ internal fun ResultsSheet(
             if (aboveSheet != null && offset - aboveSheet.height >= topLimit) aboveSheet.place(0, offset - aboveSheet.height)
             sheet.place(0, offset)
         }
+    }
+}
+
+/**
+ * The heights the list asked for, counted: a new one, or the same one again after a null (a search
+ * that ran again), is a new ask. Plain fields, not snapshot state, so reading the count while
+ * composing writes no state there.
+ */
+private class RestAsks {
+    /** The last height asked for; null until the first. */
+    var last: SheetHeight? = null
+        private set
+    private var count = 0
+    private var afterNull = true
+
+    /** Takes in [rest] and returns how many asks there have been. */
+    fun see(rest: SheetHeight?): Int {
+        if (rest == null) {
+            afterNull = true
+        } else if (afterNull || rest != last) {
+            last = rest
+            afterNull = false
+            count++
+        }
+        return count
     }
 }
 

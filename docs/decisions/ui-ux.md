@@ -16,7 +16,7 @@ Maps, CoMaps and OsmAnd handle the same screen.
 ## Sheets and pages
 
 - 2026-11-25 **Write pages (Tag, Write a post, Add a photo, Add to collection) and the Bookmarks screen are full pages over the map, not modal sheets.** Each has a text field (keyboard, 200 % fonts), Robolectric screenshots of dialogs with text fields never settle, and Google Maps' review and label pages are full pages too.
-- 2026-11-25 **The phone results sheet has a handle and three heights: lowest, half (opens there) and full (up to under the search bar); my location and the credits ride on its top edge and hide when full.** Google Maps' result sheet works this way.
+- 2026-11-25 **The phone results sheet has a handle and three heights: lowest, half (opens there, unless the list holds only a line, see [Search](search.md)) and full (up to under the search bar); my location and the credits ride on its top edge and hide when full.** Google Maps' result sheet works this way.
 - 2026-11-25 **On the phone sheets, my location and the credits are left out whenever they would reach under the search bar, also while dragging.** They would sit under the bar, out of reach.
 - 2026-11-26 **The results sheet is also dragged by its list: up raises it before the list scrolls, down with the list at its top lowers it.** Google Maps' and CoMaps' result sheets do this, and a handle-only sheet felt stuck.
 - 2026-11-26 **The results sheet's lowest height is the handle plus the measured first result plus the navigation bar, at most half the screen; the sheet keeps its height when heights change.** Google Maps' collapsed results show exactly one whole result, and a fixed 120 dp cut it at 200 % font.
