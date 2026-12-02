@@ -159,7 +159,11 @@ steps, the swap, a dropped pin, Start here, and guidance with rerouting as the G
 ### Pubky places (`scripts/ci/emulator-pubky-pois.sh`)
 
 A Pubky place the base map has as a point of interest is drawn highlighted on the light and dark
-maps, its name wins against the base map's labels, and a tap opens its page.
+maps, its name wins against the base map's labels, and a tap opens its page. The map draws a
+highlight only once it is idle, which can come well after the 8 s the test waits (the emulator's
+software renderer is slow, a tile may still be on its way), so the first check of each screenshot
+takes it again 5 s after each failed try, up to 6 times (`again`; `scripts/ci/emulator-lib-check.py`
+fails a first check without it).
 
 ### Offline maps (`scripts/ci/emulator-offline.sh`)
 
