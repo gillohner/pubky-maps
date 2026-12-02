@@ -115,7 +115,9 @@ you pause: digits with a decimal point, a comma, a semicolon, a degree, minute o
 leading `+`/`-` (`47.37,`, `47.37, 8.`, `47°22'`, `-33`), and 3 to 8 plus-code characters with a letter
 (`9G8`, `CFG`, `8FVC9G`). The same holds for the text after `q=` in a `geo:` URI you type, also
 while a percent escape is not typed to its end (`q=47.37%2`, the start of `%2C`, a comma, or
-`q=47%C2`, the start of `%C2%B0`, a degree sign), and
+`q=47%C2`, the start of `%C2%B0`, a degree sign) and while a label is typed after it: a short plus
+code with its `+` as typed (`q=9G8F+6X(Ho`) or any start of a point before the `(` waits for Search
+(text after the label's `)` is searched as you type), and
 `geo:0,0?q=47.37,8.54(Ho` or `geo:0,0?q=8FVC9G8F+6X(Ho` already shows the point. Press Search to look such text up as a name.
 Some road names, postcodes and short words are made of plus-code characters (`M25`, `WC2H`,
 `3584CX`, `CHF`): they also wait for Search. Whole numbers (`8001`) and other words (`E35`, `N47`,

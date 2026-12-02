@@ -474,18 +474,27 @@ class SearchControllerTest {
     @Test
     fun aShortPlusCodeTypedIntoAGeoLinkIsSearchedOnlyWhenSearchIsPressed() =
         runTest {
-            val c = controller()
-            // Its "+" may be a space ("3584+CX", a postcode): no point, and nothing sent as it is typed.
-            val typed = "geo:0,0?q=9G8F+6X"
-            for (i in "geo:0,0?q=".length + 1..typed.length) {
-                c.onQueryChange(typed.take(i), area)
-                advanceTimeBy(1_000)
+            // Its "+" may be a space ("3584+CX", a postcode): no point, and nothing sent as it is typed,
+            // also while a label is typed after it.
+            for ((typed, searched) in listOf(
+                "geo:0,0?q=9G8F+6X" to "9G8F 6X",
+                "geo:0,0?q=9G8F+6X(Home)" to "9G8F 6X(Home)",
+                "geo:0,0?q=CFGH+2W+%28Utr" to "CFGH 2W (Utr",
+            )) {
+                val c = controller()
+                search.photonQueries.clear()
+                search.pinakesQueries.clear()
+                for (i in "geo:0,0?q=".length + 1..typed.length) {
+                    c.onQueryChange(typed.take(i), area)
+                    advanceTimeBy(1_000)
+                }
+                advanceUntilIdle()
+                assertEquals(emptyList<String>(), search.photonQueries, typed)
+                assertEquals(emptyList<Pair<String, String?>>(), search.pinakesQueries, typed)
+                c.submit(area)
+                runCurrent()
+                assertEquals(listOf(searched), search.photonQueries, typed)
             }
-            advanceUntilIdle()
-            assertEquals(emptyList<String>(), search.photonQueries)
-            c.submit(area)
-            runCurrent()
-            assertEquals(listOf("9G8F 6X"), search.photonQueries)
         }
 
     @Test

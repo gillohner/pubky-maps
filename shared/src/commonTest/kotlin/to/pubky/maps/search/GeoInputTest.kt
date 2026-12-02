@@ -108,11 +108,41 @@ class GeoInputTest {
     }
 
     @Test
+    fun aShortPlusCodeWithALabelInAGeoLinkWaitsForSearch() {
+        // No point either (its "+" may be a space), but the code and the map centre would name it.
+        assertEquals(GeoInput.Query("9G8F 6X(Home)"), parseGeoInput("geo:0,0?q=9G8F+6X(Home)", Fixtures.zurich.centre))
+        for (typed in listOf(
+            "geo:0,0?q=9G8F+6X(Home)",
+            "geo:0,0?q=9G8F+6X+(Home)",
+            "geo:0,0?q=9G8F+6X%28Home%29",
+            "geo:0,0?q=9G8F+6X+%28Caf%C3%A9%29",
+            "geo:0,0?z=15&q=CFGH+2W(Ho",
+            "geo:0,0?q=9G8F+6X()",
+            // The start of a full code or of coordinates before a label waits too.
+            "geo:0,0?q=8FVC9G8F+6(Ho",
+            "geo:0,0?q=47.37,(Ho",
+        )) {
+            for (i in typed.indexOf("q=") + 5..typed.length) {
+                assertTrue(mayBePointBeingTyped(typed.take(i)), typed.take(i))
+            }
+        }
+        // A code that starts with digits only is searched as a postcode until its first letter or "+";
+        // from then on it waits, as in the bar.
+        assertTrue(mayBePointBeingTyped("geo:0,0?q=3584+CX+(Utr"))
+    }
+
+    @Test
     fun aGeoLinkThatSearchesIsNoPointBeingTyped() {
         for (text in listOf(
             "geo:0,0?q=Kunsthaus+Z%C3%BC",
             "geo:0,0?q=Kunsthaus%",
             "geo:0,0?q=Z%C3",
+            "geo:0,0?q=Kunsthaus(Z%C3%BCrich)",
+            "geo:0,0?q=Kunsthaus+%28Z",
+            "geo:0,0?q=8001(Z",
+            "geo:0,0?q=(Ho",
+            // Text after the label's ")" makes the whole query a search, as after decimal coordinates.
+            "geo:0,0?q=9G8F+6X(Home)+x",
             "geo:0,0?q=8001",
             "geo:0,0",
             "geo:47.3",
