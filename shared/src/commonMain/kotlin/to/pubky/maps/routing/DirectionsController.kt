@@ -130,7 +130,10 @@ data class Directions(
      * the directions' other modes and way round, another once they are started again.
      */
     val opening: Int = 0,
-    /** The map has fitted the found route ([DirectionsController.routeFitted]); false again for each new request. */
+    /**
+     * The map has fitted the found route ([DirectionsController.routeFitted]), or brought the ends of
+     * one that did not come into view ([DirectionsController.endsFitted]); false again for each new request.
+     */
     val routeFitted: Boolean = false,
     val stepsShown: Boolean = false,
     /** The index in the found route's steps of the one the user tapped; null for none. */
@@ -155,6 +158,11 @@ data class Directions(
     val noNewRoute: RouteStatus? = null,
     /** The place's OpenStreetMap element when its page knew one, to tell it from a chosen start beside it. */
     val placeOsm: OsmId? = null,
+    /**
+     * Which request for a route these directions show ([DirectionsController] counts them): another
+     * for each Try again, mode, swap or position that asks, even one answered within the same tap.
+     */
+    val request: Int = 0,
 ) {
     /**
      * Whether the route can guide the user ([DirectionsController.startGuidance]): a found route
@@ -167,6 +175,17 @@ data class Directions(
 
     /** The found route the map still has to fit, once per route. */
     val routeToFit: RouteStatus.Found? get() = (status as? RouteStatus.Found)?.takeIf { !routeFitted }
+
+    /**
+     * The start ([origin]) and the place of a route that did not come (none found, no server
+     * answered), which the map still has to bring into view, once per request: with no line drawn, a
+     * far start's dot (a hotel 100 km off, too far on foot) is otherwise out of sight of the place.
+     */
+    val endsToFit: Pair<GeoPoint, GeoPoint>?
+        get() {
+            val failed = status is RouteStatus.NoRoute || status == RouteStatus.Unreachable
+            return origin?.takeIf { failed && !routeFitted }?.let { it to place }
+        }
 
     /** The steps the place page lists: the found route's, while the user has them open. */
     val shownSteps: List<RouteStep> get() = if (stepsShown) (status as? RouteStatus.Found)?.route?.steps.orEmpty() else emptyList()
@@ -239,6 +258,9 @@ class DirectionsController(
 
     /** The directions [request] asks the route for, as they were asked. */
     private var asking: Directions? = null
+
+    /** The requests for a route asked so far ([Directions.request]). */
+    private var requests = 0
     private var locating: Job? = null
 
     /**
@@ -504,6 +526,15 @@ class DirectionsController(
         if ((current.status as? RouteStatus.Found)?.route == route) state.value = current.copy(routeFitted = true)
     }
 
+    /**
+     * The map has brought the ends of a route that did not come into view ([Directions.endsToFit]),
+     * or started to, so coming back to the map does not move it again over the user's pan.
+     */
+    fun endsFitted() {
+        val current = state.value ?: return
+        if (current.endsToFit != null) state.value = current.copy(routeFitted = true)
+    }
+
     /** Closes the directions (the place closed, or the user closed them). */
     fun close() {
         request?.cancel()
@@ -527,7 +558,7 @@ class DirectionsController(
         locating?.cancel()
         locating = null
         // A step tapped on the route before is not one of the next route's.
-        val asked = directions.copy(status = RouteStatus.Finding, routeFitted = false, shownStep = null)
+        val asked = directions.copy(status = RouteStatus.Finding, routeFitted = false, shownStep = null, request = ++requests)
         state.value = asked
         asking = asked
         request =

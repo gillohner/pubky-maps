@@ -38,6 +38,19 @@ import kotlin.time.Duration.Companion.seconds
 @OptIn(ExperimentalCoroutinesApi::class)
 class DirectionsRouteTest {
     @Test
+    fun theEndsOfARouteThatDidNotComeAreShownWithAStreetAroundEach() {
+        // A start in Bern, the place in Zürich: the box holds both, a little beyond each.
+        val far = endsBounds(GeoPoint(46.9480, 7.4474) to GeoPoint(47.3702, 8.5486))
+        assertEquals(7.4464, far.west, 1e-9)
+        assertEquals(46.9470, far.south, 1e-9)
+        assertEquals(8.5496, far.east, 1e-9)
+        assertEquals(47.3712, far.north, 1e-9)
+        // A start 5 m from the place (no road near it): about 100 m around them, not the closest zoom.
+        val near = endsBounds(GeoPoint(47.37000, 8.54000) to GeoPoint(47.37004, 8.54003))
+        assertTrue(near.north - near.south > 0.002 && near.east - near.west > 0.002)
+    }
+
+    @Test
     fun aRouteIsFittedInsideTheMapThePageLeavesInView() {
         // A phone: under the search bar, above the half-open sheet.
         val padding = routeFitPadding(DpRect(0.dp, 80.dp, 412.dp, 500.dp), DpSize(412.dp, 915.dp))

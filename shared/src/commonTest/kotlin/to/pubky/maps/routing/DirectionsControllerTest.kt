@@ -529,6 +529,74 @@ class DirectionsControllerTest {
             assertTrue(c.directions.value!!.opening != first)
         }
 
+    @Test
+    fun theMapShowsBothEndsOfARouteThatDidNotComeOncePerRequest() =
+        runTest {
+            // A hotel in Bern chosen as the start, a museum in Zürich: too far on foot, and offline no server.
+            val bern = RouteStart("osm:node/7", GeoPoint(46.9480, 7.4474), "Hotel Bern")
+            val routing =
+                FakeRouting { mode ->
+                    if (mode ==
+                        TravelMode.Walk
+                    ) {
+                        RouteAnswer.NoRoute(NoRouteReason.TooFar)
+                    } else {
+                        RouteAnswer.Unreachable
+                    }
+                }
+            val c = controller(routing)
+            c.chooseStart(bern)
+            c.start("osm:node/1", kunsthaus, null)
+            assertNull(c.directions.value?.endsToFit, "nothing answered yet")
+            advanceUntilIdle()
+            assertEquals(bern.point to kunsthaus, c.directions.value?.endsToFit)
+            c.endsFitted()
+            // Back from Settings the map stays where the user panned it.
+            assertNull(c.directions.value?.endsToFit)
+
+            // Asking again (Try again), another mode, the other way: each failure brings both ends into view again.
+            // Each is another request, which the map keys its move on: the same ends, maybe failing within the tap.
+            val first = c.directions.value!!.request
+            c.retry()
+            assertNull(c.directions.value?.endsToFit, "asked again, not answered yet")
+            advanceUntilIdle()
+            assertEquals(bern.point to kunsthaus, c.directions.value?.endsToFit)
+            assertTrue(c.directions.value!!.request != first)
+            c.endsFitted()
+            c.selectMode(TravelMode.Walk)
+            advanceUntilIdle()
+            assertEquals(RouteStatus.NoRoute(NoRouteReason.TooFar), c.directions.value?.status)
+            assertEquals(bern.point to kunsthaus, c.directions.value?.endsToFit)
+            c.endsFitted()
+            c.swap()
+            advanceUntilIdle()
+            assertEquals(bern.point to kunsthaus, c.directions.value?.endsToFit)
+
+            // From the user's own position too; a found route is fitted as a route, not by its ends.
+            c.clearStart()
+            c.close()
+            c.start("osm:node/1", kunsthaus, here)
+            advanceUntilIdle()
+            assertEquals(here to kunsthaus, c.directions.value?.endsToFit)
+            routing.answer = { RouteAnswer.Found(route, "s") }
+            c.retry()
+            advanceUntilIdle()
+            assertNull(c.directions.value?.endsToFit)
+            c.endsFitted()
+            assertEquals(route, c.toFit(), "marking the ends fitted does not count for a found route")
+        }
+
+    @Test
+    fun noPositionHasNoEndsToShow() =
+        runTest {
+            val c = controller(FakeRouting { RouteAnswer.Unreachable })
+            c.start("osm:node/1", kunsthaus, null)
+            advanceTimeBy(60_000)
+            advanceUntilIdle()
+            assertTrue(c.directions.value?.status is RouteStatus.NoLocation)
+            assertNull(c.directions.value?.endsToFit)
+        }
+
     private val hotel = RouteStart("osm:node/9", GeoPoint(47.3667, 8.5450), "Hotel Adler")
 
     @Test
