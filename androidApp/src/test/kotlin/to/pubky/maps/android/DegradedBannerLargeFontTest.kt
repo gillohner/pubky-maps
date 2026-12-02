@@ -99,14 +99,18 @@ class DegradedBannerLargeFontTest {
      * rows between the banner's top padding and the text's bottom whose pixels left of the text are
      * darker than the banner's fill.
      */
-    private fun assertIconOnTheFirstLine(text: String) {
+    private fun assertIconOnTheFirstLine(
+        text: String,
+        fontScale: Float,
+    ) {
         val textBounds = compose.onNodeWithText(text, useUnmergedTree = true).getUnclippedBoundsInRoot()
         val layout = layout(text)
         val pixels = compose.onRoot().captureToImage().toPixelMap()
         val left = textBounds.left.value.toInt()
         val top = textBounds.top.value.toInt()
-        // The icon ends 8 dp before the text; its start is at most 30 dp (its size at 200 %) before that.
-        val columns = (left - 8 - 32) until (left - 8)
+        // The icon ends 8 dp before the text and is 18 sp wide (this test's font scale is linear), so
+        // the columns stay inside the banner, clear of its rounded corner and shadow.
+        val columns = (left - 8 - (18 * fontScale).toInt()) until (left - 8)
         val fill = pixels[left - 4, top]
         val rows =
             (top until textBounds.bottom.value.toInt()).filter { y ->
@@ -129,7 +133,7 @@ class DegradedBannerLargeFontTest {
         // One line held 'Can't reach your homeser…'.
         assertTrue("the line wraps", layout(text).lineCount >= 2)
         assertWhole(text)
-        assertIconOnTheFirstLine(text)
+        assertIconOnTheFirstLine(text, fontScale = 2f)
     }
 
     @Test
@@ -141,7 +145,7 @@ class DegradedBannerLargeFontTest {
         assertWhole(text)
         assertTrue("'Search is offline' is on the last line", lines(text).last().contains("Search is offline"))
         lines(text).drop(1).forEach { assertFalse("a wrapped line starts with the dot: '$it'", it.trimStart().startsWith("·")) }
-        assertIconOnTheFirstLine(text)
+        assertIconOnTheFirstLine(text, fontScale = 1f)
     }
 
     @Test
@@ -158,6 +162,6 @@ class DegradedBannerLargeFontTest {
     fun atTheNormalFontOneMissingPartStaysOnOneLine() {
         show(setOf(ServicePart.Homeserver), fontScale = 1f)
         assertEquals(1, layout(ServicePart.Homeserver.missingText).lineCount)
-        assertIconOnTheFirstLine(ServicePart.Homeserver.missingText)
+        assertIconOnTheFirstLine(ServicePart.Homeserver.missingText, fontScale = 1f)
     }
 }

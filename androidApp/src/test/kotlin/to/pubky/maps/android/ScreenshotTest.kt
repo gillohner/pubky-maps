@@ -284,6 +284,9 @@ class ScreenshotTest {
     fun mapDegradedSeveralTabletLight() = capture("map-degraded-several", Device.Tablet, dark = false) { Map(missing = synonymBlocked) }
 
     @Test
+    fun mapDegradedSeveralTabletDark() = capture("map-degraded-several", Device.Tablet, dark = true) { Map(missing = synonymBlocked) }
+
+    @Test
     fun mapDegradedSeveralLargeFontPhoneLight() =
         capture("map-degraded-several", Device.Phone, dark = false, largeFont = true) { Map(missing = synonymBlocked) }
 
