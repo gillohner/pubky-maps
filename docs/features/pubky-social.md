@@ -109,8 +109,11 @@ Collections (`OwnList` in the code) are yours: read from your homeserver (public
 kept on the phone.
 
 - 100 items each.
-- A title and, as on pubky.app, an optional description: up to 500 characters, in the collection
-  post's `description`. The Bookmarks screen shows it under the name.
+- A title (1 to 100 characters) and, as on pubky.app, an optional description: up to 500
+  characters, in the collection post's `description`. The Bookmarks screen shows it under the name.
+- Both are sent without the whitespace around them, and counted as the spec counts them: an emoji is
+  one character. A title of only whitespace cannot be created; a description of only whitespace is
+  none.
 - A collection shows only its places. Other Pubky apps' objects in it (pubky.app Posts and Profiles:
   the folder is shared) are counted under its places ("3 other links not shown") and kept when the
   app edits it.

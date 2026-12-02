@@ -1432,6 +1432,33 @@ class WriteControllerTest {
         }
 
     @Test
+    fun aNewListIsTrimmedWithTheSpecsWhitespace() =
+        runTest {
+            signedIn()
+            val writer = controller()
+
+            writer.createList(target, "\u0085Coffee\u3000", Kept.Public, description = "\u0085")
+            writer.createList(target, "\u2028Picnic\u0085", Kept.Phone, description = "\u00A0Shade\u0085")
+            writer.createList(target, "\u0085", Kept.Public)
+            runCurrent()
+
+            assertEquals(listOf("list(Coffee, [$OSM], private=false)"), writes.builds, "U+0085 alone is no description")
+            assertEquals(
+                "Picnic" to "Shade",
+                phone.data.lists
+                    .single()
+                    .let { it.name to it.description },
+            )
+            assertEquals(
+                setOf("Coffee", "Picnic"),
+                writer.own.value.lists
+                    .map { it.name }
+                    .toSet(),
+                "a blank name creates nothing",
+            )
+        }
+
+    @Test
     fun aNewListKeepsItsDescriptionWhereverItGoes() =
         runTest {
             signedIn()
