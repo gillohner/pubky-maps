@@ -70,16 +70,10 @@ const val LIST_DESCRIPTION_MAX = 500
  * A description's length as the spec counts it: characters (code points, so an emoji is one) of the
  * text that is sent, trimmed.
  */
-internal fun descriptionLength(description: String): Int {
-    val sent = description.trim()
-    var count = 0
-    var i = 0
-    while (i < sent.length) {
-        i += if (sent[i].isHighSurrogate() && i + 1 < sent.length && sent[i + 1].isLowSurrogate()) 2 else 1
-        count++
-    }
-    return count
-}
+internal fun descriptionLength(description: String): Int = codePointCount(listDescription(description).orEmpty())
+
+/** A name's length as the spec counts it: characters (code points) of the name that is sent, trimmed. */
+internal fun nameLength(name: String): Int = codePointCount(listName(name).orEmpty())
 
 /**
  * The New collection form in the route: open or not, and what is typed. Closing it (Cancel, back, or
@@ -376,13 +370,16 @@ private fun NewCollectionForm(
             )
             if (state.newFormClosable) TextButton(onClick = onCancel) { Text("Cancel") }
         }
+        // Counted and checked as the spec reads the name that is sent: a blank one (also one of only the
+        // spec's whitespace, such as U+0085) cannot be created, and an emoji counts once.
+        val nameChars = nameLength(state.newName)
         OutlinedTextField(
             value = state.newName,
             onValueChange = onNewNameChange,
             label = { Text("Title") },
             singleLine = true,
-            isError = state.newName.length > LIST_NAME_MAX,
-            supportingText = { Text("${state.newName.length} / $LIST_NAME_MAX") },
+            isError = nameChars > LIST_NAME_MAX,
+            supportingText = { Text("$nameChars / $LIST_NAME_MAX") },
             modifier = Modifier.fillMaxWidth().focusRequester(title).onFocusChanged(fieldFocused),
         )
         // Title and Description, as pubky.app's New Collection asks; the description shows under the
@@ -429,8 +426,8 @@ private fun NewCollectionForm(
             Button(
                 onClick = onCreate,
                 enabled =
-                    state.newName.isNotBlank() &&
-                        state.newName.length <= LIST_NAME_MAX &&
+                    listName(state.newName) != null &&
+                        nameChars <= LIST_NAME_MAX &&
                         descriptionChars <= LIST_DESCRIPTION_MAX,
             ) { Text("Create collection with this place") }
             KeptBadge(state.newKept)

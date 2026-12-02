@@ -1,7 +1,13 @@
 package to.pubky.maps.write
 
-/** A list's description as kept and shown: trimmed, null when there is none. */
-internal fun listDescription(description: String?): String? = description?.trim()?.ifEmpty { null }
+/**
+ * A list's description as sent, kept and shown: trimmed with the spec's whitespace, null when there is
+ * none (the spec refuses a blank one).
+ */
+internal fun listDescription(description: String?): String? = description?.let(::frozenTrim)?.ifEmpty { null }
+
+/** A list's name as sent: trimmed with the spec's whitespace, null when it is blank (the spec refuses it). */
+internal fun listName(name: String): String? = frozenTrim(name).ifEmpty { null }
 
 /** Whether a list post URI is under `/priv`, and its post id; null when it is not a post URI. */
 internal fun listAddress(uri: String): Pair<Boolean, String>? {

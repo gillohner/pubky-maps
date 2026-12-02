@@ -107,6 +107,29 @@ class RealCoreWritesTest {
     }
 
     @Test
+    fun aListTrimmedWithTheSpecsWhitespaceIsOneTheCoreTakes() {
+        val writes = UniffiPubkyWrites(core())
+        // The spec's FROZEN_WHITESPACE, as pubky-social-specs lists it.
+        val whitespace =
+            "\u0009\u000A\u000B\u000C\u000D\u0020\u0085\u00A0\u1680\u2000\u2001\u2002\u2003" +
+                "\u2004\u2005\u2006\u2007\u2008\u2009\u200A\u2028\u2029\u202F\u205F\u3000"
+        for (c in whitespace) {
+            val code = c.code.toString(16)
+            val list = writes.buildList(AUTHOR, listName("${c}Coffee$c")!!, listDescription("${c}Where$c"), listOf(PLACE), private = false)
+            val content = json(json(list.json)["content"]!!.jsonPrimitive.content)
+            assertEquals("Coffee", content["name"]!!.jsonPrimitive.content, code)
+            assertEquals("Where", content["description"]!!.jsonPrimitive.content, code)
+
+            val blank = writes.buildList(AUTHOR, "Coffee", listDescription("$c$c"), listOf(PLACE), private = false)
+            assertEquals(null, json(json(blank.json)["content"]!!.jsonPrimitive.content)["description"], "a blank one is none: $code")
+            assertEquals(null, listName("$c"), code)
+            assertFailsWith<CoreFailure>("the core refuses a name of only U+$code") {
+                writes.buildList(AUTHOR, "$c", null, listOf(PLACE), private = false)
+            }
+        }
+    }
+
+    @Test
     fun aListReadFromTheHomeserverKeepsItsDescription() {
         fun read(description: String?) =
             OwnCollection(

@@ -611,7 +611,8 @@ class WriteController(
 
     /**
      * Creates a list named [name] holding the place, kept where [kept] says (the user's Lists choice
-     * unless they picked another for this list), with [description] unless it is blank.
+     * unless they picked another for this list), with [description] unless it is blank. Both are trimmed
+     * with the spec's whitespace; a blank name, which the form does not let through, creates nothing.
      */
     fun createList(
         target: WriteTarget,
@@ -619,6 +620,7 @@ class WriteController(
         kept: Kept,
         description: String = "",
     ) = enqueue {
+        val title = listName(name) ?: return@enqueue
         keepPointPage(target)
         val about = listDescription(description)
         if (kept == Kept.Phone) {
@@ -628,7 +630,7 @@ class WriteController(
                 OwnList(
                     uri = OwnList.PHONE_PREFIX + id,
                     kept = Kept.Phone,
-                    name = name.trim(),
+                    name = title,
                     items = listOf(place),
                     names = listOfNotNull(target.name?.let { place to it }).toMap(),
                     description = about,
@@ -638,8 +640,8 @@ class WriteController(
             publish()
         } else {
             val private = kept == Kept.Private
-            val built = build { core, author -> core.buildList(author, name.trim(), about, listOf(target.uri), private) } ?: return@enqueue
-            add(target, WriteOp.CreateList(target.uri, name.trim(), private, built.path, built.uri, built.json, about))
+            val built = build { core, author -> core.buildList(author, title, about, listOf(target.uri), private) } ?: return@enqueue
+            add(target, WriteOp.CreateList(target.uri, title, private, built.path, built.uri, built.json, about))
             send()
         }
     }

@@ -8,7 +8,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalInputModeManager
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsFocused
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsNotFocused
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertTextContains
@@ -33,6 +35,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import to.pubky.maps.ui.PubkyMapsTheme
 import to.pubky.maps.write.Kept
+import to.pubky.maps.write.LIST_NAME_MAX
 import to.pubky.maps.write.ListChoice
 import to.pubky.maps.write.ListPage
 import to.pubky.maps.write.ListPageState
@@ -96,6 +99,28 @@ class NewCollectionFormTest {
         compose.onAllNodes(hasText("New collection") and hasClickAction()).assertCountEquals(0)
         compose.onNodeWithText("Sunday walks").assertExists()
         compose.onNodeWithText("Coffee").assertExists()
+    }
+
+    @Test
+    fun aTitleOfOnlyTheSpecsWhitespaceCannotBeCreated() {
+        show(ListPageState(placeName = "Conditorei Schober", lists = emptyList()))
+        compose.onNode(title).performTextInput("\u0085\u3000")
+        compose.onNode(create).assertIsNotEnabled()
+        compose.onNodeWithText("0 / $LIST_NAME_MAX").assertExists()
+        compose.onNode(title).performTextInput("Coffee")
+        compose.onNode(create).assertIsEnabled()
+        compose.onNodeWithText("6 / $LIST_NAME_MAX").assertExists()
+    }
+
+    @Test
+    fun aTitleIsCountedInTheSpecsCharactersSoEmojiCountOnce() {
+        show(ListPageState(placeName = "Conditorei Schober", lists = emptyList()))
+        compose.onNode(title).performTextInput("🍰".repeat(LIST_NAME_MAX))
+        compose.onNodeWithText("$LIST_NAME_MAX / $LIST_NAME_MAX").assertExists()
+        compose.onNode(create).assertIsEnabled()
+        compose.onNode(title).performTextInput("🍰")
+        compose.onNodeWithText("${LIST_NAME_MAX + 1} / $LIST_NAME_MAX").assertExists()
+        compose.onNode(create).assertIsNotEnabled()
     }
 
     @Test
