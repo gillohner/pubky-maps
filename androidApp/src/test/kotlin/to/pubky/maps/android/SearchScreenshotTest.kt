@@ -30,6 +30,7 @@ import to.pubky.maps.map.MapScreen
 import to.pubky.maps.map.MapSearch
 import to.pubky.maps.offline.OfflinePlace
 import to.pubky.maps.place.PlaceCard
+import to.pubky.maps.place.PlaceClock
 import to.pubky.maps.place.PlaceRef
 import to.pubky.maps.place.PlaceSource
 import to.pubky.maps.search.PlaceKind
@@ -205,7 +206,7 @@ class SearchScreenshotTest {
     private fun Map(
         state: SearchState,
         credits: List<AttributionLink> = ServerDefaults.lists.searchAttribution(),
-        now: LocalDateTime? = null,
+        now: PlaceClock? = null,
         userLocation: GeoPoint = here,
         card: (@Composable () -> Unit)? = null,
     ) {
@@ -382,7 +383,7 @@ class SearchScreenshotTest {
         }
 
     /** Wednesday noon in Zürich: the museum is open, the bar opens in the evening. */
-    private val wednesdayNoon = LocalDateTime(2026, 11, 25, 12, 0)
+    private val wednesdayNoon = zurichClock(LocalDateTime(2026, 11, 25, 12, 0))
 
     /**
      * No connection: the places come from an offline area around Zürich's main station, which keeps

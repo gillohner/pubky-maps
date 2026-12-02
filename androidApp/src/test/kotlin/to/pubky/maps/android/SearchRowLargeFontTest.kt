@@ -18,6 +18,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import to.pubky.maps.links.GeoPoint
+import to.pubky.maps.place.PlaceClock
 import to.pubky.maps.place.PlaceRef
 import to.pubky.maps.place.PlaceSource
 import to.pubky.maps.search.PlaceKind
@@ -69,7 +70,7 @@ class SearchRowLargeFontTest {
 
     private fun showAtLargeFont(
         vararg results: SearchResult,
-        now: LocalDateTime? = null,
+        now: PlaceClock? = null,
         recents: List<RecentSearch> = emptyList(),
     ) {
         // With no results asked for, the empty bar lists the recent searches instead.
@@ -138,7 +139,7 @@ class SearchRowLargeFontTest {
         // Wednesday evening: closed, and it opens again another day.
         showAtLargeFont(
             result("Kunsthaus", "Museum", "Heimplatz 1, 8001 Zürich", onPubky = true).copy(openingHours = "Tu-Su 10:00-18:00"),
-            now = LocalDateTime(2026, 11, 25, 19, 0),
+            now = zurichClock(LocalDateTime(2026, 11, 25, 19, 0)),
         )
         assertShownWhole("Kunsthaus", "Museum · Heimplatz 1, 8001 Zürich", "Closed · Opens Thu 10:00")
     }

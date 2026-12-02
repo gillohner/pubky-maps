@@ -160,8 +160,10 @@ data class PlaceWriteActions(
 
 /** The place page's clock and language, passed in so screenshots and tests are fixed. */
 data class PlacePageContext(
+    /** The time at the place ([PlaceClock.at]), for its opening hours. */
     val now: LocalDateTime,
     val nowMillis: Long,
+    /** The phone's zone, for when posts were written and the page was kept. */
     val timeZone: TimeZone,
     /** The phone's language (ISO 639-1), for which Wikipedia to link. */
     val language: String,
