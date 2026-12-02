@@ -130,18 +130,19 @@ data class MapSearch(
 )
 
 /**
- * The map screen: [map] fills the screen, the controls sit on top of it inside the safe area.
- * The search bar top start with Settings beside it (with a dot while [updateReady]), my location bottom end with the data credits
- * under it in the bottom start corner, and [placeCard] (a place opened from a link or picked in
- * search) under them at the bottom. A soft scrim under the status bar keeps its icons readable.
- * [missing] parts of the app (a service whose every server failed) show in a line under the bar,
- * wrapped when they do not fit. Search: typing opens a full-screen page on a phone and a panel beside the map on a wide screen;
- * results show as pins and in a list (a sheet at the bottom on a phone, the panel on a wide screen).
- * [search] is null where search is not available. While [areaPicker] is set, the map shows only the
- * area picker over it. While a place page shows, [onUncoveredMap] is given the part of the map it
- * leaves in view (under the search bar and the notices under it, above the sheet and the controls
- * riding on it, or beside the panel and above the credits), in the map's dp; null while none shows.
- * [onSheetAtTop] is told whether the phone sheet is at its top stop.
+ * The map screen: [map] fills the screen, the controls sit on top of it inside the safe area. The
+ * search bar top start with Settings beside it (with a dot while [updateReady]), my location bottom
+ * end with the data credits under it in the bottom start corner, and [placeCard] (a place opened
+ * from a link or picked in search) under them at the bottom. A soft scrim under the status bar
+ * keeps its icons readable. [missing] parts of the app (a service whose every server failed) show
+ * in a line under the bar, wrapped when they do not fit. Search: typing opens a full-screen page on
+ * a phone and a panel beside the map on a wide screen; results show as pins and in a list (a sheet
+ * at the bottom on a phone, the panel on a wide screen). [search] is null where search is not
+ * available. While [areaPicker] is set, the map shows only the area picker over it. While a place
+ * page shows, [onUncoveredMap] is given the part of the map it leaves in view (under the search bar
+ * and the notices under it, above the sheet and the controls riding on it, or beside the panel and
+ * above the credits), in the map's dp; null while none shows. [onSheetAtTop] is told whether the
+ * phone sheet is at its top stop.
  */
 @Composable
 fun MapScreen(

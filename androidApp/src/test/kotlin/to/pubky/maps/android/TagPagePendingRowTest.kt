@@ -129,20 +129,32 @@ class TagPagePendingRowTest {
      */
     private fun legendClock(): Dp = bounds(note).left - bounds("Your tags (tap to remove)").left - 8.dp
 
+    /**
+     * The waiting chip's clock has no node of its own either: it is the room before the chip's label,
+     * less Material's 8 dp start padding of a chip with a leading icon and the 8 dp gap to the label.
+     */
+    private fun chipClock(): Dp {
+        val chip = compose.onNodeWithText("cake").getUnclippedBoundsInRoot()
+        val label = bounds("cake")
+        return label.left - chip.left - 8.dp - 8.dp
+    }
+
     @Test
     @Config(qualifiers = "w412dp-h915dp")
     fun theLegendsClockIsTheChipsClock() {
         // A label icon, as on the chip it explains: Material's 18 dp at the normal font.
         show(fontScale = 1f)
-        assertEquals(18f, legendClock().value, 0.5f)
+        assertEquals(18f, chipClock().value, 0.5f)
+        assertEquals(chipClock().value, legendClock().value, 0.5f)
     }
 
     @Test
     @Config(qualifiers = "w412dp-h915dp")
     fun atLargeFontTheLegendsClockGrowsAsTheChipsClock() {
-        // 18 sp is drawn 30 dp tall at 200 %, as the chip's clock and every label icon.
+        // 18 sp is drawn 30 dp wide at 200 %; the legend's clock stays the chip's.
         show(fontScale = 2f)
-        assertEquals(30f, legendClock().value, 1f)
+        assertEquals(30f, chipClock().value, 1f)
+        assertEquals(chipClock().value, legendClock().value, 0.5f)
     }
 
     @Test

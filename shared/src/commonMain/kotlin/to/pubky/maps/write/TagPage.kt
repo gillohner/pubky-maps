@@ -133,9 +133,10 @@ fun TagPage(
 
 /**
  * What the clock on a tag means (beside the same clock as the tag's chip), and a way to try again
- * now when the writes wait. Try now sits beside the note when the note fits on one line beside it, else under it at the end: squeezed beside a
- * wrapped note, the note gets a narrow column (at 200 % font three lines of two words; at the normal
- * phone font one word alone on its second line); see [NoteWithAction].
+ * now when the writes wait. Try now sits beside the note when the note fits on one line beside it,
+ * else under it at the end: squeezed beside a wrapped note, the note gets a narrow column (at 200 %
+ * font three lines of two words; at the normal phone font one word alone on its second line); see
+ * [NoteWithAction].
  */
 @Composable
 private fun PendingLegend(
