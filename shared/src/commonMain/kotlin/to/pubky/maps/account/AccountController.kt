@@ -220,6 +220,15 @@ class AccountController(
                         AccountState.SignedOut(notice = "Signed out, but this phone could not delete everything yet ($what).")
                     } else {
                         // Signed in still; only the step that failed ends (a cache that could not be written).
+                        // Not shown online, the step may have been the attempt that reached the homeserver but
+                        // could not store what it read: the next one comes after the next wait, as after a
+                        // homeserver that did not answer. A wait or an attempt still running (a write's cache
+                        // change failed meanwhile) already leads to the next one.
+                        if (signedIn.connection != Connection.Online && !attemptOrWaitRuns()) {
+                            // The attempt that failed was made with the network as it is now.
+                            retryAsked = false
+                            retryLater()
+                        }
                         signedIn.copy(refreshing = false)
                     }
             }
@@ -227,6 +236,8 @@ class AccountController(
             else -> {}
         }
     }
+
+    private fun attemptOrWaitRuns(): Boolean = retryJob?.isActive == true || restoreJob?.isActive == true || refreshJob?.isActive == true
 
     /**
      * Reads what this phone stored: restores the session or continues a running sign-in. [prepare]
@@ -589,12 +600,19 @@ class AccountController(
         val current = session
         restoreJob =
             scope.launch(guard) {
+                val ended = coroutineContext.job
                 try {
                     // A secret store that fails now (Keystore busy, disk error) is retried like a
                     // homeserver that does not answer.
                     val secret = call { secrets.read(SecretStore.SESSION) } ?: return@launch
                     val restoredSession = call { core.restoreSession(secret) }
-                    enqueue { if (session == current) restored(restoredSession) }
+                    enqueue {
+                        if (session == current) {
+                            // As [refreshEnded]: this restore may not count as finished yet.
+                            if (restoreJob === ended) restoreJob = null
+                            restored(restoredSession)
+                        }
+                    }
                 } catch (_: CoreFailure.Auth) {
                     enqueue { if (session == current) signedOut(notice = SESSION_ENDED) }
                 } catch (_: CoreFailure) {
@@ -606,10 +624,11 @@ class AccountController(
     private suspend fun restored(restoredSession: AccountSession) {
         if (state.value !is AccountState.SignedIn && state.value != AccountState.Loading) return
         sessionInstalled = true
-        retries = 0
-        retryAsked = false
         io { cache.begin(restoredSession.publicKey) }
         val cached = io { cache.read() } ?: CachedAccount(restoredSession.publicKey, null, null, emptyList(), emptyList())
+        // After the cache calls, as in [refreshed]: when they fail, the next retry waits one step longer.
+        retries = 0
+        retryAsked = false
         mutableState.value = AccountState.SignedIn(AccountUser(cached.publicKey, cached.name), cached, Connection.Online)
         health.recovered(ServicePart.Homeserver)
         refreshData()
@@ -646,6 +665,11 @@ class AccountController(
             reconnect()
             return
         }
+        retryLater()
+    }
+
+    /** In the foreground, [reconnect]s after the next of [retryDelays]; each call waits one step longer. */
+    private fun retryLater() {
         if (!foreground) return
         val wait = retryDelays[minOf(retries, retryDelays.lastIndex)]
         retries++

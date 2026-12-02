@@ -202,7 +202,11 @@ class MemoryAccountCache : AccountCache {
 
     override fun read(): CachedAccount? = stored
 
+    /** Thrown by [begin], as by a full or locked database. */
+    var beginFailure: Exception? = null
+
     override fun begin(publicKey: String) {
+        beginFailure?.let { throw it }
         if (stored?.publicKey != publicKey) stored = CachedAccount(publicKey, null, null, emptyList(), emptyList())
     }
 
