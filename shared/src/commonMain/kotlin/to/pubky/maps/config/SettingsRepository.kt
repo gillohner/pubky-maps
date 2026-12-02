@@ -20,11 +20,14 @@ import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.retryWhen
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import okio.BufferedSink
 import okio.BufferedSource
 import okio.FileSystem
 import okio.IOException
 import okio.Path
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.seconds
 
 /** The user's settings, kept across app starts. */
 interface SettingsRepository {
@@ -59,6 +62,23 @@ interface SettingsRepository {
  * before the file could be read could send to a server the user removed.
  */
 suspend fun Flow<AppSettings>.loadedServers(service: Service): List<String> = first().servers[service].map { it.url }
+
+/**
+ * The settings for what keeps its servers for the whole run, such as the Rust core's Pkarr and
+ * sign-in relays: the ones read from the phone ([SettingsRepository.stored]), or, when the file
+ * still cannot be opened after [wait], the stand-in in [SettingsRepository.settings]. Taking the
+ * stand-in at once would keep its built-in lists until the next start, though the file is usually
+ * read a second later.
+ */
+suspend fun SettingsRepository.settingsForTheRun(wait: Duration = RUN_SETTINGS_WAIT): AppSettings =
+    withTimeoutOrNull(wait) { stored.first() } ?: settings.filterNotNull().first()
+
+/**
+ * How long [settingsForTheRun] waits for the settings file: long enough for the reads
+ * [DataStoreSettingsRepository] tries again after 1 s and 3 s, short enough that the core's first
+ * use (a sign-in, a map link) on failing storage is not held long.
+ */
+val RUN_SETTINGS_WAIT: Duration = 5.seconds
 
 /**
  * Settings in one JSON file at [path], written atomically by AndroidX DataStore. A file that cannot
