@@ -263,6 +263,33 @@ class ScreenshotTest {
     @Test
     fun mapDegradedTabletDark() = capture("map-degraded", Device.Tablet, dark = true) { Map(missing = homeserverMissing) }
 
+    /** With every Synonym host blocked and no search server answering. */
+    private val synonymBlocked = setOf(ServicePart.Homeserver, ServicePart.Pinakes, ServicePart.Search)
+
+    @Test
+    fun mapDegradedLargeFontPhoneLight() =
+        capture("map-degraded", Device.Phone, dark = false, largeFont = true) { Map(missing = homeserverMissing) }
+
+    @Test
+    fun mapDegradedLargeFontPhoneDark() =
+        capture("map-degraded", Device.Phone, dark = true, largeFont = true) { Map(missing = homeserverMissing) }
+
+    @Test
+    fun mapDegradedSeveralPhoneLight() = capture("map-degraded-several", Device.Phone, dark = false) { Map(missing = synonymBlocked) }
+
+    @Test
+    fun mapDegradedSeveralPhoneDark() = capture("map-degraded-several", Device.Phone, dark = true) { Map(missing = synonymBlocked) }
+
+    @Test
+    fun mapDegradedSeveralTabletLight() = capture("map-degraded-several", Device.Tablet, dark = false) { Map(missing = synonymBlocked) }
+
+    @Test
+    fun mapDegradedSeveralTabletDark() = capture("map-degraded-several", Device.Tablet, dark = true) { Map(missing = synonymBlocked) }
+
+    @Test
+    fun mapDegradedSeveralLargeFontPhoneLight() =
+        capture("map-degraded-several", Device.Phone, dark = false, largeFont = true) { Map(missing = synonymBlocked) }
+
     @Test
     fun settingsSignedInPhoneLight() = capture("settings-signed-in", Device.Phone, dark = false) { Settings(offline) }
 
