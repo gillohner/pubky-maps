@@ -30,6 +30,7 @@ These are kept in the no-backup folder, so they are never in an Android backup:
 - recent searches (`recent-searches.json`; Settings → Privacy → Clear search history);
 - the session and a running sign-in, encrypted with an Android Keystore key;
 - what you chose to keep on the phone only (`phone-data.db`, kept at sign-out);
+- the GPX file of the track shown, until you close it (`open-track.txt`; see [Tracks](tracks.md));
 - the names, points and summaries of your Bookmarked places (never sent).
 
 Typed coordinates, dropped pins and a GPX file's waypoints open a page without any request. See

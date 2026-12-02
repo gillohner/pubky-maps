@@ -18,6 +18,7 @@ import org.maplibre.spatialk.geojson.Feature
 import org.maplibre.spatialk.geojson.FeatureCollection
 import org.maplibre.spatialk.geojson.LineString
 import org.maplibre.spatialk.geojson.Position
+import to.pubky.maps.tracks.OpenTrack
 import to.pubky.maps.tracks.Track
 
 /** A track's purple: apart from a route's blue, the red pins and the teal Pubky places. */
@@ -87,7 +88,8 @@ internal data class TrackFit(
 
 /**
  * Fits the track opened as [openedAt] (null: none open) once: not again while [fittedAt] (kept over a
- * return from Settings or a recreated activity) is that opening. With no track open the count starts
+ * return from Settings or a recreated activity) is that opening. With no track open, or the track
+ * kept from an earlier run ([OpenTrack.KEPT], shown where the user left the map), the count starts
  * over, so a track opened after the process was stopped (its openings count from 1 again, the
  * activity keeps the old count) is fitted.
  */
@@ -96,7 +98,7 @@ internal fun trackFit(
     fittedAt: Int,
 ): TrackFit =
     when (openedAt) {
-        null -> TrackFit(now = false, fittedAt = 0)
+        null, OpenTrack.KEPT -> TrackFit(now = false, fittedAt = 0)
         fittedAt -> TrackFit(now = false, fittedAt = fittedAt)
         else -> TrackFit(now = true, fittedAt = openedAt)
     }

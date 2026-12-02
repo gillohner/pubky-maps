@@ -79,6 +79,7 @@ in an Android backup.
 | `offline-places.db` | The offline place index and the OSM details of offline areas | Kept |
 | `offline-pubky-places.db` | Pubky places of offline areas and their Tags from Nexus | Kept |
 | `note-outbox.db` | Map notes waiting to be sent | Kept |
+| `open-track.txt` | The GPX file of the track shown, under a line with its name, until the track is closed | Kept |
 
 Other files:
 
