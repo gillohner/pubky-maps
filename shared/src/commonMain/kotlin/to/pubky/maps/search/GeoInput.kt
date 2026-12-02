@@ -51,8 +51,9 @@ fun parseGeoInput(
  * - a plus code before its `+` (`9G8`, `CFG`, `8FVC9G8F`: 3 to 8 characters of the plus-code
  *   alphabet with a letter) or just after it (`8FVC9G8F+6`);
  * - a `geo:` URI whose `q=` holds one of these, also with its `+` as typed (`q=8FVC9G8F+6`,
- *   `q=9G8F+6X`) or with a percent escape not typed to its end (`q=47.37%2`, the start of `%2C`, a
- *   comma).
+ *   `q=9G8F+6X`), with a percent escape not typed to its end (`q=47.37%2`, the start of `%2C`, a
+ *   comma) or with a label after it (`q=9G8F+6X(Ho`, `q=9G8F+6X+%28Ho`; text after the label's `)`
+ *   makes it a search, as [parseGeoInput] reads it).
  *
  * Search does not ask for such text as the user types, so a pause halfway through a point does not
  * send its first part. Whole numbers (`8001`, `8001 2`) and other words (`E35`, `N47`, `A12`,
@@ -71,12 +72,21 @@ fun mayBePointBeingTyped(text: String): Boolean {
 private fun mayBeBarPointBeingTyped(input: String): Boolean = mayBeCoordinatesBeingTyped(input) || mayBePlusCodeBeingTyped(input)
 
 /**
- * The `q=` of a `geo:` URI as search reads it (`+` a space) and with its `+` as typed (a plus code's);
- * one that ends in a percent escape not typed to its end (`%`, `%2` of `%2C`, `%C2` of `%C2%B0`, a
- * degree sign) is held when the text before it would be, as it is or with a mark after it.
+ * True when the `q=` of a `geo:` URI, or its part before a label, may be a point being typed
+ * (`q=9G8F+6X(Ho`: a short code's `+` may be a space, so [parseGeoInput] reads no point there, but
+ * the code and the map centre would name it).
  */
 private fun mayBeGeoQueryPointBeingTyped(input: String): Boolean {
     val raw = geoUriParts(input).query["q"] ?: return false
+    return mayBeQueryPartPointBeingTyped(raw) || mayBeQueryPartPointBeingTyped(withoutLabel(raw).first)
+}
+
+/**
+ * A query part as search reads it (`+` a space) and with its `+` as typed (a plus code's); one that
+ * ends in a percent escape not typed to its end (`%`, `%2` of `%2C`, `%C2` of `%C2%B0`, a degree sign)
+ * is held when the text before it would be, as it is or with a mark after it.
+ */
+private fun mayBeQueryPartPointBeingTyped(raw: String): Boolean {
     val typed = listOf(decodeQueryPart(raw).trim(), plusCodeText(raw))
     if (typed.any { it.isNotEmpty() && mayBeBarPointBeingTyped(it) }) return true
     // The escape not typed to its end may become a coordinate's mark (`47%C2` is `47°` being typed),
