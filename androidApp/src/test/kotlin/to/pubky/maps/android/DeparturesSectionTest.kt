@@ -25,6 +25,7 @@ import org.robolectric.annotation.Config
 import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.place.Departure
 import to.pubky.maps.place.DeparturesState
+import to.pubky.maps.place.NotUpdated
 import to.pubky.maps.place.PlacePageActions
 import to.pubky.maps.place.PlacePageContext
 import to.pubky.maps.place.PlacePageState
@@ -139,8 +140,17 @@ class DeparturesSectionTest {
 
     @Test
     fun departuresKeptThroughAnOutageSayTheyAreNotUpdated() {
-        show(DeparturesState(stop, board, loading = false, failed = true))
+        show(DeparturesState(stop, board, loading = false, notUpdated = NotUpdated.Unreachable))
         compose.onNodeWithText("Not updated: can't reach the timetable").assertExists()
+        compose.onNodeWithContentDescription("Bus 31 to Zürich, Kienastenwies at 13:05, in 5 min").assertExists()
+    }
+
+    @Test
+    fun departuresKeptThroughAnAnswerWithNoStopSayOnlyThatTheyAreNotUpdated() {
+        // A server answered, only not with this stop: the timetable was reached.
+        show(DeparturesState(stop, board, loading = false, notUpdated = NotUpdated.NoStop))
+        compose.onNodeWithText("Not updated").assertExists()
+        compose.onAllNodesWithText("can't reach", substring = true).assertCountEquals(0)
         compose.onNodeWithContentDescription("Bus 31 to Zürich, Kienastenwies at 13:05, in 5 min").assertExists()
     }
 
@@ -171,7 +181,7 @@ class DeparturesSectionTest {
 
     @Test
     fun noAnswerForTheFirstQuestionNoSection() {
-        show(DeparturesState(stop, null, loading = false, failed = true))
+        show(DeparturesState(stop, null, loading = false, notUpdated = NotUpdated.Unreachable))
         compose.onAllNodesWithText("Departures").assertCountEquals(0)
     }
 

@@ -79,7 +79,18 @@ internal fun DeparturesSection(
             } + BadgePadding * 2
         departures.forEach { DepartureRow(it, nowSeconds, TIMETABLE_ZONE, badgeStyle, badgeWidth) }
         Column(Modifier.padding(horizontal = 16.dp)) {
-            if (state.failed) SmallText("Not updated: can't reach the timetable")
+            when (state.notUpdated) {
+                NotUpdated.Unreachable -> {
+                    SmallText("Not updated: can't reach the timetable")
+                }
+
+                // A server answered, only not with this stop: nothing is out of reach.
+                NotUpdated.NoStop -> {
+                    SmallText("Not updated")
+                }
+
+                null -> {}
+            }
             LicenceLine("Timetable: opentransportdata.swiss", TIMETABLE_TERMS, onOpenLink)
         }
     }
