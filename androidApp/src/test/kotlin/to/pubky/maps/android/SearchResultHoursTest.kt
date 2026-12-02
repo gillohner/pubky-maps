@@ -4,6 +4,8 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import kotlinx.datetime.LocalDateTime
+import kotlinx.datetime.TimeZone
+import kotlinx.datetime.toInstant
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
@@ -13,6 +15,7 @@ import org.robolectric.annotation.Config
 import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.links.OsmId
 import to.pubky.maps.links.OsmType
+import to.pubky.maps.place.PlaceClock
 import to.pubky.maps.place.PlaceRef
 import to.pubky.maps.place.PlaceSource
 import to.pubky.maps.search.SearchActions
@@ -58,7 +61,7 @@ class SearchResultHoursTest {
             result("Kunsthaus Stop", 5, null),
         )
 
-    private fun show(now: LocalDateTime?) {
+    private fun show(now: PlaceClock?) {
         val state =
             SearchState(
                 mode = SearchMode.Editing,
@@ -75,13 +78,22 @@ class SearchResultHoursTest {
 
     @Test
     fun eachRowSaysWhetherItIsOpenNow() {
-        show(now = LocalDateTime(2026, 11, 25, 12, 0))
+        show(now = zurichClock(LocalDateTime(2026, 11, 25, 12, 0)))
         compose.onNodeWithText("Open · Closes 18:00").assertExists()
         compose.onNodeWithText("Closed · Opens 17:00").assertExists()
         compose.onNodeWithText("Open 24 hours").assertExists()
         // The three above ("Opens 17:00" too): the garden and the stop add none.
         assertEquals(3, compose.onAllNodesWithText("Open", substring = true).fetchSemanticsNodes().size)
         assertEquals(1, compose.onAllNodesWithText("Closed", substring = true).fetchSemanticsNodes().size)
+    }
+
+    @Test
+    fun eachRowIsJudgedAtItsPlacesTimeNotThePhones() {
+        // 06:00 on a phone set to New York is 12:00 at the Kunsthaus: the museum is open, the bar not yet.
+        val newYork = TimeZone.of("America/New_York")
+        show(now = PlaceClock(LocalDateTime(2026, 11, 25, 6, 0).toInstant(newYork), newYork))
+        compose.onNodeWithText("Open · Closes 18:00").assertExists()
+        compose.onNodeWithText("Closed · Opens 17:00").assertExists()
     }
 
     @Test

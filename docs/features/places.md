@@ -38,6 +38,11 @@ the whole screen. On a wide screen it is a panel beside the map.
 5. OpenStreetMap details: opening hours with open or closed now, phone, website, wheelchair access,
    cuisine. They come from the card's facts when Pinakes serves them, or, when the card brings none,
    from those an [offline area](offline.md#place-details-without-a-connection) keeps.
+   Open or closed is judged at the place's own time: a Zürich café looked at from a phone set to
+   New York says whether it is open in Zürich now. The app knows the zone of most places on Central
+   European Time: Switzerland, Germany, Austria, Italy, France, most of Spain, the Benelux, Czechia,
+   western Poland and Hungary, Slovenia and Croatia. Elsewhere, including Denmark, Sweden, Galicia,
+   eastern Poland and Belgrade, it uses the phone's zone.
 6. Pubky Tags with their counts and who tagged. People you follow come first, and your own Tags are
    marked.
 7. Photos and Posts about the place from Nexus, newest first.
@@ -101,6 +106,7 @@ Paths are under `shared/src/commonMain/kotlin/to/pubky/maps/`.
 - `place/PlaceActionRow.kt`: the actions.
 - `place/PlaceCache.kt`: the kept copy.
 - `place/OpeningHours.kt`, `place/OsmDetails.kt`: details and opening hours.
+- `place/PlaceClock.kt`: the time at a place, for its opening hours.
 - `map/KeepInView.kt`, `map/ShowPlace.kt`, `map/DroppedPin.kt`: moving the map, dropped pins.
 
 ## Decisions

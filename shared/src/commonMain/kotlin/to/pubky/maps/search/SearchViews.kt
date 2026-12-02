@@ -70,12 +70,12 @@ import androidx.compose.ui.text.withLink
 import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.flow.filterNotNull
-import kotlinx.datetime.LocalDateTime
 import to.pubky.maps.config.AttributionLink
 import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.place.OpeningLine
 import to.pubky.maps.place.OpeningSchedule
 import to.pubky.maps.place.OpeningText
+import to.pubky.maps.place.PlaceClock
 import to.pubky.maps.place.PlaceSource
 import to.pubky.maps.place.openingLine
 import to.pubky.maps.ui.AppIcons
@@ -191,8 +191,8 @@ fun SearchBar(
  * what is missing. [userLocation] gives each result its distance. [onFirstRowEnd], when given, hears
  * how far (in pixels, from the list's top) the first result reaches, with the lines above it, each
  * time it is laid out with the list at its top (the first row of any kind while there is no result).
- * [listState] is the list's scroll position, for a container that moves it. [now] (the phone's local
- * time) says whether a result with kept opening hours is open; without it rows show no hours.
+ * [listState] is the list's scroll position, for a container that moves it. [now] says whether a
+ * result with kept opening hours is open, at the result's own local time; without it rows show no hours.
  */
 @Composable
 fun SearchList(
@@ -205,7 +205,7 @@ fun SearchList(
     credits: List<AttributionLink> = emptyList(),
     onFirstRowEnd: ((Int) -> Unit)? = null,
     listState: LazyListState = rememberLazyListState(),
-    now: LocalDateTime? = null,
+    now: PlaceClock? = null,
 ) {
     val shownRecents = recentsFor(state, recents)
     if (onFirstRowEnd != null) {
@@ -481,14 +481,17 @@ private fun StatusLine(
 private fun ResultRow(
     result: SearchResult,
     userLocation: GeoPoint?,
-    now: LocalDateTime?,
+    now: PlaceClock?,
     selected: Boolean,
     onClick: () -> Unit,
 ) {
     val place = result.place
     val detail = resultDetail(result).takeIf { it.isNotEmpty() }
     val schedule = remember(result.openingHours) { result.openingHours?.let(OpeningSchedule::parse) }
-    val opening = remember(schedule, now) { now?.let { schedule?.let { s -> openingLine(s.status(now), now) } } }
+    val opening =
+        remember(schedule, now, place.point) {
+            schedule?.let { s -> now?.at(place.point)?.let { local -> openingLine(s.status(local), local) } }
+        }
     ListItem(
         headlineContent = { Text(place.title, maxLines = 2, overflow = TextOverflow.Ellipsis) },
         supportingContent =

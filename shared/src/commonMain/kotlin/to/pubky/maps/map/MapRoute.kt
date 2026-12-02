@@ -46,7 +46,6 @@ import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.datetime.TimeZone
-import kotlinx.datetime.toLocalDateTime
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
@@ -90,6 +89,7 @@ import to.pubky.maps.place.GeoBox
 import to.pubky.maps.place.OpenInApps
 import to.pubky.maps.place.OpeningLinkCard
 import to.pubky.maps.place.PlaceCard
+import to.pubky.maps.place.PlaceClock
 import to.pubky.maps.place.PlacePageActions
 import to.pubky.maps.place.PlacePageContext
 import to.pubky.maps.place.PlacePageController
@@ -1013,7 +1013,7 @@ private fun rememberMapSearch(
     val now =
         if (state.listed.any { it.openingHours != null }) {
             val instant by remember { minuteClock() }.collectAsStateWithLifecycle(Clock.System.now())
-            instant.toLocalDateTime(TimeZone.currentSystemDefault())
+            PlaceClock(instant, TimeZone.currentSystemDefault())
         } else {
             null
         }
@@ -1161,7 +1161,8 @@ private fun rememberPlacePage(
     val zone = TimeZone.currentSystemDefault()
     val context =
         PlacePageContext(
-            now = now.toLocalDateTime(zone),
+            // Opening hours are the place's own times: judged at its local time, not the phone's.
+            now = PlaceClock(now, zone).at(shown.place.point ?: page.card?.point),
             nowMillis = now.toEpochMilliseconds(),
             timeZone = zone,
             language = Locale.current.language,

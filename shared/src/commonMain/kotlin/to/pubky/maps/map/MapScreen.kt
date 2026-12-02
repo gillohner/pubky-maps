@@ -68,9 +68,9 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.DpRect
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
-import kotlinx.datetime.LocalDateTime
 import to.pubky.maps.config.AttributionLink
 import to.pubky.maps.links.GeoPoint
+import to.pubky.maps.place.PlaceClock
 import to.pubky.maps.routing.GuidanceBanner
 import to.pubky.maps.routing.GuidanceBar
 import to.pubky.maps.routing.GuidanceUi
@@ -125,8 +125,8 @@ data class MapSearch(
     val actions: SearchActions,
     /** The sources of search's results (Photon, OpenStreetMap), named under the results. */
     val credits: List<AttributionLink> = emptyList(),
-    /** The phone's local time, for whether results are open now; null shows no opening hours. */
-    val now: LocalDateTime? = null,
+    /** The time, for whether results are open now (each at its own place); null shows no opening hours. */
+    val now: PlaceClock? = null,
 )
 
 /**
