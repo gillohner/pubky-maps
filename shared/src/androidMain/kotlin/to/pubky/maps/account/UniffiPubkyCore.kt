@@ -1,5 +1,9 @@
 package to.pubky.maps.account
 
+import to.pubky.maps.config.RUN_SETTINGS_WAIT
+import to.pubky.maps.config.Service
+import to.pubky.maps.config.SettingsRepository
+import to.pubky.maps.config.settingsForTheRun
 import to.pubky.maps.core.AuthCallback
 import to.pubky.maps.core.AuthRequest
 import to.pubky.maps.core.CoreConfig
@@ -12,6 +16,7 @@ import to.pubky.maps.core.SignInEvent
 import to.pubky.maps.core.defaultCoreConfig
 import to.pubky.maps.core.parseAuthCallback
 import to.pubky.maps.core.use
+import kotlin.time.Duration
 import to.pubky.maps.core.mayBeMapPlace as coreMayBeMapPlace
 
 /** Which servers the core uses, each list in the order to try (the user's server lists). */
@@ -20,13 +25,28 @@ data class CoreServers(
     val authRelays: List<String>,
 )
 
-/** Builds the Rust core (its client is built on the core's own thread). Throws [CoreException]. */
-suspend fun createPubkyMapsCore(servers: CoreServers): PubkyMapsCore {
-    val config: CoreConfig = defaultCoreConfig()
-    config.pkarrRelays = servers.pkarrRelays
-    config.authRelayUrls = servers.authRelays
-    return PubkyMapsCore.create(config)
+/**
+ * The Pkarr relays and sign-in relays of the user's server lists, for the core of this run: the
+ * lists read from the phone, or the built-in ones when the settings file still cannot be opened
+ * after [wait] ([settingsForTheRun]). A change in Settings applies from the next start.
+ */
+suspend fun SettingsRepository.coreServersForTheRun(wait: Duration = RUN_SETTINGS_WAIT): CoreServers {
+    val servers = settingsForTheRun(wait).servers
+    return CoreServers(
+        pkarrRelays = servers[Service.PkarrRelay].map { it.url },
+        authRelays = servers[Service.AuthRelay].map { it.url },
+    )
 }
+
+/** The core's defaults with the relays of [servers]. */
+internal fun coreConfig(servers: CoreServers): CoreConfig =
+    defaultCoreConfig().apply {
+        pkarrRelays = servers.pkarrRelays
+        authRelayUrls = servers.authRelays
+    }
+
+/** Builds the Rust core (its client is built on the core's own thread). Throws [CoreException]. */
+suspend fun createPubkyMapsCore(servers: CoreServers): PubkyMapsCore = PubkyMapsCore.create(coreConfig(servers))
 
 /** [PubkyCore] on the core [core] returns (for example the process's [SharedCore]). Throws [CoreFailure]. */
 suspend fun createUniffiPubkyCore(core: suspend () -> PubkyMapsCore): PubkyCore = UniffiPubkyCore(mapped { core() })
