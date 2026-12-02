@@ -46,6 +46,7 @@ Format and how to add one: [README](README.md).
 ## Tags and Posts
 
 - 2026-11-25 **Tag labels are folded to ASCII for Latin letters (é→e, ß→ss), lower case, spaces and underscores to `-`, 1-20 characters, with the folded label shown before adding; other scripts are kept.** "cafe" and "café" must be one Tag, but folding Chinese to nothing would refuse it. Suggestions: the place's top Tags you have not used, then its OSM category, cuisine and shown category, at most 10.
+- 2026-12-02 **The Tag field counts the Tag it makes ("10 / 20"), not the characters typed.** The 20 is the folded label's limit (ß becomes two letters, `:` is dropped). The Post, photo description and Collection fields count theirs too. No-break spaces keep the count on one line when the hint before it wraps at 200 % font.
 - 2026-11-25 **A tap on any Tag chip tags the place with the same label, and a tap on your own removes it from every link you tagged it on; the page merges your own Tags over Nexus' counts.** Nexus lags the homeserver.
 - 2026-11-25 **One-tap Tags stay one tap and still say they are public: a Public badge on the title row, a one-time "Tags are public" dialog, and an Undo snackbar after every Tag, untag and collection tick.** A confirmation on every tap would slow the most common write, while silence on the first public write would mislead.
 - 2026-11-25 **Tag and collection pages have only a close button, no Done; "Each tap is sent at once." is part of their Public notice.** Each tap is sent at once, and Done implied a save on confirm.

@@ -54,6 +54,38 @@ internal fun pendingText(
         else -> "Sending…"
     }
 
+/** The line under the Tag page's field, red when [error]. */
+internal data class TagFieldNote(
+    val text: String,
+    val error: Boolean,
+)
+
+/**
+ * What the Tag page's field says of the typed [text]: why it cannot be a tag, or how many of the 20
+ * characters the tag it makes holds ("4 / 20"), as the Post, photo and Collection fields count theirs.
+ * The count is the tag's, not the typing's: the spec's limit is on the folded label, so "Café crème"
+ * says it is tagged as "cafe-creme" beside the count.
+ */
+internal fun tagFieldNote(text: String): TagFieldNote =
+    when (val label = typedLabel(text)) {
+        is LabelResult.Invalid -> {
+            TagFieldNote(label.reason, error = true)
+        }
+
+        is LabelResult.Valid -> {
+            val count = tagCount(codePointCount(label.label))
+            val shown = if (label.label == frozenTrim(text)) "One word or a few." else "Tagged as “${label.label}”."
+            TagFieldNote("$shown $count", error = false)
+        }
+
+        null -> {
+            TagFieldNote("One word or a few. ${tagCount(0)}", error = false)
+        }
+    }
+
+/** "4 / 20" with no-break spaces: at 200 % font the note wraps, and a count split over two lines misreads. */
+private fun tagCount(count: Int): String = "$count\u00A0/\u00A0$TAG_LABEL_MAX"
+
 /**
  * Tag a place: one tap on a suggestion tags it, the × on one of the user's own tags removes it, and
  * the field adds any word as a label (folded to the spec's rules, shown before adding). Every tap is
@@ -74,19 +106,14 @@ fun TagPage(
         KeptNote(Kept.Public, more = "Each tap is sent at once.")
         val label = typedLabel(state.text)
         val valid = (label as? LabelResult.Valid)?.label
+        val note = tagFieldNote(state.text)
         OutlinedTextField(
             value = state.text,
             onValueChange = onTextChange,
             label = { Text("Add a tag") },
             singleLine = true,
-            supportingText = {
-                when {
-                    label is LabelResult.Invalid -> Text(label.reason)
-                    valid != null && valid != frozenTrim(state.text) -> Text("Tagged as “$valid”")
-                    else -> Text("One word or a few, up to $TAG_LABEL_MAX characters.")
-                }
-            },
-            isError = label is LabelResult.Invalid,
+            supportingText = { Text(note.text) },
+            isError = note.error,
             trailingIcon = {
                 TextButton(onClick = { valid?.let(onAdd) }, enabled = valid != null && state.mine.none { it.label == valid }) {
                     Text("Add")

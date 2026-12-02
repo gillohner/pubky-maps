@@ -90,6 +90,9 @@ Apple link as pasted.
 - A typed label loses the whitespace around it; whitespace inside, also a no-break or a Japanese
   full-width space, becomes `-` (`ラーメン　屋` is tagged `ラーメン-屋`), as the spec forbids whitespace
   in a label. Its 1 to 20 characters are counted in code points, as the spec counts them.
+- Under the field, the page counts the characters of the Tag the typing makes ("10 / 20" for
+  `Café crème`, tagged as `cafe-creme`), as the Post, photo and Collection fields count theirs. Past
+  20, or with nothing left after folding, the line turns red, says why, and **Add** turns off.
 
 ### Posts
 
