@@ -8,6 +8,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import to.pubky.maps.links.GeoPoint
+import to.pubky.maps.links.OsmId
 import to.pubky.maps.status.ServiceHealth
 import to.pubky.maps.status.ServicePart
 import kotlin.math.abs
@@ -76,23 +77,31 @@ sealed interface RouteStatus {
 
 /**
  * A place the user chose to start directions from ("Start here" on its page, as CoMaps' "Route from"
- * and OsmAnd's "Directions from"): the place [placeUri] at [point], named [name] in the route card.
+ * and OsmAnd's "Directions from"): the place [placeUri] at [point], named [name] in the route card,
+ * the OpenStreetMap element [osm] when its page knew one.
  */
 data class RouteStart(
     val placeUri: String,
     val point: GeoPoint,
     val name: String,
+    val osm: OsmId? = null,
 ) {
     /**
-     * Whether the place [uri] at [point] is this start: the same link, or the same point within
-     * about 5 m (the same place reached through another link: its Pinakes card, an OSM URL).
+     * Whether the place [uri] at [point], the OpenStreetMap element [osm] when known, is this start:
+     * the same link; else, when both know their element, the same element (two shops side by side
+     * are two places, one place is one wherever a source puts its point); else, when either has no
+     * element (a dropped pin, a link's text), the same point within about 5 m.
      */
     fun isPlace(
         uri: String,
         point: GeoPoint?,
+        osm: OsmId? = null,
     ): Boolean =
-        uri == placeUri ||
-            (point != null && abs(point.lat - this.point.lat) < SAME_POINT && abs(point.lon - this.point.lon) < SAME_POINT)
+        when {
+            uri == placeUri -> true
+            osm != null && this.osm != null -> osm == this.osm
+            else -> point != null && abs(point.lat - this.point.lat) < SAME_POINT && abs(point.lon - this.point.lon) < SAME_POINT
+        }
 
     private companion object {
         /** About 5 m of latitude, less of longitude: two points of one place. */
@@ -144,6 +153,8 @@ data class Directions(
      * ([RouteStatus.NoRoute], [RouteStatus.Unreachable]); this one still guides them.
      */
     val noNewRoute: RouteStatus? = null,
+    /** The place's OpenStreetMap element when its page knew one, to tell it from a chosen start beside it. */
+    val placeOsm: OsmId? = null,
 ) {
     /**
      * Whether the route can guide the user ([DirectionsController.startGuidance]): a found route
@@ -231,13 +242,15 @@ class DirectionsController(
     private var locating: Job? = null
 
     /**
-     * The start the directions to [placeUri] at [place] take instead of the user's position: the
-     * chosen one, but not for the place itself (from a hotel to the hotel is the way there from the user).
+     * The start the directions to [placeUri] at [place] (the OpenStreetMap element [osm] when known)
+     * take instead of the user's position: the chosen one, but not for the place itself (from a hotel
+     * to the hotel is the way there from the user).
      */
     fun startFor(
         placeUri: String,
         place: GeoPoint,
-    ): RouteStart? = chosen.value?.takeIf { !it.isPlace(placeUri, place) }
+        osm: OsmId? = null,
+    ): RouteStart? = chosen.value?.takeIf { !it.isPlace(placeUri, place, osm) }
 
     /**
      * Directions to the other places start from [start] from now on. Open directions are not changed:
@@ -275,8 +288,8 @@ class DirectionsController(
     }
 
     /**
-     * Opens directions to [placeUri] at [place]: from the chosen start ([startFor]) or the user's known
-     * [position] at once, else [RouteStatus.Locating] until [located] or [locationMissing]. [reversed]
+     * Opens directions to [placeUri] at [place], the OpenStreetMap element [placeOsm] when known:
+     * from the chosen start ([startFor]) or the user's known [position] at once, else [RouteStatus.Locating] until [located] or [locationMissing]. [reversed]
      * routes from the place back to the start: Try again for a missing position keeps the way round
      * the user swapped the directions to, the page's Directions starts them to the place. A position
      * that has not come within the controller's wait is missing for the reason [whyMissing] gives then
@@ -288,6 +301,7 @@ class DirectionsController(
         position: GeoPoint?,
         reversed: Boolean = false,
         whyMissing: () -> NoLocationReason = { NoLocationReason.NoFix },
+        placeOsm: OsmId? = null,
     ) {
         openings += 1
         val directions =
@@ -298,8 +312,9 @@ class DirectionsController(
                 position,
                 RouteStatus.Locating,
                 reversed = reversed,
-                from = startFor(placeUri, place),
+                from = startFor(placeUri, place, placeOsm),
                 opening = openings,
+                placeOsm = placeOsm,
             )
         if (directions.origin != null) {
             ask(directions)

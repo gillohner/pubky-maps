@@ -27,6 +27,7 @@ Format and how to add one: [README](README.md).
 - 2026-11-27 **A chosen start comes from "Start here" on a place page, not a start field with its own search.** It reuses the place page that every way of finding a place ends on, as CoMaps' "Route from" and OsmAnd's "Directions from"; a start field can come later on the same model.
 - 2026-11-27 **The chosen start serves every other place until cleared, for the run of the app; every route card names it.** A day out starts at one hotel or station for several places, and a start left set must be seen.
 - 2026-11-27 **The start's own page routes from your position.** A route from a place to itself is empty.
+- 2026-12-02 **A place is the chosen start by its link; else, when both know their OpenStreetMap element, by that element; else by its point within about 5 m.** Two shops side by side are a few metres apart, so a point alone made both read "Starting here" and routed the second from the user; one place's sources (Photon, a map tap) can put its point tens of metres apart but name the same element.
 
 ## Guidance
 

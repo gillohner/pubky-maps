@@ -24,9 +24,12 @@ import to.pubky.maps.config.ServerDefaults
 import to.pubky.maps.config.ServerLists
 import to.pubky.maps.config.Service
 import to.pubky.maps.links.GeoPoint
+import to.pubky.maps.links.OsmId
 import to.pubky.maps.place.PlacePageState
+import to.pubky.maps.place.PlaceRef
 import to.pubky.maps.place.RouteStartChoice
 import to.pubky.maps.place.title
+import to.pubky.maps.routing.Directions
 import to.pubky.maps.routing.DirectionsController
 import to.pubky.maps.routing.NoLocationReason
 import to.pubky.maps.routing.RouteStart
@@ -42,7 +45,7 @@ import to.pubky.maps.routing.RouteStatus
 internal fun rememberStartDirections(
     directions: DirectionsController,
     locationState: LocationState,
-): (String, GeoPoint, Boolean) -> Unit {
+): StartDirections {
     val scope = rememberCoroutineScope()
 
     fun waiting() = directions.directions.value?.status == RouteStatus.Locating
@@ -73,30 +76,30 @@ internal fun rememberStartDirections(
         missingPositionReason(locationState.permission, locationState.status is LocationTrackingStatus.Unavailable)
     }
     return remember(directions, locationState) {
-        start@{ uri, to, reversed ->
+        start@{ uri, to, osm, reversed ->
             val fix = locationState.lastLocation?.position?.let { GeoPoint(it.latitude, it.longitude) }
             val step =
                 directionsLocationStep(
-                    fromChosenStart = directions.startFor(uri, to) != null,
+                    fromChosenStart = directions.startFor(uri, to, osm) != null,
                     permission = locationState.permission,
                     trackingUnavailable = locationState.status is LocationTrackingStatus.Unavailable,
                     hasFix = fix != null,
                 )
             if (step == null) {
-                directions.start(uri, to, fix, reversed, whyMissing)
+                directions.start(uri, to, fix, reversed, whyMissing, osm)
                 return@start
             }
             when (step) {
                 MyLocationStep.MoveToLastFix -> {
-                    directions.start(uri, to, fix, reversed, whyMissing)
+                    directions.start(uri, to, fix, reversed, whyMissing, osm)
                 }
 
                 MyLocationStep.CenterOnNextFix -> {
-                    directions.start(uri, to, null, reversed, whyMissing)
+                    directions.start(uri, to, null, reversed, whyMissing, osm)
                 }
 
                 MyLocationStep.RetryThenCenter -> {
-                    directions.start(uri, to, null, reversed, whyMissing)
+                    directions.start(uri, to, null, reversed, whyMissing, osm)
                     scope.retryLocationFor(
                         directions = directions,
                         retry = locationState::retry,
@@ -105,12 +108,12 @@ internal fun rememberStartDirections(
                 }
 
                 MyLocationStep.ExplainPermissionOff -> {
-                    directions.start(uri, to, null, reversed, whyMissing)
+                    directions.start(uri, to, null, reversed, whyMissing, osm)
                     directions.locationMissing(NoLocationReason.AccessOff)
                 }
 
                 MyLocationStep.RequestPermission -> {
-                    directions.start(uri, to, null, reversed, whyMissing)
+                    directions.start(uri, to, null, reversed, whyMissing, osm)
                     locationState.requestPermission()
                 }
             }
@@ -159,6 +162,23 @@ internal fun directionsLocationStep(
 ): MyLocationStep? = if (fromChosenStart) null else myLocationStep(permission, trackingUnavailable, hasFix)
 
 /**
+ * How a place page opens directions ([rememberStartDirections]): to the place's link at a point, with
+ * its OpenStreetMap element, which tells it from a chosen start beside it ([RouteStart.isPlace]).
+ */
+internal typealias StartDirections = (uri: String, to: GeoPoint, osm: OsmId?, reversed: Boolean) -> Unit
+
+/** Directions on the page of [place] at [to], from [start]: to the place, none without a point. */
+internal fun directionsAction(
+    start: StartDirections,
+    place: PlaceRef,
+    to: GeoPoint?,
+): (() -> Unit)? = to?.let { point -> { start(place.uri, point, place.osm, false) } }
+
+/** [directions] asked again (Try again, From your location, back from Settings): the same place, the same way round. */
+internal fun StartDirections.again(directions: Directions) =
+    this(directions.placeUri, directions.place, directions.placeOsm, directions.reversed)
+
+/**
  * "Start here" on the page of [page]'s place, for [directions]: chosen while [chosen] is the place,
  * choosing it under the page's title. None without routing or a point to start from, as Directions.
  */
@@ -169,11 +189,11 @@ internal fun routeStartChoice(
 ): RouteStartChoice? {
     if (directions == null) return null
     val point = page.place.point ?: page.card?.point ?: return null
-    val isStart = chosen?.isPlace(page.place.uri, point) == true
+    val isStart = chosen?.isPlace(page.place.uri, point, page.place.osm) == true
     return RouteStartChoice(
         chosen = isStart,
         onToggle = {
-            if (isStart) directions.clearStart() else directions.chooseStart(RouteStart(page.place.uri, point, page.title))
+            if (isStart) directions.clearStart() else directions.chooseStart(RouteStart(page.place.uri, point, page.title, page.place.osm))
         },
     )
 }

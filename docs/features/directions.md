@@ -49,7 +49,9 @@ start of the directions to every other place until you clear it, for as long as 
   a white dot in a dark ring.
 - **From your location** in the route card routes from your position again.
 - The start's own page says "Starting here" on its Start here button (a tap clears it) and routes
-  from you.
+  from you. A place counts as the start when it has the same link or the same OpenStreetMap
+  element (a shop next door is then another place, however near). When either has no element, such
+  as a dropped pin, a place within about 5 m counts.
 - Another place, or closing the page, ends those directions.
 
 ### When something is missing

@@ -524,7 +524,7 @@ fun MapRoute(
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
         val waiting = directionsNow
         if (startDirections != null && waiting != null && asksAgainOnReturn(waiting.status)) {
-            startDirections(waiting.placeUri, waiting.place, waiting.reversed)
+            startDirections.again(waiting)
         }
     }
     val directionsUi =
@@ -538,7 +538,7 @@ fun MapRoute(
                 onSwap = directions::swap,
                 onRetry = {
                     if (directionsState.origin == null) {
-                        startDirections(directionsState.placeUri, directionsState.place, directionsState.reversed)
+                        startDirections.again(directionsState)
                     } else {
                         directions.retry()
                     }
@@ -566,7 +566,7 @@ fun MapRoute(
                 credits = routeCredits(servers, foundRoute?.server),
                 onFromYourLocation = {
                     directions.leaveStart()
-                    startDirections(directionsState.placeUri, directionsState.place, directionsState.reversed)
+                    startDirections.again(directionsState)
                 },
                 onStart = {
                     val fix = locationState.lastLocation
@@ -1113,7 +1113,7 @@ private fun rememberPlacePage(
     openIn: OpenInApps?,
     writes: WriteController?,
     onWrite: (WriteTarget, WriteIntent) -> Unit,
-    startDirections: ((String, GeoPoint, Boolean) -> Unit)?,
+    startDirections: StartDirections?,
     directions: DirectionsUi?,
     onReportProblem: ((NoteTarget) -> Unit)?,
     onOpenStreetPhoto: (GeoPoint, String) -> Unit,
@@ -1180,9 +1180,7 @@ private fun rememberPlacePage(
             onLoadMorePosts = places.pages::loadMorePosts,
             writes = if (writes != null && own != null) placeWriteActions(page, own, writes, onWrite, publicTagsExplained) else null,
             onDirections =
-                (page.place.point ?: page.card?.point)?.let { to ->
-                    startDirections?.let { start -> { start(shown.place.uri, to, false) } }
-                },
+                startDirections?.let { start -> directionsAction(start, shown.place, page.place.point ?: page.card?.point) },
             directions = directions?.takeIf { it.directions.placeUri == shown.place.uri },
             onReportProblem = page.noteTarget?.let { target -> onReportProblem?.let { open -> { open(target) } } },
             routeStart = routeStartChoice(places.directions.takeIf { startDirections != null }, chosenStart, page),
