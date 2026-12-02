@@ -11,6 +11,8 @@ import androidx.compose.foundation.gestures.anchoredDraggable
 import androidx.compose.foundation.gestures.animateTo
 import androidx.compose.foundation.gestures.snapping.SnapLayoutInfoProvider
 import androidx.compose.foundation.gestures.snapping.snapFlingBehavior
+import androidx.compose.foundation.interaction.DragInteraction
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -27,6 +29,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
@@ -88,6 +91,13 @@ private val PeekStep = HandleHeight
  * lowest height the list is put back at its start, so a sheet lowered from a scrolled list, or given
  * new rows above the one it shows, shows the whole first row, not a part of a later one.
  * [sheetModifier] goes on the sheet itself (not on the room it moves in, as [modifier] does).
+ *
+ * [rest] is the height the list asks for: [SheetHeight.Peek] while it holds only a line on why
+ * nothing is listed ("No results for …"; a kind of place's marks are on the map above it), so the
+ * sheet does not hide half the map behind an empty list; [SheetHeight.Half] once it holds results;
+ * null to stay where it is (a search still running). The sheet opens there (at half when it is null
+ * or the screen has no lowest height) and follows it until the user moves the sheet (a drag of the
+ * handle or the list, a tap on the handle, TalkBack's resize): from then on it stays where they put it.
  */
 @Composable
 internal fun ResultsSheet(
@@ -97,6 +107,7 @@ internal fun ResultsSheet(
     above: @Composable () -> Unit,
     modifier: Modifier = Modifier,
     sheetModifier: Modifier = Modifier,
+    rest: SheetHeight? = SheetHeight.Half,
     content: @Composable (list: LazyListState, onFirstRowEnd: (Int) -> Unit) -> Unit,
 ) {
     val density = LocalDensity.current
@@ -113,17 +124,26 @@ internal fun ResultsSheet(
                 if (peekAt - half >= PeekStep.toPx()) SheetHeight.Peek at peekAt
             }
         }
-    val state = remember { AnchoredDraggableState(SheetHeight.Half, anchors) }
+    val state = remember { AnchoredDraggableState(rest?.takeIf(anchors::hasPositionFor) ?: SheetHeight.Half, anchors) }
     // New heights (a measured first row, a turned screen) keep the sheet at the height it is at, or
     // at half when that height is gone.
     SideEffect { state.updateAnchors(anchors, state.targetValue.takeIf(anchors::hasPositionFor) ?: SheetHeight.Half) }
+    var movedByUser by remember { mutableStateOf(false) }
+    val handleDrags = remember { MutableInteractionSource() }
+    LaunchedEffect(handleDrags) { handleDrags.interactions.collect { if (it is DragInteraction.Start) movedByUser = true } }
+    LaunchedEffect(rest) {
+        if (rest == null || movedByUser) return@LaunchedEffect
+        val to = rest.takeIf(state.anchors::hasPositionFor) ?: SheetHeight.Half
+        if (state.targetValue != to) state.animateTo(to)
+    }
     val list = rememberLazyListState()
     LaunchedEffect(state, list) { keepListStartAtPeek(state, list) }
     val flingVelocity = with(density) { SheetFlingVelocity.toPx() }
-    val listDrag = remember(state, flingVelocity) { ListDragsSheet(state, flingVelocity) }
+    val listDrag = remember(state, flingVelocity) { ListDragsSheet(state, flingVelocity) { movedByUser = true } }
     val releaseFling = remember(state, flingVelocity) { handleFling(state, flingVelocity) }
     val scope = rememberCoroutineScope()
     val step: () -> Unit = {
+        movedByUser = true
         val next =
             when (state.currentValue) {
                 SheetHeight.Peek -> SheetHeight.Half
@@ -148,8 +168,12 @@ internal fun ResultsSheet(
                                 Modifier
                                     .fillMaxWidth()
                                     .height(HandleHeight)
-                                    .anchoredDraggable(state, Orientation.Vertical, flingBehavior = releaseFling)
-                                    .clickable(onClick = step)
+                                    .anchoredDraggable(
+                                        state,
+                                        Orientation.Vertical,
+                                        interactionSource = handleDrags,
+                                        flingBehavior = releaseFling,
+                                    ).clickable(onClick = step)
                                     .semantics {
                                         contentDescription = "Results list, ${state.currentValue.name.lowercase()}"
                                         onClick(label = "Resize the results list") {
@@ -226,18 +250,19 @@ private suspend fun keepListStartAtPeek(
 /**
  * Passes the list's scrolling to the sheet first while it can move (as Google Maps' and CoMaps'
  * results): up until the sheet is full, then the list scrolls; down once the list is at its top. A
- * release that moved the sheet settles it at a height.
+ * release that moved the sheet settles it at a height. [onMoved] hears each drag that moved it.
  */
 private class ListDragsSheet(
     private val state: AnchoredDraggableState<SheetHeight>,
     private val flingVelocity: Float,
+    private val onMoved: () -> Unit,
 ) : NestedScrollConnection {
     override fun onPreScroll(
         available: Offset,
         source: NestedScrollSource,
     ): Offset =
         if (available.y < 0 && source == NestedScrollSource.UserInput) {
-            Offset(0f, state.dispatchRawDelta(available.y))
+            Offset(0f, drag(available.y))
         } else {
             Offset.Zero
         }
@@ -248,10 +273,12 @@ private class ListDragsSheet(
         source: NestedScrollSource,
     ): Offset =
         if (source == NestedScrollSource.UserInput) {
-            Offset(0f, state.dispatchRawDelta(available.y))
+            Offset(0f, drag(available.y))
         } else {
             Offset.Zero
         }
+
+    private fun drag(delta: Float): Float = state.dispatchRawDelta(delta).also { if (it != 0f) onMoved() }
 
     override suspend fun onPreFling(available: Velocity): Velocity {
         // An upward flick while the sheet is not yet full raises the sheet, not the list.

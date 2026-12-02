@@ -83,6 +83,8 @@ import to.pubky.maps.search.SearchList
 import to.pubky.maps.search.SearchMode
 import to.pubky.maps.search.SearchState
 import to.pubky.maps.search.SearchThisAreaButton
+import to.pubky.maps.search.recentsFor
+import to.pubky.maps.search.statusLine
 import to.pubky.maps.status.ServicePart
 import to.pubky.maps.ui.AppIcons
 import to.pubky.maps.ui.MapSurfaces
@@ -349,6 +351,7 @@ fun MapScreen(
                 topSpace = insets.calculateTopPadding() + MapControlMargin + TopControlSize + 8.dp,
                 bottomInset = insets.calculateBottomPadding(),
                 sheetModifier = reportsSheetTop,
+                rest = resultsSheetRest(search.state, search.recents),
                 above = {
                     Box(Modifier.padding(horizontal = MapControlMargin).padding(bottom = 8.dp)) {
                         BottomControls(attribution, onMyLocation, snackbarHostState)
@@ -728,3 +731,20 @@ private fun MapUnavailableNotice(
         )
     }
 }
+
+/**
+ * The height the phone results sheet rests at for [state] ([ResultsSheet]'s `rest`): its lowest while
+ * the list holds only the line on why nothing is listed (and the chips over it), so the map stays in
+ * view (a kind of place's marks are the answer there); half once there are results; null while a
+ * search with nothing listed yet still runs, so the sheet does not go up only to come down again.
+ */
+internal fun resultsSheetRest(
+    state: SearchState,
+    recents: List<RecentSearch>,
+): SheetHeight? =
+    when {
+        recentsFor(state, recents) != null -> SheetHeight.Half
+        state.listed.isNotEmpty() -> SheetHeight.Half
+        !state.searching && statusLine(state) != null -> SheetHeight.Peek
+        else -> null
+    }
