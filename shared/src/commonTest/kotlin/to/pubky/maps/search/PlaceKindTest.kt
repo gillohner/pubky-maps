@@ -19,7 +19,7 @@ class PlaceKindTest {
         for (value in listOf("confectionery", "deli", "chocolate")) {
             assertEquals(PlaceKind.Food, placeKindOf("shop", value, photonType = null), value)
         }
-        // Another key with the same value is no café.
+        // Another key with the same value is no bakery.
         assertEquals(PlaceKind.Other, placeKindOf("craft", "bakery", photonType = null))
     }
 

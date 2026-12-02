@@ -32,7 +32,7 @@ Format and how to add one: [README](README.md).
 
 ## Highlighted Pubky places
 
-- 2026-11-27 **A Pubky place that the base map has as a point of interest is drawn with the style's own sprite icon in a 24 dp teal ring, or a teal badge with its kind's glyph where the style has none; its name is teal.** The style's icon names the place more exactly than about 10 kind glyphs, and the maintainer asked for "its own icon with a ring". (Replaces: always the app's own badge.)
+- 2026-11-27 **A Pubky place that the base map has as a point of interest is drawn with the style's own sprite icon in a 24 dp teal ring, or a teal badge with its kind's glyph where the style has none; its name is teal.** The style's icon names the place more exactly than about a dozen kind glyphs, and the maintainer asked for "its own icon with a ring". (Replaces: always the app's own badge.)
 - 2026-11-27 **Which Pubky places are base points of interest is asked of the loaded tiles on every map Idle, not guessed from the place's OSM URI.** A Pinakes place can be an element the point-of-interest layer does not hold, such as a street, and must then stay a dot.
 - 2026-11-27 **The icon choice is rebuilt from the style JSON and sprite index the app fetches, once per style URL.** maplibre-compose exposes a layer's properties but not its filter, and the filters pick the icon.
 - 2026-11-27 **Sprite icons are drawn at 17 dp (own disc) or 14 dp (SDF) from the sprite's median size.** OpenFreeMap's are 19-21 dp and VersaTiles' 32 dp, and both must fit inside the ring.

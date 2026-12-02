@@ -488,6 +488,45 @@ class SearchScreenshotTest {
     /** The user stands in the middle of the old town's view. */
     private val oldTown = GeoPoint(47.3725, 8.544)
 
+    /** A name four places to eat or drink share: each row has its kind's icon, not one fork and knife for all. */
+    private val placesToEat =
+        SearchState(
+            mode = SearchMode.Results,
+            query = "niederdorf",
+            resultsQuery = "niederdorf",
+            results =
+                listOf(
+                    Triple("Restaurant Niederdorf", "Restaurant", PlaceKind.Food),
+                    Triple("Café Niederdorf", "Café", PlaceKind.Cafe),
+                    Triple("Bar Niederdorf", "Bar", PlaceKind.Bar),
+                    Triple("Bäckerei Niederdorf", "Bakery", PlaceKind.Bakery),
+                ).mapIndexed { i, (name, category, kind) ->
+                    SearchResult(
+                        place(
+                            name,
+                            47.3725 + i / 2000.0,
+                            8.5435,
+                            OsmId(OsmType.Node, 200L + i),
+                            PlaceSource.Photon,
+                            category,
+                            "Niederdorfstrasse ${10 + 2 * i}, 8001 Zürich",
+                        ),
+                        photonRank = i,
+                        kind = kind,
+                        inView = true,
+                    )
+                },
+            photon = SourceState.Answered,
+            pinakes = SourceState.Answered,
+            resultsViewKnown = true,
+        )
+
+    @Test
+    fun placesToEatPhoneLight() = capture("search-places-to-eat", Device.Phone, dark = false) { Map(placesToEat, userLocation = oldTown) }
+
+    @Test
+    fun placesToEatPhoneDark() = capture("search-places-to-eat", Device.Phone, dark = true) { Map(placesToEat, userLocation = oldTown) }
+
     /** "cafe" searched, no chip tapped: a kind of place, so This area once one is in view (SearchState.listedScope). */
     private val cafeSearch =
         SearchState(

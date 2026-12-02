@@ -157,7 +157,7 @@ fun pubkyPois(
 
 /**
  * The kind Pinakes gives a place: its OSM category, or its schema.org type with its ancestors (a
- * `CafeOrCoffeeShop` is a `FoodEstablishment`); null when neither says. A place kept for offline use
+ * `Winery` is a `FoodEstablishment`, so Food); null when neither says. A place kept for offline use
  * has its type without the ancestors (the offline store keeps no type path), so only a type
  * [placeKindOf] lists itself gives it a kind; for the others the tile's kind is taken.
  */
