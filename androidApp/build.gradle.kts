@@ -306,6 +306,66 @@ roborazzi {
     outputDir.set(layout.projectDirectory.dir("screenshots"))
 }
 
+// Roborazzi copies the reference folder into this one after each test run and never removes a file
+// from it; when the test task does not run (up to date or from the build cache) it copies this folder
+// back into androidApp/screenshots. A reference that was deleted came back from here and got committed
+// again. Emptied before every test run, it holds the references of that run only.
+val roborazziIntermediateDir = layout.buildDirectory.dir("intermediates/roborazzi")
+tasks.withType<Test>().configureEach {
+    doFirst { roborazziIntermediateDir.get().asFile.deleteRecursively() }
+}
+
+/**
+ * Fails when androidApp/screenshots holds a PNG that no screenshot test captured in the last verify or
+ * record run (scripts/ci/screenshot_references.py): a reference no test takes anymore is deleted, not
+ * kept or committed.
+ */
+abstract class CheckScreenshotReferences
+    @Inject
+    constructor(
+        private val exec: ExecOperations,
+    ) : DefaultTask() {
+        // Not inputs: the check reads the summary the test run just wrote and always runs.
+        @get:Internal
+        abstract val summary: RegularFileProperty
+
+        @get:Internal
+        abstract val screenshots: DirectoryProperty
+
+        @get:Internal
+        abstract val script: RegularFileProperty
+
+        @TaskAction
+        fun check() {
+            exec.exec {
+                commandLine(
+                    "python3",
+                    "-I",
+                    script.get().asFile.path,
+                    summary.get().asFile.path,
+                    screenshots.get().asFile.path,
+                )
+            }
+        }
+    }
+
+// A run of some tests only captures only theirs, so every other reference would count: the check is
+// skipped when the command line has --tests for any task.
+val someTestsOnly =
+    gradle.startParameter.taskRequests.any { request ->
+        request.args.any { it == "--tests" || it.startsWith("--tests=") }
+    }
+val checkScreenshotReferences =
+    tasks.register<CheckScreenshotReferences>("checkScreenshotReferences") {
+        summary.set(layout.buildDirectory.file("test-results/roborazzi/directDebug/results-summary.json"))
+        screenshots.set(layout.projectDirectory.dir("screenshots"))
+        script.set(rootProject.layout.projectDirectory.file("scripts/ci/screenshot_references.py"))
+        onlyIf("all tests ran") { !someTestsOnly }
+        mustRunAfter("testDirectDebugUnitTest", "restoreOutputDirRoborazziDirectDebug", "finalizeTestRoborazziDirectDebug")
+    }
+val screenshotRuns = setOf("verifyRoborazziDirectDebug", "recordRoborazziDirectDebug", "verifyAndRecordRoborazziDirectDebug")
+tasks.named { it in screenshotRuns }.configureEach { finalizedBy(checkScreenshotReferences) }
+
 dependencies {
     implementation(project(":shared"))
     implementation(libs.androidx.activity.compose)

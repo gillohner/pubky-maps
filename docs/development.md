@@ -77,7 +77,12 @@ refreshed by `scripts/search/record-fixtures.py` and `scripts/place/record-fixtu
 ### Screenshots
 
 `androidApp/screenshots/` holds the reference screenshots of every screen: phone (412x915 dp) and
-tablet (1280x800 dp), light and dark.
+tablet (1280x800 dp), light and dark. After `verifyRoborazziDirectDebug`, `recordRoborazziDirectDebug`
+or `verifyAndRecordRoborazziDirectDebug`, `checkScreenshotReferences` fails when the folder holds a PNG
+that no test captured in that run (`scripts/ci/screenshot_references.py`, checked by
+`screenshot-references-check.py`): delete it. A command line with `--tests` skips the check. Roborazzi's
+copy of the folder (`androidApp/build/intermediates/roborazzi`), which it puts back when the test task
+does not run, is emptied before every test run, so a deleted reference does not come back from it.
 
 The JVM cannot draw the MapLibre map, so the map screen shows a flat placeholder under its controls
 there. The emulator tests screenshot the real map:
