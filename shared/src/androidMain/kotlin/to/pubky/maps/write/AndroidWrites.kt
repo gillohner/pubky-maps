@@ -5,13 +5,11 @@ import app.cash.sqldelight.db.SqlDriver
 import app.cash.sqldelight.driver.android.AndroidSqliteDriver
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.flow.StateFlow
 import to.pubky.maps.account.AccountController
 import to.pubky.maps.account.SharedCore
 import to.pubky.maps.account.WebPagePlaces
 import to.pubky.maps.config.AppSettings
-import to.pubky.maps.config.Service
-import to.pubky.maps.config.serverUrls
+import to.pubky.maps.config.SettingsRepository
 import to.pubky.maps.write.db.PhoneDataDatabase
 import java.io.File
 import java.io.IOException
@@ -23,7 +21,8 @@ import java.util.UUID
  * photos waiting to be sent in the no-backup folder. Create it once per process. Collection items on
  * web pages that [webPages] says are not places show as other links; places of the account the phone
  * knows no name for are named by [cards]; the answers of both are asked again when the user changes
- * the Pinakes server list in [settings].
+ * the Pinakes server list in [settings] (compared as read from the phone: the built-in lists used
+ * while the settings file cannot be opened are no change of the user's).
  */
 fun androidWriteController(
     context: Context,
@@ -31,7 +30,7 @@ fun androidWriteController(
     account: AccountController,
     accountDriver: SqlDriver,
     core: SharedCore,
-    settings: StateFlow<AppSettings?>,
+    settings: SettingsRepository,
     webPages: WebPagePlaces,
     cards: PlaceCards,
 ): WriteController {
@@ -45,13 +44,13 @@ fun androidWriteController(
         account = account.state,
         updateAccount = account::updateCached,
         refreshAccount = account::refreshAfterChange,
-        settings = { settings.value ?: AppSettings() },
+        settings = { settings.settings.value ?: AppSettings() },
         scope = scope,
         io = Dispatchers.IO,
         now = System::currentTimeMillis,
         webPages = webPages,
         cards = cards,
-        pinakesServers = settings.serverUrls(Service.Pinakes),
+        pinakesServers = settings.pinakesServers(),
     )
 }
 

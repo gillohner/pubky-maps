@@ -4,21 +4,17 @@ import android.content.Context
 import app.cash.sqldelight.driver.android.AndroidSqliteDriver
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.filterNotNull
-import kotlinx.coroutines.flow.first
 import to.pubky.maps.config.AppSettings
 import to.pubky.maps.config.Service
-import to.pubky.maps.config.loadedServers
+import to.pubky.maps.config.SettingsRepository
 import to.pubky.maps.core.mayBeMapPlace
 import to.pubky.maps.map.MapPlacesLayer
 import to.pubky.maps.map.StyleIcons
 import to.pubky.maps.offline.KeptPubkyPlaces
-import to.pubky.maps.osm.HttpOsmNotes
-import to.pubky.maps.osm.NoteController
 import to.pubky.maps.osm.SqlNoteOutbox
 import to.pubky.maps.osm.db.NoteOutboxDatabase
 import to.pubky.maps.osm.osmHttpClient
+import to.pubky.maps.osm.settingsNoteController
 import to.pubky.maps.place.db.PlaceCacheDatabase
 import to.pubky.maps.routing.DirectionsController
 import to.pubky.maps.routing.HttpRouting
@@ -37,7 +33,8 @@ import java.io.File
  * with no card shows the OSM details the offline areas keep ([details]), and directions to a place
  * come from the Valhalla servers of the list, and notes about a place go to the OpenStreetMap API
  * servers of the list (a note no server could be reached for waits in the no-backup folder until the
- * phone is online); the Pubky places the base map has as points of interest take its own icons from
+ * phone is online, and goes only to the list read from the phone, never the built-in one used while
+ * the settings file cannot be opened); the Pubky places the base map has as points of interest take its own icons from
  * the map style's files, and a page shows the street-level photos of its place from the Panoramax
  * servers of the list, which also draw where they have photos on the map when the user turns that
  * layer on, and a public transport stop's page its next departures from the timetable servers of the
@@ -46,7 +43,7 @@ import java.io.File
 fun androidPlaceServices(
     context: Context,
     scope: CoroutineScope,
-    settings: StateFlow<AppSettings?>,
+    settings: SettingsRepository,
     appVersion: String,
     viewer: () -> String?,
     health: ServiceHealth,
@@ -54,7 +51,7 @@ fun androidPlaceServices(
     localities: OfflineLocality,
     details: KeptPlaceDetails,
 ): PlaceServices {
-    fun servers(service: Service): List<String> = (settings.value ?: AppSettings()).servers[service].map { it.url }
+    fun servers(service: Service): List<String> = (settings.settings.value ?: AppSettings()).servers[service].map { it.url }
     val client = searchHttpClient(appVersion)
     val data =
         HttpPlaceData(
@@ -86,16 +83,15 @@ fun androidPlaceServices(
                 health = health,
             ),
         notes =
-            NoteController(
-                // Waiting notes go as the app starts: only to the user's own list, once it was read.
-                HttpOsmNotes(osmHttpClient(appVersion), servers = { settings.loadedServers(Service.OsmApi) }),
+            settingsNoteController(
+                osmHttpClient(appVersion),
+                settings,
                 main,
                 outbox =
                     SqlNoteOutbox(
                         AndroidSqliteDriver(NoteOutboxDatabase.Schema, context, File(context.noBackupFilesDir, "note-outbox.db").path),
                     ),
                 io = Dispatchers.IO,
-                ready = { settings.filterNotNull().first() },
             ),
         styleIcons = StyleIcons(client),
         streetPhotos = StreetPhotosController(HttpPanoramax(client, servers = { servers(Service.Panoramax) }), main, health),

@@ -111,7 +111,7 @@ class PubkyMapsApplication : Application() {
         androidPlaceServices(
             context = this,
             scope = scope,
-            settings = settingsRepository.settings,
+            settings = settingsRepository,
             appVersion = BuildConfig.VERSION_NAME,
             viewer = { signedInKey() },
             health = serviceHealth,
@@ -224,7 +224,7 @@ class PubkyMapsApplication : Application() {
                 account = account.controller,
                 accountDriver = cacheDriver,
                 core = core,
-                settings = settingsRepository.settings,
+                settings = settingsRepository,
                 webPages = webPages,
                 // The place services are built off the main thread: their cache opens a database.
                 cards = PlaceCards { place -> withContext(Dispatchers.IO) { places.data }.card(listOf(place)) },

@@ -28,7 +28,6 @@ class AppSettingsTest {
             val added = defaults.added(Service.Pinakes, "https://pinakes.example.org")
             val settings =
                 flowOf(
-                    null,
                     defaults,
                     defaults.copy(theme = ThemeChoice.Dark),
                     defaults.added(Service.Photon, "https://photon.example.org"),

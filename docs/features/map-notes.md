@@ -44,7 +44,8 @@ folder, kept at sign-out), and the page says so. "Reached no server" means: no c
 refused, or timed out connecting. A server error, an answer that is not the API's, or a connection
 broken after sending is "the server had a problem" instead, as that server may have the note.
 
-A waiting note is sent, oldest first:
+A waiting note is sent, oldest first, and only to the OpenStreetMap API servers of your own list,
+once the settings were read from the phone:
 
 - when the phone has a network again;
 - when the app starts or comes to the front;

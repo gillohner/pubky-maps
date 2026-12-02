@@ -11,17 +11,20 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import to.pubky.maps.config.AppSettings
 import to.pubky.maps.config.ServerEntry
 import to.pubky.maps.config.Service
-import to.pubky.maps.config.loadedServers
+import to.pubky.maps.config.SettingsRepository
+import to.pubky.maps.config.unopenableSettings
 import to.pubky.maps.links.GeoPoint
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
 import kotlin.time.Clock
+import kotlin.time.Duration.Companion.seconds
 import kotlin.time.Instant
 
 class NoteControllerTest {
@@ -368,28 +371,71 @@ class NoteControllerTest {
             assertEquals(false, controller.waiting.value)
         }
 
+    /** The settings of a user whose OpenStreetMap API list holds only their own server. */
+    private val ownOsmApi = AppSettings(serverOverrides = mapOf(Service.OsmApi to listOf(ServerEntry("Own", "https://api.own.test"))))
+
+    /** An OpenStreetMap API that takes every note, and the host of each request it got. */
+    private fun osmApi(hosts: MutableList<String>) =
+        HttpClient(
+            MockEngine { request ->
+                hosts += request.url.host
+                respond(
+                    """{"type":"Feature","properties":{"id":4711}}""",
+                    HttpStatusCode.OK,
+                    headersOf(HttpHeaders.ContentType, "application/json"),
+                )
+            },
+        )
+
     @Test
-    fun waitingNotesWaitForTheSettingsAndGoOnlyToTheUsersOwnServers() =
+    fun whileTheSettingsFileCannotBeOpenedWaitingNotesWaitAndThenGoOnlyToTheUsersOwnServers() =
         runTest {
             val hosts = ArrayList<String>()
-            val engine =
-                MockEngine { request ->
-                    hosts += request.url.host
-                    respond(
-                        """{"type":"Feature","properties":{"id":4711}}""",
-                        HttpStatusCode.OK,
-                        headersOf(HttpHeaders.ContentType, "application/json"),
-                    )
-                }
-            val settings = MutableStateFlow<AppSettings?>(null)
-            val notes = HttpOsmNotes(HttpClient(engine)) { settings.loadedServers(Service.OsmApi) }
-            val controller = controller(notes, FakeOutbox(waiting("a", "Closed.", 10)))
+            val (settings, files) = unopenableSettings(ownOsmApi, backgroundScope)
+            val outbox = FakeOutbox(waiting("a", "Closed.", 10))
+            val controller =
+                settingsNoteController(osmApi(hosts), settings, backgroundScope, outbox, StandardTestDispatcher(testScheduler), at)
+            advanceTimeBy(10.seconds)
             runCurrent()
-            // The settings are still being read: the built-in list may hold a server the user removed.
+            // The app runs on the built-in list, which holds a server the user removed: nothing goes,
+            // and nothing is marked, so a stop now leaves the note waiting.
+            assertEquals(AppSettings.afterLostFile(), settings.settings.value)
             assertEquals(emptyList(), hosts)
+            assertEquals(emptyList(), outbox.marks)
             assertEquals(NoteSend.Waiting, controller.sends.value["a"])
-            settings.value = AppSettings(serverOverrides = mapOf(Service.OsmApi to listOf(ServerEntry("Own", "https://api.own.test"))))
+
+            // A note the user sends meanwhile goes to the list in use, never waiting on the storage.
+            controller.send("page", target, "Opened again.")
             // The mock engine answers on its own threads.
+            controller.sends.first { it["page"] == NoteSend.Sent }
+            assertEquals(listOf("api.openstreetmap.org"), hosts)
+
+            files.opens = true
+            controller.sends.first { it["a"] == NoteSend.Sent }
+            assertEquals(listOf("api.openstreetmap.org", "api.own.test"), hosts)
+        }
+
+    @Test
+    fun waitingNotesGoToTheListReadFromThePhoneEvenBeforeTheListInUseFollows() =
+        runTest {
+            val hosts = ArrayList<String>()
+            val settings =
+                object : SettingsRepository {
+                    // The moment the user's list is read but the list in use still holds the built-in one.
+                    override val settings = MutableStateFlow<AppSettings?>(AppSettings.afterLostFile())
+                    override val stored = MutableStateFlow(ownOsmApi)
+
+                    override fun update(transform: (AppSettings) -> AppSettings) = error("not changed")
+                }
+            val controller =
+                settingsNoteController(
+                    osmApi(hosts),
+                    settings,
+                    backgroundScope,
+                    FakeOutbox(waiting("a", "Closed.", 10)),
+                    StandardTestDispatcher(testScheduler),
+                    at,
+                )
             controller.sends.first { it["a"] == NoteSend.Sent }
             assertEquals(listOf("api.own.test"), hosts)
         }

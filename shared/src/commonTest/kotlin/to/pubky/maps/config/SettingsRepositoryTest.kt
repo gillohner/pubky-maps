@@ -5,9 +5,13 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.toList
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.JsonObject
+import okio.FileSystem
 import okio.Path.Companion.toPath
 import okio.fakefilesystem.FakeFileSystem
 import to.pubky.maps.map.StyleFallback
@@ -29,10 +33,11 @@ class SettingsRepositoryTest {
     /** Runs [block] with a repository on the test file, then closes it (DataStore allows one per file). */
     private suspend fun TestScope.withRepository(
         codec: SettingsCodec = SettingsCodec(),
+        files: FileSystem = fileSystem,
         block: suspend (SettingsRepository) -> Unit,
     ) {
         val job = Job()
-        val repository = DataStoreSettingsRepository(fileSystem, path, CoroutineScope(coroutineContext + job), codec)
+        val repository = DataStoreSettingsRepository(files, path, CoroutineScope(coroutineContext + job), codec)
         try {
             block(repository)
         } finally {
@@ -152,6 +157,43 @@ class SettingsRepositoryTest {
                     ServerDefaults.lists[Service.MapStyleDark].first(),
                     StyleFallback(repository.loaded().servers.mapStyles(darkTheme = true)).current,
                 )
+            }
+        }
+
+    @Test
+    fun theBuiltInListsUsedWhileTheFileCannotBeOpenedAreNeverTakenAsStored() =
+        runTest {
+            val own = "https://pinakes.example.org"
+            withRepository { repository ->
+                repository.update { (it.withServerAdded(Service.Pinakes, own, "Own") as AppSettings.AddServerResult.Added).settings }.join()
+            }
+            val ownList = ServerDefaults.lists[Service.Pinakes].map { it.url } + own
+            val builtIn = AppSettings.afterLostFile().servers[Service.Pinakes].map { it.url }
+            val files = UnopenableFiles(fileSystem)
+
+            withRepository(files = files) { repository ->
+                val used = mutableListOf<List<String>>()
+                val stored = mutableListOf<List<String>>()
+                backgroundScope.launch {
+                    repository.settings
+                        .filterNotNull()
+                        .serverUrls(Service.Pinakes)
+                        .toList(used)
+                }
+                backgroundScope.launch { repository.stored.serverUrls(Service.Pinakes).toList(stored) }
+                // The app goes on with the built-in lists while the file cannot be opened...
+                assertEquals(AppSettings.afterLostFile(), repository.loaded())
+                runCurrent()
+                assertEquals(listOf(builtIn), used)
+                // ...but they are not what the user stored: nothing is read yet.
+                assertEquals(emptyList(), stored)
+
+                files.opens = true
+                assertEquals(ownList, repository.stored.loadedServers(Service.Pinakes))
+                runCurrent()
+                assertEquals(listOf(builtIn, ownList), used)
+                // The user's own list is the first one stored: no change of theirs to answer.
+                assertEquals(listOf(ownList), stored)
             }
         }
 }
