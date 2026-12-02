@@ -38,7 +38,8 @@ SHA-256 go to the log.
 
 | Situation | The dialog offers |
 | --- | --- |
-| Another download may work: the download broke off, the server had a problem, the file arrived damaged or changed on its way, or could not be kept on the phone | **Try again**, as Google Play does |
+| Another download may work: the download broke off, the server had a problem, the file arrived damaged or changed on its way, or could not be kept on the phone (also when Android cleared it from the cache before the installer opened) | **Try again**, as Google Play does |
+| The file is another app or version, the phone has no app installer, or Android has no setting for "Install unknown apps" | **OK** only |
 | The update is no longer on the update server (a newer build replaced it) | **Check for updates**, which checks in a dialog and then offers the newer build or says why there is none |
 | That check reached no server | **Try again** |
 | A later check no longer offers the update | **Install** or **Try again** checks in the dialog, which says why |
