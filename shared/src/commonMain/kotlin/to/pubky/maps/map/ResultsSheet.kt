@@ -132,16 +132,16 @@ internal fun ResultsSheet(
     var movedByUser by remember { mutableStateOf(false) }
     val handleDrags = remember { MutableInteractionSource() }
     LaunchedEffect(handleDrags) { handleDrags.interactions.collect { if (it is DragInteraction.Start) movedByUser = true } }
-    // The last height the list asked for: a null (a search running again, a kind of place's marks read
-    // again) leaves the sheet where it is going, so a slide it interrupts still ends at a height.
-    var lastRest by remember { mutableStateOf(rest) }
-    if (rest != null && rest != lastRest) lastRest = rest
-    // Again when the lowest height comes or goes (the first row measured), so a sheet sent to half
-    // for want of it goes down once it is there. By position, not `targetValue`: a slide that was cut
-    // short targets the height it stopped nearest to, though it is not there.
+    // Keyed on each ask, not on `rest`: a null (a search running again, a kind of place's marks read
+    // again) leaves the sheet where it is going, so a slide it interrupts still ends at a height, and
+    // the height asked for again after it is a new ask. Again when the lowest height comes or goes (the
+    // first row measured), so a sheet sent to half for want of it goes down once it is there. By
+    // position, not `targetValue`: a slide that was cut short targets the height it stopped nearest
+    // to, though it is not there.
+    val asks = remember { RestAsks() }
     val asked by rememberUpdatedState(rest)
-    LaunchedEffect(lastRest, anchors.hasPositionFor(SheetHeight.Peek)) {
-        val wanted = lastRest
+    LaunchedEffect(asks.see(rest), anchors.hasPositionFor(SheetHeight.Peek)) {
+        val wanted = asks.last
         if (wanted == null || movedByUser) return@LaunchedEffect
         // While the list asks for nothing, only a slide cut short goes on: a sheet at a height stays
         // there, also when a lowest height comes (the shorter first row of a running search).
@@ -225,6 +225,31 @@ internal fun ResultsSheet(
             if (aboveSheet != null && offset - aboveSheet.height >= topLimit) aboveSheet.place(0, offset - aboveSheet.height)
             sheet.place(0, offset)
         }
+    }
+}
+
+/**
+ * The heights the list asked for, counted: a new one, or the same one again after a null (a search
+ * that ran again), is a new ask. Plain fields, not snapshot state, so reading the count while
+ * composing writes no state there.
+ */
+private class RestAsks {
+    /** The last height asked for; null until the first. */
+    var last: SheetHeight? = null
+        private set
+    private var count = 0
+    private var afterNull = true
+
+    /** Takes in [rest] and returns how many asks there have been. */
+    fun see(rest: SheetHeight?): Int {
+        if (rest == null) {
+            afterNull = true
+        } else if (afterNull || rest != last) {
+            last = rest
+            afterNull = false
+            count++
+        }
+        return count
     }
 }
 

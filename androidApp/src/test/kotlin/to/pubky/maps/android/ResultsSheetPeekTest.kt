@@ -106,10 +106,11 @@ class ResultsSheetPeekTest {
         results: List<SearchResult>,
         photon: SourceState = SourceState.Answered,
         pinakes: SourceState = SourceState.Answered,
+        query: String = "kunsthaus",
     ) = SearchState(
         mode = SearchMode.Results,
-        query = "kunsthaus",
-        resultsQuery = "kunsthaus",
+        query = query,
+        resultsQuery = query,
         results = results,
         photon = photon,
         pinakes = pinakes,
@@ -397,6 +398,24 @@ class ResultsSheetPeekTest {
         search.value = state(emptyList(), photon = SourceState.Loading, pinakes = SourceState.Loading)
         compose.waitForIdle()
         assertTrue("the sheet starts at ${handleTop()}, at half it started at $half", abs((handleTop() - half).value) < 1f)
+    }
+
+    @Test
+    @Config(qualifiers = "w412dp-h240dp")
+    fun aSheetAtHalfForWantOfALowestHeightGoesDownWhenNothingIsFoundAgainWithRoomForOne() {
+        // At twice the font size in a small window, the line on why nothing matches a long query fills
+        // two lines and leaves no lowest height, so the sheet is at half. The search runs again (its
+        // shorter row makes room for a lowest height, the sheet stays), and the line for a short query
+        // fits one line: the sheet goes down to it.
+        val search = mutableStateOf(state(emptyList(), query = "kunsthaus zürich heimplatz museum shop"))
+        show(fontScale = 2f, search)
+        compose.onNodeWithContentDescription("Results list, half").assertExists()
+        search.value = state(emptyList(), photon = SourceState.Loading, pinakes = SourceState.Loading)
+        compose.waitForIdle()
+        compose.onNodeWithContentDescription("Results list, half").assertExists()
+        search.value = state(emptyList(), query = "zoo")
+        compose.waitForIdle()
+        compose.onNodeWithContentDescription("Results list, peek").assertExists()
     }
 
     /** The sheet is at its lowest height, no more than the no-results line above the bottom. */
