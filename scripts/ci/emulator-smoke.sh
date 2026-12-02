@@ -93,8 +93,7 @@ check_start_time first "$first_start_budget_ms"
 open_settings() {
     local xy
     xy=$(wait_for "Settings" 10) || fail "no Settings button"
-    adb shell input tap $xy
-    wait_for "What is stored online" 15 > /dev/null || fail "Settings did not open"
+    tap_to "$xy" "Settings" "What is stored online" 15 > /dev/null || fail "Settings did not open"
 }
 
 # Taps the row labelled $1, waits for $2 on the page it opens, screenshots it as $3, goes back and
@@ -102,8 +101,7 @@ open_settings() {
 visit() {
     local xy
     xy=$(wait_for "$1" 10) || fail "no \"$1\" row"
-    adb shell input tap $xy
-    wait_for "$2" 15 > /dev/null || fail "\"$1\" did not open (no \"$2\")"
+    tap_to "$xy" "$1" "$2" 15 > /dev/null || fail "\"$1\" did not open (no \"$2\")"
     screenshot "$3"
     check_alive "$3"
     adb shell input keyevent KEYCODE_BACK
@@ -132,18 +130,16 @@ check_alive "settings"
 
 # Every settings page: Server lists and one list, What is stored online, Open in other apps.
 xy=$(wait_for "Server lists" 10) || fail "no Server lists row"
-adb shell input tap $xy
-wait_for "Map style, light" 15 > /dev/null || fail "Server lists did not open"
+tap_to "$xy" "Server lists" "Map style, light" 15 > /dev/null || fail "Server lists did not open"
 screenshot servers
 check_alive "servers"
 # One server list, and its Add server page.
 xy=$(wait_for "Map style, light" 10) || fail "no Map style, light row"
-adb shell input tap $xy
-xy=$(wait_for "Add server" 15) || fail "the Map style, light list did not open"
+xy=$(tap_to "$xy" "Map style, light" "Add server" 15) || fail "the Map style, light list did not open"
 screenshot server-list
 check_alive "server list"
-adb shell input tap $xy
-wait_for "Added at the end of Map style, light. Move it to the top to use it first." 15 > /dev/null || fail "the Add server page did not open"
+tap_to "$xy" "Add server" "Added at the end of Map style, light. Move it to the top to use it first." 15 > /dev/null ||
+    fail "the Add server page did not open"
 screenshot add-server
 check_alive "add server page"
 adb shell input keyevent KEYCODE_BACK
@@ -175,8 +171,7 @@ theme_reads() {
 xy=$(scroll_to "Theme") || fail "no Theme row"
 dump=$(dump_ui theme-before) || exit 1
 theme_reads "$dump" "Same as the phone" || fail "Theme is not Same as the phone by default"
-adb shell input tap $xy
-xy=$(wait_for "Dark" 10) || fail "the Theme dialog did not open"
+xy=$(tap_to "$xy" "Theme" "Dark" 10) || fail "the Theme dialog did not open"
 adb shell input tap $xy
 sleep 2
 dump=$(dump_ui theme-dark) || exit 1
@@ -200,8 +195,7 @@ open_settings
 xy=$(scroll_to "Theme") || fail "no Theme row after the restart"
 dump=$(dump_ui theme-after) || exit 1
 theme_reads "$dump" "Dark" || fail "Theme Dark was not kept across the restart"
-adb shell input tap $xy
-xy=$(wait_for "Same as the phone" 10) || fail "the Theme dialog did not open after the restart"
+xy=$(tap_to "$xy" "Theme" "Same as the phone" 10) || fail "the Theme dialog did not open after the restart"
 adb shell input tap $xy
 sleep 2
 dump=$(dump_ui theme-back) || exit 1
@@ -211,8 +205,7 @@ check_alive "settings after the restart"
 # The open-source licences: the Gradle libraries and the Rust crates of the core in one list. Swipe
 # through all of it: every item is composed once, so a broken entry crashes here.
 xy=$(scroll_to "Open-source licences") || fail "no Open-source licences row"
-adb shell input tap $xy
-wait_for "aead" 20 > /dev/null || fail "the licence list has no Rust crates (no aead)"
+tap_to "$xy" "Open-source licences" "aead" 20 > /dev/null || fail "the licence list has no Rust crates (no aead)"
 screenshot licences
 check_alive "licences"
 for _ in $(seq 1 90); do adb shell input swipe 540 2000 540 400 150; done
@@ -251,8 +244,7 @@ PY
 switch_street_photos() {
     local xy state dump
     xy=$(wait_for "Map layers" 15) || fail "no Map layers button"
-    adb shell input tap $xy
-    xy=$(wait_for "Street-level photos" 10) || fail "the layers panel did not open"
+    xy=$(tap_to "$xy" "Map layers" "Street-level photos" 10) || fail "the layers panel did not open"
     adb shell input tap $xy
     sleep 1
     dump=$(dump_ui "layers-$1") || exit 1

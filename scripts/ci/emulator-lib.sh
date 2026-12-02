@@ -64,6 +64,7 @@ print(m.group(1) if m else '')" "$1")
     [ -n "$title" ] || return 1
     if [ "$title" = "Pubky Maps" ]; then fail "Pubky Maps is not responding (ANR)"; fi
     echo "dismissing an ANR dialog of $title"
+    echo "$title" >> "$out/anr-dialogs.txt"
     if xy=$(centre_of "$1" "Wait"); then adb shell input tap $xy; fi
 }
 
@@ -93,6 +94,41 @@ wait_for() {
     while ((SECONDS < deadline)); do
         dump=$(dump_ui "wait") || exit 1
         if centre_of "$dump" "$1"; then return 0; fi
+        sleep 2
+    done
+    return 1
+}
+
+# How many other apps' "isn't responding" dialogs the reads have dismissed so far.
+anr_dialogs() {
+    if [ -e "$out/anr-dialogs.txt" ]; then wc -l < "$out/anr-dialogs.txt"; else echo 0; fi
+}
+
+# Taps $1 ("x y", the centre of the node labelled $2) and waits up to $4 seconds for a node labelled
+# $3, the page the tap opens; prints its centre. Another app's "isn't responding" dialog can open
+# between the read that found $2 and the tap, which then falls on the dialog and is lost (main
+# b8afa4db: the tap on the Map style, light row of Server lists came while Pixel Launcher's dialog
+# showed, and the list never opened). So once a read after the tap dismissed such a dialog, the next
+# read that shows $2 and no $3 taps $2 again where it is now (a read that ends empty or on the dialog
+# again leaves that tap owed). A tap that falls on the dialog's own buttons closes it unseen and is
+# not tapped again. Only for a tap that opens a page: a switch or a choice tapped twice would undo
+# itself.
+tap_to() {
+    local xy=$1 deadline=$((SECONDS + $4)) dialogs owed=false dump
+    dialogs=$(anr_dialogs)
+    adb shell input tap $xy
+    while ((SECONDS < deadline)); do
+        dump=$(dump_ui "wait") || exit 1
+        if centre_of "$dump" "$3"; then return 0; fi
+        if [ "$(anr_dialogs)" != "$dialogs" ]; then
+            dialogs=$(anr_dialogs)
+            owed=true
+        fi
+        if $owed && xy=$(centre_of "$dump" "$2"); then
+            owed=false
+            echo "tapping \"$2\" again: its tap may have fallen on that dialog" >&2
+            adb shell input tap $xy
+        fi
         sleep 2
     done
     return 1

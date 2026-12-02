@@ -6,7 +6,9 @@ checked_of on a dump_ui read sees the app's switch, not the dialog; a failed rea
 dismissal is read again; at most 3 reads, 1 s apart; this app's own dialog fails the read, and a
 wait there. Every dump_ui read in scripts/ci/*.sh is a whole `name=$(dump_ui ...) || exit 1` line, as
 a read inside another command's arguments only ends that command substitution on this app's own
-dialog: a check that a node does not show would then pass.
+dialog: a check that a node does not show would then pass. tap_to taps a row again on the first read
+that shows it after a read dismissed such a dialog and the page did not open, once per dismissal, where
+the row is then, and never when no dialog came or the page opened behind it.
 CI: android.yml, build job.
 
 Usage: emulator-lib-check.py
@@ -136,6 +138,61 @@ expect("::error::Pubky Maps is not responding (ANR)" in stderr, f"our own ANR no
 # wait_for reads through another app's dialog too (it no longer dismisses one itself).
 status, stdout, stderr, dumps, taps, sleeps = run([anr("Pixel Launcher"), SETTINGS], 'wait_for "Follow local rules" 10')
 expect((status, stdout, taps) == (0, "215 2385", [WAIT_CENTRE]), f"wait_for through a dialog: {(status, stdout, taps)}; {stderr}")
+
+# tap_to: Server lists with its Map style, light row, and the list it opens.
+SERVERS = hierarchy(node("", "android.view.View", "to.pubky.maps", "[0,0][1080,2400]", children=(
+    node("Server lists", "android.widget.TextView", "to.pubky.maps", "[148,175][500,249]")
+    + node("Map style, light", "android.widget.TextView", "to.pubky.maps", "[42,700][500,760]"))))
+LIST = hierarchy(node("", "android.view.View", "to.pubky.maps", "[0,0][1080,2400]", children=(
+    node("Map style, light", "android.widget.TextView", "to.pubky.maps", "[148,175][700,249]")
+    + node("Add server", "android.widget.Button", "to.pubky.maps", "[700,2200][1040,2300]"))))
+ROW, ADD = "271 730", "870 2250"
+TAP_TO = f'tap_to "{ROW}" "Map style, light" "Add server" 15'
+
+# The flake (main b8afa4db): the tap fell on Pixel Launcher's dialog; the read after it dismisses the
+# dialog, still shows the row and taps it again.
+status, stdout, stderr, dumps, taps, sleeps = run([anr("Pixel Launcher"), SERVERS, LIST], TAP_TO)
+expect((status, stdout) == (0, ADD), f"tap_to on a dialog: {(status, stdout)}, not Add server's centre; {stderr}")
+expect(taps == [ROW, WAIT_CENTRE, ROW], f"tap_to on a dialog: taps {taps}, not the row, Wait, the row again")
+expect('tapping "Map style, light" again' in stderr, f"tap_to on a dialog: the second tap is not logged: {stderr!r}")
+
+# No dialog: a page that is slow to open is not tapped again.
+status, stdout, stderr, dumps, taps, sleeps = run([SERVERS, SERVERS, LIST], TAP_TO)
+expect((status, stdout, taps) == (0, ADD, [ROW]), f"tap_to on a slow page: {(status, stdout, taps)}, not one tap; {stderr}")
+
+# A dialog that opened after the tap went through: the page shows behind it, no second tap.
+status, stdout, stderr, dumps, taps, sleeps = run([anr("Pixel Launcher"), LIST], TAP_TO)
+expect((status, stdout, taps) == (0, ADD, [ROW, WAIT_CENTRE]), f"tap_to, dialog after the page opened: {(status, stdout, taps)}; {stderr}")
+
+# One dialog, one more tap: a page that still does not open is not tapped on and on, and fails.
+status, stdout, stderr, dumps, taps, sleeps = run([anr("Pixel Launcher"), SERVERS], TAP_TO.replace(" 15", " 2"))
+expect(status != 0 and stdout == "" and taps == [ROW, WAIT_CENTRE, ROW],
+       f"tap_to on a page that does not open: {(status, stdout, taps)}, not a failure after 2 taps on the row")
+
+# A dialog in each of two reads: the row is tapped again after each.
+status, stdout, stderr, dumps, taps, sleeps = run([anr("Pixel Launcher"), SERVERS, anr("System UI"), SERVERS, LIST], TAP_TO)
+expect((status, stdout, taps) == (0, ADD, [ROW, WAIT_CENTRE, ROW, WAIT_CENTRE, ROW]),
+       f"tap_to with two dialogs: {(status, stdout, taps)}; {stderr}")
+
+# A read that ends empty or on the dialog again leaves the second tap owed to the next read that
+# shows the row.
+for screens in ([anr("Pixel Launcher"), "", "", SERVERS, LIST], [anr("Pixel Launcher")] * 3 + [SERVERS, LIST]):
+    status, stdout, stderr, dumps, taps, sleeps = run(screens, TAP_TO)
+    expect((status, stdout, taps.count(ROW)) == (0, ADD, 2), f"tap_to, the owed tap after {len(screens)} screens: {(status, stdout, taps)}; {stderr}")
+
+# The second tap goes where the row is now (the page scrolled while the dialog showed).
+MOVED = SERVERS.replace("[42,700][500,760]", "[42,1000][500,1060]")
+status, stdout, stderr, dumps, taps, sleeps = run([anr("Pixel Launcher"), MOVED, LIST], TAP_TO)
+expect(taps == [ROW, WAIT_CENTRE, "271 1030"], f"tap_to, row moved: taps {taps}, not the row where it is now")
+
+# A dismissal with neither the row nor the page on screen: no tap until the row shows.
+OTHER = SETTINGS
+status, stdout, stderr, dumps, taps, sleeps = run([anr("Pixel Launcher"), OTHER, SERVERS, LIST], TAP_TO)
+expect((status, stdout, taps) == (0, ADD, [ROW, WAIT_CENTRE, ROW]), f"tap_to, no row after the dialog: {(status, stdout, taps)}; {stderr}")
+
+# This app's own dialog after the tap stops the script there.
+status, stdout, stderr, dumps, taps, sleeps = run([anr("Pubky Maps"), LIST], TAP_TO + ' > /dev/null || echo "went on"')
+expect((status, stdout, taps) == (1, "", [ROW]), f"tap_to on our own ANR: {(status, stdout, taps)}, not a stop after the tap")
 
 # This app's own dialog in a wait stops the script there, also where the caller goes on after a
 # failed wait, and also in a check that the node does not show.
