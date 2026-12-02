@@ -126,8 +126,8 @@ class SectionTitleLargeFontTest {
         val title = bounds("Collections")
         val action = bounds("Add to collection")
         assertTrue("the action is under the title (title ${title.bottom}, action ${action.top})", action.top >= title.bottom)
-        // The button's icon (18 dp, then 8 dp) starts where the title's text does.
-        assertEquals("the icon starts in line with the title", title.left.value, (action.left - 26.dp).value, 1f)
+        // The button's icon (18 sp, drawn 30 dp at 200 %, then 8 dp) starts where the title's text does.
+        assertEquals("the icon starts in line with the title", title.left.value, (action.left - 38.dp).value, 1f)
     }
 
     @Test

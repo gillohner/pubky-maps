@@ -10,7 +10,6 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
@@ -43,6 +42,7 @@ import androidx.compose.ui.unit.dp
 import to.pubky.maps.config.AttributionLink
 import to.pubky.maps.search.formatDistance
 import to.pubky.maps.ui.AppIcons
+import to.pubky.maps.ui.LabelIcon
 import to.pubky.maps.ui.rememberSafeLinkOpener
 import kotlin.math.roundToInt
 
@@ -200,7 +200,7 @@ fun DirectionsCard(
                             selected = mode == directions.mode,
                             onClick = { ui.onMode(mode) },
                             label = { Text(mode.label) },
-                            leadingIcon = { Icon(mode.icon, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                            leadingIcon = { LabelIcon(mode.icon) },
                         )
                     }
                 }
@@ -288,7 +288,7 @@ fun DirectionsCard(
                         val start = ui.onStart
                         if (found != null && start != null && directions.canGuide) {
                             Button(onClick = start, modifier = Modifier.padding(start = 12.dp, end = 4.dp)) {
-                                Icon(RoutingIcons.Navigation, contentDescription = null, modifier = Modifier.size(18.dp))
+                                LabelIcon(RoutingIcons.Navigation)
                                 Spacer(Modifier.width(8.dp))
                                 Text("Start")
                             }
@@ -298,7 +298,7 @@ fun DirectionsCard(
                         // opening the start's page to clear it.
                         if (directions.from != null) {
                             TextButton(onClick = ui.onFromYourLocation) {
-                                Icon(AppIcons.MyLocation, contentDescription = null, modifier = Modifier.size(18.dp))
+                                LabelIcon(AppIcons.MyLocation)
                                 Spacer(Modifier.width(8.dp))
                                 Text(if (directions.reversed) "To your location" else "From your location")
                             }
@@ -329,7 +329,7 @@ private fun StepsButton(
     ) {
         Text(if (shown) "Hide steps" else "Steps")
         Spacer(Modifier.width(4.dp))
-        Icon(if (shown) RoutingIcons.ExpandLess else RoutingIcons.ExpandMore, contentDescription = null, modifier = Modifier.size(18.dp))
+        LabelIcon(if (shown) RoutingIcons.ExpandLess else RoutingIcons.ExpandMore)
     }
 }
 

@@ -79,6 +79,7 @@ import to.pubky.maps.place.OpeningText
 import to.pubky.maps.place.PlaceSource
 import to.pubky.maps.place.openingLine
 import to.pubky.maps.ui.AppIcons
+import to.pubky.maps.ui.LabelIcon
 import to.pubky.maps.ui.MapSurfaces
 import to.pubky.maps.ui.rememberSafeLinkOpener
 import to.pubky.maps.write.WriteIcons
@@ -329,7 +330,7 @@ private fun ScopeChips(
                 selected = picked,
                 onClick = { onScopeChange(if (picked) SearchScope.AreaFirst else chip) },
                 label = { Text(label) },
-                leadingIcon = if (picked) ({ Icon(AppIcons.Check, contentDescription = null, modifier = Modifier.size(18.dp)) }) else null,
+                leadingIcon = if (picked) ({ LabelIcon(AppIcons.Check) }) else null,
             )
         }
     }
@@ -642,7 +643,7 @@ fun SearchThisAreaButton(
             Modifier.heightIn(min = SearchThisAreaHeight).padding(start = 12.dp, end = 16.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Icon(AppIcons.Search, contentDescription = null, modifier = Modifier.size(18.dp))
+            LabelIcon(AppIcons.Search)
             Spacer(Modifier.width(8.dp))
             Text(SEARCH_THIS_AREA, style = MaterialTheme.typography.labelLarge)
         }
