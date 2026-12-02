@@ -71,6 +71,28 @@ fun waypointPlace(waypoint: Waypoint): PlaceRef =
         category = WAYPOINT,
     )
 
+/** The map's points of [waypoints], each with its index (for [waypointOf]) and its name ("" for none). */
+internal fun waypointFeatures(waypoints: List<Waypoint>): FeatureCollection<Point, JsonObject> =
+    FeatureCollection(
+        waypoints.mapIndexed { i, waypoint ->
+            Feature(
+                geometry = Point(Position(longitude = waypoint.point.lon, latitude = waypoint.point.lat)),
+                properties = JsonObject(mapOf(INDEX to JsonPrimitive(i), NAME to JsonPrimitive(waypoint.name.orEmpty()))),
+            )
+        },
+    )
+
+/** The waypoint of the badge a tap hit, by the [properties] of its point ([waypointFeatures]); null for none. */
+internal fun waypointOf(
+    properties: JsonObject?,
+    waypoints: List<Waypoint>,
+): Waypoint? =
+    properties
+        ?.get(INDEX)
+        ?.jsonPrimitive
+        ?.intOrNull
+        ?.let(waypoints::getOrNull)
+
 /**
  * The waypoints of the track open: round purple badges with a flag, their names under them in the
  * style's [font] (none without one, and a name with no room is left out, the badge kept), as OsmAnd
@@ -84,17 +106,7 @@ internal fun TrackWaypoints(
     dark: Boolean,
     onSelect: (Waypoint) -> Unit,
 ) {
-    val features =
-        remember(waypoints) {
-            FeatureCollection(
-                waypoints.mapIndexed { i, waypoint ->
-                    Feature(
-                        geometry = Point(Position(longitude = waypoint.point.lon, latitude = waypoint.point.lat)),
-                        properties = JsonObject(mapOf(INDEX to JsonPrimitive(i), NAME to JsonPrimitive(waypoint.name.orEmpty()))),
-                    )
-                },
-            )
-        }
+    val features = remember(waypoints) { waypointFeatures(waypoints) }
     val source = rememberGeoJsonSource(GeoJsonData.Features(features))
     val painter = rememberVectorPainter(remember { waypointPinIcon() })
     SymbolLayer(
@@ -115,14 +127,7 @@ internal fun TrackWaypoints(
         textOffset = textOffset(0.em, 1.0.em),
         textOptional = const(true),
         onClick = { clicked ->
-            val waypoint =
-                clicked
-                    .firstOrNull()
-                    ?.properties
-                    ?.get(INDEX)
-                    ?.jsonPrimitive
-                    ?.intOrNull
-                    ?.let(waypoints::getOrNull)
+            val waypoint = waypointOf(clicked.firstOrNull()?.properties, waypoints)
             if (waypoint != null) {
                 onSelect(waypoint)
                 ClickResult.Consume

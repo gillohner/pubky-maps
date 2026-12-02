@@ -7,7 +7,8 @@ a ride a friend sent, a route planned on a website, the places of a trip.
 
 - Open a `.gpx` file from a file manager, a browser's downloads or a messenger, and pick Pubky Maps.
 - Share a GPX file to Pubky Maps from another app's Share menu.
-- See the track's name and length in its card; tap **X** or Back to close it.
+- See the track's name and length in its card; tap **X** (TalkBack: "Close track", "Close
+  waypoints" for a file of waypoints only) or Back to close it.
 - Tap a waypoint to open its page: its name from the file, its coordinates, Directions, Bookmark.
 
 ## How a track opens
@@ -18,8 +19,8 @@ a ride a friend sent, a route planned on a website, the places of a trip.
 - The track is a purple line with a darker edge, under a route's blue line and under every pin. Its
   parts (each recorded segment, each route of the file) are drawn apart; the gaps between them are
   no length.
-- Each waypoint is a round purple badge with a flag, its name under it when the map has room (the
-  badge stays when it has none). Badges are above the Pubky places and under bookmarks and the open
+- Each waypoint is a round purple badge with a flag, its name under it when the map has room and its
+  style has labels (the badge stays when there is no room). Badges are above the Pubky places and under bookmarks and the open
   place's pin.
 - A waypoint's page is a point of its own, as a dropped pin: "Waypoint" where a place's kind goes,
   named as the file names it, else by its coordinates. It is asked of no server.

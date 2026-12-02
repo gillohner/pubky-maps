@@ -55,7 +55,7 @@ fun TrackCard(
                             .padding(top = 8.dp)
                             .semantics { heading() },
                 )
-                IconButton(onClick = onClose) { Icon(AppIcons.Close, contentDescription = "Close track") }
+                IconButton(onClick = onClose) { Icon(AppIcons.Close, contentDescription = closeLabel(track.track)) }
             }
             Text(
                 text = trackFacts(track.track),
@@ -71,6 +71,9 @@ fun TrackCard(
         }
     }
 }
+
+/** What Close says to TalkBack: "Close track", or "Close waypoints" for a file of waypoints only. */
+internal fun closeLabel(track: Track): String = if (track.lines.isEmpty()) "Close waypoints" else "Close track"
 
 /**
  * "Track · 12 km", how many parts when it has more than one ("in 3 parts"), and its waypoints

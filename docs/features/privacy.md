@@ -32,7 +32,7 @@ These are kept in the no-backup folder, so they are never in an Android backup:
 - what you chose to keep on the phone only (`phone-data.db`, kept at sign-out);
 - the names, points and summaries of your Bookmarked places (never sent).
 
-Typed coordinates and dropped pins open a page without any request. See
+Typed coordinates, dropped pins and a GPX file's waypoints open a page without any request. See
 [Place pages](places.md#dropped-pins).
 
 For every file, see [Architecture](../architecture.md#data-on-the-phone).

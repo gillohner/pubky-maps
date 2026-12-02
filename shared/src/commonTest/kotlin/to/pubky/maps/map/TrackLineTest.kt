@@ -2,10 +2,12 @@ package to.pubky.maps.map
 
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
+import kotlinx.serialization.json.jsonPrimitive
 import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.place.PlaceSource
 import to.pubky.maps.tracks.Track
 import to.pubky.maps.tracks.Waypoint
+import to.pubky.maps.tracks.closeLabel
 import to.pubky.maps.tracks.trackFacts
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -96,6 +98,40 @@ class TrackLineTest {
         assertEquals(PlaceSource.Coordinates, place.source)
         assertEquals(WAYPOINT, place.category)
         assertNull(waypointPlace(Waypoint(null, GeoPoint(1.0, 2.0))).name)
+    }
+
+    @Test
+    fun aTappedBadgeIsItsWaypoint() {
+        val waypoints = listOf(Waypoint("Uto Kulm", GeoPoint(47.35, 8.49)), Waypoint(null, GeoPoint(47.31, 8.5)))
+        val features = waypointFeatures(waypoints).features
+        assertEquals(listOf(8.49, 47.35), features[0].geometry.coordinates.let { listOf(it.longitude, it.latitude) })
+        // The name drawn under the badge; none for a waypoint without one.
+        assertEquals(
+            "Uto Kulm",
+            features[0]
+                .properties
+                ?.get("name")
+                ?.jsonPrimitive
+                ?.content,
+        )
+        assertEquals(
+            "",
+            features[1]
+                .properties
+                ?.get("name")
+                ?.jsonPrimitive
+                ?.content,
+        )
+        assertEquals(waypoints[1], waypointOf(features[1].properties, waypoints))
+        // A badge of a file closed meanwhile, or a feature of another layer, opens nothing.
+        assertNull(waypointOf(features[1].properties, waypoints.take(1)))
+        assertNull(waypointOf(null, waypoints))
+    }
+
+    @Test
+    fun closeSaysWhatItCloses() {
+        assertEquals("Close track", closeLabel(Track(null, listOf(listOf(GeoPoint(0.0, 0.0), GeoPoint(0.0, 0.1))))))
+        assertEquals("Close waypoints", closeLabel(Track(null, emptyList(), listOf(Waypoint(null, GeoPoint(0.0, 0.0))))))
     }
 
     @Test

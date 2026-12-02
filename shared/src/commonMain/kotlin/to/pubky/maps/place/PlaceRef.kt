@@ -17,7 +17,8 @@ enum class PlaceSource {
 
     /**
      * A point of the user's own, asked of no server: coordinates they typed or pasted, a pin they
-     * dropped on the map, or such a point they saved, reopened from its badge or the Saved page.
+     * dropped on the map, a waypoint of a GPX file they opened, or such a point they saved, reopened
+     * from its badge or the Saved page.
      */
     Coordinates,
 
