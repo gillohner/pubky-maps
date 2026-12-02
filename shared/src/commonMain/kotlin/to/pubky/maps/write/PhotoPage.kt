@@ -67,8 +67,14 @@ data class PhotoPageState(
     val canTake: Boolean = true,
 )
 
-/** The spec's limit for a photo's description (alt text). */
+/** The spec's limit for a photo's description (alt text), in characters (code points). */
 const val ALT_MAX = 1000
+
+/** The description sent with a photo: trimmed by the spec's whitespace, none when nothing is left. */
+internal fun photoAlt(alt: String?): String? = alt?.let(::frozenTrim)?.ifEmpty { null }
+
+/** How long a photo's description is for the spec: code points of what is sent. */
+internal fun altLength(alt: String): Int = codePointCount(photoAlt(alt).orEmpty())
 
 /**
  * Post a photo of a place: choose one or take one, describe it, post it. The photo is re-encoded on
@@ -89,7 +95,7 @@ fun PhotoPage(
     WritePage(title = "Add a photo", place = state.placeName, onClose = onClose, action = {
         Button(
             onClick = onPost,
-            enabled = photo != null && state.alt.length <= ALT_MAX && postLength(state.caption) <= POST_MAX,
+            enabled = photo != null && altLength(state.alt) <= ALT_MAX && postLength(state.caption) <= POST_MAX,
         ) { Text("Post") }
     }) {
         KeptNote(Kept.Public)
@@ -144,8 +150,8 @@ fun PhotoPage(
                 value = state.alt,
                 onValueChange = onAltChange,
                 label = { Text("Describe the photo") },
-                supportingText = { Text("For people who cannot see it. ${state.alt.length} / $ALT_MAX") },
-                isError = state.alt.length > ALT_MAX,
+                supportingText = { Text("For people who cannot see it. ${altLength(state.alt)} / $ALT_MAX") },
+                isError = altLength(state.alt) > ALT_MAX,
                 modifier = Modifier.fillMaxWidth(),
             )
             OutlinedTextField(

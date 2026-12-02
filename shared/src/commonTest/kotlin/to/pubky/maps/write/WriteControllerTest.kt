@@ -154,7 +154,7 @@ class WriteControllerTest {
             val pasted = WriteTarget(GOOGLE, "Pasted place")
 
             writer.tag(pasted, "view")
-            writer.post(pasted, "  Great view from the top.  ")
+            writer.post(pasted, "\u3000 Great view from the top.\u0085")
             writer.save(pasted)
             runCurrent()
 
@@ -833,7 +833,12 @@ class WriteControllerTest {
             writes.gate = homeserver
             val bytes = byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 0xFF.toByte(), 1, 2, 3)
 
-            writer.photo(target, PreparedPhoto(bytes, "image/jpeg", 4, 3, keptLocation = false, removedLocation = true), " A bench ", "  ")
+            writer.photo(
+                target,
+                PreparedPhoto(bytes, "image/jpeg", 4, 3, keptLocation = false, removedLocation = true),
+                "\u3000A bench\u0085",
+                " \u0085",
+            )
             runCurrent()
 
             val file = files.files.keys.single()

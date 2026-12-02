@@ -80,16 +80,24 @@ Apple link as pasted.
 - One tap on a label people used, or on a suggestion, tags the place. Suggestions are the place's
   top Tags, its OpenStreetMap category and cuisine, folded to ASCII by the spec's label rules.
 - A tap on your own Tag removes it.
+- A typed label loses the whitespace around it; whitespace inside, also a no-break or a Japanese
+  full-width space, becomes `-` (`ラーメン　屋` is tagged `ラーメン-屋`), as the spec forbids whitespace
+  in a label. Its 1 to 20 characters are counted in code points, as the spec counts them.
 
 ### Posts
 
-A Post is a public `note` replying to the place, up to 2000 characters.
+A Post is a public `note` replying to the place, up to 2000 characters. It is sent without the
+whitespace around it and counted in code points as the spec counts it (most emoji are one character); a Post of only
+whitespace cannot be sent.
 
 ### Photos
 
 A photo is picked or taken, then re-encoded on the phone as JPEG (HEIC too). This drops camera and
 phone details and, unless Photo locations is Public, its GPS spot. It is then uploaded and posted
 as an `image` Post embedding the place, with alt text.
+
+The description (alt text, up to 1000 characters) and the caption are sent without the whitespace
+around them, a blank one as none, and counted in code points as the spec counts them.
 
 ### Bookmarks
 

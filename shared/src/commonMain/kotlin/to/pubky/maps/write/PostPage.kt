@@ -15,18 +15,8 @@ import androidx.compose.ui.unit.dp
 /** The spec's limit for a note post, in characters. */
 const val POST_MAX = 2000
 
-/** How long [text] is for the spec (code points). */
-internal fun postLength(text: String): Int = text.trim().let { trimmed -> trimmed.codePointCountCompat() }
-
-private fun String.codePointCountCompat(): Int {
-    var count = 0
-    var i = 0
-    while (i < length) {
-        i += if (this[i].isHighSurrogate() && i + 1 < length && this[i + 1].isLowSurrogate()) 2 else 1
-        count++
-    }
-    return count
-}
+/** How long [text] is for the spec: code points once trimmed as the core trims a post (`frozen_trim`). */
+internal fun postLength(text: String): Int = codePointCount(frozenTrim(text))
 
 /** True when [text] can be posted: something to say, within the spec's limit. */
 fun canPost(text: String): Boolean = postLength(text) in 1..POST_MAX

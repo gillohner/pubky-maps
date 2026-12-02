@@ -2,6 +2,7 @@ package to.pubky.maps.write
 
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import to.pubky.maps.account.CoreFailure
@@ -18,10 +19,12 @@ import to.pubky.maps.core.defaultCoreConfig
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 private const val AUTHOR = "8pinxxgqs41n4aididenw5apqp1urfmzdztr8jt4abrkdn435ewo"
 private const val PLACE = "https://www.openstreetmap.org/node/270803095"
+private val JPEG = byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 0xFF.toByte(), 0xE0.toByte()) + "JFIF".encodeToByteArray()
 
 /**
  * The objects the writes send, built by the real Rust core (a build for this machine, loaded through
@@ -64,8 +67,7 @@ class RealCoreWritesTest {
 
     @Test
     fun aPhotoIsAnImagePostEmbeddingThePlace() {
-        val jpeg = byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 0xFF.toByte(), 0xE0.toByte()) + "JFIF".encodeToByteArray()
-        val uploaded = buildPhotoFile(AUTHOR, jpeg, "image/jpeg")
+        val uploaded = buildPhotoFile(AUTHOR, JPEG, "image/jpeg")
         assertTrue(uploaded.path.startsWith("/pub/social/v1/files/") && uploaded.path.endsWith(".jpg"), uploaded.path)
         val file = uploaded.uri
         val post = buildPhotoPost(AUTHOR, PLACE, file, "The bar", null)
@@ -109,11 +111,7 @@ class RealCoreWritesTest {
     @Test
     fun aListTrimmedWithTheSpecsWhitespaceIsOneTheCoreTakes() {
         val writes = UniffiPubkyWrites(core())
-        // The spec's FROZEN_WHITESPACE, as pubky-social-specs lists it.
-        val whitespace =
-            "\u0009\u000A\u000B\u000C\u000D\u0020\u0085\u00A0\u1680\u2000\u2001\u2002\u2003" +
-                "\u2004\u2005\u2006\u2007\u2008\u2009\u200A\u2028\u2029\u202F\u205F\u3000"
-        for (c in whitespace) {
+        for (c in SPEC_WHITESPACE) {
             val code = c.code.toString(16)
             val list = writes.buildList(AUTHOR, listName("${c}Coffee$c")!!, listDescription("${c}Where$c"), listOf(PLACE), private = false)
             val content = json(json(list.json)["content"]!!.jsonPrimitive.content)
@@ -126,6 +124,32 @@ class RealCoreWritesTest {
             assertFailsWith<CoreFailure>("the core refuses a name of only U+$code") {
                 writes.buildList(AUTHOR, "$c", null, listOf(PLACE), private = false)
             }
+        }
+    }
+
+    @Test
+    fun tagsPostsAndPhotosTrimmedWithTheSpecsWhitespaceAreOnesTheCoreTakes() {
+        val writes = UniffiPubkyWrites(core())
+        for (c in SPEC_WHITESPACE) {
+            val code = "U+" + c.code.toString(16)
+            val label = (tagLabel("${c}Good${c}coffee$c") as LabelResult.Valid).label
+            assertEquals("good-coffee", json(buildTag(AUTHOR, PLACE, label).json)["label"]!!.jsonPrimitive.content, code)
+
+            val post = writes.buildPost(AUTHOR, PLACE, frozenTrim("${c}Nice$c"))
+            assertEquals("Nice", json(post.json)["content"]!!.jsonPrimitive.content, code)
+            assertFalse(canPost("$c"), code)
+            assertFailsWith<CoreFailure>("the core refuses a post of only $code") { writes.buildPost(AUTHOR, PLACE, "$c") }
+
+            val file = buildPhotoFile(AUTHOR, JPEG, "image/jpeg").uri
+            val photo = json(buildPhotoPost(AUTHOR, PLACE, file, photoAlt("${c}The bar$c"), null).json)
+            assertEquals(
+                "The bar",
+                photo["attachments"]!!
+                    .jsonArray[0]
+                    .jsonObject["alt"]!!
+                    .jsonPrimitive.content,
+                code,
+            )
         }
     }
 

@@ -58,17 +58,25 @@ sealed interface LabelResult {
 }
 
 /**
- * The tag label for what the user typed, by the spec's rules: folded to ASCII and lower case, spaces
- * become `-`, `:` and `,` are dropped (the spec forbids them and whitespace), 1 to 20 characters.
+ * The tag label for what the user typed, by the spec's rules: trimmed by the spec's whitespace, folded to
+ * ASCII and lower case, the spec's whitespace inside becomes `-`, `:` and `,` are dropped (the spec forbids
+ * them and whitespace), 1 to 20 characters.
  */
 fun tagLabel(text: String): LabelResult {
-    val folded =
-        asciiFold(text.trim())
-            .replace(Regex("[:,]"), "")
-            .replace(Regex("[\\s_]+"), "-")
-            .replace(Regex("-{2,}"), "-")
-            .trim('-')
-    val length = folded.codePointCount()
+    // The spec's whitespace, not the regex engine's `\s` (ASCII only): a no-break or an ideographic
+    // space inside a label would make the core refuse it.
+    val dashed =
+        buildString {
+            asciiFold(frozenTrim(text)).forEach { c ->
+                when {
+                    c == ':' || c == ',' -> Unit
+                    isFrozenWhitespace(c) || c == '_' -> append('-')
+                    else -> append(c)
+                }
+            }
+        }
+    val folded = dashed.replace(Regex("-{2,}"), "-").trim('-')
+    val length = codePointCount(folded)
     return when {
         folded.isEmpty() -> LabelResult.Invalid("Type a word for the tag.")
         length > TAG_LABEL_MAX -> LabelResult.Invalid("A tag has at most $TAG_LABEL_MAX characters ($length now).")
@@ -76,15 +84,8 @@ fun tagLabel(text: String): LabelResult {
     }
 }
 
-private fun String.codePointCount(): Int {
-    var count = 0
-    var i = 0
-    while (i < length) {
-        i += if (this[i].isHighSurrogate() && i + 1 < length && this[i + 1].isLowSurrogate()) 2 else 1
-        count++
-    }
-    return count
-}
+/** What the Tag page says of the typed [text]: nothing while only the spec's whitespace is typed. */
+internal fun typedLabel(text: String): LabelResult? = if (frozenTrim(text).isEmpty()) null else tagLabel(text)
 
 /**
  * Labels to offer with one tap: the place's own top tags on Pubky (that the user did not use yet),

@@ -72,7 +72,7 @@ fun TagPage(
 ) {
     WritePage(title = "Tag this place", place = state.placeName, onClose = onClose, snackbarHostState = snackbarHostState) {
         KeptNote(Kept.Public, more = "Each tap is sent at once.")
-        val label = state.text.takeIf { it.isNotBlank() }?.let(::tagLabel)
+        val label = typedLabel(state.text)
         val valid = (label as? LabelResult.Valid)?.label
         OutlinedTextField(
             value = state.text,
@@ -82,7 +82,7 @@ fun TagPage(
             supportingText = {
                 when {
                     label is LabelResult.Invalid -> Text(label.reason)
-                    valid != null && valid != state.text.trim() -> Text("Tagged as “$valid”")
+                    valid != null && valid != frozenTrim(state.text) -> Text("Tagged as “$valid”")
                     else -> Text("One word or a few, up to $TAG_LABEL_MAX characters.")
                 }
             },
