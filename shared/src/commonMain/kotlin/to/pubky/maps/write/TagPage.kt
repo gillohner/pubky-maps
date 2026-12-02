@@ -73,18 +73,15 @@ internal fun tagFieldNote(text: String): TagFieldNote =
         }
 
         is LabelResult.Valid -> {
-            val count = tagCount(codePointCount(label.label))
+            val count = countText(codePointCount(label.label), TAG_LABEL_MAX)
             val shown = if (label.label == frozenTrim(text)) "One word or a few." else "Tagged as “${label.label}”."
             TagFieldNote("$shown $count", error = false)
         }
 
         null -> {
-            TagFieldNote("One word or a few. ${tagCount(0)}", error = false)
+            TagFieldNote("One word or a few. ${countText(0, TAG_LABEL_MAX)}", error = false)
         }
     }
-
-/** "4 / 20" with no-break spaces: at 200 % font the note wraps, and a count split over two lines misreads. */
-private fun tagCount(count: Int): String = "$count\u00A0/\u00A0$TAG_LABEL_MAX"
 
 /**
  * Tag a place: one tap on a suggestion tags it, the × on one of the user's own tags removes it, and

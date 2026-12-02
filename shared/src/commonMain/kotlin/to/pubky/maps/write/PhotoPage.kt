@@ -150,7 +150,7 @@ fun PhotoPage(
                 value = state.alt,
                 onValueChange = onAltChange,
                 label = { Text("Describe the photo") },
-                supportingText = { Text("For people who cannot see it. ${altLength(state.alt)} / $ALT_MAX") },
+                supportingText = { Text("For people who cannot see it. ${countText(altLength(state.alt), ALT_MAX)}") },
                 isError = altLength(state.alt) > ALT_MAX,
                 modifier = Modifier.fillMaxWidth(),
             )
@@ -161,7 +161,7 @@ fun PhotoPage(
                 value = state.caption,
                 onValueChange = onCaptionChange,
                 label = { Text("Caption (optional)") },
-                supportingText = { Text("$captionLength / $POST_MAX") },
+                supportingText = { Text(countText(captionLength, POST_MAX)) },
                 isError = captionLength > POST_MAX,
                 minLines = 2,
                 modifier = Modifier.fillMaxWidth().heightIn(min = 72.dp),

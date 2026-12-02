@@ -379,7 +379,7 @@ private fun NewCollectionForm(
             label = { Text("Title") },
             singleLine = true,
             isError = nameChars > LIST_NAME_MAX,
-            supportingText = { Text("$nameChars / $LIST_NAME_MAX") },
+            supportingText = { Text(countText(nameChars, LIST_NAME_MAX)) },
             modifier = Modifier.fillMaxWidth().focusRequester(title).onFocusChanged(fieldFocused),
         )
         // Title and Description, as pubky.app's New Collection asks; the description shows under the
@@ -392,7 +392,7 @@ private fun NewCollectionForm(
             minLines = 2,
             maxLines = 4,
             isError = descriptionChars > LIST_DESCRIPTION_MAX,
-            supportingText = { Text("$descriptionChars / $LIST_DESCRIPTION_MAX") },
+            supportingText = { Text(countText(descriptionChars, LIST_DESCRIPTION_MAX)) },
             modifier = Modifier.fillMaxWidth().onFocusChanged(fieldFocused),
         )
         Column(Modifier.selectableGroup()) {

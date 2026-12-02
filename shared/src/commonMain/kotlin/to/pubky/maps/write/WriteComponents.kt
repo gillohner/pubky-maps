@@ -59,6 +59,15 @@ val Kept.explanation: String
             Kept.Phone -> "Only on this phone. Pubky Maps never uploads it."
         }
 
+/**
+ * A write field's count of what it holds against its limit, "16 / 2000", with no-break spaces: at
+ * a large font a note wraps, and a count split over two lines ("16 /" above "2000") misreads.
+ */
+internal fun countText(
+    count: Int,
+    max: Int,
+): String = "$count\u00A0/\u00A0$max"
+
 /** A small label saying where something is kept, with its icon. Public is drawn in the tertiary colour, so it stands out. */
 @Composable
 fun KeptBadge(
