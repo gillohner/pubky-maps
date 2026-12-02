@@ -112,6 +112,11 @@ Android's last lines about its starts, and any app's ANR with its reason (also s
 own ANR found while waiting for a row): each failing check adds its error line. Read them there after a
 re-run: re-running a job deletes the earlier attempt's artifacts, while each attempt's job log stays.
 
+When another app's "isn't responding" dialog swallowed a tap that opens a page, the smoke test
+(`tap_to`, below), the sign-in probe and the Synonym-blocked test (`Device.tap_to` in
+`scripts/ci/emulator.py`, checked by `scripts/ci/emulator-check.py`) tap it again. A switch or a
+choice, such as the Synonym-blocked test's Bookmark tap, is never tapped again.
+
 ### Smoke test (`scripts/ci/emulator-smoke.sh`)
 
 - The map draws, Settings opens, back returns.

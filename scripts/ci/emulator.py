@@ -28,6 +28,8 @@ class Device:
     def __init__(self, out):
         self.out = Path(out)
         self.out.mkdir(parents=True, exist_ok=True)
+        # How many other apps' "isn't responding" dialogs the reads have dismissed so far (tap_to).
+        self.anr_dialogs = 0
 
     # --- adb -----------------------------------------------------------------------------------
 
@@ -134,6 +136,7 @@ class Device:
             if m.group(1) == "Pubky Maps":
                 self.fail("Pubky Maps is not responding (ANR)")
             log(f"dismissing an ANR dialog of {m.group(1)}")
+            self.anr_dialogs += 1
             for w in nodes:
                 if w.get("text") == "Wait":
                     self.tap_node(w)
@@ -169,6 +172,44 @@ class Device:
         if node is None:
             self.fail(f"nothing labelled {text!r} on screen")
         self.tap_node(node)
+
+    def tap_to(self, text, opens, timeout=15):
+        """Taps the node labelled `text` (waiting up to 15 s for it) and waits up to `timeout` seconds
+        for the page the tap opens: a node labelled `opens` in full, or, when `opens` is a function of
+        the nodes, a read for which it is true. Returns that node (or True), None when the page did not
+        open. As emulator-lib.sh's tap_to: another app's "isn't responding" dialog can open between
+        the read that found `text` and the tap, which then falls on the dialog and is lost. So once a
+        read after the tap dismissed such a dialog, the next read that shows `text` and not the page
+        taps `text` again where it is now (a read that ends empty or on the dialog again leaves that
+        tap owed). Only for a tap that opens a page: a switch or a choice tapped twice would undo
+        itself."""
+        node = self.wait_for(text, 15)
+        if node is None:
+            self.fail(f"nothing labelled {text!r} on screen")
+        dialogs = self.anr_dialogs
+        owed = False
+        self.tap_node(node)
+        deadline = time.time() + timeout
+        while time.time() < deadline:
+            nodes = self.dump("wait")
+            if callable(opens):
+                if opens(nodes):
+                    return True
+            else:
+                # An Element without children is false: compare with None.
+                page = self.find(nodes, opens)
+                if page is not None:
+                    return page
+            if self.anr_dialogs != dialogs:
+                dialogs = self.anr_dialogs
+                owed = True
+            again = self.find(nodes, text) if owed else None
+            if again is not None:
+                owed = False
+                log(f"tapping {text!r} again: its tap may have fallen on that dialog")
+                self.tap_node(again)
+            time.sleep(2)
+        return None
 
     def back(self):
         self.shell("input", "keyevent", "KEYCODE_BACK")

@@ -66,17 +66,24 @@ def read_qr(dev):
     return link
 
 
+def on_account_page(dev, nodes):
+    # Settings has an Account section too; the account page has no Settings title.
+    return dev.find(nodes, "Account") is not None and dev.find(nodes, "Settings") is None
+
+
 def open_account(dev, row):
     """The account page after a start: Android may bring back the page the app was on (the account
     page) or start on the map; from the map it goes through Settings and the row labelled `row`."""
     deadline = time.time() + 60
     while time.time() < deadline:
         nodes = dev.dump("start")
-        if dev.find(nodes, "Account") is not None and dev.find(nodes, "Settings") is None:
+        if on_account_page(dev, nodes):
             return
         if dev.find(nodes, "Show my location") is not None:
-            dev.tap("Settings")
-            dev.tap(row, timeout=20)
+            if dev.tap_to("Settings", row, 20) is None:
+                dev.fail(f"Settings did not open (no {row!r} row)")
+            if dev.tap_to(row, lambda nodes: on_account_page(dev, nodes), 20) is None:
+                dev.fail(f"the {row!r} row did not open the account page")
             return
         time.sleep(2)
     dev.fail("neither the map nor the account page showed after the start")
@@ -97,13 +104,16 @@ def main():
     if dev.wait_for("Show my location", 60) is None:
         dev.fail("the map screen did not appear")
 
-    dev.tap("Settings")
-    dev.tap("Sign in with Pubky Ring", timeout=20)
-    if dev.wait_for("Sign in with Pubky", 15) is None:
+    if dev.tap_to("Settings", "Sign in with Pubky Ring", 20) is None:
+        dev.fail("Settings did not open (no 'Sign in with Pubky Ring' row)")
+    if dev.tap_to("Sign in with Pubky Ring", "Sign in with Pubky", 15) is None:
         dev.fail("the account page did not open")
     dev.screenshot("account")
-    dev.tap("Sign in with Pubky Ring")
-    if dev.wait_for("Pubky Ring is not on this phone", 20, exact=False) is None:
+
+    def not_on_phone(nodes):
+        return dev.find(nodes, "Pubky Ring is not on this phone", exact=False) is not None
+
+    if dev.tap_to("Sign in with Pubky Ring", not_on_phone, 20) is None:
         dev.fail("no 'Ring is not on this phone' text: the emulator has no Ring, the QR code should show")
     link = read_qr(dev)
     parts = link_parts(link)
