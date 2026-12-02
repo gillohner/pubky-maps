@@ -75,6 +75,12 @@ expect(names == ["Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT", "Apache 
 expect("LLVM Exceptions" in entries[0].get("content", ""), "the LLVM exception is the crate's own text")
 expect(shared == STANDARD_APACHE, "the plain Apache text is still shared")
 
+# crc's copy of the standard text has no comma after "2.0": still the standard text, shared.
+NO_COMMA = STANDARD_APACHE.replace("Version 2.0, January", "Version 2.0 January")
+names, _, shared = run("MIT OR Apache-2.0", [("LICENSE-APACHE", NO_COMMA), ("LICENSE-MIT", MIT)])
+expect(names == ["MIT", "Apache License 2.0"], f"the standard Apache text without its comma: {names}")
+expect(shared == NO_COMMA, "the standard Apache text without its comma is shared")
+
 names, _, _ = run("Apache-2.0", [])
 expect(names == ["Apache License 2.0"], f"Apache-2.0 without files: {names}")
 
