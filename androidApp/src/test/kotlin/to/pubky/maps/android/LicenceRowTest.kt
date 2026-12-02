@@ -232,7 +232,18 @@ class LicenceRowTest {
     @Test
     fun aWrappedLicenceBadgeKeepsAOneLinePillsCornersSoItsFirstLineIsNotCut() {
         show(fontScale = 2f, json = LONG_LICENCE_JSON)
+        assertFirstLineInsideTheBadge()
+    }
 
+    @Test
+    fun aWrappedLicenceBadgeHasAOneLinePillsCornersOnItsFirstFrame() {
+        // The clock stopped: what the badge draws before any state set while laying it out lands.
+        compose.mainClock.autoAdvance = false
+        show(fontScale = 2f, json = LONG_LICENCE_JSON)
+        assertFirstLineInsideTheBadge()
+    }
+
+    private fun assertFirstLineInsideTheBadge() {
         val text = node(LONG_LICENCE)
         val firstLine = layoutOf(text).run { (getLineTop(0) + getLineBottom(0)) / 2 }
         val image = compose.onRoot().captureToImage().toPixelMap()

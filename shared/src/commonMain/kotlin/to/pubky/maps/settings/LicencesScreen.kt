@@ -50,6 +50,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntSize
@@ -289,10 +290,23 @@ private fun LicenceBadge(
             (hue ?: colors.actionFilledContainer.takeOrElse { onBackground }).copy(alpha = if (highContrast) 0.22f else 0.15f)
         }
     val content = colors.licenseBadgeContent.takeOrElse { hue ?: colors.actionFilledContent.takeOrElse { onBackground } }
+    val textStyle = style.textStyles.licenseTextStyle.copy(color = content)
+    val measurer = rememberTextMeasurer()
     val density = LocalDensity.current
-    // The height of the badge's first line with its padding, once the name wraps; null on one line.
-    var wrappedLine by remember { mutableStateOf<Dp?>(null) }
-    val shape = wrappedLine?.let { RoundedCornerShape(it / 2) } ?: style.shapes.licenseTokenShape
+    // Rounded as a one-line pill whether the name wraps or not, measured before the first frame: a
+    // shape set once the text is laid out would draw a wrapped badge's first frame rounded as a whole.
+    // On one line this is the 50 % pill AboutLibraries' style has, set here instead of read from it.
+    val shape =
+        remember(licence.name, textStyle, measurer, density) {
+            val oneLine =
+                with(density) {
+                    measurer
+                        .measure(licence.name, textStyle, maxLines = 1)
+                        .size.height
+                        .toDp()
+                }
+            RoundedCornerShape((oneLine + BADGE_PADDING * 2) / 2)
+        }
     Box(
         Modifier
             .clip(shape)
@@ -300,18 +314,7 @@ private fun LicenceBadge(
             .then(if (highContrast) Modifier.border(1.dp, content.copy(alpha = 0.5f), shape) else Modifier)
             .padding(horizontal = 10.dp, vertical = BADGE_PADDING),
     ) {
-        BasicText(
-            licence.name,
-            style = style.textStyles.licenseTextStyle.copy(color = content),
-            onTextLayout = { layout ->
-                wrappedLine =
-                    if (layout.lineCount > 1) {
-                        with(density) { (layout.getLineBottom(0) - layout.getLineTop(0)).toDp() } + BADGE_PADDING * 2
-                    } else {
-                        null
-                    }
-            },
-        )
+        BasicText(licence.name, style = textStyle)
     }
 }
 

@@ -56,7 +56,8 @@ def normalised(text):
 def holds_apache_terms(text):
     """Whether `text` holds the Apache-2.0 terms (the standard text or one with its own lines)."""
     t = normalised(text)
-    return "Apache License Version 2.0, January 2004" in t and "END OF TERMS AND CONDITIONS" in t
+    # Some crates' copies drop the comma after "2.0" (crc).
+    return re.search(r"Apache License Version 2\.0,? January 2004", t) is not None and "END OF TERMS AND CONDITIONS" in t
 
 
 def is_standard_apache(text):
