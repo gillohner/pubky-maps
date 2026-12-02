@@ -313,7 +313,7 @@ category_rows() {
 row=$(category_rows) || fail "back from the café did not return to the category's rows (category-rows.xml)"
 screenshot search-category-rows
 # A row of a mark opens its café's card, as its mark does.
-adb shell input tap $row  # not tap_to: the card it opens says "Café" too, as its row
+adb shell input tap $row  # not tap_to: several rows say "Café", and the card it opens too
 wait_for "Close" 15 > /dev/null || fail "tapping a row of the cafés the map marks did not open its card"
 check_alive "category row card"
 adb shell input keyevent KEYCODE_BACK

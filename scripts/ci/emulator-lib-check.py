@@ -278,8 +278,9 @@ expect(shots == 5, f"emulator-pubky-pois.sh: the open_at scan found {shots} chec
 # Every other tap in the emulator scripts goes through tap_to, which taps again when another app's
 # dialog took the tap; a plain `adb shell input tap` says on its line why not (`# not tap_to: a
 # switch`): a switch, a choice or an action tapped twice would undo itself or do it twice, and a
-# point of the map has no label to find it by again.
-TAP = re.compile(r"\badb shell input tap\b")
+# point of the map has no label to find it by again. A tap on several lines (`input \` then `tap`)
+# or through a helper of the script's own is not seen.
+TAP = re.compile(r"\binput\s+(touchscreen\s+)?tap\b")
 REASON = re.compile(r"# not tap_to: \S")
 for script in sorted(LIB.parent.glob("*.sh")):
     if script == LIB:
