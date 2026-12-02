@@ -239,12 +239,23 @@ class AccountController(
     }
 
     /**
-     * A refresh still reads. Every refresh result hands its job to [refreshEnded] first: a refresh's
-     * own job may still count as active while its result runs.
+     * A refresh still reads. Every refresh result that keeps the session hands its job to
+     * [refreshEnded] first: a refresh's own job may still count as active while its result runs.
      */
     private fun refreshRuns(): Boolean = refreshJob?.isActive == true
 
     private fun attemptOrWaitRuns(): Boolean = retryJob?.isActive == true || restoreJob?.isActive == true || refreshJob?.isActive == true
+
+    /**
+     * Shown not online with no attempt or wait running, mostly left by [failed]: an attempt reached the
+     * homeserver and could not store what it read (at a start Connecting, the homeserver not named
+     * missing), and its wait could not start in the background or [onBackground] stopped it. Also a
+     * restore that found no stored session, and the moment between an attempt's end and its result.
+     */
+    private fun retryOwed(): Boolean {
+        val signedIn = state.value as? AccountState.SignedIn ?: return false
+        return !signedIn.signingOut && signedIn.connection != Connection.Online && !attemptOrWaitRuns()
+    }
 
     /**
      * Reads what this phone stored: restores the session or continues a running sign-in. [prepare]
@@ -276,9 +287,12 @@ class AccountController(
             retryNow()
         }
 
-    /** Tries an unreachable homeserver again now, and the waits between retries start over. */
+    /**
+     * Tries an unreachable homeserver again now, and the waits between retries start over. Also a
+     * homeserver whose answer could not be stored ([retryOwed]).
+     */
     private fun retryNow() {
-        if (!health.missing.value.contains(ServicePart.Homeserver)) return
+        if (!health.missing.value.contains(ServicePart.Homeserver) && !retryOwed()) return
         retries = 0
         retryJob?.cancel()
         retryJob = null

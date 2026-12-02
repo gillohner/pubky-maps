@@ -25,8 +25,11 @@ Ring sends you back with `pubkymaps://auth/…`.
   in the status line at the top of the map. While the app is open it tries again after 15 s, 30 s, 1
   and 2 minutes, then every 5 minutes, and at once when the network comes back or the app comes back
   to the screen. A try that reaches the homeserver but cannot store your data on the phone (full or
-  locked storage), also the first one at start, counts as failed: the next one follows after the
-  next wait. A write that cannot be stored meanwhile leaves the next try where it was.
+  locked storage) counts as failed: the next one follows after the next wait. When no wait runs (the
+  try ran with the app off the screen, or leaving the screen stopped the wait), it follows at once
+  when the network or the app comes back. At start this
+  needs your data cached on the phone; with nothing cached, the app says the stored sign-in could not
+  be read and to restart it. A write that cannot be stored meanwhile leaves the next try where it was.
 
 See [Architecture](../architecture.md#the-rust-core) for how the Rust core does the sign-in.
 

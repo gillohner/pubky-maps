@@ -1473,6 +1473,107 @@ class AccountControllerTest {
             hold.release.complete(Unit)
         }
 
+    /** Signed in from the cache at a start in the background, the restore reached the homeserver and could not open the cache. */
+    private fun TestScope.restoredButNotStored(): AccountController {
+        secrets.values[SecretStore.SESSION] = "grant-secret"
+        cache.stored = CachedAccount(USER, "Ada", 500, emptyList(), emptyList())
+        profile(USER, "Ada L.")
+        core.restore = { AccountSession(USER, "homeserver") }
+        cache.beginFailure = IllegalStateException("database is locked")
+        val account = controller()
+        account.start()
+        runCurrent()
+        assertEquals(1, core.restored.size)
+        assertEquals(Connection.Connecting, assertIs<AccountState.SignedIn>(account.state.value).connection)
+        assertEquals(emptySet(), health.missing.value, "the homeserver answered")
+        cache.beginFailure = null
+        return account
+    }
+
+    @Test
+    fun aStartInTheBackgroundWhoseRestoreCannotOpenTheCacheIsTriedWhenTheAppComesToTheForeground() =
+        runTest {
+            val account = restoredButNotStored()
+
+            advanceTimeBy(600.seconds)
+            runCurrent()
+            assertEquals(
+                Connection.Connecting,
+                assertIs<AccountState.SignedIn>(account.state.value).connection,
+                "no retries on a timer in the background",
+            )
+
+            account.onForeground()
+            runCurrent()
+            val state = assertIs<AccountState.SignedIn>(account.state.value)
+            assertEquals(Connection.Online, state.connection, "not Connecting until a refresh tap")
+            assertEquals("Ada L.", state.user.name)
+            assertEquals(1, core.restored.size, "the session stays; only the data is read again")
+        }
+
+    @Test
+    fun aWaitTheBackgroundStoppedAfterARestoreThatCannotOpenTheCacheIsTriedWhenTheAppComesBack() =
+        runTest {
+            secrets.values[SecretStore.SESSION] = "grant-secret"
+            cache.stored = CachedAccount(USER, "Ada", 500, emptyList(), emptyList())
+            profile(USER, "Ada L.")
+            core.restore = { AccountSession(USER, "homeserver") }
+            cache.beginFailure = IllegalStateException("database is locked")
+            val account = controller()
+            account.start()
+            account.onForeground()
+            runCurrent()
+            // The next attempt waits 15 s, and the app leaves the foreground before.
+            assertEquals(Connection.Connecting, assertIs<AccountState.SignedIn>(account.state.value).connection)
+            cache.beginFailure = null
+            advanceTimeBy(10.seconds)
+            account.onBackground()
+            advanceTimeBy(600.seconds)
+            runCurrent()
+            assertEquals(Connection.Connecting, assertIs<AccountState.SignedIn>(account.state.value).connection)
+
+            account.onForeground()
+            runCurrent()
+            val state = assertIs<AccountState.SignedIn>(account.state.value)
+            assertEquals(Connection.Online, state.connection, "not Connecting until a refresh tap")
+            assertEquals("Ada L.", state.user.name)
+            assertEquals(1, core.restored.size, "the session stays; only the data is read again")
+        }
+
+    @Test
+    fun aConnectionThatComesBackInTheBackgroundReadsTheDataOfARestoreThatCouldNotOpenTheCache() =
+        runTest {
+            val account = restoredButNotStored()
+
+            account.onNetworkAvailable()
+            runCurrent()
+            assertEquals(Connection.Online, assertIs<AccountState.SignedIn>(account.state.value).connection)
+        }
+
+    @Test
+    fun aConnectionThatComesBackWhileARestoreThatCannotOpenTheCacheWaitsLeavesTheWaitAsItIs() =
+        runTest {
+            secrets.values[SecretStore.SESSION] = "grant-secret"
+            cache.stored = CachedAccount(USER, "Ada", 500, emptyList(), emptyList())
+            profile(USER, "Ada L.")
+            core.restore = { AccountSession(USER, "homeserver") }
+            cache.beginFailure = IllegalStateException("database is locked")
+            val account = controller()
+            account.start()
+            account.onForeground()
+            runCurrent()
+            cache.beginFailure = null
+
+            // The homeserver answered: a network that comes back 5 s into the 15 s wait does not cut it short.
+            advanceTimeBy(5.seconds)
+            account.onNetworkAvailable()
+            runCurrent()
+            assertEquals(Connection.Connecting, assertIs<AccountState.SignedIn>(account.state.value).connection)
+            advanceTimeBy(11.seconds)
+            runCurrent()
+            assertEquals(Connection.Online, assertIs<AccountState.SignedIn>(account.state.value).connection)
+        }
+
     @Test
     fun aWriteThatCannotBeStoredWhileARetryReadsLeavesTheNextWaitToThatRetry() =
         runTest {
