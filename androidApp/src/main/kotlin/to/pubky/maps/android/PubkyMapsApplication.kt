@@ -9,8 +9,6 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
-import kotlinx.coroutines.flow.filterNotNull
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.withContext
 import to.pubky.maps.BuildConfig
@@ -23,10 +21,12 @@ import to.pubky.maps.account.createPubkyMapsCore
 import to.pubky.maps.android.update.startUpdater
 import to.pubky.maps.cache.SqlNotPlacePages
 import to.pubky.maps.config.InMemoryServerConfigRepository
+import to.pubky.maps.config.RUN_SETTINGS_WAIT
 import to.pubky.maps.config.ServerConfigRepository
 import to.pubky.maps.config.Service
 import to.pubky.maps.config.SettingsRepository
 import to.pubky.maps.config.androidSettingsRepository
+import to.pubky.maps.config.settingsForTheRun
 import to.pubky.maps.links.CoreMapLinks
 import to.pubky.maps.links.LinkedPlaces
 import to.pubky.maps.links.MapLinks
@@ -130,15 +130,12 @@ class PubkyMapsApplication : Application() {
 
     /**
      * The one Rust core, with the Pkarr relays and sign-in relays of the user's server lists (a change
-     * applies from the next start). Built off the main thread by whoever needs it first.
+     * applies from the next start; while the settings file cannot be opened, the built-in lists after
+     * [RUN_SETTINGS_WAIT]). Built off the main thread by whoever needs it first.
      */
     private val core =
         SharedCore {
-            val servers =
-                settingsRepository.settings
-                    .filterNotNull()
-                    .first()
-                    .servers
+            val servers = settingsRepository.settingsForTheRun().servers
             createPubkyMapsCore(
                 CoreServers(
                     pkarrRelays = servers[Service.PkarrRelay].map { it.url },

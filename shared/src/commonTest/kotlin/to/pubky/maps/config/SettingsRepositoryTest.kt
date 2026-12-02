@@ -3,11 +3,13 @@ package to.pubky.maps.config
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.currentTime
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.JsonObject
@@ -194,6 +196,53 @@ class SettingsRepositoryTest {
                 assertEquals(listOf(builtIn, ownList), used)
                 // The user's own list is the first one stored: no change of theirs to answer.
                 assertEquals(listOf(ownList), stored)
+            }
+        }
+
+    /** Stores a Pkarr relay list with [own] added, as the user would in Settings; returns that list. */
+    private suspend fun TestScope.ownPkarrRelays(own: String = "https://pkarr.example.org"): List<String> {
+        withRepository { repository ->
+            repository.update { (it.withServerAdded(Service.PkarrRelay, own, "Own") as AppSettings.AddServerResult.Added).settings }.join()
+        }
+        return ServerDefaults.lists[Service.PkarrRelay].map { it.url } + own
+    }
+
+    private fun AppSettings.pkarrRelays(): List<String> = servers[Service.PkarrRelay].map { it.url }
+
+    @Test
+    fun theSettingsForTheRunAreTheStoredOnesAtOnceWhenTheFileIsRead() =
+        runTest {
+            val own = ownPkarrRelays()
+            withRepository { repository ->
+                assertEquals(own, repository.settingsForTheRun().pkarrRelays())
+                assertEquals(0L, currentTime)
+            }
+        }
+
+    @Test
+    fun theSettingsForTheRunWaitForAFileReadWhenItIsTriedAgain() =
+        runTest {
+            val own = ownPkarrRelays()
+            val files = UnopenableFiles(fileSystem)
+            withRepository(files = files) { repository ->
+                // The file opens between the read tried again after 1 s and the one after 3 s.
+                backgroundScope.launch {
+                    delay(2_500)
+                    files.opens = true
+                }
+                assertEquals(own, repository.settingsForTheRun().pkarrRelays())
+                assertEquals(3_000L, currentTime)
+            }
+        }
+
+    @Test
+    fun theSettingsForTheRunAreTheBuiltInListsWhenTheFileStillCannotBeOpened() =
+        runTest {
+            // The file holds the user's own list, so the built-in lists show the wait ran out.
+            ownPkarrRelays()
+            withRepository(files = UnopenableFiles(fileSystem)) { repository ->
+                assertEquals(AppSettings.afterLostFile(), repository.settingsForTheRun())
+                assertEquals(RUN_SETTINGS_WAIT.inWholeMilliseconds, currentTime)
             }
         }
 }
