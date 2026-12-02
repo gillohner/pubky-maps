@@ -1809,6 +1809,39 @@ class SearchControllerTest {
         }
 
     @Test
+    fun theMarksCountAsReadForTheAreaSearchedOnceTheMapHasReadThemEvenNone() =
+        runTest {
+            search.photonDown = true
+            search.viewDown = true
+            search.pinakesEmpty = true
+            val c = controller()
+            c.startEditing()
+            c.onQueryChange("cafe", Fixtures.oldTownArea)
+            c.submit(Fixtures.oldTownArea)
+            advanceUntilIdle()
+            // The answers are in, the map's marks not yet: a kind of place may still list some.
+            assertFalse(c.state.value.marksRead)
+            // A read for another text does not count.
+            c.mapMarked("bakery", emptyList())
+            assertFalse(c.state.value.marksRead)
+            // The map marks none there: nothing to list is the answer.
+            c.mapMarked("cafe", emptyList())
+            assertTrue(c.state.value.marksRead)
+            // A pan: the map is no longer on the area searched.
+            c.mapMovedByUser()
+            assertFalse(c.state.value.marksRead)
+            // Search this area asks again: its view's marks are not read yet, then they are (some).
+            c.searchThisArea(Fixtures.oldTownArea)
+            advanceUntilIdle()
+            assertFalse(c.state.value.marksRead)
+            c.mapMarked("cafe", listOf(nearMark))
+            assertTrue(c.state.value.marksRead)
+            // A pick moves the map to it.
+            c.select(nearMark)
+            assertFalse(c.state.value.marksRead)
+        }
+
+    @Test
     fun aKindOfPlaceNothingIsListedForListsTheMarksWithTheirKeptHours() =
         runTest {
             search.photonDown = true

@@ -34,6 +34,12 @@ referenced on Pubky). Without a connection it answers from your
   every result is in view, the list has no titles.
 - Results show in a list and as pins with an icon of their kind. On a phone the list is a sheet
   that drags between its first row, half and full height.
+  It opens at half height. When there is nothing to list, it holds only the line saying so ("No
+  results for …", or for a kind of place "Nothing to list for “cafe”: the map marks any in view")
+  and the chips over it. Then it sits at its lowest height, so the map above it stays in view.
+  Results that come in later raise it to half. While the search still runs, and for a kind of
+  place until the map has read the places it marks, the sheet stays where it is. Once you drag the
+  sheet or tap its handle, it stays where you put it.
 - Cafés (a cup), bars and pubs (a glass) and bakeries (a croissant) have their own icon; other
   places to eat (restaurants, fast food, ice cream) share the fork and knife. The map's badges for
   a kind of place use the same icons, as does a highlighted Pubky place whose map style has no icon

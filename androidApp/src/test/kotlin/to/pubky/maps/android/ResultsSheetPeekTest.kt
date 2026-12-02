@@ -62,7 +62,8 @@ import to.pubky.maps.ui.PubkyMapsTheme
  * At its lowest height the phone results sheet shows its handle and its whole first result, and none
  * of the second, as Google Maps' collapsed results show one whole result: at the normal font size and
  * at twice it, and still when the first result changes while the sheet is down. Native graphics, so
- * text is measured with real fonts. Also its pictures (phone: light and dark, and light at the large font).
+ * text is measured with real fonts. A list that holds only a line on why nothing is listed opens
+ * there too, and results raise it to half, until the user moves it. Also its pictures (phone: light and dark, and light at the large font).
  */
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
@@ -323,6 +324,98 @@ class ResultsSheetPeekTest {
         compose.onNodeWithContentDescription("Results list, full").performSemanticsAction(SemanticsActions.OnClick)
         compose.waitForIdle()
         compose.onNodeWithContentDescription("Results list, half").assertExists()
+    }
+
+    /** The answer "nothing found": all the list holds is the line saying so. */
+    private val nothingFound = state(emptyList())
+
+    private val noResultsLine = "No results for “kunsthaus”"
+
+    @Test
+    fun aSearchWithNothingToListOpensLowWithItsWholeLine() {
+        show(fontScale = 1f, mutableStateOf(nothingFound))
+        compose.onNodeWithContentDescription("Results list, peek").assertExists()
+        val bottom = compose.onRoot().getUnclippedBoundsInRoot().bottom
+        val handle = compose.onNodeWithContentDescription("Results list, peek").getUnclippedBoundsInRoot()
+        val line = compose.onNode(hasText(noResultsLine)).getUnclippedBoundsInRoot()
+        assertTrue("the line starts at ${line.top}, above the handle's end at ${handle.bottom}", line.top >= handle.bottom)
+        assertTrue("the line ends at ${line.bottom}, the screen at $bottom", line.bottom <= bottom)
+        // No more than the line: the map above it stays in view.
+        assertTrue("the sheet starts at ${handle.top}, ${bottom - handle.top} above the bottom", bottom - handle.top < 120.dp)
+    }
+
+    @Test
+    fun aSheetOpenedWhileTheSearchRunsComesDownWhenNothingIsFound() {
+        val search = mutableStateOf(state(emptyList(), photon = SourceState.Loading, pinakes = SourceState.Loading))
+        show(fontScale = 1f, search)
+        compose.onNodeWithContentDescription("Results list, half").assertExists()
+        search.value = nothingFound
+        compose.waitForIdle()
+        compose.onNodeWithContentDescription("Results list, peek").assertExists()
+    }
+
+    @Test
+    fun resultsAfterNothingFoundRaiseTheSheetToHalf() {
+        val search = mutableStateOf(nothingFound)
+        show(fontScale = 1f, search)
+        compose.onNodeWithContentDescription("Results list, peek").assertExists()
+        // The user picks Everywhere, say, and that lists places.
+        search.value = state(listOf(kunsthaus, shop))
+        compose.waitForIdle()
+        compose.onNodeWithContentDescription("Results list, half").assertExists()
+    }
+
+    @Test
+    fun aSheetTheUserMovedStaysWhenNothingIsFound() {
+        val search = mutableStateOf(state(listOf(kunsthaus, shop)))
+        show(fontScale = 1f, search)
+        compose.onNodeWithContentDescription("Results list, half").performClick()
+        compose.waitForIdle()
+        search.value = nothingFound
+        compose.waitForIdle()
+        compose.onNodeWithContentDescription("Results list, full").assertExists()
+    }
+
+    @Test
+    fun aLowSheetTheUserRaisedStaysWhenResultsCome() {
+        val search = mutableStateOf(nothingFound)
+        show(fontScale = 1f, search)
+        compose.onNodeWithContentDescription("Results list, peek").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithContentDescription("Results list, half").performClick()
+        compose.waitForIdle()
+        search.value = state(listOf(kunsthaus, shop))
+        compose.waitForIdle()
+        compose.onNodeWithContentDescription("Results list, full").assertExists()
+    }
+
+    @Test
+    fun aSheetLoweredByTheUserStaysDownWhenResultsCome() {
+        val search = mutableStateOf(state(listOf(aarau)))
+        show(fontScale = 1f, search)
+        lower()
+        search.value = nothingFound
+        compose.waitForIdle()
+        search.value = state(listOf(kunsthaus, shop))
+        compose.waitForIdle()
+        compose.onNodeWithContentDescription("Results list, peek").assertExists()
+    }
+
+    @Test
+    fun aSheetLoweredByItsListStaysDownWhenResultsCome() {
+        val search = mutableStateOf(state(listOf(aarau)))
+        show(fontScale = 1f, search)
+        // A slow drag down on the list (at its top) lowers the sheet, without a flick.
+        compose.onNode(hasScrollToIndexAction()).performTouchInput {
+            swipe(topCenter + Offset(0f, 8.dp.toPx()), topCenter + Offset(0f, 900.dp.toPx()), durationMillis = 3000)
+        }
+        compose.waitForIdle()
+        compose.onNodeWithContentDescription("Results list, peek").assertExists()
+        search.value = nothingFound
+        compose.waitForIdle()
+        search.value = state(listOf(kunsthaus, shop))
+        compose.waitForIdle()
+        compose.onNodeWithContentDescription("Results list, peek").assertExists()
     }
 
     @Test
