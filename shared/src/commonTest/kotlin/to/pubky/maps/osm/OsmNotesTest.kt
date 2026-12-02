@@ -201,6 +201,9 @@ class OsmNotesTest {
         assertEquals("$NOTE_COUNT_FROM characters left", noteCountText(noteCharactersLeft(pin, "a".repeat(room - NOTE_COUNT_FROM))))
         assertEquals("0 characters left", noteCountText(noteCharactersLeft(pin, "a".repeat(room))))
         assertEquals("3 characters too long", noteCountText(noteCharactersLeft(pin, "a".repeat(room + 3))))
+        // One is one character, left or over.
+        assertEquals("1 character left", noteCountText(noteCharactersLeft(pin, "a".repeat(room - 1))))
+        assertEquals("1 character too long", noteCountText(noteCharactersLeft(pin, "a".repeat(room + 1))))
         // The place line counts too: the same text is nearer the limit for a named place.
         val text = "a".repeat(noteCharactersLeft(schober, "") - 10)
         assertEquals("10 characters left", noteCountText(noteCharactersLeft(schober, text)))

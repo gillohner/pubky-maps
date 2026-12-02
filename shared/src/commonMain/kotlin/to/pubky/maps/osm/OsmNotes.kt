@@ -117,10 +117,12 @@ internal const val NOTE_COUNT_FROM = 200
  */
 fun noteCountText(left: Int): String? =
     when {
-        left < 0 -> "${-left} characters too long"
-        left <= NOTE_COUNT_FROM -> "$left characters left"
+        left < 0 -> "${characters(-left)} too long"
+        left <= NOTE_COUNT_FROM -> "${characters(left)} left"
         else -> null
     }
+
+private fun characters(count: Int): String = if (count == 1) "1 character" else "$count characters"
 
 /** True when a note can be sent: something to say, within OpenStreetMap's limit. */
 fun canSendNote(
