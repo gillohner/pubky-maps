@@ -923,7 +923,7 @@ class SearchControllerTest {
     fun withTheViewKnownEachSourceIsAlsoAskedForTheView() =
         runTest {
             val c = oldTownSearch()
-            c.onQueryChange("cafe", Fixtures.oldTownArea)
+            c.onQueryChange("caf", Fixtures.oldTownArea)
             advanceUntilIdle()
             assertEquals(listOf(null, Fixtures.oldTown), search.photonWithin.sortedBy { it != null })
             assertEquals(listOf(null, Fixtures.oldTown), search.pinakesWithin.sortedBy { it != null })
@@ -942,7 +942,7 @@ class SearchControllerTest {
         runTest {
             val c = oldTownSearch()
             search.viewDelay = 5_000
-            c.onQueryChange("cafe", Fixtures.oldTownArea)
+            c.onQueryChange("caf", Fixtures.oldTownArea)
             advanceTimeBy(300 + 201)
             // The near answers show; the source is still loading until the view's answer comes.
             val early = c.state.value
@@ -1020,13 +1020,17 @@ class SearchControllerTest {
     private val pannedView = GeoBox(west = 8.5508, south = 47.3692, east = 8.5552, north = 47.3758)
     private val pannedArea = Fixtures.oldTownArea.copy(centre = GeoPoint(47.3725, 8.553), view = pannedView)
 
-    /** "cafe" searched over the old town, its results shown on the map and fitted. */
+    /**
+     * The old town's cafés searched, their results shown on the map and fitted; by a text that names
+     * no kind of place ("caf"), so the list has both those in view and those elsewhere, as a search
+     * for a name has.
+     */
     private fun TestScope.cafeResultsOnTheMap(fitted: Boolean = true): SearchController {
         val c = oldTownSearch()
-        c.onQueryChange("cafe", Fixtures.oldTownArea)
+        c.onQueryChange("caf", Fixtures.oldTownArea)
         c.submit(Fixtures.oldTownArea)
         advanceUntilIdle()
-        if (fitted) c.resultsFitted("cafe")
+        if (fitted) c.resultsFitted("caf")
         search.photonWithin.clear()
         search.pinakesWithin.clear()
         search.photonQueries.clear()
@@ -1046,7 +1050,7 @@ class SearchControllerTest {
             c.searchThisArea(pannedArea)
             // Asked at once, no typing pause; the offer is gone and the old results stay until answers come.
             runCurrent()
-            assertEquals(listOf("cafe", "cafe"), search.photonQueries)
+            assertEquals(listOf("caf", "caf"), search.photonQueries)
             assertEquals(listOf(null, pannedView), search.photonWithin.sortedBy { it != null })
             assertEquals(listOf(null, pannedView), search.pinakesWithin.sortedBy { it != null })
             assertFalse(c.state.value.canSearchThisArea)
@@ -1375,9 +1379,13 @@ class SearchControllerTest {
             val s = c.state.value
             // Outside the view searched, or listed already (once from each tile it lies on): no row.
             assertEquals(listOf(nearMark, farMark), s.marked)
+            // A kind of place lists this area: the results in it, then the marks, nearest the centre first.
+            assertEquals(SearchScope.ThisArea, s.listedScope)
             assertEquals(results + listOf(nearMark, farMark), s.listed)
-            // The list's "In this area" ends with them, nearest the centre first; "Elsewhere" follows.
-            val groups = resultGroups(s.listed, s.scope)
+            assertEquals(listOf(null), resultGroups(s.listed, s.listedScope).map { it.title })
+            // Unpicked: the list's "In this area" ends with them; "Elsewhere" follows.
+            c.setScope(SearchScope.AreaFirst)
+            val groups = resultGroups(c.state.value.listed, c.state.value.listedScope)
             assertEquals(IN_THIS_AREA, groups.first().title)
             assertEquals(
                 listOf("Café Nahe", "Café Weiter"),
@@ -1391,6 +1399,11 @@ class SearchControllerTest {
             assertTrue(groups.last().results.none { it.place.source == PlaceSource.Map })
             // The map's pins stay those of the results: the marks keep their own marks.
             assertEquals(results, s.results)
+            assertEquals(
+                c.state.value.results
+                    .filter { it.inView == true },
+                results,
+            )
             // This area lists them too; Everywhere, the best matches wherever they are, does not.
             c.setScope(SearchScope.ThisArea)
             assertEquals(
@@ -1418,16 +1431,221 @@ class SearchControllerTest {
             c.submit(small)
             advanceUntilIdle()
             val results = c.state.value.results
+            // Nothing in the area to list: the places elsewhere are, and the fit goes to them.
             assertTrue(results.isNotEmpty() && results.all { it.inView == false })
+            assertEquals(SearchScope.AreaFirst, c.state.value.listedScope)
+            assertEquals(results, c.state.value.listed)
             assertFalse(c.state.value.offersScope)
+            assertNotNull(c.state.value.resultsToFit)
             c.mapMarked("cafe", listOf(nearMark))
-            // "This area" now lists the café the map marks there.
+            // "This area" now lists the café the map marks there, alone, and the chips offer the others.
+            assertEquals(SearchScope.ThisArea, c.state.value.listedScope)
+            assertEquals(listOf(nearMark), c.state.value.listed)
             assertTrue(c.state.value.offersScope)
-            assertEquals(IN_THIS_AREA, resultGroups(c.state.value.listed, c.state.value.scope).first().title)
+            assertEquals(listOf(null), resultGroups(c.state.value.listed, c.state.value.listedScope).map { it.title })
             // The phone sheet's lowest height shows the first row drawn, the mark in this area, not
             // the first result, which is drawn under it, elsewhere.
             assertEquals(resultKey(nearMark), firstRowKey(c.state.value, recentsShown = false))
             assertEquals(null, firstRowKey(c.state.value, recentsShown = true))
+            // Unpicked, the results elsewhere are back under the mark.
+            c.setScope(SearchScope.AreaFirst)
+            assertEquals(listOf(IN_THIS_AREA, ELSEWHERE), resultGroups(c.state.value.listed, c.state.value.listedScope).map { it.title })
+            assertEquals(results + nearMark, c.state.value.listed)
+        }
+
+    @Test
+    fun aKindOfPlaceListsThisAreaUntilAChipSaysOtherwise() =
+        runTest {
+            val c = oldTownSearch()
+            c.startEditing()
+            c.onQueryChange("cafe", Fixtures.oldTownArea)
+            c.submit(Fixtures.oldTownArea)
+            advanceUntilIdle()
+            val s = c.state.value
+            // Only the cafés in view, as if This area were picked: its chip shows picked, and the fit
+            // frames them, as it never leaves the area.
+            assertEquals(SearchScope.AreaFirst, s.scope)
+            assertEquals(SearchScope.ThisArea, s.listedScope)
+            assertEquals(
+                setOf("Café & Conditorei 1842", "Café Zähringer", "Café Wühre", "Café Yucca"),
+                s.results.map { it.place.title }.toSet(),
+            )
+            assertEquals(s.results, s.resultsToFit)
+            // The chips offer the cafés elsewhere.
+            assertTrue(s.offersScope)
+            assertEquals(SearchMode.Results, s.mode)
+            c.resultsFitted("cafe")
+
+            // Unpicking This area lists both, without asking again or moving the map.
+            c.setScope(SearchScope.AreaFirst)
+            val both = c.state.value
+            assertEquals(SearchScope.AreaFirst, both.listedScope)
+            assertEquals(s.results, both.results.takeWhile { it.inView == true })
+            assertTrue(both.results.any { it.inView == false })
+            assertTrue(both.offersScope)
+            assertNull(both.resultsToFit)
+            assertEquals(listOf<String>("cafe", "cafe"), search.photonQueries)
+
+            // The unpick was for that search: the next kind of place lists its area again.
+            c.startEditing()
+            c.onQueryChange("cafes", Fixtures.oldTownArea)
+            c.submit(Fixtures.oldTownArea)
+            advanceUntilIdle()
+            assertEquals(SearchScope.ThisArea, c.state.value.listedScope)
+            assertTrue(
+                c.state.value.results
+                    .all { it.inView == true },
+            )
+
+            // Everywhere is a pick, held for the next kind of place too.
+            c.setScope(SearchScope.Everywhere)
+            c.startEditing()
+            c.onQueryChange("cafe", Fixtures.oldTownArea)
+            c.submit(Fixtures.oldTownArea)
+            advanceUntilIdle()
+            assertEquals(SearchScope.Everywhere, c.state.value.listedScope)
+            assertTrue(
+                c.state.value.results
+                    .any { it.inView == false },
+            )
+
+            // A text that names no kind of place lists both, as before.
+            c.setScope(SearchScope.AreaFirst)
+            c.startEditing()
+            c.onQueryChange("caf", Fixtures.oldTownArea)
+            c.submit(Fixtures.oldTownArea)
+            advanceUntilIdle()
+            assertEquals(SearchScope.AreaFirst, c.state.value.listedScope)
+            assertTrue(
+                c.state.value.results
+                    .any { it.inView == false },
+            )
+        }
+
+    @Test
+    fun thisAreaPickedOverAKindOfPlaceHoldsForTheTextsSearchedNext() =
+        runTest {
+            val c = oldTownSearch()
+            c.startEditing()
+            c.onQueryChange("cafe", Fixtures.oldTownArea)
+            c.submit(Fixtures.oldTownArea)
+            advanceUntilIdle()
+            assertEquals(SearchScope.ThisArea, c.state.value.listedScope)
+            // This area listed by default is no pick; picked, it holds for a name searched next.
+            c.setScope(SearchScope.ThisArea)
+            assertEquals(SearchScope.ThisArea, c.state.value.scope)
+            c.startEditing()
+            c.onQueryChange("caf", Fixtures.oldTownArea)
+            c.submit(Fixtures.oldTownArea)
+            advanceUntilIdle()
+            assertEquals(SearchScope.ThisArea, c.state.value.listedScope)
+            assertTrue(
+                c.state.value.results
+                    .all { it.inView == true },
+            )
+        }
+
+    @Test
+    fun aKindOfPlaceWithEveryResultInViewOffersNoChips() =
+        runTest {
+            search.fixture = "cafe-oldtown-view"
+            search.viewFixture = "cafe-oldtown-view"
+            search.pinakesEmpty = true
+            val c = controller()
+            c.onQueryChange("cafe", Fixtures.oldTownArea)
+            advanceUntilIdle()
+            assertEquals(SearchScope.ThisArea, c.state.value.listedScope)
+            assertTrue(
+                c.state.value.results
+                    .all { it.inView == true },
+            )
+            // Nothing elsewhere to leave out: the chips would change nothing.
+            assertFalse(c.state.value.offersScope)
+        }
+
+    @Test
+    fun aKindOfPlaceTheMapWasFittedToElsewhereKeepsListingThem() =
+        runTest {
+            // As aKindOfPlaceListsItsAreaOnceAnAnswerHasAPlaceInIt, but searched: the map fits the
+            // near answer's cafés, all elsewhere, before the view's answer has one in the area.
+            search.fixture = "cafe-oldtown"
+            search.viewFixture = "cafe-oldtown-view"
+            search.pinakesEmpty = true
+            search.viewDelay = 5_000
+            val c = controller()
+            val yucca = Fixtures.photon("cafe-oldtown-view").first { it.name == "Café Yucca" }.point
+            val view = GeoBox(west = yucca.lon - 0.0002, south = yucca.lat - 0.0002, east = yucca.lon + 0.0002, north = yucca.lat + 0.0002)
+            val small = SearchArea(centre = yucca, zoom = 19.0, halfDiagonalMeters = 30.0, view = view)
+            c.startEditing()
+            c.onQueryChange("cafe", small)
+            c.submit(small)
+            advanceTimeBy(300 + 201)
+            assertNotNull(c.state.value.resultsToFit)
+            c.resultsFitted("cafe")
+            advanceUntilIdle()
+            // The map is on the cafés elsewhere: they stay listed and drawn, with Café Yucca in the area.
+            val s = c.state.value
+            assertEquals(SearchScope.AreaFirst, s.listedScope)
+            assertTrue("Café Yucca" in s.results.map { it.place.title })
+            assertTrue(s.results.any { it.inView == false })
+            assertEquals(s.results, s.listed)
+            c.mapMarked("cafe", listOf(mark(7, "Café Klein", yucca.lat, yucca.lon + 0.0001)))
+            assertEquals(SearchScope.AreaFirst, c.state.value.listedScope)
+            assertTrue(
+                c.state.value.listed
+                    .any { it.inView == false },
+            )
+        }
+
+    @Test
+    fun theRowsSearchThisAreaKeepsOfTheAreaBeforeListNothingInTheNewOne() =
+        runTest {
+            val c = oldTownSearch()
+            c.startEditing()
+            c.onQueryChange("cafe", Fixtures.oldTownArea)
+            c.submit(Fixtures.oldTownArea)
+            advanceUntilIdle()
+            c.resultsFitted("cafe")
+            c.mapMarked("cafe", listOf(nearMark, farMark))
+            assertEquals(SearchScope.ThisArea, c.state.value.listedScope)
+            // Moved to Bern, where none of the answers' cafés is: the old town's rows are no café of it.
+            c.mapMovedByUser()
+            c.searchThisArea(bern)
+            advanceUntilIdle()
+            val s = c.state.value
+            assertEquals(SearchScope.AreaFirst, s.listedScope)
+            assertTrue(s.results.isNotEmpty() && s.results.all { it.inView == false })
+        }
+
+    @Test
+    fun aKindOfPlaceListsItsAreaOnceAnAnswerHasAPlaceInIt() =
+        runTest {
+            // The near answer has only cafés outside this small view; the view's answer, later, has one in it.
+            search.fixture = "cafe-oldtown"
+            search.viewFixture = "cafe-oldtown-view"
+            search.pinakesEmpty = true
+            search.viewDelay = 5_000
+            val c = controller()
+            val yucca = Fixtures.photon("cafe-oldtown-view").first { it.name == "Café Yucca" }.point
+            val view = GeoBox(west = yucca.lon - 0.0002, south = yucca.lat - 0.0002, east = yucca.lon + 0.0002, north = yucca.lat + 0.0002)
+            val small = SearchArea(centre = yucca, zoom = 19.0, halfDiagonalMeters = 30.0, view = view)
+            c.onQueryChange("cafe", small)
+            advanceTimeBy(300 + 201)
+            assertEquals(SearchScope.AreaFirst, c.state.value.listedScope)
+            assertTrue(
+                c.state.value.results
+                    .isNotEmpty() &&
+                    c.state.value.results
+                        .all { it.inView == false },
+            )
+            advanceUntilIdle()
+            assertEquals(SearchScope.ThisArea, c.state.value.listedScope)
+            assertEquals(
+                listOf("Café Yucca"),
+                c.state.value.results
+                    .map { it.place.title },
+            )
+            assertTrue(c.state.value.offersScope)
         }
 
     @Test

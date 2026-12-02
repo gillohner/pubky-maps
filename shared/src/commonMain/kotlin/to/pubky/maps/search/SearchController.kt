@@ -70,8 +70,9 @@ data class SearchState(
      */
     val mapMovedSinceAsked: Boolean = false,
     /**
-     * Which places the results list ([SearchRanking]); the user's pick stays while search is open,
-     * for every text searched, and goes back to [SearchScope.AreaFirst] once search closes.
+     * The user's pick of which places the results list ([SearchRanking]); it stays while search is
+     * open, for every text searched, and goes back to [SearchScope.AreaFirst] once search closes. A
+     * kind of place may list another scope than the one picked: [listedScope].
      */
     val scope: SearchScope = SearchScope.AreaFirst,
     /** The [results] were ranked knowing the map's view, so each is marked in view or not. */
@@ -94,18 +95,54 @@ data class SearchState(
      * it); null otherwise.
      */
     val markedArea: SearchArea? = null,
+    /**
+     * The answers hold places elsewhere that the [results], ranked for This area as a kind of place
+     * lists by default ([listedScope]), leave out: the chips offer them.
+     */
+    val elsewhereLeftOut: Boolean = false,
+    /**
+     * The map was fitted to these results while a kind of place listed those elsewhere (nothing in
+     * the area searched, [listedScope]): an answer or a mark in the area coming later lists them
+     * still, as This area would leave the map on pins it no longer draws. Until the text is searched again.
+     */
+    val fittedElsewhere: Boolean = false,
 ) {
     /**
-     * The rows of the list: the [results], then the places the map [marked] beyond them. Not for
-     * [SearchScope.Everywhere], the best matches wherever they are: the marks are only those near.
+     * Which places the results list: the user's pick ([scope]), but a search for a kind of place
+     * ("cafe": [searchCategoryOf]) that knew the map's view lists [SearchScope.ThisArea] while the
+     * user picked no scope and the area searched has a place to list (a result in view, or a place
+     * the map [marked]). Its answer is the area, as the map marks every such place in view; with
+     * none there, the list has those elsewhere, and once the map was fitted to them
+     * ([fittedElsewhere]) it keeps them. A chip tapped for its results ([scopePickedFor]) is the
+     * user's pick for them, also unpicked, but no pick of This area for the texts searched next.
+     */
+    val listedScope: SearchScope
+        get() =
+            if (scope == SearchScope.AreaFirst && !fittedElsewhere &&
+                listsAreaByDefault(resultsQuery, resultsViewKnown, scopePickedFor) &&
+                (results.any { it.inView == true } || marked.any { it.liesIn(markedArea) })
+            ) {
+                SearchScope.ThisArea
+            } else {
+                scope
+            }
+
+    /**
+     * The rows of the list: the [results] ([listedScope]: those in view for This area), then the
+     * places the map [marked] beyond them. Not for [SearchScope.Everywhere], the best matches
+     * wherever they are: the marks are only those near.
      */
     val listed: List<SearchResult>
-        get() =
-            if (marked.isEmpty() || scope == SearchScope.Everywhere) {
-                results
+        get() {
+            val scope = listedScope
+            // This area only once the marks came: the results were ranked for both, all elsewhere.
+            val shown = if (scope == SearchScope.ThisArea) results.filter { it.inView != false } else results
+            return if (marked.isEmpty() || scope == SearchScope.Everywhere) {
+                shown
             } else {
-                results + marked.filter { m -> results.none { it.place.uri == m.place.uri } }
+                shown + marked.filter { m -> shown.none { it.place.uri == m.place.uri } }
             }
+        }
 
     /**
      * The pick the map still has to move to, once: the shown place's, until the map has moved for it.
@@ -146,14 +183,17 @@ data class SearchState(
      * The chips This area / Everywhere are shown over the results: their search knew the map's view,
      * and picking one changes the list, as it does while some results are in view and some elsewhere
      * (all elsewhere, the map's fit has moved to them and "This area" would list none of the places
-     * on screen). Once one is picked they stay, so it can be unpicked also when nothing is in the area,
-     * and once one was tapped for this search's results they stay too, so the tap can be taken back.
+     * on screen), or while This area, listed by default for a kind of place ([listedScope]), leaves
+     * places elsewhere out. Once one is picked they stay, so it can be unpicked also when nothing is
+     * in the area, and once one was tapped for this search's results they stay too, so the tap can be
+     * taken back.
      */
     val offersScope: Boolean
         get() =
             resultsViewKnown &&
                 (
                     scope != SearchScope.AreaFirst ||
+                        (listedScope == SearchScope.ThisArea && (elsewhereLeftOut || results.any { it.inView == false })) ||
                         (resultsAreCurrent && scopePickedFor == resultsQuery.trim()) ||
                         (listed.any { it.inView == true } && listed.any { it.inView == false })
                 )
@@ -289,7 +329,7 @@ class SearchController(
                 // A lone place in "This area" is one of many elsewhere: the list stays, with its chips. A
                 // kind of place is marked all over the map ([categoryOnMap]): the list stays with its marks.
                 val lone = now.results.size == 1 && now.mode == SearchMode.Results
-                if (lone && now.scope != SearchScope.ThisArea && now.categoryOnMap == null) {
+                if (lone && now.listedScope != SearchScope.ThisArea && now.categoryOnMap == null) {
                     select(now.results.single())
                 }
             }
@@ -327,7 +367,13 @@ class SearchController(
      * The map has fitted the results for [query] (or started to: a fit cut short counts too). Called
      * by the map, so the same search is not fitted again while it stays open.
      */
-    fun resultsFitted(query: String) = _state.update { it.copy(fittedQuery = query.trim()) }
+    fun resultsFitted(query: String) =
+        _state.update {
+            val elsewhere =
+                it.scope == SearchScope.AreaFirst && it.listedScope == SearchScope.AreaFirst &&
+                    it.resultsQuery.trim() == query.trim() && listsAreaByDefault(query, it.resultsViewKnown, it.scopePickedFor)
+            it.copy(fittedQuery = query.trim(), fittedElsewhere = it.fittedElsewhere || elsewhere)
+        }
 
     /**
      * The user moved the map (a gesture: the map's own moves to a pick or to fit the results do not
@@ -414,10 +460,12 @@ class SearchController(
      * results on the map, their text counts as fitted ([SearchState.resultsToFit]): "This area" may
      * have listed nothing to fit, and the places listed now must not fly the map away from the area
      * the chips are about (a tap while typing leaves the fit to Search). The pick
-     * also holds for the texts searched next, until search closes.
+     * also holds for the texts searched next, until search closes; unpicking the This area a kind
+     * of place lists by default ([SearchState.listedScope]) lists both for its results only.
      */
     fun setScope(scope: SearchScope) {
-        if (state.value.scope == scope) return
+        // This area listed by default is no pick yet: picked, it holds for the texts searched next.
+        if (state.value.scope == scope && state.value.listedScope == scope) return
         var listed: Shown? = null
         _state.update { s ->
             val from = shown?.takeIf { it.results === s.results }
@@ -431,9 +479,11 @@ class SearchController(
                 s.copy(
                     scope = scope,
                     results = again.results,
+                    elsewhereLeftOut = false,
                     // Only results on the map: a tap while typing moved nothing, and Search then still fits them.
                     fittedQuery = text?.takeIf { s.mode == SearchMode.Results } ?: s.fittedQuery,
-                    scopePickedFor = text ?: s.scopePickedFor,
+                    // Also for a tap while typing: these answers list the scope tapped, not This area by default.
+                    scopePickedFor = s.resultsQuery.trim(),
                 )
             }
         }
@@ -572,6 +622,8 @@ class SearchController(
                 offlineMaps = SourceState.Idle,
                 resultsViewKnown = false,
                 marked = emptyList(),
+                elsewhereLeftOut = false,
+                fittedElsewhere = false,
             )
         }
 
@@ -587,6 +639,8 @@ class SearchController(
             offlineMaps = SourceState.Idle,
             resultsViewKnown = false,
             marked = emptyList(),
+            elsewhereLeftOut = false,
+            fittedElsewhere = false,
         )
     }
 
@@ -607,6 +661,30 @@ class SearchController(
                 scope,
             ).map { r -> r.withHours(a.hours) }
 
+    /**
+     * The results [a] give for [text] (in the bar as [query]) searched in [area], listed as [s] lists
+     * them ([SearchState.listedScope]): for the scope picked, or for This area when a kind of place
+     * lists it by default and the area has a place to list (one of [a] in view, or one [marked]);
+     * and whether those leave places elsewhere out ([SearchState.elsewhereLeftOut]).
+     */
+    private fun rankedFor(
+        s: SearchState,
+        query: String,
+        text: String,
+        area: SearchArea,
+        a: Answers,
+        marked: List<SearchResult>,
+    ): Pair<List<SearchResult>, Boolean> {
+        val byDefault =
+            s.scope == SearchScope.AreaFirst && !s.fittedElsewhere && listsAreaByDefault(query, area.view != null, s.scopePickedFor)
+        if (!byDefault) return ranked(text, area, a, s.scope) to false
+        val both = ranked(text, area, a, SearchScope.AreaFirst)
+        val inArea = ranked(text, area, a, SearchScope.ThisArea)
+        // The rows "Search this area" keeps of the area before are no place in this one.
+        if (inArea.isEmpty() && marked.none { it.liesIn(area) }) return both to false
+        return inArea to both.any { it.inView == false }
+    }
+
     /** Asks both sources; the list updates as each answers. */
     private suspend fun run(
         text: String,
@@ -625,6 +703,7 @@ class SearchController(
                     mapMovedSinceAsked = false,
                     scopePickedFor = null,
                     markedArea = area,
+                    fittedElsewhere = false,
                 )
             } else {
                 it
@@ -635,12 +714,15 @@ class SearchController(
             var listed: Shown? = null
             _state.update {
                 if (!it.stillFor(query)) return@update it
-                val now = Shown(text, area, a, ranked(text, area, a, it.scope))
+                // The marks of another text's search are no places of this one.
+                val marked = if (it.resultsQuery.trim() == query.trim()) it.marked else emptyList()
+                val (results, elsewhereLeftOut) = rankedFor(it, query, text, area, a, marked)
+                val now = Shown(text, area, a, results)
                 listed = now
                 it.copy(
                     results = now.results,
-                    // The marks of another text's search are no places of this one.
-                    marked = if (it.resultsQuery.trim() == query.trim()) it.marked else emptyList(),
+                    marked = marked,
+                    elsewhereLeftOut = elsewhereLeftOut,
                     resultsQuery = query,
                     photon = a.photon.state,
                     pinakes = a.pinakes.state,
@@ -878,4 +960,21 @@ internal fun markedRows(
     return (kept + added)
         .sortedBy { (_, at) -> distanceMeters(area.centre, at) }
         .map { (p, _) -> p.copy(inView = if (area.view != null) true else null) }
+}
+
+/**
+ * A search for [query] lists This area while the user picked no scope ([SearchState.listedScope]):
+ * a kind of place, searched knowing the map's view ([viewKnown]), with no chip tapped for its
+ * answers ([scopePickedFor]).
+ */
+internal fun listsAreaByDefault(
+    query: String,
+    viewKnown: Boolean,
+    scopePickedFor: String?,
+): Boolean = viewKnown && scopePickedFor != query.trim() && searchCategoryOf(query) != null
+
+/** True when the place lies in the view of [area], or [area] is not known (a mark listed before the map moved). */
+private fun SearchResult.liesIn(area: SearchArea?): Boolean {
+    val view = area?.view ?: return true
+    return place.point?.let(view::contains) == true
 }

@@ -488,7 +488,8 @@ class SearchScreenshotTest {
     /** The user stands in the middle of the old town's view. */
     private val oldTown = GeoPoint(47.3725, 8.544)
 
-    private val inArea =
+    /** "cafe" searched, no chip tapped: a kind of place, so This area once one is in view (SearchState.listedScope). */
+    private val cafeSearch =
         SearchState(
             mode = SearchMode.Results,
             query = "cafe",
@@ -498,6 +499,9 @@ class SearchScreenshotTest {
             pinakes = SourceState.Answered,
             resultsViewKnown = true,
         )
+
+    /** This area unpicked over "cafe": the cafés in view, then those elsewhere, as a search for a name lists them. */
+    private val inArea = cafeSearch.copy(scopePickedFor = "cafe")
 
     @Test
     fun inAreaPhoneLight() = capture("search-in-area", Device.Phone, dark = false) { Map(inArea, userLocation = oldTown) }
@@ -524,7 +528,7 @@ class SearchScreenshotTest {
     @Test
     fun noneInAreaPhoneLight() =
         capture("search-none-in-area", Device.Phone, dark = false) {
-            Map(inArea.copy(mode = SearchMode.Editing, results = cafes.drop(4)), userLocation = oldTown)
+            Map(cafeSearch.copy(mode = SearchMode.Editing, results = cafes.drop(4)), userLocation = oldTown)
         }
 
     /** The map panned after the old town's cafés came in: "Search this area" under the bar. */
@@ -546,8 +550,11 @@ class SearchScreenshotTest {
     fun thisAreaLargeFontPhoneLight() =
         capture("search-this-area", Device.Phone, dark = false, largeFont = true) { Map(movedFromArea, userLocation = oldTown) }
 
-    /** "This area" picked: only the four cafés in the old town's view. */
-    private val onlyInArea = inArea.copy(scope = SearchScope.ThisArea, results = cafes.take(4))
+    /**
+     * "cafe" lists This area, as if picked: only the four cafés in the old town's view, the others
+     * elsewhere left out.
+     */
+    private val onlyInArea = cafeSearch.copy(results = cafes.take(4), elsewhereLeftOut = true)
 
     @Test
     fun scopeThisAreaPhoneLight() =
@@ -596,16 +603,17 @@ class SearchScreenshotTest {
         device: Device,
         dark: Boolean,
     ) = capture("search-category-nothing-listed", device, dark) {
-        Map(inArea.copy(results = emptyList()), userLocation = oldTown)
+        Map(cafeSearch.copy(results = emptyList()), userLocation = oldTown)
     }
 
     /**
-     * A kind of place Photon lists one of in view: the places the map marks there (from its tiles, with
-     * no address) follow it under "In this area", nearest the centre first, before "Elsewhere".
+     * A kind of place Photon lists one of in view: This area lists it, then the places the map marks
+     * there (from its tiles, with no address), nearest the centre first; the cafés elsewhere are left out.
      */
     private val marked =
-        inArea.copy(
-            results = cafes.drop(1).take(1) + cafes.drop(4),
+        cafeSearch.copy(
+            results = cafes.drop(1).take(1),
+            elsewhereLeftOut = true,
             marked =
                 listOf(
                     Triple(901L, "Café Henrici", GeoPoint(47.37275, 8.54405)),
