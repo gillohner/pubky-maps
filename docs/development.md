@@ -131,7 +131,9 @@ re-run: re-running a job deletes the earlier attempt's artifacts, while each att
 - A tap that opens a page goes through `tap_to` (`scripts/ci/emulator-lib.sh`): when a read after
   the tap dismissed another app's "isn't responding" dialog and the page still did not open, the row
   or button is tapped again, as the tap may have fallen on the dialog. `scripts/ci/emulator-lib-check.py`
-  checks this against a fake adb.
+  checks this against a fake adb. The sign-in probe and the Synonym-blocked test do the same through
+  `Device.tap_to` (`scripts/ci/emulator.py`), checked by `scripts/ci/emulator-check.py`; the
+  Synonym-blocked test's Bookmark tap is a choice and is not tapped again.
 
 ### Links (`scripts/ci/emulator-links.sh`)
 

@@ -194,14 +194,12 @@ def main():
     dev.check_alive("degraded banner")
     log("the banner names the missing part; the map stays")
 
-    dev.tap("Settings")
-    if dev.wait_for(NAME, 20) is None:
+    if dev.tap_to("Settings", NAME, 20) is None:
         dev.fail("Settings does not show the signed-in user from the cache")
     if dev.wait_for("homeserver unreachable", 5, exact=False) is None:
         dev.fail("the Settings account row does not say the homeserver is unreachable")
     dev.screenshot("settings")
-    dev.tap(NAME)
-    if dev.wait_for("Your homeserver can't be reached. Showing this phone's copy.", 20) is None:
+    if dev.tap_to(NAME, "Your homeserver can't be reached. Showing this phone's copy.", 20) is None:
         dev.fail("the Account page does not say it shows saved data")
     nodes = dev.dump("account")
     shown = dev.texts(nodes)

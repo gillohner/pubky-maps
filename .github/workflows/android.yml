@@ -119,6 +119,7 @@ jobs:
           python3 -I scripts/ci/gradle-advisories-check.py
           python3 -I scripts/ci/merge-main-check.py
           python3 -I scripts/ci/emulator-lib-check.py
+          python3 -I scripts/ci/emulator-check.py
           python3 -I scripts/ci/update-probe-check.py
           python3 -I scripts/ci/rust-licences-check.py
       # The screenshot run's reference check and the pruning of Roborazzi's copy hang on Roborazzi's
