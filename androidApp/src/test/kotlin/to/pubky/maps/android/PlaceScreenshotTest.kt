@@ -377,6 +377,7 @@ class PlaceScreenshotTest {
                 credits = routeCredits(ServerDefaults.lists, null),
                 onFromYourLocation = {},
                 onStart = {},
+                onChooseStart = {},
             ),
     )
 

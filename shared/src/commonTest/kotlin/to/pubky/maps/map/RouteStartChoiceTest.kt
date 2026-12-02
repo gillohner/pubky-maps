@@ -13,6 +13,7 @@ import to.pubky.maps.routing.RouteAnswer
 import to.pubky.maps.routing.RouteStart
 import to.pubky.maps.routing.Routing
 import to.pubky.maps.routing.TravelMode
+import to.pubky.maps.search.SearchResult
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -106,6 +107,18 @@ class RouteStartChoiceTest {
         assertEquals(
             MyLocationStep.RequestPermission,
             directionsLocationStep(fromChosenStart = false, off, trackingUnavailable = false, hasFix = false),
+        )
+    }
+
+    @Test
+    fun aSearchResultIsTheStartAtItsPointUnderItsNameAndElement() {
+        val station = OsmId(OsmType.Node, 3_000_000)
+        val result =
+            SearchResult(PlaceRef("osm:node/3000000", "Zürich HB", GeoPoint(47.378, 8.540), osm = station, source = PlaceSource.Photon))
+        assertEquals(RouteStart("osm:node/3000000", GeoPoint(47.378, 8.540), "Zürich HB", station), routeStartOf(result))
+        // A web page no source placed: no route starts there.
+        assertNull(
+            routeStartOf(SearchResult(PlaceRef("https://example.invalid/", "A page", null, osm = null, source = PlaceSource.Pinakes))),
         )
     }
 }

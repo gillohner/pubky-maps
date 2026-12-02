@@ -18,7 +18,7 @@ import java.util.Locale
  * Android backup. [viewer] is the signed-in user's pubky id (null when signed out), for Pinakes'
  * friends ranking; [health] gets search's outages for the map's degraded line; [offline] answers
  * from the offline maps' places when Photon cannot be reached; [hours] gives results the opening
- * hours the offline areas keep. Create it once per process.
+ * hours the offline areas keep. The route card's start search asks the same sources. Create it once per process.
  */
 fun androidSearchServices(
     context: Context,
@@ -47,6 +47,10 @@ fun androidSearchServices(
         )
     // The controller's state lives on the main thread; requests run on Ktor's own IO threads.
     val controllerScope = CoroutineScope(scope.coroutineContext + Dispatchers.Main.immediate)
-    val controller = SearchController(search, recents, controllerScope, viewer = viewer, health = health, offline = offline, hours = hours)
-    return SearchServices(controller, recents)
+
+    fun controller(health: ServiceHealth?) =
+        SearchController(search, recents, controllerScope, viewer = viewer, health = health, offline = offline, hours = hours)
+    // The start search's page covers the map and says itself when search is offline; closing it would
+    // also tell the map's line that search is back while the map's own search still fails.
+    return SearchServices(controller(health), recents, start = controller(health = null))
 }

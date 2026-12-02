@@ -551,6 +551,9 @@ fun MapRoute(
             startDirections.again(waiting)
         }
     }
+    // The route card's start search is open (Choose start); kept on rotation, as the search's own text is.
+    var choosingStart by rememberSaveable { mutableStateOf(false) }
+    val startController = search?.start
     val directionsUi =
         if (directions != null && directionsState != null && startDirections != null) {
             DirectionsUi(
@@ -592,6 +595,14 @@ fun MapRoute(
                     directions.leaveStart()
                     startDirections.again(directionsState)
                 },
+                onChooseStart =
+                    startController?.let { controller ->
+                        {
+                            controller.close()
+                            controller.startEditing()
+                            choosingStart = true
+                        }
+                    },
                 onStart = {
                     val fix = locationState.lastLocation
                     directions.startGuidance(
@@ -709,6 +720,24 @@ fun MapRoute(
                 onVoiceChange = onVoiceGuidanceChange,
             )
         }
+    // After the place page and the map's search: its Back (close the start search) is composed last.
+    val startSearch =
+        if (search != null && startController != null && directions != null) {
+            rememberStartSearch(
+                controller = startController,
+                recents = search.recents,
+                directions = directions,
+                open = directionsState?.takeIf { it.placeUri == shown?.place?.uri },
+                choosing = choosingStart,
+                onDone = { choosingStart = false },
+                mapState = mapState,
+                userLocation = locationState.lastLocation?.position?.let { GeoPoint(it.latitude, it.longitude) },
+                // Places from the offline maps are the map's own data, as for the map's search.
+                creditsFor = { if (it.offlineMaps == SourceState.Answered) servers.mapAttribution() else servers.searchAttribution() },
+            )
+        } else {
+            null
+        }
     // The area on screen goes offline in the style on screen and the other theme's of the same server.
     val areaPicker =
         offline?.let {
@@ -769,6 +798,7 @@ fun MapRoute(
         onUncoveredMap = { room -> uncoveredMap = room?.let { r -> shown?.place?.uri?.let { it to r } } },
         onSheetAtTop = { sheetAtTop = it },
         guidance = guidance,
+        startSearch = startSearch,
         layers =
             photoLayer?.let { layer ->
                 MapLayersUi(

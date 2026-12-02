@@ -69,7 +69,15 @@ data class DirectionsUi(
     val onFromYourLocation: () -> Unit,
     /** The found route guides the user ([DirectionsController.startGuidance]); null: the card has no Start. */
     val onStart: (() -> Unit)? = null,
+    /**
+     * Opens the search for another start ([DirectionsController.routeFrom]), or for another end once
+     * the directions are swapped; null: the card has no Choose start.
+     */
+    val onChooseStart: (() -> Unit)? = null,
 )
+
+/** "Choose start", or "Choose destination" once the directions go back from the place: what the start search picks. */
+fun chooseStartText(directions: Directions): String = if (directions.reversed) "Choose destination" else "Choose start"
 
 /** "18 min", "1 h 5 min", "2 h": a route's time, at least a minute. */
 fun durationText(seconds: Double): String {
@@ -177,7 +185,8 @@ fun routeStatusText(directions: Directions): String? =
  * its steps ([RouteStepList]), or what stands in its way; the routing server's credits under a found
  * route. A step tapped in the list shows above the button with the
  * way to the previous and the next one ([StepPreview]). Directions from a chosen start
- * ([Directions.from]) have a button that starts them from the user's position again.
+ * ([Directions.from]) have a button that starts them from the user's position again; with
+ * [DirectionsUi.onChooseStart] a button opens the search for another start.
  */
 @Composable
 fun DirectionsCard(
@@ -251,30 +260,35 @@ fun DirectionsCard(
             val settings = ui.onOpenSettings
             val turnOn = ui.onTurnOnLocation
             val underStatus = Modifier.offset(x = (-12).dp)
-            when {
-                reason == NoLocationReason.AccessOff && settings != null -> {
-                    TextButton(onClick = settings, modifier = underStatus) { Text("Allow location") }
-                }
+            val found = directions.status as? RouteStatus.Found
+            val chooseStart = ui.onChooseStart
+            // The row of the route's own buttons, under its time; without one (no route, no chosen
+            // start), Choose start sits beside the status's buttons instead of a row of its own.
+            val routeRow = found != null || directions.from != null
+            FlowRow(underStatus, itemVerticalAlignment = Alignment.CenterVertically) {
+                when {
+                    reason == NoLocationReason.AccessOff && settings != null -> {
+                        TextButton(onClick = settings) { Text("Allow location") }
+                    }
 
-                reason == NoLocationReason.AccessNotAllowed -> {
-                    TextButton(onClick = ui.onRetry, modifier = underStatus) { Text("Allow location") }
-                }
+                    reason == NoLocationReason.AccessNotAllowed -> {
+                        TextButton(onClick = ui.onRetry) { Text("Allow location") }
+                    }
 
-                reason == NoLocationReason.LocationOff && turnOn != null -> {
-                    FlowRow(underStatus) {
+                    reason == NoLocationReason.LocationOff && turnOn != null -> {
                         TextButton(onClick = turnOn) { Text("Turn on location") }
                         TextButton(onClick = ui.onRetry) { Text("Try again") }
                     }
-                }
 
-                status is RouteStatus.NoLocation || status == RouteStatus.Unreachable -> {
-                    TextButton(onClick = ui.onRetry, modifier = underStatus) { Text("Try again") }
-                }
+                    status is RouteStatus.NoLocation || status == RouteStatus.Unreachable -> {
+                        TextButton(onClick = ui.onRetry) { Text("Try again") }
+                    }
 
-                else -> {}
+                    else -> {}
+                }
+                if (chooseStart != null && !routeRow) ChooseStartButton(directions, chooseStart)
             }
-            val found = directions.status as? RouteStatus.Found
-            if (found != null || directions.from != null) {
+            if (routeRow) {
                 // Outside the live region above: opening the steps is not read out as a new route.
                 Column(Modifier.padding(end = 12.dp)) {
                     val marked = directions.shownStep
@@ -303,11 +317,28 @@ fun DirectionsCard(
                                 Text(if (directions.reversed) "To your location" else "From your location")
                             }
                         }
+                        if (chooseStart != null) ChooseStartButton(directions, chooseStart)
                     }
                     if (found != null) RouteCredits(ui.credits)
                 }
             }
         }
+    }
+}
+
+/**
+ * As Google Maps' start field: the search for the route's start (its end, swapped), to route from a
+ * hotel or a station without opening its page first, also while the position is missing.
+ */
+@Composable
+private fun ChooseStartButton(
+    directions: Directions,
+    onClick: () -> Unit,
+) {
+    TextButton(onClick = onClick) {
+        LabelIcon(AppIcons.Search)
+        Spacer(Modifier.width(8.dp))
+        Text(chooseStartText(directions))
     }
 }
 
