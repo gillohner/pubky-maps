@@ -43,6 +43,7 @@ Format and how to add one: [README](README.md).
 - 2026-11-25 **The header shows one card image with its credit, not a carousel; Pubky photos come further down.** Only the card image has licence credits to show beside it.
 - 2026-11-25 **The card photo's credit is a one-line strip over the image's bottom; the text credit sits with the data credits at the end.** The credits must stay but should not interrupt the page; CC BY-SA asks for author, licence and source, not their place.
 - 2026-11-25 **Collection rows on a place page stay plain text, without a chevron.** A chevron would promise a screen that is not there.
+- 2026-12-02 **Every tap on the place page tells TalkBack what it does, and the hours row also says whether the week is shown, as the licence rows in Settings do.** TalkBack said only "double-tap to activate" on the rows, photos and credits, read the chevron's words after the row's, and never called the pills and tiles buttons.
 
 ## Kept copy and points
 

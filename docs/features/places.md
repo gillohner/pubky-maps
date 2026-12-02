@@ -55,6 +55,12 @@ the whole screen. On a wide screen it is a panel beside the map.
 
 Each part loads on its own and is hidden while it has nothing.
 
+With TalkBack, a tap on the opening hours says "Show the week" or "Hide the week" and the row says
+"Expanded" or "Collapsed". The phone, website and email rows say "Call", "Open the website" and
+"Write an email". When signed in, the Tag pills, "Add tag" and "Add photo" are buttons; a sent photo
+is a button that says "Open the photo", and "More posts" is a button. A credit line says "Open the
+licence", or "Open the source" when it has no licence page.
+
 ### Actions
 
 The page has Directions, Start here, Share and Open in. Open in lists the apps switched on in
