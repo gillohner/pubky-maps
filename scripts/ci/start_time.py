@@ -4,7 +4,10 @@ window drawn) and "Fully drawn" (the app's reportFullyDrawn, called once the map
 whole view). Prints both as a GitHub notice, or an error when the map took longer than the budget.
 
 Exit 0: within the budget. 1: over the budget. 3: no start in the log, or the last start has not
-reported its map yet (call again later; the caller fails when it never comes). Checked by scripts/ci/start-time-check.py.
+reported its map yet. 4: no such start or map yet, and the app's last "PubkyMapsMap: map drawn" line (written as it calls
+reportFullyDrawn) has no "Fully drawn" line after it. Call
+again later on 3 and 4; the caller fails when the line never comes, and 4 then says that the app did
+report its map. Checked by scripts/ci/start-time-check.py.
 
 Usage: start_time.py <logcat file> <package> <name of the start> <budget for the map in ms>
 """
@@ -23,9 +26,17 @@ def millis(text):
     return (((days * 24 + hours) * 60 + minutes) * 60 + seconds) * 1000 + ms
 
 
+# The app's own line as its map has drawn (MainActivity), before Android's "Fully drawn".
+APP_DRAWN = re.compile(r" PubkyMapsMap: map drawn")
+
+
+def start_lines(package):
+    return re.compile(rf"(Displayed|Fully drawn) {re.escape(package)}/\S+(?: for user \d+)?: \+(\S+)")
+
+
 def last_start(lines, package):
     """(window ms, map ms or None) of the last start of package's activities, or None."""
-    line = re.compile(rf"(Displayed|Fully drawn) {re.escape(package)}/\S+(?: for user \d+)?: \+(\S+)")
+    line = start_lines(package)
     start = None
     for text in lines:
         m = line.search(text)
@@ -38,11 +49,28 @@ def last_start(lines, package):
     return start
 
 
+def app_map_unreported(lines, package):
+    """Whether the app's last "map drawn" line has no "Fully drawn" line of package after it: the app
+    reported a map that Android did not log. Read on its own, as Android may write the start's
+    "Displayed" after the app's line or not at all."""
+    line = start_lines(package)
+    unreported = False
+    for text in lines:
+        if APP_DRAWN.search(text):
+            unreported = True
+        else:
+            m = line.search(text)
+            if m and m.group(1) == "Fully drawn":
+                unreported = False
+    return unreported
+
+
 def main(path, package, name, budget):
     with open(path, errors="replace") as log:
-        start = last_start(log, package)
+        lines = log.readlines()
+    start = last_start(lines, package)
     if start is None or start[1] is None:
-        return 3
+        return 4 if app_map_unreported(lines, package) else 3
     window, drawn = start
     said = f"start {name}: window after {window} ms, map drawn after {drawn} ms (budget {budget} ms)"
     if drawn > budget:

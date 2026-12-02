@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Checks scripts/ci/start_time.py on logcat lines as Android 15 writes them: the last start counts,
-its map must come after its own window, a start without a map (or no start yet) waits, and the budget fails a slow map.
+its map must come after its own window, a start without a map (or no start yet) waits, and the budget fails a slow map;
+the app's own "map drawn" line of the last start tells a missing "Fully drawn" from a map that did not draw.
 CI: android.yml, build job.
 
 Usage: start-time-check.py
@@ -46,6 +47,18 @@ expect(start_time.last_start(first + restart[:1], pkg) == (2226, None), "a start
 other = [displayed.format("com.android.settings", "500ms"), drawn.format("com.android.settings", "600ms")]
 expect(start_time.last_start(first + other, pkg) == (3558, 8120), "another app's lines counted")
 expect(start_time.last_start(restart[1:], pkg) is None, "a map report without a start counted")
+# The app's line as it reports its map (MainActivity's reportMapDrawn), as logcat writes it.
+app_drawn = "11-26 06:42:31.110  4321  4321 I PubkyMapsMap: map drawn: its first whole view, reporting it fully drawn"
+unreported = start_time.app_map_unreported
+expect(not unreported(first, pkg), "no app line")
+expect(not unreported(first[:1] + [app_drawn] + first[2:], pkg), "the app's line with Android's after it")
+expect(unreported(first[:1] + [app_drawn], pkg), "the app's line without Android's")
+expect(unreported([app_drawn], pkg), "the app's line with no Displayed line")
+# A restart whose app line came before its Displayed line, after the first start's map.
+expect(unreported(first + [app_drawn] + restart[:1], pkg), "the restart's app line before its window")
+expect(not unreported(first + [app_drawn] + restart, pkg), "the restart's app line with its map")
+# Another app's "Fully drawn" does not report ours.
+expect(unreported([app_drawn, other[1]], pkg), "another app's Fully drawn counted")
 
 
 def run(lines, budget):
@@ -64,6 +77,13 @@ code, out = run(first, 8000)
 expect(code == 1 and out.startswith("::error::"), f"over budget: {code} {out}")
 code, out = run(first + restart[:1], 10000)
 expect(code == 3 and out == "", f"map not drawn yet: {code} {out!r}")
+# The app reported its map, Android has not written its line (yet): wait, and say so if it never comes.
+code, out = run(first + restart[:1] + [app_drawn], 10000)
+expect(code == 4 and out == "", f"the app's map without Android's line: {code} {out!r}")
+code, out = run([app_drawn], 10000)
+expect(code == 4 and out == "", f"the app's map with no Displayed line: {code} {out!r}")
+code, out = run(first[:1] + [app_drawn] + first[2:], 10000)
+expect(code == 0 and "8120 ms" in out, f"Android's line after the app's: {code} {out}")
 # A log read that failed or came too early: ask again.
 code, out = run(["I MapLibre: noise"], 10000)
 expect(code == 3 and out == "", f"no start: {code} {out!r}")

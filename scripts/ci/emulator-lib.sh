@@ -1,9 +1,14 @@
 #!/usr/bin/env bash
 # Helpers for emulator checks. The caller sets $out (where dumps and screenshots go) and $pkg.
 
+# Fails the check with $*, saving the log. The app's last lines go into the job log too (app_log.py): a
+# re-run of the job deletes this attempt's artifacts, the job log of every attempt stays.
 fail() {
     echo "::error::$*"
     adb logcat -d > "$out/logcat.txt" || true
+    echo "::group::The app's last log lines"
+    python3 -I "$(dirname "${BASH_SOURCE[0]}")/app_log.py" "$out/logcat.txt" "$pkg" || true
+    echo "::endgroup::"
     exit 1
 }
 

@@ -32,17 +32,21 @@ first_start_budget_ms=45000
 restart_budget_ms=20000
 
 # Prints the last start's times from Android's "Displayed" and "Fully drawn" lines (start_time.py) and
-# fails when its map took longer than $2 ms; waits up to a minute for the map. $1 names the start.
+# fails when its map took longer than $2 ms; waits up to a minute for the map. $1 names the start. When
+# no "Fully drawn" line comes, the failure says whether the app logged its map drawn (it calls
+# reportFullyDrawn then, so Android dropped the report) or not (MapLibre never went idle with a style
+# from the list in place).
 check_start_time() {
     local status=3
     for _ in $(seq 1 30); do
-        adb logcat -d | grep -E "Displayed |Fully drawn " > "$out/start-$1.txt" || true
+        adb logcat -d | grep -E "Displayed |Fully drawn | PubkyMapsMap: map drawn" > "$out/start-$1.txt" || true
         status=0
         python3 -I "$here/start_time.py" "$out/start-$1.txt" "$pkg" "$1" "$2" || status=$?
-        [ "$status" = 3 ] || break
+        [ "$status" = 3 ] || [ "$status" = 4 ] || break
         sleep 2
     done
-    [ "$status" = 3 ] && fail "no \"Displayed\" and \"Fully drawn\" lines of the $1 start of $pkg after a minute; see start-$1.txt"
+    [ "$status" = 4 ] && fail "the app logged its map of the $1 start drawn, but Android wrote no \"Fully drawn\" line for it after a minute; see start-$1.txt"
+    [ "$status" = 3 ] && fail "no \"Displayed\" and \"Fully drawn\" lines of the $1 start of $pkg after a minute, and the app did not log its map drawn; see start-$1.txt"
     [ "$status" = 0 ] || fail "the map of the $1 start took longer than its budget; see start-$1.txt"
 }
 

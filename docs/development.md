@@ -104,6 +104,12 @@ The `emulator-smoke` job of `.github/workflows/android.yml` runs, in order: the 
 sign-in probe, the links, search, place, Pubky places and offline tests. Separate jobs run the
 Synonym-blocked test and the update probe.
 
+A check of the bash emulator tests that fails through `fail` (`emulator-lib.sh`) saves the log as
+`logcat.txt` in the job's artifact and prints into the job log, in the group "The app's last log
+lines" (`scripts/ci/app_log.py`): the app's last log lines (StrictMode's reports left out),
+Android's last lines about its starts, and any app's ANR with its reason. Read them there after a
+re-run: re-running a job deletes the earlier attempt's artifacts, while each attempt's job log stays.
+
 ### Smoke test (`scripts/ci/emulator-smoke.sh`)
 
 - The map draws, Settings opens, back returns.
@@ -115,7 +121,9 @@ Synonym-blocked test and the update probe.
 - Start time: the app calls `reportFullyDrawn` once the map has drawn its first whole view (MapLibre
   idle with a style from the list). The test reads Android's "Displayed" and "Fully drawn" times of
   the first start and of a restart (`scripts/ci/start_time.py`), and fails when the map took longer
-  than the budget set in `emulator-smoke.sh`.
+  than the budget set in `emulator-smoke.sh`. The app logs `PubkyMapsMap: map drawn` as it calls
+  `reportFullyDrawn`, so when no "Fully drawn" line comes the failure says whether the app saw its
+  map drawn (Android dropped the report) or not (MapLibre never went idle with a style in place).
 - A tap that opens a page goes through `tap_to` (`scripts/ci/emulator-lib.sh`): when a read after
   the tap dismissed another app's "isn't responding" dialog and the page still did not open, the row
   or button is tapped again, as the tap may have fallen on the dialog. `scripts/ci/emulator-lib-check.py`
