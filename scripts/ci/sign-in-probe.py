@@ -109,6 +109,7 @@ def main():
     if dev.tap_to("Sign in with Pubky Ring", "Sign in with Pubky", 15) is None:
         dev.fail("the account page did not open")
     dev.screenshot("account")
+
     def not_on_phone(nodes):
         return dev.find(nodes, "Pubky Ring is not on this phone", exact=False) is not None
 
