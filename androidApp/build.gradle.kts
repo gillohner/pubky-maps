@@ -306,6 +306,92 @@ roborazzi {
     outputDir.set(layout.projectDirectory.dir("screenshots"))
 }
 
+// Roborazzi copies the reference folder into this one after each test run and never removes a file
+// from it; when the test task does not run (up to date or from the build cache) it copies this folder
+// back into androidApp/screenshots. A reference that was deleted came back from here and got committed
+// again. Emptied before every test run, it holds the references of that run only.
+val roborazziIntermediateDir = layout.buildDirectory.dir("intermediates/roborazzi")
+tasks.withType<Test>().configureEach {
+    doFirst { roborazziIntermediateDir.get().asFile.deleteRecursively() }
+}
+
+/**
+ * Fails when androidApp/screenshots holds a PNG that no screenshot test captured in the last verify or
+ * record run (scripts/ci/screenshot_references.py): a reference no test takes anymore is deleted, not
+ * kept or committed.
+ */
+abstract class CheckScreenshotReferences
+    @Inject
+    constructor(
+        private val exec: ExecOperations,
+    ) : DefaultTask() {
+        // Not inputs: the check reads the summary the test run just wrote and always runs.
+        @get:Internal
+        abstract val summary: RegularFileProperty
+
+        @get:Internal
+        abstract val screenshots: DirectoryProperty
+
+        @get:Internal
+        abstract val script: RegularFileProperty
+
+        @TaskAction
+        fun check() {
+            exec.exec {
+                commandLine(
+                    "python3",
+                    "-I",
+                    script.get().asFile.path,
+                    summary.get().asFile.path,
+                    screenshots.get().asFile.path,
+                )
+            }
+        }
+    }
+
+// A run of some tests captures only theirs, so every other reference would count: the check is
+// skipped when the command line has --tests for any task.
+val someTestsOnly =
+    gradle.startParameter.taskRequests.any { request ->
+        request.args.any { it == "--tests" || it.startsWith("--tests=") }
+    }
+val roborazziSummary = layout.buildDirectory.file("test-results/roborazzi/directDebug/results-summary.json")
+val screenshotReferencesScript = rootProject.layout.projectDirectory.file("scripts/ci/screenshot_references.py")
+
+interface InjectedExec {
+    @get:Inject
+    val exec: ExecOperations
+}
+
+// The emptying above works only when the test task runs. In a record run the reference folder is not
+// a test input, so after a reference was deleted the test stays up to date (or comes from the build
+// cache) and Roborazzi's finalize task copies the deleted file back from its copy. Before that copy,
+// every PNG of the copy that the run's results summary does not list is deleted from it. That also
+// holds in a run with --tests: the copy back never deletes from androidApp/screenshots. A pruned copy is
+// a changed test output, so the following runs take the test from the build cache and prune again
+// until the test runs for another reason.
+tasks.named { it == "finalizeTestRoborazziDirectDebug" }.configureEach {
+    val exec = objects.newInstance<InjectedExec>().exec
+    val script = screenshotReferencesScript
+    val summary = roborazziSummary
+    val copy = roborazziIntermediateDir
+    doFirst {
+        exec.exec {
+            commandLine("python3", "-I", script.asFile.path, "--prune", summary.get().asFile.path, copy.get().asFile.path)
+        }
+    }
+}
+val checkScreenshotReferences =
+    tasks.register<CheckScreenshotReferences>("checkScreenshotReferences") {
+        summary.set(roborazziSummary)
+        screenshots.set(layout.projectDirectory.dir("screenshots"))
+        script.set(screenshotReferencesScript)
+        onlyIf("all tests ran") { !someTestsOnly }
+        mustRunAfter("testDirectDebugUnitTest", "restoreOutputDirRoborazziDirectDebug", "finalizeTestRoborazziDirectDebug")
+    }
+val screenshotRuns = setOf("verifyRoborazziDirectDebug", "recordRoborazziDirectDebug", "verifyAndRecordRoborazziDirectDebug")
+tasks.named { it in screenshotRuns }.configureEach { finalizedBy(checkScreenshotReferences) }
+
 dependencies {
     implementation(project(":shared"))
     implementation(libs.androidx.activity.compose)
