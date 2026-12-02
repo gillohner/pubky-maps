@@ -28,7 +28,8 @@ world.
 The app draws the base map's own points of interest from lower zooms than the styles do. Which
 layers hold points of interest is read once the style is in place. When that read fails while the
 style stays in place, it is made again each time the map comes to rest, so the highlights and the
-points of interest the app adds come back without another style.
+points of interest the app adds come back without another style. A rest while the read runs counts:
+a read that fails then is made again as soon as it ends, without the user moving the map.
 
 ### OpenFreeMap Liberty (light, OpenMapTiles tiles)
 
@@ -98,9 +99,10 @@ The other Pubky places stay teal dots.
 How it works: `map/MapPubkyPois.kt` asks the base map's loaded tiles which of the Pubky places
 they hold. It uses MapLibre's `querySourceFeatures` on the style's point-of-interest layer, or on
 its schema's layer when the style draws none, by the tile feature id `osm id × 10 + kind`. It does
-this each time the map is idle from zoom 12, and draws those places from the base map's own
-source, filtered by those ids. Below zoom 14 the highlights go under the style's lowest layer of
-place names; from 14 over every layer.
+this each time the map is idle from zoom 12, and once more when the map came to rest while its
+first read ran, since the tiles drawn then may hold more of them. It draws those places from the
+base map's own source, filtered by those ids. Below zoom 14 the highlights go under the style's
+lowest layer of place names; from 14 over every layer.
 
 ## Taps on the map
 

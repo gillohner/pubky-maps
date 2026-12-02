@@ -18,9 +18,13 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.buffer
+import kotlinx.coroutines.flow.channelFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.emitAll
@@ -28,8 +32,8 @@ import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.flow.transformLatest
+import kotlinx.coroutines.launch
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonPrimitive
@@ -172,11 +176,12 @@ internal fun TrackPubkyPois(
 
 /**
  * Which of the places the tiles hold as a point of interest ([read]), asked at once, again each time
- * the map is [idle] (its tiles drawn), and each time the places or the zoom band change; none
- * below [POI_HIGHLIGHT_MIN_ZOOM]. Zoomed out under [POI_HIGHLIGHT_OVER_PLACE_NAMES_ZOOM], none until
- * the map is next idle: the tiles of 14 still loaded mid-gesture hold the cafés and museums the
- * tiles of 13 do not, which the highlights there could not draw, so their places are dots again at
- * once, and the stations highlighted again once the map rests.
+ * the map is [idle] (its tiles drawn; also when it came to rest during the first read,
+ * [nowAndOnEach]), and each time the places or the zoom band change; none below
+ * [POI_HIGHLIGHT_MIN_ZOOM]. Zoomed out under [POI_HIGHLIGHT_OVER_PLACE_NAMES_ZOOM], none until the
+ * map is next idle: the tiles of 14 still loaded mid-gesture hold the cafés and museums the tiles of
+ * 13 do not, which the highlights there could not draw, so their places are dots again at once, and
+ * the stations highlighted again once the map rests.
  */
 @OptIn(ExperimentalCoroutinesApi::class)
 internal fun poisFoundOf(
@@ -196,7 +201,7 @@ internal fun poisFoundOf(
                 last = zoom
                 if (zoom == PoiZoom.None || settling) emit(emptyMap())
                 if (zoom == PoiZoom.None) return@transformLatest
-                (if (settling) idle else idle.onStart { emit(Unit) }).collect {
+                (if (settling) idle else idle.nowAndOnEach()).collect {
                     settling = false
                     emit(read(now))
                 }
@@ -211,8 +216,10 @@ internal fun poisFoundOf(
  * style stays in place (null: the map could not list its layers) is read again each time the map is
  * next [idle], until one succeeds or another style comes. One read at a bad moment would otherwise
  * leave that style without highlights and added points of interest, and its street-level photo
- * lines over its labels, until the next style. [idle] is listened to once the first read is made:
- * the map reads its style and sends its events on the main thread, so none comes during that read.
+ * lines over its labels, until the next style. [idle] is listened to before the first read: a read
+ * waits on the map (a layer's properties come through its render loop), so the map can come to
+ * rest while it runs, and a read that fails then is made again at once ([nowAndOnEach]) rather than
+ * after the user next moves the map.
  */
 @OptIn(ExperimentalCoroutinesApi::class)
 internal fun poiBasesOf(
@@ -225,8 +232,21 @@ internal fun poiBasesOf(
             emit(null)
             return@transformLatest
         }
-        idle.onStart { emit(Unit) }.first { read(url).also { emit(it) } != null }
+        idle.nowAndOnEach().first { read(url).also { emit(it) } != null }
     }
+
+/**
+ * Unit at once, then once for each [this] (the map coming to rest) after it, listened to before the
+ * first Unit goes on, so a rest while the collector handles one is kept: several then count as one
+ * ([Channel.CONFLATED]). `onStart { emit(Unit) }` would listen only once the collector handled the
+ * first, so a rest meanwhile would be lost, and the next come only when the user moves the map.
+ */
+internal fun Flow<Unit>.nowAndOnEach(): Flow<Unit> =
+    channelFlow {
+        // Undispatched: listening before the first Unit is sent, whatever order the dispatcher runs them in.
+        launch(start = CoroutineStart.UNDISPATCHED) { collect { send(Unit) } }
+        send(Unit)
+    }.buffer(Channel.CONFLATED)
 
 /** Whose icons to read: the style at [styleUrl], for its sources of points of interest. */
 internal data class IconsAsk(

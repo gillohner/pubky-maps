@@ -1,10 +1,12 @@
 package to.pubky.maps.map
 
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonPrimitive
@@ -253,11 +255,15 @@ class PubkyPoisTest {
     private val station = mapOf(12363833431 to mapOf("class" to "railway", "subclass" to "station"))
     private val cafe = mapOf(2708030951 to mapOf("class" to "cafe", "subclass" to "cafe"))
 
-    /** [poisFoundOf] on a map at [zoom] that reads [tiles] each time it is asked; its answers and asks. */
+    /**
+     * [poisFoundOf] on a map at [zoom] that reads [tiles] each time it is asked; its answers and asks.
+     * A read made while [held] is set takes the tiles of its start and waits for [held] (once).
+     */
     private class FoundPois(
         scope: TestScope,
         zoom: PoiZoom,
         var tiles: Map<Long, Map<String, String>>,
+        var held: CompletableDeferred<Unit>? = null,
     ) {
         val zooms = MutableStateFlow(zoom)
         val places = MutableStateFlow(listOf<MapPlace>())
@@ -269,7 +275,9 @@ class PubkyPoisTest {
             scope.backgroundScope.launch(UnconfinedTestDispatcher(scope.testScheduler)) {
                 poisFoundOf(zooms, places, idle) {
                     asks++
-                    tiles
+                    val read = tiles
+                    held?.also { held = null }?.await()
+                    read
                 }.collect { answers += it }
             }
         }
@@ -302,6 +310,22 @@ class PubkyPoisTest {
         }
 
     @Test
+    fun theMapComingToRestWhileTheFirstReadRunsAsksTheTilesOnceMoreWhenItEnds() =
+        runTest {
+            val held = CompletableDeferred<Unit>()
+            val map = FoundPois(this, PoiZoom.OverPlaceNames, tiles = station, held = held)
+            assertEquals(1, map.asks)
+            // The read waits on the map; meanwhile the café's tile comes in and the map rests, twice.
+            map.tiles = station + cafe
+            map.idle.emit(Unit)
+            map.idle.emit(Unit)
+            held.complete(Unit)
+            // Asked once more as soon as that read ends, not only after the user next moves the map.
+            assertEquals(listOf(station, station + cafe), map.answers)
+            assertEquals(2, map.asks)
+        }
+
+    @Test
     fun underTheZoomOfThePubkyPlacesNoneIsAskedAndZoomingInAsksAtOnce() =
         runTest {
             val map = FoundPois(this, PoiZoom.None, tiles = station)
@@ -320,11 +344,15 @@ class PubkyPoisTest {
             assertEquals(2, map.asks)
         }
 
-    /** [poiBasesOf] on a map whose style reads fail while [failing] is true; its answers and reads by style URL. */
+    /**
+     * [poiBasesOf] on a map whose style reads fail while [failing] is true; its answers and reads by
+     * style URL. A read made while [held] is set waits for [held] and fails (once).
+     */
     private class StyleBases(
         scope: TestScope,
         var failing: Boolean,
     ) {
+        var held: CompletableDeferred<Unit>? = null
         val styles = MutableStateFlow<String?>(null)
         val idle = MutableSharedFlow<Unit>()
         val answers = mutableListOf<PoiBase?>()
@@ -334,7 +362,15 @@ class PubkyPoisTest {
             scope.backgroundScope.launch(UnconfinedTestDispatcher(scope.testScheduler)) {
                 poiBasesOf(styles, idle) { url ->
                     reads += url
-                    if (failing) null else baseOf(url)
+                    val wait = held?.also { held = null }
+                    if (wait != null) {
+                        wait.await()
+                        null
+                    } else if (failing) {
+                        null
+                    } else {
+                        baseOf(url)
+                    }
                 }.collect { answers += it }
             }
         }
@@ -360,6 +396,39 @@ class PubkyPoisTest {
             map.idle.emit(Unit)
             map.idle.emit(Unit)
             assertEquals(3, map.reads.size)
+        }
+
+    @Test
+    fun aStyleReadThatFailedWhileTheMapCameToRestIsReadAgainAtOnce() =
+        runTest {
+            val map = StyleBases(this, failing = false)
+            val held = CompletableDeferred<Unit>()
+            map.held = held
+            map.styles.value = LIBERTY
+            assertEquals(listOf(LIBERTY), map.reads)
+            // The read waits on the map, which comes to rest meanwhile; then the read fails.
+            map.idle.emit(Unit)
+            held.complete(Unit)
+            // Read again at once: the style's sources are there without the user moving the map.
+            assertEquals(listOf(LIBERTY, LIBERTY), map.reads)
+            assertEquals(listOf(null, null, map.baseOf(LIBERTY)), map.answers)
+        }
+
+    @Test
+    fun aRestThatComesBeforeTheFirstUnitIsHandledIsNotLost() =
+        runTest {
+            // The helper on its own: a rest that comes while the collector still handles the first
+            // Unit, before it ever suspends, is kept.
+            val idle = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
+            var units = 0
+            backgroundScope.launch {
+                idle.nowAndOnEach().collect {
+                    units++
+                    if (units == 1) idle.tryEmit(Unit)
+                }
+            }
+            runCurrent()
+            assertEquals(2, units)
         }
 
     @Test

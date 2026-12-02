@@ -40,7 +40,7 @@ Format and how to add one: [README](README.md).
 - 2026-11-27 **A style filter taken into the icon choice has its order comparisons guarded by type.** One feature without a compared property would otherwise fail the whole choice.
 - 2026-11-27 **A Pinakes place's kind uses its type path; places kept offline keep only the leaf type and fall back to the tile's kind.** Adding the path offline needs a migration for a glyph the tile nearly always gives.
 - 2026-11-28 **Highlights start at zoom 12, below 14 under the style's lowest place names; a route, its start and the location dot draw over a station's ring there.** The tiles hold stations, halts and ferry terminals from 12, and zoomed out the names of towns and districts matter more. (Replaces: from zoom 14.)
-- 2026-12-01 **A failed read of the style's point-of-interest sources is read again on each map Idle until it works or the style changes.** One failed read used to leave that style without highlights and added points until the next style.
+- 2026-12-01 **A failed read of the style's point-of-interest sources is read again on each map Idle until it works or the style changes; the map's Idles are listened to before the first read of the sources or of the tiles, so an Idle during that read brings one more read once it ends.** One failed read used to leave that style without highlights and added points until the next style, and both reads wait on the map's render loop, so an Idle during them was lost until the user moved the map. (Replaces: Idles listened to only after the first read, as the reads were taken to never suspend.)
 
 ## Points of interest
 
