@@ -488,6 +488,12 @@ private val SectionTitleStart = 16.dp
 /** Where a [SectionAction]'s icon starts inside it: its text button's padding. */
 private val SectionActionInset = ButtonDefaults.TextButtonContentPadding.calculateStartPadding(LayoutDirection.Ltr)
 
+/** Where a tag pill's or "Add tag"'s leading icon starts: Material's chip with a leading icon, as the Tag page's chips. */
+private val ChipIconStart = 8.dp
+
+/** The gap between a tag pill's or "Add tag"'s leading icon and its words, as Material's chips. */
+private val ChipIconGap = 8.dp
+
 /** A section's add button beside its title ("Write a post", "Add to collection"). */
 @Composable
 private fun SectionAction(
@@ -910,17 +916,19 @@ private fun TagsSection(
                         color = if (tag.mine) colors.primaryContainer else colors.surfaceContainerHigh,
                         contentColor = if (tag.mine) colors.onPrimaryContainer else colors.onSurface,
                     ) {
+                        val waiting = tag.label in pending
                         Row(
-                            Modifier.heightIn(min = 36.dp).padding(horizontal = 12.dp),
+                            Modifier
+                                .heightIn(min = 36.dp)
+                                .padding(start = if (waiting) ChipIconStart else 12.dp, end = 12.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            if (tag.label in pending) {
-                                TextIcon(
+                            if (waiting) {
+                                LabelIcon(
                                     WriteIcons.Pending,
                                     contentDescription = pendingText(writes?.waiting == true, writes?.busy == true),
-                                    size = 14.sp,
                                 )
-                                Spacer(Modifier.width(4.dp))
+                                Spacer(Modifier.width(ChipIconGap))
                             }
                             Text(tag.label, style = MaterialTheme.typography.labelLarge)
                             Spacer(Modifier.width(6.dp))
@@ -939,9 +947,12 @@ private fun TagsSection(
                     border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
                     modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable(onClick = writes.onTag),
                 ) {
-                    Row(Modifier.heightIn(min = 36.dp).padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                        TextIcon(AppIcons.Add, contentDescription = null, size = 16.sp)
-                        Spacer(Modifier.width(4.dp))
+                    Row(
+                        Modifier.heightIn(min = 36.dp).padding(start = ChipIconStart, end = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        LabelIcon(AppIcons.Add)
+                        Spacer(Modifier.width(ChipIconGap))
                         Text("Add tag", style = MaterialTheme.typography.labelLarge)
                     }
                 }

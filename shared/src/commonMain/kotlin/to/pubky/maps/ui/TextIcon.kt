@@ -30,17 +30,19 @@ internal fun TextIcon(
 }
 
 /**
- * The icon beside a button's, chip's or pill's label ("Start", "Share", a tag chip's cross): Material's
- * 18 dp at the normal font size, in sp so at 200 % it is 30 dp beside the 26 dp label instead of
- * staying 18 dp; the same arrow is then as big on the route card's Start as on guidance's Re-centre.
- * The label says what it does, so the icon is decoration (no content description).
+ * The icon beside a button's, chip's or pill's label ("Start", "Share", a tag chip's cross, a waiting
+ * tag's clock): Material's 18 dp at the normal font size, in sp so at 200 % it is 30 dp beside the
+ * 26 dp label instead of staying 18 dp; the same arrow is then as big on the route card's Start as on
+ * guidance's Re-centre. Most labels say what the button does, so the icon is decoration; an icon that
+ * adds a state of its own (the clock: not sent yet) may pass [contentDescription].
  */
 @Composable
 internal fun LabelIcon(
     icon: ImageVector,
     modifier: Modifier = Modifier,
+    contentDescription: String? = null,
 ) {
-    TextIcon(icon, contentDescription = null, size = LABEL_ICON_SIZE, modifier = modifier)
+    TextIcon(icon, contentDescription = contentDescription, size = LABEL_ICON_SIZE, modifier = modifier)
 }
 
 /** [LabelIcon]'s size: Material's 18 dp button icon (`ButtonDefaults.IconSize`), in sp. */
