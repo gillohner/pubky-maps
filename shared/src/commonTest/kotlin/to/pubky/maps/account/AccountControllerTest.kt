@@ -4,6 +4,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
+import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
@@ -499,6 +500,115 @@ class AccountControllerTest {
             val state = assertIs<AccountState.SignedIn>(account.state.value)
             assertEquals(3, core.loads, "the refresh asked for followed the one that failed")
             assertEquals("Ada", state.user.name, "the one that followed read the data")
+            assertEquals(Connection.Online, state.connection)
+            assertEquals(false, state.refreshing)
+        }
+
+    @Test
+    fun aRefreshAfterAChangeFollowsARunningOneWhoseResultRunsBeforeItsJobEnds() =
+        runTest {
+            followsARefreshStillCountedAsRunning(failure = null)
+        }
+
+    @Test
+    fun aRefreshAfterAChangeFollowsARunningOneThatGotAnAnswerItCannotReadWhileItsJobRuns() =
+        runTest {
+            followsARefreshStillCountedAsRunning(failure = CoreFailure.Other("a Tag folder this version cannot read"))
+        }
+
+    /**
+     * A refresh runs when a change asks for another; its result ([failure] or the data) reaches the
+     * queue while its job still counts as active: the refresh asked for follows it all the same.
+     */
+    private suspend fun TestScope.followsARefreshStillCountedAsRunning(failure: CoreFailure?) {
+        secrets.values[SecretStore.SESSION] = "grant-secret"
+        cache.stored = CachedAccount(USER, null, null, emptyList(), emptyList())
+        core.restore = { AccountSession(USER, "homeserver") }
+        val account = controller()
+        account.start()
+        runCurrent()
+        assertEquals(1, core.loads)
+
+        val gate = CompletableDeferred<Unit>()
+        val hold = JobEndHold(backgroundScope.coroutineContext.job)
+        core.listGate = gate
+        core.listFailure = failure
+        core.jobEndHold = hold
+        account.refresh()
+        runCurrent()
+        // Only a refresh after the running one (which read the profile already) can read this.
+        profile(USER, "Ada")
+        account.refreshAfterChange()
+        runCurrent()
+        core.listGate = null
+        gate.complete(Unit)
+        runCurrent()
+
+        assertEquals(true, hold.held?.isActive, "the refresh's job still counts as active")
+        assertEquals(3, core.loads, "the refresh asked for followed while the ended one's job was still active")
+        hold.release.complete(Unit)
+        runCurrent()
+        assertEquals(false, hold.held?.isActive)
+        assertEquals(3, core.loads)
+        val state = assertIs<AccountState.SignedIn>(account.state.value)
+        assertEquals("Ada", state.user.name, "the one that followed read the data")
+        assertEquals(Connection.Online, state.connection)
+        assertEquals(false, state.refreshing)
+    }
+
+    @Test
+    fun aRefreshStartedBeforeAnEndedOnesResultRanStaysTheRunningOne() =
+        runTest {
+            secrets.values[SecretStore.SESSION] = "grant-secret"
+            cache.stored = CachedAccount(USER, null, null, emptyList(), emptyList())
+            core.restore = { AccountSession(USER, "homeserver") }
+            val io = HoldingDispatcher(StandardTestDispatcher(testScheduler))
+            val account = controller(io = io)
+            account.start()
+            runCurrent()
+            assertEquals(1, core.loads)
+
+            // Refresh A runs; the queue is busy storing an edit when A ends, and a refresh asked
+            // before A's result reached the queue starts B once the queue is free, ahead of that result.
+            var gate = CompletableDeferred<Unit>()
+            core.listGate = gate
+            account.refresh()
+            runCurrent()
+            assertEquals(2, core.loads)
+            io.holding = true
+            account.updateCached { it.copy(name = "Ada") }
+            runCurrent()
+            assertTrue(io.held > 0, "the queue is storing the edit")
+            account.refresh()
+            // A reads this tag after its gate; B, held at its gate, does not.
+            core.tagPaths = listOf("/pub/social/v1/tags/a.json")
+            core.files["/pub/social/v1/tags/a.json"] =
+                """{"uri":"https://www.openstreetmap.org/node/1","label":"coffee","created_at":5}""".encodeToByteArray()
+            core.listGate = null
+            gate.complete(Unit)
+            runCurrent()
+            assertEquals(2, core.loads, "nothing started while the queue was busy")
+            gate = CompletableDeferred()
+            core.listGate = gate
+            io.release()
+            runCurrent()
+            assertEquals(3, core.loads, "B started before A's result ran")
+            assertEquals(
+                listOf("coffee"),
+                assertIs<AccountState.SignedIn>(account.state.value).cached.tags.map { it.label },
+                "A's result ran after B started",
+            )
+
+            // A's result ran after B started: B still holds off another refresh, so a change made
+            // now waits for B and follows it once.
+            account.refreshAfterChange()
+            runCurrent()
+            assertEquals(3, core.loads, "the change waits for B")
+            core.listGate = null
+            gate.complete(Unit)
+            runCurrent()
+            assertEquals(4, core.loads, "one refresh followed B")
+            val state = assertIs<AccountState.SignedIn>(account.state.value)
             assertEquals(Connection.Online, state.connection)
             assertEquals(false, state.refreshing)
         }
