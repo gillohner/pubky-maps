@@ -857,7 +857,83 @@ class ApkUpdaterTest {
             advanceUntilIdle()
             updater.install()
             advanceUntilIdle()
-            assertTrue((updater.state.value.dialog as UpdateDialog.NotInstalled).message.contains("no app installer"))
+            val refused = updater.state.value.dialog as UpdateDialog.NotInstalled
+            assertTrue(refused.message, refused.message.contains("no app installer"))
+            // Another download would meet the same phone: only OK.
+            assertEquals(UpdateDialog.NotInstalled.Next.Close, refused.next)
+            assertTrue(platform.handedToInstaller.isEmpty())
+        }
+
+    @Test
+    fun aDownloadThatCannotBeKeptCanBeTriedAgain() =
+        runTest {
+            // A folder holds the APK's name, so the checked download cannot be renamed to it.
+            val inTheWay = File(updatesDir(), "pubky-maps-1001.apk")
+            File(inTheWay, "something").apply { parentFile!!.mkdirs() }.writeText("kept")
+            val platform = FakePlatform(apk).apply { canInstall = true }
+            val updater = updater(platform)
+            Robolectric.buildActivity(Activity::class.java).setup()
+            updater.checkNow()
+            advanceUntilIdle()
+            updater.install()
+            advanceUntilIdle()
+            val refused = updater.state.value.dialog as UpdateDialog.NotInstalled
+            assertEquals("The download could not be kept on this phone, so nothing was installed.", refused.message)
+            assertEquals(UpdateDialog.NotInstalled.Next.TryAgain, refused.next)
+            assertTrue(platform.handedToInstaller.isEmpty())
+            // The checked part file does not stay behind.
+            assertEquals(listOf("pubky-maps-1001.apk"), updatesDir().list()!!.toList())
+
+            // Try again, with the name free: the download goes to the installer.
+            inTheWay.deleteRecursively()
+            updater.install()
+            advanceUntilIdle()
+            assertNull(updater.state.value.dialog)
+            assertTrue(platform.handedToInstaller.single().contentEquals(apk))
+        }
+
+    @Test
+    fun aCheckedFileGoneBeforeTheInstallerIsDownloadedAgain() =
+        runTest {
+            var downloads = 0
+            val fake = FakePlatform(apk)
+            val platform =
+                object : UpdatePlatform by fake {
+                    override fun download(
+                        url: String,
+                        target: File,
+                        expectedSize: Long,
+                        onProgress: (Long) -> Unit,
+                    ): Long {
+                        downloads++
+                        return fake.download(url, target, expectedSize, onProgress)
+                    }
+                }
+            val updater = updater(platform)
+            val activity = Robolectric.buildActivity(Activity::class.java).setup()
+            updater.onAppStart()
+            advanceUntilIdle()
+            updater.install()
+            advanceUntilIdle()
+            updater.openInstallPermissionSettings()
+            advanceUntilIdle()
+            // Android may clear the app's cache (low storage) while the user is in its settings.
+            assertTrue(updatesDir().deleteRecursively())
+            fake.canInstall = true
+            activity.pause().resume()
+            advanceUntilIdle()
+            val refused = updater.state.value.dialog as UpdateDialog.NotInstalled
+            assertEquals("The download could not be kept on this phone, so nothing was installed.", refused.message)
+            assertEquals(UpdateDialog.NotInstalled.Next.TryAgain, refused.next)
+            assertTrue(fake.handedToInstaller.isEmpty())
+            assertEquals(1, downloads)
+
+            // Try again downloads it anew, into a new updates folder, and hands it over.
+            updater.install()
+            advanceUntilIdle()
+            assertNull(updater.state.value.dialog)
+            assertEquals(2, downloads)
+            assertTrue(fake.handedToInstaller.single().contentEquals(apk))
         }
 
     @Test
