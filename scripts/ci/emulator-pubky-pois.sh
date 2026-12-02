@@ -320,7 +320,7 @@ open_at pois-z16-tap 16
 size=$(adb shell wm size | awk '/Physical/ {print $3}')
 w=${size%x*}
 h=${size#*x}
-adb shell input tap $((w / 2)) $((h / 2))
+adb shell input tap $((w / 2)) $((h / 2))  # not tap_to: a point of the map, with no label to find it by again
 wait_for "Conditorei schober" 20 > /dev/null || fail "a tap on the highlighted point of interest did not open its place"
 screenshot pois-tapped
 check_alive "tapped highlight"

@@ -176,7 +176,7 @@ xy=$(scroll_to "Theme") || fail "no Theme row"
 dump=$(dump_ui theme-before) || exit 1
 theme_reads "$dump" "Same as the phone" || fail "Theme is not Same as the phone by default"
 xy=$(tap_to "$xy" "Theme" "Dark" 10) || fail "the Theme dialog did not open"
-adb shell input tap $xy
+adb shell input tap $xy  # not tap_to: a choice
 sleep 2
 dump=$(dump_ui theme-dark) || exit 1
 theme_reads "$dump" "Dark" || fail "Theme did not change to Dark"
@@ -200,7 +200,7 @@ xy=$(scroll_to "Theme") || fail "no Theme row after the restart"
 dump=$(dump_ui theme-after) || exit 1
 theme_reads "$dump" "Dark" || fail "Theme Dark was not kept across the restart"
 xy=$(tap_to "$xy" "Theme" "Same as the phone" 10) || fail "the Theme dialog did not open after the restart"
-adb shell input tap $xy
+adb shell input tap $xy  # not tap_to: a choice
 sleep 2
 dump=$(dump_ui theme-back) || exit 1
 theme_reads "$dump" "Same as the phone" || fail "Theme did not go back to Same as the phone"
@@ -249,7 +249,7 @@ switch_street_photos() {
     local xy state dump
     xy=$(wait_for "Map layers" 15) || fail "no Map layers button"
     xy=$(tap_to "$xy" "Map layers" "Street-level photos" 10) || fail "the layers panel did not open"
-    adb shell input tap $xy
+    adb shell input tap $xy  # not tap_to: a switch
     sleep 1
     dump=$(dump_ui "layers-$1") || exit 1
     state=$(checked_of "$dump" "Street-level photos") || true
@@ -273,7 +273,7 @@ if grep -q "Error" <<< "$started"; then fail "the map link to Paris did not reac
 # The link opens its point's page in the sheet, where my location (and Layers above it) ride on the
 # sheet without Layers; closing it leaves the map at Paris.
 xy=$(wait_for "Close" 20) || fail "the map link to Paris opened no page"
-adb shell input tap $xy
+adb shell input tap $xy  # not tap_to: it closes the page
 switch_street_photos true
 shown=""
 for _ in $(seq 1 15); do

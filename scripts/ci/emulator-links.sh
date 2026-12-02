@@ -30,7 +30,7 @@ expect_card() {
     check_alive "$1"
     local xy
     xy=$(wait_for "Close" 5) || fail "no Close on the card ($1)"
-    adb shell input tap $xy
+    adb shell input tap $xy  # not tap_to: it closes the card, and the next link opens its own either way
 }
 
 # A log buffer large enough to keep StrictMode's reports from the start until the end.
