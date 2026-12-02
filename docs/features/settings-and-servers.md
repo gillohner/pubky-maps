@@ -62,7 +62,9 @@ rule for adding servers is in [AGENTS.md](../../AGENTS.md#server-list-rule).
 ### When a service is missing
 
 A part that is missing because every server of its list failed goes into `ServiceHealth`, and the
-map names it in one line.
+map names it in its status line at the top, under the search bar or the guidance banner ("Can't
+reach your homeserver · Can't reach Pinakes"). Several parts go in a fixed order; the line wraps when they do not fit on one, and a
+wrapped line never starts with the dot.
 
 ## Open in other apps
 

@@ -29,8 +29,8 @@ enum class ServicePart(
 }
 
 /**
- * Which parts are missing because every server of their list failed. The map shows them in one line
- * and keeps working.
+ * Which parts are missing because every server of their list failed. The map names them in its
+ * status line (wrapped when they do not fit on one) and keeps working.
  */
 class ServiceHealth {
     private val state = MutableStateFlow<Set<ServicePart>>(emptySet())

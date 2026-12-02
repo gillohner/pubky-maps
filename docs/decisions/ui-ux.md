@@ -24,6 +24,7 @@ Maps, CoMaps and OsmAnd handle the same screen.
 
 ## Large fonts
 
+- 2026-12-02 **The map's missing-services line wraps with no line limit, its icon centred on the first line, and the space before each " · " does not break.** At one line, 200 % font cut "Can't reach your homeserver" to "Can't reach your homeser…", and at the normal font a phone cut the third of three parts ("Search is offline" with the homeserver and Pinakes missing), the very part the user was not told about. Merging the parts into one "Can't reach …" sentence would be shorter but no longer contain each part's own text, which the emulator tests look for.
 - 2026-11-26 **The photo page's Choose and Take buttons sit in a FlowRow, with no line limit on the labels.** In a Row the second button got the leftover width and broke into one syllable per line at 200 %.
 - 2026-11-26 **The area picker's top bar grows with its text (at least 48 dp).** At 200 % font the fixed bar cut the instruction.
 - 2026-11-26 **While the area picker is open, the scale bar and compass start under its frame, not hidden.** The scale helps judge the area's size and the compass stays reachable.
