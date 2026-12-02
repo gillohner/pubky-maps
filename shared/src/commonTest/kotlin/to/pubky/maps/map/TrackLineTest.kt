@@ -1,0 +1,90 @@
+package to.pubky.maps.map
+
+import androidx.compose.ui.unit.DpSize
+import androidx.compose.ui.unit.dp
+import to.pubky.maps.links.GeoPoint
+import to.pubky.maps.tracks.Track
+import to.pubky.maps.tracks.trackFacts
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
+
+class TrackLineTest {
+    @Test
+    fun theBoundsHoldEveryLine() {
+        val track =
+            Track(
+                name = null,
+                lines =
+                    listOf(
+                        listOf(GeoPoint(47.0, 8.0), GeoPoint(47.1, 8.2)),
+                        listOf(GeoPoint(46.9, 8.5), GeoPoint(47.2, 8.4)),
+                    ),
+            )
+        val box = trackBounds(track)
+        assertEquals(8.0, box.west)
+        assertEquals(46.9, box.south)
+        assertEquals(8.5, box.east)
+        assertEquals(47.2, box.north)
+    }
+
+    @Test
+    fun aTinyTrackGetsAStreetAroundIt() {
+        val box = trackBounds(Track(null, listOf(listOf(GeoPoint(47.0, 8.0), GeoPoint(47.0, 8.0)))))
+        assertEquals(0.002, box.east - box.west, 1e-9)
+        assertEquals(0.002, box.north - box.south, 1e-9)
+        assertEquals(8.0, (box.east + box.west) / 2, 1e-9)
+    }
+
+    @Test
+    fun theFitLeavesTheBarAndTheCardOut() {
+        val phone = trackFitPadding(DpSize(412.dp, 915.dp))
+        assertEquals(112.dp, phone.top)
+        assertEquals(248.dp, phone.bottom)
+        assertEquals(32.dp, phone.left)
+        // A phone on its side keeps half its height for the track.
+        val side = trackFitPadding(DpSize(915.dp, 412.dp))
+        assertTrue(side.top + side.bottom <= 206.dp + 0.5.dp, "padding ${side.top} + ${side.bottom}")
+        assertTrue(side.bottom > side.top)
+    }
+
+    @Test
+    fun theCardSaysHowLongAndInHowManyParts() {
+        val one = Track(null, listOf(listOf(GeoPoint(0.0, 0.0), GeoPoint(0.0, 0.1))))
+        assertEquals("Track · 11 km", trackFacts(one))
+        val two = Track(null, listOf(listOf(GeoPoint(0.0, 0.0), GeoPoint(0.0, 0.01)), listOf(GeoPoint(1.0, 0.0), GeoPoint(1.0, 0.01))))
+        assertEquals("Track · 2.2 km in 2 parts", trackFacts(two))
+    }
+
+    @Test
+    fun aTrackAtThePoleStaysInTheWorld() {
+        val box = trackBounds(Track(null, listOf(listOf(GeoPoint(90.0, 180.0), GeoPoint(90.0, 180.0)))))
+        assertEquals(90.0, box.north)
+        assertEquals(180.0, box.east)
+    }
+
+    @Test
+    fun eachOpeningIsFittedOnce() {
+        assertEquals(TrackFit(now = true, fittedAt = 1), trackFit(openedAt = 1, fittedAt = 0))
+        // Back from Settings, or the activity recreated: the same opening.
+        assertEquals(TrackFit(now = false, fittedAt = 1), trackFit(openedAt = 1, fittedAt = 1))
+        assertEquals(TrackFit(now = true, fittedAt = 2), trackFit(openedAt = 2, fittedAt = 1))
+    }
+
+    @Test
+    fun aTrackOpenedAfterTheProcessWasStoppedIsFitted() {
+        // The activity kept "1 fitted"; the new process has no track yet, then opens its own first one.
+        val none = trackFit(openedAt = null, fittedAt = 1)
+        assertEquals(TrackFit(now = false, fittedAt = 0), none)
+        assertEquals(TrackFit(now = true, fittedAt = 1), trackFit(openedAt = 1, fittedAt = none.fittedAt))
+    }
+
+    @Test
+    fun theCardShowsOnlyOnAFreeMap() {
+        assertTrue(showsTrackCard(placeOpen = false, searchOpen = false, mapTaken = false))
+        assertFalse(showsTrackCard(placeOpen = true, searchOpen = false, mapTaken = false))
+        assertFalse(showsTrackCard(placeOpen = false, searchOpen = true, mapTaken = false))
+        assertFalse(showsTrackCard(placeOpen = false, searchOpen = false, mapTaken = true))
+    }
+}

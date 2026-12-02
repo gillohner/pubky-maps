@@ -36,6 +36,7 @@ app updates itself from it: see [Updates](docs/features/updates.md).
   [Map notes](docs/features/map-notes.md)
 - **Map links:** links from Google Maps, Apple Maps, OSM and other apps open here; Open in sends a
   place back. [Map links](docs/features/map-links.md)
+- **Tracks:** a GPX file from another app shows its track on the map. [Tracks](docs/features/tracks.md)
 - **Settings and servers:** server lists, Open in, theme.
   [Settings and servers](docs/features/settings-and-servers.md)
 - **Privacy:** you choose what is stored online. [Privacy](docs/features/privacy.md)
@@ -77,6 +78,7 @@ Read [AGENTS.md](AGENTS.md) before you change anything: it has the gates every c
   [Departures](docs/features/departures.md),
   [Street-level photos](docs/features/street-level-photos.md),
   [Map notes](docs/features/map-notes.md), [Map links](docs/features/map-links.md),
+  [Tracks](docs/features/tracks.md),
   [Settings and servers](docs/features/settings-and-servers.md),
   [Privacy](docs/features/privacy.md), [Updates](docs/features/updates.md)
 - [Architecture](docs/architecture.md): modules, the Rust core, data on the phone, servers.

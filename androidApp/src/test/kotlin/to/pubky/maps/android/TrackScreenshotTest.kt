@@ -1,0 +1,90 @@
+package to.pubky.maps.android
+
+import android.content.res.Configuration
+import androidx.compose.runtime.Composable
+import com.github.takahirom.roborazzi.ExperimentalRoborazziApi
+import com.github.takahirom.roborazzi.RoborazziComposeOptions
+import com.github.takahirom.roborazzi.captureRoboImage
+import com.github.takahirom.roborazzi.fontScale
+import com.github.takahirom.roborazzi.size
+import com.github.takahirom.roborazzi.uiMode
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.GraphicsMode
+import to.pubky.maps.links.GeoPoint
+import to.pubky.maps.tracks.OpenTrack
+import to.pubky.maps.tracks.Track
+import to.pubky.maps.tracks.TrackCard
+
+/**
+ * Screenshots of the map with a track opened from a GPX file (phone 412x915 dp, tablet 1280x800 dp,
+ * light and dark). The map is a flat placeholder: MapLibre cannot draw the track's line on the JVM.
+ */
+@RunWith(RobolectricTestRunner::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@OptIn(ExperimentalRoborazziApi::class)
+class TrackScreenshotTest {
+    private enum class Device(
+        val widthDp: Int,
+        val heightDp: Int,
+    ) {
+        Phone(412, 915),
+        Tablet(1280, 800),
+    }
+
+    private fun capture(
+        device: Device,
+        dark: Boolean,
+        largeFont: Boolean = false,
+        track: OpenTrack = uetliberg,
+    ) {
+        val theme = if (dark) "dark" else "light"
+        val variant = if (largeFont) "-large-font" else ""
+        captureRoboImage(
+            filePath = "screenshots/map-track$variant-${device.name.lowercase()}-$theme.png",
+            roborazziComposeOptions =
+                RoborazziComposeOptions {
+                    size(widthDp = device.widthDp, heightDp = device.heightDp)
+                    uiMode(if (dark) Configuration.UI_MODE_NIGHT_YES else Configuration.UI_MODE_NIGHT_NO)
+                    if (largeFont) fontScale(2f)
+                },
+        ) {
+            ScreenshotTheme { Shown(track) }
+        }
+    }
+
+    @Composable
+    private fun Shown(track: OpenTrack) = PlaceholderMap { TrackCard(track, onClose = {}) }
+
+    /** Zürich HB up to Uto Kulm, about 9 km, in two parts (a break in the recording). */
+    private val uetliberg =
+        OpenTrack(
+            track =
+                Track(
+                    name = "Uetliberg & Felsenegg",
+                    lines =
+                        listOf(
+                            listOf(GeoPoint(47.3779, 8.5403), GeoPoint(47.3700, 8.5200), GeoPoint(47.3600, 8.5000)),
+                            listOf(GeoPoint(47.3550, 8.4950), GeoPoint(47.3497, 8.4914)),
+                        ),
+                ),
+            title = "Uetliberg & Felsenegg",
+            openedAt = 1,
+        )
+
+    @Test
+    fun trackPhoneLight() = capture(Device.Phone, dark = false)
+
+    @Test
+    fun trackPhoneDark() = capture(Device.Phone, dark = true)
+
+    @Test
+    fun trackTabletLight() = capture(Device.Tablet, dark = false)
+
+    @Test
+    fun trackTabletDark() = capture(Device.Tablet, dark = true)
+
+    @Test
+    fun trackLargeFontPhoneLight() = capture(Device.Phone, dark = false, largeFont = true)
+}

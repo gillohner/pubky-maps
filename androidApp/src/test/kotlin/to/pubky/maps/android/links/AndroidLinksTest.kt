@@ -55,6 +55,45 @@ class AndroidLinksTest {
         assertNull(Intent(Intent.ACTION_MAIN).incoming())
     }
 
+    @Test
+    fun aGpxFileOpenedOrSharedGoesToTheTracks() {
+        val file = Uri.parse("content://com.android.providers.downloads.documents/document/42")
+        val opened = Intent(Intent.ACTION_VIEW).setDataAndType(file, "application/gpx+xml")
+        assertEquals(IncomingIntent.TrackFile(file.toString()), opened.incoming())
+        val shared =
+            Intent(Intent.ACTION_SEND)
+                .setType("application/gpx+xml")
+                .putExtra(Intent.EXTRA_STREAM, file)
+        assertEquals(IncomingIntent.TrackFile(file.toString()), shared.incoming())
+        // Reopened from Recents: already handled.
+        assertNull(Intent(opened).addFlags(Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY).incoming())
+        // A file:// uri the app has no permission to read, and a shared file of another type, are not tracks.
+        assertNull(Intent(Intent.ACTION_VIEW).setDataAndType(Uri.parse("file:///sdcard/a.gpx"), "application/gpx+xml").trackFileUri())
+        assertNull(Intent(Intent.ACTION_SEND).setType("image/jpeg").putExtra(Intent.EXTRA_STREAM, file).trackFileUri())
+        assertNull(Intent(Intent.ACTION_SEND).setType("application/gpx+xml").trackFileUri())
+        // Shared text with a map link stays a map link.
+        val text = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, "geo:47.37,8.54")
+        assertEquals(IncomingIntent.MapLink("geo:47.37,8.54"), text.incoming())
+    }
+
+    @Test
+    fun theManifestTakesGpxFilesOnly() {
+        val file = Uri.parse("content://com.android.providers.downloads.documents/document/42")
+        for (type in listOf("application/gpx+xml", "application/gpx", "application/x-gpx+xml")) {
+            val opened = Intent(Intent.ACTION_VIEW).setDataAndType(file, type).addCategory(Intent.CATEGORY_DEFAULT)
+            assertTrue("open $type", appTakes(opened))
+            val shared = Intent(Intent.ACTION_SEND).setType(type).addCategory(Intent.CATEGORY_DEFAULT)
+            assertTrue("share $type", appTakes(shared))
+        }
+        // Not every file: the app is offered for GPX files only.
+        for (type in listOf("application/octet-stream", "application/pdf", "text/xml")) {
+            val opened = Intent(Intent.ACTION_VIEW).setDataAndType(file, type).addCategory(Intent.CATEGORY_DEFAULT)
+            assertFalse("open $type", appTakes(opened))
+            val shared = Intent(Intent.ACTION_SEND).setType(type).addCategory(Intent.CATEGORY_DEFAULT)
+            assertFalse("share $type", appTakes(shared))
+        }
+    }
+
     /** True when the app's manifest takes [intent] (with the app as its only possible target). */
     private fun appTakes(intent: Intent): Boolean =
         context.packageManager

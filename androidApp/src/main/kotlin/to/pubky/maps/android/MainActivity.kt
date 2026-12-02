@@ -21,6 +21,7 @@ import to.pubky.maps.android.links.openInApp
 import to.pubky.maps.android.links.shareText
 import to.pubky.maps.android.photos.AndroidPhotoInput
 import to.pubky.maps.links.AppLinks
+import to.pubky.maps.tracks.AppTracks
 import to.pubky.maps.write.WriteUi
 
 class MainActivity : ComponentActivity() {
@@ -28,6 +29,9 @@ class MainActivity : ComponentActivity() {
 
     /** Map links other apps sent, until the app's navigation takes them. */
     private val incomingLinks = Channel<String>(Channel.BUFFERED)
+
+    /** GPX files other apps opened or shared (their uris), until the app's navigation takes them. */
+    private val incomingTracks = Channel<String>(Channel.BUFFERED)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         // Before anything else, so MapLibre's native library loads while the activity is set up.
@@ -63,6 +67,7 @@ class MainActivity : ComponentActivity() {
                 onMapDrawn = ::reportFullyDrawn,
                 lastMapView = app.lastMapView,
                 onDarkChange = ::setSystemBars,
+                tracks = AppTracks(app.tracks, incomingTracks.receiveAsFlow()),
             )
         }
     }
@@ -99,7 +104,7 @@ class MainActivity : ComponentActivity() {
         super.onStop()
     }
 
-    /** Pubky Ring's return link, or a map link another app sent (a link or shared text). */
+    /** Pubky Ring's return link, a map link another app sent (a link or shared text), or a GPX file. */
     private fun handleIntent(intent: Intent?) {
         when (val incoming = intent?.incoming()) {
             is IncomingIntent.RingReturn -> {
@@ -108,6 +113,10 @@ class MainActivity : ComponentActivity() {
 
             is IncomingIntent.MapLink -> {
                 incomingLinks.trySend(incoming.text)
+            }
+
+            is IncomingIntent.TrackFile -> {
+                incomingTracks.trySend(incoming.uri)
             }
 
             null -> {}

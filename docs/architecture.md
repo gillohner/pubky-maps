@@ -31,7 +31,7 @@ These shape most of the design:
 - Versions of every tool and library are in `gradle/libs.versions.toml`.
 - `shared` code is under `shared/src/commonMain/kotlin/to/pubky/maps/`, one folder per area:
   `account`, `cache`, `config`, `links`, `map`, `offline`, `osm`, `place`, `routing`, `search`,
-  `settings`, `status`, `ui`, `update`, `write`.
+  `settings`, `status`, `tracks`, `ui`, `update`, `write`.
 
 ## The Rust core
 

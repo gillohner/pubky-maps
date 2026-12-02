@@ -1,0 +1,15 @@
+# Decisions: tracks
+
+Format and how to add one: [README](README.md).
+
+## Opening GPX files
+
+- 2026-12-02 **A GPX file opened or shared from another app shows its track on the map with a card (name, length, Close); the track is held for the app's run only, not kept on the phone.** Showing a file someone sent is the smallest useful part of GPX import, and keeping tracks needs a place to list and delete them first.
+- 2026-12-02 **The app is offered only for files typed `application/gpx+xml`, `application/gpx` or `application/x-gpx+xml`, as `content://`.** Taking `application/octet-stream` (what some file managers call a `.gpx`) would offer the app for every unknown file; `file://` needs a storage permission the app does not ask for.
+- 2026-12-02 **GPX is read by a small reader in shared Kotlin (elements, attributes, entities, comments, CDATA), not Android's XML parser.** The reader is common to the app's platforms and tested on the JVM; GPX needs nothing more.
+- 2026-12-02 **Files over 10 MB are refused before parsing.** About 100,000 points, a day's recording at one point a second; more would make the map's line slow to draw.
+
+## On the map
+
+- 2026-12-02 **A track is purple (#8E24AA, edge #4A148C), 4 dp, under a route's blue line and the pins.** It stands apart from a route's blue, the red pins and the teal Pubky places, and a route planned along it stays on top.
+- 2026-12-02 **The map fits a track once per file opened, above its card (112 dp top, 248 dp bottom, less on a low screen), and a file with a track closes search and the open place, as a map link does; a file without one leaves them.** The user asked to see that file and its card must not hide behind a page, but a file that shows nothing must not take away what was open.

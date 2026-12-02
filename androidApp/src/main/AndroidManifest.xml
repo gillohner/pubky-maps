@@ -229,6 +229,26 @@
                 <data android:pathPrefix="/location" />
                 <data android:path="/" />
             </intent-filter>
+            <!-- A GPX file opened from a file manager, a browser's downloads or another app: its track
+                 shows on the map. Only GPX types: an app that calls a .gpx file
+                 application/octet-stream does not offer it, so the app is not offered for every unknown file. -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="content" />
+                <data android:mimeType="application/gpx+xml" />
+                <data android:mimeType="application/gpx" />
+                <data android:mimeType="application/x-gpx+xml" />
+            </intent-filter>
+            <!-- A GPX file shared from another app's Share menu. -->
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="application/gpx+xml" />
+                <data android:mimeType="application/gpx" />
+                <data android:mimeType="application/x-gpx+xml" />
+            </intent-filter>
             <!-- Text shared from another app (a map app's Share), with a map link in it. -->
             <intent-filter>
                 <action android:name="android.intent.action.SEND" />

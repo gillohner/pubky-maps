@@ -1,10 +1,12 @@
 package to.pubky.maps.android.links
 
 import android.content.ActivityNotFoundException
+import android.content.ContentResolver
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
+import android.os.Build
 import to.pubky.maps.links.IncomingLinks
 import to.pubky.maps.links.InstalledApps
 import to.pubky.maps.links.OpenInAction
@@ -23,7 +25,15 @@ sealed interface IncomingIntent {
     data class MapLink(
         val text: String,
     ) : IncomingIntent
+
+    /** Another app opened or shared a GPX file: its `content://` [uri]. */
+    data class TrackFile(
+        val uri: String,
+    ) : IncomingIntent
 }
+
+/** The types apps give GPX files (the registered one first; older apps' too). */
+private val GPX_TYPES = setOf("application/gpx+xml", "application/gpx", "application/x-gpx+xml")
 
 /**
  * What this intent asks of the app, or null (the launcher, or an intent replayed when the task is
@@ -32,8 +42,33 @@ sealed interface IncomingIntent {
 fun Intent.incoming(): IncomingIntent? {
     if (flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0) return null
     data?.takeIf { it.scheme == RING_RETURN_SCHEME }?.let { return IncomingIntent.RingReturn(it.toString()) }
+    trackFileUri()?.let { return IncomingIntent.TrackFile(it) }
     return mapLinkText()?.let(IncomingIntent::MapLink)
 }
+
+/**
+ * The `content://` uri of a GPX file another app opened (`VIEW`: the manifest takes `content://`
+ * only with a GPX type) or shared (`SEND` with a GPX type), or null. `file://` uris are not taken:
+ * the app has no storage permission to read them.
+ */
+fun Intent.trackFileUri(): String? {
+    val uri =
+        when (action) {
+            Intent.ACTION_VIEW -> data
+            Intent.ACTION_SEND -> if (type?.lowercase() in GPX_TYPES) sharedStream() else null
+            else -> null
+        } ?: return null
+    return uri.takeIf { it.scheme == ContentResolver.SCHEME_CONTENT }?.toString()
+}
+
+private fun Intent.sharedStream(): Uri? =
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+        getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java)
+    } else {
+        // The typed getParcelableExtra exists from API 33 only.
+        @Suppress("DEPRECATION")
+        getParcelableExtra(Intent.EXTRA_STREAM)
+    }
 
 /** The map-link text of a `VIEW` or `SEND` intent another app sent, or null. */
 fun Intent.mapLinkText(): String? =
