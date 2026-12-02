@@ -18,6 +18,7 @@ import to.pubky.maps.account.SharedCore
 import to.pubky.maps.account.androidWebPagePlaces
 import to.pubky.maps.account.coreServersForTheRun
 import to.pubky.maps.account.createPubkyMapsCore
+import to.pubky.maps.android.tracks.AndroidTrackReader
 import to.pubky.maps.android.update.startUpdater
 import to.pubky.maps.cache.SqlNotPlacePages
 import to.pubky.maps.config.InMemoryServerConfigRepository
@@ -49,6 +50,7 @@ import to.pubky.maps.search.androidSearchServices
 import to.pubky.maps.search.openingHours
 import to.pubky.maps.status.ServiceHealth
 import to.pubky.maps.status.ServicePart
+import to.pubky.maps.tracks.TrackFiles
 import to.pubky.maps.update.UpdateController
 import to.pubky.maps.write.PlaceCards
 import to.pubky.maps.write.WriteController
@@ -141,6 +143,12 @@ class PubkyMapsApplication : Application() {
         LinkedPlaces(mapLinks, scope) { reachable ->
             if (reachable) serviceHealth.recovered(ServicePart.Pinakes) else serviceHealth.failed(ServicePart.Pinakes)
         }
+
+    /** The track of a GPX file another app sent; kept for the whole process like the map's other state, never on the phone. */
+    val tracks: TrackFiles by lazy {
+        // Lazy: the content resolver is there only once the application is attached.
+        TrackFiles(AndroidTrackReader(contentResolver), CoroutineScope(scope.coroutineContext + Dispatchers.Main.immediate))
+    }
 
     lateinit var account: AccountUi
         private set

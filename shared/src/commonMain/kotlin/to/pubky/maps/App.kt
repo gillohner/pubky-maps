@@ -65,6 +65,7 @@ import to.pubky.maps.settings.ServerListScreen
 import to.pubky.maps.settings.ServersScreen
 import to.pubky.maps.settings.SettingsScreen
 import to.pubky.maps.settings.StoredOnlineScreen
+import to.pubky.maps.tracks.AppTracks
 import to.pubky.maps.ui.PubkyMapsTheme
 import to.pubky.maps.ui.SystemBack
 import to.pubky.maps.update.UpdateController
@@ -180,7 +181,7 @@ private data class StreetPhotoDestination(
  * pages and shows the places people referenced on Pubky on the map; null where it is not available.
  * [offline] downloads areas for use without a connection; null where it is not available.
  * [lastMapView] keeps where the user left the map, so the next start opens there; null opens the
- * whole world.
+ * whole world. [tracks] shows the tracks of GPX files other apps send.
  */
 @Composable
 fun App(
@@ -197,6 +198,8 @@ fun App(
     /** Called once the map has drawn its first whole view; Android reports it as the start's fully drawn time. */
     onMapDrawn: () -> Unit = {},
     lastMapView: LastMapViewStore? = null,
+    /** Tracks of GPX files other apps sent, shown on the map; null where there are none. */
+    tracks: AppTracks? = null,
     /**
      * Called with whether the app draws dark (the user's Settings > Theme, the phone's own theme by
      * default) at the start and on each change; Android sets the system bars' icons by it.
@@ -233,6 +236,7 @@ fun App(
                 offline,
                 onMapDrawn,
                 lastMapView,
+                tracks,
             )
         }
         val dialog = updatesState?.dialog
@@ -288,6 +292,7 @@ private fun AppNavigation(
     offline: OfflineMaps?,
     onMapDrawn: () -> Unit,
     lastMapView: LastMapViewStore?,
+    tracks: AppTracks?,
 ) {
     val update: ((AppSettings) -> AppSettings) -> Unit = remember(settingsRepository) { { settingsRepository.update(it) } }
     val navController = rememberNavController()
@@ -360,6 +365,21 @@ private fun AppNavigation(
         }
     }
 
+    // A GPX file from another app shows its track on the map, whichever page is showing, as a link
+    // opens its place. Once it has a track, search and the open place close, so the track's card
+    // shows; a file with none leaves them open, under its message.
+    if (tracks != null) {
+        LaunchedEffect(tracks) {
+            tracks.incoming.collect { uri ->
+                navController.popBackStack(MapDestination, inclusive = false)
+                tracks.files.open(uri) {
+                    search?.controller?.close()
+                    links?.linkedPlaces?.close()
+                }
+            }
+        }
+    }
+
     NavHost(navController = navController, startDestination = MapDestination) {
         composable<MapDestination> {
             // Read with the settings at start-up (a few milliseconds): the map opens at its view
@@ -369,6 +389,12 @@ private fun AppNavigation(
                 if (lastMapView != null) value = lastMapView.startView.first { it is StartView.Read }
             }
             val opensAt = startView as? StartView.Read ?: return@composable
+            val openTrack =
+                tracks
+                    ?.files
+                    ?.state
+                    ?.collectAsStateWithLifecycle()
+                    ?.value
             val linkedPlace =
                 links
                     ?.linkedPlaces
@@ -422,6 +448,9 @@ private fun AppNavigation(
                 onVoiceGuidanceChange = { on -> update { it.copy(voiceGuidance = on) } },
                 streetPhotosLayer = settings.streetPhotosLayer,
                 onStreetPhotosLayerChange = { on -> update { it.copy(streetPhotosLayer = on) } },
+                track = openTrack,
+                onCloseTrack = { tracks?.files?.close() },
+                trackMessages = tracks?.files?.messages ?: emptyFlow(),
             )
         }
         composable<SettingsDestination> {

@@ -124,6 +124,8 @@ import to.pubky.maps.search.distanceText
 import to.pubky.maps.search.notListed
 import to.pubky.maps.search.pointsToFit
 import to.pubky.maps.status.ServicePart
+import to.pubky.maps.tracks.OpenTrack
+import to.pubky.maps.tracks.TrackCard
 import to.pubky.maps.ui.SystemBack
 import to.pubky.maps.ui.isAppDark
 import to.pubky.maps.ui.rememberSafeLinkOpener
@@ -204,6 +206,11 @@ fun MapRoute(
     /** Whether the map draws where Panoramax has street-level photos, as the user last switched it (kept in the settings). */
     streetPhotosLayer: Boolean = false,
     onStreetPhotosLayerChange: (Boolean) -> Unit = {},
+    /** The track a GPX file opened, drawn on the map with its card; null when none is open. */
+    track: OpenTrack? = null,
+    onCloseTrack: () -> Unit = {},
+    /** One-off notes about files that showed no track ("no track in this file"). */
+    trackMessages: Flow<String> = emptyFlow(),
 ) {
     val dark = isAppDark
     val sources = mapStylesShown(servers)
@@ -262,6 +269,7 @@ fun MapRoute(
     // Panning still works (it stops the map following, Re-centre follows again), as in Google Maps' and
     // CoMaps' navigation. A place a link opens is asked for, and still ends the guidance.
     val guiding by rememberUpdatedState(directionsState?.guiding == true)
+    val shownTrack by rememberUpdatedState(track?.track)
 
     fun openTapped(place: PlaceRef) {
         if (guiding) return
@@ -291,6 +299,8 @@ fun MapRoute(
         ) {
             // Over the base map's roads and areas, under its labels, the route and every pin.
             photoTiles?.let { StreetPhotoCoverage(it, labels = poiTiles.base?.labels) }
+            // Under a route, the location dot and every pin.
+            shownTrack?.let { TrackLine(it) }
             // Under the location dot and every pin.
             routePoints?.let { RouteLine(it) }
             routeStart?.let { RouteStartMark(it) }
@@ -388,6 +398,7 @@ fun MapRoute(
 
     val place = linkedPlace.place
     LaunchedEffect(linkMessages) { linkMessages.collect { snackbarHostState.showOnly(it) } }
+    LaunchedEffect(trackMessages) { trackMessages.collect { snackbarHostState.showOnly(it) } }
     // A write that could not be made, or that waits for a connection, says so.
     if (writes != null) WriteMessages(writes, snackbarHostState)
     // A place from a link or a search replaces a tapped one.
@@ -604,6 +615,17 @@ fun MapRoute(
         val point = place?.point ?: return@LaunchedEffect
         mapState.moveToPlace(point, place.zoom ?: PLACE_ZOOM, rooms = roomsOf(place.uri).takeIf { shown?.place?.uri == place.uri })
     }
+    // A track opened from a file: the map fits it once per opening, above its card, and a tapped
+    // place closes so the card shows. Saved, as for a link's place, so returning from Settings or
+    // recreating the activity keeps where the user has moved the map since.
+    var trackFittedAt by rememberSaveable { mutableIntStateOf(0) }
+    LaunchedEffect(track?.openedAt) {
+        val fit = trackFit(track?.openedAt, trackFittedAt)
+        trackFittedAt = fit.fittedAt
+        val opened = track?.takeIf { fit.now } ?: return@LaunchedEffect
+        tapped = null
+        mapState.animateCameraToBounds(trackBounds(opened.track), CameraFit(fitPadding = trackFitPadding(mapState.viewport?.size)))
+    }
     // A picked search result: the map moves to it, the same way, once per pick (SearchState.pickToMoveTo):
     // going back to its card or coming back from Settings keeps where the user has moved the map since.
     // Leaving the card (Back, the bar, a pin, a link) stops a move still waiting for the page's room.
@@ -721,6 +743,16 @@ fun MapRoute(
         onShown = onUpdatePromptShown,
     )
     val haptics = LocalHapticFeedback.current
+    // The track's card shows on a map with no place, search, guidance or area picker open on it.
+    val trackCard =
+        track?.takeIf {
+            showsTrackCard(
+                placeOpen = placePage != null || selected != null || linkedPlace.opening || (place != null && !place.viewOnly),
+                searchOpen = searchOpen,
+                mapTaken = guidance != null || areaPicker != null,
+            )
+        }
+    SystemBack(enabled = trackCard != null) { onCloseTrack() }
 
     MapScreen(
         attribution = (fallback.current ?: sources.first()).attribution + listOfNotNull(photoTiles?.let { streetPhotoCredit(it) }),
@@ -777,6 +809,10 @@ fun MapRoute(
                             onClose = onClosePlace,
                         )
                     }
+                }
+
+                trackCard != null -> {
+                    { TrackCard(trackCard, onClose = onCloseTrack) }
                 }
 
                 else -> {

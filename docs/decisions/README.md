@@ -18,6 +18,7 @@ reason. The reason is what lets the next person change a decision safely.
 | [places.md](places.md) | Place pages, actions, content, the kept copy, map notes, street-level photos, departures |
 | [directions.md](directions.md) | Directions, Start here, guidance, voice |
 | [map-links.md](map-links.md) | Reading, following and building map links, Open in |
+| [tracks.md](tracks.md) | Opening GPX files, the track on the map |
 | [ui-ux.md](ui-ux.md) | Settings layout, sheets, large fonts, dark theme |
 
 ## Format
