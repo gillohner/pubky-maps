@@ -307,12 +307,25 @@ class AccountController(
      * changed Pinakes server list asks the web pages again, but the running refresh hid the ones its
      * kept answers called no place; a write the homeserver refused as signed out may come after the
      * running refresh's reads. When a refresh runs, one more follows it, once for several calls.
+     * While the homeserver is shown unreachable none starts, unless it [answered] just now (it refused
+     * a write as signed out): the next retry reads the data after the change anyway, and an attempt
+     * now would most likely fail, put the next retry one wait further off and start that wait over.
      */
-    fun refreshAfterChange() =
+    fun refreshAfterChange(answered: Boolean = false) =
         enqueue {
             val signedIn = state.value as? AccountState.SignedIn ?: return@enqueue
             if (signedIn.signingOut) return@enqueue
-            if (refreshJob?.isActive == true) refreshAgain = true else reconnect()
+            when {
+                refreshJob?.isActive == true -> {
+                    refreshAgain = true
+                }
+
+                signedIn.connection == Connection.Offline && !answered -> {}
+
+                else -> {
+                    reconnect()
+                }
+            }
         }
 
     /**

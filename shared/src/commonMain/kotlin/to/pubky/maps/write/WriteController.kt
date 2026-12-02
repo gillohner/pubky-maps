@@ -102,8 +102,12 @@ class WriteController(
     private val account: StateFlow<AccountState>,
     /** Applies a change to the account's cached data (tags, saved places) once the homeserver took it. */
     private val updateAccount: ((CachedAccount) -> CachedAccount) -> Unit,
-    /** Reads the account again after a change (a write found the session ended, or the Pinakes server list changed), also when a refresh runs. */
-    private val refreshAccount: () -> Unit,
+    /**
+     * Reads the account again after a change, also when a refresh runs: a write found the session
+     * ended (`true`: the homeserver answered), or the Pinakes server list changed (`false`: while the
+     * homeserver is unreachable, its next retry reads it).
+     */
+    private val refreshAccount: (homeserverAnswered: Boolean) -> Unit,
     private val settings: () -> AppSettings,
     private val scope: CoroutineScope,
     private val io: CoroutineDispatcher,
@@ -904,7 +908,7 @@ class WriteController(
             failure is CoreFailure.Auth -> {
                 drop(head)
                 tell(SESSION_ENDED_MESSAGE)
-                refreshAccount()
+                refreshAccount(true)
             }
 
             else -> {
@@ -1177,7 +1181,7 @@ class WriteController(
         if (viewer == null) return
         if (canSend()) checkListPages(ask = true)
         nameMissing()
-        refreshAccount()
+        refreshAccount(false)
     }
 
     // --- State ------------------------------------------------------------------------------
