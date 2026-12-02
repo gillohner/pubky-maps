@@ -83,6 +83,18 @@ class LicencesTest {
         assertEquals("MPL-2.0", uniffi.licenses.single().name)
         // MPL-2.0: the list points to the crate's source.
         assertTrue(uniffi.website.orEmpty().startsWith("https://"))
+        // A crate under "MIT OR Apache-2.0" with the standard Apache-2.0 text (url, which the core
+        // uses) shows MIT, its own file, and the shared Apache-2.0 text: not "MIT OR Apache-2.0" for
+        // the MIT text alone.
+        val url = list.first { it.name == "url" }
+        assertEquals(setOf("MIT", "Apache License 2.0"), url.licenses.map { it.name }.toSet())
+        assertTrue(
+            url.licenses
+                .single { it.name == "MIT" }
+                .licenseContent
+                .orEmpty()
+                .contains("Permission is hereby granted"),
+        )
         // Licence files with copyright lines are shown as they are (tokio is MIT, with its own file).
         assertTrue(list.single { it.name == "tokio" }.licenses.any { it.licenseContent.orEmpty().contains("Copyright") })
         // Only crates linked into the core: no build tools (uniffi's bindgen CLI) and no proc-macros.

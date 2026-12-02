@@ -1,6 +1,7 @@
 package to.pubky.maps.android
 
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalUriHandler
@@ -11,6 +12,7 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasText
@@ -86,6 +88,39 @@ private const val LONG_LICENCES_JSON = """
 """
 
 /**
+ * The longest licence names of the core's Rust crates: aws-lc-sys's expression, its only licence
+ * (its own file holds every text), and rustix's choice, whose own files hold the LLVM exception,
+ * besides the shared Apache-2.0.
+ */
+private const val LONG_LICENCE =
+    "ISC AND (Apache-2.0 OR ISC) AND Apache-2.0 AND MIT AND BSD-3-Clause AND (Apache-2.0 OR ISC OR MIT) AND (Apache-2.0 OR ISC OR MIT-0)"
+private const val LLVM_CHOICE = "Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT"
+
+private const val LONG_LICENCE_JSON = """
+    {
+      "libraries": [
+        {
+          "uniqueId": "crates.io:aws-lc-sys",
+          "artifactVersion": "0.47.0",
+          "name": "aws-lc-sys",
+          "licenses": ["rust-long"]
+        },
+        {
+          "uniqueId": "crates.io:rustix",
+          "artifactVersion": "1.1.6",
+          "name": "rustix",
+          "licenses": ["rust-llvm", "Apache-2.0"]
+        }
+      ],
+      "licenses": {
+        "Apache-2.0": { "name": "Apache License 2.0", "url": "https://spdx.org/licenses/Apache-2.0.html", "spdxId": "Apache-2.0", "content": "$APACHE_TEXT" },
+        "rust-long": { "name": "$LONG_LICENCE", "hash": "rust-long", "content": "$PUBKY_TEXT" },
+        "rust-llvm": { "name": "$LLVM_CHOICE", "hash": "rust-llvm", "content": "$PUBKY_TEXT" }
+      }
+    }
+"""
+
+/**
  * The licence list's rows: nothing is cut at Android's largest font (name, author, licence and the
  * links of a tapped row), the version stays beside a short name, and the links open what they name.
  */
@@ -101,6 +136,7 @@ class LicenceRowTest {
     private fun show(
         fontScale: Float = 1f,
         direction: LayoutDirection = LayoutDirection.Ltr,
+        json: String = LONG_LICENCES_JSON,
     ) {
         compose.setContent {
             val density = LocalDensity.current
@@ -114,7 +150,7 @@ class LicenceRowTest {
                         }
                     },
             ) {
-                PubkyMapsTheme { LicencesScreen(libraries = parseLicences(LONG_LICENCES_JSON), onBack = {}) }
+                PubkyMapsTheme { LicencesScreen(libraries = parseLicences(json), onBack = {}) }
             }
         }
         compose.waitForIdle()
@@ -128,20 +164,28 @@ class LicenceRowTest {
     /** The first [text] on the screen, from the top (two libraries share the Apache-2.0 badge). */
     private fun node(text: String): SemanticsNode = compose.onAllNodesWithText(text, useUnmergedTree = true).onFirst().fetchSemanticsNode()
 
-    private fun layoutOf(text: String): TextLayoutResult {
+    private fun layoutOf(text: String): TextLayoutResult = layoutOf(node(text))
+
+    private fun layoutOf(node: SemanticsNode): TextLayoutResult {
         val results = mutableListOf<TextLayoutResult>()
-        node(text).config[SemanticsActions.GetTextLayoutResult].action?.invoke(results)
+        node.config[SemanticsActions.GetTextLayoutResult].action?.invoke(results)
         return results.single()
     }
 
     /** [text] is drawn whole: no line ends in "…" and it lies inside the screen's width. */
-    private fun assertWhole(text: String) {
+    private fun assertWhole(text: String) = assertWhole(node(text))
+
+    private fun assertWhole(shown: SemanticsNode) {
+        val text =
+            shown.config
+                .getOrNull(SemanticsProperties.Text)
+                ?.joinToString()
+                .orEmpty()
         // Not hasVisualOverflow: the layout this node hands out has its paragraph at the room's
         // width and its size at the text's, so a text narrower than its room reads as overflowing.
-        val layout = layoutOf(text)
+        val layout = layoutOf(shown)
         assertFalse("$text is cut", layout.didOverflowHeight || (0 until layout.lineCount).any(layout::isLineEllipsized))
         // Unclipped: boundsInRoot is cut to the list, so it never reaches past the screen.
-        val shown = node(text)
         val right = shown.positionInRoot.x + shown.size.width
         assertTrue(
             "$text runs out of the screen",
@@ -164,6 +208,41 @@ class LicenceRowTest {
         assertWhole("Apache License 2.0")
         assertWhole("2.1.0-alpha")
         for (link in listOf("Source code", "Website", "Sponsor", "Licence")) assertWhole(link)
+    }
+
+    @Test
+    fun atTheLargestFontALongLicenceNameIsWholeInItsBadgeAndItsButton() {
+        show(fontScale = 2f, json = LONG_LICENCE_JSON)
+        tap("aws-lc-sys")
+
+        assertWhole(LONG_LICENCE)
+        assertTrue("the long licence wraps", layoutOf(LONG_LICENCE).lineCount > 1)
+        assertWhole("Licence")
+
+        tap("rustix")
+        // rustix's licences show as a badge and as a button each.
+        for (licence in listOf(LLVM_CHOICE, "Apache License 2.0")) {
+            val shown = compose.onAllNodesWithText(licence, useUnmergedTree = true).fetchSemanticsNodes()
+            assertEquals("$licence as badge and button", 2, shown.size)
+            for (node in shown) assertWhole(node)
+        }
+        compose.onNode(hasContentDescription("$LLVM_CHOICE, licence of rustix") and hasClickAction()).assertExists()
+    }
+
+    @Test
+    fun aWrappedLicenceBadgeKeepsAOneLinePillsCornersSoItsFirstLineIsNotCut() {
+        show(fontScale = 2f, json = LONG_LICENCE_JSON)
+
+        val text = node(LONG_LICENCE)
+        val firstLine = layoutOf(text).run { (getLineTop(0) + getLineBottom(0)) / 2 }
+        val image = compose.onRoot().captureToImage().toPixelMap()
+        // In the badge's padding, just left of the name: beside its first line and halfway down it
+        // is the badge's own colour. Rounded as a whole, the 5-line badge's corner cut the first
+        // line's start ("SC AND" for "ISC AND") and showed the row's colour there.
+        val x = (text.positionInRoot.x - 2 * text.layoutInfo.density.density).toInt()
+        val besideFirstLine = image[x, (text.positionInRoot.y + firstLine).toInt()]
+        val besideMiddle = image[x, (text.positionInRoot.y + text.size.height / 2f).toInt()]
+        assertEquals(besideMiddle, besideFirstLine)
     }
 
     @Test
@@ -314,8 +393,9 @@ class LicenceRowTest {
         file: String,
         fontScale: Float = 1f,
         tapped: String = LONG_NAME,
+        json: String = LONG_LICENCES_JSON,
     ) {
-        show(fontScale)
+        show(fontScale, json = json)
         tap(tapped)
         compose.onRoot().captureRoboImage("screenshots/$file.png")
     }
@@ -340,4 +420,13 @@ class LicenceRowTest {
     @Test
     @Config(qualifiers = PHONE_DARK)
     fun tappedSeveralLicencesPhoneDark() = capture("licences-tapped-several-licences-phone-dark", tapped = "pubky")
+
+    @Test
+    fun tappedLongLicenceLargeFontPhoneLight() =
+        capture("licences-tapped-long-licence-large-font-phone-light", fontScale = 2f, tapped = "rustix", json = LONG_LICENCE_JSON)
+
+    @Test
+    @Config(qualifiers = PHONE_DARK)
+    fun tappedLongLicenceLargeFontPhoneDark() =
+        capture("licences-tapped-long-licence-large-font-phone-dark", fontScale = 2f, tapped = "rustix", json = LONG_LICENCE_JSON)
 }

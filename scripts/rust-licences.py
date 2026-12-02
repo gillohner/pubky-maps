@@ -53,15 +53,78 @@ def normalised(text):
     return re.sub(r"\s+", " ", text).strip()
 
 
+def holds_apache_terms(text):
+    """Whether `text` holds the Apache-2.0 terms (the standard text or one with its own lines)."""
+    t = normalised(text)
+    return "Apache License Version 2.0, January 2004" in t and "END OF TERMS AND CONDITIONS" in t
+
+
 def is_standard_apache(text):
     """The Apache-2.0 licence text alone, naming no copyright holder (a file that appends other
     licences or notices after the terms keeps its own text)."""
-    t = normalised(text)
-    if "Apache License Version 2.0, January 2004" not in t or "END OF TERMS AND CONDITIONS" not in t:
+    if not holds_apache_terms(text):
         return False
-    tail = t.split("END OF TERMS AND CONDITIONS", 1)[1]
+    tail = normalised(text).split("END OF TERMS AND CONDITIONS", 1)[1]
     tail = tail.replace("Copyright [yyyy] [name of copyright owner]", "").replace("Copyright {yyyy} {name of copyright owner}", "")
-    return len(tail) < 2500 and "Copyright" not in tail
+    # An exception after the terms (Apache-2.0 WITH LLVM-exception) makes the file the crate's own.
+    return len(tail) < 2500 and "Copyright" not in tail and not re.search(r"exception", tail, re.I)
+
+
+def choices(expression):
+    """The licences `expression` lets one choose from ("MIT OR Apache-2.0", "MIT/Apache-2.0"), or
+    None when it is not a plain choice (AND, parentheses)."""
+    if "(" in expression or re.search(r"\bAND\b", expression):
+        return None
+    return [c.strip() for c in re.split(r"\s+OR\s+|/", expression) if c.strip()]
+
+
+def crate_licences(expression, files, licences, shared):
+    """The keys of the licences of a crate under `expression` whose licence files are `files`
+    ((file name, text) pairs), adding new ones to `licences`; `shared` collects the standard
+    Apache-2.0 text, kept once for every crate.
+
+    The crate's own files (they carry its copyright lines) are one licence, named after what they
+    hold: a choice that includes Apache-2.0 loses it when the Apache-2.0 text has a button of its
+    own, so "MIT OR Apache-2.0" shows "MIT" and "Apache License 2.0", not "MIT OR Apache-2.0" for
+    the MIT text alone. A crate without licence files gets each licence it offers, with a link to
+    its SPDX page."""
+    keys = []
+    texts = []
+    for _, text in files:
+        if is_standard_apache(text):
+            shared.setdefault("text", text)
+            if APACHE_KEY not in keys:
+                keys.append(APACHE_KEY)
+        else:
+            texts.append(text.strip())
+    # A file of the crate's own that holds Apache-2.0's terms (with its copyright lines filled in)
+    # already shows them: a second Apache-2.0 button would open the same terms again.
+    if "Apache-2.0" in expression and APACHE_KEY not in keys and not any(holds_apache_terms(t) for t in texts):
+        keys.append(APACHE_KEY)
+    options = choices(expression)
+    rest = options
+    # Own files that speak of Apache-2.0 (its terms, or a notice pointing to them) keep the whole
+    # expression in their name, as they hold more than the other licences.
+    if options and APACHE_KEY in keys and not any("Apache License" in t for t in texts):
+        rest = [c for c in options if c != "Apache-2.0"]
+    name = " OR ".join(rest) if rest else expression
+    if texts:
+        content = "\n\n".join(texts)
+        key = "rust-" + hashlib.sha256((name + "\n" + content).encode()).hexdigest()[:16]
+        licences.setdefault(key, {"name": name, "url": "", "hash": key, "content": content})
+        keys.insert(0, key)
+    else:
+        # No licence file of its own: each licence it offers (or its whole expression when that is
+        # not a plain choice) links its SPDX text.
+        spdx = []
+        for licence in rest if options is not None else [expression]:
+            first = re.findall(r"[A-Za-z0-9.+-]+", licence)
+            url = f"https://spdx.org/licenses/{first[0]}.html" if first else "https://spdx.org/licenses/"
+            key = "rust-spdx-" + hashlib.sha256(licence.encode()).hexdigest()[:12]
+            licences.setdefault(key, {"name": licence, "url": url, "hash": key})
+            spdx.append(key)
+        keys = spdx + keys
+    return keys
 
 
 def main():
@@ -74,36 +137,16 @@ def main():
 
     licences = {APACHE_KEY: {"name": "Apache License 2.0", "url": "https://www.apache.org/licenses/LICENSE-2.0",
                              "spdxId": "Apache-2.0", "hash": APACHE_KEY}}
-    apache_text = None
+    shared = {}
     libraries = []
     for (name, version), package in sorted(crates.items()):
         expression = package.get("license") or "see the crate's licence files"
-        keys = []
-        texts = []
-        for f in sorted(Path(package["manifest_path"]).parent.iterdir()):
-            if not f.is_file() or not LICENCE_FILE.match(f.name):
-                continue
-            text = f.read_text(errors="replace")
-            if is_standard_apache(text):
-                apache_text = apache_text or text
-                if APACHE_KEY not in keys:
-                    keys.append(APACHE_KEY)
-            else:
-                texts.append(text.strip())
-        if "Apache-2.0" in expression and APACHE_KEY not in keys:
-            keys.append(APACHE_KEY)
-        if texts:
-            content = "\n\n".join(texts)
-            key = "rust-" + hashlib.sha256((expression + "\n" + content).encode()).hexdigest()[:16]
-            licences.setdefault(key, {"name": expression, "url": "", "hash": key, "content": content})
-            keys.insert(0, key)
-        elif not keys:
-            # The crate ships no licence file: name its licence and link the SPDX text.
-            first = re.findall(r"[A-Za-z0-9.+-]+", expression)
-            url = f"https://spdx.org/licenses/{first[0]}.html" if first else "https://spdx.org/licenses/"
-            key = "rust-spdx-" + hashlib.sha256(expression.encode()).hexdigest()[:12]
-            licences.setdefault(key, {"name": expression, "url": url, "hash": key})
-            keys.append(key)
+        files = [
+            (f.name, f.read_text(errors="replace"))
+            for f in sorted(Path(package["manifest_path"]).parent.iterdir())
+            if f.is_file() and LICENCE_FILE.match(f.name)
+        ]
+        keys = crate_licences(expression, files, licences, shared)
         website = package.get("homepage") or package.get("repository") or f"https://crates.io/crates/{name}"
         authors = [re.sub(r"\s*<[^>]*>", "", a).strip() for a in package.get("authors") or []]
         libraries.append({
@@ -116,11 +159,12 @@ def main():
             "developers": [{"name": a} for a in authors if a],
             "licenses": keys,
         })
-    if apache_text:
-        licences[APACHE_KEY]["content"] = apache_text
+    if "text" in shared:
+        licences[APACHE_KEY]["content"] = shared["text"]
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(json.dumps({"libraries": libraries, "licenses": licences}, ensure_ascii=False, separators=(",", ":")))
     print(f"{len(libraries)} Rust crates, {len(licences)} licence texts, {out.stat().st_size} bytes -> {out}")
 
 
-main()
+if __name__ == "__main__":
+    main()
