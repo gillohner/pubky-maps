@@ -116,6 +116,10 @@ Synonym-blocked test and the update probe.
   idle with a style from the list). The test reads Android's "Displayed" and "Fully drawn" times of
   the first start and of a restart (`scripts/ci/start_time.py`), and fails when the map took longer
   than the budget set in `emulator-smoke.sh`.
+- A tap that opens a page goes through `tap_to` (`scripts/ci/emulator-lib.sh`): when a read after
+  the tap dismissed another app's "isn't responding" dialog and the page still did not open, the row
+  or button is tapped again, as the tap may have fallen on the dialog. `scripts/ci/emulator-lib-check.py`
+  checks this against a fake adb.
 
 ### Links (`scripts/ci/emulator-links.sh`)
 
