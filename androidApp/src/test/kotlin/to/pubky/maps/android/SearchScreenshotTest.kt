@@ -480,7 +480,7 @@ class SearchScreenshotTest {
             SearchResult(
                 place(name, point.lat, point.lon, OsmId(OsmType.Node, 100L + i), PlaceSource.Photon, "Café", address),
                 photonRank = i,
-                kind = PlaceKind.Food,
+                kind = PlaceKind.Cafe,
                 inView = i < 4,
             )
         }
@@ -622,7 +622,7 @@ class SearchScreenshotTest {
                 ).map { (id, name, point) ->
                     SearchResult(
                         place(name, point.lat, point.lon, OsmId(OsmType.Node, id), PlaceSource.Map, "Café", address = null),
-                        kind = PlaceKind.Food,
+                        kind = PlaceKind.Cafe,
                         inView = true,
                     )
                 },

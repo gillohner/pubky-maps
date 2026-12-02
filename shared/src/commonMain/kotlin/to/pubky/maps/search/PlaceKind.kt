@@ -2,10 +2,22 @@ package to.pubky.maps.search
 
 /**
  * The kind of a place as search shows it: the icon on its row and on its pin. Coarser than its
- * category ("Museum", "Tram stop"), so a handful of icons cover everything.
+ * category ("Museum", "Tram stop"), so a handful of icons cover everything; only the places people
+ * most often look for to eat or drink have their own ([Cafe], [Bar], [Bakery]), so a map of cafés does
+ * not read as one of restaurants.
  */
 enum class PlaceKind {
+    /** A place to eat that is none of the kinds below: a restaurant, fast food, an ice cream parlour. */
     Food,
+
+    /** A café, or a shop selling coffee. */
+    Cafe,
+
+    /** A bar, a pub or a beer garden. */
+    Bar,
+
+    /** A bakery or a pastry shop. */
+    Bakery,
     Transit,
     Culture,
     Education,
@@ -23,8 +35,10 @@ enum class PlaceKind {
     Other,
 }
 
-private val FOOD_AMENITIES = setOf("restaurant", "cafe", "bar", "pub", "fast_food", "ice_cream", "biergarten", "food_court")
-private val FOOD_SHOPS = setOf("bakery", "pastry", "confectionery", "deli", "chocolate", "coffee")
+private val FOOD_AMENITIES = setOf("restaurant", "fast_food", "ice_cream", "food_court")
+private val BAR_AMENITIES = setOf("bar", "pub", "biergarten")
+private val BAKERY_SHOPS = setOf("bakery", "pastry")
+private val FOOD_SHOPS = setOf("confectionery", "deli", "chocolate")
 internal val TRANSIT_TAGS =
     mapOf(
         "highway" to setOf("bus_stop", "platform"),
@@ -46,6 +60,9 @@ internal fun placeKindOf(
 ): PlaceKind =
     when {
         key == "public_transport" || TRANSIT_TAGS[key]?.contains(value) == true -> PlaceKind.Transit
+        (key == "amenity" && value == "cafe") || (key == "shop" && value == "coffee") -> PlaceKind.Cafe
+        key == "amenity" && value in BAR_AMENITIES -> PlaceKind.Bar
+        key == "shop" && value in BAKERY_SHOPS -> PlaceKind.Bakery
         key == "amenity" && value in FOOD_AMENITIES -> PlaceKind.Food
         key == "shop" && value in FOOD_SHOPS -> PlaceKind.Food
         key == "amenity" && value in CULTURE_AMENITIES -> PlaceKind.Culture
@@ -62,7 +79,20 @@ internal fun placeKindOf(
 /** The kind of a Pinakes card from its schema.org type and its ancestors. */
 internal fun placeKindOf(typePath: List<String>): PlaceKind =
     when {
-        typePath.any { it in setOf("FoodEstablishment", "Bakery") } -> {
+        // Before FoodEstablishment, their ancestor in Pinakes' type path.
+        "CafeOrCoffeeShop" in typePath -> {
+            PlaceKind.Cafe
+        }
+
+        "BarOrPub" in typePath -> {
+            PlaceKind.Bar
+        }
+
+        "Bakery" in typePath -> {
+            PlaceKind.Bakery
+        }
+
+        "FoodEstablishment" in typePath -> {
             PlaceKind.Food
         }
 

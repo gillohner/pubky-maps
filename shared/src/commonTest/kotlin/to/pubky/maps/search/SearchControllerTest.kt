@@ -712,7 +712,7 @@ class SearchControllerTest {
                         source = PlaceSource.Map,
                         category = "Café",
                     ),
-                    kind = PlaceKind.Food,
+                    kind = PlaceKind.Cafe,
                 )
             c.select(mark)
             assertEquals(SearchMode.Selected, c.state.value.mode)
@@ -1354,7 +1354,7 @@ class SearchControllerTest {
             source = PlaceSource.Map,
             category = "Café",
         ),
-        kind = PlaceKind.Food,
+        kind = PlaceKind.Cafe,
         inView = true,
     )
 

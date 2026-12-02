@@ -78,10 +78,10 @@ class SearchRankingTest {
         assertEquals(PlaceKind.Transit, rank("hauptbahnhof", "hauptbahnhof").first().kind)
         assertEquals(PlaceKind.Area, rank("zuerich", "zürich").first().kind)
         assertEquals(PlaceKind.Street, rank("bahnhofstrasse", "bahnhofstrasse").first().kind)
-        assertEquals(PlaceKind.Food, rank("conditorei-schober", "conditorei schober").first().kind)
+        assertEquals(PlaceKind.Cafe, rank("conditorei-schober", "conditorei schober").first().kind)
         assertEquals(PlaceKind.Nature, rank("uetliberg", "uetliberg").first().kind)
         assertEquals(PlaceKind.Education, rank("eth", "eth").first().kind)
-        assertEquals(PlaceKind.Food, rank("spruengli", "sprüngli").first().kind)
+        assertEquals(PlaceKind.Bakery, rank("spruengli", "sprüngli").first().kind)
     }
 
     @Test

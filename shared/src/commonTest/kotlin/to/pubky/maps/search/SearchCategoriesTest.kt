@@ -38,7 +38,13 @@ class SearchCategoriesTest {
 
     @Test
     fun theCategoryGivesTheKindOfItsIcon() {
-        assertEquals(PlaceKind.Food, searchCategoryOf("cafe")?.kind)
+        assertEquals(PlaceKind.Food, searchCategoryOf("restaurants")?.kind)
+        // The places people most often look for to eat or drink have their own: cafés do not read as restaurants.
+        assertEquals(PlaceKind.Cafe, searchCategoryOf("cafe")?.kind)
+        assertEquals(PlaceKind.Cafe, searchCategoryOf("coffee shop")?.kind)
+        assertEquals(PlaceKind.Bar, searchCategoryOf("bars")?.kind)
+        assertEquals(PlaceKind.Bar, searchCategoryOf("pub")?.kind)
+        assertEquals(PlaceKind.Bakery, searchCategoryOf("bakeries")?.kind)
         assertEquals(PlaceKind.Shop, searchCategoryOf("florist")?.kind)
         assertEquals(PlaceKind.Culture, searchCategoryOf("museums")?.kind)
     }
