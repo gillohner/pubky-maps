@@ -1250,19 +1250,259 @@ class AccountControllerTest {
             core.restore = { AccountSession(USER, "homeserver") }
             profile(USER, "Ada L.")
             cache.replaceFailure = IllegalStateException("database is locked")
-            val account = controller()
+            val (counting, reads) = countingReads()
+            val account = controller(createCore = { counting })
 
             account.start()
+            account.onForeground()
             runCurrent()
 
             val state = assertIs<AccountState.SignedIn>(account.state.value)
             assertEquals(false, state.refreshing, "Refresh works again")
             assertEquals("Ada", state.user.name, "what the phone has is shown")
+            // The homeserver answered: no retries on a timer.
+            advanceTimeBy(600.seconds)
+            runCurrent()
+            assertEquals(1, reads())
             // And a later refresh that can write goes through.
             cache.replaceFailure = null
             account.refresh()
             runCurrent()
             assertEquals("Ada L.", (account.state.value as AccountState.SignedIn).user.name)
+        }
+
+    @Test
+    fun aRetryThatReadsTheDataButCannotStoreItIsTriedAgainAfterTheNextWait() =
+        runTest {
+            secrets.values[SecretStore.SESSION] = "grant-secret"
+            cache.stored = CachedAccount(USER, "Ada", 500, emptyList(), emptyList())
+            core.restore = { AccountSession(USER, "homeserver") }
+            core.failReads = CoreFailure.Network("unreachable")
+            val (counting, reads) = countingReads()
+            val account = controller(createCore = { counting })
+            account.start()
+            account.onForeground()
+            runCurrent()
+            assertEquals(Connection.Offline, assertIs<AccountState.SignedIn>(account.state.value).connection)
+
+            // The 15 s retry reads the data, and the phone cannot store it (a full disk).
+            core.failReads = null
+            profile(USER, "Ada L.")
+            cache.replaceFailure = IllegalStateException("database or disk is full")
+            advanceTimeBy(16.seconds)
+            runCurrent()
+            assertEquals(2, reads())
+            val failed = assertIs<AccountState.SignedIn>(account.state.value)
+            assertEquals(Connection.Offline, failed.connection, "what is shown is still the phone's old copy")
+            assertEquals(false, failed.refreshing)
+            assertEquals(setOf(ServicePart.Homeserver), health.missing.value)
+
+            // The next retry comes one wait (30 s) later, not only at the next foreground or network change.
+            cache.replaceFailure = null
+            advanceTimeBy(28.seconds)
+            runCurrent()
+            assertEquals(2, reads())
+            advanceTimeBy(3.seconds)
+            runCurrent()
+            assertEquals(3, reads())
+            val state = assertIs<AccountState.SignedIn>(account.state.value)
+            assertEquals(Connection.Online, state.connection)
+            assertEquals("Ada L.", state.user.name)
+            assertEquals(emptySet(), health.missing.value)
+        }
+
+    @Test
+    fun aRestoreRetryThatCannotOpenTheCacheIsTriedAgainAfterTheNextWait() =
+        runTest {
+            secrets.values[SecretStore.SESSION] = "grant-secret"
+            cache.stored = CachedAccount(USER, "Ada", 500, emptyList(), emptyList())
+            profile(USER, "Ada L.")
+            val account = controller()
+            account.start()
+            account.onForeground()
+            runCurrent()
+            assertEquals(Connection.Offline, assertIs<AccountState.SignedIn>(account.state.value).connection)
+
+            // The 15 s retry restores the session, and the phone cannot open its copy of the data.
+            core.restore = { AccountSession(USER, "homeserver") }
+            cache.beginFailure = IllegalStateException("database is locked")
+            advanceTimeBy(16.seconds)
+            runCurrent()
+            assertEquals(2, core.restored.size)
+            assertEquals(Connection.Offline, assertIs<AccountState.SignedIn>(account.state.value).connection)
+            assertEquals(setOf(ServicePart.Homeserver), health.missing.value)
+
+            // The next retry comes one wait (30 s) later and reads the data with the session restored then.
+            cache.beginFailure = null
+            advanceTimeBy(28.seconds)
+            runCurrent()
+            assertEquals(Connection.Offline, assertIs<AccountState.SignedIn>(account.state.value).connection)
+            advanceTimeBy(3.seconds)
+            runCurrent()
+            val state = assertIs<AccountState.SignedIn>(account.state.value)
+            assertEquals(2, core.restored.size, "the session stays; only the data is read again")
+            assertEquals(Connection.Online, state.connection)
+            assertEquals("Ada L.", state.user.name)
+        }
+
+    @Test
+    fun aStartWhoseRestoreCannotOpenTheCacheIsTriedAgainAfterTheFirstWait() =
+        runTest {
+            secrets.values[SecretStore.SESSION] = "grant-secret"
+            cache.stored = CachedAccount(USER, "Ada", 500, emptyList(), emptyList())
+            profile(USER, "Ada L.")
+            // The restore's job still counts as running when its result runs on the queue.
+            val hold = JobEndHold(backgroundScope.coroutineContext.job)
+            core.restore = {
+                hold.hold()
+                AccountSession(USER, "homeserver")
+            }
+            cache.beginFailure = IllegalStateException("database is locked")
+            val account = controller()
+            account.start()
+            account.onForeground()
+            runCurrent()
+            assertEquals(true, hold.held?.isActive)
+            assertEquals(Connection.Connecting, assertIs<AccountState.SignedIn>(account.state.value).connection)
+
+            cache.beginFailure = null
+            advanceTimeBy(14.seconds)
+            runCurrent()
+            assertEquals(Connection.Connecting, assertIs<AccountState.SignedIn>(account.state.value).connection)
+            advanceTimeBy(2.seconds)
+            runCurrent()
+            val state = assertIs<AccountState.SignedIn>(account.state.value)
+            assertEquals(Connection.Online, state.connection, "not Connecting until a refresh tap")
+            assertEquals("Ada L.", state.user.name)
+            assertEquals(1, core.restored.size, "the session stays; only the data is read again")
+            hold.release.complete(Unit)
+        }
+
+    @Test
+    fun aWriteThatCannotBeStoredWhileARetryReadsLeavesTheNextWaitToThatRetry() =
+        runTest {
+            secrets.values[SecretStore.SESSION] = "grant-secret"
+            cache.stored = CachedAccount(USER, "Ada", 500, emptyList(), emptyList())
+            core.restore = { AccountSession(USER, "homeserver") }
+            core.failReads = CoreFailure.Network("unreachable")
+            val (counting, reads) = countingReads()
+            val account = controller(createCore = { counting })
+            account.start()
+            account.onForeground()
+            runCurrent()
+            assertEquals(1, reads())
+
+            // The network comes back; its retry waits for a slow homeserver.
+            core.failReads = null
+            val gate = CompletableDeferred<Unit>()
+            core.listGate = gate
+            account.onNetworkAvailable()
+            runCurrent()
+            assertEquals(2, reads())
+            // Meanwhile the phone cannot store a tag the user wrote.
+            cache.replaceFailure = IllegalStateException("database or disk is full")
+            account.updateCached { it.copy(tags = it.tags + CachedTag("/pub/social/v1/tags/d.json", "geo:1,2", "view", 9)) }
+            runCurrent()
+            cache.replaceFailure = null
+            // Then the retry does not reach the homeserver.
+            core.listFailure = CoreFailure.Network("unreachable")
+            core.listGate = null
+            gate.complete(Unit)
+            runCurrent()
+            assertEquals(Connection.Offline, assertIs<AccountState.SignedIn>(account.state.value).connection)
+
+            // The next retry is the first wait (15 s) after the network came back, not one wait further off.
+            advanceTimeBy(14.seconds)
+            runCurrent()
+            assertEquals(2, reads())
+            advanceTimeBy(2.seconds)
+            runCurrent()
+            assertEquals(3, reads())
+            assertEquals(Connection.Online, assertIs<AccountState.SignedIn>(account.state.value).connection)
+            // And no second wait left from the write reads again.
+            advanceTimeBy(600.seconds)
+            runCurrent()
+            assertEquals(3, reads())
+        }
+
+    @Test
+    fun aNetworkThatCameBackDuringARetryThatCouldNotStoreItsDataAsksForNoRetryAtOnceLater() =
+        runTest {
+            secrets.values[SecretStore.SESSION] = "grant-secret"
+            cache.stored = CachedAccount(USER, "Ada", 500, emptyList(), emptyList())
+            core.restore = { AccountSession(USER, "homeserver") }
+            core.failReads = CoreFailure.Network("unreachable")
+            val (counting, reads) = countingReads()
+            val account = controller(createCore = { counting })
+            account.start()
+            account.onForeground()
+            runCurrent()
+
+            // The 15 s retry reads; the network comes back while it waits for a slow homeserver.
+            core.failReads = null
+            val gate = CompletableDeferred<Unit>()
+            core.listGate = gate
+            advanceTimeBy(16.seconds)
+            runCurrent()
+            account.onNetworkAvailable()
+            runCurrent()
+            // It reached the homeserver, and the phone cannot store what it read.
+            cache.replaceFailure = IllegalStateException("database or disk is full")
+            core.listGate = null
+            gate.complete(Unit)
+            runCurrent()
+            assertEquals(2, reads())
+            cache.replaceFailure = null
+
+            // The next retry (15 s: the network came back) does not reach it either.
+            core.failReads = CoreFailure.Network("unreachable")
+            advanceTimeBy(16.seconds)
+            runCurrent()
+            assertEquals(3, reads())
+            // That failure waits 30 s; the network's ask was answered by the read that reached the homeserver.
+            core.failReads = null
+            runCurrent()
+            assertEquals(3, reads(), "no read at once")
+            advanceTimeBy(28.seconds)
+            runCurrent()
+            assertEquals(3, reads())
+            advanceTimeBy(3.seconds)
+            runCurrent()
+            assertEquals(4, reads())
+            assertEquals(Connection.Online, assertIs<AccountState.SignedIn>(account.state.value).connection)
+        }
+
+    @Test
+    fun aWriteThatCannotBeStoredWhileShownOfflineLeavesTheRunningWaitAsItIs() =
+        runTest {
+            secrets.values[SecretStore.SESSION] = "grant-secret"
+            cache.stored = CachedAccount(USER, "Ada", 500, emptyList(), emptyList())
+            core.restore = { AccountSession(USER, "homeserver") }
+            core.failReads = CoreFailure.Network("unreachable")
+            val (counting, reads) = countingReads()
+            val account = controller(createCore = { counting })
+            account.start()
+            account.onForeground()
+            runCurrent()
+            assertEquals(1, reads())
+
+            // 5 s into the 15 s wait, the phone cannot store a tag the user wrote.
+            advanceTimeBy(5.seconds)
+            cache.replaceFailure = IllegalStateException("database or disk is full")
+            account.updateCached { it.copy(tags = it.tags + CachedTag("/pub/social/v1/tags/d.json", "geo:1,2", "view", 9)) }
+            runCurrent()
+            assertEquals(Connection.Offline, assertIs<AccountState.SignedIn>(account.state.value).connection)
+
+            // The retry comes at 15 s as it would have, not one wait further off at 5 + 30 s.
+            cache.replaceFailure = null
+            core.failReads = null
+            advanceTimeBy(9.seconds)
+            runCurrent()
+            assertEquals(1, reads())
+            advanceTimeBy(2.seconds)
+            runCurrent()
+            assertEquals(2, reads())
+            assertEquals(Connection.Online, assertIs<AccountState.SignedIn>(account.state.value).connection)
         }
 
     @Test

@@ -22,7 +22,11 @@ Ring sends you back with `pubkymaps://auth/…`.
 - A running sign-in and the session are stored encrypted with an Android Keystore key, never in a
   backup.
 - When the homeserver cannot be reached, the app stays signed in, shows the cached data and says so
-  in one line over the map.
+  in one line over the map. While the app is open it tries again after 15 s, 30 s, 1 and 2 minutes, then
+  every 5 minutes, and at once when the network comes back or the app comes back to the screen. A
+  try that reaches the homeserver but cannot store your data on the phone (full or locked storage),
+  also the first one at start, counts as failed: the next one follows after the next wait. A write
+  that cannot be stored meanwhile leaves the next try where it was.
 
 See [Architecture](../architecture.md#the-rust-core) for how the Rust core does the sign-in.
 
