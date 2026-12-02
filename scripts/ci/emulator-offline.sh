@@ -94,9 +94,8 @@ expect_water() {
 open_offline_maps() {
     local xy
     xy=$(wait_for "Settings" 30) || fail "no Settings button on the map"
-    adb shell input tap $xy
-    xy=$(wait_for "Offline maps" 15) || fail "no Offline maps in Settings"
-    adb shell input tap $xy
+    xy=$(tap_to "$xy" "Settings" "Offline maps" 15) || fail "Settings did not open (no Offline maps)"
+    tap_to "$xy" "Offline maps" "Download an area" 15 > /dev/null || fail "Offline maps did not open (no Download an area)"
 }
 
 # Waits up to $2 seconds until the list says the area is Ready.
@@ -116,8 +115,7 @@ open_at "$zurich"
 
 open_offline_maps
 xy=$(wait_for "Download an area" 15) || fail "no Download an area on the Offline maps page"
-adb shell input tap $xy
-wait_for "The map in the frame, light and dark, to use without a connection." 30 > /dev/null ||
+tap_to "$xy" "Download an area" "The map in the frame, light and dark, to use without a connection." 30 > /dev/null ||
     fail "the area picker does not offer the area on screen"
 screenshot picker
 check_alive "area picker"
@@ -126,7 +124,7 @@ xy=$(wait_for "Download" 5) || fail "no Download button in the area picker"
 # the map that is still open finishes first.
 sleep 2
 : > "$log"
-adb shell input tap $xy
+adb shell input tap $xy  # not tap_to: a second tap would start a second download
 
 wait_for "On this phone" 15 > /dev/null || fail "Download did not open the Offline maps page"
 wait_ready offline-list 120 || fail "the offline map did not finish downloading"
@@ -319,7 +317,7 @@ check_alive "theme switches during an update check"
 # the fixture's town labels are places too, and could fill the list for "fixture").
 open_at "$zurich"
 xy=$(wait_for "Search here" 30) || fail "no search bar without a connection"
-adb shell input tap $xy
+tap_to "$xy" "Search here" "Back" 10 > /dev/null || fail "the search bar did not open (no Back)"
 # The field takes the keyboard a moment after the tap; earlier keys are lost.
 sleep 1
 adb shell input text bakery
@@ -334,11 +332,11 @@ screenshot offline-search
 check_alive "search in the offline maps"
 # Its page has no Pinakes card without a connection: the details kept for the area stand in.
 xy=$(wait_for "Fixture Bakery" 5) || fail "no offline result to open"
-adb shell input tap $xy
 # The phone number first: the row it was opened from also says "Open 24 hours". The list leaves the
 # screen once a result is picked (MapScreen shows it only while typing or with the results), so the
 # hours below are the page's.
-wait_for "+41 44 000 00 00" 20 > /dev/null || fail "the offline place page does not show the phone number kept for the area"
+tap_to "$xy" "Fixture Bakery" "+41 44 000 00 00" 20 > /dev/null ||
+    fail "the offline place page does not show the phone number kept for the area"
 wait_for "Open 24 hours" 5 > /dev/null || fail "the offline place page does not show the opening hours kept for the area"
 screenshot offline-place-details
 check_alive "offline place page with kept details"
@@ -358,9 +356,9 @@ else:
     sys.exit(1)
 PY
 ) || fail "no Delete button on the offline map"
-adb shell input tap $xy
+adb shell input tap $xy  # not tap_to: the row is found by the start of its label, which tap_to cannot find again
 xy=$(wait_for "Delete" 5) || fail "no confirmation to delete"
-adb shell input tap $xy
+adb shell input tap $xy  # not tap_to: it deletes
 wait_for "No offline maps yet." 20 > /dev/null || fail "the offline map was not deleted"
 check_alive "offline map deleted"
 

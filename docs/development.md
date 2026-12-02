@@ -112,10 +112,14 @@ Android's last lines about its starts, and any app's ANR with its reason (also s
 own ANR found while waiting for a row): each failing check adds its error line. Read them there after a
 re-run: re-running a job deletes the earlier attempt's artifacts, while each attempt's job log stays.
 
-When another app's "isn't responding" dialog swallowed a tap that opens a page, the smoke test
-(`tap_to`, below), the sign-in probe and the Synonym-blocked test (`Device.tap_to` in
-`scripts/ci/emulator.py`, checked by `scripts/ci/emulator-check.py`) tap it again. A switch or a
-choice, such as the Synonym-blocked test's Bookmark tap, is never tapped again.
+When another app's "isn't responding" dialog swallowed a tap that opens a page, the bash emulator
+tests (`tap_to` in `scripts/ci/emulator-lib.sh`, see the smoke test below), the sign-in probe and the
+Synonym-blocked test (`Device.tap_to` in `scripts/ci/emulator.py`, checked by
+`scripts/ci/emulator-check.py`) tap it again. A switch or a choice, such as the Synonym-blocked
+test's Bookmark tap, is never tapped again, nor is a tap that asks a server or counts (Directions,
+Search this area, Download), a point of the map, or a row whose page shows its label too. Each such
+plain `adb shell input tap` in `scripts/ci/*.sh` says why on its line (`# not tap_to: a switch`);
+`scripts/ci/emulator-lib-check.py` fails a tap that does not.
 
 ### Smoke test (`scripts/ci/emulator-smoke.sh`)
 

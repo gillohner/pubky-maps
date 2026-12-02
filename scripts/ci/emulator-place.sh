@@ -112,7 +112,7 @@ screenshot place-half
 check_alive "place page"
 
 xy=$(wait_for "Directions" 10) || fail "no Directions on the place page"
-adb shell input tap $xy
+adb shell input tap $xy  # not tap_to: a second tap would ask for the route again, and place_routes.py counts them
 wait_for "5 min · 1.4 km" 40 > /dev/null || fail "no route time and length after Directions"
 # A server the user added carries no credits of its own: OpenStreetMap's, and where to report errors
 # ("©" and its name joined by a no-break space, so a wrapped line keeps them together).
@@ -127,20 +127,20 @@ share=$(awk '{print $3}' <<< "$stats")
 python3 -I -c "import sys; sys.exit(0 if float(sys.argv[1]) >= 0.0005 else 1)" "$share" ||
     fail "the route is not drawn on the map (share of its colour: $share)"
 xy=$(wait_for "Walk" 5) || fail "no Walk mode in the directions"
-adb shell input tap $xy
+adb shell input tap $xy  # not tap_to: a choice
 sleep 4
 check_alive "directions on foot"
 # Swapped, the route goes from the place back to the GPS fix; swapped again, to the place.
 xy=$(wait_for "Swap start and destination" 5) || fail "no swap button in the route card"
-adb shell input tap $xy
+adb shell input tap $xy  # not tap_to: it swaps back on a second tap
 wait_for "On foot to your location" 20 > /dev/null || fail "the swapped route does not say it goes to the user's location"
 check_alive "swapped directions"
-adb shell input tap $xy
+adb shell input tap $xy  # not tap_to: it swaps back on a second tap
 wait_for "On foot from your location" 20 > /dev/null || fail "swapping again did not route from the user's location"
 # The route's steps open under the header, the sheet raised to Full for them (the fixture's turn
 # instructions, as FOSSGIS gave them; the fixture answers every mode with the same route).
 xy=$(wait_for "Steps" 5) || fail "no Steps button under the route"
-adb shell input tap $xy
+adb shell input tap $xy  # not tap_to: it shows and hides the steps
 sleep 2
 wait_for "Show less of the place" 5 > /dev/null || fail "opening the steps did not raise the sheet to the top"
 wait_for "Turn right onto Museumstrasse." 5 > /dev/null || fail "the route's steps did not open"
@@ -172,27 +172,27 @@ sys.exit(0 if ok else 1)" "$out/map-view-$1.json" "$2" "$3" && return 0
     fail "the map did not move to the step $1 at $2,$3 (stored view: $(cat "$out/map-view-$1.json" 2> /dev/null))"
 }
 xy=$(wait_for "Turn left onto Rudolf-Brun-Brücke." 3) || fail "no Rudolf-Brun-Brücke step in the list"
-adb shell input tap $xy
+adb shell input tap $xy  # not tap_to: a choice of step
 wait_for "Step 5 of 9 · 330 m" 5 > /dev/null || fail "the route card does not show the tapped step"
 wait_for "Show more of the place" 5 > /dev/null || fail "a tapped step did not lower the sheet"
 expect_step_view rudolf-brun 47.374429 8.541692
 screenshot place-step
 check_alive "step on the map"
 xy=$(wait_for "Next step" 3) || fail "no Next step in the route card"
-adb shell input tap $xy
+adb shell input tap $xy  # not tap_to: each tap goes a step on
 wait_for "Step 6 of 9 · 210 m" 5 > /dev/null || fail "Next step did not show the next step"
 expect_step_view seilergraben 47.374664 8.545873
 check_alive "next step"
 # Closed again so the page is as long as before, at Full again for the lists.
 xy=$(wait_for "Hide steps" 3) || fail "no Hide steps button"
-adb shell input tap $xy
+adb shell input tap $xy  # not tap_to: it shows and hides the steps
 sleep 1
 kill $gps 2> /dev/null || true
 wait_for "Step 6 of 9 · 210 m" 1 > /dev/null && fail "closing the steps left the step in the route card"
 # The handle raises the sheet a stop at a time (half, then the top).
 for _ in 1 2; do
     xy=$(wait_for "Show more of the place" 3) || break
-    adb shell input tap $xy
+    adb shell input tap $xy  # not tap_to: each tap raises the sheet a stop
     sleep 1
 done
 wait_for "Show less of the place" 3 > /dev/null || fail "the sheet's handle did not raise it to the top"
@@ -252,8 +252,8 @@ check_alive "street-level photos"
 # A photo opens in the app's viewer (the place's photos known already: Panoramax not asked again),
 # with its credits, Open in Panoramax and the place's other photos; Back returns to the place page.
 xy=$(wait_for "Street-level photo by Koreller taken Jul 2025" 5) || fail "no street-level photo to tap"
-adb shell input tap $xy
-wait_for "Open in Panoramax" 10 > /dev/null || fail "the street-level photo did not open in the viewer"
+tap_to "$xy" "Street-level photo by Koreller taken Jul 2025" "Open in Panoramax" 10 > /dev/null ||
+    fail "the street-level photo did not open in the viewer"
 wait_for "1 of 4" 5 > /dev/null || fail "the viewer does not count the place's photos"
 wait_for "Photo 2 of 4, street-level photo by immergis taken Apr 2026" 5 > /dev/null || fail "no other photos to switch to in the viewer"
 screenshot street-photo-viewer
@@ -293,7 +293,7 @@ check_alive "dropped pin"
 # Its page asks Pinakes and Nexus nothing (the places layer is held while it is open, see layerMayAsk).
 if grep -q "geo:" "$log"; then fail "the dropped pin's point was sent to a server"; fi
 xy=$(wait_for "Start here" 5) || fail "no Start here on the dropped pin's page"
-adb shell input tap $xy
+adb shell input tap $xy  # not tap_to: it turns Start here on and off
 wait_for "Starting here" 5 > /dev/null || fail "Start here did not make the dropped pin the start"
 wait_for "Directions to other places start here." 5 > /dev/null || fail "the chosen start does not say what it does"
 screenshot place-dropped-pin-start
@@ -312,14 +312,14 @@ started=$(adb shell am start -W -a android.intent.action.VIEW -d "'https://www.o
 if grep -q "Error" <<< "$started"; then fail "the link did not reach the app again: $started"; fi
 wait_for "Conditorei schober" 30 > /dev/null || fail "no place page for the Conditorei Schober from its link again"
 xy=$(wait_for "Directions" 10) || fail "no Directions on the place page opened again"
-adb shell input tap $xy
+adb shell input tap $xy  # not tap_to: a second tap would ask for the route again, and place_routes.py counts them
 wait_for_start "On foot from 47.3" 30 > /dev/null || fail "the directions do not start at the dropped pin"
 wait_for "From your location" 5 > /dev/null || fail "no way back to the user's location in the route card"
 sleep 3
 screenshot place-directions-from-pin
 check_alive "directions from the dropped pin"
 xy=$(wait_for "From your location" 5) || fail "no From your location in the route card"
-adb shell input tap $xy
+adb shell input tap $xy  # not tap_to: a choice of start, which asks for the route again
 wait_for "On foot from your location" 20 > /dev/null || fail "From your location did not route from the user's location"
 check_alive "directions from the user's location again"
 # Start: the route from the GPS fix guides the user (MapScreen's guidance banner and bar instead of
@@ -330,7 +330,7 @@ check_alive "directions from the user's location again"
 # 50 m short of the spot is followed by one more at the spot), Find a new route asks again; Back ends
 # the guidance and the route card is back. place_routes.py checks where each was asked from.
 xy=$(wait_for "Start" 5) || fail "no Start on the route from the user's location"
-adb shell input tap $xy
+adb shell input tap $xy  # not tap_to: it starts the guidance, whose routes place_routes.py counts
 wait_for "Turn right onto Museumstrasse." 15 > /dev/null || fail "the guidance does not show the first turn"
 wait_for "End" 5 > /dev/null || fail "no End while the route guides the user"
 if wait_for "Directions" 1 > /dev/null; then fail "the place page stayed open while the route guides the user"; fi
@@ -401,7 +401,7 @@ sleep 12
 asked=$(routes_asked)
 [ "$asked" -le 8 ] || fail "standing off the route asked for a new route again ($asked routes)"
 xy=$(wait_for "Find a new route" 5) || fail "no Find a new route off the route"
-adb shell input tap $xy
+adb shell input tap $xy  # not tap_to: each tap asks for a route, and they are counted
 wait_routes $((asked + 1)) || fail "Find a new route asked for none"
 check_alive "a new route"
 adb shell input keyevent KEYCODE_BACK

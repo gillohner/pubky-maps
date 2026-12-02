@@ -10,8 +10,9 @@ dialog: a check that a node does not show would then pass. A fail inside `$(wait
 caller's `|| fail` both print their error line, the app's last log lines once. tap_to taps a row
 again on the first read that shows it after a read dismissed such a dialog and the page did not
 open, once per dismissal, where the row is then, and never when no dialog came or the page opened
-behind it. The first check of each screenshot emulator-pubky-pois.sh's open_at takes goes through its
-again, which takes the screenshot again while the check fails.
+behind it; every other tap in scripts/ci/*.sh says why it is not one. The first check of each
+screenshot emulator-pubky-pois.sh's open_at takes goes through its again, which takes the screenshot
+again while the check fails.
 CI: android.yml, build job.
 
 Usage: emulator-lib-check.py
@@ -273,6 +274,19 @@ for number, line in enumerate(pois.splitlines(), 1):
                f"emulator-pubky-pois.sh:{number}: the first check of {checked} goes through again: {line.strip()}")
         checked, shots = None, shots + 1
 expect(shots == 5, f"emulator-pubky-pois.sh: the open_at scan found {shots} checked screenshots, not 5")
+
+# Every other tap in the emulator scripts goes through tap_to, which taps again when another app's
+# dialog took the tap; a plain `adb shell input tap` says on its line why not (`# not tap_to: a
+# switch`): a switch, a choice or an action tapped twice would undo itself or do it twice, and a
+# point of the map has no label to find it by again.
+TAP = re.compile(r"\badb shell input tap\b")
+REASON = re.compile(r"# not tap_to: \S")
+for script in sorted(LIB.parent.glob("*.sh")):
+    if script == LIB:
+        continue
+    for number, line in enumerate(script.read_text().splitlines(), 1):
+        if TAP.search(line) and not line.lstrip().startswith("#") and not REASON.search(line):
+            failures.append(f"{script.name}:{number}: tap a page open with tap_to, or say on the line why not (# not tap_to: ...): {line.strip()}")
 
 for failure in failures:
     print(f"FAIL: {failure}")
