@@ -172,7 +172,8 @@ Bookmarked or Tagged, such as a reading list.
 - When you change the Pinakes server list, every page is asked again 2 s after the last edit: the
   collections' pages at once, the Bookmarked or Tagged ones by an account refresh. A page answered no
   place stays hidden while it is asked. When a refresh is already running then, one more follows it,
-  so a page the new list knows as a place comes back.
+  so a page the new list knows as a place comes back. While your homeserver is unreachable, the next
+  retry asks the Bookmarked or Tagged pages; the change does not move that retry later.
 
 ## Naming your places
 

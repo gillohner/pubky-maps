@@ -837,6 +837,114 @@ class AccountControllerTest {
             assertEquals(1, core.restored.size, "the session stays; only the data is read again")
         }
 
+    /** [core], counting each read of the data (its first step reads the profile at its first path), also one that fails. */
+    private fun countingReads(): Pair<PubkyCore, () -> Int> {
+        var reads = 0
+        val counting =
+            object : PubkyCore by core {
+                override suspend fun publicGet(uri: String): ByteArray {
+                    if (uri.endsWith(PROFILE_PATHS.first())) reads++
+                    return core.publicGet(uri)
+                }
+            }
+        return counting to { reads }
+    }
+
+    @Test
+    fun aChangeWhileTheHomeserverIsUnreachableLeavesTheReadToTheNextRetry() =
+        runTest {
+            secrets.values[SecretStore.SESSION] = "grant-secret"
+            cache.stored = CachedAccount(USER, null, null, emptyList(), emptyList())
+            profile(USER, "Ada")
+            core.restore = { AccountSession(USER, "homeserver") }
+            core.failReads = CoreFailure.Network("unreachable")
+            val (counting, reads) = countingReads()
+            val account = controller(createCore = { counting })
+            account.start()
+            account.onForeground()
+            runCurrent()
+            assertEquals(Connection.Offline, assertIs<AccountState.SignedIn>(account.state.value).connection)
+            assertEquals(1, reads())
+
+            // The Pinakes server list changed 5 s into the 15 s wait.
+            advanceTimeBy(5.seconds)
+            account.refreshAfterChange()
+            runCurrent()
+            assertEquals(1, reads(), "no attempt that would fail")
+            assertEquals(Connection.Offline, assertIs<AccountState.SignedIn>(account.state.value).connection)
+
+            // The retry comes at 15 s as it would have, not one wait further off at 5 + 30 s, and reads the data.
+            core.failReads = null
+            advanceTimeBy(10.seconds)
+            runCurrent()
+            val state = assertIs<AccountState.SignedIn>(account.state.value)
+            assertEquals(2, reads())
+            assertEquals(Connection.Online, state.connection)
+            assertEquals("Ada", state.user.name)
+            assertEquals(emptySet(), health.missing.value)
+        }
+
+    @Test
+    fun aWriteRefusedAsSignedOutWhileShownOfflineChecksTheSessionAtOnce() =
+        runTest {
+            secrets.values[SecretStore.SESSION] = "grant-secret"
+            cache.stored = CachedAccount(USER, null, null, emptyList(), emptyList())
+            core.restore = { AccountSession(USER, "homeserver") }
+            core.failReads = CoreFailure.Network("a 503 while the write was on its way")
+            val account = controller()
+            account.start()
+            account.onForeground()
+            runCurrent()
+            assertEquals(Connection.Offline, assertIs<AccountState.SignedIn>(account.state.value).connection)
+
+            // The write then came back refused as signed out: the homeserver answers.
+            core.failReads = CoreFailure.Auth("grant expired")
+            account.refreshAfterChange(answered = true)
+            runCurrent()
+
+            assertEquals(
+                AccountState.SignedOut("Your sign-in has ended. Please sign in again."),
+                account.state.value,
+                "not after the 15 s wait",
+            )
+            assertNull(secrets.values[SecretStore.SESSION])
+        }
+
+    @Test
+    fun aChangeWhileARetryReadsTheUnreachableHomeserverIsReadAgainAfterIt() =
+        runTest {
+            secrets.values[SecretStore.SESSION] = "grant-secret"
+            cache.stored = CachedAccount(USER, null, null, emptyList(), emptyList())
+            core.restore = { AccountSession(USER, "homeserver") }
+            core.failReads = CoreFailure.Network("unreachable")
+            val (counting, reads) = countingReads()
+            val account = controller(createCore = { counting })
+            account.start()
+            account.onForeground()
+            runCurrent()
+            assertEquals(1, reads())
+
+            // The retry reads while still shown offline; the change comes before its answer.
+            core.failReads = null
+            val gate = CompletableDeferred<Unit>()
+            core.listGate = gate
+            advanceTimeBy(16.seconds)
+            runCurrent()
+            assertEquals(Connection.Offline, assertIs<AccountState.SignedIn>(account.state.value).connection)
+            account.refreshAfterChange()
+            runCurrent()
+            profile(USER, "Ada")
+            core.listGate = null
+            gate.complete(Unit)
+            runCurrent()
+
+            val state = assertIs<AccountState.SignedIn>(account.state.value)
+            assertEquals(3, reads(), "one more read after the retry's, which may predate the change")
+            assertEquals("Ada", state.user.name, "only the read after the change has the profile")
+            assertEquals(Connection.Online, state.connection)
+            assertEquals(false, state.refreshing)
+        }
+
     @Test
     fun aConnectionThatComesBackWhileTheHomeserverAnswersChangesNothing() =
         runTest {

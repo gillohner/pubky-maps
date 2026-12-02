@@ -61,6 +61,9 @@ class WriteControllerTest {
     private val account = MutableStateFlow<AccountState>(AccountState.Loading)
     private var settings = AppSettings()
     private var accountRefreshes = 0
+
+    /** What each account refresh asked for said: whether the homeserver answered just now. */
+    private val refreshesAnswered = mutableListOf<Boolean>()
     private var webPages: WebPagePlaces = NoWebPages
 
     /** The Pinakes server list of the settings. */
@@ -98,7 +101,10 @@ class WriteControllerTest {
                 updateAccount = { change ->
                     (account.value as? AccountState.SignedIn)?.let { account.value = it.copy(cached = change(it.cached)) }
                 },
-                refreshAccount = { accountRefreshes++ },
+                refreshAccount = { answered ->
+                    accountRefreshes++
+                    refreshesAnswered += answered
+                },
                 settings = { settings },
                 scope = backgroundScope,
                 io = diskDispatcher ?: StandardTestDispatcher(testScheduler),
@@ -254,6 +260,7 @@ class WriteControllerTest {
 
             assertEquals(emptyList(), store.outbox)
             assertEquals(1, accountRefreshes)
+            assertEquals(listOf(true), refreshesAnswered, "the homeserver answered: checked also while shown offline")
             assertEquals(listOf(SESSION_ENDED_MESSAGE), messages)
             assertFalse(
                 writer.own.value
@@ -972,6 +979,7 @@ class WriteControllerTest {
                 "hidden while it is asked again",
             )
             assertEquals(1, accountRefreshes, "the bookmarks' and tags' pages are asked by the refresh")
+            assertEquals(listOf(false), refreshesAnswered, "no homeserver answered: offline, its next retry asks them")
 
             advanceTimeBy(2.seconds)
             runCurrent()
