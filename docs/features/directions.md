@@ -11,6 +11,8 @@ the route with a voice.
 - Tap **Start here** to route from this place to other places, or **Choose start** in the route
   card to search for the start.
 - Tap **Start** to be guided along the route, with voice prompts.
+- Tap the share-file button beside the route's time to send the route as a GPX file to a watch, a
+  bike computer, another map app or a message.
 
 ## Directions
 
@@ -72,6 +74,23 @@ Maps' start field does. It is there also while your position is missing.
   no start: the list stays for another pick.
 - **Back** or the bar's arrow closes the page with the start as it was. Directions that close close
   it too.
+
+### Share as a GPX file
+
+The button beside a found route's time (TalkBack: "Share route as GPX file") hands the route to
+another app through the phone's share sheet, as OsmAnd shares a route as a track. It sits left of
+the swap, or above it when that does not make the card taller: at a large font, where the way line
+would not fit beside both buttons.
+
+- The file is one GPX 1.1 track of the route's line, as the map draws it, from its start to its end.
+- It is named after the way the route goes: "To Kunsthaus by car", "From Kunsthaus on foot"
+  (swapped), "Hotel Adler to Kunsthaus by bike" (from a chosen start). The file's name is the same
+  with `.gpx`; characters file systems refuse become "-".
+- It credits OpenStreetMap's contributors and the ODbL, as the route is made from OpenStreetMap.
+- A route from your position starts at your position: whoever gets the file sees where you were.
+- The file is kept in the app's cache for the app you picked to read; files shared over a day ago
+  are deleted when the next one is shared. A file that cannot be written says so.
+- There is no button while no route is found, or for a route the server gave no line.
 
 ### When something is missing
 
@@ -169,6 +188,8 @@ Paths are under `shared/src/commonMain/kotlin/to/pubky/maps/`.
 - `routing/Valhalla.kt`, `routing/Routing.kt`: the Valhalla client and server list.
 - `routing/Guidance.kt`, `routing/GuidanceViews.kt`, `map/GuidanceRoute.kt`: guidance.
 - `routing/VoicePrompts.kt`, `routing/Speaker.kt`: voice.
+- `routing/RouteGpx.kt`, `tracks/GpxWriter.kt`: a route as a GPX file;
+  `androidApp/src/main/kotlin/to/pubky/maps/android/tracks/SharedFiles.kt` writes and shares it.
 
 ## Decisions
 

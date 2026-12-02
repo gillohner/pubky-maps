@@ -15,6 +15,7 @@ import kotlinx.coroutines.flow.updateAndGet
 import kotlinx.coroutines.launch
 import to.pubky.maps.place.PlaceRef
 import to.pubky.maps.place.toPlaceRef
+import to.pubky.maps.tracks.SharedFile
 
 /** The place the map shows because a link was opened, and the links shared into the app. */
 data class LinkedPlaceState(
@@ -149,4 +150,6 @@ class AppLinks(
     val installedApps: InstalledApps,
     /** Opens an "Open in" entry in its app (or the browser, or the `geo:` chooser). */
     val openApp: (OpenInAction) -> Unit,
+    /** Shares a file (a route's GPX) through the system share sheet; null where the platform cannot. */
+    val shareFile: ((SharedFile) -> Unit)? = null,
 )

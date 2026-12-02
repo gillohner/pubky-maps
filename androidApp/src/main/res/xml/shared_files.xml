@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- A file the app shares with another app (a route's GPX) goes to the app's cache, in shared/ (SharedFiles.kt). -->
+<paths>
+    <cache-path
+        name="shared"
+        path="shared/" />
+</paths>
