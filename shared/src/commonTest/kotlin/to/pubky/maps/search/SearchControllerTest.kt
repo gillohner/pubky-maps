@@ -470,6 +470,28 @@ class SearchControllerTest {
         }
 
     @Test
+    fun aGeoSearchLinkTypedByHandDoesNotSendTheFirstPartOfAPoint() =
+        runTest {
+            val c = controller()
+            for (typed in listOf("geo:0,0?q=47.37,8.54", "geo:0,0?q=47.37,8.54(Home)")) {
+                for (i in "geo:0,0?q=".length + 1..typed.length) {
+                    c.onQueryChange(typed.take(i), area)
+                    advanceTimeBy(1_000)
+                }
+                advanceUntilIdle()
+                assertEquals(emptyList<String>(), search.photonQueries, typed)
+                assertEquals(emptyList<Pair<String, String?>>(), search.pinakesQueries, typed)
+                assertEquals(
+                    GeoPoint(47.37, 8.54),
+                    c.state.value.results
+                        .single()
+                        .place.point,
+                    typed,
+                )
+            }
+        }
+
+    @Test
     fun searchKeyAsksAtOnceEvenForShortTextAndShowsTheResultsOnTheMap() =
         runTest {
             val c = controller()

@@ -95,9 +95,13 @@ request.
 
 Text that may be the start of coordinates or of a plus code is not searched as you type, also when
 you pause: digits with a decimal point, a comma, a semicolon, a degree, minute or second sign or a
-leading `+`/`-` (`47.37,`, `47.37, 8.`, `47°22'`, `-33`), and 4 to 8 plus-code characters with a digit
-and a letter (`8FVC9G`). Press Search to look such text up as a name. Whole numbers (`8001`) and
-other words (`E35`, `N47`, `M25`) are searched as you type.
+leading `+`/`-` (`47.37,`, `47.37, 8.`, `47°22'`, `-33`), and 3 to 8 plus-code characters with a letter
+(`9G8`, `CFG`, `8FVC9G`). The same holds for the text after `q=` in a `geo:` URI you type, and
+`geo:0,0?q=47.37,8.54(Ho` already shows the point. Press Search to look such text up as a name.
+Some road names, postcodes and short words are made of plus-code characters (`M25`, `WC2H`,
+`3584CX`, `CHF`): they also wait for Search. Whole numbers (`8001`) and other words (`E35`, `N47`,
+`A12`) are searched as you type, so a plus code that starts with digits only (`2222+22`) is searched
+until its first letter or `+`.
 
 ## Recent searches
 
