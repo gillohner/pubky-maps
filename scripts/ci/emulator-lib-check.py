@@ -10,7 +10,8 @@ dialog: a check that a node does not show would then pass. A fail inside `$(wait
 caller's `|| fail` both print their error line, the app's last log lines once. tap_to taps a row
 again on the first read that shows it after a read dismissed such a dialog and the page did not
 open, once per dismissal, where the row is then, and never when no dialog came or the page opened
-behind it.
+behind it. The first check of each screenshot emulator-pubky-pois.sh's open_at takes goes through its
+again, which takes the screenshot again while the check fails.
 CI: android.yml, build job.
 
 Usage: emulator-lib-check.py
@@ -255,6 +256,23 @@ for script in sorted(LIB.parent.glob("*.sh")):
     for number, line in enumerate(script.read_text().splitlines(), 1):
         if READ.search(line) and not WHOLE_READ.match(line) and not line.lstrip().startswith("#"):
             failures.append(f"{script.name}:{number}: read the dump as `name=$(dump_ui ...) || exit 1` on a line of its own: {line.strip()}")
+
+# The first check of each screenshot open_at takes in emulator-pubky-pois.sh goes through again: the
+# map draws its highlights once idle, which can come later than open_at's fixed 8 s (a slow software
+# renderer, a tile still on its way: Zürich Hauptbahnhof at 13 not highlighted after 13 s once). Later checks of
+# the same shot read what again took. Only the script's own top-level lines are scanned.
+checked, shots = None, 0
+for number, line in enumerate(pois.splitlines(), 1):
+    words = line.split()
+    if not words or line[0].isspace():
+        continue
+    if words[0] == "open_at":
+        checked = words[1]
+    elif checked and checked in words[1:] and (words[0] == "again" or words[0].startswith("expect_")):
+        expect(words[:2] == ["again", checked],
+               f"emulator-pubky-pois.sh:{number}: the first check of {checked} goes through again: {line.strip()}")
+        checked, shots = None, shots + 1
+expect(shots == 5, f"emulator-pubky-pois.sh: the open_at scan found {shots} checked screenshots, not 5")
 
 for failure in failures:
     print(f"FAIL: {failure}")

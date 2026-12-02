@@ -273,9 +273,12 @@ print(f"{solid * 1000 / total:.2f}")
 }
 
 # again NAME CHECK [ARGS]: runs CHECK on screenshot NAME, taken again every 5 s (up to 30 s more)
-# while it fails. The highlights are drawn once the map is idle (its tiles laid out), and at 16 in the
-# old town the base map's ~400 points of interest per screen take the CI emulator's software
-# renderer some seconds more to lay out than the 8 s open_at waits. A failed try's fail printed the
+# while it fails. The highlights are drawn once the map is idle (its tiles laid out), which can come
+# well after the 8 s open_at waits: at 16 in the old town the CI emulator's software renderer takes
+# some seconds more for the base map's ~400 points of interest per screen, and at 13 a start once
+# stopped drawing with a tile or image still on its way (no "Fully drawn" yet, Zürich Hauptbahnhof
+# not highlighted 13 s after the start). The first check of each screenshot open_at takes goes
+# through again (emulator-lib-check.py holds it). A failed try's fail printed the
 # app's last log lines into nothing: its mark goes, so a later fail prints them with a fresh log.
 again() {
     local name=$1 try
@@ -298,7 +301,7 @@ again pois-z16-light expect_name_wins '#00695c' pois-z16-light
 expect_dense pois-z16-light
 open_at pois-z14-light 14
 open_at pois-z13-station 13 47.3781008 8.5393635
-expect_station pois-z13-station
+again pois-z13-station expect_station pois-z13-station
 open_at pois-z12-light 12 47.3781008 8.5393635
 
 adb shell cmd uimode night yes
