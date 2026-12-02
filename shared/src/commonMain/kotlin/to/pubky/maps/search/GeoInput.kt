@@ -24,7 +24,9 @@ sealed interface GeoInput {
  * Reads coordinates in the forms map apps accept: decimal (`47.37, 8.54`, `47.37 8.54`,
  * `47.37N 8.54E`), degrees, minutes and seconds (`47°22'N 8°32'E`, `47°22'12.5"N 8°32'4"E`), `geo:`
  * URIs (with `z=`, `q=lat,lon(label)` or `q=text`) and plus codes (`8FVC9G8F+6X`; a short one like
- * `9G8F+6X` is placed near [reference], the map centre). Null for anything else.
+ * `9G8F+6X` is placed near [reference], the map centre). A `geo:` URI's `q=` holding any of these
+ * forms is that point too; there a full plus code's `+` is its own (`q=8FVC9G8F+6X`), not a space
+ * (a short code needs `%2B`: `q=3584+CX` is a postcode). Null for anything else.
  *
  * Two bare numbers count as coordinates only with a comma between them or a decimal point in both,
  * so "8001 2" stays a text search.
@@ -35,7 +37,7 @@ fun parseGeoInput(
 ): GeoInput? {
     val input = text.trim()
     if (input.isEmpty() || input.length > MAX_INPUT) return null
-    if (input.startsWith("geo:", ignoreCase = true)) return parseGeoUri(input)
+    if (input.startsWith("geo:", ignoreCase = true)) return parseGeoUri(input, reference)
     parsePlusCode(input, reference)?.let { return GeoInput.Point(it, zoom = PLUS_CODE_ZOOM) }
     return parseCoordinates(input)?.let { GeoInput.Point(it) }
 }
@@ -46,7 +48,10 @@ fun parseGeoInput(
  *   a semicolon, a degree, minute or second sign or a leading `+`/`-`, and nothing else but spaces
  *   and single hemisphere letters;
  * - a plus code before its `+` (`9G8`, `CFG`, `8FVC9G8F`: 3 to 8 characters of the plus-code
- *   alphabet with a letter) or just after it (`8FVC9G8F+6`).
+ *   alphabet with a letter) or just after it (`8FVC9G8F+6`);
+ * - a `geo:` URI whose `q=` holds one of these, also with its `+` as typed (`q=8FVC9G8F+6`,
+ *   `q=9G8F+6X`) or with a percent escape not typed to its end (`q=47.37%2`, the start of `%2C`, a
+ *   comma).
  *
  * Search does not ask for such text as the user types, so a pause halfway through a point does not
  * send its first part. Whole numbers (`8001`, `8001 2`) and other words (`E35`, `N47`, `A12`,
@@ -58,8 +63,44 @@ fun parseGeoInput(
 fun mayBePointBeingTyped(text: String): Boolean {
     val input = text.trim()
     if (input.isEmpty() || input.length > MAX_INPUT) return false
-    return mayBeCoordinatesBeingTyped(input) || mayBePlusCodeBeingTyped(input)
+    if (input.startsWith("geo:", ignoreCase = true)) return mayBeGeoQueryPointBeingTyped(input)
+    return mayBeBarPointBeingTyped(input)
 }
+
+private fun mayBeBarPointBeingTyped(input: String): Boolean = mayBeCoordinatesBeingTyped(input) || mayBePlusCodeBeingTyped(input)
+
+/**
+ * The `q=` of a `geo:` URI as search reads it (`+` a space) and with its `+` as typed (a plus code's);
+ * one that ends in a percent escape not typed to its end (`%`, `%2` of `%2C`, `%C2` of `%C2%B0`, a
+ * degree sign) is held when the text before it would be, as it is or with a mark after it.
+ */
+private fun mayBeGeoQueryPointBeingTyped(input: String): Boolean {
+    val raw = geoUriParts(input).query["q"] ?: return false
+    val typed = listOf(decodeQueryPart(raw).trim(), plusCodeText(raw))
+    if (typed.any { it.isNotEmpty() && mayBeBarPointBeingTyped(it) }) return true
+    // The escape not typed to its end may become a coordinate's mark (`47%C2` is `47°` being typed)
+    // or a plus code's `+` (`9G8F%2`).
+    val finished = withoutUnfinishedEscape(raw)
+    if (finished == raw) return false
+    val before = decodeQueryPart(finished).trim()
+    return before.isNotEmpty() && (mayBeBarPointBeingTyped(before) || mayBeBarPointBeingTyped("$before,"))
+}
+
+/** [raw] without the escapes at its end that are not a whole character yet. */
+private fun withoutUnfinishedEscape(raw: String): String {
+    var cut = raw.replace(UNFINISHED_ESCAPE, "")
+    // A character of 2 to 4 bytes is as many escapes; its first ones alone decode to U+FFFD.
+    while (ESCAPE_AT_END.containsMatchIn(cut) && decodeQueryPart(cut).endsWith('\uFFFD')) cut = cut.dropLast(ESCAPE_LENGTH)
+    return cut
+}
+
+/** A `%` at the end with less than its two hex digits after it. */
+private val UNFINISHED_ESCAPE = Regex("%[0-9A-Fa-f]?$")
+private val ESCAPE_AT_END = Regex("%[0-9A-Fa-f]{2}$")
+private const val ESCAPE_LENGTH = 3
+
+/** A query part with its `+` as typed and none at its ends (`q=8FVC9G8F+6X+` while a town is added). */
+private fun plusCodeText(raw: String): String = decodeQueryPart(raw, plusIsSpace = false).trim { it == '+' || it.isWhitespace() }
 
 private fun mayBeCoordinatesBeingTyped(input: String): Boolean {
     if (!input.all { it.isDigit() || it in COORDINATE_MARKS || it in COORDINATE_FILLER || it.uppercaseChar() in HEMISPHERES }) {
@@ -186,21 +227,39 @@ private val GEO_POINT = Regex("^([+-]?\\d{1,3}(?:\\.\\d+)?),([+-]?\\d{1,3}(?:\\.
 private val GEO_QUERY_POINT =
     Regex("^\\s*([+-]?\\d{1,3}(?:\\.\\d+)?)\\s*,\\s*([+-]?\\d{1,3}(?:\\.\\d+)?)\\s*(?:\\((.*)\\)|\\(([^)]*))?\\s*$")
 
-/** `geo:lat,lon[,alt][;params][?z=..&q=..]` (RFC 5870 plus Android's `q` and `z`). */
-private fun parseGeoUri(input: String): GeoInput? {
+/** A `geo:` URI's path parts (`;` split) and its query's values by name, not decoded yet. */
+private class GeoUriParts(
+    val path: List<String>,
+    val query: Map<String, String>,
+)
+
+private fun geoUriParts(input: String): GeoUriParts {
     val rest = input.substring(4)
-    val path = rest.substringBefore('?')
-    val query = rest.substringAfter('?', "")
-    val pathParts = path.split(';')
-    val crs = pathParts.drop(1).firstOrNull { it.startsWith("crs=", ignoreCase = true) }?.substringAfter('=')
-    if (crs != null && !crs.equals("wgs84", ignoreCase = true)) return null
-    val params =
-        query
+    val query =
+        rest
+            .substringAfter('?', "")
             .split('&')
             .filter { '=' in it }
-            .associate { decodeQueryPart(it.substringBefore('=')).lowercase() to decodeQueryPart(it.substringAfter('=')) }
-    val zoom = params["z"]?.toDoubleOrNull()?.takeIf { it in 1.0..MAX_GEO_ZOOM }
-    val q = params["q"]?.trim().orEmpty()
+            .associate { decodeQueryPart(it.substringBefore('=')).lowercase() to it.substringAfter('=') }
+    return GeoUriParts(rest.substringBefore('?').split(';'), query)
+}
+
+/** `geo:lat,lon[,alt][;params][?z=..&q=..]` (RFC 5870 plus Android's `q` and `z`). */
+private fun parseGeoUri(
+    input: String,
+    reference: GeoPoint?,
+): GeoInput? {
+    val parts = geoUriParts(input)
+    val pathParts = parts.path
+    val crs = pathParts.drop(1).firstOrNull { it.startsWith("crs=", ignoreCase = true) }?.substringAfter('=')
+    if (crs != null && !crs.equals("wgs84", ignoreCase = true)) return null
+    val zoom =
+        parts.query["z"]
+            ?.let(::decodeQueryPart)
+            ?.toDoubleOrNull()
+            ?.takeIf { it in 1.0..MAX_GEO_ZOOM }
+    val rawQ = parts.query["q"]
+    val q = rawQ?.let(::decodeQueryPart)?.trim().orEmpty()
     if (q.isNotEmpty()) {
         val m = GEO_QUERY_POINT.matchEntire(q)
         if (m != null) {
@@ -208,6 +267,13 @@ private fun parseGeoUri(input: String): GeoInput? {
             val label = m.groupValues[3].ifEmpty { m.groupValues[4] }
             return GeoInput.Point(point, label = label.trim().ifEmpty { null }, zoom = zoom)
         }
+        // A plus code: `%2B` is its `+`, and so is a `+` typed into a full one (8 characters before
+        // it). In a short one a `+` may be a space (`q=3584+CX`, a postcode): that stays a search.
+        val code =
+            parsePlusCode(q, reference)
+                ?: plusCodeText(rawQ.orEmpty()).takeIf { it.indexOf('+') == OLC_SEPARATOR_POSITION }?.let { parsePlusCode(it, null) }
+        if (code != null) return GeoInput.Point(code, zoom = zoom ?: PLUS_CODE_ZOOM)
+        parseCoordinates(q)?.let { return GeoInput.Point(it, zoom = zoom) }
         return GeoInput.Query(q)
     }
     val m = GEO_POINT.matchEntire(pathParts.first()) ?: return null
@@ -219,8 +285,11 @@ private fun parseGeoUri(input: String): GeoInput? {
 
 private const val MAX_GEO_ZOOM = 23.0
 
-/** Percent-decoding of a query part, `+` as a space. Malformed escapes stay as typed. */
-private fun decodeQueryPart(part: String): String {
+/** Percent-decoding of a query part, `+` as a space unless not [plusIsSpace]. Malformed escapes stay as typed. */
+private fun decodeQueryPart(
+    part: String,
+    plusIsSpace: Boolean = true,
+): String {
     val bytes = ArrayList<Byte>(part.length)
     var i = 0
     while (i < part.length) {
@@ -232,7 +301,7 @@ private fun decodeQueryPart(part: String): String {
                 i += 3
             }
 
-            c == '+' -> {
+            c == '+' && plusIsSpace -> {
                 bytes += ' '.code.toByte()
                 i++
             }

@@ -58,6 +58,63 @@ class GeoInputTest {
     }
 
     @Test
+    fun aGeoLinkHoldsTheStartOfEveryPointItsQueryReads() {
+        val links =
+            listOf(
+                "geo:0,0?q=47.37,8.54",
+                "geo:0,0?q=47.37%2C8.54",
+                "geo:0,0?q=47.37%2c+8.54",
+                "geo:0,0?q=47.37+8.54",
+                "geo:0,0?q=47.37N+8.54E",
+                "geo:0,0?q=8FVC9G8F+6X",
+                "geo:0,0?q=8FVC9G8F%2B6X",
+                "geo:0,0?q=8FVC9G8F+6X+",
+                "geo:0,0?q=9G8F%2B6X",
+                "geo:0,0?z=15&q=CFGH%2B2W",
+                // Every character as an escape, degree and minute signs of 2 and 1 bytes.
+                "geo:0,0?q=47%C2%B022%27N+8%C2%B032%27E",
+                "geo:0,0?q=47%C2%B022%E2%80%B2N+8%C2%B032%E2%80%B2E",
+            )
+        for (typed in links) {
+            assertTrue(point(typed, Fixtures.zurich.centre) != null, typed)
+            val start = typed.indexOf("q=") + 2
+            // Search asks for a link's text only when it reads as a search ([GeoInput.Query]) of 3
+            // characters or more ("47" is a whole number, searched as in the bar).
+            val sent =
+                (start + 1..typed.length)
+                    .map { typed.take(it) }
+                    .filter { ((parseGeoInput(it, Fixtures.zurich.centre) as? GeoInput.Query)?.text?.length ?: 0) >= 3 }
+                    .filterNot { mayBePointBeingTyped(it) }
+            assertEquals(emptyList(), sent, typed)
+        }
+    }
+
+    @Test
+    fun aShortPlusCodeWithATypedPlusInAGeoLinkWaitsForSearch() {
+        // As a URI, "+" is a space: "3584+CX" is a postcode, so it is no point, but it is not sent as typed.
+        assertEquals(GeoInput.Query("3584 CX"), parseGeoInput("geo:0,0?q=3584+CX", Fixtures.zurich.centre))
+        assertEquals(GeoInput.Query("9G8F 6X"), parseGeoInput("geo:0,0?q=9G8F+6X", Fixtures.zurich.centre))
+        val typed = "geo:0,0?q=9G8F+6X"
+        for (i in typed.indexOf("q=") + 5..typed.length) {
+            assertTrue(mayBePointBeingTyped(typed.take(i)), typed.take(i))
+        }
+    }
+
+    @Test
+    fun aGeoLinkThatSearchesIsNoPointBeingTyped() {
+        for (text in listOf(
+            "geo:0,0?q=Kunsthaus+Z%C3%BC",
+            "geo:0,0?q=Kunsthaus%",
+            "geo:0,0?q=Z%C3",
+            "geo:0,0?q=8001",
+            "geo:0,0",
+            "geo:47.3",
+        )) {
+            assertFalse(mayBePointBeingTyped(text), text)
+        }
+    }
+
+    @Test
     fun wholeNumbersAndWordsAreNoPointBeingTyped() {
         val words =
             listOf(
@@ -151,6 +208,16 @@ class GeoInputTest {
         assertNull(parseGeoInput("geo:hello"))
         assertNull(parseGeoInput("geo:0,0"))
         assertEquals(GeoInput.Point(GeoPoint(47.37, 8.54)), parseGeoInput("geo:47.37,8.54?z=99"))
+        // The query holds a point in any form the search bar reads.
+        assertEquals(GeoInput.Point(GeoPoint(47.37, 8.54), zoom = 15.0), parseGeoInput("geo:0,0?q=47.37N+8.54E&z=15"))
+        assertNear(GeoPoint(47.365562, 8.524813), point("geo:0,0?q=8FVC9G8F+6W"))
+        assertNear(GeoPoint(47.365562, 8.524813), point("geo:0,0?q=8FVC9G8F%2B6W"))
+        assertEquals(18.0, (parseGeoInput("geo:0,0?q=8FVC9G8F+6W") as GeoInput.Point).zoom)
+        assertEquals(15.0, (parseGeoInput("geo:0,0?z=15&q=8FVC9G8F+6W") as GeoInput.Point).zoom)
+        // A short code needs the map centre, as in the bar, and its "+" as `%2B`.
+        assertNear(GeoPoint(47.365562, 8.524813), point("geo:0,0?q=9G8F%2B6W", Fixtures.zurich.centre))
+        assertEquals(GeoInput.Query("9G8F+6W"), parseGeoInput("geo:0,0?q=9G8F%2B6W"))
+        assertNear(GeoPoint(47.365562, 8.524813), point("geo:0,0?q=+8FVC9G8F+6W+"))
     }
 
     @Test
