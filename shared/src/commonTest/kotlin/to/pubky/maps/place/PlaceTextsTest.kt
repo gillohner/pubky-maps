@@ -308,6 +308,21 @@ class PlaceTextsTest {
     }
 
     @Test
+    fun aCreditSaysWhetherATapOpensItsLicenceOrItsSource() {
+        fun credit(
+            license: String?,
+            source: String,
+        ) = PlaceCredit("image", "A", "CC-BY-4.0", license, source, "wikimedia_commons")
+
+        assertEquals("Open the licence", credit("https://creativecommons.org/licenses/by/4.0/", "https://x.org").linkLabel)
+        // A licence address the page will not open leaves the source.
+        assertEquals("Open the source", credit("ftp://example.org/licence", "https://x.org").linkLabel)
+        assertEquals("Open the source", credit(" ", "https://x.org").linkLabel)
+        assertEquals("Open the source", credit(null, "https://x.org").linkLabel)
+        assertNull(credit(null, "file:///etc/hosts").linkLabel)
+    }
+
+    @Test
     fun aCollectionLineCountsItsPlacesButNeverSaysNone() {
         assertEquals("By Anna · 31 places", placeListLine("By Anna", 31))
         assertEquals("Your collection · 1 place", placeListLine("Your collection", 1))

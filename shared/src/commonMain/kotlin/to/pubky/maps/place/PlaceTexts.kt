@@ -227,6 +227,15 @@ fun httpLink(value: String?): String? {
 /** Where a credit opens: its licence, else its source, as a web page; null when it has neither. */
 val PlaceCredit.link: String? get() = httpLink(licenseUrl) ?: httpLink(sourceUrl)
 
+/** What TalkBack says a tap on a credit does, after [link]: the licence, else the source; null when it opens nothing. */
+val PlaceCredit.linkLabel: String?
+    get() =
+        when {
+            httpLink(licenseUrl) != null -> "Open the licence"
+            httpLink(sourceUrl) != null -> "Open the source"
+            else -> null
+        }
+
 /** "CC-BY-SA-4.0" as "CC BY-SA 4.0"; other licence ids as they are. */
 fun licenceText(license: String): String =
     if (license.startsWith("CC-")) {

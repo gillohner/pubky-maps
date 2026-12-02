@@ -58,11 +58,13 @@ import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.onLongClick
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -556,8 +558,10 @@ private fun CardImage(
                         .align(Alignment.BottomStart)
                         .fillMaxWidth()
                         .background(Color.Black.copy(alpha = 0.6f))
-                        .then(it.link?.let { link -> Modifier.clickable { actions.onOpenLink(link) } } ?: Modifier)
-                        .padding(horizontal = 8.dp, vertical = 4.dp),
+                        .then(
+                            it.link?.let { link -> Modifier.clickable(onClickLabel = it.linkLabel) { actions.onOpenLink(link) } }
+                                ?: Modifier,
+                        ).padding(horizontal = 8.dp, vertical = 4.dp),
             )
         }
     }
@@ -592,16 +596,16 @@ private fun OsmDetailRows(
     Column {
         osm.openingHours?.let { HoursRow(it, context) }
         osm.phone?.let { phone ->
-            DetailRow(PlaceIcons.Phone, phone, onClick = { actions.onOpenLink("tel:" + phone.filter { it.isDigit() || it == '+' }) })
+            DetailRow(PlaceIcons.Phone, phone, "Call") { actions.onOpenLink("tel:" + phone.filter { it.isDigit() || it == '+' }) }
         }
         osm.website?.let { site ->
             DetailRow(
                 PlaceIcons.Website,
                 site.removePrefix("https://").removePrefix("http://").trimEnd('/'),
-                onClick = { actions.onOpenLink(site) },
-            )
+                "Open the website",
+            ) { actions.onOpenLink(site) }
         }
-        osm.email?.let { mail -> DetailRow(PlaceIcons.Mail, mail, onClick = { actions.onOpenLink("mailto:$mail") }) }
+        osm.email?.let { mail -> DetailRow(PlaceIcons.Mail, mail, "Write an email") { actions.onOpenLink("mailto:$mail") } }
         osm.wheelchair?.let { DetailRow(PlaceIcons.Accessible, it.text) }
         if (osm.cuisine.isNotEmpty()) DetailRow(PlaceIcons.Restaurant, osm.cuisine.joinToString(", "))
         osm.level?.let { DetailRow(PlaceIcons.Floor, it) }
@@ -614,6 +618,8 @@ private fun OsmDetailRows(
 private fun DetailRow(
     icon: ImageVector,
     text: String,
+    /** What TalkBack says a tap does ("Call"); set with [onClick]. */
+    clickLabel: String? = null,
     onClick: (() -> Unit)? = null,
 ) {
     Row(
@@ -621,7 +627,7 @@ private fun DetailRow(
             Modifier
                 .fillMaxWidth()
                 .heightIn(min = 48.dp)
-                .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
+                .then(if (onClick != null) Modifier.clickable(onClickLabel = clickLabel, onClick = onClick) else Modifier)
                 .padding(horizontal = 16.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -777,8 +783,16 @@ private fun HoursRow(
     Column(
         Modifier
             .fillMaxWidth()
-            .then(if (week != null) Modifier.clickable { expanded = !expanded } else Modifier)
-            .padding(horizontal = 16.dp, vertical = 12.dp),
+            .then(
+                if (week != null) {
+                    // As a licence row: TalkBack hears the state and what a tap does once, on the row.
+                    Modifier
+                        .clickable(onClickLabel = if (expanded) "Hide the week" else "Show the week") { expanded = !expanded }
+                        .semantics { stateDescription = if (expanded) "Expanded" else "Collapsed" }
+                } else {
+                    Modifier
+                },
+            ).padding(horizontal = 16.dp, vertical = 12.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Icon(PlaceIcons.Schedule, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -790,10 +804,7 @@ private fun HoursRow(
                 modifier = Modifier.weight(1f),
             )
             if (week != null) {
-                Icon(
-                    if (expanded) PlaceIcons.ExpandLess else PlaceIcons.ExpandMore,
-                    contentDescription = if (expanded) "Hide the week" else "Show the week",
-                )
+                Icon(if (expanded) PlaceIcons.ExpandLess else PlaceIcons.ExpandMore, contentDescription = null)
             }
         }
         if (week != null && expanded) {
@@ -896,6 +907,7 @@ private fun TagsSection(
                             if (toggle != null) {
                                 Modifier.clickable(
                                     onClickLabel = if (tag.mine) "Remove your tag" else "Tag it ${tag.label} too",
+                                    role = Role.Button,
                                     onClick = toggle,
                                 )
                             } else {
@@ -937,7 +949,7 @@ private fun TagsSection(
                     color = MaterialTheme.colorScheme.surface,
                     contentColor = MaterialTheme.colorScheme.primary,
                     border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
-                    modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable(onClick = writes.onTag),
+                    modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable(role = Role.Button, onClick = writes.onTag),
                 ) {
                     Row(Modifier.heightIn(min = 36.dp).padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                         TextIcon(AppIcons.Add, contentDescription = null, size = 16.sp)
@@ -1039,7 +1051,11 @@ private fun PhotosSection(
                         shape = RoundedCornerShape(8.dp),
                         color = MaterialTheme.colorScheme.surfaceContainerHigh,
                         contentColor = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(120.dp).clip(RoundedCornerShape(8.dp)).clickable(onClick = writes.onPhoto),
+                        modifier =
+                            Modifier
+                                .size(120.dp)
+                                .clip(RoundedCornerShape(8.dp))
+                                .clickable(role = Role.Button, onClick = writes.onPhoto),
                     ) {
                         Column(
                             modifier = Modifier.fillMaxSize(),
@@ -1069,7 +1085,16 @@ private fun PhotosSection(
                             .size(120.dp)
                             .clip(RoundedCornerShape(8.dp))
                             // A photo not sent yet is a file on this phone: nothing to open.
-                            .then(if (!photo.url.startsWith("file://")) Modifier.clickable { actions.onOpenLink(photo.url) } else Modifier),
+                            .then(
+                                if (!photo.url.startsWith("file://")) {
+                                    Modifier.clickable(
+                                        onClickLabel = "Open the photo",
+                                        role = Role.Button,
+                                    ) { actions.onOpenLink(photo.url) }
+                                } else {
+                                    Modifier
+                                },
+                            ),
                     onFailed = { failed += photo.url },
                 )
             }
@@ -1111,7 +1136,7 @@ private fun MorePostsRow(
         Modifier
             .fillMaxWidth()
             .heightIn(min = 48.dp)
-            .clickable(enabled = !loading, onClick = onClick)
+            .clickable(enabled = !loading, role = Role.Button, onClick = onClick)
             .padding(horizontal = 16.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -1243,7 +1268,7 @@ private fun DataCredits(
         textCredit?.let { credit ->
             SmallText(
                 creditText("Text", credit),
-                credit.link?.let { link -> Modifier.clickable { actions.onOpenLink(link) } } ?: Modifier,
+                credit.link?.let { link -> Modifier.clickable(onClickLabel = credit.linkLabel) { actions.onOpenLink(link) } } ?: Modifier,
             )
         }
         lines.forEach { SmallText(it) }
