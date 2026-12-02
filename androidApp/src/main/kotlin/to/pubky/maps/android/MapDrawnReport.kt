@@ -15,5 +15,5 @@ internal fun Activity.reportMapDrawn() {
 
 internal const val MAP_LOG_TAG = "PubkyMapsMap"
 
-// scripts/ci/start_time.py matches " PubkyMapsMap: map drawn".
+// scripts/ci/start_time.py matches "I PubkyMapsMap: map drawn" (info, this tag, this start).
 internal const val MAP_DRAWN_LINE = "map drawn: its first whole view, reporting it fully drawn"

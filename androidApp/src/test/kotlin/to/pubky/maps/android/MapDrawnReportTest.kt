@@ -27,7 +27,7 @@ class MapDrawnReportTest {
 
         val lines = ShadowLog.getLogsForTag(MAP_LOG_TAG).map { "${it.type} ${it.msg}" }
         assertEquals(listOf("${Log.INFO} $MAP_DRAWN_LINE"), lines)
-        // start_time.py matches " PubkyMapsMap: map drawn".
+        // start_time.py matches "I PubkyMapsMap: map drawn": info, this tag, this start.
         assertEquals("PubkyMapsMap", MAP_LOG_TAG)
         assertTrue("$MAP_DRAWN_LINE does not start as start_time.py reads it", MAP_DRAWN_LINE.startsWith("map drawn"))
         assertTrue("not reported fully drawn", shadowOf(activity).reportFullyDrawn)

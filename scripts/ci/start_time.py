@@ -4,11 +4,10 @@ window drawn) and "Fully drawn" (the app's reportFullyDrawn, called once the map
 whole view). Prints both as a GitHub notice, or an error when the map took longer than the budget.
 
 Exit 0: within the budget. 1: over the budget. 3: no start in the log, or the last start has not
-reported its map yet. 4: as 3, but the app's last "PubkyMapsMap: map drawn" line (written as it calls
-reportFullyDrawn) since its latest process started has no "Fully drawn" line after it; the log then
-needs ActivityManager's "Start proc" lines too. Call again later on 3 and 4; the caller fails when
-the line never comes, and 4 then says that the app did report its map. Checked by
-scripts/ci/start-time-check.py.
+reported its map yet. 4: as 3, but the app's latest process (ActivityManager's "Start proc" line, so
+the log needs those lines too) wrote "PubkyMapsMap: map drawn" (as it calls reportFullyDrawn) with no
+"Fully drawn" line after it. Call again later on 3 and 4; the caller fails when the line never
+comes, and 4 then says that the app did report its map. Checked by scripts/ci/start-time-check.py.
 
 Usage: start_time.py <logcat file> <package> <name of the start> <budget for the map in ms>
 """
@@ -27,8 +26,9 @@ def millis(text):
     return (((days * 24 + hours) * 60 + minutes) * 60 + seconds) * 1000 + ms
 
 
-# The app's own line as its map has drawn (MainActivity), before Android's "Fully drawn".
-APP_DRAWN = re.compile(r" PubkyMapsMap: map drawn")
+# The app's own line as its map has drawn (MainActivity), before Android's "Fully drawn", in logcat's
+# threadtime form (date, time, pid, tid, priority, tag): its pid ties it to a process of the app.
+APP_DRAWN = re.compile(r"^\S+ \S+\s+(\d+)\s+\d+ I PubkyMapsMap: map drawn")
 
 
 def start_lines(package):
@@ -51,18 +51,18 @@ def last_start(lines, package):
 
 
 def app_map_unreported(lines, package):
-    """Whether the app's last "map drawn" line since its latest process started ("Start proc <pid>:
-    <package>/") has no "Fully drawn" line of package after it: the app reported a map that Android
-    did not log. Read on its own, as Android may write the start's "Displayed" after the app's line
-    or not at all. A map made again in the same process (back from another page) logs its line
-    again, which Android ignores; the next process's start leaves such a line behind."""
+    """Whether the app's latest process ("Start proc <pid>:<package>/") logged its map drawn with no
+    "Fully drawn" line of package after it: the app reported a map that Android did not log. Read on
+    its own, as Android may write the start's "Displayed" after the app's line or not at all. A map
+    made again in a process (back from another page) logs its line again, which Android ignores, so
+    a line of an older process, or of no process the log shows starting, does not count."""
     line = start_lines(package)
-    started = re.compile(rf"Start proc \d+:{re.escape(package)}/")
-    unreported = False
+    started = re.compile(rf"Start proc (\d+):{re.escape(package)}/")
+    pid, unreported = None, False
     for text in lines:
-        if started.search(text):
-            unreported = False
-        elif APP_DRAWN.search(text):
+        if m := started.search(text):
+            pid, unreported = m.group(1), False
+        elif (m := APP_DRAWN.search(text)) and m.group(1) == pid:
             unreported = True
         elif (m := line.search(text)) and m.group(1) == "Fully drawn":
             unreported = False
