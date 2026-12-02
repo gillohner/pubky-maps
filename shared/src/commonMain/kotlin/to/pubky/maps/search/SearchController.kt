@@ -280,8 +280,8 @@ class SearchController(
             }
 
             is GeoInput.Query -> {
-                // "geo:0,0?q=47.37," is the first part of a point too.
-                val asks = geo.text.length >= MIN_QUERY_LENGTH && !mayBePointBeingTyped(geo.text)
+                // "geo:0,0?q=47.37,", "geo:0,0?q=47.37%2" and "geo:0,0?q=8FVC9G8F+6" are the first part of a point too.
+                val asks = geo.text.length >= MIN_QUERY_LENGTH && !mayBePointBeingTyped(trimmed)
                 if (asks) searchLater(geo.text, area) else clearResults()
             }
 

@@ -466,14 +466,48 @@ class SearchControllerTest {
             val c = controller()
             c.onQueryChange("geo:0,0?q=kunsthaus", area)
             advanceUntilIdle()
-            assertEquals(listOf("kunsthaus"), search.photonQueries)
+            c.onQueryChange("geo:0,0?q=Kunsthaus+Z%C3%BCrich", area)
+            advanceUntilIdle()
+            assertEquals(listOf("kunsthaus", "Kunsthaus Zürich"), search.photonQueries)
+        }
+
+    @Test
+    fun aShortPlusCodeTypedIntoAGeoLinkIsSearchedOnlyWhenSearchIsPressed() =
+        runTest {
+            val c = controller()
+            // Its "+" may be a space ("3584+CX", a postcode): no point, and nothing sent as it is typed.
+            val typed = "geo:0,0?q=9G8F+6X"
+            for (i in "geo:0,0?q=".length + 1..typed.length) {
+                c.onQueryChange(typed.take(i), area)
+                advanceTimeBy(1_000)
+            }
+            advanceUntilIdle()
+            assertEquals(emptyList<String>(), search.photonQueries)
+            c.submit(area)
+            runCurrent()
+            assertEquals(listOf("9G8F 6X"), search.photonQueries)
         }
 
     @Test
     fun aGeoSearchLinkTypedByHandDoesNotSendTheFirstPartOfAPoint() =
         runTest {
             val c = controller()
-            for (typed in listOf("geo:0,0?q=47.37,8.54", "geo:0,0?q=47.37,8.54(Home)")) {
+            // Each link and the point the search bar reads from the same point typed without the link.
+            val links =
+                mapOf(
+                    "geo:0,0?q=47.37,8.54" to "47.37,8.54",
+                    "geo:0,0?q=47.37,8.54(Home)" to "47.37,8.54",
+                    // The comma as a percent escape: "%" and "%2" are typed before it is one.
+                    "geo:0,0?q=47.37%2C8.54" to "47.37,8.54",
+                    // A plus code's "+" is a space in a URI's query; typed into a link it is the code's.
+                    "geo:0,0?q=8FVC9G8F+6X" to "8FVC9G8F+6X",
+                    "geo:0,0?q=8FVC9G8F+6X+" to "8FVC9G8F+6X",
+                    "geo:0,0?q=9G8F%2B6X" to "9G8F+6X",
+                    "geo:0,0?q=47.37N+8.54E" to "47.37N 8.54E",
+                    // Degree sign (2 bytes) and prime (3 bytes) as escapes, typed one character at a time.
+                    "geo:0,0?q=47%C2%B022%E2%80%B2N+8%C2%B032%E2%80%B2E" to "47°22'N 8°32'E",
+                )
+            for ((typed, bar) in links) {
                 for (i in "geo:0,0?q=".length + 1..typed.length) {
                     c.onQueryChange(typed.take(i), area)
                     advanceTimeBy(1_000)
@@ -481,8 +515,10 @@ class SearchControllerTest {
                 advanceUntilIdle()
                 assertEquals(emptyList<String>(), search.photonQueries, typed)
                 assertEquals(emptyList<Pair<String, String?>>(), search.pinakesQueries, typed)
+                assertEquals(emptyList<String>(), offlineQueries, typed)
+                val point = (parseGeoInput(bar, area.centre) as GeoInput.Point).point
                 assertEquals(
-                    GeoPoint(47.37, 8.54),
+                    point,
                     c.state.value.results
                         .single()
                         .place.point,
