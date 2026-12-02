@@ -402,6 +402,23 @@ class ResultsSheetPeekTest {
     }
 
     @Test
+    fun aSheetLoweredByItsListStaysDownWhenResultsCome() {
+        val search = mutableStateOf(state(listOf(aarau)))
+        show(fontScale = 1f, search)
+        // A slow drag down on the list (at its top) lowers the sheet, without a flick.
+        compose.onNode(hasScrollToIndexAction()).performTouchInput {
+            swipe(topCenter + Offset(0f, 8.dp.toPx()), topCenter + Offset(0f, 900.dp.toPx()), durationMillis = 3000)
+        }
+        compose.waitForIdle()
+        compose.onNodeWithContentDescription("Results list, peek").assertExists()
+        search.value = nothingFound
+        compose.waitForIdle()
+        search.value = state(listOf(kunsthaus, shop))
+        compose.waitForIdle()
+        compose.onNodeWithContentDescription("Results list, peek").assertExists()
+    }
+
+    @Test
     fun peekPhoneLight() {
         show(fontScale = 1f)
         lower()

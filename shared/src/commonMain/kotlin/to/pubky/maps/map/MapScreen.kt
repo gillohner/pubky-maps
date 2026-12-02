@@ -83,6 +83,7 @@ import to.pubky.maps.search.SearchList
 import to.pubky.maps.search.SearchMode
 import to.pubky.maps.search.SearchState
 import to.pubky.maps.search.SearchThisAreaButton
+import to.pubky.maps.search.categoryOnMap
 import to.pubky.maps.search.recentsFor
 import to.pubky.maps.search.statusLine
 import to.pubky.maps.status.ServicePart
@@ -736,7 +737,8 @@ private fun MapUnavailableNotice(
  * The height the phone results sheet rests at for [state] ([ResultsSheet]'s `rest`): its lowest while
  * the list holds only the line on why nothing is listed (and the chips over it), so the map stays in
  * view (a kind of place's marks are the answer there); half once there are results; null while a
- * search with nothing listed yet still runs, so the sheet does not go up only to come down again.
+ * search with nothing listed yet still runs, or a kind of place's list may still get the places the
+ * map marks ([SearchState.marksRead]), so the sheet does not go one way only to come back.
  */
 internal fun resultsSheetRest(
     state: SearchState,
@@ -745,6 +747,7 @@ internal fun resultsSheetRest(
     when {
         recentsFor(state, recents) != null -> SheetHeight.Half
         state.listed.isNotEmpty() -> SheetHeight.Half
-        !state.searching && statusLine(state) != null -> SheetHeight.Peek
+        state.searching || (state.categoryOnMap != null && !state.marksRead) -> null
+        statusLine(state) != null -> SheetHeight.Peek
         else -> null
     }

@@ -39,8 +39,10 @@ class ResultsSheetRestTest {
         )
 
     @Test
-    fun aKindOfPlaceWithNothingListedRestsLowOverTheMapsMarks() {
-        assertEquals(SheetHeight.Peek, resultsSheetRest(answered("cafe"), recents = emptyList()))
+    fun aKindOfPlaceWithNothingListedRestsLowOverTheMapsMarksOnceTheyAreRead() {
+        // Until the map has read its marks, they may still come as rows: the sheet stays where it is.
+        assertNull(resultsSheetRest(answered("cafe"), recents = emptyList()))
+        assertEquals(SheetHeight.Peek, resultsSheetRest(answered("cafe").copy(marksRead = true), recents = emptyList()))
     }
 
     @Test

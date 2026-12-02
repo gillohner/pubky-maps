@@ -643,7 +643,8 @@ class SearchScreenshotTest {
         device: Device,
         dark: Boolean,
     ) = capture("search-category-nothing-listed", device, dark) {
-        Map(cafeSearch.copy(results = emptyList()), userLocation = oldTown)
+        // The map has read its marks in the area: none to list, so the sheet sits low over them.
+        Map(cafeSearch.copy(results = emptyList(), marksRead = true), userLocation = oldTown)
     }
 
     /**

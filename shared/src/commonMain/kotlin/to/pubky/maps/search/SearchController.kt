@@ -96,6 +96,12 @@ data class SearchState(
      */
     val markedArea: SearchArea? = null,
     /**
+     * The map's marks in [markedArea] have been read for the results ([SearchController.mapMarked]),
+     * whether it marks some there or none: until then a kind of place with nothing listed may still
+     * list the places the map marks.
+     */
+    val marksRead: Boolean = false,
+    /**
      * The answers hold places elsewhere that the [results], ranked for This area as a kind of place
      * lists by default ([listedScope]), leave out: the chips offer them.
      */
@@ -359,7 +365,9 @@ class SearchController(
             )
         }
         // The map moves to the pick: its marks are no longer those of the area searched.
-        _state.update { it.copy(mode = SearchMode.Selected, selected = result, picks = it.picks + 1, markedArea = null) }
+        _state.update {
+            it.copy(mode = SearchMode.Selected, selected = result, picks = it.picks + 1, markedArea = null, marksRead = false)
+        }
     }
 
     /**
@@ -387,7 +395,11 @@ class SearchController(
      */
     fun mapMovedByUser() =
         _state.update {
-            if (it.mode == SearchMode.Idle || it.mapMovedSinceAsked) it else it.copy(mapMovedSinceAsked = true, markedArea = null)
+            if (it.mode == SearchMode.Idle || it.mapMovedSinceAsked) {
+                it
+            } else {
+                it.copy(mapMovedSinceAsked = true, markedArea = null, marksRead = false)
+            }
         }
 
     /**
@@ -423,6 +435,17 @@ class SearchController(
         // Drawn again with nothing new (the map is idle after every frame): no look-up, no change.
         if (rows.map { it.place.uri } == s.marked.map { it.place.uri }) {
             marksListedFor = area
+            if (!s.marksRead) {
+                _state.update { now ->
+                    if (now.takesMarksFor(query) &&
+                        now.markedArea == area
+                    ) {
+                        now.copy(marksRead = true)
+                    } else {
+                        now
+                    }
+                }
+            }
             return
         }
         val listedBefore = s.marked.map { it.place.uri }.toSet()
@@ -432,7 +455,7 @@ class SearchController(
         _state.update { now ->
             // Another search, or its results changed meanwhile: these rows are of the state now.
             listed = now.takesMarksFor(query) && now.markedArea == area
-            if (listed) now.copy(marked = rowsFor(now, found)) else now
+            if (listed) now.copy(marked = rowsFor(now, found), marksRead = true) else now
         }
         if (listed) marksListedFor = area
     }
@@ -708,6 +731,7 @@ class SearchController(
                     mapMovedSinceAsked = false,
                     scopePickedFor = null,
                     markedArea = area,
+                    marksRead = false,
                     fittedElsewhere = false,
                 )
             } else {

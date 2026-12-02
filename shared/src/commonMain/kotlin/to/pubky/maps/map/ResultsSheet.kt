@@ -71,8 +71,7 @@ private val PeekStep = HandleHeight
 
 /**
  * The results over the map on a phone, as in Google Maps and CoMaps: a sheet at the bottom that the
- * handle drags between its first row ([SheetHeight.Peek]), half the screen ([SheetHeight.Half], where
- * it opens) and the whole height below the search bar ([SheetHeight.Full]); tapping the handle steps
+ * handle drags between its first row ([SheetHeight.Peek]), half the screen ([SheetHeight.Half]) and the whole height below the search bar ([SheetHeight.Full]); tapping the handle steps
  * up, and back down from full. The list drags it too: a finger moving up raises the sheet to full
  * before the list scrolls, and one moving down with the list at its top lowers it. Let go, from the
  * handle or the list alike, it settles at the nearest height, or after a flick
@@ -105,9 +104,9 @@ internal fun ResultsSheet(
     topSpace: Dp,
     bottomInset: Dp,
     above: @Composable () -> Unit,
+    rest: SheetHeight?,
     modifier: Modifier = Modifier,
     sheetModifier: Modifier = Modifier,
-    rest: SheetHeight? = SheetHeight.Half,
     content: @Composable (list: LazyListState, onFirstRowEnd: (Int) -> Unit) -> Unit,
 ) {
     val density = LocalDensity.current
@@ -131,7 +130,9 @@ internal fun ResultsSheet(
     var movedByUser by remember { mutableStateOf(false) }
     val handleDrags = remember { MutableInteractionSource() }
     LaunchedEffect(handleDrags) { handleDrags.interactions.collect { if (it is DragInteraction.Start) movedByUser = true } }
-    LaunchedEffect(rest) {
+    // Again when the lowest height comes or goes (the first row measured), so a sheet sent to half
+    // for want of it goes down once it is there.
+    LaunchedEffect(rest, anchors.hasPositionFor(SheetHeight.Peek)) {
         if (rest == null || movedByUser) return@LaunchedEffect
         val to = rest.takeIf(state.anchors::hasPositionFor) ?: SheetHeight.Half
         if (state.targetValue != to) state.animateTo(to)
