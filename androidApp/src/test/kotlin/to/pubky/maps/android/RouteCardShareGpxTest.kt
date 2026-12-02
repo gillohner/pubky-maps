@@ -95,6 +95,7 @@ class RouteCardShareGpxTest {
     fun theButtonSharesTheRouteAsAGpxFileNamedAfterThePlace() {
         card()
         compose.onNodeWithContentDescription("Share route as GPX file").performClick()
+        compose.waitUntil(5_000) { shared.isNotEmpty() }
         val file = shared.single()
         assertEquals("To Kunsthaus by bike.gpx", file.name)
         assertEquals(GPX_MIME_TYPE, file.mimeType)
@@ -105,6 +106,7 @@ class RouteCardShareGpxTest {
     fun aRouteFromAChosenStartIsNamedFromIt() {
         card(from = RouteStart("osm:node/2", GeoPoint(47.3733, 8.5434), "Hotel Adler"))
         compose.onNodeWithContentDescription("Share route as GPX file").performClick()
+        compose.waitUntil(5_000) { shared.isNotEmpty() }
         assertEquals("Hotel Adler to Kunsthaus by bike.gpx", shared.single().name)
     }
 

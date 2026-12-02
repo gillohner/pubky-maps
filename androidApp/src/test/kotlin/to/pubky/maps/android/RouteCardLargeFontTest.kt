@@ -1,12 +1,22 @@
 package to.pubky.maps.android
 
+import androidx.compose.foundation.layout.Box
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.unit.dp
 import kotlinx.datetime.LocalDate
 import kotlinx.datetime.LocalDateTime
 import kotlinx.datetime.LocalTime
@@ -31,6 +41,7 @@ import to.pubky.maps.routing.DirectionsUi
 import to.pubky.maps.routing.Route
 import to.pubky.maps.routing.RouteStatus
 import to.pubky.maps.routing.TravelMode
+import to.pubky.maps.routing.phrase
 import to.pubky.maps.ui.PubkyMapsTheme
 
 /**
@@ -52,49 +63,63 @@ class RouteCardLargeFontTest {
     /** The route card's travel modes, as their chips read. */
     private val modes = listOf("Car", "Bike", "Walk")
 
-    private fun card(fontScale: Float) {
+    // The card's font size, travel mode and whether it has its Share GPX button: changed within a test,
+    // as the content is set once.
+    private var shownScale by mutableStateOf(1f)
+    private var shownMode by mutableStateOf(TravelMode.Car)
+    private var shareShown by mutableStateOf(true)
+    private var direction by mutableStateOf(LayoutDirection.Ltr)
+
+    private fun card(
+        fontScale: Float,
+        mode: TravelMode = TravelMode.Car,
+    ) {
+        shownScale = fontScale
+        shownMode = mode
         compose.setContent {
             val density = LocalDensity.current
-            CompositionLocalProvider(LocalDensity provides Density(density.density, fontScale)) {
+            CompositionLocalProvider(LocalDensity provides Density(density.density, shownScale), LocalLayoutDirection provides direction) {
                 PubkyMapsTheme(darkTheme = false) {
-                    PlaceHeader(
-                        PlacePageState(PlaceRef("osm:node/1", "Kunsthaus", kunsthaus, null, PlaceSource.Pinakes), loading = emptySet()),
-                        PlacePageContext(
-                            now = LocalDateTime(LocalDate.parse("2026-11-25"), LocalTime(12, 0)),
-                            nowMillis = 1_795_608_000_000,
-                            timeZone = TimeZone.UTC,
-                            language = "en",
-                            distance = "850 m",
-                        ),
-                        PlacePageActions(
-                            onClose = {},
-                            onShare = null,
-                            openIn = emptyList(),
-                            onOpenIn = {},
-                            onOpenLink = {},
-                            onLoadMorePosts = {},
-                            directions =
-                                DirectionsUi(
-                                    Directions(
-                                        "osm:node/1",
-                                        kunsthaus,
-                                        TravelMode.Car,
-                                        here,
-                                        RouteStatus.Found(Route(listOf(here, kunsthaus), 289.0, 1401.0), "s"),
+                    Box(Modifier.testTag(PAGE)) {
+                        PlaceHeader(
+                            PlacePageState(PlaceRef("osm:node/1", "Kunsthaus", kunsthaus, null, PlaceSource.Pinakes), loading = emptySet()),
+                            PlacePageContext(
+                                now = LocalDateTime(LocalDate.parse("2026-11-25"), LocalTime(12, 0)),
+                                nowMillis = 1_795_608_000_000,
+                                timeZone = TimeZone.UTC,
+                                language = "en",
+                                distance = "850 m",
+                            ),
+                            PlacePageActions(
+                                onClose = {},
+                                onShare = null,
+                                openIn = emptyList(),
+                                onOpenIn = {},
+                                onOpenLink = {},
+                                onLoadMorePosts = {},
+                                directions =
+                                    DirectionsUi(
+                                        Directions(
+                                            "osm:node/1",
+                                            kunsthaus,
+                                            shownMode,
+                                            here,
+                                            RouteStatus.Found(Route(listOf(here, kunsthaus), 289.0, 1401.0), "s"),
+                                        ),
+                                        onMode = {},
+                                        onSteps = {},
+                                        onStep = {},
+                                        onClose = {},
+                                        onSwap = {},
+                                        onRetry = {},
+                                        onOpenSettings = null,
+                                        credits = emptyList(),
+                                        onFromYourLocation = {},
+                                        onShareGpx = if (shareShown) ({}) else null,
                                     ),
-                                    onMode = {},
-                                    onSteps = {},
-                                    onStep = {},
-                                    onClose = {},
-                                    onSwap = {},
-                                    onRetry = {},
-                                    onOpenSettings = null,
-                                    credits = emptyList(),
-                                    onFromYourLocation = {},
-                                    onShareGpx = {},
-                                ),
-                        ),
-                    )
+                            ),
+                        )
+                    }
                 }
             }
         }
@@ -127,14 +152,75 @@ class RouteCardLargeFontTest {
     }
 
     @Test
-    fun theShareGpxButtonSitsBetweenTheWayLineAndTheSwapAtTwiceTheFontSize() {
-        card(fontScale = 2f)
+    fun theShareGpxButtonSitsAboveTheSwapBesideTheTimeAtTwiceTheFontSize() {
+        card(fontScale = 2f, mode = TravelMode.Bike)
         val share = compose.onNodeWithContentDescription("Share route as GPX file").fetchSemanticsNode().boundsInRoot
         val swap = compose.onNodeWithContentDescription("Swap start and destination").fetchSemanticsNode().boundsInRoot
-        val way = node("By car from your location").boundsInRoot
+        val time = node("5 min · 1.4 km").boundsInRoot
+        val way = node("By bike from your location").boundsInRoot
+        assertTrue("share $share right of the time $time and the way $way", share.left >= maxOf(time.right, way.right))
+        assertTrue("share $share above the swap $swap", share.bottom <= swap.top)
+        assertEquals("share and swap in one column", swap.center.x, share.center.x, 0.5f)
+    }
+
+    @Test
+    fun theShareGpxButtonSitsBesideTheSwapAtTheNormalFontSize() {
+        card(fontScale = 1f, mode = TravelMode.Bike)
+        val share = compose.onNodeWithContentDescription("Share route as GPX file").fetchSemanticsNode().boundsInRoot
+        val swap = compose.onNodeWithContentDescription("Swap start and destination").fetchSemanticsNode().boundsInRoot
+        val way = node("By bike from your location").boundsInRoot
         assertTrue("share $share right of the way line $way", share.left >= way.right)
         assertTrue("share $share left of the swap $swap", share.right <= swap.left)
         assertEquals("share and swap on one line", swap.center.y, share.center.y, 0.5f)
+    }
+
+    @Test
+    fun theButtonsGoLeftOfTheTimeAndWayRightToLeft() {
+        direction = LayoutDirection.Rtl
+        card(fontScale = 1f)
+        val share = compose.onNodeWithContentDescription("Share route as GPX file").fetchSemanticsNode().boundsInRoot
+        val swap = compose.onNodeWithContentDescription("Swap start and destination").fetchSemanticsNode().boundsInRoot
+        val way = node("By car from your location").boundsInRoot
+        assertTrue("swap $swap left of share $share", swap.right <= share.left)
+        assertTrue("share $share left of the way line $way", share.right <= way.left)
+    }
+
+    /**
+     * The Share GPX button keeps the way line on one line in every mode. At the normal font the page is
+     * as tall as without it; at twice the font size it sits above the swap and the page grows only by
+     * what the two buttons (96 dp) are taller than the time and way lines, not by a wrapped way line.
+     */
+    @Test
+    fun theShareGpxButtonKeepsTheWayLineAndTheCardsHeightInEveryMode() {
+        card(fontScale = 1f)
+        for (scale in listOf(1f, 2f)) {
+            for (travelMode in TravelMode.entries) {
+                shownScale = scale
+                shownMode = travelMode
+                shareShown = false
+                compose.waitForIdle()
+                val wayText = "${travelMode.phrase.replaceFirstChar { it.uppercase() }} from your location"
+                val way = node(wayText).boundsInRoot
+                val lines = way.bottom - node("5 min · 1.4 km").boundsInRoot.top
+                val page =
+                    compose
+                        .onNodeWithTag(PAGE)
+                        .fetchSemanticsNode()
+                        .size.height
+                shareShown = true
+                compose.waitForIdle()
+                compose.onNodeWithContentDescription("Share route as GPX file").assertExists()
+                assertEquals("way line's height at $scale x, $travelMode", way.height, node(wayText).boundsInRoot.height, 0.5f)
+                val grown =
+                    compose
+                        .onNodeWithTag(PAGE)
+                        .fetchSemanticsNode()
+                        .size.height - page
+                val buttons = with(compose.density) { 96.dp.toPx() }
+                val allowed = if (scale == 1f) 0f else maxOf(0f, buttons - lines)
+                assertTrue("page grew $grown at $scale x, $travelMode (allowed $allowed)", grown <= allowed + 0.5f)
+            }
+        }
     }
 
     @Test
@@ -142,5 +228,9 @@ class RouteCardLargeFontTest {
         card(fontScale = 1f)
         val tops = modes.map { node(it).boundsInRoot.top }.toSet()
         assertEquals("one row: $tops", 1, tops.size)
+    }
+
+    private companion object {
+        const val PAGE = "page"
     }
 }

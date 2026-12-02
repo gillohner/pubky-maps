@@ -22,10 +22,16 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.selected
@@ -38,7 +44,12 @@ import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.withLink
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import to.pubky.maps.config.AttributionLink
 import to.pubky.maps.search.formatDistance
 import to.pubky.maps.tracks.SharedFile
@@ -220,9 +231,11 @@ fun DirectionsCard(
                 }
                 IconButton(onClick = ui.onClose) { Icon(AppIcons.Close, contentDescription = "Close directions") }
             }
-            Row(verticalAlignment = Alignment.CenterVertically) {
+            // The route's time and way beside its buttons, side by side or stacked, whichever keeps the
+            // card lower ([SummaryBesideButtons]).
+            SummaryBesideButtons {
                 Column(
-                    Modifier.weight(1f).semantics { liveRegion = LiveRegionMode.Polite },
+                    Modifier.semantics { liveRegion = LiveRegionMode.Polite },
                     verticalArrangement = Arrangement.spacedBy(2.dp),
                 ) {
                     val found = directions.status as? RouteStatus.Found
@@ -242,9 +255,20 @@ fun DirectionsCard(
                 // map's height from the sheet's lowest stop. Not the place's Share icon: this one hands a
                 // file to another app (a watch's, a bike computer's), the place's sends its link.
                 val shareGpx = ui.onShareGpx
+                val scope = rememberCoroutineScope()
+                var writing by remember { mutableStateOf<Job?>(null) }
                 // Only a route with a line to write ([hasGpxLine]): a control is shown only when it works.
                 if (shareGpx != null && directions.hasGpxLine) {
-                    IconButton(onClick = { routeGpxFile(placeName, directions)?.let(shareGpx) }) {
+                    // The text is written off the main thread: a long car route has tens of thousands of points.
+                    // A second tap while it is written opens no second share sheet.
+                    IconButton(onClick = {
+                        if (writing?.isActive != true) {
+                            writing =
+                                scope.launch {
+                                    withContext(Dispatchers.Default) { routeGpxFile(placeName, directions) }?.let(shareGpx)
+                                }
+                        }
+                    }) {
                         Icon(RoutingIcons.ExportFile, contentDescription = "Share route as GPX file")
                     }
                 }
@@ -490,4 +514,47 @@ internal fun RouteCredits(credits: List<AttributionLink>) {
         color = MaterialTheme.colorScheme.onSurfaceVariant,
         modifier = Modifier.padding(top = 6.dp),
     )
+}
+
+/**
+ * The first child (the route's time and way) beside the others (its icon buttons), all centred on one
+ * another (mirrored right to left): the buttons side by side, or stacked when that does not make the
+ * row taller; the way text decides, so a longer one can stack them where a shorter one did not. At 200 % font
+ * the time and way lines are as tall as two buttons, and two buttons side by side would wrap
+ * "By bike from your location" onto a second line; at the normal font, stacked buttons would be
+ * taller than the two lines.
+ */
+@Composable
+private fun SummaryBesideButtons(content: @Composable () -> Unit) {
+    Layout(content) { measurables, constraints ->
+        // In the route card, which fills its width: an unbounded width has no width to share out.
+        require(constraints.hasBoundedWidth) { "SummaryBesideButtons needs a bounded width" }
+        val summary = measurables.first()
+        val buttons = measurables.drop(1).map { it.measure(Constraints()) }
+        val width = constraints.maxWidth
+        val rowWidth = buttons.sumOf { it.width }
+        val rowHeight = buttons.maxOfOrNull { it.height } ?: 0
+        val columnWidth = buttons.maxOfOrNull { it.width } ?: 0
+        val columnHeight = buttons.sumOf { it.height }
+        val sideHeight = maxOf(summary.minIntrinsicHeight((width - rowWidth).coerceAtLeast(0)), rowHeight)
+        val stackedHeight = maxOf(summary.minIntrinsicHeight((width - columnWidth).coerceAtLeast(0)), columnHeight)
+        val stacked = stackedHeight <= sideHeight
+        val buttonsWidth = if (stacked) columnWidth else rowWidth
+        val text = summary.measure(Constraints.fixedWidth((width - buttonsWidth).coerceAtLeast(0)))
+        val height = maxOf(text.height, if (stacked) columnHeight else rowHeight)
+        layout(width, height) {
+            text.placeRelative(0, (height - text.height) / 2)
+            var x = width - buttonsWidth
+            var y = (height - columnHeight) / 2
+            for (button in buttons) {
+                if (stacked) {
+                    button.placeRelative(width - button.width, y)
+                    y += button.height
+                } else {
+                    button.placeRelative(x, (height - button.height) / 2)
+                    x += button.width
+                }
+            }
+        }
+    }
 }

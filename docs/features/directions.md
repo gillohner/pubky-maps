@@ -78,7 +78,9 @@ Maps' start field does. It is there also while your position is missing.
 ### Share as a GPX file
 
 The button beside a found route's time (TalkBack: "Share route as GPX file") hands the route to
-another app through the phone's share sheet, as OsmAnd shares a route as a track.
+another app through the phone's share sheet, as OsmAnd shares a route as a track. It sits left of
+the swap, or above it when that does not make the card taller: at a large font, where the way line
+would not fit beside both buttons.
 
 - The file is one GPX 1.1 track of the route's line, as the map draws it, from its start to its end.
 - It is named after the way the route goes: "To Kunsthaus by car", "From Kunsthaus on foot"
