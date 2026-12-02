@@ -478,13 +478,34 @@ class DeparturesTest {
             answer = DeparturesAnswer.Found(null)
             advanceTimeBy(DeparturesController.REFRESH)
             runCurrent()
-            assertEquals(DeparturesState(tramStop, board, loading = false, failed = true), controller.state.value)
+            assertEquals(DeparturesState(tramStop, board, loading = false, notUpdated = NotUpdated.NoStop), controller.state.value)
             assertEquals(emptySet(), health.missing.value)
             // And it goes on asking: the next answer with the stop is shown.
             answer = DeparturesAnswer.Found(later)
             advanceTimeBy(DeparturesController.REFRESH)
             runCurrent()
             assertEquals(DeparturesState(tramStop, later, loading = false), controller.state.value)
+        }
+
+    @Test
+    fun anAnswerWithNoStopAfterAnOutageEndsTheOutageOnTheMap() =
+        runTest {
+            var answer: DeparturesAnswer = DeparturesAnswer.Found(board)
+            val health = ServiceHealth()
+            val controller = DeparturesController({ answer }, backgroundScope, health)
+            watch(controller)
+            controller.open(tramStop)
+            runCurrent()
+            answer = DeparturesAnswer.Unreachable
+            advanceTimeBy(DeparturesController.REFRESH)
+            runCurrent()
+            assertEquals(setOf(ServicePart.Departures), health.missing.value)
+            // A server answered, only not with this stop: the timetable is reached again.
+            answer = DeparturesAnswer.Found(null)
+            advanceTimeBy(DeparturesController.REFRESH)
+            runCurrent()
+            assertEquals(DeparturesState(tramStop, board, loading = false, notUpdated = NotUpdated.NoStop), controller.state.value)
+            assertEquals(emptySet(), health.missing.value)
         }
 
     @Test
@@ -562,7 +583,7 @@ class DeparturesTest {
             answer = DeparturesAnswer.Unreachable
             advanceTimeBy(DeparturesController.REFRESH)
             runCurrent()
-            assertEquals(DeparturesState(tramStop, board, loading = false, failed = true), controller.state.value)
+            assertEquals(DeparturesState(tramStop, board, loading = false, notUpdated = NotUpdated.Unreachable), controller.state.value)
             assertEquals(setOf(ServicePart.Departures), health.missing.value)
             answer = DeparturesAnswer.Found(later)
             // Opened again (the page left and came back): asked at once.
@@ -580,7 +601,7 @@ class DeparturesTest {
             val controller = DeparturesController({ DeparturesAnswer.Unreachable }, backgroundScope, health)
             controller.open(tramStop)
             runCurrent()
-            assertEquals(DeparturesState(tramStop, null, loading = false, failed = true), controller.state.value)
+            assertEquals(DeparturesState(tramStop, null, loading = false, notUpdated = NotUpdated.Unreachable), controller.state.value)
             assertEquals(setOf(ServicePart.Departures), health.missing.value)
         }
 
@@ -596,7 +617,7 @@ class DeparturesTest {
                 }, backgroundScope)
             controller.open(tramStop)
             runCurrent()
-            assertEquals(DeparturesState(tramStop, null, loading = false, failed = true), controller.state.value)
+            assertEquals(DeparturesState(tramStop, null, loading = false, notUpdated = NotUpdated.Unreachable), controller.state.value)
             controller.open(tramStop)
             runCurrent()
             assertEquals(DeparturesState(tramStop, board, loading = false), controller.state.value)

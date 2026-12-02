@@ -349,9 +349,18 @@ data class DeparturesState(
     val board: StopBoard? = null,
     /** No server has answered yet. */
     val loading: Boolean = true,
-    /** The last question was answered by no server; [board] stays the last one known. */
-    val failed: Boolean = false,
+    /** Why the last question left [board] as it was; null when it brought the board shown. */
+    val notUpdated: NotUpdated? = null,
 )
+
+/** Why a stop's departures were not updated. */
+enum class NotUpdated {
+    /** No server of the list answered (or the question could not be asked). */
+    Unreachable,
+
+    /** A server answered with no stop for the place, while its departures were shown. */
+    NoStop,
+}
 
 /**
  * The departures of the open stop, for the life of the process (a rotation keeps them): [open] asks
@@ -375,7 +384,7 @@ class DeparturesController(
     fun open(stop: TransitStop?) {
         if (stop == null) return close()
         val current = mutableState.value
-        if (current?.stop == stop && !current.failed) return
+        if (current?.stop == stop && current.notUpdated == null) return
         job?.cancel()
         // The same stop renamed (its card came with the timetable's spelling) keeps its departures while asked again.
         mutableState.value = current?.takeIf { it.stop.point == stop.point }?.copy(stop = stop) ?: DeparturesState(stop)
@@ -390,7 +399,7 @@ class DeparturesController(
                         } catch (e: Exception) {
                             // Not a server's failure (the fallback takes those, e.g. the list could not
                             // be read): asked again at the next opening, the app goes on.
-                            mutableState.value = mutableState.value?.copy(loading = false, failed = true)
+                            mutableState.value = mutableState.value?.copy(loading = false, notUpdated = NotUpdated.Unreachable)
                             return@launch
                         }
                     val shown = mutableState.value?.board
@@ -403,13 +412,15 @@ class DeparturesController(
                         }
 
                         // A server that has no stop for a place whose departures were shown (one further
-                        // down the list, or a moment's empty answer) is not believed over the ones shown.
+                        // down the list, or a moment's empty answer) is not believed over the ones shown;
+                        // it answered, so an outage named before is over.
                         answer is DeparturesAnswer.Found -> {
-                            mutableState.value = mutableState.value?.copy(loading = false, failed = true)
+                            mutableState.value = mutableState.value?.copy(loading = false, notUpdated = NotUpdated.NoStop)
+                            health?.recovered(ServicePart.Departures)
                         }
 
                         else -> {
-                            mutableState.value = mutableState.value?.copy(loading = false, failed = true)
+                            mutableState.value = mutableState.value?.copy(loading = false, notUpdated = NotUpdated.Unreachable)
                             health?.failed(ServicePart.Departures)
                         }
                     }
