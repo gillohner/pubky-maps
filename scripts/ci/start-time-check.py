@@ -59,6 +59,20 @@ expect(unreported(first + [app_drawn] + restart[:1], pkg), "the restart's app li
 expect(not unreported(first + [app_drawn] + restart, pkg), "the restart's app line with its map")
 # Another app's "Fully drawn" does not report ours.
 expect(unreported([app_drawn, other[1]], pkg), "another app's Fully drawn counted")
+# The first process makes its map again (back from Settings: Android ignores that report), then a
+# restart in a new process has not drawn yet: the old process's line is not the restart's.
+proc_1 = "11-26 06:42:25.000  1234  1250 I ActivityManager: Start proc 4321:to.pubky.maps/u0a209 for next-top-activity"
+proc_2 = "11-26 06:43:25.000  1234  1250 I ActivityManager: Start proc 5678:to.pubky.maps/u0a209 for next-top-activity"
+again = app_drawn.replace("06:42:31.110", "06:43:00.000")
+app_drawn_2 = app_drawn.replace("4321  4321", "5678  5678")
+expect(not unreported([proc_1, first[0], app_drawn, first[2], again, proc_2] + restart[:1], pkg),
+       "the old process's later line counted for the restart")
+expect(not unreported([proc_1, first[0], app_drawn, first[2], again, proc_2], pkg), "a new process before its start")
+expect(unreported([proc_1, first[0], app_drawn, first[2], again, proc_2, restart[0], app_drawn_2], pkg),
+       "the restart process's line without Android's")
+# Another package's process does not change whose lines count.
+expect(unreported([proc_1, app_drawn, proc_1.replace("to.pubky.maps", "com.android.settings")], pkg),
+       "another package's process counted")
 
 
 def run(lines, budget):

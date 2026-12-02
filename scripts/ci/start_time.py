@@ -5,7 +5,8 @@ whole view). Prints both as a GitHub notice, or an error when the map took longe
 
 Exit 0: within the budget. 1: over the budget. 3: no start in the log, or the last start has not
 reported its map yet. 4: no such start or map yet, and the app's last "PubkyMapsMap: map drawn" line (written as it calls
-reportFullyDrawn) has no "Fully drawn" line after it. Call
+reportFullyDrawn) since its latest process started has no "Fully drawn" line after it; the log then needs
+ActivityManager's "Start proc" lines too. Call
 again later on 3 and 4; the caller fails when the line never comes, and 4 then says that the app did
 report its map. Checked by scripts/ci/start-time-check.py.
 
@@ -50,18 +51,21 @@ def last_start(lines, package):
 
 
 def app_map_unreported(lines, package):
-    """Whether the app's last "map drawn" line has no "Fully drawn" line of package after it: the app
-    reported a map that Android did not log. Read on its own, as Android may write the start's
-    "Displayed" after the app's line or not at all."""
+    """Whether the app's last "map drawn" line since its latest process started ("Start proc <pid>:
+    <package>/") has no "Fully drawn" line of package after it: the app reported a map that Android
+    did not log. Read on its own, as Android may write the start's "Displayed" after the app's line
+    or not at all. A map made again in the same process (back from another page) logs its line
+    again, which Android ignores; the next process's start leaves such a line behind."""
     line = start_lines(package)
+    started = re.compile(rf"Start proc \d+:{re.escape(package)}/")
     unreported = False
     for text in lines:
-        if APP_DRAWN.search(text):
+        if started.search(text):
+            unreported = False
+        elif APP_DRAWN.search(text):
             unreported = True
-        else:
-            m = line.search(text)
-            if m and m.group(1) == "Fully drawn":
-                unreported = False
+        elif (m := line.search(text)) and m.group(1) == "Fully drawn":
+            unreported = False
     return unreported
 
 

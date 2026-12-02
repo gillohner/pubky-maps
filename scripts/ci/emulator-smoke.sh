@@ -39,7 +39,7 @@ restart_budget_ms=20000
 check_start_time() {
     local status=3
     for _ in $(seq 1 30); do
-        adb logcat -d | grep -E "Displayed |Fully drawn | PubkyMapsMap: map drawn" > "$out/start-$1.txt" || true
+        adb logcat -d | grep -E "Displayed |Fully drawn | PubkyMapsMap: map drawn|Start proc [0-9]+:$pkg/" > "$out/start-$1.txt" || true
         status=0
         python3 -I "$here/start_time.py" "$out/start-$1.txt" "$pkg" "$1" "$2" || status=$?
         [ "$status" = 3 ] || [ "$status" = 4 ] || break
