@@ -91,6 +91,7 @@ class RouteCardLargeFontTest {
                                     onOpenSettings = null,
                                     credits = emptyList(),
                                     onFromYourLocation = {},
+                                    onShareGpx = {},
                                 ),
                         ),
                     )
@@ -123,6 +124,17 @@ class RouteCardLargeFontTest {
         assertTrue("swap $swap under the modes ending at $modesBottom", swap.top >= modesBottom)
         assertTrue("swap $swap beside the time $time and the way $way", swap.center.y in time.top..way.bottom)
         assertTrue("swap $swap right of the way line $way", swap.left >= way.right)
+    }
+
+    @Test
+    fun theShareGpxButtonSitsBetweenTheWayLineAndTheSwapAtTwiceTheFontSize() {
+        card(fontScale = 2f)
+        val share = compose.onNodeWithContentDescription("Share route as GPX file").fetchSemanticsNode().boundsInRoot
+        val swap = compose.onNodeWithContentDescription("Swap start and destination").fetchSemanticsNode().boundsInRoot
+        val way = node("By car from your location").boundsInRoot
+        assertTrue("share $share right of the way line $way", share.left >= way.right)
+        assertTrue("share $share left of the swap $swap", share.right <= swap.left)
+        assertEquals("share and swap on one line", swap.center.y, share.center.y, 0.5f)
     }
 
     @Test

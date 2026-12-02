@@ -41,6 +41,7 @@ import androidx.compose.ui.text.withLink
 import androidx.compose.ui.unit.dp
 import to.pubky.maps.config.AttributionLink
 import to.pubky.maps.search.formatDistance
+import to.pubky.maps.tracks.SharedFile
 import to.pubky.maps.ui.AppIcons
 import to.pubky.maps.ui.LabelIcon
 import to.pubky.maps.ui.rememberSafeLinkOpener
@@ -74,6 +75,8 @@ data class DirectionsUi(
      * the directions are swapped; null: the card has no Choose start.
      */
     val onChooseStart: (() -> Unit)? = null,
+    /** Hands the found route as a GPX file ([routeGpxFile]) to another app; null: the card has no Share GPX. */
+    val onShareGpx: ((SharedFile) -> Unit)? = null,
 )
 
 /** "Choose start", or "Choose destination" once the directions go back from the place: what the start search picks. */
@@ -186,11 +189,13 @@ fun routeStatusText(directions: Directions): String? =
  * route. A step tapped in the list shows above the button with the
  * way to the previous and the next one ([StepPreview]). Directions from a chosen start
  * ([Directions.from]) have a button that starts them from the user's position again; with
- * [DirectionsUi.onChooseStart] a button opens the search for another start.
+ * [DirectionsUi.onChooseStart] a button opens the search for another start; with
+ * [DirectionsUi.onShareGpx] a found route is shared as a GPX file named after the place ([placeName]).
  */
 @Composable
 fun DirectionsCard(
     ui: DirectionsUi,
+    placeName: String,
     modifier: Modifier = Modifier,
 ) {
     val directions = ui.directions
@@ -230,6 +235,17 @@ fun DirectionsCard(
                         Text(routeWayText(directions), style = MaterialTheme.typography.bodyMedium)
                     } else {
                         routeStatusText(directions)?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
+                    }
+                }
+                // Beside the route's time, as OsmAnd's route details share the route: an icon of its own, as
+                // a labelled button would put the card's buttons on another line, which on a phone takes the
+                // map's height from the sheet's lowest stop. Not the place's Share icon: this one hands a
+                // file to another app (a watch's, a bike computer's), the place's sends its link.
+                val shareGpx = ui.onShareGpx
+                // Only a route with a line to write ([hasGpxLine]): a control is shown only when it works.
+                if (shareGpx != null && directions.hasGpxLine) {
+                    IconButton(onClick = { routeGpxFile(placeName, directions)?.let(shareGpx) }) {
+                        Icon(RoutingIcons.ExportFile, contentDescription = "Share route as GPX file")
                     }
                 }
                 // Beside the line that says which way the route goes ("By car from your location"), as

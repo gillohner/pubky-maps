@@ -125,6 +125,7 @@ import to.pubky.maps.search.notListed
 import to.pubky.maps.search.pointsToFit
 import to.pubky.maps.status.ServicePart
 import to.pubky.maps.tracks.OpenTrack
+import to.pubky.maps.tracks.SharedFile
 import to.pubky.maps.tracks.TrackCard
 import to.pubky.maps.ui.SystemBack
 import to.pubky.maps.ui.isAppDark
@@ -175,6 +176,8 @@ fun MapRoute(
     missing: Set<ServicePart> = emptySet(),
     linkedPlace: LinkedPlaceState = LinkedPlaceState(),
     onSharePlace: ((PlaceRef) -> Unit)? = null,
+    /** Shares a file through the system share sheet (a found route's GPX); null where it cannot. */
+    onShareFile: ((SharedFile) -> Unit)? = null,
     onClosePlace: () -> Unit = {},
     linkMessages: Flow<String> = emptyFlow(),
     search: SearchServices? = null,
@@ -603,6 +606,7 @@ fun MapRoute(
                             choosingStart = true
                         }
                     },
+                onShareGpx = onShareFile,
                 onStart = {
                     val fix = locationState.lastLocation
                     directions.startGuidance(

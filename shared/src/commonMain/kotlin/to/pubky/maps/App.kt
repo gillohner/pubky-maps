@@ -410,6 +410,7 @@ private fun AppNavigation(
                 onUpdatePromptShown = { updates?.promptShown() },
                 linkedPlace = linkedPlace,
                 onSharePlace = links?.let { l -> { place -> l.share(OpenIn.shareText(place, l.mapLinks)) } },
+                onShareFile = links?.shareFile,
                 onClosePlace = { links?.linkedPlaces?.close() },
                 linkMessages = links?.linkedPlaces?.messages ?: emptyFlow(),
                 missing = missing,

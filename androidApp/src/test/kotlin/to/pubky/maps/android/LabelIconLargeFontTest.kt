@@ -68,6 +68,7 @@ class LabelIconLargeFontTest {
                             onFromYourLocation = {},
                             onStart = {},
                         ),
+                        placeName = "Kunsthaus",
                     )
                 }
             }

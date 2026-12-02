@@ -42,6 +42,14 @@ internal object RoutingIcons {
                 "C14.8 12 16.8 13 19 13v-2c-1.9 0-3.5-1-4.3-2.4l-1-1.6c-.4-.6-1-1-1.7-1-.3 0-.5.1-.8.1L6 8.3V13h2V9.6l1.8-.7",
         )
 
+    /** Material's "ios_share": out of a box, a file handed to another app (not the place's Share, its link). */
+    val ExportFile: ImageVector =
+        icon(
+            "IosShare",
+            "M16 5l-1.42 1.42-1.59-1.59V16h-1.98V4.83L9.42 6.42 8 5l4-4 4 4zm4 5v11c0 1.1-.9 2-2 2H6c-1.11 0-2-.9-2-2V10" +
+                "c0-1.11.89-2 2-2h3v2H6v11h12V10h-3V8h3c1.1 0 2 .89 2 2z",
+        )
+
     val TurnLeft: ImageVector = icon("TurnLeft", "M6.83 11l1.59 1.59L7 14l-4-4 4-4 1.41 1.41L6.83 9H15c1.1 0 2 .9 2 2v9h-2v-9H6.83z")
 
     val TurnRight: ImageVector = icon("TurnRight", "M17.17 11l-1.59 1.59L17 14l4-4-4-4-1.41 1.41L17.17 9H9c-1.1 0-2 .9-2 2v9h2v-9h8.17z")

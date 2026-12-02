@@ -378,6 +378,7 @@ class PlaceScreenshotTest {
                 onFromYourLocation = {},
                 onStart = {},
                 onChooseStart = {},
+                onShareGpx = {},
             ),
     )
 

@@ -7,9 +7,11 @@ import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.receiveAsFlow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import to.pubky.maps.App
 import to.pubky.maps.AppInfo
@@ -20,6 +22,7 @@ import to.pubky.maps.android.links.incoming
 import to.pubky.maps.android.links.openInApp
 import to.pubky.maps.android.links.shareText
 import to.pubky.maps.android.photos.AndroidPhotoInput
+import to.pubky.maps.android.tracks.shareFile
 import to.pubky.maps.links.AppLinks
 import to.pubky.maps.tracks.AppTracks
 import to.pubky.maps.write.WriteUi
@@ -49,6 +52,7 @@ class MainActivity : ComponentActivity() {
                 share = { text -> shareText(text) },
                 installedApps = AndroidInstalledApps(this),
                 openApp = { action -> openInApp(action) },
+                shareFile = { file -> lifecycleScope.launch { shareFile(file) } },
             )
         setContent {
             App(

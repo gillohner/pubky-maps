@@ -233,7 +233,7 @@ fun PlaceHeader(
                 modifier = Modifier.padding(top = 8.dp, end = 8.dp),
             )
         }
-        actions.directions?.let { DirectionsCard(it, Modifier.padding(top = 12.dp, end = 8.dp)) }
+        actions.directions?.let { DirectionsCard(it, page.title, Modifier.padding(top = 12.dp, end = 8.dp)) }
     }
 }
 

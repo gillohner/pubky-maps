@@ -63,6 +63,16 @@
                 android:name="android.support.FILE_PROVIDER_PATHS"
                 android:resource="@xml/photo_files" />
         </provider>
+        <!-- Lends the app picked in the share sheet a file the app shares (a route's GPX). -->
+        <provider
+            android:name=".android.tracks.SharedFileProvider"
+            android:authorities="${applicationId}.files"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/shared_files" />
+        </provider>
         <!--
             singleTask: a link from another app opens the one map (in its own task) instead of a
             second copy inside the other app. Hosts we do not own are never autoVerify.
