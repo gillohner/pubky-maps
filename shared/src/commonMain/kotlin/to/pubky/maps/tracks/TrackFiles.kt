@@ -39,7 +39,7 @@ fun interface TrackReader {
 /** The track the map shows. */
 data class OpenTrack(
     val track: Track,
-    /** Its name, else the file's name without `.gpx`, else "Track". */
+    /** Its name, else the file's name without `.gpx`, else "Track" ("Waypoints" for a file of waypoints only). */
     val title: String,
     /** Changes with every track opened: the map fits each one once, also the same file opened again. */
     val openedAt: Int,
@@ -127,11 +127,11 @@ class TrackFiles(
         /** About 100,000 points of a recorded track: a day's ride at one point a second. */
         const val MAX_BYTES = 10L * 1024 * 1024
 
-        const val NO_TRACK = "This file has no track Pubky Maps can show."
+        const val NO_TRACK = "This file has no track or waypoint Pubky Maps can show."
         const val TOO_LARGE = "This file is too large to open (over 10 MB)."
         const val UNREADABLE = "This file could not be read."
 
-        /** The track's own name, else the file's name without its `.gpx`, else "Track". */
+        /** The track's own name, else the file's name without its `.gpx`, else "Track", or "Waypoints" for a file of only those. */
         internal fun titleOf(
             track: Track,
             fileName: String?,
@@ -142,7 +142,7 @@ class TrackFiles(
                     ?.let { if (it.endsWith(".gpx", ignoreCase = true)) it.dropLast(4) else it }
                     ?.trim()
                     ?.takeIf { it.isNotEmpty() }
-                ?: "Track"
+                ?: if (track.lines.isEmpty()) "Waypoints" else "Track"
     }
 }
 

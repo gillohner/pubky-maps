@@ -72,9 +72,20 @@ fun TrackCard(
     }
 }
 
-/** "Track · 12 km", and how many parts when it has more than one ("in 3 parts"). */
+/**
+ * "Track · 12 km", how many parts when it has more than one ("in 3 parts"), and its waypoints
+ * ("· 4 waypoints"); a file of waypoints only says how many ("4 waypoints").
+ */
 internal fun trackFacts(track: Track): String {
     val parts = track.lines.size
+    val waypoints =
+        when (val count = track.waypoints.size) {
+            0 -> null
+            1 -> "1 waypoint"
+            else -> "$count waypoints"
+        }
+    if (parts == 0) return waypoints.orEmpty()
     val length = "Track · ${formatDistance(track.length)}"
-    return if (parts > 1) "$length in $parts parts" else length
+    val line = if (parts > 1) "$length in $parts parts" else length
+    return if (waypoints != null) "$line · $waypoints" else line
 }

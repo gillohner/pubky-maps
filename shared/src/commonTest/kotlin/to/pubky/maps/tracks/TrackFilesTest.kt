@@ -7,6 +7,7 @@ import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import to.pubky.maps.links.GeoPoint
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
@@ -60,6 +61,17 @@ class TrackFilesTest {
         assertEquals("Track", TrackFiles.titleOf(track, ".gpx"))
         assertEquals("Track", TrackFiles.titleOf(track, null))
     }
+
+    @Test
+    fun aFileOfWaypointsOnlyOpens() =
+        runTest(StandardTestDispatcher()) {
+            val files = files { TrackFile.Read(null, """<gpx><wpt lat="47.37" lon="8.54"><name>Bellevue</name></wpt></gpx>""") }
+            files.open("content://points")
+            runCurrent()
+            val open = assertNotNull(files.state.value)
+            assertEquals("Waypoints", open.title)
+            assertEquals(listOf(Waypoint("Bellevue", GeoPoint(47.37, 8.54))), open.track.waypoints)
+        }
 
     @Test
     fun aFileWithNoTrackSaysSoAndKeepsTheTrackShown() =

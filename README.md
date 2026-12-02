@@ -36,7 +36,7 @@ app updates itself from it: see [Updates](docs/features/updates.md).
   [Map notes](docs/features/map-notes.md)
 - **Map links:** links from Google Maps, Apple Maps, OSM and other apps open here; Open in sends a
   place back. [Map links](docs/features/map-links.md)
-- **Tracks:** a GPX file from another app shows its track on the map. [Tracks](docs/features/tracks.md)
+- **Tracks:** a GPX file from another app shows its track and waypoints on the map. [Tracks](docs/features/tracks.md)
 - **Settings and servers:** server lists, Open in, theme.
   [Settings and servers](docs/features/settings-and-servers.md)
 - **Privacy:** you choose what is stored online. [Privacy](docs/features/privacy.md)

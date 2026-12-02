@@ -1,0 +1,151 @@
+package to.pubky.maps.map
+
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.vector.PathParser
+import androidx.compose.ui.graphics.vector.rememberVectorPainter
+import androidx.compose.ui.unit.DpSize
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.em
+import androidx.compose.ui.unit.sp
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.intOrNull
+import kotlinx.serialization.json.jsonPrimitive
+import org.maplibre.compose.expressions.dsl.asString
+import org.maplibre.compose.expressions.dsl.const
+import org.maplibre.compose.expressions.dsl.feature
+import org.maplibre.compose.expressions.dsl.format
+import org.maplibre.compose.expressions.dsl.image
+import org.maplibre.compose.expressions.dsl.span
+import org.maplibre.compose.expressions.dsl.textOffset
+import org.maplibre.compose.expressions.value.SymbolAnchor
+import org.maplibre.compose.interaction.ClickResult
+import org.maplibre.compose.layers.SymbolLayer
+import org.maplibre.compose.sources.GeoJsonData
+import org.maplibre.compose.sources.rememberGeoJsonSource
+import org.maplibre.spatialk.geojson.Feature
+import org.maplibre.spatialk.geojson.FeatureCollection
+import org.maplibre.spatialk.geojson.Point
+import org.maplibre.spatialk.geojson.Position
+import to.pubky.maps.place.PlaceRef
+import to.pubky.maps.place.PlaceSource
+import to.pubky.maps.place.formatCoordinate
+import to.pubky.maps.tracks.Waypoint
+
+/** What the page of a GPX file's waypoint says the place is, where a place's kind goes. */
+const val WAYPOINT = "Waypoint"
+
+/** The track's purple ([TrackLine]), so a waypoint reads as part of its file. */
+private val WaypointColor = Color(0xFF8E24AA)
+
+/** A waypoint's name: the track's purple, darker on a light map and lighter on a dark one (both above 4.5:1 on their halo). */
+private val WaypointNameLight = Color(0xFF6A1B9A)
+private val WaypointNameDark = Color(0xFFE1BEE7)
+
+private val WaypointPinSize = DpSize(20.dp, 20.dp)
+
+private const val INDEX = "i"
+private const val NAME = "name"
+
+/** The Material "flag" glyph (Apache-2.0, google/material-design-icons), as OsmAnd and Garmin mark waypoints. */
+private const val FLAG = "M14.4 6L14 4H5v17h2v-7h5.6l.4 2h7V6z"
+private const val CIRCLE = "M12 1a11 11 0 1 0 0 22a11 11 0 1 0 0-22z"
+private const val GLYPH_SCALE = 0.55f
+
+/**
+ * The page a waypoint's pin opens: a point of the file, named as the file names it, else by its
+ * coordinates; [PlaceSource.Coordinates] as a dropped pin, so it is asked of no server (a file can
+ * mark someone's home), and Directions route to it.
+ */
+fun waypointPlace(waypoint: Waypoint): PlaceRef =
+    PlaceRef(
+        uri = "geo:${formatCoordinate(waypoint.point.lat)},${formatCoordinate(waypoint.point.lon)}",
+        name = waypoint.name,
+        point = waypoint.point,
+        osm = null,
+        source = PlaceSource.Coordinates,
+        category = WAYPOINT,
+    )
+
+/**
+ * The waypoints of the track open: round purple badges with a flag, their names under them in the
+ * style's [font] (none without one, and a name with no room is left out, the badge kept), as OsmAnd
+ * and Google My Maps show a file's points. Every badge is drawn, also over another. Tapping one
+ * opens [onSelect] with it.
+ */
+@Composable
+internal fun TrackWaypoints(
+    waypoints: List<Waypoint>,
+    font: List<String>?,
+    dark: Boolean,
+    onSelect: (Waypoint) -> Unit,
+) {
+    val features =
+        remember(waypoints) {
+            FeatureCollection(
+                waypoints.mapIndexed { i, waypoint ->
+                    Feature(
+                        geometry = Point(Position(longitude = waypoint.point.lon, latitude = waypoint.point.lat)),
+                        properties = JsonObject(mapOf(INDEX to JsonPrimitive(i), NAME to JsonPrimitive(waypoint.name.orEmpty()))),
+                    )
+                },
+            )
+        }
+    val source = rememberGeoJsonSource(GeoJsonData.Features(features))
+    val painter = rememberVectorPainter(remember { waypointPinIcon() })
+    SymbolLayer(
+        id = "track-waypoints",
+        source = source,
+        iconImage = image(painter, WaypointPinSize),
+        iconAllowOverlap = const(true),
+        // Without a font of the style's, the badge draws no name and leaves the map's own labels in place.
+        iconIgnorePlacement = const(font == null),
+        textField = format(span(if (font != null) feature[NAME].asString(const("")) else const(""))),
+        // Asked of the glyph server only for a name to draw.
+        textFont = const(font ?: listOf("Noto Sans Regular")),
+        textSize = const(13.sp),
+        textColor = const(if (dark) WaypointNameDark else WaypointNameLight),
+        textHaloColor = const(if (dark) Color(0xFF121212) else Color.White),
+        textHaloWidth = const(1.5.dp),
+        textAnchor = const(SymbolAnchor.Top),
+        textOffset = textOffset(0.em, 1.0.em),
+        textOptional = const(true),
+        onClick = { clicked ->
+            val waypoint =
+                clicked
+                    .firstOrNull()
+                    ?.properties
+                    ?.get(INDEX)
+                    ?.jsonPrimitive
+                    ?.intOrNull
+                    ?.let(waypoints::getOrNull)
+            if (waypoint != null) {
+                onSelect(waypoint)
+                ClickResult.Consume
+            } else {
+                ClickResult.Pass
+            }
+        },
+    )
+}
+
+private fun waypointPinIcon(): ImageVector =
+    ImageVector
+        .Builder(name = "WaypointPin", defaultWidth = 20.dp, defaultHeight = 20.dp, viewportWidth = 24f, viewportHeight = 24f)
+        .addPath(
+            PathParser().parsePathString(CIRCLE).toNodes(),
+            fill = SolidColor(WaypointColor),
+            stroke = SolidColor(Color.White),
+            strokeLineWidth = 2f,
+        ).addGroup(
+            scaleX = GLYPH_SCALE,
+            scaleY = GLYPH_SCALE,
+            translationX = 12f - 12f * GLYPH_SCALE,
+            translationY = 12f - 12f * GLYPH_SCALE,
+        ).addPath(PathParser().parsePathString(FLAG).toNodes(), fill = SolidColor(Color.White))
+        .clearGroup()
+        .build()

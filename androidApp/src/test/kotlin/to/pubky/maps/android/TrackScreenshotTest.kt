@@ -16,6 +16,7 @@ import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.tracks.OpenTrack
 import to.pubky.maps.tracks.Track
 import to.pubky.maps.tracks.TrackCard
+import to.pubky.maps.tracks.Waypoint
 
 /**
  * Screenshots of the map with a track opened from a GPX file (phone 412x915 dp, tablet 1280x800 dp,
@@ -38,9 +39,10 @@ class TrackScreenshotTest {
         dark: Boolean,
         largeFont: Boolean = false,
         track: OpenTrack = uetliberg,
+        name: String = "",
     ) {
         val theme = if (dark) "dark" else "light"
-        val variant = if (largeFont) "-large-font" else ""
+        val variant = name + if (largeFont) "-large-font" else ""
         captureRoboImage(
             filePath = "screenshots/map-track$variant-${device.name.lowercase()}-$theme.png",
             roborazziComposeOptions =
@@ -57,7 +59,7 @@ class TrackScreenshotTest {
     @Composable
     private fun Shown(track: OpenTrack) = PlaceholderMap { TrackCard(track, onClose = {}) }
 
-    /** Zürich HB up to Uto Kulm, about 9 km, in two parts (a break in the recording). */
+    /** Zürich HB up to Uto Kulm, about 4 km, in two parts (a break in the recording). */
     private val uetliberg =
         OpenTrack(
             track =
@@ -72,6 +74,37 @@ class TrackScreenshotTest {
             title = "Uetliberg & Felsenegg",
             openedAt = 1,
         )
+
+    /** A file of waypoints only, as a friend sends the places of a trip; it has no name of its own. */
+    private val viewpoints =
+        OpenTrack(
+            track =
+                Track(
+                    name = null,
+                    lines = emptyList(),
+                    waypoints =
+                        listOf(
+                            Waypoint("Uto Kulm", GeoPoint(47.3497, 8.4914)),
+                            Waypoint("Felsenegg", GeoPoint(47.3121, 8.5020)),
+                            Waypoint("Waid", GeoPoint(47.3946, 8.5195)),
+                            Waypoint(null, GeoPoint(47.3700, 8.5500)),
+                        ),
+                ),
+            title = "Aussichtspunkte",
+            openedAt = 1,
+        )
+
+    @Test
+    fun waypointsPhoneLight() = capture(Device.Phone, dark = false, track = viewpoints, name = "-waypoints")
+
+    @Test
+    fun waypointsPhoneDark() = capture(Device.Phone, dark = true, track = viewpoints, name = "-waypoints")
+
+    @Test
+    fun waypointsTabletLight() = capture(Device.Tablet, dark = false, track = viewpoints, name = "-waypoints")
+
+    @Test
+    fun waypointsTabletDark() = capture(Device.Tablet, dark = true, track = viewpoints, name = "-waypoints")
 
     @Test
     fun trackPhoneLight() = capture(Device.Phone, dark = false)
