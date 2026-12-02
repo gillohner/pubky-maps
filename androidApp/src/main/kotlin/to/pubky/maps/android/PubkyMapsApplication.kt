@@ -14,19 +14,17 @@ import kotlinx.coroutines.withContext
 import to.pubky.maps.BuildConfig
 import to.pubky.maps.account.AccountState
 import to.pubky.maps.account.AccountUi
-import to.pubky.maps.account.CoreServers
 import to.pubky.maps.account.SharedCore
 import to.pubky.maps.account.androidWebPagePlaces
+import to.pubky.maps.account.coreServersForTheRun
 import to.pubky.maps.account.createPubkyMapsCore
 import to.pubky.maps.android.update.startUpdater
 import to.pubky.maps.cache.SqlNotPlacePages
 import to.pubky.maps.config.InMemoryServerConfigRepository
 import to.pubky.maps.config.RUN_SETTINGS_WAIT
 import to.pubky.maps.config.ServerConfigRepository
-import to.pubky.maps.config.Service
 import to.pubky.maps.config.SettingsRepository
 import to.pubky.maps.config.androidSettingsRepository
-import to.pubky.maps.config.settingsForTheRun
 import to.pubky.maps.links.CoreMapLinks
 import to.pubky.maps.links.LinkedPlaces
 import to.pubky.maps.links.MapLinks
@@ -133,16 +131,7 @@ class PubkyMapsApplication : Application() {
      * applies from the next start; while the settings file cannot be opened, the built-in lists after
      * [RUN_SETTINGS_WAIT]). Built off the main thread by whoever needs it first.
      */
-    private val core =
-        SharedCore {
-            val servers = settingsRepository.settingsForTheRun().servers
-            createPubkyMapsCore(
-                CoreServers(
-                    pkarrRelays = servers[Service.PkarrRelay].map { it.url },
-                    authRelays = servers[Service.AuthRelay].map { it.url },
-                ),
-            )
-        }
+    private val core = SharedCore { createPubkyMapsCore(settingsRepository.coreServersForTheRun()) }
 
     /** Map links, read and built by the core. */
     val mapLinks: MapLinks = CoreMapLinks(core::get)
