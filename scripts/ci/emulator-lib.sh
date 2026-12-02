@@ -1,9 +1,23 @@
 #!/usr/bin/env bash
 # Helpers for emulator checks. The caller sets $out (where dumps and screenshots go) and $pkg.
 
+# Fails the check with $*, saving the log. The app's last lines go into the job log too (app_log.py,
+# also kept as app-log.txt): a re-run of the job deletes this attempt's artifacts, the job log of every
+# attempt stays. They are printed once: a fail inside a command substitution (dump_ui on this app's
+# own ANR inside `$(wait_for ...)`) ends only the substitution, and the caller's `|| fail` then adds
+# its own error line. A caller that goes on after a failed subshell that threw its output away (as
+# emulator-pubky-pois.sh's again) removes app-log.txt. One left by an earlier run into the same $out
+# goes as this file is sourced.
+rm -f "$out/app-log.txt"
 fail() {
     echo "::error::$*"
-    adb logcat -d > "$out/logcat.txt" || true
+    if [ ! -e "$out/app-log.txt" ]; then
+        adb logcat -d > "$out/logcat.txt" || true
+        python3 -I "$(dirname "${BASH_SOURCE[0]}")/app_log.py" "$out/logcat.txt" "$pkg" > "$out/app-log.txt" 2>&1 || true
+        echo "::group::The app's last log lines"
+        cat "$out/app-log.txt"
+        echo "::endgroup::"
+    fi
     exit 1
 }
 

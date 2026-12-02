@@ -6,9 +6,11 @@ checked_of on a dump_ui read sees the app's switch, not the dialog; a failed rea
 dismissal is read again; at most 3 reads, 1 s apart; this app's own dialog fails the read, and a
 wait there. Every dump_ui read in scripts/ci/*.sh is a whole `name=$(dump_ui ...) || exit 1` line, as
 a read inside another command's arguments only ends that command substitution on this app's own
-dialog: a check that a node does not show would then pass. tap_to taps a row again on the first read
-that shows it after a read dismissed such a dialog and the page did not open, once per dismissal, where
-the row is then, and never when no dialog came or the page opened behind it.
+dialog: a check that a node does not show would then pass. A fail inside `$(wait_for ...)` and the
+caller's `|| fail` both print their error line, the app's last log lines once. tap_to taps a row
+again on the first read that shows it after a read dismissed such a dialog and the page did not
+open, once per dismissal, where the row is then, and never when no dialog came or the page opened
+behind it.
 CI: android.yml, build job.
 
 Usage: emulator-lib-check.py
@@ -201,6 +203,31 @@ for wait in ('wait_for "Follow local rules" 10 > /dev/null || echo "went on"',
     status, stdout, stderr, dumps, taps, sleeps = run([anr("Pubky Maps"), SETTINGS], wait)
     expect((status, stdout, dumps, taps) == (1, "", 1, []), f"our own ANR in `{wait}`: {(status, stdout, dumps, taps)}, not a stop after one read")
     expect("::error::Pubky Maps is not responding (ANR)" in stderr, f"our own ANR in `{wait}` not named: {stderr!r}")
+
+# This app's own dialog in a wait read as a value: the fail inside the command substitution and the
+# caller's `|| fail` both name what failed, the app's last log lines come once.
+status, stdout, stderr, dumps, taps, sleeps = run(
+    [anr("Pubky Maps"), SETTINGS], 'xy=$(wait_for "Follow local rules" 10) || fail "no rules row"; echo "went on"')
+both = stdout + stderr
+expect(status == 1 and "went on" not in both, f"our own ANR in a wait read as a value: exit {status}, {stdout!r}")
+expect("::error::Pubky Maps is not responding (ANR)" in both and "::error::no rules row" in both,
+       f"our own ANR in a wait read as a value: an error line missing: {both!r}")
+expect(both.count("::group::The app's last log lines") == 1, f"the app's last log lines not printed once: {both!r}")
+# emulator-pubky-pois.sh's again throws away the output of each failed try (a fail in a subshell),
+# then runs the check once more: its fail prints the group once; a mark left by an earlier run into
+# the same out folder goes as emulator-lib.sh is sourced.
+pois = (LIB.parent / "emulator-pubky-pois.sh").read_text()
+again = pois[pois.index("again() {"):pois.index("\n}\n", pois.index("again() {")) + 3]
+status, stdout, stderr, dumps, taps, sleeps = run([SETTINGS], again + 'ring() { fail "no ring"; }; again shot ring')
+expect(status == 1 and stdout.count("::group::The app's last log lines") == 1 and stdout.count("::error::no ring") == 1,
+       f"a fail after again's thrown-away tries: exit {status}, {stdout!r}")
+status, stdout, stderr, dumps, taps, sleeps = run(
+    [SETTINGS], 'touch "$out/app-log.txt"; source "$2"; fail "a check"')
+expect(status == 1 and stdout.count("::group::The app's last log lines") == 1,
+       f"a fail after an old run's mark: exit {status}, {stdout!r}")
+status, stdout, stderr, dumps, taps, sleeps = run([SETTINGS], 'fail "a check"')
+expect(status == 1 and stdout.count("::group::The app's last log lines") == 1 and "::endgroup::" in stdout,
+       f"a fail: exit {status}, the app's last log lines not printed once: {stdout!r}")
 
 # This app's own dialog in a check that a node does not show: read as every script reads (a whole
 # assignment with `|| exit 1`), it stops the script, at the top level and in a function called as a

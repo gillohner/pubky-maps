@@ -275,12 +275,14 @@ print(f"{solid * 1000 / total:.2f}")
 # again NAME CHECK [ARGS]: runs CHECK on screenshot NAME, taken again every 5 s (up to 30 s more)
 # while it fails. The highlights are drawn once the map is idle (its tiles laid out), and at 16 in the
 # old town the base map's ~400 points of interest per screen take the CI emulator's software
-# renderer some seconds more to lay out than the 8 s open_at waits.
+# renderer some seconds more to lay out than the 8 s open_at waits. A failed try's fail printed the
+# app's last log lines into nothing: its mark goes, so a later fail prints them with a fresh log.
 again() {
     local name=$1 try
     shift
     for try in 1 2 3 4 5 6; do
         ("$@") > /dev/null 2>&1 && break
+        rm -f "$out/app-log.txt"
         sleep 5
         screenshot "$name"
         echo "$name: taken again ($try)"
