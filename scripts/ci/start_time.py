@@ -4,11 +4,11 @@ window drawn) and "Fully drawn" (the app's reportFullyDrawn, called once the map
 whole view). Prints both as a GitHub notice, or an error when the map took longer than the budget.
 
 Exit 0: within the budget. 1: over the budget. 3: no start in the log, or the last start has not
-reported its map yet. 4: no such start or map yet, and the app's last "PubkyMapsMap: map drawn" line (written as it calls
-reportFullyDrawn) since its latest process started has no "Fully drawn" line after it; the log then needs
-ActivityManager's "Start proc" lines too. Call
-again later on 3 and 4; the caller fails when the line never comes, and 4 then says that the app did
-report its map. Checked by scripts/ci/start-time-check.py.
+reported its map yet. 4: as 3, but the app's last "PubkyMapsMap: map drawn" line (written as it calls
+reportFullyDrawn) since its latest process started has no "Fully drawn" line after it; the log then
+needs ActivityManager's "Start proc" lines too. Call again later on 3 and 4; the caller fails when
+the line never comes, and 4 then says that the app did report its map. Checked by
+scripts/ci/start-time-check.py.
 
 Usage: start_time.py <logcat file> <package> <name of the start> <budget for the map in ms>
 """
