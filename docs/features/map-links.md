@@ -9,7 +9,7 @@ place page.
 - Tap a Google Maps, Apple Maps, Waze, OpenStreetMap, OsmAnd, Organic Maps, CoMaps or HERE web link,
   once you let the app open them.
 - Share a link as text from another app's Share menu to Pubky Maps.
-- Open or share a GPX file: its track shows on the map (see [Tracks](tracks.md)).
+- Open or share a GPX file: its track and waypoints show on the map (see [Tracks](tracks.md)).
 - Open a place in another map app from the place page's **Open in** menu (see
   [Settings](settings-and-servers.md#open-in-other-apps)).
 

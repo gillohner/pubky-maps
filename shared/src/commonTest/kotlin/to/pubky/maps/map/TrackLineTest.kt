@@ -2,12 +2,17 @@ package to.pubky.maps.map
 
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
+import kotlinx.serialization.json.jsonPrimitive
 import to.pubky.maps.links.GeoPoint
+import to.pubky.maps.place.PlaceSource
 import to.pubky.maps.tracks.Track
+import to.pubky.maps.tracks.Waypoint
+import to.pubky.maps.tracks.closeLabel
 import to.pubky.maps.tracks.trackFacts
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class TrackLineTest {
@@ -55,6 +60,78 @@ class TrackLineTest {
         assertEquals("Track · 11 km", trackFacts(one))
         val two = Track(null, listOf(listOf(GeoPoint(0.0, 0.0), GeoPoint(0.0, 0.01)), listOf(GeoPoint(1.0, 0.0), GeoPoint(1.0, 0.01))))
         assertEquals("Track · 2.2 km in 2 parts", trackFacts(two))
+    }
+
+    @Test
+    fun theCardCountsTheWaypoints() {
+        val line = listOf(GeoPoint(0.0, 0.0), GeoPoint(0.0, 0.1))
+        val point = Waypoint(null, GeoPoint(0.0, 0.05))
+        assertEquals("Track · 11 km · 1 waypoint", trackFacts(Track(null, listOf(line), listOf(point))))
+        assertEquals("Track · 22 km in 2 parts · 2 waypoints", trackFacts(Track(null, listOf(line, line), listOf(point, point))))
+        assertEquals("3 waypoints", trackFacts(Track(null, emptyList(), listOf(point, point, point))))
+        assertEquals("1 waypoint", trackFacts(Track(null, emptyList(), listOf(point))))
+    }
+
+    @Test
+    fun theBoundsHoldTheWaypointsToo() {
+        val track =
+            Track(
+                name = null,
+                lines = listOf(listOf(GeoPoint(47.0, 8.0), GeoPoint(47.1, 8.2))),
+                waypoints = listOf(Waypoint("Far", GeoPoint(47.5, 7.5))),
+            )
+        val box = trackBounds(track)
+        assertEquals(7.5, box.west)
+        assertEquals(47.5, box.north)
+        // A single waypoint shows in its street.
+        val one = trackBounds(Track(null, emptyList(), listOf(Waypoint(null, GeoPoint(47.0, 8.0)))))
+        assertEquals(0.002, one.east - one.west, 1e-9)
+    }
+
+    @Test
+    fun aWaypointOpensAsAPointOfItsOwn() {
+        val place = waypointPlace(Waypoint("Uto Kulm", GeoPoint(47.349712345, 8.4914)))
+        assertEquals("geo:47.34971,8.4914", place.uri)
+        assertEquals("Uto Kulm", place.name)
+        assertEquals(GeoPoint(47.349712345, 8.4914), place.point)
+        // Asked of no server, as a dropped pin.
+        assertEquals(PlaceSource.Coordinates, place.source)
+        assertEquals(WAYPOINT, place.category)
+        assertNull(waypointPlace(Waypoint(null, GeoPoint(1.0, 2.0))).name)
+    }
+
+    @Test
+    fun aTappedBadgeIsItsWaypoint() {
+        val waypoints = listOf(Waypoint("Uto Kulm", GeoPoint(47.35, 8.49)), Waypoint(null, GeoPoint(47.31, 8.5)))
+        val features = waypointFeatures(waypoints).features
+        assertEquals(listOf(8.49, 47.35), features[0].geometry.coordinates.let { listOf(it.longitude, it.latitude) })
+        // The name drawn under the badge; none for a waypoint without one.
+        assertEquals(
+            "Uto Kulm",
+            features[0]
+                .properties
+                ?.get("name")
+                ?.jsonPrimitive
+                ?.content,
+        )
+        assertEquals(
+            "",
+            features[1]
+                .properties
+                ?.get("name")
+                ?.jsonPrimitive
+                ?.content,
+        )
+        assertEquals(waypoints[1], waypointOf(features[1].properties, waypoints))
+        // A badge of a file closed meanwhile, or a feature of another layer, opens nothing.
+        assertNull(waypointOf(features[1].properties, waypoints.take(1)))
+        assertNull(waypointOf(null, waypoints))
+    }
+
+    @Test
+    fun closeSaysWhatItCloses() {
+        assertEquals("Close track", closeLabel(Track(null, listOf(listOf(GeoPoint(0.0, 0.0), GeoPoint(0.0, 0.1))))))
+        assertEquals("Close waypoints", closeLabel(Track(null, emptyList(), listOf(Waypoint(null, GeoPoint(0.0, 0.0))))))
     }
 
     @Test

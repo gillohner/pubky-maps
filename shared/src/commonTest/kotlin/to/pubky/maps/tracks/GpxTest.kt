@@ -93,10 +93,60 @@ class GpxTest {
     }
 
     @Test
-    fun aFileWithOnlyWaypointsOrOnePointHasNoTrack() {
-        assertNull(Gpx.read("""<gpx><wpt lat="1" lon="1"/><wpt lat="2" lon="2"/></gpx>"""))
+    fun aFileWithOnePointOrNothingHasNoTrack() {
         assertNull(Gpx.read("""<gpx><trk><trkseg><trkpt lat="1" lon="1"/></trkseg></trk></gpx>"""))
         assertNull(Gpx.read("""<gpx></gpx>"""))
+        // A waypoint without a point is none.
+        assertNull(Gpx.read("""<gpx><wpt lat="x" lon="1"><name>Nowhere</name></wpt><wpt lon="1"/></gpx>"""))
+    }
+
+    @Test
+    fun aRecordedTracksWaypointsAreReadWithTheirNames() {
+        val track = assertNotNull(Gpx.read(recorded))
+        assertEquals(listOf(Waypoint("Uto Kulm", GeoPoint(47.3497, 8.4914))), track.waypoints)
+        // The waypoint is part of what the map fits, not of the track's length.
+        assertTrue(GeoPoint(47.3497, 8.4914) in track.points)
+        assertTrue(track.length in 260.0..280.0, "length ${track.length}")
+    }
+
+    @Test
+    fun aFileOfWaypointsOnlyIsShown() {
+        val gpx =
+            """
+            <gpx version="1.1"><wpt lat="47.37" lon="8.54"><ele>408</ele><name> Bellevue </name><sym>Flag</sym></wpt>
+            <wpt lat="47.38" lon="8.55"/><wpt lat="47.39" lon="8.56"><name>  </name></wpt></gpx>
+            """.trimIndent()
+        val track = assertNotNull(Gpx.read(gpx))
+        assertEquals(emptyList(), track.lines)
+        assertEquals(
+            listOf(
+                Waypoint("Bellevue", GeoPoint(47.37, 8.54)),
+                Waypoint(null, GeoPoint(47.38, 8.55)),
+                Waypoint(null, GeoPoint(47.39, 8.56)),
+            ),
+            track.waypoints,
+        )
+        // No waypoint names the file: they are places in it, not the file.
+        assertNull(track.name)
+        assertEquals(0.0, track.length)
+    }
+
+    @Test
+    fun onlyTheFilesOwnWaypointsAreRead() {
+        val gpx =
+            """
+            <gpx><wpt lat="1" lon="1"><name>Own</name><extensions><wpt lat="5" lon="5"><name>Inner</name></wpt></extensions></wpt>
+            <extensions><wpt lat="6" lon="6"/></extensions></gpx>
+            """.trimIndent()
+        assertEquals(listOf(Waypoint("Own", GeoPoint(1.0, 1.0))), Gpx.read(gpx)?.waypoints)
+    }
+
+    @Test
+    fun aFileOfManyWaypointsShowsTheFirstThousand() {
+        val many = (0 until Gpx.MAX_WAYPOINTS + 5).joinToString("") { """<wpt lat="1" lon="${it / 10_000.0}"/>""" }
+        val waypoints = assertNotNull(Gpx.read("<gpx>$many</gpx>")).waypoints
+        assertEquals(Gpx.MAX_WAYPOINTS, waypoints.size)
+        assertEquals(GeoPoint(1.0, 0.0), waypoints.first().point)
     }
 
     @Test

@@ -326,6 +326,15 @@ fun MapRoute(
                     onCluster = { clusterTarget = it },
                 )
             }
+            // The open track's waypoints: above the Pubky places, under the bookmarks and the opened place's pin.
+            shownTrack?.waypoints?.takeIf { it.isNotEmpty() }?.let { waypoints ->
+                TrackWaypoints(
+                    waypoints,
+                    font = poiBase?.font,
+                    dark = dark,
+                    onSelect = { waypoint -> openTapped(waypointPlace(waypoint)) },
+                )
+            }
             // Above the Pubky places, under the opened place's pin (drawn on a saved place when it is opened).
             if (savedPins.isNotEmpty()) {
                 SavedPins(

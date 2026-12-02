@@ -3,32 +3,42 @@ package to.pubky.maps.tracks
 import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.search.distanceMeters
 
+/** A waypoint of a GPX file (`wpt`): a point the file marks, with its name when it has one. */
+data class Waypoint(
+    val name: String?,
+    val point: GeoPoint,
+)
+
 /**
- * A track read from a GPX file: its name, and its lines (each `trkseg` of its tracks and each of its
- * routes, `rte`), each of at least two points.
+ * A track read from a GPX file: its name, its lines (each `trkseg` of its tracks and each of its
+ * routes, `rte`), each of at least two points, and its [waypoints]. It has a line or a waypoint.
  */
 data class Track(
     val name: String?,
     val lines: List<List<GeoPoint>>,
+    val waypoints: List<Waypoint> = emptyList(),
 ) {
     /** The length of all its lines, in metres; the gaps between them do not count. */
     val length: Double by lazy { lines.sumOf { line -> line.zipWithNext { a, b -> distanceMeters(a, b) }.sum() } }
 
-    /** Every point of every line. */
-    val points: List<GeoPoint> get() = lines.flatten()
+    /** Every point of every line, and every waypoint's. */
+    val points: List<GeoPoint> get() = lines.flatten() + waypoints.map { it.point }
 }
 
 /**
  * Reads GPX 1.0 and 1.1 files (GPS Exchange Format) as apps and devices write them: the points of
  * their tracks (`trk`/`trkseg`/`trkpt`) and routes (`rte`/`rtept`). The name is the file's own
- * (`metadata/name`, GPX 1.0's top `name`), else its first track's or route's. Waypoints, times and
- * heights are not read. A small reader of its own, as no XML parser is common to the app's platforms;
+ * (`metadata/name`, GPX 1.0's top `name`), else its first track's or route's; and its waypoints
+ * (`wpt`), the first [MAX_WAYPOINTS] of them. Times and heights are not read. A small reader of its own, as no XML parser is common to the app's platforms;
  * it reads what GPX uses (elements, attributes, entities, comments, CDATA) and skips the rest.
  */
 object Gpx {
+    /** The most waypoints read from one file; a file of more is shown with these. */
+    const val MAX_WAYPOINTS = 1000
+
     /**
-     * The track in [text], or null when it is no GPX file (its first element is not `gpx`) or none of
-     * its lines has two points. A point outside the world's coordinates is left out.
+     * The track in [text], or null when it is no GPX file (its first element is not `gpx`) or it has
+     * neither a line of two points nor a waypoint. A point outside the world's coordinates is left out.
      */
     fun read(text: String): Track? {
         val reader = GpxReader()
@@ -42,14 +52,19 @@ private class GpxReader : XmlHandler {
     private val path = ArrayList<String>()
     private val lines = ArrayList<List<GeoPoint>>()
     private var line: MutableList<GeoPoint>? = null
+    private val waypoints = ArrayList<Waypoint>()
+
+    /** The point of the waypoint open now (null: none, or one without a point), and its name read so far. */
+    private var waypoint: GeoPoint? = null
+    private var waypointName: String? = null
     private var fileName: String? = null
     private var firstLineName: String? = null
     private var nameText: StringBuilder? = null
     private var isGpx = false
 
     fun track(): Track? {
-        if (!isGpx || lines.isEmpty()) return null
-        return Track(name = fileName ?: firstLineName, lines = lines)
+        if (!isGpx || (lines.isEmpty() && waypoints.isEmpty())) return null
+        return Track(name = fileName ?: firstLineName, lines = lines, waypoints = waypoints)
     }
 
     override fun start(
@@ -70,6 +85,13 @@ private class GpxReader : XmlHandler {
             "trkpt", "rtept" -> {
                 if ((name == "trkpt" && parent == "trkseg") || (name == "rtept" && parent == "rte")) {
                     pointOf(attributes)?.let { line?.add(it) }
+                }
+            }
+
+            "wpt" -> {
+                if (parent == "gpx" && path.size == 1) {
+                    waypoint = pointOf(attributes)
+                    waypointName = null
                 }
             }
 
@@ -95,11 +117,22 @@ private class GpxReader : XmlHandler {
                 line = null
             }
 
+            "wpt" -> {
+                // Only the file's own: a waypoint inside another element's extensions is not one.
+                if (parent != "gpx" || path.size != 1) return
+                val point = waypoint
+                if (point != null && waypoints.size < Gpx.MAX_WAYPOINTS) waypoints.add(Waypoint(waypointName, point))
+                waypoint = null
+                waypointName = null
+            }
+
             "name" -> {
                 val read = nameText?.toString()?.trim()?.takeIf { it.isNotEmpty() }
                 nameText = null
                 if (read != null) {
-                    if (parent == "metadata" || parent == "gpx") {
+                    if (parent == "wpt") {
+                        if (waypointName == null) waypointName = read
+                    } else if (parent == "metadata" || parent == "gpx") {
                         if (fileName == null) fileName = read
                     } else if (firstLineName == null) {
                         firstLineName = read
@@ -109,12 +142,16 @@ private class GpxReader : XmlHandler {
         }
     }
 
-    /** A `name` right in `metadata` (GPX 1.1), `gpx` (GPX 1.0), `trk` or `rte` names the file or a line. */
+    /**
+     * A `name` right in `metadata` (GPX 1.1), `gpx` (GPX 1.0), `trk` or `rte` names the file or a line;
+     * one right in a waypoint being read names that waypoint.
+     */
     private fun nameWanted(parent: String?): Boolean =
         when (parent) {
             "metadata" -> path.size == 2
             "gpx" -> path.size == 1
             "trk", "rte" -> true
+            "wpt" -> waypoint != null && path.size == 2
             else -> false
         }
 

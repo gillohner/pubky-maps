@@ -84,7 +84,8 @@ A long-press anywhere on the map drops a pin there, also on a point of interest.
 while an area is picked for download. The pin's page is named by its coordinates and says
 "Dropped pin".
 
-Typed coordinates and a dropped pin open a page without any request. This holds also when they were
+Typed coordinates, a dropped pin and a GPX file's waypoint ([Tracks](tracks.md)) open a page
+without any request. This holds also when they were
 bookmarked or added to a collection from that page and reopened from their pin or the Bookmarks
 page. The map's Pubky places wait until the map is next moved: by a gesture while the page is open,
 or by any move after it closes.
