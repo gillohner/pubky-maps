@@ -25,7 +25,7 @@ Format and how to add one: [README](README.md).
 
 ## Works without Synonym
 
-- 2026-11-25 **Missing services go into `ServiceHealth`, and the map names them in one line at the top ("Can't reach your homeserver"); map styles keep their own notice with Retry.** A missing service must make a feature degrade visibly, never the app stop.
+- 2026-11-25 **Missing services go into `ServiceHealth`, and the map names them in its status line at the top ("Can't reach your homeserver"); map styles keep their own notice with Retry.** A missing service must make a feature degrade visibly, never the app stop.
 - 2026-11-25 **A stored session shows the cached user at once and restores in the background; network errors, 5xx and 429 keep the user signed in offline.** A user whose homeserver is blocked must still see their own data.
 
 ## What is stored online

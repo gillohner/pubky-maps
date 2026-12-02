@@ -11,12 +11,14 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.InputChip
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.contentDescription
@@ -24,11 +26,9 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import to.pubky.maps.ui.AppIcons
 import to.pubky.maps.ui.LabelIcon
 import to.pubky.maps.ui.NoteWithAction
-import to.pubky.maps.ui.TextIcon
 
 /** What the tag page shows: the user's own tags on the place (some maybe not sent yet) and labels to add with one tap. */
 data class TagPageState(
@@ -132,8 +132,8 @@ fun TagPage(
 }
 
 /**
- * What the clock on a tag means, and a way to try again now when the writes wait. Try now sits beside
- * the note when the note fits on one line beside it, else under it at the end: squeezed beside a
+ * What the clock on a tag means (beside the same clock as the tag's chip), and a way to try again
+ * now when the writes wait. Try now sits beside the note when the note fits on one line beside it, else under it at the end: squeezed beside a
  * wrapped note, the note gets a narrow column (at 200 % font three lines of two words; at the normal
  * phone font one word alone on its second line); see [NoteWithAction].
  */
@@ -146,12 +146,11 @@ private fun PendingLegend(
     NoteWithAction(
         note = {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                TextIcon(
-                    WriteIcons.Pending,
-                    contentDescription = null,
-                    size = 18.sp,
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+                // The chip's own clock (a label icon, 18 sp): the legend shows the mark it explains, so the
+                // two read as the same sign at every font size.
+                CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.onSurfaceVariant) {
+                    LabelIcon(WriteIcons.Pending)
+                }
                 Spacer(Modifier.width(8.dp))
                 NoteText(if (waiting) "${pendingText(true, busy)}: sent when it can be." else "Sending…")
             }

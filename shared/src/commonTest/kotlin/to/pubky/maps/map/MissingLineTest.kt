@@ -13,7 +13,7 @@ class MissingLineTest {
     @Test
     fun partsComeInAFixedOrderAndTheSpaceBeforeEachDotDoesNotBreak() {
         assertEquals(
-            "Can't reach your homeserver · Can't reach Pinakes · Search is offline",
+            "Can't reach your homeserver\u00A0· Can't reach Pinakes\u00A0· Search is offline",
             missingLine(setOf(ServicePart.Search, ServicePart.Homeserver, ServicePart.Pinakes)),
         )
     }

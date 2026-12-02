@@ -11,6 +11,7 @@ import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.DpRect
 import androidx.compose.ui.unit.dp
 import org.junit.Assert.assertEquals
@@ -30,7 +31,8 @@ import kotlin.math.abs
 /**
  * The tag page's waiting note keeps the page's width and "Try now" goes under it, at the end, when the
  * note does not fit on one line beside the button (a phone at the normal font and at 200 %); on a
- * tablet both share one line. Native graphics, so text is measured with real fonts.
+ * tablet both share one line. Its clock is the tag chip's clock (a label icon) at every font size.
+ * Native graphics, so text is measured with real fonts.
  */
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
@@ -119,6 +121,28 @@ class TagPagePendingRowTest {
         val button = bounds("Try now")
         assertTrue("Try now is beside the note", button.left >= noteBounds.right)
         assertTrue("Try now is on the note's line", button.top < noteBounds.bottom && button.bottom > noteBounds.top)
+    }
+
+    /**
+     * The legend's clock has no node of its own: it is the room before the note, from the section's
+     * start (its title's), less the 8 dp gap.
+     */
+    private fun legendClock(): Dp = bounds(note).left - bounds("Your tags (tap to remove)").left - 8.dp
+
+    @Test
+    @Config(qualifiers = "w412dp-h915dp")
+    fun theLegendsClockIsTheChipsClock() {
+        // A label icon, as on the chip it explains: Material's 18 dp at the normal font.
+        show(fontScale = 1f)
+        assertEquals(18f, legendClock().value, 0.5f)
+    }
+
+    @Test
+    @Config(qualifiers = "w412dp-h915dp")
+    fun atLargeFontTheLegendsClockGrowsAsTheChipsClock() {
+        // 18 sp is drawn 30 dp tall at 200 %, as the chip's clock and every label icon.
+        show(fontScale = 2f)
+        assertEquals(30f, legendClock().value, 1f)
     }
 
     @Test
