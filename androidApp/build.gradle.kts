@@ -349,17 +349,43 @@ abstract class CheckScreenshotReferences
         }
     }
 
-// A run of some tests only captures only theirs, so every other reference would count: the check is
+// A run of some tests captures only theirs, so every other reference would count: the check is
 // skipped when the command line has --tests for any task.
 val someTestsOnly =
     gradle.startParameter.taskRequests.any { request ->
         request.args.any { it == "--tests" || it.startsWith("--tests=") }
     }
+val roborazziSummary = layout.buildDirectory.file("test-results/roborazzi/directDebug/results-summary.json")
+val screenshotReferencesScript = rootProject.layout.projectDirectory.file("scripts/ci/screenshot_references.py")
+
+interface InjectedExec {
+    @get:Inject
+    val exec: ExecOperations
+}
+
+// The emptying above works only when the test task runs. In a record run the reference folder is not
+// a test input, so after a reference was deleted the test stays up to date (or comes from the build
+// cache) and Roborazzi's finalize task copies the deleted file back from its copy. Before that copy,
+// every PNG of the copy that the run's results summary does not list is deleted from it. That also
+// holds in a run with --tests: the copy back never deletes from androidApp/screenshots. A pruned copy is
+// a changed test output, so the following runs take the test from the build cache and prune again
+// until the test runs for another reason.
+tasks.named { it == "finalizeTestRoborazziDirectDebug" }.configureEach {
+    val exec = objects.newInstance<InjectedExec>().exec
+    val script = screenshotReferencesScript
+    val summary = roborazziSummary
+    val copy = roborazziIntermediateDir
+    doFirst {
+        exec.exec {
+            commandLine("python3", "-I", script.asFile.path, "--prune", summary.get().asFile.path, copy.get().asFile.path)
+        }
+    }
+}
 val checkScreenshotReferences =
     tasks.register<CheckScreenshotReferences>("checkScreenshotReferences") {
-        summary.set(layout.buildDirectory.file("test-results/roborazzi/directDebug/results-summary.json"))
+        summary.set(roborazziSummary)
         screenshots.set(layout.projectDirectory.dir("screenshots"))
-        script.set(rootProject.layout.projectDirectory.file("scripts/ci/screenshot_references.py"))
+        script.set(screenshotReferencesScript)
         onlyIf("all tests ran") { !someTestsOnly }
         mustRunAfter("testDirectDebugUnitTest", "restoreOutputDirRoborazziDirectDebug", "finalizeTestRoborazziDirectDebug")
     }

@@ -120,8 +120,14 @@ jobs:
           python3 -I scripts/ci/emulator-lib-check.py
           python3 -I scripts/ci/update-probe-check.py
           python3 -I scripts/ci/rust-licences-check.py
+      # The screenshot run's reference check and the pruning of Roborazzi's copy hang on Roborazzi's
+      # task names (androidApp/build.gradle.kts); a rename would turn them off without failing, so the
+      # step also fails when either did not print its line.
       - name: check, screenshots, debug APK
-        run: ./gradlew --continue check verifyRoborazziDirectDebug assembleDirectDebug
+        shell: bash
+        run: |
+          ./gradlew --continue check verifyRoborazziDirectDebug assembleDirectDebug | tee "$RUNNER_TEMP/gradle-build.log"
+          python3 -I scripts/ci/screenshot-references-ran.py "$RUNNER_TEMP/gradle-build.log"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: pubky-maps-debug-apk

@@ -5,13 +5,20 @@ that was removed or renamed, or brought back from Roborazzi's copy of the folder
 (build/intermediates/roborazzi, put back when the test task does not run), and would be committed again.
 Only the file names count: a summary restored from the build cache names another checkout's folder.
 
-Prints each PNG no test captured. Exit 0: every PNG was captured; 1: some were not; 2: the summary is
-unreadable or lists no capture, so there was nothing to check against.
+Prints each PNG no test captured, or the number checked when all were. Exit 0: every PNG was captured;
+1: some were not; 2: the summary is unreadable or lists no capture, so there was nothing to check against.
 Gradle: androidApp's checkScreenshotReferences, after verifyRoborazziDirectDebug,
-recordRoborazziDirectDebug and verifyAndRecordRoborazziDirectDebug; checked by
-screenshot-references-check.py.
+recordRoborazziDirectDebug and verifyAndRecordRoborazziDirectDebug.
 
-Usage: screenshot_references.py <results-summary.json> <screenshots folder>
+With --prune, the folder is Roborazzi's copy and every PNG no test captured is deleted from it, so the copy
+Roborazzi puts back holds only captured references; exit 0, and nothing is deleted when the summary is
+unreadable or lists no capture. Prints the number deleted only: after a run with --tests that is every
+other test's reference, and the check names a file left in androidApp/screenshots. Gradle: the first
+action of finalizeTestRoborazziDirectDebug, before it copies the folder back.
+Both checked by screenshot-references-check.py; CI's build job also checks both ran
+(screenshot-references-ran.py).
+
+Usage: screenshot_references.py [--prune] <results-summary.json> <folder>
 """
 import json
 import sys
@@ -38,10 +45,28 @@ def main(summary_path, folder):
     orphans = sorted(p.name for p in Path(folder).glob("*.png") if p.name not in captured)
     for name in orphans:
         print(f"{Path(folder) / name}: no screenshot test captures it; delete it")
-    return 1 if orphans else 0
+    if orphans:
+        return 1
+    print(f"screenshot references: {len(captured)} captured, none left over in {folder}")
+    return 0
+
+
+def prune(summary_path, folder):
+    captured = captured_names(summary_path)
+    if not captured:
+        print(f"screenshot references: Roborazzi's copy {folder} kept as it is, no capture to compare with")
+        return 0
+    dropped = sorted(p for p in Path(folder).glob("*.png") if p.name not in captured)
+    for path in dropped:
+        path.unlink()
+    print(f"screenshot references: Roborazzi's copy {folder} pruned, {len(dropped)} dropped")
+    return 0
 
 
 if __name__ == "__main__":
-    if len(sys.argv) != 3:
+    args = sys.argv[1:]
+    if len(args) == 3 and args[0] == "--prune":
+        sys.exit(prune(args[1], args[2]))
+    if len(args) != 2:
         sys.exit(__doc__)
-    sys.exit(main(sys.argv[1], sys.argv[2]))
+    sys.exit(main(args[0], args[1]))
