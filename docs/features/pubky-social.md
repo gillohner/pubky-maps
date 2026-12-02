@@ -74,6 +74,10 @@ after it.
 - Its sections have **Add tag**, **Add photo**, **Write a post** and **Add to collection**.
 - Every object is built by the core's spec builders.
 - Public writes show a Public badge first.
+- The Post, photo and Collection fields show how many characters they hold ("16 / 2000"). Past the
+  limit the field turns red and the page's button (**Post**, **Create collection with this place**)
+  turns off. The limits: a Post and a photo's caption 2000 characters, a photo's description 1000, a
+  Collection's title 100 and its description 500. A Tag's field names its 20 in its hint.
 
 ### Tags
 

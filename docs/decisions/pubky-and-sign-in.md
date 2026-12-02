@@ -50,6 +50,7 @@ Format and how to add one: [README](README.md).
 - 2026-11-25 **One-tap Tags stay one tap and still say they are public: a Public badge on the title row, a one-time "Tags are public" dialog, and an Undo snackbar after every Tag, untag and collection tick.** A confirmation on every tap would slow the most common write, while silence on the first public write would mislead.
 - 2026-11-25 **Tag and collection pages have only a close button, no Done; "Each tap is sent at once." is part of their Public notice.** Each tap is sent at once, and Done implied a save on confirm.
 - 2026-11-25 **Posts are notes up to the spec's 2000 characters with a live counter, no article kind.** An article needs a title, and a review is a note whose parent is the place.
+- 2026-12-02 **A photo's caption is the photo Post's text, so it has the same 2000 limit and the same live counter ("16 / 2000", red past the limit).** Post already turned off past 2000, and the caption was the only field on the photo page with no count to say why.
 - 2026-11-25 **Photos are always re-encoded on the phone as JPEG quality 85, longest edge 2048 px, turned upright; only with "Photo locations: Public" is the GPS spot written back. Photos come from Android's photo picker or the camera.** Re-encoding drops all metadata (make, model, software, times, GPS); the picker needs no storage permission.
 
 ## Bookmarks and Collections
