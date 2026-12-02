@@ -229,13 +229,20 @@ class AccountController(
                             retryAsked = false
                             retryLater()
                         }
-                        signedIn.copy(refreshing = false)
+                        // A refresh still reading (the write beside it failed) keeps its progress bar.
+                        signedIn.copy(refreshing = refreshRuns())
                     }
             }
 
             else -> {}
         }
     }
+
+    /**
+     * A refresh still reads. Every refresh result hands its job to [refreshEnded] first: a refresh's
+     * own job may still count as active while its result runs.
+     */
+    private fun refreshRuns(): Boolean = refreshJob?.isActive == true
 
     private fun attemptOrWaitRuns(): Boolean = retryJob?.isActive == true || restoreJob?.isActive == true || refreshJob?.isActive == true
 
@@ -715,7 +722,14 @@ class AccountController(
                 } catch (_: CoreFailure.Auth) {
                     enqueue { if (session == current) signedOut(notice = SESSION_ENDED) }
                 } catch (_: CoreFailure.Network) {
-                    enqueue { if (session == current) offline() }
+                    enqueue {
+                        if (session == current) {
+                            refreshEnded(ended)
+                            // A newer refresh started before this result ran: its answer tells whether
+                            // the homeserver is reachable now.
+                            if (!refreshRuns()) offline()
+                        }
+                    }
                 } catch (_: CoreFailure) {
                     // The homeserver answered, with something this version cannot read: keep what is cached.
                     enqueue {
@@ -759,7 +773,8 @@ class AccountController(
                 user = AccountUser(loaded.publicKey, loaded.name),
                 cached = loaded,
                 connection = Connection.Online,
-                refreshing = false,
+                // A newer refresh that started before this result ran still reads.
+                refreshing = refreshRuns(),
             )
     }
 
@@ -801,7 +816,7 @@ class AccountController(
         val signedIn = state.value as? AccountState.SignedIn ?: return
         retryAsked = false
         health.recovered(ServicePart.Homeserver)
-        mutableState.value = signedIn.copy(connection = Connection.Online, refreshing = false)
+        mutableState.value = signedIn.copy(connection = Connection.Online, refreshing = refreshRuns())
     }
 
     private suspend fun signedOut(notice: String?) {

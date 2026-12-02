@@ -559,58 +559,118 @@ class AccountControllerTest {
     @Test
     fun aRefreshStartedBeforeAnEndedOnesResultRanStaysTheRunningOne() =
         runTest {
+            refreshStartedBeforeAnEndedOnesResult(aEnds = null)
+        }
+
+    @Test
+    fun aRefreshStartedBeforeTheResultOfOneThatGotAnAnswerItCannotReadStaysTheRunningOne() =
+        runTest {
+            refreshStartedBeforeAnEndedOnesResult(aEnds = CoreFailure.Other("a Tag folder this version cannot read"))
+        }
+
+    @Test
+    fun aRefreshStartedBeforeTheResultOfOneThatFoundTheHomeserverUnreachableStaysTheRunningOne() =
+        runTest {
+            refreshStartedBeforeAnEndedOnesResult(aEnds = CoreFailure.Network("unreachable"))
+        }
+
+    /**
+     * Refresh A ends (with the data, or [aEnds]: an answer this version cannot read, or no answer)
+     * while the queue is busy, and a refresh asked before A's result reached the queue starts B ahead
+     * of that result: B stays the running refresh, shown as refreshing and online, and a change waits
+     * for it.
+     */
+    private suspend fun TestScope.refreshStartedBeforeAnEndedOnesResult(aEnds: CoreFailure?) {
+        secrets.values[SecretStore.SESSION] = "grant-secret"
+        cache.stored = CachedAccount(USER, null, null, emptyList(), emptyList())
+        core.restore = { AccountSession(USER, "homeserver") }
+        val io = HoldingDispatcher(StandardTestDispatcher(testScheduler))
+        val account = controller(io = io)
+        account.start()
+        runCurrent()
+        assertEquals(1, core.loads)
+
+        // Refresh A runs; the queue is busy storing an edit when A ends, and a refresh asked
+        // before A's result reached the queue starts B once the queue is free, ahead of that result.
+        var gate = CompletableDeferred<Unit>()
+        core.listGate = gate
+        account.refresh()
+        runCurrent()
+        assertEquals(2, core.loads)
+        io.holding = true
+        account.updateCached { it.copy(name = "Ada") }
+        runCurrent()
+        assertTrue(io.held > 0, "the queue is storing the edit")
+        account.refresh()
+        // A reads this tag after its gate; B, held at its gate, does not.
+        core.tagPaths = listOf("/pub/social/v1/tags/a.json")
+        core.files["/pub/social/v1/tags/a.json"] =
+            """{"uri":"https://www.openstreetmap.org/node/1","label":"coffee","created_at":5}""".encodeToByteArray()
+        core.listFailure = aEnds
+        core.listGate = null
+        gate.complete(Unit)
+        runCurrent()
+        assertEquals(2, core.loads, "nothing started while the queue was busy")
+        gate = CompletableDeferred()
+        core.listGate = gate
+        io.release()
+        runCurrent()
+        assertEquals(3, core.loads, "B started before A's result ran")
+        val afterA = assertIs<AccountState.SignedIn>(account.state.value)
+        if (aEnds == null) assertEquals(listOf("coffee"), afterA.cached.tags.map { it.label }, "A's result ran after B started")
+        assertEquals(true, afterA.refreshing, "B still reads, so the Account page shows it refreshing")
+        assertEquals(Connection.Online, afterA.connection, "B's answer, not A's, tells whether the homeserver is reachable")
+        assertEquals(emptySet(), health.missing.value)
+
+        // A's result ran after B started: B still holds off another refresh, so a change made
+        // now waits for B and follows it once.
+        account.refreshAfterChange()
+        runCurrent()
+        assertEquals(3, core.loads, "the change waits for B")
+        core.listGate = null
+        gate.complete(Unit)
+        runCurrent()
+        assertEquals(4, core.loads, "one refresh followed B")
+        val state = assertIs<AccountState.SignedIn>(account.state.value)
+        assertEquals(Connection.Online, state.connection)
+        assertEquals(false, state.refreshing)
+    }
+
+    @Test
+    fun aWriteThatCannotBeStoredWhileARefreshReadsKeepsItShownRefreshing() =
+        runTest {
             secrets.values[SecretStore.SESSION] = "grant-secret"
             cache.stored = CachedAccount(USER, null, null, emptyList(), emptyList())
             core.restore = { AccountSession(USER, "homeserver") }
-            val io = HoldingDispatcher(StandardTestDispatcher(testScheduler))
-            val account = controller(io = io)
+            val account = controller()
             account.start()
             runCurrent()
             assertEquals(1, core.loads)
 
-            // Refresh A runs; the queue is busy storing an edit when A ends, and a refresh asked
-            // before A's result reached the queue starts B once the queue is free, ahead of that result.
-            var gate = CompletableDeferred<Unit>()
+            // The refresh reads the profile before it waits for the Tag folder.
+            profile(USER, "Ada")
+            val gate = CompletableDeferred<Unit>()
             core.listGate = gate
             account.refresh()
             runCurrent()
-            assertEquals(2, core.loads)
-            io.holding = true
-            account.updateCached { it.copy(name = "Ada") }
+            assertEquals(true, assertIs<AccountState.SignedIn>(account.state.value).refreshing)
+            // The phone cannot store a tag the user wrote while the refresh waits for the homeserver.
+            cache.replaceFailure = IllegalStateException("database or disk is full")
+            account.updateCached { it.copy(tags = it.tags + CachedTag("/pub/social/v1/tags/d.json", "geo:1,2", "view", 9)) }
             runCurrent()
-            assertTrue(io.held > 0, "the queue is storing the edit")
+            cache.replaceFailure = null
+            assertEquals(true, assertIs<AccountState.SignedIn>(account.state.value).refreshing, "the refresh still reads")
             account.refresh()
-            // A reads this tag after its gate; B, held at its gate, does not.
-            core.tagPaths = listOf("/pub/social/v1/tags/a.json")
-            core.files["/pub/social/v1/tags/a.json"] =
-                """{"uri":"https://www.openstreetmap.org/node/1","label":"coffee","created_at":5}""".encodeToByteArray()
-            core.listGate = null
-            gate.complete(Unit)
             runCurrent()
-            assertEquals(2, core.loads, "nothing started while the queue was busy")
-            gate = CompletableDeferred()
-            core.listGate = gate
-            io.release()
-            runCurrent()
-            assertEquals(3, core.loads, "B started before A's result ran")
-            assertEquals(
-                listOf("coffee"),
-                assertIs<AccountState.SignedIn>(account.state.value).cached.tags.map { it.label },
-                "A's result ran after B started",
-            )
+            assertEquals(2, core.loads, "a tap meanwhile starts no second refresh")
 
-            // A's result ran after B started: B still holds off another refresh, so a change made
-            // now waits for B and follows it once.
-            account.refreshAfterChange()
-            runCurrent()
-            assertEquals(3, core.loads, "the change waits for B")
             core.listGate = null
             gate.complete(Unit)
             runCurrent()
-            assertEquals(4, core.loads, "one refresh followed B")
             val state = assertIs<AccountState.SignedIn>(account.state.value)
-            assertEquals(Connection.Online, state.connection)
+            assertEquals("Ada", state.user.name, "the refresh's data shows")
             assertEquals(false, state.refreshing)
+            assertEquals(Connection.Online, state.connection)
         }
 
     @Test
@@ -1269,6 +1329,41 @@ class AccountControllerTest {
             account.refresh()
             runCurrent()
             assertEquals("Ada L.", (account.state.value as AccountState.SignedIn).user.name)
+        }
+
+    @Test
+    fun aWriteThatCannotBeStoredAfterARefreshFoundTheHomeserverUnreachableShowsNoRefresh() =
+        runTest {
+            secrets.values[SecretStore.SESSION] = "grant-secret"
+            cache.stored = CachedAccount(USER, null, null, emptyList(), emptyList())
+            core.restore = { AccountSession(USER, "homeserver") }
+            val account = controller()
+            account.start()
+            runCurrent()
+            // The refresh's job still counts as active when its result has run (as it can in the app).
+            val hold = JobEndHold(backgroundScope.coroutineContext.job)
+            core.jobEndHold = hold
+            core.listFailure = CoreFailure.Network("unreachable")
+            account.refresh()
+            runCurrent()
+            assertEquals(true, hold.held?.isActive)
+            assertEquals(Connection.Offline, assertIs<AccountState.SignedIn>(account.state.value).connection)
+
+            // A write the phone cannot store leaves Refresh shown, not a progress bar of a refresh
+            // that has ended.
+            cache.replaceFailure = IllegalStateException("database or disk is full")
+            account.updateCached { it.copy(name = "Ada") }
+            runCurrent()
+            cache.replaceFailure = null
+            assertEquals(false, assertIs<AccountState.SignedIn>(account.state.value).refreshing)
+            // And Refresh works (a listing that fails counts no load).
+            assertEquals(1, core.loads)
+            account.refresh()
+            runCurrent()
+            assertEquals(2, core.loads)
+            hold.release.complete(Unit)
+            runCurrent()
+            assertEquals(Connection.Online, assertIs<AccountState.SignedIn>(account.state.value).connection)
         }
 
     @Test
