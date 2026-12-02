@@ -77,7 +77,7 @@ after it.
 - The Post, photo and Collection fields show how many characters they hold ("16 / 2000"). Past the
   limit the field turns red and the page's button (**Post**, **Create collection with this place**)
   turns off. The limits: a Post and a photo's caption 2000 characters, a photo's description 1000, a
-  Collection's title 100 and its description 500. A Tag's field names its 20 in its hint.
+  Collection's title 100 and its description 500. The Tag field counts too, see [Tags](#tags).
 
 ### Tags
 
@@ -92,7 +92,8 @@ Apple link as pasted.
   in a label. Its 1 to 20 characters are counted in code points, as the spec counts them.
 - Under the field, the page counts the characters of the Tag the typing makes ("10 / 20" for
   `Café crème`, tagged as `cafe-creme`), as the Post, photo and Collection fields count theirs. Past
-  20, or with nothing left after folding, the line turns red, says why, and **Add** turns off.
+  20, or with nothing left of the Tag (`:,`), the line turns red, says why, and **Add** turns off.
+  **Add** is off too for a Tag you already gave the place.
 
 ### Posts
 
