@@ -504,6 +504,19 @@ fun MapRoute(
             CameraFit(fitPadding = routeFitPadding(room, mapState.viewport?.size)),
         )
     }
+    // The start and the place of a route that did not come (too far on foot, no server reached) are
+    // brought into the same room once per request (Directions.endsToFit), so a far start's dot is in
+    // view with the place. Keyed on the request and its answer, not on endsToFit: marking the ends
+    // fitted would cancel the move, and a retry failing within its tap leaves the same ends.
+    LaunchedEffect(directionsState?.request, directionsState?.status) {
+        val open = directionsState ?: return@LaunchedEffect
+        val ends = open.endsToFit ?: return@LaunchedEffect
+        val room = routeRoom(pageRoomsOf(open.placeUri))
+        val now = directions.directions.value
+        if (now?.request != open.request || now.endsToFit != ends) return@LaunchedEffect
+        directions.endsFitted()
+        mapState.animateCameraToBounds(endsBounds(ends), CameraFit(fitPadding = routeFitPadding(room, mapState.viewport?.size)))
+    }
     // A step tapped in the route's list: the map moves it into the middle of the map its page leaves
     // in view once the sheet has made room (PlaceSheet lowers it from the top), once per tap
     // (Directions.stepTapToMoveTo), so coming back from Settings keeps the user's pan. Keyed on the

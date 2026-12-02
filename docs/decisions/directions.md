@@ -18,6 +18,7 @@ Format and how to add one: [README](README.md).
 - 2026-11-27 **A tapped step is shown at zoom 17 in the middle of the map left in view, once per tap.** A street crossing reads at 17, and coming back from Settings must keep your pan.
 - 2026-11-27 **A route is fitted once the room holds it and stays the same for 250 ms, waiting up to 600 ms for a page that has reported no room; it waits only while the sheet is at its top with under 160 dp of map, and margins shrink in a small room.** The room is reported every frame of the sheet's move, and at the largest font the lowest stop leaves about 120 dp.
 - 2026-11-27 **A route is fitted once per route, held in `DirectionsController`, not again after Settings or a recreated activity.** The map jumped back over your pan otherwise.
+- 2026-12-02 **A route that did not come (none found, no server) brings its start and place into view once per request, with about 100 m around each, as a found route is fitted.** With no line drawn, a chosen start 100 km away (too far on foot, offline) was out of sight of the place.
 - 2026-11-27 **The swap turns the route around and is not kept for the next place.** A new place's directions are most often to it from where you are.
 - 2026-11-27 **The swap button sits beside the time and length, and the mode chips wrap.** At 200 % font the swap cut "Walk" to "Wa".
 - 2026-11-27 **The Arrive step of a route back to your position shows the my-location crosshair.** That route ends at you, and the crosshair is the app's icon for your location.

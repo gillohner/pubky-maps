@@ -19,6 +19,7 @@ import org.maplibre.compose.location.LocationPermission
 import org.maplibre.compose.location.LocationState
 import org.maplibre.compose.location.LocationTrackingStatus
 import org.maplibre.compose.util.DpPadding
+import org.maplibre.spatialk.geojson.BoundingBox
 import to.pubky.maps.config.AttributionLink
 import to.pubky.maps.config.ServerDefaults
 import to.pubky.maps.config.ServerLists
@@ -256,6 +257,24 @@ internal suspend fun routeRoom(
     withTimeoutOrNull(OPEN_ROOM_WAIT_MS) { rooms.filterNotNull().first() } ?: return null
     return settled(rooms, settleMs).first { it.holdsRoute }.room
 }
+
+/**
+ * The box that brings [ends] (a route's start and place, when no route came between them) into view:
+ * the two points with at least [ENDS_MARGIN_DEGREES] around each, so a start a few metres from the
+ * place (no road near it) is shown in its street, not at the map's closest zoom.
+ */
+internal fun endsBounds(ends: Pair<GeoPoint, GeoPoint>): BoundingBox {
+    val (a, b) = ends
+    return BoundingBox(
+        west = minOf(a.lon, b.lon) - ENDS_MARGIN_DEGREES,
+        south = minOf(a.lat, b.lat) - ENDS_MARGIN_DEGREES,
+        east = maxOf(a.lon, b.lon) + ENDS_MARGIN_DEGREES,
+        north = maxOf(a.lat, b.lat) + ENDS_MARGIN_DEGREES,
+    )
+}
+
+/** About 100 m, as around a lone search result: a street's worth around each end. */
+private const val ENDS_MARGIN_DEGREES = 0.001
 
 /**
  * The padding that fits a route into [room], the map a place page leaves in view on a map of [size]:

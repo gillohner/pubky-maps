@@ -69,6 +69,10 @@ to guess:
 
 When every server fails, the map's line of missing parts names routing.
 
+When no route comes (none found, or no server answers), the map shows the start and the place
+together once, in the part the page leaves in view, so a far start's dot is not out of sight. It
+does so again for Try again, another mode or the swap, not when you come back from Settings.
+
 ## Guidance
 
 **Start** on a route from your position to the place guides you along it, as Google Maps' Start
