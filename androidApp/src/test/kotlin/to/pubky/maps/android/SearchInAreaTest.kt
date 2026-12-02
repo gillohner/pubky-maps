@@ -62,7 +62,9 @@ class SearchInAreaTest {
         results: List<SearchResult>,
         scope: SearchScope = SearchScope.AreaFirst,
         viewKnown: Boolean = true,
-        query: String = "cafe",
+        // Being typed, and no kind of place: "cafe" lists This area by default.
+        query: String = "caf",
+        elsewhereLeftOut: Boolean = false,
     ) {
         val state =
             SearchState(
@@ -74,6 +76,7 @@ class SearchInAreaTest {
                 pinakes = SourceState.Answered,
                 scope = scope,
                 resultsViewKnown = viewKnown,
+                elsewhereLeftOut = elsewhereLeftOut,
             )
         compose.setContent {
             PubkyMapsTheme {
@@ -150,9 +153,20 @@ class SearchInAreaTest {
     @Test
     fun aKindOfPlaceWithNothingListedSaysTheMapMarksThem() {
         // The map marks the cafés of its tiles in view (CategoryPins): "nothing in this area" would deny them.
-        show(emptyList(), scope = SearchScope.ThisArea)
+        show(emptyList(), scope = SearchScope.ThisArea, query = "cafe")
         compose.onNodeWithText("This area").assertIsSelected()
         compose.onNodeWithText("Nothing to list for “cafe”: the map marks any in view.").assertExists()
+    }
+
+    @Test
+    fun aKindOfPlaceListsThisAreaWithItsChipPicked() {
+        // "cafe" left the cafés elsewhere out: This area shows picked, and its tap lists both.
+        show(listOf(cafe("Café Yucca", 1, inView = true)), query = "cafe", elsewhereLeftOut = true)
+        compose.onNodeWithText("Café Yucca").assertExists()
+        compose.onNodeWithText("In this area").assertDoesNotExist()
+        compose.onNodeWithText("This area").assertIsSelected().performClick()
+        compose.onNodeWithText("Everywhere").assertIsNotSelected()
+        assertEquals(listOf(SearchScope.AreaFirst), scopes)
     }
 
     @Test

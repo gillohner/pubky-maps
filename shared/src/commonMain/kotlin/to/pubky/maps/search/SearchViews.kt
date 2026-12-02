@@ -219,7 +219,7 @@ fun SearchList(
             item(key = "progress") { LinearProgressIndicator(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)) }
         }
         // Over the status line, so the chips stay where they are when a line comes or goes.
-        if (shownRecents == null && state.offersScope) item(key = "scope") { ScopeChips(state.scope, actions.onScopeChange) }
+        if (shownRecents == null && state.offersScope) item(key = "scope") { ScopeChips(state.listedScope, actions.onScopeChange) }
         statusLine(state)?.let { line -> item(key = STATUS_KEY) { StatusLine(line, offline = state.offline) } }
         if (shownRecents != null) {
             val openSaved = actions.onOpenSaved
@@ -245,7 +245,7 @@ fun SearchList(
                 )
             }
         } else {
-            for (group in resultGroups(state.listed, state.scope)) {
+            for (group in resultGroups(state.listed, state.listedScope)) {
                 group.title?.let { title -> item(key = "group:$title") { ListTitle(title) } }
                 items(group.results, key = ::resultKey) { result ->
                     ResultRow(result, userLocation, now, selected = result == state.selected) { actions.onSelect(result) }
@@ -270,7 +270,7 @@ internal fun firstRowKey(
 ): String? =
     when {
         recentsShown -> null
-        state.listed.isNotEmpty() -> resultKey(resultGroups(state.listed, state.scope).first().results.first())
+        state.listed.isNotEmpty() -> resultKey(resultGroups(state.listed, state.listedScope).first().results.first())
         state.offersScope && statusLine(state) != null -> STATUS_KEY
         else -> null
     }
@@ -407,7 +407,7 @@ internal fun statusLine(state: SearchState): String? =
     when {
         state.offline && state.offlineMaps == SourceState.Answered -> {
             if (state.listed.isEmpty() && state.resultsAreCurrent) {
-                if (state.scope == SearchScope.ThisArea && state.resultsViewKnown) {
+                if (state.listedScope == SearchScope.ThisArea && state.resultsViewKnown) {
                     "Search is offline, and nothing in this area of your offline maps matches “${state.query.trim()}”."
                 } else {
                     "Search is offline, and nothing in your offline maps matches “${state.query.trim()}”."
@@ -440,7 +440,7 @@ internal fun statusLine(state: SearchState): String? =
             // A category's places in view are on the map, from its tiles (CategoryPins), list or not.
             if (state.categoryOnMap != null) {
                 "Nothing to list for “${state.query.trim()}”: the map marks any in view."
-            } else if (state.scope == SearchScope.ThisArea && state.resultsViewKnown) {
+            } else if (state.listedScope == SearchScope.ThisArea && state.resultsViewKnown) {
                 "Nothing in this area matches “${state.query.trim()}”"
             } else {
                 "No results for “${state.query.trim()}”"

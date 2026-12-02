@@ -51,6 +51,8 @@ The chips over the list narrow it to **This area** (only what is in view) or wid
 
 - A chip does not ask again and does not move the map.
 - The pick holds until search closes.
+- A search for a kind of place lists **This area** without a tap (see
+  [A kind of place](#a-kind-of-place)).
 
 ### Search this area
 
@@ -70,8 +72,14 @@ place of that kind the map's tiles hold in view, beyond the list's pins.
   when Photon or Pinakes lists them.
 - Tapping a badge opens that place as a result; closing its card goes back to the list and its
   badges.
+- The list has only the places in the area searched, as if **This area** were picked, once it has
+  one there: a result in view or a badge. The chips show only when that leaves places elsewhere
+  out. With nothing in the area, the list has the places elsewhere and the map goes to them; they
+  stay listed when a slower answer or a badge then finds one in the area.
+- Unpicking **This area** lists those elsewhere too until the text is searched again (also with
+  **Search this area**). **Everywhere**, or **This area** tapped, holds as any pick does.
 - The badges in the area searched are also in the list, after the results there (under "In this
-  area" when some results are elsewhere), nearest the middle of the map first, up to 30. They have
+  area" when the list has results elsewhere), nearest the middle of the map first, up to 30. They have
   no address, as the tiles give none. **Everywhere** lists only the results.
 - The list gains the badges the map draws as it fits the results, until it lists 30, and keeps
   them when you move the map or pick a place; **Search this area** lists the new view's.
