@@ -38,7 +38,8 @@ referenced on Pubky). Without a connection it answers from your
   results for …", or for a kind of place "Nothing to list for “cafe”: the map marks any in view")
   and the chips over it. Then it sits at its lowest height, so the map above it stays in view.
   Results that come in later raise it to half. While the search still runs, and for a kind of
-  place until the map has read the places it marks, the sheet stays where it is. Once you drag the
+  place until the map has read the places it marks, the sheet stays where it is; a slide already on
+  its way still ends at the height it was going to. Once you drag the
   sheet or tap its handle, it stays where you put it.
 - Cafés (a cup), bars and pubs (a glass) and bakeries (a croissant) have their own icon; other
   places to eat (restaurants, fast food, ice cream) share the fork and knife. The map's badges for

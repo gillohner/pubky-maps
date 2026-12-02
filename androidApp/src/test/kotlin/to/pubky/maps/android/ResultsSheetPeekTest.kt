@@ -57,6 +57,7 @@ import to.pubky.maps.search.SearchResult
 import to.pubky.maps.search.SearchState
 import to.pubky.maps.search.SourceState
 import to.pubky.maps.ui.PubkyMapsTheme
+import kotlin.math.abs
 
 /**
  * At its lowest height the phone results sheet shows its handle and its whole first result, and none
@@ -352,6 +353,57 @@ class ResultsSheetPeekTest {
         search.value = nothingFound
         compose.waitForIdle()
         compose.onNodeWithContentDescription("Results list, peek").assertExists()
+    }
+
+    @Test
+    fun aSlideDownCutShortByASearchRunningAgainStillEndsLow() {
+        val search = mutableStateOf(state(listOf(kunsthaus, shop)))
+        show(fontScale = 1f, search)
+        compose.onNodeWithContentDescription("Results list, half").assertExists()
+        val half = handleTop()
+        compose.mainClock.autoAdvance = false
+        search.value = nothingFound
+        // A few frames into the slide down, the search runs again (Everywhere tapped, say): the list
+        // asks for no height while it runs.
+        var frames = 0
+        while (handleTop() == half && frames < 30) {
+            compose.mainClock.advanceTimeByFrame()
+            frames++
+        }
+        repeat(4) { compose.mainClock.advanceTimeByFrame() }
+        val sliding = handleTop()
+        assertTrue("the sheet is on its way down: at $sliding, half at $half", sliding > half + 8.dp)
+        search.value = state(emptyList(), photon = SourceState.Loading, pinakes = SourceState.Loading)
+        compose.mainClock.advanceTimeBy(2_000)
+        compose.mainClock.autoAdvance = true
+        compose.waitForIdle()
+        assertLowWithItsLine()
+        // And nothing found again leaves it there.
+        search.value = nothingFound
+        compose.waitForIdle()
+        assertLowWithItsLine()
+    }
+
+    @Test
+    @Config(qualifiers = "w412dp-h200dp")
+    fun aSheetAtHalfForWantOfALowestHeightStaysWhileTheSearchRunsAgain() {
+        // In a small split-screen window at twice the font size the line on why nothing is listed leaves no lowest
+        // height, so the sheet is at half; the shorter row of a search running again (Everywhere
+        // tapped, say) makes room for one, but the answer is not in yet: the sheet stays.
+        val search = mutableStateOf(nothingFound)
+        show(fontScale = 2f, search)
+        compose.onNodeWithContentDescription("Results list, half").assertExists()
+        val half = handleTop()
+        search.value = state(emptyList(), photon = SourceState.Loading, pinakes = SourceState.Loading)
+        compose.waitForIdle()
+        assertTrue("the sheet starts at ${handleTop()}, at half it started at $half", abs((handleTop() - half).value) < 1f)
+    }
+
+    /** The sheet is at its lowest height, no more than the no-results line above the bottom. */
+    private fun assertLowWithItsLine() {
+        val bottom = compose.onRoot().getUnclippedBoundsInRoot().bottom
+        val handle = compose.onNodeWithContentDescription("Results list", substring = true).getUnclippedBoundsInRoot()
+        assertTrue("the sheet starts at ${handle.top}, ${bottom - handle.top} above the bottom", bottom - handle.top < 120.dp)
     }
 
     @Test
