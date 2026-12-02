@@ -55,7 +55,7 @@ class SearchInteractionTest {
                     category = "Café",
                 ),
                 photonRank = i - 1,
-                kind = PlaceKind.Food,
+                kind = PlaceKind.Cafe,
             )
         }
 

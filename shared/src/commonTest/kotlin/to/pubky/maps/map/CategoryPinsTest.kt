@@ -137,7 +137,7 @@ class CategoryPinsTest {
         assertEquals("Café", result.place.category)
         assertEquals(GeoPoint(47.372784, 8.546731), result.place.point)
         assertEquals(PlaceSource.Map, result.place.source)
-        assertEquals(PlaceKind.Food, result.kind)
+        assertEquals(PlaceKind.Cafe, result.kind)
         assertEquals(true, result.inView)
         // Shortbread's point names its kind by its key.
         val shop = assertNotNull(categoryPinResult(369164182, mapOf("name" to "Orell Füssli", "shop" to "books"), 47.37, 8.54))

@@ -68,7 +68,7 @@ class PubkyPoisTest {
         val found = mapOf(2708030951 to mapOf("class" to "cafe", "subclass" to "cafe"), 37681273L to mapOf("subclass" to "museum"))
         val pois = pubkyPois(listOf(schober, kunsthaus, grossmuenster, wikidata), found)
         assertEquals(
-            listOf(PoiHighlight(schober, listOf(2708030951), PlaceKind.Food), PoiHighlight(kunsthaus, listOf(37681273), PlaceKind.Culture)),
+            listOf(PoiHighlight(schober, listOf(2708030951), PlaceKind.Cafe), PoiHighlight(kunsthaus, listOf(37681273), PlaceKind.Culture)),
             pois.highlights,
         )
         assertEquals(listOf(grossmuenster, wikidata), pois.dots)
@@ -102,35 +102,50 @@ class PubkyPoisTest {
     fun theKindIsPinakesCategoryThenItsSchemaTypeThenTheTiles() {
         val found = mapOf(2708030951 to mapOf("amenity" to "theatre"), 37681273L to mapOf("class" to "shop", "subclass" to "books"))
         // Pinakes' category wins over the tile's.
-        assertEquals(PlaceKind.Food, pubkyPois(listOf(schober), found).highlights.single().kind)
+        assertEquals(PlaceKind.Cafe, pubkyPois(listOf(schober), found).highlights.single().kind)
         // Without a category, the schema type wins over the tile's kind.
         assertEquals(PlaceKind.Culture, pubkyPois(listOf(kunsthaus), found).highlights.single().kind)
-        // A type is known by its ancestors, as Pinakes sends them: a café is a FoodEstablishment.
-        val path = listOf("Thing", "Organization", "Place", "LocalBusiness", "FoodEstablishment", "CafeOrCoffeeShop")
+        // A type is known by its ancestors, as Pinakes sends them: a winery is a FoodEstablishment, a café has its own.
+        val food = listOf("Thing", "Organization", "Place", "LocalBusiness", "FoodEstablishment")
         assertEquals(
             PlaceKind.Food,
-            pubkyPois(listOf(kunsthaus.copy(type = "CafeOrCoffeeShop", typePath = path)), found).highlights.single().kind,
+            pubkyPois(listOf(kunsthaus.copy(type = "Winery", typePath = food + "Winery")), found).highlights.single().kind,
         )
-        // A type without its ancestors (a place kept offline) that is of no kind the app knows leaves it to the tile.
-        val cafe = kunsthaus.copy(type = "CafeOrCoffeeShop")
-        assertEquals(PlaceKind.Shop, pubkyPois(listOf(cafe), found).highlights.single().kind)
+        assertEquals(
+            PlaceKind.Cafe,
+            pubkyPois(
+                listOf(kunsthaus.copy(type = "CafeOrCoffeeShop", typePath = food + "CafeOrCoffeeShop")),
+                found,
+            ).highlights.single().kind,
+        )
+        // A type without its ancestors (a place kept offline) gives its kind when the app names that type itself.
+        assertEquals(PlaceKind.Cafe, pubkyPois(listOf(kunsthaus.copy(type = "CafeOrCoffeeShop")), found).highlights.single().kind)
+        // One of no kind the app knows leaves it to the tile.
+        val salon = kunsthaus.copy(type = "HairSalon")
+        assertEquals(PlaceKind.Shop, pubkyPois(listOf(salon), found).highlights.single().kind)
         // A category that says no kind leaves it to the tile.
         val office = schober.copy(category = "office/company")
         assertEquals(PlaceKind.Culture, pubkyPois(listOf(office), found).highlights.single().kind)
         // Nothing says a kind.
-        assertEquals(PlaceKind.Other, pubkyPois(listOf(cafe), mapOf(37681273L to emptyMap())).highlights.single().kind)
+        assertEquals(PlaceKind.Other, pubkyPois(listOf(salon), mapOf(37681273L to emptyMap())).highlights.single().kind)
     }
 
     @Test
     fun theKindOfATileFeatureIsReadInBothSchemas() {
         // Shortbread names the OSM key.
         assertEquals(PlaceKind.Food, kindOfTileFeature(mapOf("amenity" to "restaurant")))
+        assertEquals(PlaceKind.Cafe, kindOfTileFeature(mapOf("amenity" to "cafe")))
+        assertEquals(PlaceKind.Bar, kindOfTileFeature(mapOf("amenity" to "bar")))
+        assertEquals(PlaceKind.Bakery, kindOfTileFeature(mapOf("shop" to "bakery")))
         assertEquals(PlaceKind.Shop, kindOfTileFeature(mapOf("shop" to "books")))
         assertEquals(PlaceKind.Culture, kindOfTileFeature(mapOf("tourism" to "museum")))
         // Its stops carry only their kind.
         assertEquals(PlaceKind.Transit, kindOfTileFeature(mapOf("kind" to "bus_stop", "name" to "Central")))
         // OpenMapTiles: the subclass is the OSM value; a shop value goes as a shop.
-        assertEquals(PlaceKind.Food, kindOfTileFeature(mapOf("class" to "cafe", "subclass" to "cafe")))
+        assertEquals(PlaceKind.Cafe, kindOfTileFeature(mapOf("class" to "cafe", "subclass" to "cafe")))
+        assertEquals(PlaceKind.Bar, kindOfTileFeature(mapOf("class" to "beer", "subclass" to "pub")))
+        assertEquals(PlaceKind.Bakery, kindOfTileFeature(mapOf("class" to "bakery", "subclass" to "bakery")))
+        assertEquals(PlaceKind.Food, kindOfTileFeature(mapOf("class" to "fast_food", "subclass" to "fast_food")))
         assertEquals(PlaceKind.Culture, kindOfTileFeature(mapOf("class" to "museum", "subclass" to "museum")))
         assertEquals(PlaceKind.Shop, kindOfTileFeature(mapOf("class" to "clothing_store", "subclass" to "clothes")))
         assertEquals(PlaceKind.Nature, kindOfTileFeature(mapOf("class" to "park", "subclass" to "park")))
