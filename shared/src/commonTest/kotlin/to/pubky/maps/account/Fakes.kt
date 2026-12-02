@@ -2,8 +2,14 @@ package to.pubky.maps.account
 
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.Runnable
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.job
+import kotlinx.coroutines.launch
 import to.pubky.maps.cache.AccountCache
 import to.pubky.maps.cache.CachedAccount
 import kotlin.coroutines.CoroutineContext
@@ -53,6 +59,14 @@ class FakePubkyCore : PubkyCore {
 
     /** Thrown by the next listing (after [listGate]), then cleared: one read that fails. */
     var listFailure: CoreFailure? = null
+
+    /**
+     * When set, the next listing (after [listGate]) keeps the job that runs it from counting as ended
+     * until [JobEndHold.release] completes, then it is cleared: that job's result runs on the account
+     * queue while the job is still active, as it can in the app, where the queue and the refresh run
+     * on different threads.
+     */
+    internal var jobEndHold: JobEndHold? = null
 
     fun link(n: Int) = SignInLink(url = "pubkyauth://signin_grant?flow=$n&secret=s$n", nonce = "nonce$n", pendingState = "state$n")
 
@@ -120,6 +134,10 @@ class FakePubkyCore : PubkyCore {
         cursor: String?,
     ): Page<String> {
         listGate?.await()
+        jobEndHold?.let {
+            jobEndHold = null
+            it.hold()
+        }
         listFailure?.let {
             listFailure = null
             throw it
@@ -202,6 +220,29 @@ class MemoryAccountCache : AccountCache {
     override fun clear() {
         clearFailure?.let { throw it }
         stored = null
+    }
+}
+
+/**
+ * Keeps the job that a call runs in and that was launched directly in the scope whose job is
+ * [scopeJob] (the controller's refresh, whose reads run in child coroutines) active until [release]
+ * completes, by giving it a child that waits for it.
+ */
+internal class JobEndHold(
+    private val scopeJob: Job,
+) {
+    val release = CompletableDeferred<Unit>()
+
+    /** The job kept active. */
+    var held: Job? = null
+        private set
+
+    @OptIn(ExperimentalCoroutinesApi::class) // Job.parent
+    suspend fun hold() {
+        var job = currentCoroutineContext().job
+        while (job.parent !== scopeJob) job = checkNotNull(job.parent) { "the call does not run in the scope" }
+        held = job
+        CoroutineScope(currentCoroutineContext() + job).launch { release.await() }
     }
 }
 
