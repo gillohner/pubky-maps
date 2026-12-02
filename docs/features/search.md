@@ -93,6 +93,12 @@ place of that kind the map's tiles hold in view, beyond the list's pins.
 Coordinates (`47.37, 8.54`, `47°22'N 8°32'E`), `geo:` URIs and plus codes open a pin without any
 request.
 
+Text that may be the start of coordinates or of a plus code is not searched as you type, also when
+you pause: digits with a decimal point, a comma, a semicolon, a degree, minute or second sign or a
+leading `+`/`-` (`47.37,`, `47.37, 8.`, `47°22'`, `-33`), and 4 to 8 plus-code characters with a digit
+and a letter (`8FVC9G`). Press Search to look such text up as a name. Whole numbers (`8001`) and
+other words (`E35`, `N47`, `M25`) are searched as you type.
+
 ## Recent searches
 
 Recent searches stay on the phone. Clear them in Settings → Privacy → Clear search history.

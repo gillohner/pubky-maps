@@ -4,6 +4,7 @@ import to.pubky.maps.links.GeoPoint
 import kotlin.math.abs
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
@@ -23,6 +24,48 @@ class GeoInputTest {
             abs(expected.lat - actual.lat) < tolerance && abs(expected.lon - actual.lon) < tolerance,
             "expected $expected, got $actual",
         )
+    }
+
+    @Test
+    fun everyPrefixOfATypedPointIsHeldUntilItIsRead() {
+        val points =
+            listOf(
+                "47.37, 8.54",
+                "47.37,8.54",
+                "47.37 8.54",
+                "47.37; 8.54",
+                "-33.8568, 151.2153",
+                "47.37N 8.54E",
+                "N 47.37 E 8.54",
+                "47°22'N 8°32'E",
+                "47°22'12.5\"N 8°32'4\"E",
+                "8FVC9G8F+6X",
+                "9G8F+6X",
+            )
+        for (typed in points) {
+            assertTrue(point(typed, Fixtures.zurich.centre) != null, typed)
+            // Every prefix the search would ask for (3 characters or more) that is not read as a point yet.
+            val asked = (3..typed.length).map { typed.take(it) }.filter { parseGeoInput(it, Fixtures.zurich.centre) == null }
+            val sent = asked.filterNot { mayBePointBeingTyped(it) }
+            // A whole-degree latitude with a hemisphere letter before it ("N 47") reads like a road's
+            // name, as do a plus code's first 3 characters ("M25"); both name a band of 100 km or more.
+            val expected =
+                when {
+                    typed.startsWith("N ") -> listOf("N 4", "N 47")
+                    "+" in typed.drop(1) -> listOf(typed.take(3))
+                    else -> emptyList()
+                }
+            assertEquals(expected, sent, typed)
+        }
+    }
+
+    @Test
+    fun wholeNumbersAndWordsAreNoPointBeingTyped() {
+        val words =
+            listOf("", "  ", "8001", "8001 2", "E35", "N47", "M25", "1.5 km", "SEW 5.1", "Route 66, Zürich", "Gare", "CHF", "2345", ".,;")
+        for (text in words) {
+            assertFalse(mayBePointBeingTyped(text), text)
+        }
     }
 
     @Test

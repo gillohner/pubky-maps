@@ -209,8 +209,9 @@ data class SearchState(
  * Search as the user types. Text of [MIN_QUERY_LENGTH] or more characters is searched once the user
  * pauses for [debounce] (300 ms: Photon's public server asks for fair use, and a request per
  * keystroke would also flood the list); pressing Search asks at once, whatever the length.
- * Coordinates never go to the network. Photon and Pinakes are asked together and the list updates as
- * each answers, so a slow or failing source never holds back the other. Each source is also asked for
+ * Coordinates never go to the network, nor does text that may be a point still being typed
+ * ([mayBePointBeingTyped]) until Search is pressed. Photon and Pinakes are asked together and the
+ * list updates as each answers, so a slow or failing source never holds back the other. Each source is also asked for
  * the map in view ([SearchArea.viewToAsk], two requests at once, each shown as it comes), and the
  * places in view list first ([SearchRanking]). With a [viewer] (the
  * signed-in user's pubky id), Pinakes ranks places the people they follow referenced higher. When
@@ -283,8 +284,10 @@ class SearchController(
             }
 
             null -> {
-                // A geo: URI this app cannot read is no search text either.
-                if (trimmed.length >= MIN_QUERY_LENGTH && !geoLink) searchLater(trimmed, area) else clearResults()
+                // A geo: URI this app cannot read is no search text either. Nor is the first part of a
+                // point ("47.37, 8.", "8FVC9G"): a pause while typing it would send it; Search still asks.
+                val asks = trimmed.length >= MIN_QUERY_LENGTH && !geoLink && !mayBePointBeingTyped(trimmed)
+                if (asks) searchLater(trimmed, area) else clearResults()
             }
         }
     }

@@ -40,6 +40,54 @@ fun parseGeoInput(
     return parseCoordinates(input)?.let { GeoInput.Point(it) }
 }
 
+/**
+ * True when [text] may be a point that is still being typed, which [parseGeoInput] does not read yet:
+ * - coordinates (`47.`, `-33`, `47.37,`, `47.37, 8.`, `47°22'`): digits with a decimal point, a comma,
+ *   a semicolon, a degree, minute or second sign or a leading `+`/`-`, and nothing else but spaces
+ *   and single hemisphere letters;
+ * - a plus code before its `+` (`8FVC`, `8FVC9G8F`: 4 to 8 characters of the plus-code alphabet
+ *   with a digit and a letter) or just after it (`8FVC9G8F+6`).
+ *
+ * Search does not ask for such text as the user types, so a pause halfway through a point does not
+ * send its first part. Whole numbers (`8001`, `8001 2`) and other words (`E35`, `N47`, `M25`,
+ * `1.5 km`) stay text searches.
+ */
+fun mayBePointBeingTyped(text: String): Boolean {
+    val input = text.trim()
+    if (input.isEmpty() || input.length > MAX_INPUT) return false
+    return mayBeCoordinatesBeingTyped(input) || mayBePlusCodeBeingTyped(input)
+}
+
+private fun mayBeCoordinatesBeingTyped(input: String): Boolean {
+    if (!input.all { it.isDigit() || it in COORDINATE_MARKS || it in COORDINATE_FILLER || it.uppercaseChar() in HEMISPHERES }) {
+        return false
+    }
+    // "SEW 5" is a word, not three hemisphere letters.
+    if (input.zipWithNext().any { (a, b) -> a.isLetter() && b.isLetter() }) return false
+    val signed = SIGNED_NUMBER.containsMatchIn(input)
+    return input.any { it.isDigit() } && (signed || input.any { it in COORDINATE_MARKS })
+}
+
+private fun mayBePlusCodeBeingTyped(input: String): Boolean =
+    PLUS_CODE.matches(input) ||
+        (
+            input.length in PLUS_CODE_START_LENGTHS &&
+                input.all { it.uppercaseChar() in OLC_ALPHABET } &&
+                input.any { it.isDigit() } &&
+                input.any { it.isLetter() }
+        )
+
+/** A decimal point, a separator between the two numbers, or a degree, minute or second sign. */
+private const val COORDINATE_MARKS = ".,;°º'′’\"″”"
+private const val COORDINATE_FILLER = "+- "
+private const val HEMISPHERES = "NSEW"
+
+/** A number with its sign (`-33`, `N -33`): no place is searched by such a name. */
+private val SIGNED_NUMBER = Regex("(^|\\s)[+-]\\d")
+
+/** A plus code's characters before its `+`: 8 for a full code, 4 or 6 for a short one. */
+private val PLUS_CODE_START_LENGTHS = 4..8
+
 private const val MAX_INPUT = 256
 private const val PLUS_CODE_ZOOM = 18.0
 
