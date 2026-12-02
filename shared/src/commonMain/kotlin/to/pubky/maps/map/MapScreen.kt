@@ -12,6 +12,8 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.consumeWindowInsets
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -76,6 +78,7 @@ import to.pubky.maps.routing.GuidanceBar
 import to.pubky.maps.routing.GuidanceUi
 import to.pubky.maps.routing.creditsBesideMap
 import to.pubky.maps.search.RecentSearch
+import to.pubky.maps.search.SEARCH_HINT
 import to.pubky.maps.search.SearchActions
 import to.pubky.maps.search.SearchBar
 import to.pubky.maps.search.SearchDivider
@@ -130,6 +133,15 @@ data class MapSearch(
 )
 
 /**
+ * The search for the start of directions ([to.pubky.maps.routing.DirectionsUi.onChooseStart]), with
+ * the words its empty bar says ("Choose start").
+ */
+data class StartSearch(
+    val search: MapSearch,
+    val hint: String,
+)
+
+/**
  * The map screen: [map] fills the screen, the controls sit on top of it inside the safe area. The
  * search bar top start with Settings beside it (with a dot while [updateReady]), my location bottom
  * end with the data credits under it in the bottom start corner, and [placeCard] (a place opened
@@ -165,6 +177,8 @@ fun MapScreen(
     guidance: GuidanceUi? = null,
     /** The layers the map can draw; null shows no Layers button. */
     layers: MapLayersUi? = null,
+    /** The search for the start of the place page's directions, open over the page; null while closed. */
+    startSearch: StartSearch? = null,
     map: @Composable () -> Unit,
 ) {
     // Kept on rotation, as Google Maps keeps its Layers sheet open; closed when guidance, the area
@@ -394,6 +408,25 @@ fun MapScreen(
         if (search != null && searchPage) {
             SearchPage(search)
         }
+        // Over the place page, as Google Maps' start field opens its own search: the whole screen on a
+        // phone, the place panel's side of a wide screen, the route still on the map beside it.
+        if (startSearch != null) {
+            if (wide) {
+                SearchPage(
+                    startSearch.search,
+                    Modifier
+                        .fillMaxHeight()
+                        .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Start))
+                        // Far from the screen's end edge: a navigation bar or cutout there pads nothing.
+                        .consumeWindowInsets(WindowInsets.safeDrawing.only(WindowInsetsSides.End))
+                        .width(SidePanelWidth + MapControlMargin * 2),
+                    hint = startSearch.hint,
+                    shadowElevation = 3.dp,
+                )
+            } else {
+                SearchPage(startSearch.search, hint = startSearch.hint)
+            }
+        }
         // Over everything else, as a modal sheet; opened from the Layers button, which shows where my
         // location does not ride on a sheet (the map alone, with a place card, beside a tablet's panel).
         if (layers != null && layersShown) {
@@ -600,16 +633,25 @@ private fun StatusBarScrim() {
     )
 }
 
-/** Typing on a phone: a page over the map with the bar on top and the list under it. */
+/**
+ * Typing on a phone: a page over the map with the bar on top (saying [hint] while empty) and the list
+ * under it; [modifier] for a page narrower than the screen.
+ */
 @Composable
-private fun SearchPage(search: MapSearch) {
-    Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surface) {
+private fun SearchPage(
+    search: MapSearch,
+    modifier: Modifier = Modifier.fillMaxSize(),
+    hint: String = SEARCH_HINT,
+    shadowElevation: Dp = 0.dp,
+) {
+    Surface(modifier, color = MaterialTheme.colorScheme.surface, shadowElevation = shadowElevation) {
         Column(Modifier.windowInsetsPadding(WindowInsets.safeDrawing)) {
             SearchBar(
                 state = search.state,
                 actions = search.actions,
                 elevated = false,
                 modifier = Modifier.padding(MapControlMargin),
+                hint = hint,
             )
             SearchDivider()
             SearchList(

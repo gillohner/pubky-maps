@@ -260,6 +260,19 @@ class DirectionsController(
         chosen.value = start
     }
 
+    /**
+     * The user picked [start] in the route card's start search ([DirectionsUi.onChooseStart]): the
+     * open directions route from it, the same way round and by the same mode, and it is the chosen
+     * start of the places opened next, as Start here on its page makes it. The place itself is no
+     * start of its own directions (from a hotel to the hotel): picking it changes nothing.
+     */
+    fun routeFrom(start: RouteStart) {
+        val current = state.value ?: return
+        if (current.guiding || start.isPlace(current.placeUri, current.place, current.placeOsm)) return
+        chosen.value = start
+        ask(current.copy(from = start))
+    }
+
     /** Directions start from the user's position again. Open directions are started again by the caller. */
     fun clearStart() {
         chosen.value = null

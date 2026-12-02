@@ -8,7 +8,8 @@ the route with a voice.
 - Tap **Directions** on a place page to see the route from your position.
 - Switch between car, bike and on foot, or swap the route to go back.
 - Open **Steps** to see each turn; tap a step to see it on the map.
-- Tap **Start here** to route from this place to other places.
+- Tap **Start here** to route from this place to other places, or **Choose start** in the route
+  card to search for the start.
 - Tap **Start** to be guided along the route, with voice prompts.
 
 ## Directions
@@ -53,6 +54,24 @@ start of the directions to every other place until you clear it, for as long as 
   element (a shop next door is then another place, however near). When either has no element, such
   as a dropped pin, a place within about 5 m counts.
 - Another place, or closing the page, ends those directions.
+
+### Choose start
+
+**Choose start** in the route card searches for the start without leaving the place, as Google
+Maps' start field does. It is there also while your position is missing.
+
+- It opens a search page over the place page (the whole screen on a phone, the panel's side of a
+  wide screen), with the empty bar saying what the button says and your recent searches under it. It asks
+  the same servers as the map's search, for the map in view, and leaves the map's search as it was.
+- A tapped result, a recent place or the lone result of **Search** is the start: the route comes from
+  it by the same mode and the same way round, and it is the chosen start of the places opened next,
+  as **Start here** on its page makes it.
+- Swapped, the button reads **Choose destination**: the route goes from the place to the one picked,
+  and the places opened next route from it, as from a swapped chosen start.
+- The place itself picked as its own start changes nothing. A result with no point (a web page) is
+  no start: the list stays for another pick.
+- **Back** or the bar's arrow closes the page with the start as it was. Directions that close close
+  it too.
 
 ### When something is missing
 

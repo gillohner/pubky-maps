@@ -111,7 +111,8 @@ data class SearchActions(
 
 /**
  * The search bar: a magnifier and "Search here" on the map; while searching, a back arrow and a
- * clear button. Focus follows the mode: typing raises the keyboard, anything else lowers it.
+ * clear button. Focus follows the mode: typing raises the keyboard, anything else lowers it. [hint]
+ * is what the empty bar says and TalkBack calls the field ("Choose start" for the route card's start).
  */
 @Composable
 fun SearchBar(
@@ -119,6 +120,7 @@ fun SearchBar(
     actions: SearchActions,
     modifier: Modifier = Modifier,
     elevated: Boolean = true,
+    hint: String = SEARCH_HINT,
 ) {
     val focusRequester = remember { FocusRequester() }
     val focusManager = LocalFocusManager.current
@@ -151,7 +153,7 @@ fun SearchBar(
             Box(Modifier.weight(1f).padding(start = if (state.mode == SearchMode.Idle) 4.dp else 0.dp)) {
                 if (field.text.isEmpty()) {
                     Text(
-                        SEARCH_HINT,
+                        hint,
                         style = MaterialTheme.typography.bodyLarge,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
@@ -174,7 +176,7 @@ fun SearchBar(
                             .fillMaxWidth()
                             .focusRequester(focusRequester)
                             .onFocusChanged { if (it.isFocused && !editing) actions.onStartEditing() }
-                            .semantics { contentDescription = SEARCH_HINT },
+                            .semantics { contentDescription = hint },
                 )
             }
             if (field.text.isNotEmpty()) {

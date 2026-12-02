@@ -28,6 +28,7 @@ import to.pubky.maps.links.OsmId
 import to.pubky.maps.links.OsmType
 import to.pubky.maps.map.MapScreen
 import to.pubky.maps.map.MapSearch
+import to.pubky.maps.map.StartSearch
 import to.pubky.maps.offline.OfflinePlace
 import to.pubky.maps.place.PlaceCard
 import to.pubky.maps.place.PlaceClock
@@ -208,6 +209,7 @@ class SearchScreenshotTest {
         credits: List<AttributionLink> = ServerDefaults.lists.searchAttribution(),
         now: PlaceClock? = null,
         userLocation: GeoPoint = here,
+        start: SearchState? = null,
         card: (@Composable () -> Unit)? = null,
     ) {
         val dark = isSystemInDarkTheme()
@@ -222,6 +224,13 @@ class SearchScreenshotTest {
             onMyLocation = {},
             onOpenSettings = {},
             placeCard = card,
+            startSearch =
+                start?.let {
+                    StartSearch(
+                        MapSearch(it, recents, userLocation = userLocation, actions = SearchActions(), credits = credits),
+                        hint = "Choose start",
+                    )
+                },
             search =
                 MapSearch(
                     state,
@@ -276,6 +285,25 @@ class SearchScreenshotTest {
             PlaceCard(place = place, provider = null, onShare = {}, onClose = {}, distance = distanceText(here, place.point))
         }
     }
+
+    // The route card's Choose start: its own page over the place page, the map's search bar idle under it.
+    @Test
+    fun startRecentPhoneLight() = capture("search-start", Device.Phone, dark = false) { Map(SearchState(), start = emptyBar) }
+
+    @Test
+    fun startRecentPhoneDark() = capture("search-start", Device.Phone, dark = true) { Map(SearchState(), start = emptyBar) }
+
+    @Test
+    fun startRecentTabletLight() = capture("search-start", Device.Tablet, dark = false) { Map(SearchState(), start = emptyBar) }
+
+    @Test
+    fun startRecentTabletDark() = capture("search-start", Device.Tablet, dark = true) { Map(SearchState(), start = emptyBar) }
+
+    @Test
+    fun startTypingPhoneLight() = capture("search-start-typing", Device.Phone, dark = false) { Map(SearchState(), start = typing) }
+
+    @Test
+    fun startTypingTabletDark() = capture("search-start-typing", Device.Tablet, dark = true) { Map(SearchState(), start = typing) }
 
     @Test
     fun recentPhoneLight() = capture("search-recent", Device.Phone, dark = false) { Map(emptyBar) }

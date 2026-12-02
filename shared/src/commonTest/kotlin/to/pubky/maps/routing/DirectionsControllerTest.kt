@@ -644,6 +644,53 @@ class DirectionsControllerTest {
         }
 
     @Test
+    fun aStartPickedInTheRouteCardRoutesTheOpenDirectionsFromItAndServesTheNextPlaces() =
+        runTest {
+            val routing = FakeRouting { RouteAnswer.Found(route, "s") }
+            val c = controller(routing)
+            // No position: the directions wait for it, then say it is missing.
+            c.start("osm:node/1", kunsthaus, null)
+            advanceTimeBy(31_000)
+            assertTrue(c.directions.value?.status is RouteStatus.NoLocation)
+            c.selectMode(TravelMode.Walk)
+            c.swap()
+            c.routeFrom(hotel)
+            // At once, by the mode and the way round the card had, without the position.
+            assertEquals(RouteStatus.Finding, c.directions.value?.status)
+            assertEquals(hotel, c.directions.value?.from)
+            advanceUntilIdle()
+            assertEquals(listOf(Triple(kunsthaus, hotel.point, TravelMode.Walk)), routing.asked)
+            assertTrue(c.directions.value?.status is RouteStatus.Found)
+            assertEquals(true, c.directions.value?.reversed)
+            // A fix that comes now asks nothing more.
+            c.located(here)
+            advanceUntilIdle()
+            assertEquals(1, routing.asked.size)
+            // The start of the places opened next too, as Start here makes it.
+            assertEquals(hotel, c.chosenStart.value)
+            c.close()
+            c.start("osm:node/2", kunsthaus, here)
+            advanceUntilIdle()
+            assertEquals(Triple(hotel.point, kunsthaus, TravelMode.Walk), routing.asked.last())
+        }
+
+    @Test
+    fun thePlaceItselfPickedAsTheStartChangesNothing() =
+        runTest {
+            val routing = FakeRouting { RouteAnswer.Found(route, "s") }
+            val c = controller(routing)
+            c.start("osm:node/1", kunsthaus, here)
+            advanceUntilIdle()
+            val before = c.directions.value
+            // The Kunsthaus again through another link, at its point.
+            c.routeFrom(RouteStart("https://www.openstreetmap.org/node/1", kunsthaus, "Kunsthaus"))
+            advanceUntilIdle()
+            assertEquals(before, c.directions.value)
+            assertNull(c.chosenStart.value)
+            assertEquals(1, routing.asked.size)
+        }
+
+    @Test
     fun fromYourLocationClearsTheStartTheDirectionsCameFromButNotOneChosenSince() =
         runTest {
             val c = controller(FakeRouting { RouteAnswer.Found(route, "s") })

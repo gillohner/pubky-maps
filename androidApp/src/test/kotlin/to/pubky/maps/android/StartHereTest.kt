@@ -31,6 +31,7 @@ import to.pubky.maps.place.PlaceSource
 import to.pubky.maps.place.RouteStartChoice
 import to.pubky.maps.routing.Directions
 import to.pubky.maps.routing.DirectionsUi
+import to.pubky.maps.routing.NoLocationReason
 import to.pubky.maps.routing.Route
 import to.pubky.maps.routing.RouteStart
 import to.pubky.maps.routing.RouteStatus
@@ -190,5 +191,51 @@ class StartHereTest {
         )
         compose.onNodeWithText("On foot from your location").assertExists()
         compose.onNodeWithText("From your location").assertDoesNotExist()
+    }
+
+    private fun chooseStartCard(
+        status: RouteStatus,
+        reversed: Boolean,
+        onChooseStart: (() -> Unit)?,
+    ) = page(
+        RouteStartChoice(chosen = false, onToggle = {}),
+        DirectionsUi(
+            Directions("osm:node/1", kunsthaus, TravelMode.Walk, position = null, status = status, reversed = reversed),
+            onMode = {},
+            onSteps = {},
+            onStep = {},
+            onClose = {},
+            onSwap = {},
+            onRetry = {},
+            onOpenSettings = null,
+            credits = emptyList(),
+            onFromYourLocation = {},
+            onChooseStart = onChooseStart,
+        ),
+    )
+
+    @Test
+    fun chooseStartOpensTheStartSearchAlsoWhileThePositionIsMissing() {
+        var opened = 0
+        chooseStartCard(RouteStatus.NoLocation(NoLocationReason.NoFix), reversed = false) { opened += 1 }
+        // Beside Try again for the position: another start is the way on without one.
+        compose.onNodeWithText("Try again").assertExists()
+        compose.onNodeWithText("Choose start").performClick()
+        assertEquals(1, opened)
+    }
+
+    @Test
+    fun swappedDirectionsChooseTheirDestination() {
+        var opened = 0
+        chooseStartCard(RouteStatus.Found(Route(listOf(kunsthaus, hotel.point), 600.0, 700.0), "s"), reversed = true) { opened += 1 }
+        compose.onNodeWithText("Choose start").assertDoesNotExist()
+        compose.onNodeWithText("Choose destination").performClick()
+        assertEquals(1, opened)
+    }
+
+    @Test
+    fun noChooseStartWithoutAStartSearch() {
+        chooseStartCard(RouteStatus.NoLocation(NoLocationReason.NoFix), reversed = false, onChooseStart = null)
+        compose.onNodeWithText("Choose start").assertDoesNotExist()
     }
 }
