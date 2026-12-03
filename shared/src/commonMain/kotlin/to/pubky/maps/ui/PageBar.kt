@@ -21,6 +21,15 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+
+/**
+ * The width a page's column is capped at and centred in on a wide screen (a tablet, a phone in
+ * landscape), the same for Settings and each of its pages, Bookmarks and Account, so moving between
+ * them keeps the back arrow and the rows where they were; rows and their switches stay together. A
+ * write page's fields keep a narrower column of their own.
+ */
+internal val PageWidth = 720.dp
 
 /**
  * A page's top bar for a page whose content is a column capped at [maxWidth] and centred: the bar's
@@ -57,7 +66,7 @@ internal fun PageBar(
 
 /**
  * The box a capped column under a [PageBar] is centred in, for a Scaffold's [barsPadding]: its side
- * insets (a side navigation bar, a display cutout) pad the box as they pad the bar, so the column's
+ * insets (a navigation bar at the screen's side) pad the box as they pad the bar, so the column's
  * centre stays the bar's; [content] gets the top and bottom ones as the column's padding, so a list
  * scrolls under the bars.
  */

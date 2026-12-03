@@ -1,15 +1,20 @@
 package to.pubky.maps.android
 
+import androidx.activity.ComponentActivity
 import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.isHeading
-import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.core.graphics.Insets
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
@@ -27,7 +32,7 @@ import to.pubky.maps.write.SavedRow
 import to.pubky.maps.write.SavedScreen
 import to.pubky.maps.write.SavedScreenState
 
-/** The width Settings' and Bookmarks' lists are capped at. */
+/** The width the columns of Settings, Bookmarks and Account are capped at (`PageWidth`). */
 private val ListWidth = 720.dp
 
 /**
@@ -35,12 +40,13 @@ private val ListWidth = 720.dp
  * is capped and centred with it, as a write page's is: the back arrow sits over the rows' start and
  * the share button ends where they do, not at the screen's edges, 280 dp away. On a phone the bar
  * is the usual one, the arrow 16 dp from the screen's edge. Open-source licences is capped with them.
+ * A navigation bar at the screen's side moves bar and list alike, so they keep one centre.
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(qualifiers = "w1280dp-h800dp")
 class PageBarTest {
     @get:Rule
-    val compose = createComposeRule()
+    val compose = createAndroidComposeRule<ComponentActivity>()
 
     private fun showOpenIn() {
         compose.setContent {
@@ -121,6 +127,32 @@ class PageBarTest {
         val version = compose.onNodeWithText("15.3.0", useUnmergedTree = true).getUnclippedBoundsInRoot()
         assertEquals((listStart + 20.dp).value, name.left.value, 0.5f)
         assertEquals((listStart + ListWidth - 20.dp).value, version.right.value, 0.5f)
+    }
+
+    @Test
+    fun aSideNavigationBarPadsTheColumnAsItPadsTheBar() {
+        // A navigation bar on the screen's start side (a tablet turned, some launchers): the bar and
+        // the column both move off it and keep one centre, so the back arrow still starts over the
+        // rows, in the middle of what the navigation bar leaves.
+        val sideBar = 48.dp
+        compose.runOnUiThread { WindowCompat.setDecorFitsSystemWindows(compose.activity.window, false) }
+        showOpenIn()
+        compose.runOnUiThread {
+            val px = (sideBar.value * compose.activity.resources.displayMetrics.density).toInt()
+            val insets =
+                WindowInsetsCompat
+                    .Builder()
+                    .setInsets(WindowInsetsCompat.Type.navigationBars(), Insets.of(px, 0, 0, 0))
+                    .build()
+            ViewCompat.dispatchApplyWindowInsets(compose.activity.window.decorView, insets)
+        }
+        compose.waitForIdle()
+        val back = compose.onNodeWithContentDescription("Back").iconStart()
+        val intro = compose.onNodeWithText("Switch off the ones you never use", substring = true).getUnclippedBoundsInRoot().left
+        val screen = compose.onRoot().getUnclippedBoundsInRoot()
+        val shiftedRowsStart = sideBar + (screen.right - screen.left - sideBar - ListWidth) / 2 + 16.dp
+        assertEquals(shiftedRowsStart.value, back.value, 0.5f)
+        assertEquals(shiftedRowsStart.value, intro.value, 0.5f)
     }
 
     @Test

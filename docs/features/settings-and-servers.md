@@ -20,8 +20,9 @@ opens in, the theme, offline maps, and information about the app.
 
 On a screen wider than 720 dp (a tablet, a phone in landscape) Settings and each of its pages are a
 720 dp column in the middle, the bar too: the back arrow sits over the rows' start and the title
-beside it, not at the screen's edge. Open-source licences too: a library's version sits at the end
-of its name's line in the column, not at the screen's far edge.
+beside it, not at the screen's edge. With a navigation bar at the screen's side, the column and its
+bar are centred in the room the navigation bar leaves. Open-source licences too: a library's
+version sits at the end of its name's line in the column, not at the screen's far edge.
 
 ## Server lists
 

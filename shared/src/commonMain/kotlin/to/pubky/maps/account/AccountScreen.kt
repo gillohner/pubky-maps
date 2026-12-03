@@ -50,6 +50,7 @@ import io.github.alexzhirkevich.qrose.rememberQrCodePainter
 import to.pubky.maps.ui.AppIcons
 import to.pubky.maps.ui.PageBar
 import to.pubky.maps.ui.PageColumnBox
+import to.pubky.maps.ui.PageWidth
 import to.pubky.maps.ui.rememberSafeLinkOpener
 import to.pubky.maps.write.ROW_LINES
 import to.pubky.maps.write.WriteIcons
@@ -68,9 +69,6 @@ private const val LISTED_ITEMS = 50
  * buttons and Sign out start in line with the signed-in rows' icons and the bar's back arrow.
  */
 private val PageMargin = 16.dp
-
-/** The width the page's column is capped at and centred in on a wide screen, as Settings' and Bookmarks'. */
-private val MaxAccountWidth = 720.dp
 
 /**
  * The account page: sign in with Pubky Ring, wait for its approval (Ring on this phone, or a QR code
@@ -102,7 +100,7 @@ fun AccountScreen(
             // Capped and centred with the page's column, as on Settings and Bookmarks: on a tablet the
             // back arrow sits over the text's start and Refresh ends where the rows do.
             PageBar(
-                maxWidth = MaxAccountWidth,
+                maxWidth = PageWidth,
                 title = { Text("Account") },
                 navigationIcon = {
                     IconButton(onClick = onBack) {
@@ -122,7 +120,7 @@ fun AccountScreen(
         PageColumnBox(barsPadding) { columnPadding ->
             Column(
                 Modifier
-                    .widthIn(max = MaxAccountWidth)
+                    .widthIn(max = PageWidth)
                     .fillMaxWidth()
                     .verticalScroll(rememberScrollState())
                     .padding(columnPadding),

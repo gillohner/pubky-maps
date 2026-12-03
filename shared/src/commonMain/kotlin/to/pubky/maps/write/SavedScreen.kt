@@ -43,6 +43,7 @@ import to.pubky.maps.tracks.SharedFile
 import to.pubky.maps.ui.AppIcons
 import to.pubky.maps.ui.PageBar
 import to.pubky.maps.ui.PageColumnBox
+import to.pubky.maps.ui.PageWidth
 import to.pubky.maps.ui.SystemBack
 
 /** A bookmark or a collection entry on the Bookmarks page: the place as stored, its name when known. */
@@ -79,8 +80,6 @@ data class SavedScreenState(
     /** Signed in: bookmarks and collections on the homeserver are shown too. */
     val signedIn: Boolean = false,
 )
-
-private val MaxSavedWidth = 720.dp
 
 /**
  * The user's bookmarks and collections, from this phone's copy (refreshed from the homeserver when the
@@ -165,7 +164,7 @@ fun SavedScreen(
             // Capped and centred with the list, so on a tablet the back arrow and the share button
             // sit over the rows, not at the screen's edges.
             PageBar(
-                maxWidth = MaxSavedWidth,
+                maxWidth = PageWidth,
                 title = {
                     Text(
                         open?.name ?: if (bookmarksOpen) BOOKMARKED_PLACES else "Bookmarks",
@@ -281,7 +280,7 @@ private fun BookmarksOverview(
     onOpenBookmarks: () -> Unit,
     onOpenList: (uri: String) -> Unit,
 ) {
-    LazyColumn(state = scroll, contentPadding = padding, modifier = Modifier.widthIn(max = MaxSavedWidth).fillMaxWidth()) {
+    LazyColumn(state = scroll, contentPadding = padding, modifier = Modifier.widthIn(max = PageWidth).fillMaxWidth()) {
         if (state.refreshing) item(key = "refreshing") { LinearProgressIndicator(Modifier.fillMaxWidth()) }
         item(key = "bookmarks") {
             val empty = state.places.isEmpty()
@@ -345,7 +344,7 @@ private fun BookmarkedPlacesPage(
 ) {
     val placesToTellApart = rowsToTellApart(state.places.map { RowText(it.place, it.name, it.summary) })
     val points = state.places.mapNotNull { row -> row.point?.let { row.place to it } }.toMap()
-    LazyColumn(contentPadding = padding, modifier = Modifier.widthIn(max = MaxSavedWidth).fillMaxWidth()) {
+    LazyColumn(contentPadding = padding, modifier = Modifier.widthIn(max = PageWidth).fillMaxWidth()) {
         if (state.refreshing) item(key = "refreshing") { LinearProgressIndicator(Modifier.fillMaxWidth()) }
         // Removed on another device while the page is open: the page stays and says how to add one.
         if (state.places.isEmpty()) {
@@ -374,7 +373,7 @@ private fun CollectionPage(
 ) {
     val names = list.items.associateWith { list.names[it] ?: state.names[it] }
     val entriesToTellApart = rowsToTellApart(list.items.map { RowText(it, names[it], state.summaries[it]) })
-    LazyColumn(contentPadding = padding, modifier = Modifier.widthIn(max = MaxSavedWidth).fillMaxWidth()) {
+    LazyColumn(contentPadding = padding, modifier = Modifier.widthIn(max = PageWidth).fillMaxWidth()) {
         if (state.refreshing) item(key = "refreshing") { LinearProgressIndicator(Modifier.fillMaxWidth()) }
         item(key = "about") {
             Column(
