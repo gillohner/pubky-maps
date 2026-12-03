@@ -33,7 +33,7 @@ import to.pubky.maps.ui.PageBar
 import to.pubky.maps.ui.PageColumnBox
 
 /** Settings lists stop growing wider than this on tablets, so rows and their switches stay together. */
-private val MaxContentWidth = 720.dp
+internal val MaxContentWidth = 720.dp
 
 /** A settings page: a top bar with a back arrow and a list, both centred on wide screens. */
 @Composable
