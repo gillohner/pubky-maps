@@ -4,6 +4,7 @@ import app.cash.sqldelight.driver.jdbc.sqlite.JdbcSqliteDriver
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
+import to.pubky.maps.TestClock
 import to.pubky.maps.links.OsmId
 import to.pubky.maps.links.OsmType
 import to.pubky.maps.place.db.PlaceCacheDatabase
@@ -15,8 +16,6 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
-import kotlin.time.Clock
-import kotlin.time.Instant
 
 /** The place cache on this machine's SQLite (the app uses Android's), as the place page writes it. */
 class SqlPlaceCacheTest {
@@ -51,10 +50,7 @@ class SqlPlaceCacheTest {
                     cache = cache,
                     scope = this,
                     kept = KeptSchober(fetchedAt = 1_000),
-                    clock =
-                        object : Clock {
-                            override fun now() = Instant.fromEpochMilliseconds(3_000)
-                        },
+                    clock = TestClock(3_000),
                     io = StandardTestDispatcher(testScheduler),
                 )
             pages.open(schober)

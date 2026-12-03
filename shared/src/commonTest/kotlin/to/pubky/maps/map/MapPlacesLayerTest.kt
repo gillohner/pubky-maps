@@ -6,6 +6,7 @@ import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
 import okio.FileSystem
 import okio.Path.Companion.toPath
+import to.pubky.maps.TestClock
 import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.links.OsmId
 import to.pubky.maps.links.OsmType
@@ -33,7 +34,6 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.time.Clock
 import kotlin.time.Duration.Companion.minutes
-import kotlin.time.Instant
 
 private class AreaData : PlaceData {
     val asked = mutableListOf<Pair<GeoBox, String?>>()
@@ -88,12 +88,6 @@ private class AreaData : PlaceData {
         postUris: List<String>,
         viewer: String?,
     ): SourceAnswer<List<PlaceList>> = error("not used")
-}
-
-private class TestClock(
-    var now: Instant = Instant.fromEpochMilliseconds(1_800_000_000_000),
-) : Clock {
-    override fun now() = now
 }
 
 /** Pubky places kept for one offline area. */

@@ -17,10 +17,12 @@ import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import to.pubky.maps.TestClock
 import to.pubky.maps.links.OsmId
 import to.pubky.maps.links.OsmType
 import to.pubky.maps.place.KeptDetails
 import to.pubky.maps.place.OsmDetails
+import to.pubky.maps.schedulerClock
 import to.pubky.maps.search.Fixtures
 import to.pubky.maps.search.SourceAnswer
 import kotlin.test.Test
@@ -29,13 +31,11 @@ import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
-import kotlin.time.Clock
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.days
 import kotlin.time.Duration.Companion.hours
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
-import kotlin.time.Instant
 
 /**
  * Overpass' answers for the offline areas. `zurich.overpass.tsv` is lines picked from a real answer
@@ -127,12 +127,6 @@ class OverpassDetailsTest {
         }
     }
 
-    private class FakeClock(
-        var now: Instant = Instant.fromEpochSeconds(1_800_000_000),
-    ) : Clock {
-        override fun now(): Instant = now
-    }
-
     @Test
     fun theQueryIsPostedToTheServersInTurnACutOffOrRefusedAnswerGoingToTheNext() =
         runTest {
@@ -147,7 +141,7 @@ class OverpassDetailsTest {
                         else -> respond(answers, HttpStatusCode.OK)
                     }
                 }
-            val clock = FakeClock()
+            val clock = TestClock()
             val servers =
                 listOf("https://busy.example/api/interpreter", "https://cut.example/api/interpreter", "https://ok.example/api/interpreter")
             val overpass = OverpassPlaceDetails(HttpClient(engine) { expectSuccess = false }, { servers }, clock)
@@ -277,10 +271,7 @@ class OfflinePlaceDetailsTest {
         test: suspend TestScope.(Running) -> Unit,
     ) = runTest {
         val running = Running(MutableStateFlow<OfflineMapsState>(OfflineMapsState.Ready(maps.toList())), FakeOverpass(), store, unmetered)
-        val clock =
-            object : Clock {
-                override fun now() = Instant.fromEpochMilliseconds(start + testScheduler.currentTime)
-            }
+        val clock = schedulerClock(start)
         running.overpass.clock = { testScheduler.currentTime }
         val job = Job()
         OfflinePlaceDetails(

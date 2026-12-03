@@ -10,6 +10,7 @@ import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import to.pubky.maps.TestClock
 import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.links.OsmId
 import to.pubky.maps.links.OsmType
@@ -28,7 +29,6 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.time.Clock
-import kotlin.time.Instant
 
 /** Answers from the recorded fixtures; each source can be made unreachable or held back. */
 internal class FakePlaceData : PlaceData {
@@ -878,7 +878,12 @@ class PlacePageControllerTest {
             val cache = MemoryPlaceCache()
             // Pinakes answers, Nexus does not: the card is new, the tags are the area's.
             val pages =
-                controller(FakePlaceData().apply { nexusDown = true }, cache, kept = KeptSchober(fetchedAt = 1_000), clock = at(5_000))
+                controller(
+                    FakePlaceData().apply { nexusDown = true },
+                    cache,
+                    kept = KeptSchober(fetchedAt = 1_000),
+                    clock = TestClock(5_000),
+                )
             pages.open(schober)
             advanceUntilIdle()
             val saved = assertNotNull(cache.saved[FakePlaceData.SCHOBER])
@@ -893,7 +898,13 @@ class PlacePageControllerTest {
                     pinakesDown = true
                     nexusDown = true
                 }
-            val again = controller(offline, cache, kept = KeptSchober(fetchedAt = 1_001), clock = at(6_000)).also { it.open(schober) }
+            val again =
+                controller(
+                    offline,
+                    cache,
+                    kept = KeptSchober(fetchedAt = 1_001),
+                    clock = TestClock(6_000),
+                ).also { it.open(schober) }
             advanceUntilIdle()
             assertEquals(1_001, again.state.value!!.shownAt)
         }
@@ -902,14 +913,14 @@ class PlacePageControllerTest {
     fun aCardSavedEarlierKeepsItsDateWhenThePageIsSavedAgainWithoutPinakes() =
         runTest {
             val cache = MemoryPlaceCache()
-            controller(FakePlaceData().apply { nexusDown = true }, cache, clock = at(1_000)).open(schober)
+            controller(FakePlaceData().apply { nexusDown = true }, cache, clock = TestClock(1_000)).open(schober)
             advanceUntilIdle()
             // No tags were shown: none has a date.
             assertNull(assertNotNull(cache.saved[FakePlaceData.SCHOBER]).socialAt)
-            controller(FakePlaceData(), cache, clock = at(2_000)).open(schober)
+            controller(FakePlaceData(), cache, clock = TestClock(2_000)).open(schober)
             advanceUntilIdle()
             // Later Pinakes is down: the card shown is the one of 2,000, the tags are new.
-            controller(FakePlaceData().apply { pinakesDown = true }, cache, clock = at(3_000)).open(schober)
+            controller(FakePlaceData().apply { pinakesDown = true }, cache, clock = TestClock(3_000)).open(schober)
             advanceUntilIdle()
             val saved = assertNotNull(cache.saved[FakePlaceData.SCHOBER])
             assertEquals(3_000, saved.savedAt)
@@ -920,7 +931,7 @@ class PlacePageControllerTest {
                     pinakesDown = true
                     nexusDown = true
                 }
-            val offline = controller(down, cache, clock = at(4_000)).also { it.open(schober) }
+            val offline = controller(down, cache, clock = TestClock(4_000)).also { it.open(schober) }
             advanceUntilIdle()
             assertEquals(2_000, offline.state.value!!.shownAt)
         }
@@ -929,10 +940,10 @@ class PlacePageControllerTest {
     fun tagsFetchedAgainAreNotReplacedByOlderKeptOnesWhenAnotherPartFailed() =
         runTest {
             val cache = MemoryPlaceCache()
-            controller(FakePlaceData(), cache, clock = at(1_000)).open(schober)
+            controller(FakePlaceData(), cache, clock = TestClock(1_000)).open(schober)
             advanceUntilIdle()
             // Opened again later: the tags load, only the posts do not.
-            controller(FakePlaceData().apply { postsDown = true }, cache, clock = at(3_000)).open(schober)
+            controller(FakePlaceData().apply { postsDown = true }, cache, clock = TestClock(3_000)).open(schober)
             advanceUntilIdle()
             val saved = assertNotNull(cache.saved[FakePlaceData.SCHOBER])
             assertEquals(3_000, saved.savedAt)
@@ -1024,10 +1035,5 @@ class PlacePageControllerTest {
                     .place.uri,
             )
             assertNull(pages.state.value!!.card)
-        }
-
-    private fun at(ms: Long) =
-        object : Clock {
-            override fun now() = Instant.fromEpochMilliseconds(ms)
         }
 }

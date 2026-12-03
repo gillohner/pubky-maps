@@ -18,23 +18,20 @@ import kotlinx.io.IOException
 import org.maplibre.compose.resource.MapResourceError
 import org.maplibre.compose.resource.MapResourceKind
 import org.maplibre.compose.resource.MapResourceLoad
+import to.pubky.maps.TestClock
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertTrue
-import kotlin.time.Clock
 import kotlin.time.Duration.Companion.hours
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.Instant
 
 class OfflineMapResourcesTest {
     private val now = Instant.fromEpochSeconds(1_800_000_000)
-    private val clock =
-        object : Clock {
-            override fun now() = now
-        }
+    private val clock = TestClock(now)
     private val tile = "https://tiles.example.org/planet/14/8580/5738.pbf"
     private val style = "https://tiles.example.org/styles/liberty"
 

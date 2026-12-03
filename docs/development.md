@@ -74,6 +74,10 @@ Every CI run also uploads the debug APK as an artifact (`pubky-maps-debug-apk`).
 Recorded server answers for search and place pages are in `shared/src/commonTest/fixtures/`,
 refreshed by `scripts/search/record-fixtures.py` and `scripts/place/record-fixtures.py`.
 
+Code that reads the time through a `kotlin.time.Clock` is tested with `TestClock` (`shared/src/commonTest`,
+also in host tests), which stays where the test sets it (`clock.now += 6.minutes`, `clock.millis -= 60_000`),
+or `schedulerClock()`, which runs with `runTest`'s virtual time.
+
 ### Screenshots
 
 `androidApp/screenshots/` holds the reference screenshots of every screen: phone (412x915 dp) and

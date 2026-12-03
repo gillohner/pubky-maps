@@ -7,6 +7,7 @@ import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import to.pubky.maps.TestClock
 import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.map.trackFit
 import kotlin.test.Test
@@ -16,7 +17,6 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.time.Clock
-import kotlin.time.Instant
 
 class TrackFilesTest {
     private val gpx =
@@ -24,13 +24,6 @@ class TrackFilesTest {
 
     private val unnamed =
         """<gpx><trk><trkseg><trkpt lat="1" lon="1"/><trkpt lat="1.01" lon="1"/></trkseg></trk></gpx>"""
-
-    /** The phone's clock, in milliseconds since 1970; a test moves it. */
-    private class TestClock(
-        var millis: Long = START,
-    ) : Clock {
-        override fun now(): Instant = Instant.fromEpochMilliseconds(millis)
-    }
 
     private fun TestScope.files(
         kept: KeptTrackStore? = null,
@@ -124,7 +117,7 @@ class TrackFilesTest {
             files.open("content://a")
             runCurrent()
             val first = assertNotNull(files.state.value).openedAt
-            assertEquals(START, first)
+            assertEquals(TestClock.START, first)
             clock.millis -= 60_000
             files.open("content://a")
             runCurrent()
@@ -294,7 +287,7 @@ class TrackFilesTest {
             opening.complete(Unit)
             runCurrent()
             assertEquals("new", files.state.value?.title)
-            assertEquals(START, files.state.value?.openedAt)
+            assertEquals(TestClock.START, files.state.value?.openedAt)
             assertEquals("new.gpx", kept.file?.name)
         }
 
@@ -381,6 +374,3 @@ class TrackFilesTest {
             assertNull(kept.file)
         }
 }
-
-/** The clock's milliseconds when a test starts: 2025-11-24, long after 0 ([OpenTrack.KEPT]). */
-private const val START = 1_764_000_000_000L
