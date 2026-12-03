@@ -366,16 +366,13 @@ private fun AppNavigation(
     }
 
     // A GPX file from another app shows its track on the map, whichever page is showing, as a link
-    // opens its place. Once it has a track, search and the open place close, so the track's card
-    // shows; a file with none leaves them open, under its message.
+    // opens its place. Once it has a track, the map closes search and the open place as it fits the
+    // track (MapRoute), so the track's card shows; a file with none leaves them open, under its message.
     if (tracks != null) {
         LaunchedEffect(tracks) {
             tracks.incoming.collect { uri ->
                 navController.popBackStack(MapDestination, inclusive = false)
-                tracks.files.open(uri) {
-                    search?.controller?.close()
-                    links?.linkedPlaces?.close()
-                }
+                tracks.files.open(uri)
             }
         }
     }

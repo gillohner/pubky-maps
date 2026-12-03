@@ -658,22 +658,6 @@ fun MapRoute(
         val point = place?.point ?: return@LaunchedEffect
         mapState.moveToPlace(point, place.zoom ?: PLACE_ZOOM, rooms = roomsOf(place.uri).takeIf { shown?.place?.uri == place.uri })
     }
-    // A track opened from a file: the map fits it once per opening, above its card, and a tapped
-    // place closes so the card shows. Saved, as for a link's place, so returning from Settings or
-    // recreating the activity keeps where the user has moved the map since. The fit waits (a frame or
-    // two) for this opening's card to be laid out, so it fits above the card as tall as it is at the
-    // phone's font size; a card that does not show in time gets the fit for one at the usual size.
-    var trackFittedAt by rememberSaveable { mutableLongStateOf(0L) }
-    LaunchedEffect(track?.openedAt) {
-        val fit = trackFit(track?.openedAt, trackFittedAt)
-        trackFittedAt = fit.fittedAt
-        val opened = track?.takeIf { fit.now } ?: return@LaunchedEffect
-        tapped = null
-        // Counted as fitted already: a rotation in these frames leaves the map where it is, as a pick's
-        // move cut short does.
-        val cover = trackCardCover(opened.openedAt, snapshotFlow { CardLaidOut(trackCardPlacedFor, cardCover) })
-        mapState.animateCameraToBounds(trackBounds(opened.track), CameraFit(fitPadding = trackFitPadding(mapState.viewport?.size, cover)))
-    }
     // A picked search result: the map moves to it, the same way, once per pick (SearchState.pickToMoveTo):
     // going back to its card or coming back from Settings keeps where the user has moved the map since.
     // Leaving the card (Back, the bar, a pin, a link) stops a move still waiting for the page's room.
@@ -833,13 +817,45 @@ fun MapRoute(
         onShown = onUpdatePromptShown,
     )
     val haptics = LocalHapticFeedback.current
+    // Guidance follows the user and the area picker frames its area: neither leaves the map to a track.
+    val mapTaken = guidance != null || areaPicker != null
+    // A track opened from a file: the map fits it once per opening, above its card, and search and the
+    // open place (tapped, picked or a link's) close so the card shows. Saved, as for a link's place, so
+    // returning from Settings or recreating the activity keeps where the user has moved the map since.
+    // The fit waits (a frame or two) for this opening's card to be laid out, so it fits above the card
+    // as tall as it is at the phone's font size; a card that does not show in time gets the fit for one
+    // at the usual size. While guidance or the area picker has the map, all of it waits for the map to
+    // be free (trackFit): closing the place guidance leads to would end the guidance.
+    var trackFittedAt by rememberSaveable { mutableLongStateOf(0L) }
+    LaunchedEffect(track?.openedAt, mapTaken) {
+        val fit = trackFit(track?.openedAt, trackFittedAt, mapTaken)
+        trackFittedAt = fit.fittedAt
+        val opened = track?.takeIf { fit.now } ?: return@LaunchedEffect
+        search?.controller?.close()
+        onClosePlace()
+        tapped = null
+        // Counted as fitted already: a rotation in these frames leaves the map where it is, as a pick's
+        // move cut short does.
+        val cover = trackCardCover(opened.openedAt, snapshotFlow { CardLaidOut(trackCardPlacedFor, cardCover) })
+        mapState.animateCameraToBounds(trackBounds(opened.track), CameraFit(fitPadding = trackFitPadding(mapState.viewport?.size, cover)))
+    }
+    // A place or an area the user opens while the fit waits takes the map instead (fittedAtAfterOpening):
+    // it would end guidance, and the waiting fit would then close it again. Each open, show or close of a
+    // link's or Bookmarks place (also an Offline maps area's) grows the generation, each search pick the picks.
+    val openings = linkedPlace.generation to searchState?.picks
+    var openingsSeen by remember { mutableStateOf(openings) }
+    LaunchedEffect(openings) {
+        if (openings == openingsSeen) return@LaunchedEffect
+        openingsSeen = openings
+        trackFittedAt = fittedAtAfterOpening(track?.openedAt, trackFittedAt, mapTaken)
+    }
     // The track's card shows on a map with no place, search, guidance or area picker open on it.
     val trackCard =
         track?.takeIf {
             showsTrackCard(
                 placeOpen = placePage != null || selected != null || linkedPlace.opening || (place != null && !place.viewOnly),
                 searchOpen = searchOpen,
-                mapTaken = guidance != null || areaPicker != null,
+                mapTaken = mapTaken,
             )
         }
     SystemBack(enabled = trackCard != null) { onCloseTrack() }

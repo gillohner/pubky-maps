@@ -207,16 +207,33 @@ internal data class TrackFit(
  * No two openings share an [OpenTrack.openedAt], in one run or across runs, so a track opened in a new
  * process is fitted even when the map first composes with it open. With no track open, or the track
  * kept from an earlier run ([OpenTrack.KEPT], shown where the user left the map), nothing is fitted.
+ * While guidance or the area picker has the map ([mapTaken]), an opening waits, not yet fitted: guidance
+ * moves the camera back to the user and the picker frames its own area, so the track is fitted when the
+ * map is free again and its card shows.
  */
 internal fun trackFit(
     openedAt: Long?,
     fittedAt: Long,
+    mapTaken: Boolean = false,
 ): TrackFit =
     when (openedAt) {
         null, OpenTrack.KEPT -> TrackFit(now = false, fittedAt = 0)
         fittedAt -> TrackFit(now = false, fittedAt = fittedAt)
-        else -> TrackFit(now = true, fittedAt = openedAt)
+        else -> if (mapTaken) TrackFit(now = false, fittedAt = fittedAt) else TrackFit(now = true, fittedAt = openedAt)
     }
+
+/**
+ * The opening [trackFit] counts as fitted once the user opens a place or an area on the map (a link, a
+ * Bookmarks place, a search pick, an Offline maps area) while the fit of the track opened as [openedAt]
+ * waits for the map ([mapTaken]): that place takes the map, so the fit, and the closing of search and
+ * the open place that comes with it, is dropped; the track's card shows once the map is free. On a free
+ * map the fit is not waiting, and [fittedAt] stays.
+ */
+internal fun fittedAtAfterOpening(
+    openedAt: Long?,
+    fittedAt: Long,
+    mapTaken: Boolean,
+): Long = if (mapTaken && openedAt != null && openedAt != OpenTrack.KEPT) openedAt else fittedAt
 
 /**
  * Whether the track's card shows: on a map with no place open on it ([placeOpen]: its page, a search
