@@ -95,7 +95,7 @@ internal fun TrackProfileMark(point: GeoPoint) {
 
 /** A point marked on the profile of the track opened as [openedAt]: [fraction] of the way along it (0 to 1). */
 internal data class TrackMarkAt(
-    val openedAt: Int,
+    val openedAt: Long,
     val fraction: Double,
 )
 
@@ -172,7 +172,7 @@ internal fun keptTrackMark(
 internal val TrackMarkAtSaver =
     Saver<TrackMarkAt?, DoubleArray>(
         save = { mark -> mark?.let { doubleArrayOf(it.openedAt.toDouble(), it.fraction) } },
-        restore = { TrackMarkAt(it[0].toInt(), it[1]) },
+        restore = { TrackMarkAt(it[0].toLong(), it[1]) },
     )
 
 /**
@@ -198,19 +198,19 @@ internal fun trackBounds(track: Track): BoundingBox {
 /** Whether the map fits the track open now, and the opening it then counts as fitted. */
 internal data class TrackFit(
     val now: Boolean,
-    val fittedAt: Int,
+    val fittedAt: Long,
 )
 
 /**
  * Fits the track opened as [openedAt] (null: none open) once: not again while [fittedAt] (kept over a
- * return from Settings or a recreated activity) is that opening. With no track open, or the track
- * kept from an earlier run ([OpenTrack.KEPT], shown where the user left the map), the count starts
- * over, so a track opened after the process was stopped (its openings count from 1 again, the
- * activity keeps the old count) is fitted.
+ * return from Settings or a recreated activity, also after the process was stopped) is that opening.
+ * No two openings share an [OpenTrack.openedAt], in one run or across runs, so a track opened in a new
+ * process is fitted even when the map first composes with it open. With no track open, or the track
+ * kept from an earlier run ([OpenTrack.KEPT], shown where the user left the map), nothing is fitted.
  */
 internal fun trackFit(
-    openedAt: Int?,
-    fittedAt: Int,
+    openedAt: Long?,
+    fittedAt: Long,
 ): TrackFit =
     when (openedAt) {
         null, OpenTrack.KEPT -> TrackFit(now = false, fittedAt = 0)
@@ -231,7 +231,7 @@ internal fun showsTrackCard(
 
 /** The place card last laid out: the opening of the track it is the card of ([placedFor]), and the [cover] the map screen measured with it. */
 internal data class CardLaidOut(
-    val placedFor: Int,
+    val placedFor: Long,
     val cover: Dp?,
 )
 
@@ -241,7 +241,7 @@ internal data class CardLaidOut(
  * not its), or null when none comes within [TRACK_CARD_WAIT_MILLIS] (the card does not show).
  */
 internal suspend fun trackCardCover(
-    openedAt: Int,
+    openedAt: Long,
     laidOut: Flow<CardLaidOut>,
 ): Dp? =
     withTimeoutOrNull(TRACK_CARD_WAIT_MILLIS) {

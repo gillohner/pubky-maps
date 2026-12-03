@@ -8,10 +8,15 @@ import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import to.pubky.maps.links.GeoPoint
+import to.pubky.maps.map.trackFit
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertNotEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
+import kotlin.time.Clock
+import kotlin.time.Instant
 
 class TrackFilesTest {
     private val gpx =
@@ -20,10 +25,18 @@ class TrackFilesTest {
     private val unnamed =
         """<gpx><trk><trkseg><trkpt lat="1" lon="1"/><trkpt lat="1.01" lon="1"/></trkseg></trk></gpx>"""
 
+    /** The phone's clock, in milliseconds since 1970; a test moves it. */
+    private class TestClock(
+        var millis: Long = START,
+    ) : Clock {
+        override fun now(): Instant = Instant.fromEpochMilliseconds(millis)
+    }
+
     private fun TestScope.files(
         kept: KeptTrackStore? = null,
+        clock: Clock = TestClock(),
         reader: TrackReader,
-    ) = TrackFiles(reader, backgroundScope, parsing = StandardTestDispatcher(testScheduler), kept = kept)
+    ) = TrackFiles(reader, backgroundScope, parsing = StandardTestDispatcher(testScheduler), kept = kept, clock = clock)
 
     /** The phone's kept file, in memory; [reading] and [writing] hold a read or a write back until completed. */
     private class FakeKept(
@@ -76,6 +89,43 @@ class TrackFilesTest {
             files.open("content://a")
             runCurrent()
             val first = assertNotNull(files.state.value).openedAt
+            files.open("content://a")
+            runCurrent()
+            assertEquals(first + 1, files.state.value?.openedAt)
+        }
+
+    @Test
+    fun aTrackOpenedInANewRunIsNotTakenForTheOneFittedInTheLastRun() =
+        runTest(StandardTestDispatcher()) {
+            // The last run: a file opened and fitted; the activity keeps that opening in saved state.
+            val clock = TestClock()
+            val lastRun = files(clock = clock) { TrackFile.Read(null, gpx) }
+            lastRun.open("content://a")
+            runCurrent()
+            val fitted = trackFit(assertNotNull(lastRun.state.value).openedAt, fittedAt = 0)
+            assertTrue(fitted.now)
+
+            // The process was stopped. In the new one a file is read before the map first composes, so
+            // the map sees this opening first, with the last run's still saved as fitted.
+            clock.millis += 30_000
+            val newRun = files(clock = clock) { TrackFile.Read(null, gpx) }
+            newRun.open("content://b")
+            runCurrent()
+            val opening = assertNotNull(newRun.state.value).openedAt
+            assertNotEquals(fitted.fittedAt, opening)
+            assertTrue(trackFit(opening, fitted.fittedAt).now)
+        }
+
+    @Test
+    fun openingsStillChangeWhenThePhonesClockGoesBack() =
+        runTest(StandardTestDispatcher()) {
+            val clock = TestClock()
+            val files = files(clock = clock) { TrackFile.Read(null, gpx) }
+            files.open("content://a")
+            runCurrent()
+            val first = assertNotNull(files.state.value).openedAt
+            assertEquals(START, first)
+            clock.millis -= 60_000
             files.open("content://a")
             runCurrent()
             assertEquals(first + 1, files.state.value?.openedAt)
@@ -244,7 +294,7 @@ class TrackFilesTest {
             opening.complete(Unit)
             runCurrent()
             assertEquals("new", files.state.value?.title)
-            assertEquals(1, files.state.value?.openedAt)
+            assertEquals(START, files.state.value?.openedAt)
             assertEquals("new.gpx", kept.file?.name)
         }
 
@@ -331,3 +381,6 @@ class TrackFilesTest {
             assertNull(kept.file)
         }
 }
+
+/** The clock's milliseconds when a test starts: 2025-11-24, long after 0 ([OpenTrack.KEPT]). */
+private const val START = 1_764_000_000_000L

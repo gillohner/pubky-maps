@@ -19,6 +19,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlin.time.Clock
 
 /** What reading a file another app handed over gave. */
 sealed interface TrackFile {
@@ -46,14 +47,16 @@ data class OpenTrack(
     /** Its name, else the file's name without `.gpx`, else "Track" ("Waypoints" for a file of waypoints only). */
     val title: String,
     /**
-     * Changes with every track opened: the map fits each one once, also the same file opened again.
+     * Changes with every track opened, also from one run of the app to the next: the map fits each one
+     * once, also the same file opened again, and a track opened after the process was stopped is never
+     * taken for the one the map fitted before (the activity keeps that one's opening in saved state).
      * [KEPT] for a track shown again from the phone, which the map does not fit.
      */
-    val openedAt: Int,
+    val openedAt: Long,
 ) {
     companion object {
         /** The [openedAt] of a track kept from an earlier run: shown where the user left the map. */
-        const val KEPT = 0
+        const val KEPT = 0L
     }
 }
 
@@ -69,6 +72,7 @@ class TrackFiles(
     private val scope: CoroutineScope,
     private val parsing: CoroutineDispatcher = Dispatchers.Default,
     private val kept: KeptTrackStore? = null,
+    private val clock: Clock = Clock.System,
 ) {
     private val _state = MutableStateFlow<OpenTrack?>(null)
 
@@ -82,7 +86,9 @@ class TrackFiles(
     val messages: Flow<String> = _messages.receiveAsFlow()
 
     private var job: Job? = null
-    private var opened = 0
+
+    /** The last opening's [OpenTrack.openedAt]: the clock's milliseconds then, or one more than the one before. */
+    private var opened = OpenTrack.KEPT
 
     /** Files opened and tracks closed so far: a kept track read after one of them does not cover it. */
     private var asked = 0
@@ -128,7 +134,7 @@ class TrackFiles(
                             if (track == null) {
                                 NO_TRACK
                             } else {
-                                opened++
+                                opened = maxOf(opened + 1, clock.now().toEpochMilliseconds())
                                 onShown()
                                 keptTrack = null
                                 _state.value = OpenTrack(track, titleOf(track, file.name), opened)

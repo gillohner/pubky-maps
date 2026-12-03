@@ -301,10 +301,11 @@ class TrackLineTest {
 
     @Test
     fun aTrackOpenedAfterTheProcessWasStoppedIsFitted() {
-        // The activity kept "1 fitted"; the new process has no track yet, then opens its own first one.
+        // The activity kept "1 fitted"; the new process has no track yet, then opens one (its openings
+        // never repeat the last run's: TrackFilesTest).
         val none = trackFit(openedAt = null, fittedAt = 1)
         assertEquals(TrackFit(now = false, fittedAt = 0), none)
-        assertEquals(TrackFit(now = true, fittedAt = 1), trackFit(openedAt = 1, fittedAt = none.fittedAt))
+        assertEquals(TrackFit(now = true, fittedAt = 2), trackFit(openedAt = 2, fittedAt = none.fittedAt))
     }
 
     @Test
