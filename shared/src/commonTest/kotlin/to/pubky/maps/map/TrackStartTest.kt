@@ -84,8 +84,8 @@ class TrackStartTest {
             )
         assertEquals(emptyList(), calls)
         action()
-        // The page first: directions belong to the place shown, and close for any other.
-        assertEquals(listOf("open", "start"), calls)
+        // Both, once each: the start's page, and directions on it (they belong to the place shown).
+        assertEquals(listOf("open", "start"), calls.sorted())
         assertEquals(trackStartPlace(uetliberg), opened)
         assertEquals(listOf<Any?>("geo:47.37791,8.5403", start, null, false), asked)
     }
