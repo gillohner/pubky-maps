@@ -104,6 +104,13 @@ The `emulator-smoke` job of `.github/workflows/android.yml` runs, in order: the 
 sign-in probe, the links, search, place, Pubky places and offline tests. Separate jobs run the
 Synonym-blocked test and the update probe.
 
+Before its first emulator step, each job that starts the emulator (also `release.yml`'s check of the
+published APK) installs the packages the emulator action would download (the emulator, the system
+image, the platform and build tools), with up to 3 tries 15 s apart (`scripts/ci/emulator_sdk.py`);
+the action then finds them installed. A try that failed prints a warning and sdkmanager's last lines.
+`scripts/ci/emulator-sdk-check.py` checks the tries and that every such job runs it first, for the API
+level, target and arch its emulator steps start.
+
 A failed emulator test saves the log as `logcat.txt` in the job's artifact and prints into the job
 log, in the group "The app's last log lines" (`scripts/ci/app_log.py`): the app's last log lines
 (StrictMode's reports left out), Android's last lines about its starts, and any app's ANR with its
