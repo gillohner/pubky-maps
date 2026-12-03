@@ -57,6 +57,7 @@ Format and how to add one: [README](README.md).
 
 - 2026-11-30 **An unhandled tap opens the nearest base point whose icon or name covers the tap's exact point, else the nearest touching the 12 dp box; a highlighted Pubky node within 12 dp competes by its point, and a tie goes to the Pubky place.** A tap on a name is often nearer the neighbour's icon, and a highlight whose ring is not laid out yet is covered by a neighbour's name.
 - 2026-12-03 **A tapped Pubky dot, bookmark badge or search pin finds its item by the uri its map feature carries, not by its position in the list.** The map draws a changed list a moment later, so a tap in between hit an old feature whose position named another item: on CI a dot tapped as the Schober became a highlight opened a Pubky place 670 m away (android run 47018493164).
+- 2026-12-03 **A Pubky dot still drawn after its place became a highlight opens that place; highlights by their point keep the 12 dp.** The dot reaches 16 dp along each axis from its point (19 dp at a corner), so a tap on its edge (anywhere on a way's dot: only nodes count by their point) opened the base map's neighbour or nothing. The old dot then takes the tap before a name under the finger, as any dot does; widening every highlight to the dot's reach would let a ring beat that name long after.
 
 ## Layers
 
