@@ -9,6 +9,7 @@ import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.headersOf
 import kotlinx.coroutines.test.runTest
+import to.pubky.maps.TestClock
 import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.links.OsmId
 import to.pubky.maps.links.OsmType
@@ -16,17 +17,9 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
 import kotlin.test.assertTrue
-import kotlin.time.Clock
 import kotlin.time.Duration.Companion.seconds
-import kotlin.time.Instant
 
 class HttpPlaceSearchTest {
-    private class FakeClock(
-        var now: Instant = Instant.fromEpochSeconds(1_800_000_000),
-    ) : Clock {
-        override fun now(): Instant = now
-    }
-
     private val json = headersOf(HttpHeaders.ContentType, "application/json")
     private val requests = ArrayList<String>()
     private val userAgents = ArrayList<String?>()
@@ -35,7 +28,7 @@ class HttpPlaceSearchTest {
     private fun search(
         photon: List<String>,
         pinakes: List<String>,
-        clock: FakeClock = FakeClock(),
+        clock: TestClock = TestClock(),
         behaviour: (host: String) -> String = { "ok" },
     ): HttpPlaceSearch {
         val engine =
@@ -115,7 +108,7 @@ class HttpPlaceSearchTest {
     @Test
     fun aServerThatSaidTooManyRequestsIsLeftAloneForItsRetryAfter() =
         runTest {
-            val clock = FakeClock()
+            val clock = TestClock()
             var busy = true
             val s =
                 search(emptyList(), listOf("https://busy.test", "https://spare.test"), clock) {

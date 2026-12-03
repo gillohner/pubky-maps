@@ -28,18 +28,17 @@ import to.pubky.maps.place.ViewTag
 import to.pubky.maps.place.mergeResourceViews
 import to.pubky.maps.place.parseMapPlaces
 import to.pubky.maps.place.parseNexusResourceViews
+import to.pubky.maps.schedulerClock
 import to.pubky.maps.search.SourceAnswer
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
-import kotlin.time.Clock
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.days
 import kotlin.time.Duration.Companion.hours
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
-import kotlin.time.Instant
 
 /** Pinakes' places of any box: [perPage] places a page, [pages] pages. */
 private class PinakesPlaces : PlaceData {
@@ -180,12 +179,6 @@ private class MemoryStore : OfflinePubkyStore {
     override fun socialOf(uris: List<String>): KeptSocial? = error("not used")
 }
 
-private class TestClock(
-    val scope: TestScope,
-) : Clock {
-    override fun now() = Instant.fromEpochMilliseconds(1_800_000_000_000 + scope.testScheduler.currentTime)
-}
-
 @OptIn(ExperimentalCoroutinesApi::class)
 class OfflinePubkyPlacesTest {
     private val zurich = AreaBounds(west = 8.51, south = 47.36, east = 8.56, north = 47.39)
@@ -222,7 +215,7 @@ class OfflinePubkyPlacesTest {
             store = running.store,
             scope = CoroutineScope(coroutineContext + job),
             unmetered = { running.unmetered },
-            clock = TestClock(this),
+            clock = schedulerClock(),
             io = StandardTestDispatcher(testScheduler),
         ).start()
         try {
@@ -619,7 +612,7 @@ class OfflinePubkyPlacesTest {
                 store = store,
                 scope = CoroutineScope(coroutineContext + job),
                 unmetered = { true },
-                clock = TestClock(this),
+                clock = schedulerClock(),
                 io = StandardTestDispatcher(testScheduler),
             ).start()
             advanceTimeBy(10.seconds)

@@ -14,6 +14,7 @@ import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import to.pubky.maps.TestClock
 import to.pubky.maps.config.AppSettings
 import to.pubky.maps.config.ServerEntry
 import to.pubky.maps.config.Service
@@ -23,9 +24,7 @@ import to.pubky.maps.links.GeoPoint
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
-import kotlin.time.Clock
 import kotlin.time.Duration.Companion.seconds
-import kotlin.time.Instant
 
 class NoteControllerTest {
     private val target = NoteTarget(GeoPoint(47.3722, 8.5446), "Conditorei Schober")
@@ -96,10 +95,7 @@ class NoteControllerTest {
         }
     }
 
-    private val at =
-        object : Clock {
-            override fun now() = Instant.fromEpochMilliseconds(1_000)
-        }
+    private val at = TestClock(1_000)
 
     private fun TestScope.controller(
         notes: OsmNotes,

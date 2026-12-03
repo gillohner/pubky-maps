@@ -7,6 +7,7 @@ import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import to.pubky.maps.TestClock
 import to.pubky.maps.place.PlaceRef
 import to.pubky.maps.place.PlaceSource
 import to.pubky.maps.place.formatCoordinate
@@ -18,16 +19,8 @@ import kotlin.test.assertNotEquals
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.time.Clock
-import kotlin.time.Instant
 
 class LinkedPlacesTest {
-    /** The phone's clock, in milliseconds since 1970; a test moves it. */
-    private class TestClock(
-        var millis: Long = START,
-    ) : Clock {
-        override fun now(): Instant = Instant.fromEpochMilliseconds(millis)
-    }
-
     private fun TestScope.linkedPlaces(
         links: MapLinks,
         clock: Clock = TestClock(),
@@ -67,7 +60,7 @@ class LinkedPlacesTest {
             places.open("geo:52.51,13.39", emptyList())
             runCurrent()
             val shown = places.state.value.placedAt
-            assertEquals(START, shown)
+            assertEquals(TestClock.START, shown)
             // The clock goes back before the core's answer moves the point, and before the next link.
             clock.millis -= 60_000
             links.gate!!.complete(Unit)
@@ -359,6 +352,3 @@ class LinkedPlacesTest {
         assertEquals("180", formatCoordinate(180.0))
     }
 }
-
-/** The clock's milliseconds when a test starts: 2025-11-24, long after 0 (the map's "moved to nothing yet"). */
-private const val START = 1_764_000_000_000L
