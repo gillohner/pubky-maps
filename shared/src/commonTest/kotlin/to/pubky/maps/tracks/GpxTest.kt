@@ -8,6 +8,11 @@ import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import kotlin.time.Duration.Companion.days
+import kotlin.time.Duration.Companion.hours
+import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.minutes
+import kotlin.time.Duration.Companion.seconds
 
 class GpxTest {
     /** A GPX 1.1 file as Garmin Connect, Strava and OsmAnd write it. */
@@ -235,6 +240,123 @@ class GpxTest {
         val gpx = "<gpx><metadata><name>$name</name></metadata>$points</gpx>"
         // Quadratic, this took hours; linear, well under a second.
         assertEquals(name, Gpx.read(gpx)?.name)
+    }
+
+    /** A GPX file of one track whose segments have points at these times, a point without one where null. */
+    private fun withTimes(vararg segments: List<String?>): String {
+        val parts =
+            segments.joinToString("") { times ->
+                val points =
+                    times.withIndex().joinToString("") { (i, time) ->
+                        val at = time?.let { "<time>$it</time>" }.orEmpty()
+                        """<trkpt lat="47.${i + 10}" lon="8.5">$at</trkpt>"""
+                    }
+                "<trkseg>$points</trkseg>"
+            }
+        return "<gpx><trk>$parts</trk></gpx>"
+    }
+
+    @Test
+    fun aRecordedTracksTimesGiveHowLongItTook() {
+        val track = assertNotNull(Gpx.read(withTimes(listOf("2026-11-30T09:00:00Z", "2026-11-30T10:15:00Z", "2026-11-30T12:20:30Z"))))
+        assertEquals(3.hours + 20.minutes + 30.seconds, track.duration)
+        // A time on the first point only (and the file's own in its metadata): none to count from.
+        assertNull(assertNotNull(Gpx.read(recorded)).duration)
+    }
+
+    @Test
+    fun aRoutesTimesCountTooAndTheFilesOwnTimeNot() {
+        val gpx =
+            """
+            <gpx><metadata><time>2026-11-30T06:00:00Z</time></metadata>
+            <rte><name>Planned</name><time>2026-11-30T05:00:00Z</time>
+              <rtept lat="47.1" lon="8.1"><time>2026-11-30T09:00:00Z</time></rtept>
+              <rtept lat="47.2" lon="8.2"><time>2026-11-30T09:50:00Z</time></rtept>
+            </rte></gpx>
+            """.trimIndent()
+        assertEquals(50.minutes, Gpx.read(gpx)?.duration)
+    }
+
+    @Test
+    fun aTimeLeftOpenEndsWithItsPoint() {
+        val gpx =
+            """
+            <gpx><trk><trkseg>
+              <trkpt lat="47.1" lon="8.1"><time>2026-11-30T09:00:00Z</trkpt>
+              <trkpt lat="47.2" lon="8.2"><time>2026-11-30T09:10:00Z</time></trkpt>
+            </trkseg></trk></gpx>
+            """.trimIndent()
+        assertEquals(10.minutes, Gpx.read(gpx)?.duration)
+    }
+
+    @Test
+    fun eachPartsTimeIsAddedAndTheGapBetweenThemIsNone() {
+        val morning = listOf("2026-11-30T09:00:00Z", "2026-11-30T10:00:00Z")
+        val afternoon = listOf("2026-11-30T14:00:00Z", "2026-11-30T14:45:00Z")
+        assertEquals(1.hours + 45.minutes, Gpx.read(withTimes(morning, afternoon))?.duration)
+    }
+
+    @Test
+    fun timesReadWithFractionsOffsetsOrNoZone() {
+        // Fractions of a second (Strava), an offset (Komoot), no zone at all (some loggers): read as UTC.
+        val fractions = withTimes(listOf("2026-11-30T09:00:00.250Z", "2026-11-30T09:30:00.750Z"))
+        assertEquals(30.minutes + 500.milliseconds, Gpx.read(fractions)?.duration)
+        val offsets = withTimes(listOf("2026-11-30T10:00:00+01:00", "2026-11-30T09:40:00Z"))
+        assertEquals(40.minutes, Gpx.read(offsets)?.duration)
+        val noZone = withTimes(listOf(" 2026-11-30T09:00:00 ", "2026-11-30t11:00:00"))
+        assertEquals(2.hours, Gpx.read(noZone)?.duration)
+        val behindUtc = withTimes(listOf("2026-11-30T09:00:00-05:00", "2026-11-30T15:00:00Z"))
+        assertEquals(1.hours, Gpx.read(behindUtc)?.duration)
+        // No time of day, or not a time at all: none.
+        assertNull(Gpx.time("2026-11-30"))
+        assertNull(Gpx.time("2026-11-30T25:00:00Z"))
+        assertNull(Gpx.time(""))
+    }
+
+    @Test
+    fun aPointWithoutATimeIsLeftOutAndTheFirstAndLastCount() {
+        val track = withTimes(listOf(null, "2026-11-30T09:00:00Z", "later", null, "2026-11-30T09:20:00Z", null))
+        assertEquals(20.minutes, Gpx.read(track)?.duration)
+    }
+
+    @Test
+    fun withoutTimesOnEveryPartHowLongItTookIsUnknown() {
+        val timed = listOf("2026-11-30T09:00:00Z", "2026-11-30T10:00:00Z")
+        // A planned route has no times.
+        assertNull(Gpx.read(withTimes(listOf(null, null)))?.duration)
+        // One part with times does not stand for the track.
+        assertNull(Gpx.read(withTimes(timed, listOf("2026-11-30T11:00:00Z", null)))?.duration)
+        assertNull(Gpx.read(withTimes(timed, listOf(null, null)))?.duration)
+        // A file of waypoints only took no time, whatever its waypoints' times.
+        val waypoints =
+            """<gpx><wpt lat="47.1" lon="8.1"><time>2026-11-30T09:00:00Z</time></wpt><wpt lat="47.2" lon="8.2"><time>2026-11-30T10:00:00Z</time></wpt></gpx>"""
+        assertNull(assertNotNull(Gpx.read(waypoints)).duration)
+    }
+
+    @Test
+    fun timesGoingBackOrSpanningMoreThanAWeekAreNoDuration() {
+        assertNull(Gpx.read(withTimes(listOf("2026-11-30T10:00:00Z", "2026-11-30T09:00:00Z")))?.duration)
+        assertNull(Gpx.read(withTimes(listOf("2026-11-30T10:00:00Z", "2026-11-30T10:00:00Z")))?.duration)
+        // A receiver's first fix with a date 1024 weeks back (the GPS week rolling over).
+        assertNull(Gpx.read(withTimes(listOf("2007-04-16T09:00:00Z", "2026-11-30T10:00:00Z")))?.duration)
+        assertEquals(7.days, Gpx.read(withTimes(listOf("2026-11-23T09:00:00Z", "2026-11-30T09:00:00Z")))?.duration)
+    }
+
+    @Test
+    fun onlyAPointsOwnFirstTimeCounts() {
+        val gpx =
+            """
+            <gpx><trk><trkseg>
+              <trkpt lat="47.1" lon="8.1"><ele>400</ele><time>2026-11-30T09:00:00Z</time><time>2026-11-30T08:00:00Z</time></trkpt>
+              <trkpt lat="47.2" lon="8.2"><extensions><time>2026-11-30T23:00:00Z</time></extensions></trkpt>
+              <trkpt lat="91" lon="8.4"><time>2026-11-30T22:00:00Z</time></trkpt>
+              <trkpt lat="47.3" lon="8.3"><time>2026-11-30T09:30:00Z</time><ele>450</ele></trkpt>
+            </trkseg></trk></gpx>
+            """.trimIndent()
+        val track = assertNotNull(Gpx.read(gpx))
+        assertEquals(30.minutes, track.duration)
+        // A point's time before or after its height leaves the height read.
+        assertEquals(Climb(up = 50.0, down = 0.0), track.climb)
     }
 
     /** A GPX file of one track whose segments have points at these heights, a point without one where null. */

@@ -23,11 +23,13 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import to.pubky.maps.routing.RoutingIcons
+import to.pubky.maps.routing.durationText
 import to.pubky.maps.search.formatDistance
 import to.pubky.maps.ui.AppIcons
 import to.pubky.maps.ui.LabelIcon
 import to.pubky.maps.ui.MapSurfaces
 import kotlin.math.roundToInt
+import kotlin.time.Duration
 
 /** The widest the card gets; on a tablet it stays a card instead of a banner, as the place card. */
 private val MaxCardWidth = 560.dp
@@ -125,7 +127,8 @@ internal fun showsClimb(track: Track): Boolean =
 internal fun closeLabel(track: Track): String = if (track.lines.isEmpty()) "Close waypoints" else "Close track"
 
 /**
- * "Track · 12 km", how many parts when it has more than one ("in 3 parts"), how far it goes up and
+ * "Track · 12 km", how many parts when it has more than one ("in 3 parts"), how long it took when the
+ * file has the times ("· 3 h 20 min", from its points' times; [spoken]: "3 hours 20 minutes"), how far it goes up and
  * down when the file has the heights ("· ↑ 450 m ↓ 430 m"; [spoken] for TalkBack: "450 m up, 430 m
  * down") and its waypoints ("· 4 waypoints"; "· 1000 of 1234 waypoints shown" for a file of more than
  * [Gpx.MAX_WAYPOINTS]); a file of waypoints only says how many ("4 waypoints").
@@ -162,6 +165,11 @@ internal fun trackFacts(
     if (parts == 0) return waypoints.orEmpty()
     val length = "Track$separator${formatDistance(track.length)}"
     val line = if (parts > 1) "$length in $parts parts" else length
+    // No-break spaces: a line that wraps keeps "1 h 35 min" together.
+    val took =
+        track.duration?.let {
+            if (spoken) spokenDuration(it) else durationText(it.inWholeSeconds.toDouble()).replace(' ', '\u00A0')
+        }
     val climb =
         track.climb?.takeIf { showsClimb(track) }?.let {
             val up = it.up.roundToInt()
@@ -169,5 +177,19 @@ internal fun trackFacts(
             // No-break spaces: a line that wraps keeps an arrow with its height.
             if (spoken) "$up m up, $down m down" else "↑\u00A0$up\u00A0m ↓\u00A0$down\u00A0m"
         }
-    return listOfNotNull(line, climb, waypoints).joinToString(separator)
+    return listOfNotNull(line, took, climb, waypoints).joinToString(separator)
+}
+
+/** "3 hours 20 minutes", "1 hour", "45 minutes": [durationText]'s rounding, in words for TalkBack. */
+internal fun spokenDuration(duration: Duration): String {
+    val minutes = (duration.inWholeSeconds / 60.0).roundToInt().coerceAtLeast(1)
+    val hours = minutes / 60
+    val rest = minutes % 60
+    val hoursText = if (hours == 1) "1 hour" else "$hours hours"
+    val minutesText = if (rest == 1) "1 minute" else "$rest minutes"
+    return when {
+        hours == 0 -> minutesText
+        rest == 0 -> hoursText
+        else -> "$hoursText $minutesText"
+    }
 }

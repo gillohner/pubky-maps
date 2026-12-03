@@ -19,6 +19,8 @@ import to.pubky.maps.tracks.OpenTrack
 import to.pubky.maps.tracks.Track
 import to.pubky.maps.tracks.TrackCard
 import to.pubky.maps.tracks.Waypoint
+import kotlin.time.Duration.Companion.hours
+import kotlin.time.Duration.Companion.minutes
 
 /**
  * Screenshots of the map with a track opened from a GPX file (phone 412x915 dp, tablet 1280x800 dp,
@@ -96,7 +98,7 @@ class TrackScreenshotTest {
             highest = 869.0,
         )
 
-    /** Zürich HB up to Uto Kulm, about 4 km, in two parts (a break in the recording), with its heights. */
+    /** Zürich HB up to Uto Kulm, about 4 km, in two parts (a break in the recording), with its heights and times. */
     private val uetliberg =
         OpenTrack(
             track =
@@ -110,6 +112,8 @@ class TrackScreenshotTest {
                     // From the station's 408 m up to Uto Kulm's 869 m.
                     climb = Climb(up = 468.0, down = 7.0),
                     profile = uetlibergProfile,
+                    // As recorded, the break not counted.
+                    duration = 1.hours + 35.minutes,
                 ),
             title = "Uetliberg & Felsenegg",
             openedAt = 1,

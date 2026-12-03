@@ -7,7 +7,7 @@ a ride a friend sent, a route planned on a website, the places of a trip.
 
 - Open a `.gpx` file from a file manager, a browser's downloads or a messenger, and pick Pubky Maps.
 - Share a GPX file to Pubky Maps from another app's Share menu.
-- See the track's name, its length, how far it climbs and descends and its elevation profile in
+- See the track's name, its length, how long a recorded track took, how far it climbs and descends and its elevation profile in
   its card; tap **X** (TalkBack: "Close track", "Close waypoints" for a file of waypoints only) or
   Back to close it.
 - Touch or drag along the elevation profile (with TalkBack: swipe up or down on it) to see where
@@ -50,7 +50,8 @@ a ride a friend sent, a route planned on a website, the places of a trip.
   and asks for a route there from your location or the start you chose, as Directions on that page
   would. Closing the page brings the track's card back. A file of waypoints only has no such button.
 - The card shows the track's name, its length ("Track · 12 km", "in 3 parts" when it has more than
-  one), how far it goes up and down when the file has its heights ("↑ 450 m ↓ 430 m"; TalkBack says
+  one), how long it took when the file has its times ("3 h 20 min"; TalkBack says "3 hours 20
+  minutes"), how far it goes up and down when the file has its heights ("↑ 450 m ↓ 430 m"; TalkBack says
   "450 m up, 430 m down"), its waypoints ("· 4 waypoints"; "4 waypoints" alone for a file of waypoints only;
   "1000 of 1234 waypoints shown" for a file of more than the map shows) and "From a
   GPX file". The name is the file's own (`metadata/name`), else its first track's or route's, else
@@ -89,12 +90,18 @@ a ride a friend sent, a route planned on a website, the places of a trip.
   and the file's waypoints (`wpt`) with their names and descriptions, the first 1,000 of them (the
   card counts the rest), and
   the first of a waypoint's links (GPX 1.1 `link href`, GPX 1.0 `url`) that is an OpenStreetMap
-  place's address. Times, waypoints' heights, symbols, other links and extensions are not read.
+  place's address. Waypoints' heights and times, symbols, other links and extensions are not read.
 - The climb comes from the points' heights (`ele`, the first of each point, between -500 and
   9,000 m). A height counts once it is 5 m or more above or below the last one counted, so a
   recording's jitter of a few metres adds nothing. Each part is counted on its own, the gaps
   between them are no climb. A point without a height is skipped; a part with fewer than two
   heights leaves the climb out, and so does a track that neither climbs nor descends.
+- How long a track took comes from its points' times (`time`, the first of each point): from the
+  first time of each part to its last, the parts added, the gaps between them not counted (a break
+  in the recording). A time without a zone is read as UTC. It shows only when every part has two
+  times or more, its last after its first and at most 7 days after it (a GPS receiver's first fix
+  with a wrong date would read as years). Most planned routes have no times and show none; one whose
+  app wrote the times it expects (Komoot, gpx.studio) shows how long those say.
 - The profile is drawn from the same heights at 100 even steps along the track: each step the mean
   of the heights read in it, else the height between the points around it. Its lowest and highest
   heights are the lowest and highest read, so a short peak a step's mean flattens is still named.

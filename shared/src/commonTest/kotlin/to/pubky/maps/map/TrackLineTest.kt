@@ -27,6 +27,9 @@ import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import kotlin.time.Duration.Companion.hours
+import kotlin.time.Duration.Companion.minutes
+import kotlin.time.Duration.Companion.seconds
 
 class TrackLineTest {
     @Test
@@ -151,6 +154,23 @@ class TrackLineTest {
         assertEquals("1000\u00A0of\u00A01001 waypoints shown", trackFacts(Track(null, emptyList(), shown, waypointsInFile = 1001)))
         // All of them shown: just how many.
         assertEquals("1000 waypoints", trackFacts(Track(null, emptyList(), shown)))
+    }
+
+    @Test
+    fun theCardSaysHowLongARecordedTrackTook() {
+        val line = listOf(GeoPoint(0.0, 0.0), GeoPoint(0.0, 0.1))
+        val point = Waypoint(null, GeoPoint(0.0, 0.05))
+        val hike = Track(null, listOf(line), listOf(point), Climb(up = 452.0, down = 452.0), duration = 3.hours + 20.minutes + 20.seconds)
+        assertEquals("Track · 11 km · 3\u00A0h\u00A020\u00A0min · ↑\u00A0452\u00A0m ↓\u00A0452\u00A0m · 1 waypoint", trackFacts(hike))
+        assertEquals("Track, 11 km, 3 hours 20 minutes, 452 m up, 452 m down, 1 waypoint", trackFacts(hike, spoken = true))
+        val parts = Track(null, listOf(line, line), duration = 1.hours + 29.seconds)
+        assertEquals("Track · 22 km in 2 parts · 1\u00A0h", trackFacts(parts))
+        assertEquals("Track, 22 km in 2 parts, 1 hour", trackFacts(parts, spoken = true))
+        // Under a minute says a minute, as a route's time.
+        assertEquals("Track · 11 km · 1\u00A0min", trackFacts(Track(null, listOf(line), duration = 20.seconds)))
+        assertEquals("Track, 11 km, 1 minute", trackFacts(Track(null, listOf(line), duration = 20.seconds), spoken = true))
+        assertEquals("Track, 11 km, 2 hours 1 minute", trackFacts(Track(null, listOf(line), duration = 121.minutes), spoken = true))
+        assertEquals("Track, 11 km, 45 minutes", trackFacts(Track(null, listOf(line), duration = 45.minutes), spoken = true))
     }
 
     @Test
