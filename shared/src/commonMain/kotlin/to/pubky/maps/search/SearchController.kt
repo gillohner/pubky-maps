@@ -262,6 +262,12 @@ class SearchController(
      */
     private var marksListedFor: SearchArea? = null
 
+    /**
+     * The query whose plus code [placeNearTown] placed near a town from the offline maps, Photon not
+     * answering: the point is shown, but Photon's answer is a failure, so Search asks it again.
+     */
+    private var placedWithoutPhoton: String? = null
+
     private fun cancelSearch() {
         submitJob?.cancel()
         searchJob?.cancel()
@@ -334,11 +340,12 @@ class SearchController(
         _state.update { it.copy(mode = SearchMode.Results) }
         val current = state.value
         // Only a full answer counts: Search asks a source again that failed (the connection may be back).
-        // A plus code's town is answered once its point is shown.
+        // A plus code's town is answered once its point is shown, but not one placed by the offline maps
+        // while Photon failed.
         val haveAnswer =
             current.resultsAreCurrent &&
                 if (plusCodeNearTown(searchText) != null) {
-                    current.results.isNotEmpty()
+                    current.results.isNotEmpty() && placedWithoutPhoton != current.resultsQuery
                 } else {
                     current.photon == SourceState.Answered && current.pinakes == SourceState.Answered
                 }
@@ -837,6 +844,9 @@ class SearchController(
         val places = if (answer is SourceAnswer.Unreachable) searchOffline(near.town, area) else null
         val named = if (typing) near.town.substringBefore(',').trim() else null
         val point = townPoint(answer.valueOrEmpty(), places.orEmpty(), named)?.let(near::placedNear)
+        if (point != null && state.value.stillFor(query)) {
+            placedWithoutPhoton = query.takeIf { answer is SourceAnswer.Unreachable }
+        }
         _state.update {
             when {
                 !it.stillFor(query) -> {
