@@ -100,14 +100,3 @@ private fun metres(height: Double): String = "${height.roundToInt()} m"
 /** What TalkBack reads for the chart: "Elevation profile, lowest 408 m, highest 869 m". */
 internal fun profileDescription(profile: ElevationProfile): String =
     "Elevation profile, lowest ${profile.lowest.roundToInt()} m, highest ${profile.highest.roundToInt()} m"
-
-/**
- * The profile the card draws: the track's, when its card names a climb (a track that neither goes
- * up nor down by a metre has a flat line to show).
- */
-internal fun shownProfile(track: Track): ElevationProfile? = track.profile?.takeIf { showsClimb(track) }
-
-/** Whether the card names the track's climb: it has one and goes up or down by a metre or more. */
-internal fun showsClimb(track: Track): Boolean =
-    track.lines.isNotEmpty() &&
-        track.climb.let { it != null && (it.up.roundToInt() != 0 || it.down.roundToInt() != 0) }

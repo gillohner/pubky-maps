@@ -218,13 +218,13 @@ private class GpxReader : XmlHandler {
         }
         var along = lengthKept
         var point = 0
-        for ((index, height) in heightPoints.zip(heights)) {
-            while (point < index) {
+        for (i in heights.indices) {
+            while (point < heightPoints[i]) {
                 along += distanceMeters(kept[point], kept[point + 1])
                 point++
             }
             profileAt.add(along)
-            profileHeights.add(height)
+            profileHeights.add(heights[i])
         }
         lengthKept += kept.zipWithNext { a, b -> distanceMeters(a, b) }.sum()
     }

@@ -8,8 +8,8 @@ a ride a friend sent, a route planned on a website, the places of a trip.
 - Open a `.gpx` file from a file manager, a browser's downloads or a messenger, and pick Pubky Maps.
 - Share a GPX file to Pubky Maps from another app's Share menu.
 - See the track's name, its length, how far it climbs and descends and its elevation profile in
-  its card; tap **X** (TalkBack: "Close track", "Close
-  waypoints" for a file of waypoints only) or Back to close it.
+  its card; tap **X** (TalkBack: "Close track", "Close waypoints" for a file of waypoints only) or
+  Back to close it.
 - Tap a waypoint to open its page: its name from the file, its coordinates, Directions, Bookmark.
 - Tap **Directions to start** on the track's card to get a route to where the track begins.
 
@@ -42,7 +42,7 @@ a ride a friend sent, a route planned on a website, the places of a trip.
 - Under the climb, the elevation profile: how high the track is from its start (left) to its end
   (right), a purple line filled below, between its lowest height (bottom line) and its highest (top
   line), both named at its right ("869 m", "408 m"). TalkBack reads it as "Elevation profile, lowest
-  408 m, highest 869 m". It shows when the card names a climb; the parts are drawn one after the
+  408 m, highest 869 m". It shows when the card names a climb and the track has a length; the parts are drawn one after the
   other, as the gaps between them are no length.
 - A place you tap, a search or directions show over the track; the track's card comes back when they
   close. The line stays until you close the track or open another file.

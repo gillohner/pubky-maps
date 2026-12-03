@@ -69,7 +69,7 @@ class TrackCardTest {
         compose.onAllNodesWithText("Directions to start").assertCountEquals(0)
     }
 
-    private val profile = ElevationProfile(heights = List(100) { 408.0 + it * 4.6 }, lowest = 408.0, highest = 869.0)
+    private val profile = ElevationProfile(heights = List(100) { 408.0 + it * (461.0 / 99) }, lowest = 408.0, highest = 869.0)
 
     @Test
     fun talkBackReadsTheProfilesLowestAndHighestHeight() {
