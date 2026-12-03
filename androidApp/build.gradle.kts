@@ -137,6 +137,59 @@ baselineProfile {
 }
 
 /**
+ * Fails when the ART profile or the startup profile a release build ships ([profiles], each
+ * variant's merged baseline-prof.txt and startup-prof.txt) has no rule for the app's own start
+ * ([startClass]): the committed profiles were lost, or a flavour stopped reading them. The
+ * libraries' rules alone would still make an ART profile, and R8 skips a missing startup profile,
+ * so the build would not fail on its own.
+ */
+abstract class CheckReleaseProfiles : DefaultTask() {
+    @get:InputFiles
+    @get:PathSensitive(PathSensitivity.RELATIVE)
+    abstract val profiles: ConfigurableFileCollection
+
+    @get:Input
+    abstract val startClass: Property<String>
+
+    @get:OutputFile
+    abstract val report: RegularFileProperty
+
+    @TaskAction
+    fun check() {
+        val files = profiles.files.filter { it.isFile && it.name in PROFILE_FILES }
+        val names = files.map { it.name }
+        for (name in PROFILE_FILES) {
+            if (names.count { it == name } != 2) throw GradleException("not two merged $name among $files")
+        }
+        val missing = files.filter { file -> file.useLines { lines -> lines.none { startClass.get() in it } } }
+        if (missing.isNotEmpty()) {
+            throw GradleException(
+                "a release profile has no rule for ${startClass.get()}: ${missing.joinToString()}; " +
+                    "commit the generated profiles (.github/workflows/baseline-profile.yml)",
+            )
+        }
+        report.get().asFile.writeText(files.joinToString("\n", postfix = "\n") { it.path })
+    }
+
+    private companion object {
+        val PROFILE_FILES = setOf("baseline-prof.txt", "startup-prof.txt")
+    }
+}
+
+val checkReleaseProfiles =
+    tasks.register<CheckReleaseProfiles>("checkReleaseProfiles") {
+        profiles.from(
+            tasks.named("mergeDirectReleaseArtProfile"),
+            tasks.named("mergeStoreReleaseArtProfile"),
+            tasks.named("mergeDirectReleaseStartupProfile"),
+            tasks.named("mergeStoreReleaseStartupProfile"),
+        )
+        startClass.set("Lto/pubky/maps/android/MainActivity;")
+        report.set(layout.buildDirectory.file("releaseProfiles/checked.txt"))
+    }
+// CHECK-HOOK-PENDING
+
+/**
  * Builds the Rust core (core/) for the app's ABIs with cargo-ndk (scripts/build-android.sh) into
  * [outputDir], which every variant packages as jniLibs. Needs ANDROID_NDK_HOME, cargo-ndk and the
  * Android rustup targets.

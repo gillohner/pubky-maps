@@ -76,3 +76,7 @@ dependencies {
     implementation(libs.androidx.uiautomator)
     implementation(libs.androidx.benchmark.macro.junit4)
 }
+
+// `check` compiles the generator, so a library or AGP update that breaks it fails on every branch
+// instead of at the next generation.
+tasks.named("check") { dependsOn("compileDirectNonMinifiedReleaseKotlin") }
