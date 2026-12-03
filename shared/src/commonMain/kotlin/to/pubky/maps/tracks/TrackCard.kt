@@ -2,10 +2,13 @@ package to.pubky.maps.tracks
 
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -18,8 +21,10 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import to.pubky.maps.routing.RoutingIcons
 import to.pubky.maps.search.formatDistance
 import to.pubky.maps.ui.AppIcons
+import to.pubky.maps.ui.LabelIcon
 import to.pubky.maps.ui.MapSurfaces
 
 /** The widest the card gets; on a tablet it stays a card instead of a banner, as the place card. */
@@ -27,13 +32,15 @@ private val MaxCardWidth = 560.dp
 
 /**
  * The card of a track opened from a GPX file, at the bottom of the map as a place's card: its name,
- * how long it is, where it came from, and Close.
+ * how long it is, where it came from, Close, and Directions to start when [onDirectionsToStart] is
+ * given (a track with a line, and routing in the app).
  */
 @Composable
 fun TrackCard(
     track: OpenTrack,
     onClose: () -> Unit,
     modifier: Modifier = Modifier,
+    onDirectionsToStart: (() -> Unit)? = null,
 ) {
     Surface(
         modifier = modifier.widthIn(max = MaxCardWidth).fillMaxWidth(),
@@ -68,9 +75,21 @@ fun TrackCard(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(end = 8.dp),
             )
+            // Filled, as Directions is on a place's card: the one thing to do with a hike from a file
+            // is to get to where it starts.
+            if (onDirectionsToStart != null) {
+                Button(onClick = onDirectionsToStart, modifier = Modifier.padding(top = 8.dp)) {
+                    LabelIcon(RoutingIcons.Directions)
+                    Spacer(Modifier.width(8.dp))
+                    Text(DIRECTIONS_TO_START)
+                }
+            }
         }
     }
 }
+
+/** The track card's button that routes to the track's first point. */
+internal const val DIRECTIONS_TO_START = "Directions to start"
 
 /** What Close says to TalkBack: "Close track", or "Close waypoints" for a file of waypoints only. */
 internal fun closeLabel(track: Track): String = if (track.lines.isEmpty()) "Close waypoints" else "Close track"

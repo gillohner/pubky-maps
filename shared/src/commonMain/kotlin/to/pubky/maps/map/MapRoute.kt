@@ -855,7 +855,13 @@ fun MapRoute(
                 }
 
                 trackCard != null -> {
-                    { TrackCard(trackCard, onClose = onCloseTrack) }
+                    {
+                        TrackCard(
+                            trackCard,
+                            onClose = onCloseTrack,
+                            onDirectionsToStart = trackStartDirections(trackCard, startDirections, ::openTapped),
+                        )
+                    }
                 }
 
                 else -> {

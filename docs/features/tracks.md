@@ -10,6 +10,7 @@ a ride a friend sent, a route planned on a website, the places of a trip.
 - See the track's name and length in its card; tap **X** (TalkBack: "Close track", "Close
   waypoints" for a file of waypoints only) or Back to close it.
 - Tap a waypoint to open its page: its name from the file, its coordinates, Directions, Bookmark.
+- Tap **Directions to start** on the track's card to get a route to where the track begins.
 
 ## How a track opens
 
@@ -24,6 +25,10 @@ a ride a friend sent, a route planned on a website, the places of a trip.
   place's pin.
 - A waypoint's page is a point of its own, as a dropped pin: "Waypoint" where a place's kind goes,
   named as the file names it, else by its coordinates. It is asked of no server.
+- **Directions to start** opens the first point of the file's first track or route as a page of its
+  own (the track's name, "Track start" where a place's kind goes, asked of no server, as a waypoint's)
+  and asks for a route there from your location or the start you chose, as Directions on that page
+  would. Closing the page brings the track's card back. A file of waypoints only has no such button.
 - The card shows the track's name, its length ("Track · 12 km", "in 3 parts" when it has more than
   one), its waypoints ("· 4 waypoints"; "4 waypoints" alone for a file of waypoints only) and "From a
   GPX file". The name is the file's own (`metadata/name`), else its first track's or route's, else
@@ -54,7 +59,7 @@ a ride a friend sent, a route planned on a website, the places of a trip.
 - `shared/src/commonMain/kotlin/to/pubky/maps/tracks/`: `Gpx.kt` (the reader), `TrackFiles.kt` (the
   track shown, its messages), `KeptTrack.kt` (the track kept on the phone), `TrackCard.kt`.
 - `shared/src/commonMain/kotlin/to/pubky/maps/map/TrackLine.kt`: the line on the map and its fit;
-  `TrackWaypoints.kt`: the waypoints' badges and the page a tap opens.
+  `TrackWaypoints.kt`: the waypoints' badges, the page a tap opens and the track's start.
 - `androidApp/src/main/kotlin/to/pubky/maps/android/tracks/AndroidTrackReader.kt` reads the file;
   `links/AndroidLinks.kt` (`trackFileUri`) takes it from the intent.
 
