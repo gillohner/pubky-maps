@@ -6,6 +6,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withTimeoutOrNull
 import org.maplibre.compose.expressions.dsl.const
 import org.maplibre.compose.expressions.value.LineCap
 import org.maplibre.compose.expressions.value.LineJoin
@@ -114,21 +117,51 @@ internal fun showsTrackCard(
     mapTaken: Boolean,
 ): Boolean = !placeOpen && !searchOpen && !mapTaken
 
+/** The place card last laid out: the opening of the track it is the card of ([placedFor]), and the [cover] the map screen measured with it. */
+internal data class CardLaidOut(
+    val placedFor: Int,
+    val cover: Dp?,
+)
+
+/**
+ * How high the card of the track opened as [openedAt], with the controls over it, covers the map: the
+ * first cover of [laidOut] measured once that card was laid out (one measured with an earlier card is
+ * not its), or null when none comes within [TRACK_CARD_WAIT_MILLIS] (the card does not show).
+ */
+internal suspend fun trackCardCover(
+    openedAt: Int,
+    laidOut: Flow<CardLaidOut>,
+): Dp? =
+    withTimeoutOrNull(TRACK_CARD_WAIT_MILLIS) {
+        laidOut.first { it.placedFor == openedAt && it.cover != null }.cover
+    }
+
+/** How long a track's fit waits for its card to be laid out: a few frames, never long enough to see. */
+internal const val TRACK_CARD_WAIT_MILLIS = 500L
+
 /** About 200 m: a street's worth. */
 private const val TRACK_MIN_SPAN_DEGREES = 0.002
 
 /**
  * The padding that fits a track into the map left in view on a map of [size]: under the search bar,
- * above the track's card with my location and the credits over it, a margin at the sides. On a map
- * too low for both (a phone on its side), each shrinks so half the height stays for the track.
+ * above the track's card with my location and the credits over it ([cardCover] high from the map's
+ * bottom edge as laid out, so a card at a large font keeps the track's end in view; when not known,
+ * as high as they are at the usual font size), a margin at the sides. On a map too low for both (a
+ * phone on its side, a small phone at a large font), each shrinks so the track keeps
+ * [TRACK_MIN_ROOM], or half the height on a map lower than twice that.
  */
-internal fun trackFitPadding(size: DpSize?): DpPadding {
+internal fun trackFitPadding(
+    size: DpSize?,
+    cardCover: Dp? = null,
+): DpPadding {
     val side = TRACK_FIT_SIDE
-    val height = size?.height ?: return DpPadding(left = side, top = TRACK_FIT_TOP, right = side, bottom = TRACK_FIT_BOTTOM)
-    val wanted = TRACK_FIT_TOP + TRACK_FIT_BOTTOM
-    val scale = if (wanted > height / 2) (height / 2) / wanted else 1f
+    val bottom = cardCover?.let { it + TRACK_FIT_MARGIN } ?: TRACK_FIT_BOTTOM
+    val height = size?.height ?: return DpPadding(left = side, top = TRACK_FIT_TOP, right = side, bottom = bottom)
+    val wanted = TRACK_FIT_TOP + bottom
+    val room = height - minOf(height / 2, TRACK_MIN_ROOM)
+    val scale = if (wanted > room) room / wanted else 1f
     val across = if (size.width < side * 4) size.width / 4 else side
-    return DpPadding(left = across, top = TRACK_FIT_TOP * scale, right = across, bottom = TRACK_FIT_BOTTOM * scale)
+    return DpPadding(left = across, top = TRACK_FIT_TOP * scale, right = across, bottom = bottom * scale)
 }
 
 /** Under the search bar and the line of missing parts under it. */
@@ -136,8 +169,15 @@ private val TRACK_FIT_TOP: Dp = 112.dp
 
 /**
  * The track's card (about 170 dp with Directions to start), my location and the credits above it, and
- * a margin. A file of waypoints only has a lower card, without the button, and gets a wider margin.
+ * a margin, at the usual font size: for a fit before the card was laid out. A file of waypoints only
+ * has a lower card, without the button, and gets a wider margin.
  */
 private val TRACK_FIT_BOTTOM: Dp = 304.dp
 
+/** Between the track's lowest point and my location above its card: the line's width and a waypoint's badge. */
+private val TRACK_FIT_MARGIN: Dp = 24.dp
+
 private val TRACK_FIT_SIDE: Dp = 32.dp
+
+/** The least height the fit keeps for the track itself, where the map is high enough: about 4 cm. */
+private val TRACK_MIN_ROOM: Dp = 240.dp

@@ -2,6 +2,11 @@ package to.pubky.maps.map
 
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.async
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.jsonPrimitive
 import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.place.PlaceSource
@@ -53,7 +58,63 @@ class TrackLineTest {
         val side = trackFitPadding(DpSize(915.dp, 412.dp))
         assertTrue(side.top + side.bottom <= 206.dp + 0.5.dp, "padding ${side.top} + ${side.bottom}")
         assertTrue(side.bottom > side.top)
+        // A tablet on its side, as high as a phone of old: the card stays clear, 384 dp for the track.
+        val tablet = trackFitPadding(DpSize(1280.dp, 800.dp))
+        assertEquals(304.dp, tablet.bottom)
     }
+
+    @Test
+    fun theFitLeavesTheCardOutAsItWasLaidOut() {
+        // A card at a large font with my location and the credits over it: 412 dp from the bottom.
+        val phone = trackFitPadding(DpSize(412.dp, 915.dp), cardCover = 412.dp)
+        assertEquals(112.dp, phone.top)
+        assertEquals(436.dp, phone.bottom)
+        // A small phone at a large font keeps 240 dp for the track.
+        val small = trackFitPadding(DpSize(360.dp, 640.dp), cardCover = 412.dp)
+        assertEquals(400f, (small.top + small.bottom).value, 0.5f)
+        assertTrue(small.bottom > small.top)
+        // A phone on its side still keeps half its height for the track.
+        val side = trackFitPadding(DpSize(915.dp, 412.dp), cardCover = 412.dp)
+        assertTrue(side.top + side.bottom <= 206.dp + 0.5.dp, "padding ${side.top} + ${side.bottom}")
+        assertTrue(side.bottom > side.top)
+        // Before the map knows its size.
+        assertEquals(436.dp, trackFitPadding(null, cardCover = 412.dp).bottom)
+    }
+
+    @Test
+    fun theFitWaitsForThisOpeningsCard() =
+        runTest {
+            // The card of the track opened before is laid out, measured 300 dp.
+            val laidOut = MutableStateFlow(CardLaidOut(placedFor = 1, cover = 300.dp))
+            val cover = async { trackCardCover(openedAt = 2, laidOut = laidOut) }
+            runCurrent()
+            assertFalse(cover.isCompleted, "a cover measured with the card before is not this one's")
+            laidOut.value = CardLaidOut(placedFor = 2, cover = 412.dp)
+            assertEquals(412.dp, cover.await())
+        }
+
+    @Test
+    fun aCardThatDoesNotShowGetsTheUsualFit() =
+        runTest {
+            val laidOut = MutableStateFlow(CardLaidOut(placedFor = 1, cover = 300.dp))
+            val cover = async { trackCardCover(openedAt = 2, laidOut = laidOut) }
+            advanceTimeBy(TRACK_CARD_WAIT_MILLIS - 1)
+            assertFalse(cover.isCompleted)
+            advanceTimeBy(2)
+            assertNull(cover.await())
+            assertEquals(304.dp, trackFitPadding(DpSize(412.dp, 915.dp), cover.await()).bottom)
+        }
+
+    @Test
+    fun aCardPlacedBeforeItsCoverIsMeasuredIsWaitedFor() =
+        runTest {
+            val laidOut = MutableStateFlow(CardLaidOut(placedFor = 2, cover = null))
+            val cover = async { trackCardCover(openedAt = 2, laidOut = laidOut) }
+            runCurrent()
+            assertFalse(cover.isCompleted)
+            laidOut.value = CardLaidOut(placedFor = 2, cover = 280.dp)
+            assertEquals(280.dp, cover.await())
+        }
 
     @Test
     fun theCardSaysHowLongAndInHowManyParts() {

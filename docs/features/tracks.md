@@ -17,6 +17,10 @@ a ride a friend sent, a route planned on a website, the places of a trip.
 - The map comes forward from any page. Once the file has a track or a waypoint, search and the open
   place close and the map fits the whole track and its waypoints above its card, once per file opened. Coming back from Settings keeps where you moved the
   map; the same file opened again fits it again.
+- The fit leaves out the card as tall as it is (a long name on two lines, a large font) with my
+  location and the credits over it. On a low screen (a phone on its side, a small phone at a large
+  font) the track keeps at least 240 dp of the map, or half of it on a map lower than 480 dp, and the
+  card may cover its lower end.
 - The track is a purple line with a darker edge, under a route's blue line and under every pin. Its
   parts (each recorded segment, each route of the file) are drawn apart; the gaps between them are
   no length.
