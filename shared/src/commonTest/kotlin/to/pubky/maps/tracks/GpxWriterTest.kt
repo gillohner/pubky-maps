@@ -78,4 +78,50 @@ class GpxWriterTest {
         val emoji = gpxFileName("a".repeat(79) + "😊b")
         assertEquals("a".repeat(79) + ".gpx", emoji)
     }
+
+    @Test
+    fun writtenWaypointsReadBackWithTheirNamesAndPointsInOrder() {
+        val waypoints =
+            listOf(
+                GpxWaypoint(
+                    "Conditorei Schober",
+                    GeoPoint(47.37171, 8.54513),
+                    "Café · Napfgasse 4",
+                    "https://www.openstreetmap.org/node/270803095",
+                ),
+                GpxWaypoint("Hut <A&B>", GeoPoint(-33.8688197, 151.2092955)),
+            )
+        val text = GpxWriter.waypoints("Bookmarked places", waypoints, GpxWriter.OpenStreetMap)
+        val file = assertNotNull(Gpx.read(text))
+        assertEquals("Bookmarked places", file.name)
+        assertTrue(file.lines.isEmpty())
+        assertEquals(listOf("Conditorei Schober", "Hut <A&B>"), file.waypoints.map { it.name })
+        waypoints.zip(file.waypoints).forEach { (written, back) ->
+            assertTrue(abs(written.point.lat - back.point.lat) <= 5e-7 && abs(written.point.lon - back.point.lon) <= 5e-7)
+        }
+    }
+
+    @Test
+    fun aWaypointHasItsNameDescriptionAndLinkInGpx11sOrder() {
+        val text =
+            GpxWriter.waypoints(
+                "Bookmarked places",
+                listOf(GpxWaypoint("Schober", GeoPoint(47.37171, 8.54513), "Café · Napfgasse 4", "https://example.org/?a=1&b=2")),
+            )
+        val wpt = text.substringAfter("<wpt ").substringBefore("</wpt>")
+        assertEquals(
+            "lat=\"47.37171\" lon=\"8.54513\">\n    <name>Schober</name>\n    <desc>Café · Napfgasse 4</desc>\n" +
+                "    <link href=\"https://example.org/?a=1&amp;b=2\"/>\n  ",
+            wpt,
+        )
+        assertTrue(text.indexOf("</metadata>") < text.indexOf("<wpt "))
+        assertTrue(text.endsWith("  </wpt>\n</gpx>\n"))
+        assertTrue("<copyright" !in text)
+    }
+
+    @Test
+    fun aWaypointWithoutDescriptionOrLinkHasOnlyItsName() {
+        val text = GpxWriter.waypoints("Places", listOf(GpxWaypoint("Pin", GeoPoint(1.0, 2.0))))
+        assertTrue("  </metadata>\n  <wpt lat=\"1\" lon=\"2\">\n    <name>Pin</name>\n  </wpt>\n</gpx>\n" in text)
+    }
 }

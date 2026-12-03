@@ -598,6 +598,7 @@ private fun AppNavigation(
                     onRefresh = { account?.controller?.refresh() },
                     onOpen = openOwnPlace,
                     onBack = back,
+                    onShareFile = links?.shareFile,
                 )
             }
         }

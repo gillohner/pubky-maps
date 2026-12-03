@@ -135,6 +135,14 @@ object AppIcons {
                 " 2.92-2.92s-1.31-2.92-2.92-2.92z",
         )
 
+    /** Material's "ios_share": out of a box, a file handed to another app (not the place's Share, its link). */
+    val ExportFile: ImageVector =
+        icon(
+            "IosShare",
+            "M16 5l-1.42 1.42-1.59-1.59V16h-1.98V4.83L9.42 6.42 8 5l4-4 4 4zm4 5v11c0 1.1-.9 2-2 2H6c-1.11 0-2-.9-2-2V10" +
+                "c0-1.11.89-2 2-2h3v2H6v11h12V10h-3V8h3c1.1 0 2 .89 2 2z",
+        )
+
     private fun icon(
         name: String,
         pathData: String,
