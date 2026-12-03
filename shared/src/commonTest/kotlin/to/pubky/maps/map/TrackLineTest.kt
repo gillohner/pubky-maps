@@ -46,7 +46,7 @@ class TrackLineTest {
     fun theFitLeavesTheBarAndTheCardOut() {
         val phone = trackFitPadding(DpSize(412.dp, 915.dp))
         assertEquals(112.dp, phone.top)
-        assertEquals(248.dp, phone.bottom)
+        assertEquals(304.dp, phone.bottom)
         assertEquals(32.dp, phone.left)
         // A phone on its side keeps half its height for the track.
         val side = trackFitPadding(DpSize(915.dp, 412.dp))

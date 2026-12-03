@@ -34,6 +34,7 @@ import org.maplibre.spatialk.geojson.Position
 import to.pubky.maps.place.PlaceRef
 import to.pubky.maps.place.PlaceSource
 import to.pubky.maps.place.formatCoordinate
+import to.pubky.maps.tracks.OpenTrack
 import to.pubky.maps.tracks.Waypoint
 
 /** What the page of a GPX file's waypoint says the place is, where a place's kind goes. */
@@ -70,6 +71,48 @@ fun waypointPlace(waypoint: Waypoint): PlaceRef =
         source = PlaceSource.Coordinates,
         category = WAYPOINT,
     )
+
+/** What the page of a track's start says the place is, where a place's kind goes. */
+const val TRACK_START = "Track start"
+
+/**
+ * The page Directions to start opens: the first point of [track]'s first line, named as the track
+ * ("Uetliberg & Felsenegg", so the route reads "To Uetliberg & Felsenegg on foot"), a point of the
+ * file as a waypoint's page is ([waypointPlace]). Null for a file of waypoints only: it has no start.
+ */
+fun trackStartPlace(track: OpenTrack): PlaceRef? {
+    val start =
+        track.track.lines
+            .firstOrNull()
+            ?.firstOrNull() ?: return null
+    return PlaceRef(
+        uri = "geo:${formatCoordinate(start.lat)},${formatCoordinate(start.lon)}",
+        name = track.title,
+        point = start,
+        osm = null,
+        source = PlaceSource.Coordinates,
+        category = TRACK_START,
+    )
+}
+
+/**
+ * Directions to start on [track]'s card: opens its start's page ([trackStartPlace]) with [open] and
+ * asks [start] for a route there, as Directions on that page would, in one tap. None for a file of
+ * waypoints only, or without routing ([start] null).
+ */
+internal fun trackStartDirections(
+    track: OpenTrack,
+    start: StartDirections?,
+    open: (PlaceRef) -> Unit,
+): (() -> Unit)? {
+    if (start == null) return null
+    val place = trackStartPlace(track) ?: return null
+    val point = place.point ?: return null
+    return {
+        open(place)
+        start(place.uri, point, place.osm, false)
+    }
+}
 
 /** The map's points of [waypoints], each with its index (for [waypointOf]) and its name ("" for none). */
 internal fun waypointFeatures(waypoints: List<Waypoint>): FeatureCollection<Point, JsonObject> =

@@ -132,7 +132,10 @@ internal fun trackFitPadding(size: DpSize?): DpPadding {
 /** Under the search bar and the line of missing parts under it. */
 private val TRACK_FIT_TOP: Dp = 112.dp
 
-/** The track's card (about 120 dp), my location and the credits above it, and a margin. */
-private val TRACK_FIT_BOTTOM: Dp = 248.dp
+/**
+ * The track's card (about 170 dp with Directions to start), my location and the credits above it, and
+ * a margin. A file of waypoints only has a lower card, without the button, and gets a wider margin.
+ */
+private val TRACK_FIT_BOTTOM: Dp = 304.dp
 
 private val TRACK_FIT_SIDE: Dp = 32.dp

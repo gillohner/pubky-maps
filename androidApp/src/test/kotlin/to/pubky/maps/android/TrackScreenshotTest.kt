@@ -56,8 +56,16 @@ class TrackScreenshotTest {
         }
     }
 
+    /** A track's card has Directions to start; a file of waypoints only has no start to route to. */
     @Composable
-    private fun Shown(track: OpenTrack) = PlaceholderMap { TrackCard(track, onClose = {}) }
+    private fun Shown(track: OpenTrack) =
+        PlaceholderMap {
+            TrackCard(
+                track,
+                onClose = {},
+                onDirectionsToStart = if (track.track.lines.isNotEmpty()) ({}) else null,
+            )
+        }
 
     /** Zürich HB up to Uto Kulm, about 4 km, in two parts (a break in the recording). */
     private val uetliberg =
