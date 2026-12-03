@@ -17,6 +17,9 @@ place page.
 
 - The map moves to the place, pins it, and shows it with its name, where it is and **Share**, as a
   place page. Share sends the name plus an openstreetmap.org link.
+- The map moves there once per link opened: coming back from Settings keeps where you moved the
+  map, and the same link opened again moves it again. A link opened after the phone stopped the app
+  in the background moves the map too, also when the app comes back on another page.
 - Short links (`maps.app.goo.gl`, `maps.apple/p/`) are followed by their redirect header only.
 - The place's name and point come from Pinakes when it knows the link, else from the link text.
 - Opening a link asks the Pinakes server list.
