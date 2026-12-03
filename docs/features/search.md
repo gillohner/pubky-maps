@@ -123,7 +123,9 @@ The town is looked up once it has 3 characters. While you type, the pin shows on
 exactly as the town typed so far (`Zurich` finds Zürich, `Zür` shows nothing yet); Search takes the
 first town found, else the first answer. With no town found Search says so: "No town “Atlantis”
 found to place the plus code 9G8F+6X.", or, without Photon, that the town cannot be looked up and
-that searching the code alone places it near the map's centre.
+that searching the code alone places it near the map's centre. Photon is the only server a town is
+asked of, so with Photon not answering the map's degraded line says search is offline, also when
+your offline maps place the code.
 
 Degrees, minutes and seconds open their pin once the first coordinate is whole: `47° 22` and
 `47°22'1` are still being typed (a bare number of up to 2 digits after `47°` is its minutes, after
