@@ -1,9 +1,7 @@
 package to.pubky.maps.settings
 
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
@@ -32,6 +30,7 @@ import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import to.pubky.maps.ui.AppIcons
 import to.pubky.maps.ui.PageBar
+import to.pubky.maps.ui.PageColumnBox
 
 /** Settings lists stop growing wider than this on tablets, so rows and their switches stay together. */
 private val MaxContentWidth = 720.dp
@@ -80,10 +79,10 @@ internal fun SettingsList(
     state: LazyListState,
     content: LazyListScope.() -> Unit,
 ) {
-    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
+    PageColumnBox(barsPadding) { columnPadding ->
         LazyColumn(
             state = state,
-            contentPadding = barsPadding,
+            contentPadding = columnPadding,
             modifier = Modifier.widthIn(max = MaxContentWidth).fillMaxWidth(),
             content = content,
         )

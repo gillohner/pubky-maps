@@ -2,10 +2,8 @@ package to.pubky.maps.write
 
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
@@ -33,7 +31,6 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
@@ -45,6 +42,7 @@ import to.pubky.maps.place.formatCoordinate
 import to.pubky.maps.tracks.SharedFile
 import to.pubky.maps.ui.AppIcons
 import to.pubky.maps.ui.PageBar
+import to.pubky.maps.ui.PageColumnBox
 import to.pubky.maps.ui.SystemBack
 
 /** A bookmark or a collection entry on the Bookmarks page: the place as stored, its name when known. */
@@ -218,8 +216,8 @@ fun SavedScreen(
                 },
             )
         },
-    ) { padding ->
-        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
+    ) { barsPadding ->
+        PageColumnBox(barsPadding) { padding ->
             when {
                 open != null -> CollectionPage(open, state, padding, onOpen)
                 bookmarksOpen -> BookmarkedPlacesPage(state, padding, onOpen)
