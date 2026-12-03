@@ -311,8 +311,30 @@ class GeoInputTest {
         // One number with a second decimal point is not split into two coordinates.
         assertNull(point("47.37698.54"))
         assertNull(point("12.34.5"))
-        // A sign starts the second one.
-        assertEquals(GeoPoint(47.37, -8.54), point("47.37-8.54"))
+        // A sign right after a digit joins a range, not two coordinates: opening hours, a span of
+        // kilometres. A sign after a space, a separator, a mark or a letter starts the second one.
+        for (text in listOf("12.05-14.30", "1.5-2.5", "47.37-8.54", "47.37+8.54")) {
+            assertNull(parseGeoInput(text), text)
+        }
+        assertEquals(GeoPoint(47.37, -8.54), point("47.37 -8.54"))
+        assertEquals(GeoPoint(47.37, -8.54), point("47.37,-8.54"))
+        assertEquals(GeoPoint(47.37, 8.54), point("47.37 +8.54"))
+        assertEquals(GeoPoint(47.37, -8.54), point("47.37N-8.54"))
+        assertNear(GeoPoint(47.366667, -8.533333), point("47°22'-8°32'"))
+        assertNear(GeoPoint(47.0, -8.0), point("47°,-8°"))
+    }
+
+    @Test
+    fun aRangeIsSearchedAsYouTypeOnceItsSignFollowsADigit() {
+        // Its start may still be a point; from the sign on it is text, searched as any other.
+        assertTrue(mayBePointBeingTyped("12.05"))
+        for (text in listOf("12.05-", "12.05-1", "12.05-14.30", "1.5-2.5", "47.37+8")) {
+            assertFalse(mayBePointBeingTyped(text), text)
+        }
+        // A sign after a space or a separator starts a longitude; in a geo: URI a `+` is a space.
+        for (text in listOf("47.37 -8", "47.37,-8", "47.37, +8", "geo:0,0?q=47.37+8", "geo:0,0?q=47.37+-8")) {
+            assertTrue(mayBePointBeingTyped(text), text)
+        }
     }
 
     @Test

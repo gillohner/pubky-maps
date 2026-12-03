@@ -485,6 +485,36 @@ class SearchControllerTest {
         }
 
     @Test
+    fun openingHoursAreSearchedAsTextNotOpenedAsAPoint() =
+        runTest {
+            val c = controller()
+            c.startEditing()
+            val typed = "12.05-14.30"
+            val shown = mutableListOf<GeoPoint>()
+            for (i in 1..typed.length) {
+                c.onQueryChange(typed.take(i), area)
+                advanceTimeBy(1_000)
+                c.state.value.results
+                    .filter { it.place.source == PlaceSource.Coordinates }
+                    .forEach { shown += it.place.point!! }
+            }
+            advanceUntilIdle()
+            // "12.05" is held as a latitude being typed; from "12.05-" on it is text, searched as you type.
+            assertEquals(emptyList(), shown)
+            assertEquals(typed, search.photonQueries.last())
+            assertTrue(search.photonQueries.all { '-' in it }, search.photonQueries.toString())
+            // Search opens no point either: the text's own results stay listed.
+            c.submit(area)
+            advanceUntilIdle()
+            assertNull(c.state.value.selected)
+            assertEquals(
+                emptyList(),
+                c.state.value.results
+                    .filter { it.place.source == PlaceSource.Coordinates },
+            )
+        }
+
+    @Test
     fun searchOpensALongitudeWithNoLetterAsEast() =
         runTest {
             val c = controller()

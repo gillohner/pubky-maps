@@ -47,7 +47,8 @@ fun parseGeoInput(
  * True when [text] may be a point that is still being typed, which [parseGeoInput] does not read yet:
  * - coordinates (`47.`, `-33`, `47.37,`, `47.37, 8.`, `47°22'`): digits with a decimal point, a comma,
  *   a semicolon, a degree, minute or second sign or a leading `+`/`-`, and nothing else but spaces
- *   and single hemisphere letters;
+ *   and single hemisphere letters, but no sign right after a digit (`12.05-14.30` is a range, searched
+ *   as text);
  * - a plus code before its `+` (`9G8`, `CFG`, `8FVC9G8F`: 3 to 8 characters of the plus-code
  *   alphabet with a letter) or just after it (`8FVC9G8F+6`);
  * - a `geo:` URI whose `q=` holds one of these, also with its `+` as typed (`q=8FVC9G8F+6`,
@@ -126,6 +127,8 @@ private fun mayBeCoordinatesBeingTyped(input: String): Boolean {
     }
     // "SEW 5" is a word, not three hemisphere letters.
     if (input.zipWithNext().any { (a, b) -> a.isLetter() && b.isLetter() }) return false
+    // A sign right after a digit ("12.05-1") joins a range: no coordinates read so ([SECOND_STARTS]).
+    if (SIGN_AFTER_DIGIT.containsMatchIn(input)) return false
     val signed = SIGNED_NUMBER.containsMatchIn(input)
     return input.any { it.isDigit() } && (signed || input.any { it in COORDINATE_MARKS })
 }
@@ -145,6 +148,7 @@ private const val HEMISPHERES = "NSEW"
 
 /** A number with its sign (`-33`, `N -33`): no place is searched by such a name. */
 private val SIGNED_NUMBER = Regex("(^|\\s)[+-]\\d")
+private val SIGN_AFTER_DIGIT = Regex("\\d[+-]")
 
 /**
  * A plus code's characters before its `+` (8 for a full code, 4 or 6 for a short one), from the
@@ -162,9 +166,10 @@ private const val PLUS_CODE_ZOOM = 18.0
 private const val DMS =
     "([+-]?\\d{1,3}(?:\\.\\d+)?)\\s*(°\\s*(?:(\\d{1,2}(?:\\.\\d+)?)\\s*'\\s*(?:(\\d{1,2}(?:\\.\\d+)?)\\s*\"\\s*)?)?)?"
 
-// The second number starts after a space, a mark, a letter or a separator, or with its sign: one
-// number is never split in two ("47°" is no 4, 7; "47.37698.54" no 47.3769, 8.54).
-private const val SECOND_STARTS = "(?:(?<!\\d)|(?=[+-]))"
+// The second number starts after a space, a mark, a letter or a separator, never right after a digit
+// of the first: one number is never split in two ("47°" is no 4, 7; "47.37698.54" no 47.3769, 8.54),
+// and a sign right after a digit joins a range ("12.05-14.30" opening hours, "1.5-2.5" km).
+private const val SECOND_STARTS = "(?<!\\d)"
 
 // Hemisphere letters before the numbers ("N 47.37 E 8.54") or after them ("47.37N 8.54E", or none).
 private val PREFIXED_PAIR = Regex("^([NSEW])\\s*$DMS\\s*([,;]?)\\s*([NSEW])\\s*$DMS$", RegexOption.IGNORE_CASE)
