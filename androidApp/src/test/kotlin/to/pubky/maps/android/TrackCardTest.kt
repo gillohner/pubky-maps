@@ -194,7 +194,7 @@ class TrackCardTest {
         assertEquals(0.05, marks.last(), 1e-6)
         chart.assert(
             SemanticsMatcher("reads the mark's height") {
-                it.config.getOrNull(SemanticsProperties.StateDescription)?.endsWith(", 431 m") ==
+                it.config.getOrNull(SemanticsProperties.StateDescription)?.endsWith(", 429 m") ==
                     true
             },
         )

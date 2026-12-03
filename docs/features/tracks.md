@@ -64,10 +64,10 @@ a ride a friend sent, a route planned on a website, the places of a trip.
   other, as the gaps between them are no length.
 - A touch on the profile marks that point: a line across the chart with a dot on the profile, how
   far along the track it is and how high at the chart's top, on the side away from the mark ("2.4 km ·
-  728 m"), and a white dot ringed in purple on the track's line on the map. A drag runs the mark
+  729 m"), and a white dot ringed in purple on the track's line on the map. A drag runs the mark
   along the track; a finger past either end of the chart marks that end. The mark stays when the
   finger lifts or the phone turns, and goes with the card: a place, a search or directions opened over the track, Close
-  or another file. TalkBack reads it after the chart's heights: "At 2.4 km, 728 m". The distance
+  or another file. TalkBack reads it after the chart's heights: "At 2.4 km, 729 m". The distance
   counts no gaps between the track's parts, as its length.
 - When the mark leaves the map in view (under the search bar, under the card or off the screen, on
   a map zoomed into the track), the map pans, its zoom kept, so the mark is in the middle of the map
@@ -106,6 +106,9 @@ a ride a friend sent, a route planned on a website, the places of a trip.
 - The profile is drawn from the same heights at 100 even steps along the track: each step the mean
   of the heights read in it, else the height between the points around it. Its lowest and highest
   heights are the lowest and highest read, so a short peak a step's mean flattens is still named.
+  Each step is drawn at the middle of its part of the track, straight from one to the next and level
+  for the half step at either end, and the mark reads its height from that line, so the height it
+  names is the profile's at the distance it names.
 - A point outside the world's coordinates, or without them, is left out. A part with fewer than two
   points is left out.
 - A file that is not quite valid XML still reads: an element left open (a `<br>` or an `ele` without its

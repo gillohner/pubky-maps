@@ -111,15 +111,17 @@ internal fun ElevationChart(
                 fun yOf(height: Double): Float =
                     if (span <= 0.0) bottom else bottom - ((height - profile.lowest) / span).toFloat() * (bottom - top)
 
-                fun xOf(index: Int): Float = if (heights.size < 2) 0f else size.width * index / heights.lastIndex
+                fun xOf(index: Int): Float = (size.width * profileStepAt(index, heights.size)).toFloat()
                 // Thin lines at the lowest and highest heights, which the labels name.
                 drawLine(edge, Offset(0f, top), Offset(size.width, top), strokeWidth = 1.dp.toPx())
                 drawLine(edge, Offset(0f, bottom), Offset(size.width, bottom), strokeWidth = 1.dp.toPx())
+                // Each step at the middle of its part of the track, where the mark reads it (heightAt);
+                // level from the edges to the first and the last.
                 val outline =
                     Path().apply {
-                        heights.forEachIndexed { index, height ->
-                            if (index == 0) moveTo(xOf(index), yOf(height)) else lineTo(xOf(index), yOf(height))
-                        }
+                        moveTo(0f, yOf(heights.first()))
+                        heights.forEachIndexed { index, height -> lineTo(xOf(index), yOf(height)) }
+                        lineTo(size.width, yOf(heights.last()))
                     }
                 val area =
                     Path().apply {

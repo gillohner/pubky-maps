@@ -7,6 +7,7 @@ import to.pubky.maps.map.trackMarkPoint
 import to.pubky.maps.search.distanceMeters
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
@@ -49,6 +50,35 @@ class ProfileMarkTest {
     fun theHeightIsTheChartsLineBetweenItsSteps() {
         // Half of the width is between the 50th (449 m) and 51st (450 m) heights of 100.
         assertEquals(449.5, heightAt(profile.heights, 0.5), 1e-9)
+    }
+
+    @Test
+    fun eachStepIsAtTheMiddleOfItsPartOfTheTrack() {
+        // Step 25 is the mean of 25 % to 26 % of the track, so it is the height at 25.5 %, and a
+        // quarter of the way is halfway between steps 24 (424 m) and 25 (425 m).
+        assertEquals(424.5, heightAt(profile.heights, 0.25), 1e-9)
+        assertEquals(425.0, heightAt(profile.heights, 0.255), 1e-9)
+        assertEquals(474.5, heightAt(profile.heights, 0.75), 1e-9)
+        // The chart draws them there: the first and last at half a step from its edges.
+        assertEquals(0.005, profileStepAt(0, 100), 1e-12)
+        assertEquals(0.255, profileStepAt(25, 100), 1e-12)
+        assertEquals(0.995, profileStepAt(99, 100), 1e-12)
+        // Before the first step's middle and after the last one's, the line is level at their heights.
+        assertEquals(400.0, heightAt(profile.heights, 0.004), 1e-9)
+        assertEquals(499.0, heightAt(profile.heights, 0.996), 1e-9)
+    }
+
+    @Test
+    fun theMarkReadsTheHeightOfAnEvenClimbWhereItIs() {
+        // 1 km climbing evenly from 400 m to 500 m, a height every metre: at each point marked the
+        // chart's height is the track's own there, within the means' few centimetres.
+        val at = List(1001) { it.toDouble() }
+        val heights = at.map { 400.0 + it / 10 }
+        val even = assertNotNull(Gpx.profileOf(at, heights, length = 1_000.0))
+        for (percent in 1..99) {
+            val fraction = percent / 100.0
+            assertEquals(400.0 + 100 * fraction, heightAt(even.heights, fraction), 0.06, "at $percent %")
+        }
     }
 
     @Test
