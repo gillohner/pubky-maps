@@ -82,6 +82,8 @@ after it.
   Collection's title 100 and its description 500. The Tag field counts too, see [Tags](#tags).
 - A count never splits over two lines: at a large font the note wraps before "16 / 2000", not
   inside it.
+- On a screen wider than 640 dp (a tablet, a phone in landscape) a write page is a 640 dp column in
+  the middle, its bar too: **Close** starts and **Post** or **Send** ends where the fields do.
 
 ### Tags
 

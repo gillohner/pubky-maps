@@ -6,6 +6,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.unit.Density
@@ -29,7 +30,9 @@ import to.pubky.maps.write.PostPage
 /**
  * The button at the end of a write page's bar (Post, Send) ends 16 dp from the screen's edge (the
  * fields' margin on a phone), at the normal font and at Android's largest (200 %) on a 360 dp phone,
- * instead of sitting 4 dp from it. Native graphics, so text is measured with real fonts.
+ * instead of sitting 4 dp from it; on a tablet the bar is centred with the fields, so Post or Send
+ * ends and Close starts where the text field does, not at the screen's edges. Native graphics, so
+ * text is measured with real fonts.
  */
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
@@ -53,6 +56,17 @@ class WritePageActionTest {
     private val post: @Composable () -> Unit = {
         PostPage(placeName = "Conditorei Schober", text = "Lovely terrace", onTextChange = {}, onPost = {}, onClose = {})
     }
+
+    @Composable
+    private fun note() =
+        NotePage(
+            NoteTarget(GeoPoint(47.3722, 8.5446), "Conditorei Schober"),
+            "",
+            onTextChange = {},
+            send = null,
+            onSend = {},
+            onClose = {},
+        )
 
     /** The gap between [button]'s end and the screen's right edge. */
     private fun endGap(button: String): Dp {
@@ -91,9 +105,30 @@ class WritePageActionTest {
 
     @Test
     @Config(qualifiers = "w1280dp-h800dp")
-    fun postEnds16DpFromTheEdgeOnATablet() {
+    fun onATabletPostEndsAndCloseStartsWithTheTextField() {
         show(page = post)
-        assertEndGap16("Post")
+        val field = compose.onNode(hasSetTextAction()).getUnclippedBoundsInRoot()
+        val postButton = compose.onNodeWithText("Post").getUnclippedBoundsInRoot()
+        // Close's 24 dp icon is centred in its button.
+        val close = compose.onNodeWithContentDescription("Close").getUnclippedBoundsInRoot()
+        val closeIconStart = (close.left + close.right) / 2 - 12.dp
+        assertEquals(field.right.value, postButton.right.value, 0.5f)
+        assertEquals(field.left.value, closeIconStart.value, 0.5f)
+    }
+
+    @Test
+    @Config(qualifiers = "w1280dp-h800dp")
+    fun onATabletASendLinesUpWithTheNotesField() {
+        show { note() }
+        val field = compose.onNode(hasSetTextAction()).getUnclippedBoundsInRoot()
+        assertEquals(
+            field.right.value,
+            compose
+                .onNodeWithText("Send")
+                .getUnclippedBoundsInRoot()
+                .right.value,
+            0.5f,
+        )
     }
 
     @Test
@@ -104,16 +139,7 @@ class WritePageActionTest {
 
     @Test
     fun aNotesSendKeepsThePageMargin() {
-        show {
-            NotePage(
-                NoteTarget(GeoPoint(47.3722, 8.5446), "Conditorei Schober"),
-                "",
-                onTextChange = {},
-                send = null,
-                onSend = {},
-                onClose = {},
-            )
-        }
+        show { note() }
         assertEndGap16("Send")
     }
 }
