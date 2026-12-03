@@ -249,7 +249,7 @@ class OfflinePlaceDetailsTest {
     private val zurich = AreaBounds(west = 8.51, south = 47.36, east = 8.56, north = 47.39)
     private val bern = AreaBounds(west = 7.42, south = 46.93, east = 7.47, north = 46.96)
     private val geneva = AreaBounds(6.1, 46.18, 6.17, 46.22)
-    private val start = 1_800_000_000_000
+    private val start = TestClock.START
 
     private fun area(
         id: String,
