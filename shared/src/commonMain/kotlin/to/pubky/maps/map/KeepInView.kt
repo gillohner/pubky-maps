@@ -49,14 +49,16 @@ internal fun panIntoView(
 
 /**
  * Where on the screen the camera's centre goes so that a tapped place at [point] shows in [room] of
- * a map of [size]: null when it is in view already or its point on the screen is unknown.
+ * a map of [size] (at least [margin] from its edges): null when it is in view already or its point on
+ * the screen is unknown.
  */
 internal fun keepInViewCentre(
     point: DpOffset?,
     room: DpRect,
     size: DpSize,
+    margin: Dp = KeepInViewMargin,
 ): DpOffset? {
-    val shift = point?.let { panIntoView(it, room) } ?: return null
+    val shift = point?.let { panIntoView(it, room, margin) } ?: return null
     return DpOffset(size.width / 2 + shift.x, size.height / 2 + shift.y)
 }
 
@@ -96,7 +98,7 @@ internal fun MapView.sameAs(other: MapView): Boolean =
         abs(bearing - other.bearing) < 1e-6 &&
         abs(pitch - other.pitch) < 1e-6
 
-/** The map a tapped place is kept in view on: MapLibre's camera in [MapRoute], a fake in tests. */
+/** The map a tapped place or a track's profile mark is kept in view on: MapLibre's camera in [MapRoute], a fake in tests. */
 internal interface KeepInViewMap {
     /** The map's size on the screen; null before it is laid out. */
     val size: DpSize?

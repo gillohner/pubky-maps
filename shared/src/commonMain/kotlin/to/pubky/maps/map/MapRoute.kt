@@ -819,6 +819,10 @@ fun MapRoute(
     // A place, a search or directions over the track take its mark away with its card.
     val trackCardShown = trackCard != null
     LaunchedEffect(trackCardShown) { trackMark = keptTrackMark(trackMark, trackCardShown) }
+    // A mark the profile moves out of the map left in view pans the map to it, as OsmAnd's track chart does.
+    LaunchedEffect(mapState) {
+        keepTrackMarkInView(snapshotFlow { trackMarkPoint(openTrack, trackMark) }, mapState.keepInViewMap()) { cardCover }
+    }
 
     MapScreen(
         attribution = (fallback.current ?: sources.first()).attribution + listOfNotNull(photoTiles?.let { streetPhotoCredit(it) }),
@@ -1652,7 +1656,7 @@ private suspend fun MapState.moveToStep(
     animateCamera(CameraUpdate(center = Position(longitude = centre.lon, latitude = centre.lat), zoom = STEP_ZOOM))
 }
 
-/** The camera of [this] map for [keepTappedInView]. */
+/** The camera of [this] map for [keepTappedInView] and [keepTrackMarkInView]. */
 private fun MapState.keepInViewMap(): KeepInViewMap =
     object : KeepInViewMap {
         override val size: DpSize? get() = viewport?.size
