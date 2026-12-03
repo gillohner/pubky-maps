@@ -834,17 +834,10 @@ class PlaceNamesTest {
                 saved = listOf(SavedEntry(ZURICH, Kept.Private, "Zürich", point = ZURICH_POINT), SavedEntry(HENRICI, Kept.Phone, null)),
                 points = mapOf(SCHOBER to GeoPoint(47.37, 8.54)),
             )
-        assertEquals(listOf("https://kunsthaus.ch/"), placesToRead(placed), "a tag's point is not wanted; Schober is placed")
-        assertEquals(
-            emptyList(),
-            placesToRead(
-                placed.copy(
-                    tags = emptyList(),
-                    points =
-                        placed.points + ("https://kunsthaus.ch/" to ZURICH_POINT),
-                ),
-            ),
-        )
+        assertEquals(listOf("https://kunsthaus.ch/"), placesToRead(placed), "Zürich and Schober are placed")
+        val tagged = placed.copy(tags = placed.tags + OwnTag(HENRICI, "cake"), names = placed.names + (HENRICI to "Café Henrici"))
+        assertEquals(listOf("https://kunsthaus.ch/"), placesToRead(tagged), "a named tag's point is not wanted")
+        assertEquals(emptyList(), placesToRead(tagged.copy(points = placed.points + ("https://kunsthaus.ch/" to ZURICH_POINT))))
         assertEquals(emptyList(), placesToRead(own.copy(viewer = null)), "signed out")
     }
 

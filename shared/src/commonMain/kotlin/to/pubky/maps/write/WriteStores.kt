@@ -68,7 +68,8 @@ interface WriteStore {
 
     /**
      * The places a Pinakes server answered a card read for with no name, or with no point when it was
-     * read for one ([unplacedPlaces]), between [since] and [until] (epoch ms); the answers outside that time (older, or timed after a clock set back) are deleted first.
+     * read for one ([unplacedPlaces]), between [since] and [until] (epoch ms); the answers outside that
+     * time (older, or timed after a clock set back) are deleted first.
      */
     fun namelessPlaces(
         since: Long,

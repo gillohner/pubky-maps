@@ -1110,8 +1110,8 @@ class WriteController(
      * collection item without a point ([placesToRead]: bookmarked, tagged or collected on another phone,
      * in another app or before the app was installed again), [NAME_READS_PER_ROUND] at a time, and keeps
      * their names (and a bookmark's or collection item's point, for its pin and the GPX files) as a place
-     * page's would be kept, so the Bookmarks and Account pages name them and not "OpenStreetMap node 123". The bookmarks are private, but Pinakes is asked about each of them anyway
-     * when its page opens, and the web pages among them at each refresh ([webPages]). Online only;
+     * page's would be kept, so the Bookmarks and Account pages name them and not "OpenStreetMap node 123".
+     * The bookmarks are private, but Pinakes is asked about each of them anyway when its page opens, and the web pages among them at each refresh ([webPages]). Online only;
      * a place no server answered for is asked again after the others, in the same run of rounds unless
      * Pinakes could not be reached ([NameReads.down]), else at the next account change or collections read
      * that comes after the round. A refresh, reconnection or collections read of the same account while
@@ -1175,8 +1175,8 @@ class WriteController(
         if (changed) publish()
         // So the next start does not ask about them again: those answered with no name, and those
         // answered with no point that were read for one (a named place with its point is not asked anyway).
-        val nameless = found.filter { (place, card) -> card.name == null || (card.point == null && place in unplaced) }.keys
-        if (nameless.isNotEmpty()) ioOrNull { store.putNamelessPlaces(nameless, now()) }
+        val unanswered = found.filter { (place, card) -> card.name == null || (card.point == null && place in unplaced) }.keys
+        if (unanswered.isNotEmpty()) ioOrNull { store.putNamelessPlaces(unanswered, now()) }
         // The next round, unless Pinakes could not be reached: then at the next account change or collections
         // read (the places a collections read brought while this round ran wait for it too).
         if (!reads.down) nameMissing()

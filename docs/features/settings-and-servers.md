@@ -117,7 +117,7 @@ Settings are one JSON file with a schema version, written by AndroidX DataStore
   the next start. So what the built-in
   Pinakes list answered meanwhile is kept: a page it did not know as a place stays hidden for up to
   1 h, also after a restart; a page it knew as a place stays shown until the app restarts; a place
-  it knew no name for is not asked for one again for 7 days.
+  it knew no name or point for is not asked for one again for 7 days.
 
 ## Code
 
