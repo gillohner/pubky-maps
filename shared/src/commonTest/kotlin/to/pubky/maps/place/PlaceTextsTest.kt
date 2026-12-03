@@ -89,14 +89,32 @@ class PlaceTextsTest {
                 PlaceSource.Coordinates,
                 category = "Waypoint",
             )
-        assertEquals("47.3497, 8.4914", PlacePageState(waypoint).coordinatesText)
-        assertNull(PlacePageState(waypoint).detailText(provider = null))
+        val loaded = PlacePageState(waypoint, loading = emptySet())
+        assertEquals("47.3497, 8.4914", loaded.coordinatesText)
+        assertNull(loaded.detailText(provider = null))
         // A link's point keeps where the link came from.
-        assertEquals("From a Google Maps link", PlacePageState(waypoint).detailText(LinkProvider.Google))
+        assertEquals("From a Google Maps link", loaded.detailText(LinkProvider.Google))
         // The district and town the offline maps give it still show.
-        assertEquals("Uetliberg, Stallikon", PlacePageState(waypoint, locality = "Uetliberg, Stallikon").detailText(provider = null))
+        assertEquals("Uetliberg, Stallikon", loaded.copy(locality = "Uetliberg, Stallikon").detailText(provider = null))
         // The place card has no Details section, so it still shows them.
         assertEquals("47.3497, 8.4914", waypoint.detailLine())
+    }
+
+    @Test
+    fun whileTheCardLoadsTheLineHoldsTheCoordinatesDetailsDoesNotShowYet() {
+        // A place tapped on the map: no address until its card brings one.
+        val tapped = PlaceRef("https://www.openstreetmap.org/node/1", "Conditorei Schober", GeoPoint(47.37, 8.54), null, PlaceSource.Map)
+        val loading = PlacePageState(tapped)
+        assertTrue(loading.cardLoading)
+        assertEquals("47.37, 8.54", loading.detailText(provider = null))
+        assertEquals("47.37, 8.54 · From a Google Maps link", loading.detailText(LinkProvider.Google))
+        // An address known before the card wins, as once it is in.
+        assertEquals("Napfgasse 4", PlacePageState(tapped.copy(address = "Napfgasse 4")).detailText(provider = null))
+        // A dropped pin's title is its coordinates: they are not said twice.
+        val pin = tapped.copy(name = null, source = PlaceSource.Coordinates)
+        assertNull(PlacePageState(pin).detailText(provider = null))
+        // A card that failed leaves the coordinates to Details.
+        assertNull(loading.copy(loading = loading.loading - PlacePart.Card, failed = setOf(PlacePart.Card)).detailText(provider = null))
     }
 
     @Test
