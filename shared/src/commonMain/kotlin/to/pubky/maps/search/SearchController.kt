@@ -282,7 +282,8 @@ class SearchController(
         val geoLink = trimmed.startsWith("geo:", ignoreCase = true)
         when (val geo = parseGeoInput(trimmed, area.centre)) {
             is GeoInput.Point -> {
-                showOnly(coordinateResult(geo), text)
+                // "40.446 N 79.982" is east of Greenwich until its " W": no pin across the world on the way.
+                if (mayBeLongitudeBeforeItsLetter(trimmed)) clearResults() else showOnly(coordinateResult(geo), text)
             }
 
             is GeoInput.Query -> {

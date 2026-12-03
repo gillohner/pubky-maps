@@ -171,7 +171,32 @@ private val PREFIXED_PAIR = Regex("^([NSEW])\\s*$DMS\\s*([,;]?)\\s*([NSEW])\\s*$
 private val SUFFIXED_PAIR =
     Regex("^$DMS\\s*([NSEW])?\\s*([,;]?)\\s*$SECOND_STARTS$DMS\\s*([NSEW])?$", RegexOption.IGNORE_CASE)
 
-private fun parseCoordinates(input: String): GeoPoint? {
+private fun parseCoordinates(input: String): GeoPoint? = readCoordinates(input)?.point
+
+/**
+ * True when [text] reads as a point ([parseGeoInput]) that ends in a longitude whose hemisphere letter
+ * may still follow: a latitude with its letter after it, then a longitude with no letter and no sign
+ * (`40.446 N 79.982`, `40°26.767' N 79°58.933'`, also in a `geo:` URI's `q=` with nothing after it).
+ * Read as it is, the longitude is east, so `40.446 N 79.982` is in China until ` W` moves it to
+ * Pittsburgh: while typing, the search shows no pin for it; Search still opens it as it reads.
+ */
+fun mayBeLongitudeBeforeItsLetter(text: String): Boolean {
+    val input = text.trim()
+    if (input.isEmpty() || input.length > MAX_INPUT) return false
+    if (!input.startsWith("geo:", ignoreCase = true)) return readCoordinates(input)?.letterMayFollow == true
+    // In a `geo:` URI only a `q=` that ends it: anything typed after the longitude (`&z=`, a label) ends it.
+    val raw = geoUriParts(input).query["q"] ?: return false
+    if (!input.endsWith(raw)) return false
+    return readCoordinates(decodeQueryPart(raw).trim())?.letterMayFollow == true
+}
+
+/** Coordinates as read, and whether the longitude's hemisphere letter may still follow ([mayBeLongitudeBeforeItsLetter]). */
+private class CoordinatesRead(
+    val point: GeoPoint,
+    val letterMayFollow: Boolean,
+)
+
+private fun readCoordinates(input: String): CoordinatesRead? {
     val normalized =
         input
             .replace('′', '\'')
@@ -195,6 +220,8 @@ private fun parseCoordinates(input: String): GeoPoint? {
         separator = g[6]
         second = coordinate(g[11], g[7], g[8], g[9], g[10]) ?: return null
     }
+    // "N 47.37 E 8.54" names both before them; a sign ("-79.982") is a longitude's whole direction.
+    val letterMayFollow = first.isLatitude && second.hemisphere == null && !second.signed
     // "47° 22" and "47°22'1" are minutes and seconds being typed, not a longitude: a bare number
     // after a first coordinate that may go on is its next part.
     if (first.awaitsNextPart && separator.isEmpty() && second.mayBeAPart) return null
@@ -206,7 +233,8 @@ private fun parseCoordinates(input: String): GeoPoint? {
             first.isLongitude || second.isLatitude -> return null
             else -> first to second
         }
-    return geoPointOrNull(lat.value, lon.value)
+    val point = geoPointOrNull(lat.value, lon.value) ?: return null
+    return CoordinatesRead(point, letterMayFollow)
 }
 
 private class Coordinate(
@@ -214,6 +242,8 @@ private class Coordinate(
     val hemisphere: Char?,
     val hasDegreeSign: Boolean,
     val hasDecimals: Boolean,
+    /** Written with a `+` or `-`: no hemisphere letter goes with it. */
+    val signed: Boolean,
     /**
      * Whole degrees with a degree sign (`47°`) or whole minutes (`47°22'`), with no hemisphere
      * letter after them: their minutes or seconds may follow.
@@ -248,6 +278,7 @@ private fun coordinate(
         hemisphere = hemisphere,
         hasDegreeSign = degreePart.isNotEmpty(),
         hasDecimals = '.' in degrees,
+        signed = degrees.first() in "+-",
         awaitsNextPart = degreePart.isNotEmpty() && hemisphere == null && seconds.isEmpty() && '.' !in minutes.ifEmpty { degrees },
         mayBeAPart = degreePart.isEmpty() && hemisphere == null && degrees.first().isDigit() && degrees.substringBefore('.').length <= 2,
     )

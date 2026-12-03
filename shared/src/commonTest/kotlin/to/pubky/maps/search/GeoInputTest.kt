@@ -249,6 +249,64 @@ class GeoInputTest {
     }
 
     @Test
+    fun aBareLongitudeAfterALetteredLatitudeMayStillGetItsLetter() {
+        val waiting =
+            listOf(
+                "40.446 N 79.982",
+                "40.446N, 79.982",
+                "40°26.767' N 79°58.933'",
+                "33° 51' 24\" S 151° 12'",
+                "47°22'N 8",
+                "33.86 S 151.2",
+                "40.446 n; 79.982",
+                "geo:0,0?q=40.446N+79.982",
+                "geo:0,0?z=12&q=40.446N+79.982",
+            )
+        for (typed in waiting) {
+            assertTrue(mayBeLongitudeBeforeItsLetter(typed), typed)
+            // Search still reads it, the longitude east.
+            assertTrue(point(typed)!!.lon > 0, typed)
+        }
+        val whole =
+            listOf(
+                "40.446 N 79.982 W",
+                "40.446 N -79.982",
+                "40.446 N +79.982",
+                "N 40.446 W 79.982",
+                "40.446, -79.982",
+                "8.54E 47.37N",
+                "geo:0,0?q=40.446N+79.982(Home)",
+                "geo:0,0?q=40.446N+79.982(Ho",
+                "geo:0,0?q=40.446N+79.982&z=12",
+                // Points with no hemisphere letter on the latitude.
+                "40.446 79.982",
+                "47.37° 8.54",
+                "geo:0,0?q=40.446,79.982",
+            )
+        for (typed in whole) {
+            assertTrue(point(typed) != null, typed)
+            assertFalse(mayBeLongitudeBeforeItsLetter(typed), typed)
+        }
+        // Every start of a point with hemisphere letters either waits or reads as that point.
+        val lettered =
+            listOf(
+                "40.446 N 79.982 W" to GeoPoint(40.446, -79.982),
+                "40°26.767' N 79°58.933' W" to GeoPoint(40.446117, -79.982217),
+                "33° 51' 24\" S 151° 12' 54\" E" to GeoPoint(-33.856667, 151.215),
+                "47.37N, 8.54E" to GeoPoint(47.37, 8.54),
+            )
+        for ((typed, expected) in lettered) {
+            val shown =
+                (1..typed.length)
+                    .map { typed.take(it) }
+                    .filterNot { mayBeLongitudeBeforeItsLetter(it) }
+                    .mapNotNull { point(it) }
+            assertTrue(shown.isNotEmpty(), typed)
+            shown.forEach { assertNear(expected, it) }
+        }
+    }
+
+    @Test
     fun twoNumbersThatTouchAreNoCoordinates() {
         // One number with a second decimal point is not split into two coordinates.
         assertNull(point("47.37698.54"))
