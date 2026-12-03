@@ -134,6 +134,13 @@ object Gpx {
      */
     const val MAX_DESCRIPTION = 2_000
 
+    /**
+     * The most of a waypoint description's text (with its HTML) read, in characters; the rest is not
+     * read. HTML's tags and spaces can be many times its text, so its first [MAX_DESCRIPTION] characters
+     * are in it, and a description of megabytes does not keep the file from opening.
+     */
+    const val MAX_DESCRIPTION_READ = 32 * MAX_DESCRIPTION
+
     /** Heights outside this range (metres) are no height on Earth: a wrong value, left out. */
     private val EARTH_HEIGHTS = -500.0..9_000.0
 
@@ -265,11 +272,12 @@ object Gpx {
                 val marked =
                     text
                         .replace(BLOCK_MARK.toString(), "")
+                        .replace(CELL_MARK.toString(), "")
                         .replace(HTML_LINE_BREAK, "\n")
                         .replace(HTML_BLOCK_EDGE, BLOCK_MARK.toString())
-                        .replace(HTML_CELL_EDGE, " ")
-                        .replace(HTML_TAG, "")
-                breakBeforeBlocks(marked)
+                        .replace(HTML_CELL_EDGE, CELL_MARK.toString())
+                // Before the other tags go: only the spaces right before a cell tag go with it.
+                breakBeforeBlocks(cellsApart(marked).replace(HTML_TAG, ""))
             } else {
                 text
             }
@@ -319,13 +327,39 @@ object Gpx {
         )
 
     /**
-     * The start or end of a table cell with the spaces and line breaks around it: the cells of a row are
-     * apart by a space, also when the file has each on a line of its own.
+     * The start or end of a table cell with the spaces and line breaks after it; [cellsApart] drops those
+     * before it. It starts at its `<`: a pattern that starts with spaces would try each space of a long
+     * run again from the next one, a time that grows with the square of the run.
      */
-    private val HTML_CELL_EDGE = Regex("\\s*</?t[dh](?:\\s[^<>]*)?/?>\\s*", RegexOption.IGNORE_CASE)
+    private val HTML_CELL_EDGE = Regex("</?t[dh](?:\\s[^<>]*)?/?>\\s*", RegexOption.IGNORE_CASE)
 
     /** Where a block started or ended in a text whose tags are dropped, until [breakBeforeBlocks] reads it. */
     private const val BLOCK_MARK = '\u0000'
+
+    /** Where a table cell started or ended in a text whose tags are dropped, until [cellsApart] reads it. */
+    private const val CELL_MARK = '\u0001'
+
+    /**
+     * [text] with each [CELL_MARK] and the spaces and line breaks before it one space, so the cells of a
+     * row are apart by a space, also when the file has each on a line of its own. One pass: a character
+     * is dropped at most once.
+     */
+    private fun cellsApart(text: String): String {
+        if (CELL_MARK !in text) return text
+        return buildString {
+            for (c in text) {
+                if (c == CELL_MARK) {
+                    while (isNotEmpty() && last() in REGEX_SPACES) setLength(length - 1)
+                    append(' ')
+                } else {
+                    append(c)
+                }
+            }
+        }
+    }
+
+    /** The characters that `\s` matches in [HTML_CELL_EDGE]. */
+    private const val REGEX_SPACES = " \t\n\u000B\u000C\r"
 
     /** [text] with each [BLOCK_MARK] a new line when text is before it on its line, else nothing. */
     private fun breakBeforeBlocks(text: String): String =
@@ -654,14 +688,23 @@ private class GpxReader : XmlHandler {
         text: StringBuilder,
         tag: String,
     ) {
-        if (Gpx.isHtmlTag(tag)) text.append(tag)
+        if (Gpx.isHtmlTag(tag)) appendRead(text, tag)
+    }
+
+    /** Adds [read] to a description being read, up to [Gpx.MAX_DESCRIPTION_READ] characters in all. */
+    private fun appendRead(
+        text: StringBuilder,
+        read: String,
+    ) {
+        val room = Gpx.MAX_DESCRIPTION_READ - text.length
+        if (room > 0) text.append(read, 0, minOf(room, read.length))
     }
 
     override fun text(text: String) {
         nameText?.append(text)
         heightText?.append(text)
         timeText?.append(text)
-        waypointText?.append(text)
+        waypointText?.let { appendRead(it, text) }
         urlText?.append(text)
     }
 

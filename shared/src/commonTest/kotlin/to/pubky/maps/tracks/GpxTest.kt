@@ -14,6 +14,7 @@ import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.Instant
+import kotlin.time.measureTime
 
 class GpxTest {
     /** A GPX 1.1 file as Garmin Connect, Strava and OsmAnd write it. */
@@ -711,6 +712,30 @@ class GpxTest {
         assertEquals("One\n\nTwo", Gpx.waypointText("One<br><br>Two"))
         // Other tags of HTML's text are dropped.
         assertEquals("E = mc2, H2O", Gpx.waypointText("E = mc<sup>2</sup>, H<sub>2</sub>O"))
+    }
+
+    @Test
+    fun anHtmlDescriptionWithALongRunOfSpacesReadsInTime() {
+        // A pattern that starts with spaces would take minutes here: each space of the run tried again.
+        val spaces = " ".repeat(200_000)
+        val lines = "\n".repeat(200_000)
+        val took =
+            measureTime {
+                assertEquals("x end", Gpx.waypointText("<b>x</b>${spaces}end"))
+                assertEquals("x\n\nend", Gpx.waypointText("<b>x</b>${lines}end"))
+                // The spaces and line breaks before a cell still go, however many.
+                assertEquals("a b", Gpx.waypointText("<td>a</td>$spaces$lines<td>b</td>"))
+            }
+        assertTrue(took < 5.seconds, "read in $took")
+    }
+
+    @Test
+    fun aDescriptionIsReadUpToItsLimit() {
+        val gpx =
+            "<gpx><wpt lat=\"47.1\" lon=\"8.1\"><name>Hut</name><desc>&lt;b&gt;Start&lt;/b&gt;" +
+                " ".repeat(Gpx.MAX_DESCRIPTION_READ) + "Past the limit</desc></wpt></gpx>"
+        val track = assertNotNull(Gpx.read(gpx))
+        assertEquals("Start", track.waypoints.single().description)
     }
 
     @Test

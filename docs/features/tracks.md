@@ -48,7 +48,9 @@ a ride a friend sent, a route planned on a website, the places of a trip.
   left open), an empty paragraph adds no blank line, and table cells are apart by a space. HTML's
   common entities read as their characters (`&eacute;` "é", `&#252;` "ü", `&ndash;` "–", `&#146;` "’"),
   also in a description without tags. Spaces and blank lines are kept to one, and a description
-  longer than 2,000 characters ends at a word with "…".
+  longer than 2,000 characters ends at a word with "…". Only a description's first 64,000 characters
+  in the file (its HTML with them) are read, so a file with a description of megabytes still opens
+  at once.
 - **Directions to start** opens the first point of the file's first track or route as a page of its
   own (the track's name, "Track start" where a place's kind goes, asked of no server, as a waypoint's)
   and asks for a route there from your location or the start you chose, as Directions on that page
