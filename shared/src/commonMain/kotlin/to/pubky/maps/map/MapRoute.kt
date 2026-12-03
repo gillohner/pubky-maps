@@ -1656,7 +1656,7 @@ private suspend fun MapState.moveToStep(
     animateCamera(CameraUpdate(center = Position(longitude = centre.lon, latitude = centre.lat), zoom = STEP_ZOOM))
 }
 
-/** The camera of [this] map for [keepTappedInView]. */
+/** The camera of [this] map for [keepTappedInView] and [keepTrackMarkInView]. */
 private fun MapState.keepInViewMap(): KeepInViewMap =
     object : KeepInViewMap {
         override val size: DpSize? get() = viewport?.size

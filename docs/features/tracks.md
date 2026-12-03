@@ -62,9 +62,10 @@ a ride a friend sent, a route planned on a website, the places of a trip.
   counts no gaps between the track's parts, as its length.
 - When the mark leaves the map in view (under the search bar, under the card or off the screen, on
   a map zoomed into the track), the map pans, its zoom kept, so the mark is in the middle of the map
-  above the card again, and again each time a longer drag takes it out. A mark the
-  phone kept over a turn does not move the map, and panning the map away from the mark leaves it
-  there until the mark moves.
+  above the card again, and again each time a longer drag takes it out. While the map moves (a
+  track's fit, a fling) the mark waits for it to stop. A finger on the map stops the pan where it
+  is; the mark's next move out of view pans again. A mark the phone kept over a turn does not move
+  the map, and panning the map away from the mark leaves it there until the mark moves.
 - With TalkBack, the profile is a slider: swipe up or down on it to move the mark a twentieth of the
   track forward or back; before the first mark it reads "No point marked", and the first swipe up
   marks a twentieth along.

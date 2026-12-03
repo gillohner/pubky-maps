@@ -98,7 +98,7 @@ internal fun MapView.sameAs(other: MapView): Boolean =
         abs(bearing - other.bearing) < 1e-6 &&
         abs(pitch - other.pitch) < 1e-6
 
-/** The map a tapped place is kept in view on: MapLibre's camera in [MapRoute], a fake in tests. */
+/** The map a tapped place or a track's profile mark is kept in view on: MapLibre's camera in [MapRoute], a fake in tests. */
 internal interface KeepInViewMap {
     /** The map's size on the screen; null before it is laid out. */
     val size: DpSize?

@@ -9,8 +9,10 @@ import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.DpRect
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
@@ -136,18 +138,27 @@ internal fun trackMarkCentre(
  * Keeps the profile's mark in view: each time [marks] moves it (a touch or a drag along the chart,
  * TalkBack's swipe) out of the map the track's card leaves in view, the map pans (its zoom kept) so it
  * is in the middle of that room again. A mark already set when this starts (kept over a rotation)
- * moves nothing, so a map the user panned away from it stays where it is. While the map pans, the
- * mark's newer moves wait and only the last is judged, from where the pan left the map.
+ * moves nothing, so a map the user panned away from it stays where it is. While the camera moves
+ * (a track's fit, a fling, this pan) the mark waits, then only its last place is judged ([marks]
+ * gives the latest when asked, as a snapshot flow or a state flow does). A pan the user's finger or
+ * another camera move takes over ends there, and the next move of the mark is judged again.
  */
 internal suspend fun keepTrackMarkInView(
     marks: Flow<GeoPoint?>,
     map: KeepInViewMap,
     cardCover: () -> Dp?,
 ) {
-    marks.drop(1).filterNotNull().conflate().collect { point ->
+    marks.drop(1).filterNotNull().collect { point ->
+        map.moving.first { !it }
         val size = map.size ?: return@collect
         val centre = trackMarkCentre(map.screenPoint(point), size, cardCover()) ?: return@collect
-        map.centreOn(centre)
+        try {
+            map.centreOn(centre)
+        } catch (taken: CancellationException) {
+            // MapLibre cancels an animation that a gesture or a newer camera move takes over: only
+            // this pan ends, unless the map itself is going.
+            currentCoroutineContext().ensureActive()
+        }
     }
 }
 

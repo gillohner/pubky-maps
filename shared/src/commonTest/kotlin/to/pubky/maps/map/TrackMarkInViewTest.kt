@@ -4,6 +4,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -116,6 +117,65 @@ class TrackMarkInViewTest {
             job.cancel()
         }
 
+    @Test
+    fun aMarkClearedDuringAPanMovesNothingMore() =
+        runTest {
+            val map = FlatMap()
+            map.hold = CompletableDeferred()
+            val marks = MutableStateFlow<GeoPoint?>(null)
+            val job = launch { keepTrackMarkInView(marks, map) { 300.dp } }
+            runCurrent()
+            marks.value = map.pointAt(DpOffset(206.dp, 700.dp))
+            runCurrent()
+            // A move the pan leaves off the screen, then the card closes (a search over the track).
+            marks.value = map.pointAt(DpOffset(206.dp, 1400.dp))
+            runCurrent()
+            marks.value = null
+            runCurrent()
+            map.hold?.complete(Unit)
+            runCurrent()
+            assertEquals(1, map.centred.size)
+            job.cancel()
+        }
+
+    @Test
+    fun aPanTheUserTakesOverLeavesTheNextMoveFollowed() =
+        runTest {
+            val map = FlatMap()
+            map.takenOver = 1
+            val marks = MutableStateFlow<GeoPoint?>(null)
+            val job = launch { keepTrackMarkInView(marks, map) { 300.dp } }
+            runCurrent()
+            // A finger on the map cancels the pan, as MapLibre cancels an animation a gesture takes.
+            marks.value = map.pointAt(DpOffset(206.dp, 700.dp))
+            runCurrent()
+            assertEquals(1, map.centred.size)
+            assertTrue(job.isActive)
+            // The next move out of view pans again.
+            marks.value = map.pointAt(DpOffset(206.dp, 800.dp))
+            runCurrent()
+            assertEquals(2, map.centred.size)
+            job.cancel()
+        }
+
+    @Test
+    fun aMarkWaitsForTheCameraToRest() =
+        runTest {
+            val map = FlatMap()
+            map.moving.value = true
+            val marks = MutableStateFlow<GeoPoint?>(null)
+            val job = launch { keepTrackMarkInView(marks, map) { 300.dp } }
+            runCurrent()
+            // The track's fit is still running: judged once it has ended, from where it left the map.
+            marks.value = map.pointAt(DpOffset(206.dp, 700.dp))
+            runCurrent()
+            assertEquals(emptyList(), map.centred)
+            map.moving.value = false
+            runCurrent()
+            assertEquals(listOf(DpOffset(206.dp, 806.dp)), map.centred)
+            job.cancel()
+        }
+
     /** A flat map of [size]: 1 dp a millionth of a degree each way, so a pan moves every point by as much. */
     private class FlatMap(
         override val size: DpSize = DpSize(412.dp, 915.dp),
@@ -127,6 +187,9 @@ class TrackMarkInViewTest {
 
         /** Holds each pan until completed, as a running animation does. */
         var hold: CompletableDeferred<Unit>? = null
+
+        /** How many of the next pans a gesture takes over (cancelled before they end). */
+        var takenOver = 0
 
         fun pointAt(screen: DpOffset): GeoPoint =
             GeoPoint(
@@ -144,6 +207,10 @@ class TrackMarkInViewTest {
             centred += centre
             // The animation ends with the map moved there.
             val target = pointAt(centre)
+            if (takenOver > 0) {
+                takenOver--
+                throw CancellationException("A newer input owns the camera")
+            }
             hold?.await()
             this.centre = target
         }
