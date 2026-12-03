@@ -50,7 +50,8 @@ a ride a friend sent, a route planned on a website, the places of a trip.
   would. Closing the page brings the track's card back. A file of waypoints only has no such button.
 - The card shows the track's name, its length ("Track · 12 km", "in 3 parts" when it has more than
   one), how far it goes up and down when the file has its heights ("↑ 450 m ↓ 430 m"; TalkBack says
-  "450 m up, 430 m down"), its waypoints ("· 4 waypoints"; "4 waypoints" alone for a file of waypoints only) and "From a
+  "450 m up, 430 m down"), its waypoints ("· 4 waypoints"; "4 waypoints" alone for a file of waypoints only;
+  "1000 of 1234 waypoints shown" for a file of more than the map shows) and "From a
   GPX file". The name is the file's own (`metadata/name`), else its first track's or route's, else
   the file's name without `.gpx`, else "Track" ("Waypoints" for a file of waypoints only).
 - Under the climb, the elevation profile: how high the track is from its start (left) to its end
@@ -78,7 +79,8 @@ a ride a friend sent, a route planned on a website, the places of a trip.
 ## What is read
 
 - The points of tracks (`trk`, `trkseg`, `trkpt`) and routes (`rte`, `rtept`) of GPX 1.0 and 1.1,
-  and the file's waypoints (`wpt`) with their names and descriptions, the first 1,000 of them, and
+  and the file's waypoints (`wpt`) with their names and descriptions, the first 1,000 of them (the
+  card counts the rest), and
   the first of a waypoint's links (GPX 1.1 `link href`, GPX 1.0 `url`) that is an OpenStreetMap
   place's address. Times, waypoints' heights, symbols, other links and extensions are not read.
 - The climb comes from the points' heights (`ele`, the first of each point, between -500 and

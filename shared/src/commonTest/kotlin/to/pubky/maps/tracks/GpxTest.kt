@@ -146,9 +146,28 @@ class GpxTest {
     @Test
     fun aFileOfManyWaypointsShowsTheFirstThousand() {
         val many = (0 until Gpx.MAX_WAYPOINTS + 5).joinToString("") { """<wpt lat="1" lon="${it / 10_000.0}"/>""" }
-        val waypoints = assertNotNull(Gpx.read("<gpx>$many</gpx>")).waypoints
-        assertEquals(Gpx.MAX_WAYPOINTS, waypoints.size)
-        assertEquals(GeoPoint(1.0, 0.0), waypoints.first().point)
+        val track = assertNotNull(Gpx.read("<gpx>$many</gpx>"))
+        assertEquals(Gpx.MAX_WAYPOINTS, track.waypoints.size)
+        assertEquals(GeoPoint(1.0, 0.0), track.waypoints.first().point)
+        // The card says how many the file has: the ones past the first thousand too.
+        assertEquals(Gpx.MAX_WAYPOINTS + 5, track.waypointsInFile)
+    }
+
+    @Test
+    fun theWaypointsOfTheFileCountOnlyThoseWithAPoint() {
+        val many = (0 until Gpx.MAX_WAYPOINTS).joinToString("") { """<wpt lat="1" lon="${it / 10_000.0}"/>""" }
+        // Past the thousand: a waypoint without a point, one outside the world and one in another's
+        // extensions are none.
+        val none =
+            """<wpt><name>No point</name></wpt><wpt lat="91" lon="1"/>""" +
+                """<wpt lat="2" lon="2"><extensions><wpt lat="3" lon="3"/></extensions></wpt>"""
+        val track = assertNotNull(Gpx.read("<gpx>$many$none</gpx>"))
+        assertEquals(Gpx.MAX_WAYPOINTS, track.waypoints.size)
+        assertEquals(Gpx.MAX_WAYPOINTS + 1, track.waypointsInFile)
+        // A file of a thousand or fewer has them all.
+        val few = assertNotNull(Gpx.read("""<gpx><wpt lat="1" lon="1"/><wpt/><wpt lat="2" lon="2"/></gpx>"""))
+        assertEquals(2, few.waypoints.size)
+        assertEquals(2, few.waypointsInFile)
     }
 
     @Test
