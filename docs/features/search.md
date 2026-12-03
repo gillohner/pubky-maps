@@ -175,6 +175,11 @@ Some road names, postcodes and short words are made of plus-code characters (`M2
 `A12`) are searched as you type, so a plus code that starts with digits only (`2222+22`) is searched
 until its first letter or `+`.
 
+When you pause on such text as long as a search would wait (300 ms), the list says what to do
+instead of staying empty: "Press Search to look up “WC2H”. It may be coordinates or a plus code, so
+it is not searched as you type." The line goes as soon as you type more than spaces, clear the bar or press Search. A `geo:` URI
+the app cannot read gets no line, as Search does nothing with it.
+
 ## Recent searches
 
 Recent searches stay on the phone. Clear them in Settings → Privacy → Clear search history.
