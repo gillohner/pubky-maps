@@ -1,12 +1,16 @@
 package to.pubky.maps.android
 
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertHasClickAction
 import androidx.compose.ui.test.assertHasNoClickAction
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
+import androidx.compose.ui.test.hasProgressBarRangeInfo
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.unit.dp
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
@@ -24,8 +28,8 @@ import to.pubky.maps.cache.CachedTag
 import to.pubky.maps.ui.PubkyMapsTheme
 
 /**
- * The account page lists the user's tags and bookmarks by the places' names, never by a raw link, and
- * a row opens its place.
+ * The account page lists the user's tags and bookmarks by the places' names, never by a raw link, a
+ * row opens its place, and every state of the page keeps the app's 16 dp page margin.
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(qualifiers = "w412dp-h915dp")
@@ -59,10 +63,18 @@ class AccountPageTest {
                         CachedBookmark("/priv/social/v1/bookmarks/b.json", unnamed),
                     ),
             )
+        showState(AccountState.SignedIn(user, cached, Connection.Online, signingOut = signingOut), names, onOpenPlace)
+    }
+
+    private fun showState(
+        state: AccountState,
+        names: Map<String, String> = emptyMap(),
+        onOpenPlace: ((String) -> Unit)? = null,
+    ) {
         compose.setContent {
             PubkyMapsTheme {
                 AccountScreen(
-                    state = AccountState.SignedIn(user, cached, Connection.Online, signingOut = signingOut),
+                    state = state,
                     ringOnThisPhone = false,
                     onSignIn = {},
                     onOpenRing = {},
@@ -124,5 +136,45 @@ class AccountPageTest {
 
         compose.onNodeWithText("bench with a view").assertHasNoClickAction()
         compose.onNodeWithText("OpenStreetMap relation 1682248").assertHasNoClickAction()
+    }
+
+    // Every state of the page starts its text and buttons at the app's 16 dp page margin, as Settings,
+    // Bookmarks and the write pages do, in line with the bar's back arrow and the signed-in rows' icons.
+
+    @Test
+    fun signOutStartsInLineWithTheRows() {
+        show(emptyMap())
+
+        assertStartsAtPageMargin("Your tags (2)")
+        assertStartsAtPageMargin("Sign out")
+    }
+
+    @Test
+    fun theSignInTextAndButtonStartAtThePageMargin() {
+        showState(AccountState.SignedOut())
+
+        assertStartsAtPageMargin("Sign in with Pubky")
+        assertStartsAtPageMargin("Sign in with Pubky Ring")
+        assertStartsAtPageMargin("No Pubky identity yet? Pubky Ring creates one.")
+    }
+
+    @Test
+    fun aRunningSignInStartsAtThePageMargin() {
+        showState(AccountState.SigningIn("pubkyauth://signin_grant?relay=https://relay.example/inbox&secret=NOT-A-SECRET"))
+
+        assertStartsAtPageMargin("Approve in Pubky Ring")
+        assertStartsAtPageMargin("Cancel")
+    }
+
+    @Test
+    fun theLoadingSpinnerStartsAtThePageMargin() {
+        showState(AccountState.Loading)
+
+        val spinner = compose.onNode(hasProgressBarRangeInfo(ProgressBarRangeInfo.Indeterminate)).getUnclippedBoundsInRoot()
+        assertEquals(16.dp, spinner.left)
+    }
+
+    private fun assertStartsAtPageMargin(text: String) {
+        assertEquals(text, 16.dp, compose.onNodeWithText(text).getUnclippedBoundsInRoot().left)
     }
 }

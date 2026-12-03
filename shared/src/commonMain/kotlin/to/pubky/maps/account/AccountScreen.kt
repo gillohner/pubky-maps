@@ -65,6 +65,12 @@ private const val RING_GITHUB_URL = "https://github.com/pubky/pubky-ring/release
 private const val LISTED_ITEMS = 50
 
 /**
+ * The page's side margin, as on Settings, Bookmarks and the write pages: the sign-in text, its
+ * buttons and Sign out start in line with the signed-in rows' icons and the bar's back arrow.
+ */
+private val PageMargin = 16.dp
+
+/**
  * The account page: sign in with Pubky Ring, wait for its approval (Ring on this phone, or a QR code
  * for Ring on another one), and once signed in the user and what this phone has of their data.
  * [ringOnThisPhone] says whether an app here handles Ring's `pubkyauth://` links.
@@ -136,7 +142,7 @@ fun AccountScreen(
 @Composable
 private fun Loading() {
     Row(
-        Modifier.padding(24.dp),
+        Modifier.padding(horizontal = PageMargin, vertical = 24.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(16.dp),
     ) {
@@ -151,7 +157,7 @@ private fun SignedOut(
     onSignIn: () -> Unit,
     reason: String?,
 ) {
-    Column(Modifier.padding(horizontal = 24.dp, vertical = 16.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+    Column(Modifier.padding(horizontal = PageMargin, vertical = 16.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
         reason?.let { Text(it, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary) }
         Text("Sign in with Pubky", style = MaterialTheme.typography.headlineSmall)
         Text(
@@ -179,7 +185,7 @@ private fun SigningIn(
     onCancel: () -> Unit,
 ) {
     var showQr by rememberSaveable { mutableStateOf(false) }
-    Column(Modifier.padding(horizontal = 24.dp, vertical = 16.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+    Column(Modifier.padding(horizontal = PageMargin, vertical = 16.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
         Text("Approve in Pubky Ring", style = MaterialTheme.typography.headlineSmall)
         when {
             state.returned -> {
@@ -326,7 +332,7 @@ private fun SignedIn(
     OutlinedButton(
         onClick = { confirmSignOut = true },
         enabled = !state.signingOut,
-        modifier = Modifier.padding(horizontal = 24.dp, vertical = 16.dp),
+        modifier = Modifier.padding(horizontal = PageMargin, vertical = 16.dp),
     ) { Text("Sign out") }
     if (confirmSignOut) {
         AlertDialog(
@@ -379,7 +385,7 @@ private fun ConnectionLine(state: AccountState.SignedIn) {
             }
         }
     Row(
-        Modifier.padding(horizontal = 16.dp),
+        Modifier.padding(horizontal = PageMargin),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
@@ -415,7 +421,7 @@ private fun ItemSection(
         color = MaterialTheme.colorScheme.primary,
         modifier =
             Modifier
-                .padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 4.dp)
+                .padding(start = PageMargin, end = PageMargin, top = 16.dp, bottom = 4.dp)
                 .semantics { heading() },
     )
     if (items.isEmpty()) {
@@ -439,7 +445,7 @@ private fun Paragraph(text: String) {
         text,
         style = MaterialTheme.typography.bodyMedium,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
-        modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+        modifier = Modifier.padding(horizontal = PageMargin, vertical = 8.dp),
     )
 }
 
