@@ -464,6 +464,60 @@ class SearchControllerTest {
         }
 
     @Test
+    fun aWestLongitudeBeingTypedShowsNoPinInTheEast() =
+        runTest {
+            val c = controller()
+            c.startEditing()
+            val typed = "40.446 N 79.982 W"
+            // The longitudes shown on the way: "40.446 N 79.982" is no point in China before its " W".
+            val shown = mutableListOf<Double>()
+            for (i in 1..typed.length) {
+                c.onQueryChange(typed.take(i), area)
+                advanceTimeBy(1_000)
+                c.state.value.results
+                    .singleOrNull { it.place.source == PlaceSource.Coordinates }
+                    ?.let { shown += it.place.point!!.lon }
+            }
+            advanceUntilIdle()
+            assertEquals(emptyList<String>(), search.photonQueries)
+            assertEquals(emptyList<Pair<String, String?>>(), search.pinakesQueries)
+            assertEquals(listOf(-79.982), shown)
+        }
+
+    @Test
+    fun searchOpensALongitudeWithNoLetterAsEast() =
+        runTest {
+            val c = controller()
+            c.startEditing()
+            c.onQueryChange("47.37N 8.54", area)
+            advanceUntilIdle()
+            assertEquals(emptyList(), c.state.value.results)
+            assertNull(statusLine(c.state.value))
+            c.submit(area)
+            advanceUntilIdle()
+            assertEquals(emptyList<String>(), search.photonQueries)
+            assertEquals(emptyList<Pair<String, String?>>(), search.pinakesQueries)
+            assertEquals(SearchMode.Selected, c.state.value.mode)
+            assertEquals(
+                GeoPoint(47.37, 8.54),
+                c.state.value.selected
+                    ?.place
+                    ?.point,
+            )
+            // The same at the end of a geo: URI typed by hand; a label after it shows the point.
+            c.onQueryChange("geo:0,0?q=47.37N+8.54", area)
+            advanceUntilIdle()
+            assertEquals(emptyList(), c.state.value.results)
+            c.onQueryChange("geo:0,0?q=47.37N+8.54(Ho", area)
+            assertEquals(
+                GeoPoint(47.37, 8.54),
+                c.state.value.results
+                    .single()
+                    .place.point,
+            )
+        }
+
+    @Test
     fun theStartOfCoordinatesIsSearchedOnlyWhenSearchIsPressed() =
         runTest {
             val c = controller()
