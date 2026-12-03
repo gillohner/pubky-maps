@@ -3,10 +3,14 @@ package to.pubky.maps.tracks
 import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.search.distanceMeters
 
-/** A waypoint of a GPX file (`wpt`): a point the file marks, with its name when it has one. */
+/**
+ * A waypoint of a GPX file (`wpt`): a point the file marks, with its name and its [description]
+ * (as [Gpx.waypointText] makes it) when it has them.
+ */
 data class Waypoint(
     val name: String?,
     val point: GeoPoint,
+    val description: String? = null,
 )
 
 /** How far a track goes up and down along its lines, in metres; the gaps between them do not count. */
@@ -51,8 +55,8 @@ data class Track(
  * Reads GPX 1.0 and 1.1 files (GPS Exchange Format) as apps and devices write them: the points of
  * their tracks (`trk`/`trkseg`/`trkpt`) and routes (`rte`/`rtept`). The name is the file's own
  * (`metadata/name`, GPX 1.0's top `name`), else its first track's or route's; and its waypoints
- * (`wpt`), the first [MAX_WAYPOINTS] of them; the lines' heights (`ele`) give the [Track.climb]. Times
- * are not read. A small reader of its own, as no XML parser is common to the app's platforms;
+ * (`wpt`), the first [MAX_WAYPOINTS] of them, with their names and descriptions (`desc`, else `cmt`);
+ * the lines' heights (`ele`) give the [Track.climb]. Times are not read. A small reader of its own, as no XML parser is common to the app's platforms;
  * it reads what GPX uses (elements, attributes, entities, comments, CDATA) and skips the rest.
  */
 object Gpx {
@@ -72,6 +76,12 @@ object Gpx {
      * that looks smooth, and a mean over a long recording's 1,000 points each.
      */
     const val PROFILE_SAMPLES = 100
+
+    /**
+     * The longest waypoint description kept, in characters: a page of text, where a description is
+     * a line or a paragraph (a place's summary, a cache's hint); the rest is cut at a word.
+     */
+    const val MAX_DESCRIPTION = 2_000
 
     /** Heights outside this range (metres) are no height on Earth: a wrong value, left out. */
     private val EARTH_HEIGHTS = -500.0..9_000.0
@@ -148,6 +158,57 @@ object Gpx {
     }
 
     /**
+     * A waypoint's description as its page shows it, from the [text] of its `desc` or `cmt`, or null
+     * when it says nothing. Some apps write HTML there: its tags are dropped (a line break, paragraph
+     * or list item ends a line) and its common entities read. Spaces in a line are one, blank lines
+     * between paragraphs at most one, and a text longer than [MAX_DESCRIPTION] is cut at a word, with "…".
+     */
+    internal fun waypointText(text: String): String? {
+        val plain =
+            if (HTML_TAG.containsMatchIn(text)) {
+                HTML_ENTITIES.entries.fold(
+                    text.replace(HTML_LINE_END, "\n").replace(HTML_TAG, ""),
+                ) { decoded, (entity, char) -> decoded.replace(entity, char, ignoreCase = true) }
+            } else {
+                text
+            }
+        val lines = plain.lines().map { it.replace(SPACES, " ").trim() }
+        val kept = ArrayList<String>()
+        for (line in lines) {
+            if (line.isNotEmpty() || kept.lastOrNull()?.isNotEmpty() == true) kept += line
+        }
+        val joined = kept.joinToString("\n").trim()
+        if (joined.isEmpty()) return null
+        if (joined.length <= MAX_DESCRIPTION) return joined
+        val cut = joined.take(MAX_DESCRIPTION)
+        val word = cut.lastIndexOfAny(charArrayOf(' ', '\n'))
+        return (if (word > MAX_DESCRIPTION / 2) cut.take(word) else cut).trimEnd() + "…"
+    }
+
+    /**
+     * A tag of the HTML that descriptions use (text, links, lists, tables, images), to its `>`; other
+     * text in angle brackets ("<since 1875>", "3 < 5") is none.
+     */
+    private val HTML_TAG =
+        Regex(
+            "</?(?:a|b|i|u|s|em|strong|small|big|font|span|p|br|hr|div|center|blockquote|pre|code|ul|ol|li|dl|dt|dd|" +
+                "h[1-6]|table|thead|tbody|tr|td|th|img)(?:\\s[^<>]*)?/?>",
+            RegexOption.IGNORE_CASE,
+        )
+
+    /**
+     * The tags that end a line of an HTML text (a line break, a paragraph's, a block's or a list
+     * item's end), with the line break the file may have after one, so it ends one line, not two.
+     */
+    private val HTML_LINE_END = Regex("(?:<br\\s*/?>|</(?:p|div|li|h[1-6]|tr)\\s*>)[ \t]*\r?\n?", RegexOption.IGNORE_CASE)
+
+    /** The entities an HTML text uses most, as they read; `&amp;` last, so "&amp;lt;" stays "&lt;". */
+    private val HTML_ENTITIES =
+        linkedMapOf("&nbsp;" to " ", "&lt;" to "<", "&gt;" to ">", "&quot;" to "\"", "&#39;" to "'", "&apos;" to "'", "&amp;" to "&")
+
+    private val SPACES = Regex("[ \t\u00A0]+")
+
+    /**
      * The track in [text], or null when it is no GPX file (its first element is not `gpx`) or it has
      * neither a line of two points nor a waypoint. A point outside the world's coordinates is left out.
      */
@@ -187,9 +248,15 @@ private class GpxReader : XmlHandler {
     private var heightText: StringBuilder? = null
     private val waypoints = ArrayList<Waypoint>()
 
-    /** The point of the waypoint open now (null: none, or one without a point), and its name read so far. */
+    /**
+     * The point of the waypoint open now (null: none, or one without a point), its name read so far,
+     * and its `desc` and `cmt` (each its first) once read; [waypointText] is the one being read.
+     */
     private var waypoint: GeoPoint? = null
     private var waypointName: String? = null
+    private var waypointDesc: String? = null
+    private var waypointComment: String? = null
+    private var waypointText: StringBuilder? = null
     private var fileName: String? = null
     private var firstLineName: String? = null
     private var nameText: StringBuilder? = null
@@ -264,7 +331,14 @@ private class GpxReader : XmlHandler {
                 if (parent == "gpx" && path.size == 1) {
                     waypoint = pointOf(attributes)
                     waypointName = null
+                    waypointDesc = null
+                    waypointComment = null
                 }
+            }
+
+            "desc", "cmt" -> {
+                // Only right in a waypoint being read: a description in its extensions is another thing's.
+                if (parent == "wpt" && path.size == 2 && waypoint != null) waypointText = StringBuilder()
             }
 
             "name" -> {
@@ -278,6 +352,7 @@ private class GpxReader : XmlHandler {
     override fun text(text: String) {
         nameText?.append(text)
         heightText?.append(text)
+        waypointText?.append(text)
     }
 
     override fun end(name: String) {
@@ -323,9 +398,23 @@ private class GpxReader : XmlHandler {
                 // Only the file's own: a waypoint inside another element's extensions is not one.
                 if (parent != "gpx" || path.size != 1) return
                 val point = waypoint
-                if (point != null && waypoints.size < Gpx.MAX_WAYPOINTS) waypoints.add(Waypoint(waypointName, point))
+                if (point != null && waypoints.size < Gpx.MAX_WAYPOINTS) {
+                    // `desc` is written for the person reading, `cmt` for the device: the comment only without one.
+                    waypoints.add(Waypoint(waypointName, point, waypointDesc ?: waypointComment))
+                }
                 waypoint = null
                 waypointName = null
+                waypointDesc = null
+                waypointComment = null
+            }
+
+            "desc", "cmt" -> {
+                val read = waypointText?.toString()?.let(Gpx::waypointText)
+                waypointText = null
+                if (read != null) {
+                    if (name == "desc" && waypointDesc == null) waypointDesc = read
+                    if (name == "cmt" && waypointComment == null) waypointComment = read
+                }
             }
 
             "name" -> {

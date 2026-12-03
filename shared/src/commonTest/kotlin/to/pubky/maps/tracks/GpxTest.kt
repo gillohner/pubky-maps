@@ -372,4 +372,76 @@ class GpxTest {
         assertNull(Gpx.profileOf(listOf(0.0), listOf(400.0), length = 10.0))
         assertNull(Gpx.profileOf(listOf(0.0, 0.0), listOf(400.0, 410.0), length = 0.0))
     }
+
+    @Test
+    fun aWaypointsDescriptionIsRead() {
+        val gpx =
+            """
+            <gpx version="1.1"><metadata><desc>A day on the Uetliberg</desc></metadata>
+            <wpt lat="47.3497" lon="8.4914"><ele>869</ele><name>Uto Kulm</name><cmt>Summit</cmt>
+              <desc>  Lookout tower,
+                 restaurant   with a terrace  </desc><desc>Second</desc></wpt>
+            <wpt lat="47.31" lon="8.5"><name>Felsenegg</name><cmt>Cable car down to Adliswil</cmt></wpt>
+            <wpt lat="47.39" lon="8.52"><desc> </desc><extensions><desc>Inner</desc></extensions></wpt>
+            <trk><desc>The track's</desc><trkseg><trkpt lat="47.35" lon="8.49"/><trkpt lat="47.36" lon="8.5"/></trkseg></trk></gpx>
+            """.trimIndent()
+        val track = assertNotNull(Gpx.read(gpx))
+        assertEquals(
+            listOf(
+                // The first desc, its spaces as one and its lines kept; it wins over the comment.
+                Waypoint("Uto Kulm", GeoPoint(47.3497, 8.4914), "Lookout tower,\nrestaurant with a terrace"),
+                // Without a desc, the comment.
+                Waypoint("Felsenegg", GeoPoint(47.31, 8.5), "Cable car down to Adliswil"),
+                // A blank desc is none; one in the extensions is not the waypoint's.
+                Waypoint(null, GeoPoint(47.39, 8.52)),
+            ),
+            track.waypoints,
+        )
+    }
+
+    @Test
+    fun theFilesOwnCollectionsReadBack() {
+        val written =
+            GpxWriter.waypoints(
+                "Coffee in Zürich",
+                listOf(
+                    GpxWaypoint("Schober", GeoPoint(47.37171, 8.54513), "Café · Napfgasse 4 <since 1875> & more", "https://example.org/"),
+                ),
+            )
+        assertEquals(
+            listOf(Waypoint("Schober", GeoPoint(47.37171, 8.54513), "Café · Napfgasse 4 <since 1875> & more")),
+            Gpx.read(written)?.waypoints,
+        )
+    }
+
+    @Test
+    fun anHtmlDescriptionReadsAsText() {
+        assertEquals(
+            "Hut & lake\nOpen May – Oct\nTake the <b> path",
+            Gpx.waypointText("<p>Hut &amp; lake</p>\n<p>Open <b>May&nbsp;–&nbsp;Oct</b><br/>Take the &lt;b&gt; path</p>"),
+        )
+        assertEquals("Line one\nLine two", Gpx.waypointText("Line one<BR>\nLine two"))
+        // Text in angle brackets that is no HTML tag is kept as it is, and with no tag, so are entities.
+        assertEquals("3 < 5 and 7 > 2 <since 1875> &amp; so on", Gpx.waypointText("3 < 5 and 7 > 2 <since 1875> &amp; so on"))
+        assertEquals("Map", Gpx.waypointText("""<a href="https://example.org/?a=1&b=2">Map</a><img src="x.jpg" />"""))
+        assertNull(Gpx.waypointText("<p> </p><br>"))
+    }
+
+    @Test
+    fun aDescriptionKeepsOneBlankLineBetweenParagraphs() {
+        assertEquals("First\n\nSecond", Gpx.waypointText("\n First \n\n\n\t\nSecond \n\n"))
+    }
+
+    @Test
+    fun aLongDescriptionIsCutAtAWord() {
+        val long = "word ".repeat(1_000)
+        val cut = assertNotNull(Gpx.waypointText(long))
+        assertTrue(cut.length <= Gpx.MAX_DESCRIPTION + 1, "length ${cut.length}")
+        assertTrue(cut.endsWith("word…"), cut.takeLast(10))
+        // Without a space in its second half, it is cut where it reaches the limit.
+        val unbroken = assertNotNull(Gpx.waypointText("x".repeat(3_000)))
+        assertEquals("x".repeat(Gpx.MAX_DESCRIPTION) + "…", unbroken)
+        // A text of the limit is kept whole.
+        assertEquals("y".repeat(Gpx.MAX_DESCRIPTION), Gpx.waypointText("y".repeat(Gpx.MAX_DESCRIPTION)))
+    }
 }

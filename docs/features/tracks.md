@@ -10,7 +10,8 @@ a ride a friend sent, a route planned on a website, the places of a trip.
 - See the track's name, its length, how far it climbs and descends and its elevation profile in
   its card; tap **X** (TalkBack: "Close track", "Close waypoints" for a file of waypoints only) or
   Back to close it.
-- Tap a waypoint to open its page: its name from the file, its coordinates, Directions, Bookmark.
+- Tap a waypoint to open its page: its name and description from the file, its coordinates,
+  Directions, Bookmark.
 - Tap **Directions to start** on the track's card to get a route to where the track begins.
 
 ## How a track opens
@@ -30,6 +31,11 @@ a ride a friend sent, a route planned on a website, the places of a trip.
   place's pin.
 - A waypoint's page is a point of its own, as a dropped pin: "Waypoint" where a place's kind goes,
   named as the file names it, else by its coordinates. It is asked of no server.
+- Its description shows under the buttons, where a place's text goes: the waypoint's `desc`, else
+  its `cmt`. A Collection shared from Pubky Maps puts each place's summary there, so a Collection
+  file opened in the app shows it again. HTML in it reads as text (its tags dropped, a line break or
+  paragraph a new line), spaces and blank lines are kept to one, and a description longer than 2,000
+  characters ends at a word with "…".
 - **Directions to start** opens the first point of the file's first track or route as a page of its
   own (the track's name, "Track start" where a place's kind goes, asked of no server, as a waypoint's)
   and asks for a route there from your location or the start you chose, as Directions on that page
@@ -54,8 +60,8 @@ a ride a friend sent, a route planned on a website, the places of a trip.
 ## What is read
 
 - The points of tracks (`trk`, `trkseg`, `trkpt`) and routes (`rte`, `rtept`) of GPX 1.0 and 1.1,
-  and the file's waypoints (`wpt`) with their names, the first 1,000 of them. Times, waypoints'
-  heights, symbols, descriptions and extensions are not read.
+  and the file's waypoints (`wpt`) with their names and descriptions, the first 1,000 of them.
+  Times, waypoints' heights, symbols, links and extensions are not read.
 - The climb comes from the points' heights (`ele`, the first of each point, between -500 and
   9,000 m). A height counts once it is 5 m or more above or below the last one counted, so a
   recording's jitter of a few metres adds nothing. Each part is counted on its own, the gaps

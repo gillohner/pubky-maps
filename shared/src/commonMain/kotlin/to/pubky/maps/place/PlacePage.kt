@@ -335,7 +335,8 @@ private val SectionTitleWeight = FontWeight.SemiBold
 
 /**
  * The sections under the header, each shown only when it has something, each from its own source:
- * the steps of the route the user opened, a stop's departures, the card's photo and text, OSM details, Pubky tags, photos, posts, lists, "Also on",
+ * the steps of the route the user opened, a stop's departures, the card's photo and text (else the
+ * text of the file the place came from), OSM details, Pubky tags, photos, posts, lists, "Also on",
  * street-level photos and the data credits (with the card text's credit).
  */
 @Composable
@@ -357,7 +358,8 @@ fun PlaceSections(
         actions.departures?.let { DeparturesSection(it, card?.name ?: page.place.name, context, actions.onOpenLink) }
         if (page.cardLoading) LoadingBlock()
         card?.image?.let { image -> CardImage(image, card.credit("image"), actions) }
-        card?.description?.let { Description(it) }
+        // A place has a card's text or its file's (a GPX waypoint's description, which has no card).
+        (card?.description ?: page.place.description)?.let { Description(it) }
         val osm = page.osm
         // The details come with the card: with no card shown yet, a section of coordinates alone would
         // grow and then jump when the card's rows arrive above them. A card from the cache is the page as it will

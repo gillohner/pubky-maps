@@ -1,5 +1,6 @@
 package to.pubky.maps.map
 
+import androidx.compose.runtime.saveable.SaverScope
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.async
@@ -9,6 +10,7 @@ import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.jsonPrimitive
 import to.pubky.maps.links.GeoPoint
+import to.pubky.maps.place.PlaceRefSaver
 import to.pubky.maps.place.PlaceSource
 import to.pubky.maps.tracks.Climb
 import to.pubky.maps.tracks.OpenTrack
@@ -19,6 +21,7 @@ import to.pubky.maps.tracks.trackFacts
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
@@ -175,6 +178,16 @@ class TrackLineTest {
         assertEquals(PlaceSource.Coordinates, place.source)
         assertEquals(WAYPOINT, place.category)
         assertNull(waypointPlace(Waypoint(null, GeoPoint(1.0, 2.0))).name)
+        assertNull(place.description)
+    }
+
+    @Test
+    fun aWaypointsPageHasItsDescription() {
+        val place = waypointPlace(Waypoint("Uto Kulm", GeoPoint(47.3497, 8.4914), "Lookout tower"))
+        assertEquals("Lookout tower", place.description)
+        // Kept when the page is saved (rotation, the app in the background) and restored.
+        val saved = with(PlaceRefSaver) { SaverScope { true }.save(place) }
+        assertEquals(place, PlaceRefSaver.restore(assertNotNull(saved)))
     }
 
     @Test

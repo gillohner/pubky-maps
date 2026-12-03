@@ -58,6 +58,11 @@ data class PlaceRef(
      * where an [address] is when there is none.
      */
     val locality: String? = null,
+    /**
+     * What the file the place came from says of it (a GPX waypoint's description), shown on its page
+     * where a card's text goes; null for a place from anywhere else.
+     */
+    val description: String? = null,
 ) {
     /** True when [point] is the place, so the map pins it: not a map view, not a search near it. */
     val pinned: Boolean get() = point != null && !pointIsView && query == null
