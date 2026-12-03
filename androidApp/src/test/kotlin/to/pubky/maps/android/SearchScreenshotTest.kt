@@ -382,6 +382,25 @@ class SearchScreenshotTest {
             Map(SearchState(mode = SearchMode.Editing, query = "47.37, 8.54", resultsQuery = "47.37, 8.54", results = listOf(point)))
         }
 
+    /** Text that may be a plus code, after the typing pause: not searched as typed, the line says to press Search. */
+    private val waitsForSearch = SearchState(mode = SearchMode.Editing, query = "WC2H", waitsForSearch = true)
+
+    @Test
+    fun waitsForSearchPhoneLight() = capture("search-waits-for-search", Device.Phone, dark = false) { Map(waitsForSearch) }
+
+    @Test
+    fun waitsForSearchPhoneDark() = capture("search-waits-for-search", Device.Phone, dark = true) { Map(waitsForSearch) }
+
+    @Test
+    fun waitsForSearchTabletLight() = capture("search-waits-for-search", Device.Tablet, dark = false) { Map(waitsForSearch) }
+
+    @Test
+    fun waitsForSearchTabletDark() = capture("search-waits-for-search", Device.Tablet, dark = true) { Map(waitsForSearch) }
+
+    @Test
+    fun waitsForSearchLargeFontPhoneLight() =
+        capture("search-waits-for-search", Device.Phone, dark = false, largeFont = true) { Map(waitsForSearch) }
+
     @Test
     fun offlinePhoneLight() =
         capture("search-offline", Device.Phone, dark = false) {

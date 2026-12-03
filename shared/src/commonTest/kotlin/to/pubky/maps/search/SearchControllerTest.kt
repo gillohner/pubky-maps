@@ -449,6 +449,116 @@ class SearchControllerTest {
             )
         }
 
+    /** The line that tells to press Search for [text], held as it may be a point being typed. */
+    private fun pressSearchFor(text: String) =
+        "Press Search to look up “$text”. It may be coordinates or a plus code, so it is not searched as you type."
+
+    @Test
+    fun textHeldAsAPointBeingTypedSaysToPressSearchAfterThePause() =
+        runTest {
+            // Road names, currencies, the start of coordinates and of a plus code, and one typed into a geo: link.
+            for (typed in listOf(
+                "M25",
+                "CHF",
+                "WC2H",
+                "London WC2H",
+                "Zürich 9G8F",
+                "9G8F+6 Zürich",
+                "47.37,",
+                "-33",
+                "8FVC9G",
+                "geo:0,0?q=9G8F+6X",
+            )) {
+                val c = controller()
+                search.photonQueries.clear()
+                c.startEditing()
+                c.onQueryChange(typed, area)
+                advanceTimeBy(299)
+                runCurrent()
+                // Not at once: no line while the user types on.
+                assertNull(statusLine(c.state.value), typed)
+                advanceTimeBy(2)
+                runCurrent()
+                assertEquals(pressSearchFor(typed), statusLine(c.state.value), typed)
+                assertEquals(emptyList<String>(), search.photonQueries, typed)
+                // Search looks it up: the line goes, the sources are asked.
+                c.submit(area)
+                assertNull(statusLine(c.state.value), typed)
+                advanceUntilIdle()
+                assertEquals(1, search.photonQueries.size, typed)
+                assertFalse(c.state.value.waitsForSearch, typed)
+            }
+        }
+
+    @Test
+    fun theLineToPressSearchGoesAtOnceWhenTheTextChanges() =
+        runTest {
+            val c = controller()
+            c.startEditing()
+            c.type("M25")
+            advanceTimeBy(1_000)
+            assertEquals(pressSearchFor("M25"), statusLine(c.state.value))
+            // Spaces around it change nothing.
+            c.onQueryChange("M25 ", area)
+            assertEquals(pressSearchFor("M25"), statusLine(c.state.value))
+            // The next word makes it text to search as you type.
+            c.onQueryChange("M25 m", area)
+            assertNull(statusLine(c.state.value))
+            advanceTimeBy(1_000)
+            assertNull(statusLine(c.state.value))
+            assertEquals(listOf("M25 m"), search.photonQueries)
+            // A whole point shows its pin, no line.
+            c.onQueryChange("47.37,", area)
+            advanceTimeBy(1_000)
+            assertEquals(pressSearchFor("47.37,"), statusLine(c.state.value))
+            c.onQueryChange("47.37,8.54", area)
+            assertNull(statusLine(c.state.value))
+            assertEquals(
+                PlaceSource.Coordinates,
+                c.state.value.results
+                    .single()
+                    .place.source,
+            )
+            advanceTimeBy(1_000)
+            assertNull(statusLine(c.state.value))
+            // Cleared, the bar shows the recent searches again.
+            c.onQueryChange("47.37,", area)
+            advanceTimeBy(1_000)
+            c.clearQuery()
+            assertNull(statusLine(c.state.value))
+            advanceUntilIdle()
+            assertFalse(c.state.value.waitsForSearch)
+        }
+
+    @Test
+    fun coordinatesTypedWithoutAPauseShowNoLineToPressSearch() =
+        runTest {
+            val c = controller()
+            c.startEditing()
+            val typed = "47.37, 8.54"
+            for (i in 1..typed.length) {
+                c.onQueryChange(typed.take(i), area)
+                advanceTimeBy(150)
+                assertFalse(c.state.value.waitsForSearch, typed.take(i))
+            }
+            advanceUntilIdle()
+            assertNull(statusLine(c.state.value))
+        }
+
+    @Test
+    fun textSearchedAsYouTypeAndUnreadableGeoLinksShowNoLineToPressSearch() =
+        runTest {
+            // Searched as you type; a geo: URI Search cannot read; a plus code whose town is still short;
+            // a longitude that may still get its W (Search places it as it is, no lookup).
+            for (typed in listOf("kunsthaus", "8001", "geo:abc", "9G8F+6X Zü", "40.446 N 79.982")) {
+                val c = controller()
+                c.startEditing()
+                c.onQueryChange(typed, area)
+                advanceUntilIdle()
+                assertFalse(c.state.value.waitsForSearch, typed)
+            }
+        }
+
     @Test
     fun degreesMinutesAndSecondsBeingTypedShowNoOtherPoint() =
         runTest {
@@ -561,7 +671,8 @@ class SearchControllerTest {
             c.onQueryChange("47.37, 8.", area)
             advanceUntilIdle()
             assertEquals(emptyList<String>(), search.photonQueries)
-            assertNull(statusLine(c.state.value))
+            // The list says so rather than staying empty.
+            assertEquals(pressSearchFor("47.37, 8."), statusLine(c.state.value))
             c.submit(area)
             runCurrent()
             assertEquals(listOf("47.37, 8."), search.photonQueries)

@@ -405,8 +405,11 @@ internal fun recentsFor(
     }
 }
 
-/** One line on what the list lacks: offline, one source missing, or nothing found. */
+/** One line on what the list lacks: offline, one source missing, nothing found, or Search to press. */
 internal fun statusLine(state: SearchState): String? {
+    if (state.waitsForSearch) {
+        return "Press Search to look up “${state.query.trim()}”. It may be coordinates or a plus code, so it is not searched as you type."
+    }
     townNotFound(state)?.let { return it }
     return when {
         state.offline && state.offlineMaps == SourceState.Answered -> {

@@ -113,6 +113,12 @@ data class SearchState(
      * still, as This area would leave the map on pins it no longer draws. Until the text is searched again.
      */
     val fittedElsewhere: Boolean = false,
+    /**
+     * The text in the bar may be the start of coordinates or a plus code ([mayBePointBeingTyped]), so
+     * it is not searched as you type, and the typing pause has passed: the list says that Search looks
+     * it up (statusLine) rather than staying empty.
+     */
+    val waitsForSearch: Boolean = false,
 ) {
     /**
      * Which places the results list: the user's pick ([scope]), but a search for a kind of place
@@ -287,7 +293,7 @@ class SearchController(
             return
         }
         cancelSearch()
-        _state.update { it.copy(query = text, mode = SearchMode.Editing, selected = null) }
+        _state.update { it.copy(query = text, mode = SearchMode.Editing, selected = null, waitsForSearch = false) }
         val geoLink = trimmed.startsWith("geo:", ignoreCase = true)
         when (val geo = parseGeoInput(trimmed, area.centre)) {
             is GeoInput.Point -> {
@@ -297,23 +303,29 @@ class SearchController(
 
             is GeoInput.Query -> {
                 // "geo:0,0?q=47.37,", "geo:0,0?q=47.37%2" and "geo:0,0?q=8FVC9G8F+6" are the first part of a point too.
-                val asks =
-                    plusCodeNearTown(geo.text)?.let { it.town.length >= MIN_QUERY_LENGTH }
-                        ?: (geo.text.length >= MIN_QUERY_LENGTH && !mayBePointBeingTyped(trimmed))
-                if (asks) searchLater(geo.text, area) else clearResults()
+                val near = plusCodeNearTown(geo.text)
+                val held = near == null && geo.text.length >= MIN_QUERY_LENGTH && mayBePointBeingTyped(trimmed)
+                val asks = near?.let { it.town.length >= MIN_QUERY_LENGTH } ?: (geo.text.length >= MIN_QUERY_LENGTH && !held)
+                when {
+                    asks -> searchLater(geo.text, area)
+                    held -> holdForSearch(trimmed)
+                    else -> clearResults()
+                }
             }
 
             null -> {
                 // A geo: URI this app cannot read is no search text either. Nor is the first part of a
                 // point ("47.37, 8.", "8FVC9G"): a pause while typing it would send it; Search still asks.
                 // A plus code's town is looked up once 3 of its letters are typed ("9G8F+6X Zür").
-                val asks =
-                    !geoLink &&
-                        (
-                            plusCodeNearTown(trimmed)?.let { it.town.length >= MIN_QUERY_LENGTH }
-                                ?: (trimmed.length >= MIN_QUERY_LENGTH && !mayBePointBeingTyped(trimmed))
-                        )
-                if (asks) searchLater(trimmed, area) else clearResults()
+                // Search reads no geo: URI this app cannot read, so only other text waits for it.
+                val near = if (geoLink) null else plusCodeNearTown(trimmed)
+                val held = !geoLink && near == null && trimmed.length >= MIN_QUERY_LENGTH && mayBePointBeingTyped(trimmed)
+                val asks = !geoLink && (near?.let { it.town.length >= MIN_QUERY_LENGTH } ?: (trimmed.length >= MIN_QUERY_LENGTH && !held))
+                when {
+                    asks -> searchLater(trimmed, area)
+                    held -> holdForSearch(trimmed)
+                    else -> clearResults()
+                }
             }
         }
     }
@@ -337,7 +349,7 @@ class SearchController(
             return
         }
         val searchText = (geo as? GeoInput.Query)?.text ?: text
-        _state.update { it.copy(mode = SearchMode.Results) }
+        _state.update { it.copy(mode = SearchMode.Results, waitsForSearch = false) }
         val current = state.value
         // Only a full answer counts: Search asks a source again that failed (the connection may be back).
         // A plus code's town is answered once its point is shown, but not one placed by the offline maps
@@ -668,6 +680,22 @@ class SearchController(
 
     private fun clearResults() = _state.update { it.cleared() }
 
+    /**
+     * [text], which may be the start of a point, is not searched as you type: no results, and once
+     * the user pauses as long as a search would wait ([debounce]), the list says Search looks it up
+     * ([SearchState.waitsForSearch]). Not at once: typing on through coordinates shows no line coming
+     * and going between the pins on the way.
+     */
+    private fun holdForSearch(text: String) {
+        clearResults()
+        searchText = null
+        searchJob =
+            scope.launch {
+                delay(debounce)
+                _state.update { if (it.stillFor(text)) it.copy(waitsForSearch = true) else it }
+            }
+    }
+
     /** The state with no results, no source asked. */
     private fun SearchState.cleared() =
         copy(
@@ -694,6 +722,7 @@ class SearchController(
     ) = copy(
         results = listOf(result),
         resultsQuery = query,
+        waitsForSearch = false,
         photon = SourceState.Idle,
         pinakes = SourceState.Idle,
         offlineMaps = SourceState.Idle,
