@@ -10,6 +10,8 @@ a ride a friend sent, a route planned on a website, the places of a trip.
 - See the track's name, its length, how far it climbs and descends and its elevation profile in
   its card; tap **X** (TalkBack: "Close track", "Close waypoints" for a file of waypoints only) or
   Back to close it.
+- Touch or drag along the elevation profile to see where that point of the track is on the map, how
+  far along it is and how high.
 - Tap a waypoint to open its page: its name and description from the file, its coordinates,
   Directions, Bookmark.
 - Tap **Directions to start** on the track's card to get a route to where the track begins.
@@ -50,6 +52,13 @@ a ride a friend sent, a route planned on a website, the places of a trip.
   line), both named at its right ("869 m", "408 m"). TalkBack reads it as "Elevation profile, lowest
   408 m, highest 869 m". It shows when the card names a climb and the track has a length; the parts are drawn one after the
   other, as the gaps between them are no length.
+- A touch on the profile marks that point: a line across the chart with a dot on the profile, how
+  far along the track it is and how high at the chart's top, on the side away from the mark ("2.4 km ·
+  728 m"), and a white dot ringed in purple on the track's line on the map. A drag runs the mark
+  along the track; a finger past either end of the chart marks that end. The mark stays when the
+  finger lifts or the phone turns, and goes with the card: a place, a search or directions opened over the track, Close
+  or another file. TalkBack reads it after the chart's heights: "At 2.4 km, 728 m". The distance
+  counts no gaps between the track's parts, as its length.
 - A place you tap, a search or directions show over the track; the track's card comes back when they
   close. The line stays until you close the track or open another file.
 - The track stays on the phone until you close it or open another file: after the app was closed
@@ -83,8 +92,9 @@ a ride a friend sent, a route planned on a website, the places of a trip.
 
 - `shared/src/commonMain/kotlin/to/pubky/maps/tracks/`: `Gpx.kt` (the reader), `TrackFiles.kt` (the
   track shown, its messages), `KeptTrack.kt` (the track kept on the phone), `TrackCard.kt`,
-  `ElevationChart.kt` (the card's elevation profile).
-- `shared/src/commonMain/kotlin/to/pubky/maps/map/TrackLine.kt`: the line on the map and its fit;
+  `ElevationChart.kt` (the card's elevation profile), `ProfileMark.kt` (the point a touch on it marks).
+- `shared/src/commonMain/kotlin/to/pubky/maps/map/TrackLine.kt`: the line on the map, its fit and the
+  profile's mark on it;
   `TrackWaypoints.kt`: the waypoints' badges, the page a tap opens and the track's start.
 - `androidApp/src/main/kotlin/to/pubky/maps/android/tracks/AndroidTrackReader.kt` reads the file;
   `links/AndroidLinks.kt` (`trackFileUri`) takes it from the intent.

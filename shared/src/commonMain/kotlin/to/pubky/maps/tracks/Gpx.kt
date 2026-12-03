@@ -47,6 +47,42 @@ data class Track(
     /** The length of all its lines, in metres; the gaps between them do not count. */
     val length: Double by lazy { lines.sumOf { line -> line.zipWithNext { a, b -> distanceMeters(a, b) }.sum() } }
 
+    /**
+     * How far along the track each point of each line is, in metres from its start (the gaps between
+     * lines do not count): worked out once, so a drag along the profile finds its point by a search.
+     */
+    private val alongs: List<DoubleArray> by lazy {
+        var along = 0.0
+        lines.map { line ->
+            DoubleArray(line.size) { i ->
+                if (i > 0) along += distanceMeters(line[i - 1], line[i])
+                along
+            }
+        }
+    }
+
+    /** The point [along] metres along its lines, each after the other; the last point past their length. */
+    internal fun pointAlong(along: Double): GeoPoint {
+        for ((index, line) in lines.withIndex()) {
+            val at = alongs[index]
+            if (along > at.last()) continue
+            // The first point at or past [along]; the mark is between it and the one before.
+            var low = 0
+            var high = at.lastIndex
+            while (low < high) {
+                val mid = (low + high) / 2
+                if (at[mid] < along) low = mid + 1 else high = mid
+            }
+            if (low == 0) return line[0]
+            val a = line[low - 1]
+            val b = line[low]
+            val step = at[low] - at[low - 1]
+            val t = if (step > 0.0) (along - at[low - 1]) / step else 0.0
+            return GeoPoint(lat = a.lat + (b.lat - a.lat) * t, lon = a.lon + (b.lon - a.lon) * t)
+        }
+        return lines.last().last()
+    }
+
     /** Every point of every line, and every waypoint's. */
     val points: List<GeoPoint> get() = lines.flatten() + waypoints.map { it.point }
 }

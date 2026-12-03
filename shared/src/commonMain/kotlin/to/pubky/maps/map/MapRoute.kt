@@ -277,6 +277,11 @@ fun MapRoute(
     val guiding by rememberUpdatedState(directionsState?.guiding == true)
     val shownTrack by rememberUpdatedState(track?.track)
 
+    // The point marked on the track's elevation profile, on the map too; cleared when its card goes.
+    // Read only where it is drawn, so a drag along the profile recomposes the mark, not this screen.
+    var trackMark by rememberSaveable(stateSaver = TrackMarkAtSaver) { mutableStateOf<TrackMarkAt?>(null) }
+    val openTrack by rememberUpdatedState(track)
+
     fun openTapped(place: PlaceRef) {
         if (guiding) return
         search?.controller?.close()
@@ -307,6 +312,9 @@ fun MapRoute(
             photoTiles?.let { StreetPhotoCoverage(it, labels = poiTiles.base?.labels) }
             // Under a route, the location dot and every pin.
             shownTrack?.let { TrackLine(it) }
+            // On the track's line, under a route and every pin.
+            val markPoint = remember(openTrack, trackMark) { trackMarkPoint(openTrack, trackMark) }
+            markPoint?.let { TrackProfileMark(it) }
             // Under the location dot and every pin.
             routePoints?.let { RouteLine(it) }
             routeStart?.let { RouteStartMark(it) }
@@ -808,6 +816,9 @@ fun MapRoute(
             )
         }
     SystemBack(enabled = trackCard != null) { onCloseTrack() }
+    // A place, a search or directions over the track take its mark away with its card.
+    val trackCardShown = trackCard != null
+    LaunchedEffect(trackCardShown) { trackMark = keptTrackMark(trackMark, trackCardShown) }
 
     MapScreen(
         attribution = (fallback.current ?: sources.first()).attribution + listOfNotNull(photoTiles?.let { streetPhotoCredit(it) }),
@@ -877,6 +888,8 @@ fun MapRoute(
                                 trackCard,
                                 onClose = onCloseTrack,
                                 onDirectionsToStart = trackStartDirections(trackCard, startDirections, ::openTapped),
+                                profileMark = trackMark?.takeIf { it.openedAt == trackCard.openedAt }?.fraction,
+                                onProfileMark = { trackMark = TrackMarkAt(trackCard.openedAt, it) },
                                 modifier = Modifier.onPlaced { trackCardPlacedFor = trackCard.openedAt },
                             )
                         }
