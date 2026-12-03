@@ -362,12 +362,7 @@ private fun NewCollectionForm(
     }
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(
-                "New collection",
-                style = MaterialTheme.typography.titleSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.weight(1f),
-            )
+            WriteSectionTitle("New collection", Modifier.weight(1f))
             if (state.newFormClosable) TextButton(onClick = onCancel) { Text("Cancel") }
         }
         // Counted and checked as the spec reads the name that is sent: a blank one (also one of only the
