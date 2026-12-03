@@ -162,9 +162,14 @@ private const val PLUS_CODE_ZOOM = 18.0
 private const val DMS =
     "([+-]?\\d{1,3}(?:\\.\\d+)?)\\s*(°\\s*(?:(\\d{1,2}(?:\\.\\d+)?)\\s*'\\s*(?:(\\d{1,2}(?:\\.\\d+)?)\\s*\"\\s*)?)?)?"
 
+// The second number starts after a space, a mark, a letter or a separator, or with its sign: one
+// number is never split in two ("47°" is no 4, 7; "47.37698.54" no 47.3769, 8.54).
+private const val SECOND_STARTS = "(?:(?<!\\d)|(?=[+-]))"
+
 // Hemisphere letters before the numbers ("N 47.37 E 8.54") or after them ("47.37N 8.54E", or none).
 private val PREFIXED_PAIR = Regex("^([NSEW])\\s*$DMS\\s*([,;]?)\\s*([NSEW])\\s*$DMS$", RegexOption.IGNORE_CASE)
-private val SUFFIXED_PAIR = Regex("^$DMS\\s*([NSEW])?\\s*([,;]?)\\s*$DMS\\s*([NSEW])?$", RegexOption.IGNORE_CASE)
+private val SUFFIXED_PAIR =
+    Regex("^$DMS\\s*([NSEW])?\\s*([,;]?)\\s*$SECOND_STARTS$DMS\\s*([NSEW])?$", RegexOption.IGNORE_CASE)
 
 private fun parseCoordinates(input: String): GeoPoint? {
     val normalized =
@@ -190,6 +195,9 @@ private fun parseCoordinates(input: String): GeoPoint? {
         separator = g[6]
         second = coordinate(g[11], g[7], g[8], g[9], g[10]) ?: return null
     }
+    // "47° 22" and "47°22'1" are minutes and seconds being typed, not a longitude: a bare number
+    // after a first coordinate that may go on is its next part.
+    if (first.awaitsNextPart && separator.isEmpty() && second.mayBeAPart) return null
     val marked = first.hemisphere != null || second.hemisphere != null || first.hasDegreeSign || second.hasDegreeSign
     if (!marked && separator.isEmpty() && !(first.hasDecimals && second.hasDecimals)) return null
     val (lat, lon) =
@@ -206,6 +214,13 @@ private class Coordinate(
     val hemisphere: Char?,
     val hasDegreeSign: Boolean,
     val hasDecimals: Boolean,
+    /**
+     * Whole degrees with a degree sign (`47°`) or whole minutes (`47°22'`), with no hemisphere
+     * letter after them: their minutes or seconds may follow.
+     */
+    val awaitsNextPart: Boolean,
+    /** A bare number that may be minutes or seconds: no sign, at most 2 digits before its decimals, no marks. */
+    val mayBeAPart: Boolean,
 ) {
     val isLatitude get() = hemisphere == 'N' || hemisphere == 'S'
     val isLongitude get() = hemisphere == 'E' || hemisphere == 'W'
@@ -233,6 +248,8 @@ private fun coordinate(
         hemisphere = hemisphere,
         hasDegreeSign = degreePart.isNotEmpty(),
         hasDecimals = '.' in degrees,
+        awaitsNextPart = degreePart.isNotEmpty() && hemisphere == null && seconds.isEmpty() && '.' !in minutes.ifEmpty { degrees },
+        mayBeAPart = degreePart.isEmpty() && hemisphere == null && degrees.first().isDigit() && degrees.substringBefore('.').length <= 2,
     )
 }
 
