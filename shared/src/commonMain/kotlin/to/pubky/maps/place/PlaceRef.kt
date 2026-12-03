@@ -17,14 +17,15 @@ enum class PlaceSource {
 
     /**
      * A point of the user's own, asked of no server: coordinates they typed or pasted, a pin they
-     * dropped on the map, a waypoint of a GPX file they opened, or such a point they saved, reopened
-     * from its badge or the Saved page.
+     * dropped on the map, a waypoint of a GPX file they opened (one linked to an OpenStreetMap place
+     * is [Map]), or such a point they saved, reopened from its badge or the Saved page.
      */
     Coordinates,
 
     /**
-     * A place tapped on the map: on the base map (its OpenStreetMap element), or one of the user's
-     * saved places other than a point saved from its own page (that one is [Coordinates]).
+     * A place tapped on the map: on the base map (its OpenStreetMap element), one of the user's
+     * saved places other than a point saved from its own page (that one is [Coordinates]), or a GPX
+     * waypoint linked to an OpenStreetMap place.
      */
     Map,
 }

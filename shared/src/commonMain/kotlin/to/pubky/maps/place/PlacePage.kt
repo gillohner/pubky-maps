@@ -358,7 +358,7 @@ fun PlaceSections(
         actions.departures?.let { DeparturesSection(it, card?.name ?: page.place.name, context, actions.onOpenLink) }
         if (page.cardLoading) LoadingBlock()
         card?.image?.let { image -> CardImage(image, card.credit("image"), actions) }
-        // A place has a card's text or its file's (a GPX waypoint's description, which has no card).
+        // A place has a card's text, else its file's (a GPX waypoint's description).
         (card?.description ?: page.place.description)?.let { Description(it) }
         val osm = page.osm
         // The details come with the card: with no card shown yet, a section of coordinates alone would

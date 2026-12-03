@@ -1,16 +1,20 @@
 package to.pubky.maps.tracks
 
 import to.pubky.maps.links.GeoPoint
+import to.pubky.maps.links.OsmId
 import to.pubky.maps.search.distanceMeters
+import to.pubky.maps.search.osmIdFromUrl
 
 /**
  * A waypoint of a GPX file (`wpt`): a point the file marks, with its name and its [description]
- * (as [Gpx.waypointText] makes it) when it has them.
+ * (as [Gpx.waypointText] makes it) when it has them, and the OpenStreetMap place it is ([osm]) when
+ * one of its links is that place's address (as Pubky Maps' own Collection files write it).
  */
 data class Waypoint(
     val name: String?,
     val point: GeoPoint,
     val description: String? = null,
+    val osm: OsmId? = null,
 )
 
 /** How far a track goes up and down along its lines, in metres; the gaps between them do not count. */
@@ -91,7 +95,8 @@ data class Track(
  * Reads GPX 1.0 and 1.1 files (GPS Exchange Format) as apps and devices write them: the points of
  * their tracks (`trk`/`trkseg`/`trkpt`) and routes (`rte`/`rtept`). The name is the file's own
  * (`metadata/name`, GPX 1.0's top `name`), else its first track's or route's; and its waypoints
- * (`wpt`), the first [MAX_WAYPOINTS] of them, with their names and descriptions (`desc`, else `cmt`);
+ * (`wpt`), the first [MAX_WAYPOINTS] of them, with their names, descriptions (`desc`, else `cmt`)
+ * and the OpenStreetMap place a link names (GPX 1.1's `link href`, GPX 1.0's `url`);
  * the lines' heights (`ele`) give the [Track.climb]. Times are not read. A small reader of its own, as no XML parser is common to the app's platforms;
  * it reads what GPX uses (elements, attributes, entities, comments, CDATA) and skips the rest.
  */
@@ -341,6 +346,10 @@ private class GpxReader : XmlHandler {
     private var waypointDesc: String? = null
     private var waypointComment: String? = null
     private var waypointText: StringBuilder? = null
+
+    /** The OpenStreetMap place of the waypoint open now: its first link that names one. [urlText]: a GPX 1.0 `url` being read. */
+    private var waypointOsm: OsmId? = null
+    private var urlText: StringBuilder? = null
     private var fileName: String? = null
     private var firstLineName: String? = null
     private var nameText: StringBuilder? = null
@@ -417,15 +426,24 @@ private class GpxReader : XmlHandler {
                     waypointName = null
                     waypointDesc = null
                     waypointComment = null
+                    waypointOsm = null
                 }
+            }
+
+            "link" -> {
+                // Only right in a waypoint being read, as for its description; GPX 1.1 puts the address in `href`.
+                if (inWaypointRead(parent) && waypointOsm == null) waypointOsm = attributes["href"]?.let(::osmIdFromUrl)
+            }
+
+            "url" -> {
+                // GPX 1.0 has the address as the element's text.
+                if (inWaypointRead(parent) && waypointOsm == null) urlText = StringBuilder()
             }
 
             "desc", "cmt" -> {
                 // Only right in a waypoint being read: a description in its extensions is another thing's.
                 // Past the waypoints kept, nothing is read.
-                if (parent == "wpt" && path.size == 2 && waypoint != null && waypoints.size < Gpx.MAX_WAYPOINTS) {
-                    waypointText = StringBuilder()
-                }
+                if (inWaypointRead(parent)) waypointText = StringBuilder()
             }
 
             "name" -> {
@@ -451,6 +469,7 @@ private class GpxReader : XmlHandler {
         nameText?.append(text)
         heightText?.append(text)
         waypointText?.append(text)
+        urlText?.append(text)
     }
 
     /**
@@ -513,12 +532,18 @@ private class GpxReader : XmlHandler {
                 val point = waypoint
                 if (point != null && waypoints.size < Gpx.MAX_WAYPOINTS) {
                     // `desc` is written for the person reading, `cmt` for the device: the comment only without one.
-                    waypoints.add(Waypoint(waypointName, point, waypointDesc ?: waypointComment))
+                    waypoints.add(Waypoint(waypointName, point, waypointDesc ?: waypointComment, waypointOsm))
                 }
                 waypoint = null
                 waypointName = null
                 waypointDesc = null
                 waypointComment = null
+                waypointOsm = null
+            }
+
+            "url" -> {
+                urlText?.let { text -> if (waypointOsm == null) waypointOsm = osmIdFromUrl(text.toString()) }
+                urlText = null
             }
 
             "desc", "cmt" -> {
@@ -546,6 +571,13 @@ private class GpxReader : XmlHandler {
             }
         }
     }
+
+    /**
+     * Whether an element starting in [parent] is right in a waypoint being read (not in its
+     * extensions); past the waypoints kept, nothing is read.
+     */
+    private fun inWaypointRead(parent: String?): Boolean =
+        parent == "wpt" && path.size == 2 && waypoint != null && waypoints.size < Gpx.MAX_WAYPOINTS
 
     /**
      * A `name` right in `metadata` (GPX 1.1), `gpx` (GPX 1.0), `trk` or `rte` names the file or a line;

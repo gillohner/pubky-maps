@@ -1,6 +1,8 @@
 package to.pubky.maps.tracks
 
 import to.pubky.maps.links.GeoPoint
+import to.pubky.maps.links.OsmId
+import to.pubky.maps.links.OsmType
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
@@ -411,6 +413,65 @@ class GpxTest {
         assertEquals(
             listOf(Waypoint("Schober", GeoPoint(47.37171, 8.54513), "Café · Napfgasse 4 <since 1875> & more")),
             Gpx.read(written)?.waypoints,
+        )
+    }
+
+    @Test
+    fun aSharedCollectionsOpenStreetMapPlacesReadBackAsThosePlaces() {
+        val written =
+            GpxWriter.waypoints(
+                "Coffee in Zürich",
+                listOf(GpxWaypoint("Schober", GeoPoint(47.37171, 8.54513), "Café", "https://www.openstreetmap.org/node/1234")),
+            )
+        assertEquals(
+            listOf(Waypoint("Schober", GeoPoint(47.37171, 8.54513), "Café", OsmId(OsmType.Node, 1234))),
+            Gpx.read(written)?.waypoints,
+        )
+    }
+
+    @Test
+    fun aWaypointsLinkToAnOpenStreetMapPlaceIsRead() {
+        val gpx =
+            """
+            <gpx version="1.1">
+            <wpt lat="47.37171" lon="8.54513"><name>Schober</name>
+              <link href="https://example.org/schober"><text>Website</text></link>
+              <link href="https://www.openstreetmap.org/node/1234"/><link href="https://www.openstreetmap.org/way/99"/></wpt>
+            <wpt lat="47.37" lon="8.54"><link href="https://openstreetmap.org/relation/7/"/></wpt>
+            <wpt lat="47.36" lon="8.53"><link href="https://example.org/"/>
+              <extensions><link href="https://www.openstreetmap.org/node/5"/></extensions></wpt>
+            <wpt lat="47.34" lon="8.51"><desc>See <link href="https://www.openstreetmap.org/node/6"/></desc></wpt>
+            </gpx>
+            """.trimIndent()
+        assertEquals(
+            listOf(
+                // The first link that names a place; another address before it is skipped.
+                OsmId(OsmType.Node, 1234),
+                // Any spelling of the address.
+                OsmId(OsmType.Relation, 7),
+                // A link in its extensions is not the waypoint's.
+                null,
+                // Nor is one in its description.
+                null,
+            ),
+            assertNotNull(Gpx.read(gpx)).waypoints.map { it.osm },
+        )
+    }
+
+    @Test
+    fun aGpx10WaypointsUrlToAnOpenStreetMapPlaceIsRead() {
+        val gpx =
+            """
+            <gpx version="1.0">
+            <wpt lat="47.37171" lon="8.54513"><name>Schober</name><url> https://www.openstreetmap.org/way/42 </url><urlname>OSM</urlname></wpt>
+            <wpt lat="47.37" lon="8.54"><url>https://example.org/</url></wpt>
+            <wpt lat="47.36" lon="8.53"><url>https://www.openstreetmap.org/node/1</wpt>
+            </gpx>
+            """.trimIndent()
+        // An address left open ends with its waypoint.
+        assertEquals(
+            listOf(OsmId(OsmType.Way, 42), null, OsmId(OsmType.Node, 1)),
+            assertNotNull(Gpx.read(gpx)).waypoints.map { it.osm },
         )
     }
 
