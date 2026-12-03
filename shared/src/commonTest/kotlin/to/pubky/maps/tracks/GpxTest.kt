@@ -420,7 +420,7 @@ class GpxTest {
             "Hut & lake\nOpen May – Oct\nTake the <b> path",
             Gpx.waypointText("<p>Hut &amp; lake</p>\n<p>Open <b>May&nbsp;–&nbsp;Oct</b><br/>Take the &lt;b&gt; path</p>"),
         )
-        assertEquals("Line one\nLine two", Gpx.waypointText("Line one<BR>\nLine two"))
+        assertEquals("Line one\nLine two\nLine three", Gpx.waypointText("Line one<BR>\nLine two<br class=\"x\">Line three"))
         // Text in angle brackets that is no HTML tag is kept as it is, and with no tag, so are entities.
         assertEquals("3 < 5 and 7 > 2 <since 1875> &amp; so on", Gpx.waypointText("3 < 5 and 7 > 2 <since 1875> &amp; so on"))
         assertEquals("Map", Gpx.waypointText("""<a href="https://example.org/?a=1&b=2">Map</a><img src="x.jpg" />"""))
@@ -441,6 +441,12 @@ class GpxTest {
         // Without a space in its second half, it is cut where it reaches the limit.
         val unbroken = assertNotNull(Gpx.waypointText("x".repeat(3_000)))
         assertEquals("x".repeat(Gpx.MAX_DESCRIPTION) + "…", unbroken)
+        // A word that ends right at the limit stays.
+        val atLimit = "z".repeat(Gpx.MAX_DESCRIPTION - 5) + " last more"
+        assertEquals("z".repeat(Gpx.MAX_DESCRIPTION - 5) + " last…", Gpx.waypointText(atLimit))
+        // A cut with no space near it does not split an emoji.
+        val emoji = assertNotNull(Gpx.waypointText("a\uD83D\uDE00".repeat(1_000)))
+        assertTrue(!emoji.dropLast(1).last().isHighSurrogate(), emoji.takeLast(3))
         // A text of the limit is kept whole.
         assertEquals("y".repeat(Gpx.MAX_DESCRIPTION), Gpx.waypointText("y".repeat(Gpx.MAX_DESCRIPTION)))
     }

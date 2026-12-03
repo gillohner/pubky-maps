@@ -181,8 +181,11 @@ object Gpx {
         if (joined.isEmpty()) return null
         if (joined.length <= MAX_DESCRIPTION) return joined
         val cut = joined.take(MAX_DESCRIPTION)
-        val word = cut.lastIndexOfAny(charArrayOf(' ', '\n'))
-        return (if (word > MAX_DESCRIPTION / 2) cut.take(word) else cut).trimEnd() + "…"
+        // A word that ends right at the limit stays; else the cut goes back to the last space, or, with
+        // none in the second half, stays where it is but not between the two halves of an emoji.
+        val word = if (joined[MAX_DESCRIPTION].isWhitespace()) MAX_DESCRIPTION else cut.lastIndexOfAny(charArrayOf(' ', '\n'))
+        val shown = if (word > MAX_DESCRIPTION / 2) cut.take(word) else cut.dropLastWhile { it.isHighSurrogate() }
+        return shown.trimEnd() + "…"
     }
 
     /**
@@ -200,7 +203,7 @@ object Gpx {
      * The tags that end a line of an HTML text (a line break, a paragraph's, a block's or a list
      * item's end), with the line break the file may have after one, so it ends one line, not two.
      */
-    private val HTML_LINE_END = Regex("(?:<br\\s*/?>|</(?:p|div|li|h[1-6]|tr)\\s*>)[ \t]*\r?\n?", RegexOption.IGNORE_CASE)
+    private val HTML_LINE_END = Regex("(?:<br(?:\\s[^<>]*)?/?>|</(?:p|div|li|h[1-6]|tr)\\s*>)[ \t]*\r?\n?", RegexOption.IGNORE_CASE)
 
     /** The entities an HTML text uses most, as they read; `&amp;` last, so "&amp;lt;" stays "&lt;". */
     private val HTML_ENTITIES =
@@ -338,7 +341,10 @@ private class GpxReader : XmlHandler {
 
             "desc", "cmt" -> {
                 // Only right in a waypoint being read: a description in its extensions is another thing's.
-                if (parent == "wpt" && path.size == 2 && waypoint != null) waypointText = StringBuilder()
+                // Past the waypoints kept, nothing is read.
+                if (parent == "wpt" && path.size == 2 && waypoint != null && waypoints.size < Gpx.MAX_WAYPOINTS) {
+                    waypointText = StringBuilder()
+                }
             }
 
             "name" -> {

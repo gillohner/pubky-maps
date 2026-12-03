@@ -33,8 +33,8 @@ a ride a friend sent, a route planned on a website, the places of a trip.
   named as the file names it, else by its coordinates. It is asked of no server.
 - Its description shows under the buttons, where a place's text goes: the waypoint's `desc`, else
   its `cmt`. A Collection shared from Pubky Maps puts each place's summary there, so a Collection
-  file opened in the app shows it again. HTML in it reads as text (its tags dropped, a line break or
-  paragraph a new line), spaces and blank lines are kept to one, and a description longer than 2,000
+  file opened in the app shows it again. HTML in it reads as text (its common tags dropped, a line break
+  or paragraph a new line), spaces and blank lines are kept to one, and a description longer than 2,000
   characters ends at a word with "…".
 - **Directions to start** opens the first point of the file's first track or route as a page of its
   own (the track's name, "Track start" where a place's kind goes, asked of no server, as a waypoint's)
