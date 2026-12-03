@@ -116,7 +116,8 @@ A short plus code (`9G8F+6X`) is placed near the map's centre. Followed by a tow
 copies a plus code (`9G8F+6X Zürich`, `9G8F+6X, Zürich, Switzerland`, also in a `geo:` URI's `q=`
 with the `+` as `%2B`), it is placed near that town: only the town is looked up, with Photon, or in
 your offline maps when Photon is not answering, and the code itself never leaves the phone. A full
-code with a town after it (`8FVC9G8F+6X Zürich`) is the code's own point, with no lookup.
+code with a town after it (`8FVC9G8F+6X Zürich`, also in a `geo:` URI's `q=` with its `+` typed or
+as `%2B`: `q=8FVC9G8F+6X+Zürich`) is the code's own point, with no lookup.
 
 The town is looked up once it has 3 characters. While you type, the pin shows only for a place named
 exactly as the town typed so far (`Zurich` finds Zürich, `Zür` shows nothing yet); Search takes the
@@ -142,7 +143,7 @@ east of Greenwich. The same holds for such a point at the end of a `geo:` URI's 
 Text that may be the start of coordinates or of a plus code is not searched as you type, also when
 you pause: digits with a decimal point, a comma, a semicolon, a degree, minute or second sign or a
 leading `+`/`-` (`47.37,`, `47.37, 8.`, `47°22'`, `-33`), and 3 to 8 plus-code characters with a letter
-(`9G8`, `CFG`, `8FVC9G`). The same holds for the text after `q=` in a `geo:` URI you type, also
+(`9G8`, `CFG`, `8FVC9G`), also a whole code with the comma before its town (`8FVC9G8F+6X,`). The same holds for the text after `q=` in a `geo:` URI you type, also
 while a percent escape is not typed to its end (`q=47.37%2`, the start of `%2C`, a comma, or
 `q=47%C2`, the start of `%C2%B0`, a degree sign) and while a label is typed after it: a short plus
 code with its `+` as typed (`q=9G8F+6X(Ho`) or any start of a point before the `(` waits for Search

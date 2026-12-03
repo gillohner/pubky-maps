@@ -5,6 +5,7 @@ import kotlin.math.abs
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -472,11 +473,45 @@ class GeoInputTest {
         // Such text is no point of its own, nor one being typed: it is looked up by its town.
         assertNull(parseGeoInput("9G8F+6X Zürich", GeoPoint(47.37, 8.54)))
         assertFalse(mayBePointBeingTyped("9G8F+6X Zürich"))
+        // The comma before the town is typed first: the code waits for it.
+        listOf(
+            "9G8F+6X,",
+            "8FVC9G8F+6X, ",
+            "geo:0,0?q=8fvc9g8f+6x,",
+            "geo:0,0?q=8fvc9g8f+6x,+",
+            "geo:0,0?q=8FVC9G8F%2B6X%2C",
+            "geo:0,0?q=8FVC9G8F%2B6X%2C%2",
+            "geo:0,0?q=8FVC9G8F%2B6X%2C%20",
+        ).forEach { assertTrue(mayBePointBeingTyped(it), it) }
         // A full code needs no town: it is its own point, with nothing to look up.
         val full = assertNotNull(point("8FVC9G8F+6X"))
         assertEquals(full, point("8FVC9G8F+6X Zürich"))
         assertEquals(full, point("8fvc9g8f+6x, Zürich, Switzerland"))
         assertNull(point("8FVC9G8F+6X 8001"))
+    }
+
+    @Test
+    fun aFullPlusCodeWithItsTownInAGeoUriIsItsOwnPoint() {
+        val full = assertNotNull(point("8FVC9G8F+6X"))
+        // Its `+` escaped or typed, the town after an escaped or typed space, with or without a label.
+        listOf(
+            "geo:0,0?q=8FVC9G8F%2B6X+Z%C3%BCrich",
+            "geo:0,0?q=8FVC9G8F%2B6X%20Zürich",
+            "geo:0,0?q=8FVC9G8F+6X+Zürich",
+            "geo:0,0?q=8fvc9g8f+6x,+Z%C3%BCrich,+Switzerland",
+            "geo:0,0?q=+8FVC9G8F+6X++Zürich+",
+        ).forEach { uri ->
+            val read = assertIs<GeoInput.Point>(parseGeoInput(uri, GeoPoint(10.0, 10.0)), uri)
+            assertEquals(full, read.point, uri)
+            assertEquals(18.0, read.zoom, uri)
+            assertNull(read.label, uri)
+        }
+        val labelled = assertIs<GeoInput.Point>(parseGeoInput("geo:0,0?q=8FVC9G8F+6X+Zürich(Home)&z=15"))
+        assertEquals(GeoInput.Point(full, label = "Home", zoom = 15.0), labelled)
+        // A short code's `+` may be a space: with a town that stays its town's search; no code, no point.
+        assertEquals(GeoInput.Query("9G8F+6X Zürich"), parseGeoInput("geo:0,0?q=9G8F%2B6X+Zürich", GeoPoint(47.37, 8.54)))
+        assertEquals(GeoInput.Query("8FVC9G8F 6X 8001"), parseGeoInput("geo:0,0?q=8FVC9G8F+6X+8001"))
+        assertEquals(GeoInput.Query("8FVC9G8 6X Zürich"), parseGeoInput("geo:0,0?q=8FVC9G8+6X+Zürich"))
     }
 
     @Test

@@ -2079,6 +2079,39 @@ class SearchControllerTest {
         }
 
     @Test
+    fun aFullPlusCodeWithItsTownIsItsOwnPointAndNothingIsAskedAlsoInAGeoLink() =
+        runTest {
+            val full = (parseGeoInput("8FVC9G8F+6X") as GeoInput.Point).point
+            // Its "+" escaped or typed, with or without a comma: as in the bar, the town is not needed
+            // and not sent.
+            val links =
+                listOf(
+                    "geo:0,0?q=8FVC9G8F%2B6X+Z%C3%BCrich",
+                    "geo:0,0?q=8FVC9G8F+6X+Zürich",
+                    "geo:0,0?q=8fvc9g8f+6x,+Zürich",
+                    "geo:0,0?q=8FVC9G8F%2B6X%2C%20Zürich",
+                    // Paused at the comma in the bar too.
+                    "8FVC9G8F+6X, Zürich",
+                )
+            for (typed in links) {
+                val c = controller()
+                val first = if (typed.startsWith("geo:")) "geo:0,0?q=".length + 1 else 1
+                for (i in first..typed.length) {
+                    c.onQueryChange(typed.take(i), area)
+                    advanceTimeBy(1_000)
+                }
+                advanceUntilIdle()
+                c.submit(area)
+                advanceUntilIdle()
+                assertEquals(emptyList<String>(), search.photonQueries, typed)
+                assertEquals(emptyList<Pair<String, String?>>(), search.pinakesQueries, typed)
+                assertEquals(emptyList<String>(), offlineQueries, typed)
+                assertEquals(SearchMode.Selected, c.state.value.mode, typed)
+                assertEquals(full, assertNotNull(c.state.value.selected).place.point, typed)
+            }
+        }
+
+    @Test
     fun aPlusCodesTownIsAskedOnceThreeOfItsLettersAreTyped() =
         runTest {
             search.fixture = "lugano"
