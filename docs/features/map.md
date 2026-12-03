@@ -117,6 +117,12 @@ A highlighted place's point within 12 dp of the tap (either way) counts too when
 OSM node. So a highlighted place whose ring is not drawn yet opens itself, not a neighbour's icon or
 name beside it. (The map lays out its labels a moment after the place stops being a dot.)
 
+A tap on a Pubky place's dot, a bookmark's badge or a search result's pin opens that place, also
+when its list changed just before the map drew it again: the area's places read again after a pan,
+another bookmark removed, the results read again. A dot, badge or pin whose place is no longer in
+its list opens nothing by itself (a Pubky place that has just become a highlight, a removed
+bookmark); the tap goes on as above.
+
 ## Layers
 
 The **Layers** button sits above my location wherever my location does not ride on a results or

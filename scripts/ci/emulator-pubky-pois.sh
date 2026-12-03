@@ -316,6 +316,8 @@ adb shell cmd uimode night no
 # The ring is not waited for: the tap can land after the place left the dots and before the map has
 # laid out its ring (that takes some seconds at 16 in the old town, as again's retakes show), and then
 # opens the place by its point (tapTarget, MapTap.kt), not the map's own icon of a neighbour beside it.
+# It can also land on the place's dot, still drawn a moment after the place became a highlight: the dot
+# then passes the tap on (placeOfDot, MapPlacesPins.kt), not opening the place that took its place in the list.
 open_at pois-z16-tap 16
 size=$(adb shell wm size | awk '/Physical/ {print $3}')
 w=${size%x*}

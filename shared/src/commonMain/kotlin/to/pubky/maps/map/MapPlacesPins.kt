@@ -5,9 +5,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.JsonPrimitive
-import kotlinx.serialization.json.intOrNull
-import kotlinx.serialization.json.jsonPrimitive
 import org.maplibre.compose.expressions.dsl.asNumber
 import org.maplibre.compose.expressions.dsl.const
 import org.maplibre.compose.expressions.dsl.feature
@@ -26,7 +23,26 @@ import to.pubky.maps.place.MapPlace
 /** The teal of places people referenced on Pubky: apart from search's red pins and the blue location dot. */
 private val PubkyPlaceColor = Color(0xFF00897B)
 
-private const val INDEX = "i"
+/** The map's dots of [places], each with its place's uri (for [placeOfDot]). */
+internal fun placeDotFeatures(places: List<MapPlace>): FeatureCollection<Point, JsonObject> =
+    FeatureCollection(
+        places.map { place ->
+            Feature(
+                geometry = Point(Position(longitude = place.lon, latitude = place.lat)),
+                properties = JsonObject(mapOf(tapKeyProperty(place.uri))),
+            )
+        },
+    )
+
+/**
+ * The place of [places] whose dot a tap hit, by the [properties] of the points the tap hit ([placeDotFeatures]);
+ * null when it is no longer one of them (it became a highlight, or the area's places were read again):
+ * the tap then goes on to the highlights by their point and the base map ([tapTarget]).
+ */
+internal fun placeOfDot(
+    properties: List<JsonObject?>,
+    places: List<MapPlace>,
+): MapPlace? = tappedItem(properties, places) { it.uri }
 
 /**
  * The Pubky places layer: a dot per place, clustered by MapLibre's GeoJSON clustering (radius 50 px,
@@ -39,17 +55,7 @@ internal fun MapPlacesPins(
     onSelect: (MapPlace) -> Unit,
     onCluster: (Position) -> Unit,
 ) {
-    val features =
-        remember(places) {
-            FeatureCollection(
-                places.mapIndexed { i, place ->
-                    Feature(
-                        geometry = Point(Position(longitude = place.lon, latitude = place.lat)),
-                        properties = JsonObject(mapOf(INDEX to JsonPrimitive(i))),
-                    )
-                },
-            )
-        }
+    val features = remember(places) { placeDotFeatures(places) }
     val source =
         rememberGeoJsonSource(GeoJsonData.Features(features)) {
             cluster = true
@@ -85,14 +91,7 @@ internal fun MapPlacesPins(
         strokeWidth = const(2.dp),
         hitPadding = 8.dp,
         onClick = { clicked ->
-            val index =
-                clicked
-                    .firstOrNull()
-                    ?.properties
-                    ?.get(INDEX)
-                    ?.jsonPrimitive
-                    ?.intOrNull
-            val place = index?.let { places.getOrNull(it) }
+            val place = placeOfDot(clicked.map { it.properties }, places)
             if (place != null) {
                 onSelect(place)
                 ClickResult.Consume
