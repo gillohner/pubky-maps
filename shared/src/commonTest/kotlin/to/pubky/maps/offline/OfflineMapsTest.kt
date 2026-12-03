@@ -1057,9 +1057,8 @@ class OfflineMapsTest {
             // MapLibre counts the release before's tiles too, so it reports a paused update complete.
             store.progress(light, PackProgress(PackState.Complete, 100, 100, 3_000_000, 80, 2_500_000))
             assertEquals(OfflineMapStatus.Paused(99, update = true), offline.maps().single().status)
-            // The size it had when ready: a walk counts again from 0.
             assertEquals(
-                "Update paused · 3.1\u00A0MB\nUntil it finishes, parts of this map may not show without a connection.",
+                "Update paused. Until it finishes, parts of this map may not show without a connection.",
                 statusText(offline.maps().single()),
             )
             assertFalse(offline.downloading)
@@ -1407,10 +1406,11 @@ class OfflineMapsTest {
             "Downloading · 42% · 6.3\u00A0MB\nTrying again: No connection",
             text(OfflineMapStatus.Downloading(42, "No connection")),
         )
-        // A paused or stopped area names what it takes on the phone too; a pause changes only the first word.
+        // A paused or stopped download names what it takes on the phone too; a pause changes only the first word.
         assertEquals("Paused · 64% · 6.3\u00A0MB", text(OfflineMapStatus.Paused(64)))
+        // A paused update names no size: MapLibre counts only the new release's tiles fetched so far.
         assertEquals(
-            "Update paused · 6.3\u00A0MB\nUntil it finishes, parts of this map may not show without a connection.",
+            "Update paused. Until it finishes, parts of this map may not show without a connection.",
             text(OfflineMapStatus.Paused(64, update = true)),
         )
         assertEquals(
