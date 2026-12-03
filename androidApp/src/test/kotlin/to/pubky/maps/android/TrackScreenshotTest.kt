@@ -42,6 +42,7 @@ class TrackScreenshotTest {
         largeFont: Boolean = false,
         track: OpenTrack = uetliberg,
         name: String = "",
+        mark: Double? = null,
     ) {
         val theme = if (dark) "dark" else "light"
         val variant = name + if (largeFont) "-large-font" else ""
@@ -54,20 +55,27 @@ class TrackScreenshotTest {
                     if (largeFont) fontScale(2f)
                 },
         ) {
-            ScreenshotTheme { Shown(track) }
+            ScreenshotTheme { Shown(track, mark) }
         }
     }
 
-    /** A track's card has Directions to start; a file of waypoints only has no start to route to. */
+    /**
+     * A track's card has Directions to start; a file of waypoints only has no start to route to. [mark]:
+     * a point marked on its elevation profile.
+     */
     @Composable
-    private fun Shown(track: OpenTrack) =
-        PlaceholderMap {
-            TrackCard(
-                track,
-                onClose = {},
-                onDirectionsToStart = if (track.track.lines.isNotEmpty()) ({}) else null,
-            )
-        }
+    private fun Shown(
+        track: OpenTrack,
+        mark: Double? = null,
+    ) = PlaceholderMap {
+        TrackCard(
+            track,
+            onClose = {},
+            onDirectionsToStart = if (track.track.lines.isNotEmpty()) ({}) else null,
+            profileMark = mark,
+            onProfileMark = {},
+        )
+    }
 
     /**
      * The climb from the station (408 m) along the Sihl, then steeply up through the forest to Uto
@@ -152,4 +160,17 @@ class TrackScreenshotTest {
 
     @Test
     fun trackLargeFontPhoneLight() = capture(Device.Phone, dark = false, largeFont = true)
+
+    /** The top of the forest climb marked on the profile, before the dip at Ringlikon. */
+    @Test
+    fun markedPhoneLight() = capture(Device.Phone, dark = false, name = "-marked", mark = 0.55)
+
+    @Test
+    fun markedPhoneDark() = capture(Device.Phone, dark = true, name = "-marked", mark = 0.55)
+
+    @Test
+    fun markedTabletLight() = capture(Device.Tablet, dark = false, name = "-marked", mark = 0.55)
+
+    @Test
+    fun markedTabletDark() = capture(Device.Tablet, dark = true, name = "-marked", mark = 0.55)
 }

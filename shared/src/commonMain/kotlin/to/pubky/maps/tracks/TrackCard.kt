@@ -35,7 +35,8 @@ private val MaxCardWidth = 560.dp
 /**
  * The card of a track opened from a GPX file, at the bottom of the map as a place's card: its name,
  * how long it is, where it came from, Close, and Directions to start when [onDirectionsToStart] is
- * given (a track with a line, and routing in the app).
+ * given (a track with a line, and routing in the app). Its elevation profile shows [profileMark] (how
+ * far along it, 0 to 1) and hands [onProfileMark] the point a touch on it marks.
  */
 @Composable
 fun TrackCard(
@@ -43,6 +44,8 @@ fun TrackCard(
     onClose: () -> Unit,
     modifier: Modifier = Modifier,
     onDirectionsToStart: (() -> Unit)? = null,
+    profileMark: Double? = null,
+    onProfileMark: ((Double) -> Unit)? = null,
 ) {
     Surface(
         modifier = modifier.widthIn(max = MaxCardWidth).fillMaxWidth(),
@@ -76,7 +79,13 @@ fun TrackCard(
             // The profile goes under the climb line it shows in detail. OsmAnd's and CoMaps' track
             // pages chart it too.
             shownProfile(track.track)?.let { profile ->
-                ElevationChart(profile, Modifier.fillMaxWidth().padding(top = 8.dp, end = 8.dp, bottom = 4.dp))
+                ElevationChart(
+                    profile,
+                    Modifier.fillMaxWidth().padding(top = 8.dp, end = 8.dp, bottom = 4.dp),
+                    length = track.track.length,
+                    mark = profileMark,
+                    onMark = onProfileMark,
+                )
             }
             Text(
                 text = "From a GPX file",

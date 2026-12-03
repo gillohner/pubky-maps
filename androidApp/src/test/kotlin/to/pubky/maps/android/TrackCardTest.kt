@@ -1,13 +1,24 @@
 package to.pubky.maps.android
 
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.click
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTouchInput
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -25,7 +36,7 @@ import to.pubky.maps.ui.PubkyMapsTheme
 /**
  * The track card's Directions to start: a tap routes to the start; no button without an action for
  * it. Its climb is read in words by TalkBack, and its elevation profile as its lowest and highest
- * height; a flat track has none.
+ * height; a flat track has none. A touch or a drag on the profile marks a point along the track.
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(qualifiers = "w412dp-h915dp")
@@ -84,5 +95,50 @@ class TrackCardTest {
         compose.setContent { PubkyMapsTheme { TrackCard(flat, onClose = {}) } }
         compose.onAllNodesWithContentDescription("Elevation profile", substring = true).assertCountEquals(0)
         compose.onNodeWithText("Track · 4.8 km").assertExists()
+    }
+
+    @Test
+    fun aTouchOnTheProfileMarksThatPointAndADragRunsItAlong() {
+        val climbing = hike.copy(track = hike.track.copy(climb = Climb(up = 468.0, down = 7.0), profile = profile))
+        val marks = mutableListOf<Double>()
+        compose.setContent {
+            PubkyMapsTheme {
+                var mark by remember { mutableStateOf<Double?>(null) }
+                TrackCard(climbing, onClose = {}, profileMark = mark, onProfileMark = {
+                    marks += it
+                    mark = it
+                })
+            }
+        }
+        val chart = compose.onNodeWithContentDescription("Elevation profile", substring = true)
+        chart.performTouchInput { click(Offset(0f, centerY)) }
+        compose.waitForIdle()
+        // Its point is named: the track's start, at its lowest height.
+        assertEquals(0.0, marks.last(), 0.0)
+        chart.assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "At 0 m, 408 m"))
+        marks.clear()
+        // The node is as wide as the chart and the heights' labels at its right: a quarter of its
+        // width is a little more than a quarter of the chart's.
+        chart.performTouchInput {
+            down(Offset(width / 4f, centerY))
+            moveTo(Offset(width / 2f, centerY))
+            moveTo(Offset(width * 2f, centerY))
+            up()
+        }
+        compose.waitForIdle()
+        // Every move marks again, along the track; a finger past the chart's end marks its end.
+        assertEquals(3, marks.size)
+        assertTrue(marks[0] in 0.25..0.35 && marks[1] in 0.5..0.7)
+        assertEquals(1.0, marks.last(), 0.0)
+        chart.assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "At 4.8 km, 869 m"))
+    }
+
+    @Test
+    fun noActionNoMark() {
+        val climbing = hike.copy(track = hike.track.copy(climb = Climb(up = 468.0, down = 7.0), profile = profile))
+        compose.setContent { PubkyMapsTheme { TrackCard(climbing, onClose = {}) } }
+        val chart = compose.onNodeWithContentDescription("Elevation profile", substring = true)
+        chart.performTouchInput { click(center) }
+        chart.assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.StateDescription))
     }
 }

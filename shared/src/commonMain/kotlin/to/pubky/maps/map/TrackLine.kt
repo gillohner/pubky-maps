@@ -2,6 +2,7 @@ package to.pubky.maps.map
 
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.Saver
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.DpSize
@@ -12,6 +13,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 import org.maplibre.compose.expressions.dsl.const
 import org.maplibre.compose.expressions.value.LineCap
 import org.maplibre.compose.expressions.value.LineJoin
+import org.maplibre.compose.layers.CircleLayer
 import org.maplibre.compose.layers.LineLayer
 import org.maplibre.compose.sources.GeoJsonData
 import org.maplibre.compose.sources.rememberGeoJsonSource
@@ -20,9 +22,12 @@ import org.maplibre.spatialk.geojson.BoundingBox
 import org.maplibre.spatialk.geojson.Feature
 import org.maplibre.spatialk.geojson.FeatureCollection
 import org.maplibre.spatialk.geojson.LineString
+import org.maplibre.spatialk.geojson.Point
 import org.maplibre.spatialk.geojson.Position
+import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.tracks.OpenTrack
 import to.pubky.maps.tracks.Track
+import to.pubky.maps.tracks.profileMarkPoint
 
 /** A track's purple: apart from a route's blue, the red pins and the teal Pubky places. */
 private val TrackColor = Color(0xFF8E24AA)
@@ -62,6 +67,55 @@ internal fun TrackLine(track: Track) {
         join = const(LineJoin.Round),
     )
 }
+
+/**
+ * The point marked on the track's elevation profile: white with the track's purple around it, as the
+ * chart's dot, over the track's line.
+ */
+@Composable
+internal fun TrackProfileMark(point: GeoPoint) {
+    // A drag along the chart moves the mark: the source takes each new point.
+    val source = rememberGeoJsonSource(GeoJsonData.Features(Point(Position(longitude = point.lon, latitude = point.lat))))
+    CircleLayer(
+        id = "track-mark",
+        source = source,
+        radius = const(7.dp),
+        color = const(Color.White),
+        strokeColor = const(TrackColor),
+        strokeWidth = const(4.dp),
+    )
+}
+
+/** A point marked on the profile of the track opened as [openedAt]: [fraction] of the way along it (0 to 1). */
+internal data class TrackMarkAt(
+    val openedAt: Int,
+    val fraction: Double,
+)
+
+/**
+ * Where the map marks [mark] on [track]: the point that far along it, when the mark is of this opening
+ * of it (a mark on an earlier file, or an earlier opening of the same file, is not), else null.
+ */
+internal fun trackMarkPoint(
+    track: OpenTrack?,
+    mark: TrackMarkAt?,
+): GeoPoint? {
+    if (track == null || mark == null || mark.openedAt != track.openedAt) return null
+    return profileMarkPoint(track.track, mark.fraction)
+}
+
+/** The mark kept while the track's card shows ([cardShown]); a place, a search or directions over the track take it away. */
+internal fun keptTrackMark(
+    mark: TrackMarkAt?,
+    cardShown: Boolean,
+): TrackMarkAt? = mark.takeIf { cardShown }
+
+/** [TrackMarkAt] in saved state, so a turned phone or a theme change keeps it: not saved when null. */
+internal val TrackMarkAtSaver =
+    Saver<TrackMarkAt?, DoubleArray>(
+        save = { mark -> mark?.let { doubleArrayOf(it.openedAt.toDouble(), it.fraction) } },
+        restore = { TrackMarkAt(it[0].toInt(), it[1]) },
+    )
 
 /**
  * The box around every point of [track], for the map to fit it; at least [TRACK_MIN_SPAN_DEGREES]
