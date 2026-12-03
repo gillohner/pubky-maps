@@ -9,6 +9,7 @@ import time
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
+import app_log
 import strict_mode
 
 PKG = "to.pubky.maps"
@@ -22,6 +23,29 @@ def log(msg):
 
 class Failure(Exception):
     pass
+
+
+def run(main, out):
+    """Runs a test's main() and ends the script with 1 on a failure, after saving the log and printing
+    the app's last lines from it into the job log (app_log.py): a re-run of the job deletes this
+    attempt's artifacts (logcat.txt with them), its job log stays. A failure other than Failure (an
+    adb timeout, a broken script) is raised on after the print, so its traceback shows. An empty log
+    (the phone gone) does not replace one saved before."""
+    out = Path(out)
+    try:
+        main()
+    except Exception as e:
+        try:
+            text = Device(out).adb("logcat", "-d", check=False, timeout=60)
+            if text.strip():
+                (out / "logcat.txt").write_text(text)
+        except Exception as saving:  # noqa: BLE001 (the failure matters more than its log)
+            log(f"could not save the log: {saving}")
+        app_log.report(out / "logcat.txt", PKG, out / "app-log.txt")
+        if isinstance(e, Failure):
+            print(f"FAIL {e}", flush=True)
+            sys.exit(1)
+        raise
 
 
 class Device:

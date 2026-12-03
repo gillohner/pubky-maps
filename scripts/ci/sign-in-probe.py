@@ -29,7 +29,7 @@ import urllib.parse
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from emulator import PKG, Device, Failure, decode_qr, log  # noqa: E402
+from emulator import PKG, Device, Failure, decode_qr, log, run  # noqa: E402
 from fixture_relay import FixtureRelay  # noqa: E402
 
 PORT = 18490
@@ -203,8 +203,4 @@ def main():
 
 
 if __name__ == "__main__":
-    try:
-        main()
-    except Failure as e:
-        print(f"FAIL {e}", flush=True)
-        sys.exit(1)
+    run(main, sys.argv[2])

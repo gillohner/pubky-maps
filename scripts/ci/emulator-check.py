@@ -5,11 +5,16 @@ uiautomator dumps in turn (the dialog as the API 35 emulator dumps it) on a fake
 the row again on the first read that shows it after a read dismissed another app's dialog and the page
 did not open, once per dismissal, where the row is then, and never when no dialog came or the page
 opened behind it; a page given as a function of the nodes counts as open when it says so; this app's
-own dialog fails the tap.
+own dialog fails the tap. run() prints the app's last log lines into the job log (app_log.py) on a
+failure, also one that did not go through Device.fail, after saving the log; a test that passes
+prints none.
 CI: android.yml, build job.
 
 Usage: emulator-check.py
 """
+import contextlib
+import io
+import re
 import sys
 import tempfile
 from pathlib import Path
@@ -65,8 +70,9 @@ class Fake:
     """adb as emulator.py calls it: each uiautomator dump moves to the next screen (the last one stays),
     cat prints it ("" stands for a failed dump), taps are recorded; a clock that sleeps by moving on."""
 
-    def __init__(self, screens):
+    def __init__(self, screens, logcat=""):
         self.screens, self.at, self.dumps, self.taps, self.now = screens, -1, 0, [], 1000.0
+        self.logcat, self.logcat_reads = logcat, 0
 
     def run(self, args, capture_output=True, timeout=None, input=None, text=False):
         out = ""
@@ -77,6 +83,9 @@ class Fake:
             out = self.screens[self.at]
         elif args[:4] == ["adb", "shell", "input", "tap"]:
             self.taps.append(tuple(args[4:]))
+        elif args[:3] == ["adb", "logcat", "-d"]:
+            self.logcat_reads += 1
+            out = self.logcat
         return type("Done", (), {"returncode": 0, "stdout": out.encode(), "stderr": b""})()
 
     def time(self):
@@ -176,7 +185,97 @@ expect(isinstance(got, emulator.Failure) and "not responding" in str(got) and fa
 got, fake, logged = run([MAP])
 expect(isinstance(got, emulator.Failure) and fake.taps == [], f"tap_to with no row: {got!r}, taps {fake.taps}")
 
+# A failure prints the app's last log lines into the job log (app_log.py): a re-run of the job deletes
+# the artifacts, logcat.txt with them.
+APP_LINE = "12-03 01:00:01.000  5881  5881 E maplibre-compose: [HttpRequest] Request failed due to a connection error"
+LOGCAT = ("12-03 01:00:00.000   550   550 I ActivityManager: Start proc 5881:to.pubky.maps/u0a209 for next-top-activity\n"
+          + APP_LINE + "\n")
+
+
+def run_test(main):
+    """emulator.run(main(dev)) on a fake adb with LOGCAT; returns (what it raised or None, its output,
+    the fake, app-log.txt after it or None)."""
+    fake = Fake([SETTINGS], LOGCAT)
+    emulator.subprocess = type("Subprocess", (), {"run": staticmethod(fake.run)})
+    emulator.time = fake
+    emulator.log = lambda msg: None
+    emulator.print = print
+    text = io.StringIO()
+    with tempfile.TemporaryDirectory() as tmp:
+        dev = emulator.Device(tmp)
+        dev.fake = fake
+        raised = None
+        with contextlib.redirect_stdout(text):
+            try:
+                emulator.run(lambda: main(dev), tmp)
+            except BaseException as e:  # noqa: BLE001 (SystemExit is what run() ends with)
+                raised = e
+        saved = Path(tmp) / "app-log.txt"
+        return raised, text.getvalue(), fake, saved.read_text() if saved.exists() else None
+
+
+def group_once(out):
+    return out.count("::group::The app's last log lines") == 1 and out.count(APP_LINE) == 1 and out.count("::endgroup::") == 1
+
+
+def fails(dev):
+    dev.fail("the map screen did not appear")
+
+
+raised, out, fake, saved = run_test(fails)
+expect(isinstance(raised, SystemExit) and raised.code == 1, f"run() on a failure ends with {raised!r}, not exit 1")
+expect(group_once(out) and out.index("::error::the map screen did not appear") < out.index("::group::")
+       < out.index("FAIL the map screen did not appear"), f"a failure prints the app's lines after its error: {out!r}")
+expect(saved is not None and APP_LINE in saved, f"the printed lines are not kept as app-log.txt: {saved!r}")
+
+
+def adb_fails(dev):
+    raise emulator.Failure("adb shell: device offline")
+
+
+raised, out, fake, saved = run_test(adb_fails)
+expect(isinstance(raised, SystemExit) and raised.code == 1 and fake.logcat_reads == 1 and group_once(out)
+       and "FAIL adb shell: device offline" in out, f"a Failure that did not go through fail(): {raised!r}, {fake.logcat_reads} log reads, {out!r}")
+
+
+def offline_after_a_save(dev):
+    dev.save_logcat()
+    dev.fake.logcat = ""
+    raise emulator.Failure("adb shell: device offline")
+
+
+raised, out, fake, saved = run_test(offline_after_a_save)
+expect(isinstance(raised, SystemExit) and fake.logcat_reads == 2 and group_once(out),
+       f"an empty log replaced the one saved before: {raised!r}, {fake.logcat_reads} log reads, {out!r}")
+
+
+def breaks(dev):
+    raise KeyError("bounds")
+
+
+raised, out, fake, saved = run_test(breaks)
+expect(isinstance(raised, KeyError) and group_once(out) and "FAIL" not in out,
+       f"a broken script: raised {raised!r} (its traceback must show), {out!r}")
+
+
+def passes(dev):
+    dev.dump()
+
+
+raised, out, fake, saved = run_test(passes)
+expect(raised is None and "::group::" not in out and fake.logcat_reads == 0 and saved is None,
+       f"a passing test prints the app's lines: {raised!r}, {out!r}")
+
+# Both tests end through run(), given the out directory their main() writes into.
+for script in ("sign-in-probe.py", "synonym-blocked.py"):
+    source = (HERE / script).read_text()
+    names = re.search(r"\n    ([a-z_, ]+) = (sys\.argv\[\d\][^\n]*)\n    dev = Device\(out\)", source)
+    argv = dict(zip(names.group(1).split(", "), re.findall(r"sys\.argv\[\d\]", names.group(2)))) if names else {}
+    tail = source[source.index('if __name__ == "__main__":'):] if 'if __name__ == "__main__":' in source else ""
+    expect("out" in argv and tail.strip() == f'if __name__ == "__main__":\n    run(main, {argv["out"]})',
+           f"{script} does not end through run(main, <its out directory>): {tail!r}, {argv}")
+
 if failures:
     print("\n".join(failures))
     sys.exit(1)
-print("emulator.py: tap_to taps a row again only after another app's dialog was dismissed")
+print("emulator.py: tap_to taps a row again only after another app's dialog was dismissed; a failure prints the app's last lines")
