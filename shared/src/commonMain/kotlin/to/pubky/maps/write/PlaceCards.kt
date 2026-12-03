@@ -12,9 +12,9 @@ import to.pubky.maps.search.SourceAnswer
 import kotlin.time.Duration.Companion.days
 
 /**
- * The cards of places the user's homeserver data holds without a name: bookmarked, tagged or put in a
- * collection on another phone or in another app, or before the app was installed again, so this phone
- * never opened their page. Read through the place services' Pinakes server list.
+ * The cards of places the user's homeserver data holds without a name or point: bookmarked, tagged or
+ * put in a collection on another phone or in another app, or before the app was installed again, so
+ * this phone never opened their page. Read through the place services' Pinakes server list.
  */
 fun interface PlaceCards {
     /** [place]'s card ([SourceAnswer.Answered] with null when Pinakes does not know it); unreachable when no server answered. */
@@ -28,19 +28,32 @@ internal data class CardName(
 )
 
 /**
- * The places of the user's homeserver data (bookmarks, tags, items of homeserver collections) this
- * phone knows no name for, as the core spells them, in the order the pages list them. Not a `geo:`
- * place, which its coordinates name and which may be a point of the user's own (a dropped pin's),
- * asked of no server; nor what the user keeps on this phone only, which never leaves it.
+ * The places of the user's homeserver data (bookmarks, tags, items of homeserver collections) whose
+ * card this phone still needs, as the core spells them, in the order the pages list them: those it
+ * knows no name for, and the bookmarks and collection items it knows no point for ([unplacedPlaces]),
+ * which a GPX file and the map's badges leave out. Not a `geo:` place, which its coordinates name and
+ * place and which may be a point of the user's own (a dropped pin's), asked of no server; nor what the
+ * user keeps on this phone only, which never leaves it.
  */
-internal fun namelessPlaces(own: OwnData): List<String> {
+internal fun placesToRead(own: OwnData): List<String> {
     if (own.viewer == null) return emptyList()
+    val unplaced = unplacedPlaces(own)
     val places =
         own.saved.filter { it.kept != Kept.Phone }.map { it.place } +
             own.tags.map { it.place } +
             own.lists.filter { it.kept != Kept.Phone }.flatMap { it.items }
-    return places.distinct().filter { it !in own.names && !it.startsWith("geo:", ignoreCase = true) }
+    return places.distinct().filter { (it !in own.names || it in unplaced) && !it.startsWith("geo:", ignoreCase = true) }
 }
+
+/** The homeserver bookmarks and homeserver collection items this phone knows no point for. */
+internal fun unplacedPlaces(own: OwnData): Set<String> =
+    (
+        own.saved.filter { it.kept != Kept.Phone && it.point == null }.map { it.place } +
+            own.lists
+                .filter { it.kept != Kept.Phone }
+                .flatMap { it.items }
+                .filter { it !in own.points }
+    ).toSet()
 
 /**
  * What one round of card reads found: the names and points by place, for each place a server answered
@@ -132,10 +145,10 @@ private const val FAILED_READS_TO_STOP = PARALLEL_NAME_READS
 internal const val NAME_READS_PER_ROUND = 50
 
 /**
- * How long a place Pinakes answered with no name is not asked again ([WriteStore.namelessPlaces]),
- * also over restarts: a cold start would otherwise ask about each of them again (for hundreds of
- * unnamed OSM features or other web pages, bursts sharing Pinakes with the place pages, where a 429
- * holds back the next server), while a name added in OSM since (once Pinakes has it) is asked for at
- * the first start or sign-in after the week.
+ * How long a place Pinakes answered with no name, or with no point where one was missing ([unplacedPlaces]),
+ * is not asked again ([WriteStore.namelessPlaces]), also over restarts: a cold start would otherwise ask
+ * about each of them again (for hundreds of unnamed OSM features or other web pages, bursts sharing
+ * Pinakes with the place pages, where a 429 holds back the next server), while a name or point added in
+ * OSM since (once Pinakes has it) is asked for at the first start or sign-in after the week.
  */
 internal val NAMELESS_KEPT_FOR = 7.days

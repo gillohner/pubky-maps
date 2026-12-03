@@ -176,6 +176,7 @@ class PlaceNamesTest {
     fun aCardIsReadOncePerStartAndNotForANamedPlace() =
         runTest {
             store.names[HENRICI] = "Café Henrici"
+            store.placePoints[HENRICI] = GeoPoint(47.37, 8.54)
             cards = mapOf(ZURICH to card(ZURICH, "Zürich"))
             signedIn(bookmarks = listOf(ZURICH, HENRICI, SCHOBER))
             controller()
@@ -183,7 +184,7 @@ class PlaceNamesTest {
             assertEquals(
                 setOf(ZURICH, SCHOBER),
                 asked.toSet(),
-                "Henrici has its name; Schober's card is asked although Pinakes does not know it",
+                "Henrici has its name and point; Schober's card is asked although Pinakes does not know it",
             )
             assertEquals(2, asked.size)
 
@@ -565,6 +566,73 @@ class PlaceNamesTest {
         }
 
     @Test
+    fun aNamedCollectionItemOrBookmarkWithoutAPointIsReadForItsPoint() =
+        runTest {
+            // Named on this phone before collection items kept points; Henrici has its point already.
+            store.names[SCHOBER] = "Schober"
+            store.names[ZURICH] = "Zürich"
+            store.names[HENRICI] = "Café Henrici"
+            store.placePoints[HENRICI] = GeoPoint(47.0, 8.0)
+            cards = mapOf(SCHOBER to card(SCHOBER, "Conditorei schober"), ZURICH to card(ZURICH, "City of Zürich", ZURICH_POINT))
+            val list = OwnList("pubky://$ME/pub/social/v1/posts/L1", Kept.Public, "Cafés", listOf(SCHOBER, HENRICI))
+            writes.scans = mapOf(true to ListScan(emptyList(), emptyList()), false to ListScan(listOf(list), emptyList()))
+            signedIn(bookmarks = listOf(ZURICH), tags = listOf(HENRICI))
+            val controller = controller()
+            runCurrent()
+
+            assertEquals(setOf(ZURICH, SCHOBER), asked.toSet(), "Henrici has its name and point")
+            assertEquals(2, asked.size)
+            val own = controller.own.value
+            assertEquals(GeoPoint(47.37, 8.54), own.points[SCHOBER], "for the collection's GPX file")
+            assertEquals(ZURICH_POINT, own.saved.single().point, "the bookmark's badge on the map")
+            assertEquals(mapOf(SCHOBER to "Schober", ZURICH to "Zürich", HENRICI to "Café Henrici"), store.names, "the names kept stay")
+            assertEquals(emptyMap(), store.nameless, "answered with what they were read for")
+
+            // Known now: the next start asks nothing.
+            asked.clear()
+            controller()
+            runCurrent()
+            assertEquals(emptyList(), asked)
+        }
+
+    @Test
+    fun aNamedPlaceAnsweredWithNoPointIsNotAskedAgainAfterARestartForAWeek() =
+        runTest {
+            store.names[ZURICH] = "Zürich"
+            store.names[SCHOBER] = "Schober"
+            // Zürich's card is a place with a name but no point; Schober is only tagged, so its point is not wanted.
+            cards = mapOf(ZURICH to card(ZURICH, "Zürich", point = null, type = "Place"))
+            signedIn(bookmarks = listOf(ZURICH), tags = listOf(SCHOBER))
+            val first = appRun()
+            controller(run = first)
+            runCurrent()
+            assertEquals(listOf(ZURICH), asked)
+            assertEquals(mapOf(ZURICH to 1_000L), store.nameless, "answered without the point it was read for")
+            first.cancel()
+
+            clock = 1_000L + 1.days.inWholeMilliseconds
+            asked.clear()
+            val second = appRun()
+            controller(run = second)
+            runCurrent()
+            assertEquals(emptyList(), asked, "not asked again within the week")
+            second.cancel()
+
+            cards = mapOf(ZURICH to card(ZURICH, "Zürich", ZURICH_POINT))
+            clock = 1_000L + 7.days.inWholeMilliseconds + 1
+            asked.clear()
+            val controller = controller()
+            runCurrent()
+            assertEquals(listOf(ZURICH), asked, "asked again after the week: OSM may have it now")
+            assertEquals(
+                ZURICH_POINT,
+                controller.own.value.saved
+                    .single()
+                    .point,
+            )
+        }
+
+    @Test
     fun aCollectionsReadWhileARoundFindsPinakesDownAsksNothingMoreUntilTheNextRefresh() =
         runTest {
             // The account's round asks only Zürich, which no server answers for: the round finds
@@ -742,7 +810,7 @@ class PlaceNamesTest {
         }
 
     @Test
-    fun namelessPlacesAreTheHomeserversInPageOrder() {
+    fun placesToReadAreTheHomeserversInPageOrder() {
         val own =
             OwnData(
                 viewer = ME,
@@ -754,9 +822,23 @@ class PlaceNamesTest {
                         OwnList("pubky://$ME/pub/social/v1/posts/L1", Kept.Public, "Cafés", listOf(SCHOBER, "https://kunsthaus.ch/")),
                     ),
             )
-        assertEquals(listOf(ZURICH, SCHOBER, "https://kunsthaus.ch/"), namelessPlaces(own))
-        assertEquals(listOf(ZURICH), namelessPlaces(own.copy(names = mapOf(SCHOBER to "Schober", "https://kunsthaus.ch/" to "Kunsthaus"))))
-        assertEquals(emptyList(), namelessPlaces(own.copy(viewer = null)), "signed out")
+        assertEquals(listOf(ZURICH, SCHOBER, "https://kunsthaus.ch/"), placesToRead(own))
+        val named = own.copy(names = mapOf(ZURICH to "Zürich", SCHOBER to "Schober", "https://kunsthaus.ch/" to "Kunsthaus"))
+        assertEquals(
+            listOf(ZURICH, SCHOBER, "https://kunsthaus.ch/"),
+            placesToRead(named),
+            "named, but the bookmark and the collection's items have no point",
+        )
+        val placed =
+            named.copy(
+                saved = listOf(SavedEntry(ZURICH, Kept.Private, "Zürich", point = ZURICH_POINT), SavedEntry(HENRICI, Kept.Phone, null)),
+                points = mapOf(SCHOBER to GeoPoint(47.37, 8.54)),
+            )
+        assertEquals(listOf("https://kunsthaus.ch/"), placesToRead(placed), "Zürich and Schober are placed")
+        val tagged = placed.copy(tags = placed.tags + OwnTag(HENRICI, "cake"), names = placed.names + (HENRICI to "Café Henrici"))
+        assertEquals(listOf("https://kunsthaus.ch/"), placesToRead(tagged), "a named tag's point is not wanted")
+        assertEquals(emptyList(), placesToRead(tagged.copy(points = placed.points + ("https://kunsthaus.ch/" to ZURICH_POINT))))
+        assertEquals(emptyList(), placesToRead(own.copy(viewer = null)), "signed out")
     }
 
     private fun nameOf(
@@ -770,11 +852,12 @@ class PlaceNamesTest {
         uri: String,
         name: String?,
         point: GeoPoint? = GeoPoint(47.37, 8.54),
+        type: String? = null,
     ) = PlaceCardInfo(
         id = uri.hashCode().toString(),
         uri = uri,
         name = name,
-        type = null,
+        type = type,
         category = null,
         address = null,
         lat = point?.lat,
