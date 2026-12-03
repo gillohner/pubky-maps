@@ -18,7 +18,9 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import to.pubky.maps.config.AppSettings
 import to.pubky.maps.links.GeoPoint
+import to.pubky.maps.settings.LicencesScreen
 import to.pubky.maps.settings.OpenInAppsScreen
+import to.pubky.maps.settings.parseLicences
 import to.pubky.maps.ui.PubkyMapsTheme
 import to.pubky.maps.write.Kept
 import to.pubky.maps.write.SavedRow
@@ -32,7 +34,7 @@ private val ListWidth = 720.dp
  * On a tablet the bar of a page whose list is capped and centred (Settings and its pages, Bookmarks)
  * is capped and centred with it, as a write page's is: the back arrow sits over the rows' start and
  * the share button ends where they do, not at the screen's edges, 280 dp away. On a phone the bar
- * is the usual one, the arrow 16 dp from the screen's edge.
+ * is the usual one, the arrow 16 dp from the screen's edge. Open-source licences is capped with them.
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(qualifiers = "w1280dp-h800dp")
@@ -102,6 +104,23 @@ class PageBarTest {
         )
         val share = compose.onNodeWithContentDescription("Share bookmarks as GPX file").iconEnd()
         assertEquals((screen.right - rowsStart()).value, share.value, 0.5f)
+    }
+
+    @Test
+    fun theLicencesListAndItsBarAreCentredAsTheOtherSettingsPages() {
+        compose.setContent {
+            PubkyMapsTheme { LicencesScreen(libraries = parseLicences(SAMPLE_LICENCES_JSON), onBack = {}) }
+        }
+        compose.waitForIdle()
+        val screen = compose.onRoot().getUnclippedBoundsInRoot()
+        val listStart = (screen.right - screen.left - ListWidth) / 2
+        assertEquals(rowsStart().value, compose.onNodeWithContentDescription("Back").iconStart().value, 0.5f)
+        // A row keeps the list's own 20 dp margin inside the column: the name starts there and the
+        // version on its line ends there, not at the screen's edges 300 dp away.
+        val name = compose.onNodeWithText("AboutLibraries Core Library", useUnmergedTree = true).getUnclippedBoundsInRoot()
+        val version = compose.onNodeWithText("15.3.0", useUnmergedTree = true).getUnclippedBoundsInRoot()
+        assertEquals((listStart + 20.dp).value, name.left.value, 0.5f)
+        assertEquals((listStart + ListWidth - 20.dp).value, version.right.value, 0.5f)
     }
 
     @Test
