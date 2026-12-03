@@ -215,4 +215,104 @@ class GpxTest {
         // Quadratic, this took hours; linear, well under a second.
         assertEquals(name, Gpx.read(gpx)?.name)
     }
+
+    /** A GPX file of one track whose segments have points at these heights, a point without one where null. */
+    private fun withHeights(vararg segments: List<Double?>): String {
+        val parts =
+            segments.joinToString("") { heights ->
+                val points =
+                    heights.withIndex().joinToString("") { (i, height) ->
+                        val ele = height?.let { "<ele>$it</ele>" }.orEmpty()
+                        """<trkpt lat="47.${i + 10}" lon="8.5">$ele</trkpt>"""
+                    }
+                "<trkseg>$points</trkseg>"
+            }
+        return "<gpx><trk>$parts</trk></gpx>"
+    }
+
+    @Test
+    fun aTracksHeightsGiveHowFarItGoesUpAndDown() {
+        val track = assertNotNull(Gpx.read(withHeights(listOf(400.0, 402.0, 410.0, 409.0, 450.0, 440.0, 430.0))))
+        // 400 -> 410 -> 450 up, 450 -> 440 -> 430 down; 402 and 409 are within the step of the last height counted.
+        assertEquals(Climb(up = 50.0, down = 20.0), track.climb)
+    }
+
+    @Test
+    fun aRecordingsJitterIsNoClimb() {
+        val jitter = listOf(500.0, 503.0, 499.0, 502.0, 498.0, 501.0, 500.0, 504.0, 500.0)
+        assertEquals(Climb(0.0, 0.0), Gpx.read(withHeights(jitter))?.climb)
+        // A slow climb, a metre a point, counts in full steps.
+        val slow = (0..20).map { 600.0 + it }
+        assertEquals(Climb(20.0, 0.0), Gpx.read(withHeights(slow))?.climb)
+    }
+
+    @Test
+    fun eachPartsClimbIsAddedAndTheGapBetweenThemIsNone() {
+        val track = assertNotNull(Gpx.read(withHeights(listOf(100.0, 200.0), listOf(300.0, 250.0))))
+        assertEquals(Climb(up = 100.0, down = 50.0), track.climb)
+    }
+
+    @Test
+    fun aRoutesHeightsCountToo() {
+        val gpx =
+            """
+            <gpx><rte><rtept lat="47.1" lon="8.1"><ele>1000</ele></rtept><rtept lat="47.2" lon="8.2"><ele>1200.5</ele></rtept></rte></gpx>
+            """.trimIndent()
+        assertEquals(Climb(up = 200.5, down = 0.0), Gpx.read(gpx)?.climb)
+    }
+
+    @Test
+    fun aPointWithoutAHeightIsLeftOutOfTheClimb() {
+        assertEquals(Climb(up = 100.0, down = 0.0), Gpx.read(withHeights(listOf(100.0, null, 200.0)))?.climb)
+    }
+
+    @Test
+    fun withoutHeightsOnEveryPartTheClimbIsUnknown() {
+        assertNull(Gpx.read(withHeights(listOf(null, null)))?.climb)
+        // One part with heights does not stand for the track.
+        assertNull(Gpx.read(withHeights(listOf(100.0, 200.0), listOf(null, 300.0)))?.climb)
+        assertNull(Gpx.read(withHeights(listOf(100.0, 200.0), listOf(null, null)))?.climb)
+        // A file of waypoints only has no climb, whatever its waypoints' heights.
+        val waypoints = """<gpx><wpt lat="47.1" lon="8.1"><ele>400</ele></wpt><wpt lat="47.2" lon="8.2"><ele>900</ele></wpt></gpx>"""
+        assertNull(assertNotNull(Gpx.read(waypoints)).climb)
+    }
+
+    @Test
+    fun aPartLeftOutForOnePointLeavesTheClimb() {
+        val track = assertNotNull(Gpx.read(withHeights(listOf(100.0), listOf(100.0, 160.0))))
+        assertEquals(1, track.lines.size)
+        assertEquals(Climb(up = 60.0, down = 0.0), track.climb)
+    }
+
+    @Test
+    fun aPointInsideAPointsExtensionsGivesItNoHeight() {
+        val gpx =
+            """
+            <gpx><trk><trkseg>
+              <trkpt lat="47.1" lon="8.1"><ele>400</ele></trkpt>
+              <trkpt lat="47.2" lon="8.2"><extensions><trkpt lat="1" lon="1"><ele>2000</ele></trkpt></extensions><ele>450</ele></trkpt>
+            </trkseg></trk></gpx>
+            """.trimIndent()
+        assertEquals(Climb(up = 50.0, down = 0.0), Gpx.read(gpx)?.climb)
+    }
+
+    @Test
+    fun onlyAPointsOwnFirstHeightOnEarthCounts() {
+        val gpx =
+            """
+            <gpx><trk><trkseg>
+              <trkpt lat="47.1" lon="8.1"><ele> 400 </ele><ele>9000</ele></trkpt>
+              <trkpt lat="47.2" lon="8.2"><extensions><ele>2000</ele></extensions><ele>450</ele></trkpt>
+              <trkpt lat="47.3" lon="8.3"><ele>99999</ele></trkpt>
+              <trkpt lat="47.4" lon="8.4"><ele>high</ele></trkpt>
+              <trkpt lat="91" lon="8.4"><ele>3000</ele></trkpt>
+              <trkpt lat="47.5" lon="8.5"><ele>420</ele></trkpt>
+            </trkseg></trk>
+            <wpt lat="47.1" lon="8.1"><ele>4000</ele></wpt>
+            </gpx>
+            """.trimIndent()
+        val track = assertNotNull(Gpx.read(gpx))
+        assertEquals(5, track.lines.single().size)
+        assertEquals(Climb(up = 50.0, down = 30.0), track.climb)
+    }
 }

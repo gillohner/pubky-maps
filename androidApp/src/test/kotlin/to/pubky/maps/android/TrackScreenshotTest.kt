@@ -13,6 +13,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.GraphicsMode
 import to.pubky.maps.links.GeoPoint
+import to.pubky.maps.tracks.Climb
 import to.pubky.maps.tracks.OpenTrack
 import to.pubky.maps.tracks.Track
 import to.pubky.maps.tracks.TrackCard
@@ -67,7 +68,7 @@ class TrackScreenshotTest {
             )
         }
 
-    /** Zürich HB up to Uto Kulm, about 4 km, in two parts (a break in the recording). */
+    /** Zürich HB up to Uto Kulm, about 4 km, in two parts (a break in the recording), with its heights. */
     private val uetliberg =
         OpenTrack(
             track =
@@ -78,6 +79,8 @@ class TrackScreenshotTest {
                             listOf(GeoPoint(47.3779, 8.5403), GeoPoint(47.3700, 8.5200), GeoPoint(47.3600, 8.5000)),
                             listOf(GeoPoint(47.3550, 8.4950), GeoPoint(47.3497, 8.4914)),
                         ),
+                    // From the station's 408 m up to Uto Kulm's 869 m.
+                    climb = Climb(up = 468.0, down = 7.0),
                 ),
             title = "Uetliberg & Felsenegg",
             openedAt = 1,

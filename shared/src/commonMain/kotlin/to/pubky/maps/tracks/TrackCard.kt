@@ -17,6 +17,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
@@ -26,6 +27,7 @@ import to.pubky.maps.search.formatDistance
 import to.pubky.maps.ui.AppIcons
 import to.pubky.maps.ui.LabelIcon
 import to.pubky.maps.ui.MapSurfaces
+import kotlin.math.roundToInt
 
 /** The widest the card gets; on a tablet it stays a card instead of a banner, as the place card. */
 private val MaxCardWidth = 560.dp
@@ -64,10 +66,12 @@ fun TrackCard(
                 )
                 IconButton(onClick = onClose) { Icon(AppIcons.Close, contentDescription = closeLabel(track.track)) }
             }
+            val spoken = trackFacts(track.track, spoken = true)
             Text(
                 text = trackFacts(track.track),
                 style = MaterialTheme.typography.bodyMedium,
-                modifier = Modifier.padding(end = 8.dp),
+                // TalkBack reads the arrows as words ("450 m up"), not as "upwards arrow".
+                modifier = Modifier.padding(end = 8.dp).semantics { contentDescription = spoken },
             )
             Text(
                 text = "From a GPX file",
@@ -95,10 +99,16 @@ internal const val DIRECTIONS_TO_START = "Directions to start"
 internal fun closeLabel(track: Track): String = if (track.lines.isEmpty()) "Close waypoints" else "Close track"
 
 /**
- * "Track · 12 km", how many parts when it has more than one ("in 3 parts"), and its waypoints
- * ("· 4 waypoints"); a file of waypoints only says how many ("4 waypoints").
+ * "Track · 12 km", how many parts when it has more than one ("in 3 parts"), how far it goes up and
+ * down when the file has the heights ("· ↑ 450 m ↓ 430 m"; [spoken] for TalkBack: "450 m up, 430 m
+ * down") and its waypoints ("· 4 waypoints"); a file of waypoints only says how many ("4 waypoints").
+ * A track with heights that neither goes up nor down by a metre says nothing of its climb.
  */
-internal fun trackFacts(track: Track): String {
+internal fun trackFacts(
+    track: Track,
+    spoken: Boolean = false,
+): String {
+    val separator = if (spoken) ", " else " · "
     val parts = track.lines.size
     val waypoints =
         when (val count = track.waypoints.size) {
@@ -107,7 +117,20 @@ internal fun trackFacts(track: Track): String {
             else -> "$count waypoints"
         }
     if (parts == 0) return waypoints.orEmpty()
-    val length = "Track · ${formatDistance(track.length)}"
+    val length = "Track$separator${formatDistance(track.length)}"
     val line = if (parts > 1) "$length in $parts parts" else length
-    return if (waypoints != null) "$line · $waypoints" else line
+    val climb =
+        track.climb?.let {
+            val up = it.up.roundToInt()
+            val down = it.down.roundToInt()
+            when {
+                up == 0 && down == 0 -> null
+
+                spoken -> "$up m up, $down m down"
+
+                // No-break spaces: a line that wraps keeps an arrow with its height.
+                else -> "↑\u00A0$up\u00A0m ↓\u00A0$down\u00A0m"
+            }
+        }
+    return listOfNotNull(line, climb, waypoints).joinToString(separator)
 }

@@ -10,6 +10,7 @@ import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.jsonPrimitive
 import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.place.PlaceSource
+import to.pubky.maps.tracks.Climb
 import to.pubky.maps.tracks.OpenTrack
 import to.pubky.maps.tracks.Track
 import to.pubky.maps.tracks.Waypoint
@@ -132,6 +133,20 @@ class TrackLineTest {
         assertEquals("Track · 22 km in 2 parts · 2 waypoints", trackFacts(Track(null, listOf(line, line), listOf(point, point))))
         assertEquals("3 waypoints", trackFacts(Track(null, emptyList(), listOf(point, point, point))))
         assertEquals("1 waypoint", trackFacts(Track(null, emptyList(), listOf(point))))
+    }
+
+    @Test
+    fun theCardSaysHowFarTheTrackGoesUpAndDown() {
+        val line = listOf(GeoPoint(0.0, 0.0), GeoPoint(0.0, 0.1))
+        val point = Waypoint(null, GeoPoint(0.0, 0.05))
+        val hike = Track(null, listOf(line), listOf(point), Climb(up = 452.4, down = 1229.6))
+        assertEquals("Track · 11 km · ↑\u00A0452\u00A0m ↓\u00A01230\u00A0m · 1 waypoint", trackFacts(hike))
+        assertEquals("Track, 11 km, 452 m up, 1230 m down, 1 waypoint", trackFacts(hike, spoken = true))
+        val parts = Track(null, listOf(line, line), climb = Climb(up = 0.0, down = 7.0))
+        assertEquals("Track · 22 km in 2 parts · ↑\u00A00\u00A0m ↓\u00A07\u00A0m", trackFacts(parts))
+        // Flat, or no heights in the file: nothing said of the climb.
+        assertEquals("Track · 11 km", trackFacts(Track(null, listOf(line), climb = Climb(up = 0.4, down = 0.2))))
+        assertEquals("Track, 11 km", trackFacts(Track(null, listOf(line)), spoken = true))
     }
 
     @Test

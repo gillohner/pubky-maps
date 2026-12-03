@@ -3,6 +3,7 @@ package to.pubky.maps.android
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import org.junit.Assert.assertEquals
@@ -12,13 +13,17 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import to.pubky.maps.links.GeoPoint
+import to.pubky.maps.tracks.Climb
 import to.pubky.maps.tracks.OpenTrack
 import to.pubky.maps.tracks.Track
 import to.pubky.maps.tracks.TrackCard
 import to.pubky.maps.tracks.Waypoint
 import to.pubky.maps.ui.PubkyMapsTheme
 
-/** The track card's Directions to start: a tap routes to the start; no button without an action for it. */
+/**
+ * The track card's Directions to start: a tap routes to the start; no button without an action for
+ * it. Its climb is read in words by TalkBack.
+ */
 @RunWith(RobolectricTestRunner::class)
 @Config(qualifiers = "w412dp-h915dp")
 class TrackCardTest {
@@ -39,6 +44,14 @@ class TrackCardTest {
         compose.onNodeWithText("Directions to start").performClick()
         compose.waitForIdle()
         assertEquals(1, taps)
+    }
+
+    @Test
+    fun talkBackReadsTheClimbInWords() {
+        val climbing = hike.copy(track = hike.track.copy(climb = Climb(up = 468.0, down = 7.0)))
+        compose.setContent { PubkyMapsTheme { TrackCard(climbing, onClose = {}) } }
+        compose.onNodeWithContentDescription("Track, 4.8 km, 468 m up, 7 m down").assertExists()
+        compose.onNodeWithText("Track · 4.8 km · ↑\u00A0468\u00A0m ↓\u00A07\u00A0m").assertExists()
     }
 
     @Test
