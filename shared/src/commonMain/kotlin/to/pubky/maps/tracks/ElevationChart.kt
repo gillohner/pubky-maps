@@ -115,8 +115,8 @@ internal fun ElevationChart(
                 // Thin lines at the lowest and highest heights, which the labels name.
                 drawLine(edge, Offset(0f, top), Offset(size.width, top), strokeWidth = 1.dp.toPx())
                 drawLine(edge, Offset(0f, bottom), Offset(size.width, bottom), strokeWidth = 1.dp.toPx())
-                // Each step at the middle of its part of the track, so the line is where the map's mark
-                // reads it (heightAt); level from the edges to the first and the last.
+                // Each step at the middle of its part of the track, where the mark reads it (heightAt);
+                // level from the edges to the first and the last.
                 val outline =
                     Path().apply {
                         moveTo(0f, yOf(heights.first()))

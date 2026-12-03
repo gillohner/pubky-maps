@@ -35,7 +35,7 @@ internal fun heightAt(
 ): Double {
     // How many steps from the first step's middle; a fraction before it or past the last is that end's.
     val x = fraction * heights.size - 0.5
-    if (heights.size == 1 || x <= 0.0) return heights[0]
+    if (x <= 0.0) return heights[0]
     if (x >= heights.lastIndex) return heights.last()
     val before = x.toInt()
     val t = x - before
