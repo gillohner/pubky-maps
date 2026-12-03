@@ -94,7 +94,7 @@ a ride a friend sent, a route planned on a website, the places of a trip.
 - The track stays on the phone until you close it or open another file: after the app was closed
   (by you or by the phone) it shows again with its card, and the map stays where you left it. A file
   opened as the app starts shows instead; one that shows nothing leaves the kept track. The track is
-  never sent anywhere and is not in an Android backup.
+  never sent anywhere unless you share it, and is not in an Android backup.
 
 ## How a track is shared
 
@@ -102,6 +102,9 @@ a ride a friend sent, a route planned on a website, the places of a trip.
   extensions, waypoints past the first 1,000). It is named after the card's title (`Uetliberg.gpx`;
   characters file systems refuse become "-") and goes through the phone's share sheet, as a route's
   GPX does.
+- The file is read as UTF-8, as nearly every GPX is written, and shared as UTF-8: in a file of another
+  encoding (some older Garmin exports are Latin-1), letters such as "ü" are lost (shown as "�" or
+  "ï¿½"). Points and times are not touched.
 - The file is the copy kept on the phone, so a track shown again after the app was closed shares too.
   When the phone could not keep the copy (its storage full), Share says "This track could not be
   shared: the phone could not keep its file." A track closed, or another file opened, while its file
