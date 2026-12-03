@@ -9,14 +9,22 @@ data class Waypoint(
     val point: GeoPoint,
 )
 
+/** How far a track goes up and down along its lines, in metres; the gaps between them do not count. */
+data class Climb(
+    val up: Double,
+    val down: Double,
+)
+
 /**
  * A track read from a GPX file: its name, its lines (each `trkseg` of its tracks and each of its
  * routes, `rte`), each of at least two points, and its [waypoints]. It has a line or a waypoint.
+ * [climb] is known when every line has a height (`ele`) at two of its points or more.
  */
 data class Track(
     val name: String?,
     val lines: List<List<GeoPoint>>,
     val waypoints: List<Waypoint> = emptyList(),
+    val climb: Climb? = null,
 ) {
     /** The length of all its lines, in metres; the gaps between them do not count. */
     val length: Double by lazy { lines.sumOf { line -> line.zipWithNext { a, b -> distanceMeters(a, b) }.sum() } }
@@ -29,12 +37,48 @@ data class Track(
  * Reads GPX 1.0 and 1.1 files (GPS Exchange Format) as apps and devices write them: the points of
  * their tracks (`trk`/`trkseg`/`trkpt`) and routes (`rte`/`rtept`). The name is the file's own
  * (`metadata/name`, GPX 1.0's top `name`), else its first track's or route's; and its waypoints
- * (`wpt`), the first [MAX_WAYPOINTS] of them. Times and heights are not read. A small reader of its own, as no XML parser is common to the app's platforms;
+ * (`wpt`), the first [MAX_WAYPOINTS] of them; the lines' heights (`ele`) give the [Track.climb]. Times
+ * are not read. A small reader of its own, as no XML parser is common to the app's platforms;
  * it reads what GPX uses (elements, attributes, entities, comments, CDATA) and skips the rest.
  */
 object Gpx {
     /** The most waypoints read from one file; a file of more is shown with these. */
     const val MAX_WAYPOINTS = 1000
+
+    /**
+     * How much a height has to change before it counts as going up or down, in metres. A recording's
+     * GPS heights jitter by a few metres from point to point, which summed would add hundreds of
+     * metres of climb to a flat ride; a planned route's heights (from a terrain model) change smoothly
+     * and lose at most this much at each turn from up to down.
+     */
+    const val CLIMB_STEP = 5.0
+
+    /** Heights outside this range (metres) are no height on Earth: a wrong value, left out. */
+    private val EARTH_HEIGHTS = -500.0..9_000.0
+
+    /** [text] of an `ele` element as a height, or null when it is none. */
+    internal fun height(text: String): Double? = text.trim().toDoubleOrNull()?.takeIf { it in EARTH_HEIGHTS }
+
+    /**
+     * The climb of one line from its points' [heights] in order (a point without one left out): a
+     * height counts once it is [CLIMB_STEP] or more above or below the last one counted.
+     */
+    internal fun climbOf(heights: List<Double>): Climb {
+        var up = 0.0
+        var down = 0.0
+        var last = heights.firstOrNull() ?: return Climb(0.0, 0.0)
+        for (height in heights) {
+            val change = height - last
+            if (change >= CLIMB_STEP) {
+                up += change
+                last = height
+            } else if (change <= -CLIMB_STEP) {
+                down -= change
+                last = height
+            }
+        }
+        return Climb(up, down)
+    }
 
     /**
      * The track in [text], or null when it is no GPX file (its first element is not `gpx`) or it has
@@ -52,6 +96,17 @@ private class GpxReader : XmlHandler {
     private val path = ArrayList<String>()
     private val lines = ArrayList<List<GeoPoint>>()
     private var line: MutableList<GeoPoint>? = null
+
+    /** The heights of [line]'s points read so far; [climb] summed over the lines kept, null once one has too few. */
+    private var heights = ArrayList<Double>()
+    private var climb: Climb? = Climb(0.0, 0.0)
+
+    /**
+     * Where in the path the line's point being read is (its index), while it was kept and has no
+     * height yet: an `ele` right in it is its height. Null otherwise.
+     */
+    private var keptPointAt: Int? = null
+    private var heightText: StringBuilder? = null
     private val waypoints = ArrayList<Waypoint>()
 
     /** The point of the waypoint open now (null: none, or one without a point), and its name read so far. */
@@ -64,7 +119,12 @@ private class GpxReader : XmlHandler {
 
     fun track(): Track? {
         if (!isGpx || (lines.isEmpty() && waypoints.isEmpty())) return null
-        return Track(name = fileName ?: firstLineName, lines = lines, waypoints = waypoints)
+        return Track(
+            name = fileName ?: firstLineName,
+            lines = lines,
+            waypoints = waypoints,
+            climb = climb.takeIf { lines.isNotEmpty() },
+        )
     }
 
     override fun start(
@@ -80,12 +140,21 @@ private class GpxReader : XmlHandler {
         when (name) {
             "trkseg", "rte" -> {
                 line = ArrayList()
+                heights = ArrayList()
             }
 
             "trkpt", "rtept" -> {
                 if ((name == "trkpt" && parent == "trkseg") || (name == "rtept" && parent == "rte")) {
-                    pointOf(attributes)?.let { line?.add(it) }
+                    val point = pointOf(attributes)
+                    val kept = line
+                    keptPointAt = if (point != null && kept != null) path.size else null
+                    if (point != null) kept?.add(point)
                 }
+            }
+
+            "ele" -> {
+                // Only right in the kept point: a point inside its extensions is none of the line's.
+                if (keptPointAt != null && keptPointAt == path.size - 1) heightText = StringBuilder()
             }
 
             "wpt" -> {
@@ -105,6 +174,7 @@ private class GpxReader : XmlHandler {
 
     override fun text(text: String) {
         nameText?.append(text)
+        heightText?.append(text)
     }
 
     override fun end(name: String) {
@@ -113,8 +183,30 @@ private class GpxReader : XmlHandler {
         val parent = path.lastOrNull()
         when (name) {
             "trkseg", "rte" -> {
-                line?.takeIf { it.size >= 2 }?.let(lines::add)
+                line?.takeIf { it.size >= 2 }?.let {
+                    lines.add(it)
+                    val sum = climb
+                    climb =
+                        if (sum == null || heights.size < 2) {
+                            null
+                        } else {
+                            Gpx.climbOf(heights).let { line -> Climb(sum.up + line.up, sum.down + line.down) }
+                        }
+                }
                 line = null
+            }
+
+            "trkpt", "rtept" -> {
+                if (keptPointAt == path.size) keptPointAt = null
+            }
+
+            "ele" -> {
+                heightText?.let { text ->
+                    Gpx.height(text.toString())?.let(heights::add)
+                    // A point's first height is its own; a second `ele` in it is not read.
+                    keptPointAt = null
+                }
+                heightText = null
             }
 
             "wpt" -> {

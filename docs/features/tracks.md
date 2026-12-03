@@ -7,7 +7,7 @@ a ride a friend sent, a route planned on a website, the places of a trip.
 
 - Open a `.gpx` file from a file manager, a browser's downloads or a messenger, and pick Pubky Maps.
 - Share a GPX file to Pubky Maps from another app's Share menu.
-- See the track's name and length in its card; tap **X** (TalkBack: "Close track", "Close
+- See the track's name, its length and how far it climbs and descends in its card; tap **X** (TalkBack: "Close track", "Close
   waypoints" for a file of waypoints only) or Back to close it.
 - Tap a waypoint to open its page: its name from the file, its coordinates, Directions, Bookmark.
 - Tap **Directions to start** on the track's card to get a route to where the track begins.
@@ -34,7 +34,8 @@ a ride a friend sent, a route planned on a website, the places of a trip.
   and asks for a route there from your location or the start you chose, as Directions on that page
   would. Closing the page brings the track's card back. A file of waypoints only has no such button.
 - The card shows the track's name, its length ("Track · 12 km", "in 3 parts" when it has more than
-  one), its waypoints ("· 4 waypoints"; "4 waypoints" alone for a file of waypoints only) and "From a
+  one), how far it goes up and down when the file has its heights ("↑ 450 m ↓ 430 m"; TalkBack says
+  "450 m up, 430 m down"), its waypoints ("· 4 waypoints"; "4 waypoints" alone for a file of waypoints only) and "From a
   GPX file". The name is the file's own (`metadata/name`), else its first track's or route's, else
   the file's name without `.gpx`, else "Track" ("Waypoints" for a file of waypoints only).
 - A place you tap, a search or directions show over the track; the track's card comes back when they
@@ -47,8 +48,13 @@ a ride a friend sent, a route planned on a website, the places of a trip.
 ## What is read
 
 - The points of tracks (`trk`, `trkseg`, `trkpt`) and routes (`rte`, `rtept`) of GPX 1.0 and 1.1,
-  and the file's waypoints (`wpt`) with their names, the first 1,000 of them. Times, heights,
-  symbols, descriptions and extensions are not read.
+  and the file's waypoints (`wpt`) with their names, the first 1,000 of them. Times, waypoints'
+  heights, symbols, descriptions and extensions are not read.
+- The climb comes from the points' heights (`ele`, the first of each point, between -500 and
+  9,000 m). A height counts once it is 5 m or more above or below the last one counted, so a
+  recording's jitter of a few metres adds nothing. Each part is counted on its own, the gaps
+  between them are no climb. A point without a height is skipped; a part with fewer than two
+  heights leaves the climb out, and so does a track that neither climbs nor descends.
 - A point outside the world's coordinates, or without them, is left out. A part with fewer than two
   points is left out.
 - Files up to 10 MB (about 100,000 points). A larger file says "This file is too large to open".
