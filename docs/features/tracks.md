@@ -43,9 +43,12 @@ a ride a friend sent, a route planned on a website, the places of a trip.
   the file's point, and the file's description shows when the card has no text of its own. Other links are not opened.
 - Its description shows under the buttons, where a place's text goes: the waypoint's `desc`, else
   its `cmt`. A Collection shared from Pubky Maps puts each place's summary there, so a Collection
-  file opened in the app shows it again. HTML in it reads as text (its common tags dropped; a line
-  break, paragraph or list item starts a new line, also when it is left open), spaces and blank lines
-  are kept to one, and a description longer than 2,000 characters ends at a word with "…".
+  file opened in the app shows it again. HTML in it reads as text: its tags are dropped; a line
+  break, paragraph, list item, heading, quote, table row or rule starts a new line (also when it is
+  left open), an empty paragraph adds no blank line, and table cells are apart by a space. HTML's
+  common entities read as their characters (`&eacute;` "é", `&#252;` "ü", `&ndash;` "–", `&#146;` "’"),
+  also in a description without tags. Spaces and blank lines are kept to one, and a description
+  longer than 2,000 characters ends at a word with "…".
 - **Directions to start** opens the first point of the file's first track or route as a page of its
   own (the track's name, "Track start" where a place's kind goes, asked of no server, as a waypoint's)
   and asks for a route there from your location or the start you chose, as Directions on that page

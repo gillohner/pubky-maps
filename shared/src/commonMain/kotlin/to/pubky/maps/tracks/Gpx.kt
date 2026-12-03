@@ -254,8 +254,9 @@ object Gpx {
 
     /**
      * A waypoint's description as its page shows it, from the [text] of its `desc` or `cmt`, or null
-     * when it says nothing. Some apps write HTML there: its tags are dropped (a line break, paragraph
-     * or list item ends a line) and its common entities read. Spaces in a line are one, blank lines
+     * when it says nothing. Some apps write HTML there: its tags are dropped (a line break, paragraph,
+     * list item, quote or table row ends a line; table cells are apart by a space). HTML's common entities
+     * read as their characters, also in a text without tags. Spaces in a line are one, blank lines
      * between paragraphs at most one, and a text longer than [MAX_DESCRIPTION] is cut at a word, with "…".
      */
     internal fun waypointText(text: String): String? {
@@ -264,16 +265,15 @@ object Gpx {
                 val marked =
                     text
                         .replace(BLOCK_MARK.toString(), "")
-                        .replace(HTML_LINE_END, "\n")
-                        .replace(HTML_BLOCK_START, BLOCK_MARK.toString())
+                        .replace(HTML_LINE_BREAK, "\n")
+                        .replace(HTML_BLOCK_EDGE, BLOCK_MARK.toString())
+                        .replace(HTML_CELL_EDGE, " ")
                         .replace(HTML_TAG, "")
-                HTML_ENTITIES.entries.fold(breakBeforeBlocks(marked)) { decoded, (entity, char) ->
-                    decoded.replace(entity, char, ignoreCase = true)
-                }
+                breakBeforeBlocks(marked)
             } else {
                 text
             }
-        val lines = plain.lines().map { it.replace(SPACES, " ").trim() }
+        val lines = htmlEntitiesRead(plain).lines().map { it.replace(SPACES, " ").trim() }
         val kept = ArrayList<String>()
         for (line in lines) {
             if (line.isNotEmpty() || kept.lastOrNull()?.isNotEmpty() == true) kept += line
@@ -290,29 +290,41 @@ object Gpx {
     }
 
     /**
-     * A tag of the HTML that descriptions use (text, links, lists, tables, images), to its `>`; other
-     * text in angle brackets ("<since 1875>", "3 < 5") is none.
+     * A tag of the HTML that descriptions use (text, links, lists, tables, sections, images), to its
+     * `>`; other text in angle brackets ("<since 1875>", "3 < 5") is none.
      */
     private val HTML_TAG =
         Regex(
-            "</?(?:a|b|i|u|s|em|strong|small|big|font|span|p|br|hr|div|center|blockquote|pre|code|ul|ol|li|dl|dt|dd|" +
-                "h[1-6]|table|thead|tbody|tr|td|th|img)(?:\\s[^<>]*)?/?>",
+            "</?(?:a|b|i|u|s|q|em|strong|small|big|font|span|sup|sub|mark|abbr|del|ins|strike|tt|nobr|wbr|" +
+                "p|br|hr|div|center|blockquote|pre|code|ul|ol|li|dl|dt|dd|h[1-6]|" +
+                "table|caption|thead|tbody|tfoot|tr|td|th|col|colgroup|" +
+                "section|article|figure|figcaption|img)(?:\\s[^<>]*)?/?>",
+            RegexOption.IGNORE_CASE,
+        )
+
+    /** A line break, with the line break the file may have after it, so it ends one line, not two. */
+    private val HTML_LINE_BREAK = Regex("<br(?:\\s[^<>]*)?/?>[ \t]*\r?\n?", RegexOption.IGNORE_CASE)
+
+    /**
+     * The start or end of a paragraph, block, list, list item, heading, quote, table, table row, section
+     * or a rule, with the line break the file may have after it: it starts a line when text is before it
+     * on its line, so "Intro<p>More" and "<li>One<li>Two" (with no end tags) are two lines, and an empty
+     * paragraph ("<p></p>") adds no blank line.
+     */
+    private val HTML_BLOCK_EDGE =
+        Regex(
+            "</?(?:p|div|center|blockquote|ul|ol|li|dl|dt|dd|h[1-6]|hr|table|caption|tr|" +
+                "section|article|figure|figcaption)(?:\\s[^<>]*)?/?>[ \t]*\r?\n?",
             RegexOption.IGNORE_CASE,
         )
 
     /**
-     * The tags that end a line of an HTML text (a line break, a paragraph's, a block's or a list
-     * item's end), with the line break the file may have after one, so it ends one line, not two.
+     * The start or end of a table cell with the spaces and line breaks around it: the cells of a row are
+     * apart by a space, also when the file has each on a line of its own.
      */
-    private val HTML_LINE_END = Regex("(?:<br(?:\\s[^<>]*)?/?>|</(?:p|div|li|h[1-6]|tr)\\s*>)[ \t]*\r?\n?", RegexOption.IGNORE_CASE)
+    private val HTML_CELL_EDGE = Regex("\\s*</?t[dh](?:\\s[^<>]*)?/?>\\s*", RegexOption.IGNORE_CASE)
 
-    /**
-     * The start of a paragraph, block, list item, heading or table row: it starts a line when text is
-     * before it on its line, so "Intro<p>More" and "<li>One<li>Two" (with no end tags) are two lines.
-     */
-    private val HTML_BLOCK_START = Regex("<(?:p|div|li|h[1-6]|tr)(?:\\s[^<>]*)?>", RegexOption.IGNORE_CASE)
-
-    /** Where a block started in a text whose tags are dropped, until [breakBeforeBlocks] reads it. */
+    /** Where a block started or ended in a text whose tags are dropped, until [breakBeforeBlocks] reads it. */
     private const val BLOCK_MARK = '\u0000'
 
     /** [text] with each [BLOCK_MARK] a new line when text is before it on its line, else nothing. */
@@ -339,9 +351,106 @@ object Gpx {
             }
         }
 
-    /** The entities an HTML text uses most, as they read; `&amp;` last, so "&amp;lt;" stays "&lt;". */
-    private val HTML_ENTITIES =
-        linkedMapOf("&nbsp;" to " ", "&lt;" to "<", "&gt;" to ">", "&quot;" to "\"", "&#39;" to "'", "&apos;" to "'", "&amp;" to "&")
+    /**
+     * [text] with HTML's entities read in one pass, so "&amp;lt;" reads "&lt;": the named ones of
+     * [HTML_ENTITIES] (XML's five and `&nbsp;` in any case) and numeric references (`&#233;`, `&#xE9;`).
+     * An unknown name, a reference to a control character or to no character stays as written.
+     */
+    private fun htmlEntitiesRead(text: String): String {
+        if ('&' !in text) return text
+        val out = StringBuilder(text.length)
+        var i = 0
+        while (i < text.length) {
+            val end = if (text[i] == '&') entityEnd(text, i) else -1
+            val read = if (end < 0) null else htmlEntity(text.substring(i + 1, end))
+            if (read == null) {
+                out.append(text[i])
+                i++
+            } else {
+                out.append(read)
+                i = end + 1
+            }
+        }
+        return out.toString()
+    }
+
+    /** The character the entity [name] (between `&` and `;`) stands for, or null. */
+    private fun htmlEntity(name: String): String? =
+        when {
+            name.startsWith("#x") || name.startsWith("#X") -> name.drop(2).htmlNumber(16)?.let(::htmlCharacter)
+            name.startsWith("#") -> name.drop(1).htmlNumber(10)?.let(::htmlCharacter)
+            else -> HTML_ENTITIES[name] ?: name.lowercase().takeIf { it in ANY_CASE_ENTITIES }?.let(HTML_ENTITIES::get)
+        }
+
+    /** The number of a numeric reference's digits in [radix]; null when one is no digit (no sign, as browsers read it). */
+    private fun String.htmlNumber(radix: Int): Int? =
+        takeIf { it.isNotEmpty() && it.all { c -> c.digitToIntOrNull(radix) != null } }?.toIntOrNull(radix)
+
+    /**
+     * The character of a numeric reference: 128 to 159 as Windows-1252 has them (`&#146;` is "’"), as
+     * browsers read them; null for another control character than a tab or a line break.
+     */
+    private fun htmlCharacter(code: Int): String? =
+        when {
+            code in 0x80..0x9F -> WINDOWS_1252[code - 0x80].takeIf { it != ' ' }?.toString()
+            (code < 0x20 && code != 0x09 && code != 0x0A && code != 0x0D) || code == 0x7F -> null
+            else -> codePoint(code)
+        }
+
+    /** Windows-1252's characters for 128 to 159, a space where it has none. */
+    private const val WINDOWS_1252 = "€ ‚ƒ„…†‡ˆ‰Š‹Œ Ž  ‘’“”•–—˜™š›œ žŸ"
+
+    /** The named entities read in any case, as HTML writers vary them ("&NBSP;", "&AMP;"). */
+    private val ANY_CASE_ENTITIES = setOf("amp", "lt", "gt", "quot", "apos", "nbsp")
+
+    /**
+     * The named entities an HTML text uses: XML's five, Latin-1's (`&nbsp;` to `&yuml;`, U+00A0 to
+     * U+00FF, as HTML 4 named them), HTML 4's names of Windows-1252's other characters ("œ", "‰", "‹") and
+     * common typography (dashes, quotes, "…", "€", "•", "™").
+     */
+    private val HTML_ENTITIES: Map<String, String> =
+        buildMap {
+            put("amp", "&")
+            put("lt", "<")
+            put("gt", ">")
+            put("quot", "\"")
+            put("apos", "'")
+            LATIN_1_ENTITIES.split(' ').forEachIndexed { at, entity -> put(entity, (0xA0 + at).toChar().toString()) }
+            put("OElig", "Œ")
+            put("oelig", "œ")
+            put("Scaron", "Š")
+            put("scaron", "š")
+            put("Yuml", "Ÿ")
+            put("fnof", "ƒ")
+            put("circ", "ˆ")
+            put("tilde", "˜")
+            put("dagger", "†")
+            put("Dagger", "‡")
+            put("permil", "‰")
+            put("lsaquo", "‹")
+            put("rsaquo", "›")
+            put("ndash", "–")
+            put("mdash", "—")
+            put("lsquo", "‘")
+            put("rsquo", "’")
+            put("sbquo", "‚")
+            put("ldquo", "“")
+            put("rdquo", "”")
+            put("bdquo", "„")
+            put("hellip", "…")
+            put("bull", "•")
+            put("euro", "€")
+            put("trade", "™")
+        }
+
+    /** HTML 4's names of U+00A0 to U+00FF, in their order. */
+    private const val LATIN_1_ENTITIES =
+        "nbsp iexcl cent pound curren yen brvbar sect uml copy ordf laquo not shy reg macr " +
+            "deg plusmn sup2 sup3 acute micro para middot cedil sup1 ordm raquo frac14 frac12 frac34 iquest " +
+            "Agrave Aacute Acirc Atilde Auml Aring AElig Ccedil Egrave Eacute Ecirc Euml Igrave Iacute Icirc Iuml " +
+            "ETH Ntilde Ograve Oacute Ocirc Otilde Ouml times Oslash Ugrave Uacute Ucirc Uuml Yacute THORN szlig " +
+            "agrave aacute acirc atilde auml aring aelig ccedil egrave eacute ecirc euml igrave iacute icirc iuml " +
+            "eth ntilde ograve oacute ocirc otilde ouml divide oslash ugrave uacute ucirc uuml yacute thorn yuml"
 
     private val SPACES = Regex("[ \t\u00A0]+")
 
