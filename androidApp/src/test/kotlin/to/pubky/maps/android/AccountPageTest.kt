@@ -8,8 +8,10 @@ import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasProgressBarRangeInfo
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import org.junit.Assert.assertEquals
 import org.junit.Rule
@@ -29,7 +31,8 @@ import to.pubky.maps.ui.PubkyMapsTheme
 
 /**
  * The account page lists the user's tags and bookmarks by the places' names, never by a raw link, a
- * row opens its place, and every state of the page keeps the app's 16 dp page margin.
+ * row opens its place, every state of the page keeps the app's 16 dp page margin, and on a tablet the
+ * bar and the sign-in QR code line up with the page's centred column.
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(qualifiers = "w412dp-h915dp")
@@ -174,7 +177,39 @@ class AccountPageTest {
         assertEquals(16.dp, spinner.left)
     }
 
-    private fun assertStartsAtPageMargin(text: String) {
-        assertEquals(text, 16.dp, compose.onNodeWithText(text).getUnclippedBoundsInRoot().left)
+    // On a tablet the page is a 720 dp column centred on the screen (280 dp to 1000 dp), as Settings and
+    // Bookmarks are: the bar's back arrow and Refresh line up with it, and the sign-in QR code sits in
+    // its middle, the screen's.
+
+    @Test
+    @Config(qualifiers = "w1280dp-h800dp")
+    fun onATabletTheBarLinesUpWithTheColumn() {
+        show(emptyMap())
+
+        val back = compose.onNodeWithContentDescription("Back").getUnclippedBoundsInRoot()
+        val refresh = compose.onNodeWithContentDescription("Refresh").getUnclippedBoundsInRoot()
+        // The 24 dp icons, centred in their 48 dp buttons, start and end at the column's page margin.
+        assertEquals(296f, ((back.left + back.right) / 2 - 12.dp).value, 0.5f)
+        assertEquals(984f, ((refresh.left + refresh.right) / 2 + 12.dp).value, 0.5f)
+        assertEquals(296.dp, compose.onNodeWithText("Your tags (2)").getUnclippedBoundsInRoot().left)
+    }
+
+    @Test
+    @Config(qualifiers = "w1280dp-h800dp")
+    fun onATabletTheSignInQrCodeIsCentred() {
+        showState(AccountState.SigningIn("pubkyauth://signin_grant?relay=https://relay.example/inbox&secret=NOT-A-SECRET"))
+
+        val qr = compose.onNodeWithContentDescription("QR code of the sign-in link").getUnclippedBoundsInRoot()
+        assertEquals(640f, ((qr.left + qr.right) / 2).value, 0.5f)
+        assertStartsAt(296.dp, "Approve in Pubky Ring")
+    }
+
+    private fun assertStartsAtPageMargin(text: String) = assertStartsAt(16.dp, text)
+
+    private fun assertStartsAt(
+        start: Dp,
+        text: String,
+    ) {
+        assertEquals(text, start, compose.onNodeWithText(text).getUnclippedBoundsInRoot().left)
     }
 }
