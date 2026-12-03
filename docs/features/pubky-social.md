@@ -262,6 +262,10 @@ no point for. So a Bookmark made on another device reads "Zürich", not "OpenStr
 
 - Not asked: a `geo:` point, or anything kept on the phone only.
 - Once per start, 50 at a time, at most 3 requests at once.
+- A web page is read once for its check (see [Web pages: place or not](#web-pages-place-or-not)) and
+  its name: a card a check read in the last hour names it without a new request, and a check and the
+  naming asking at the same time share one request. The naming's own read answers the check too, and
+  counts toward the checks' 3 at a time.
 - The app keeps the card's name, a Bookmark's point for its badge, and a collection item's point for
   the collection's GPX file. A name or point the phone already has stays.
 - A place a server answered with no name, or with no point when the app asked for its point, is not

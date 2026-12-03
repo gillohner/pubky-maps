@@ -16,8 +16,10 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import to.pubky.maps.cache.CachedAccount
 import to.pubky.maps.cache.NotPlacePages
+import to.pubky.maps.place.PlaceCardInfo
 import to.pubky.maps.place.PlaceData
 import to.pubky.maps.search.SourceAnswer
+import to.pubky.maps.write.PlaceCards
 import kotlin.coroutines.CoroutineContext
 import kotlin.coroutines.EmptyCoroutineContext
 import kotlin.time.Duration.Companion.seconds
@@ -105,6 +107,13 @@ interface WebPagePlaces {
  * for that read's answer instead of reading the card again (a page both bookmarked and in a
  * collection); when that read is cancelled (its refresh's budget ran out or a new refresh started),
  * the next one waiting reads it.
+ *
+ * It also gives the names round its cards ([PlaceCards], the cards of places the user's data holds
+ * without a name or point), so a web page is read once for both at sign-in: a web page's card is
+ * read as a check's is (an answer kept for the checks too, a running read shared), and a card a check
+ * read is handed over once without asking again, within [notPlaceKept] of its read ([CARDS_HANDED]
+ * at most, the newest). A link that is no web page (an OpenStreetMap or `pubky://` link) is read as
+ * it is.
  */
 class PinakesWebPagePlaces(
     private val rule: (String) -> Boolean,
@@ -114,7 +123,8 @@ class PinakesWebPagePlaces(
     private val io: CoroutineContext = EmptyCoroutineContext,
     private val kept: Int = KEPT,
     private val notPlaceKept: Long = NOT_PLACE_KEPT_MS,
-) : WebPagePlaces {
+) : WebPagePlaces,
+    PlaceCards {
     private val lock = Mutex()
     private val permits = Semaphore(PARALLEL_CHECKS)
 
@@ -128,7 +138,10 @@ class PinakesWebPagePlaces(
     private val unsaved = LinkedHashMap<String, Long?>()
 
     /** By page: the answer of its card read that runs now. */
-    private val reading = HashMap<String, CompletableDeferred<Boolean?>>()
+    private val reading = HashMap<String, CompletableDeferred<SourceAnswer<PlaceCardInfo?>>>()
+
+    /** By page: the card a read answered, and when, until [card] takes it; oldest first. */
+    private val cardsRead = LinkedHashMap<String, Pair<SourceAnswer.Answered<PlaceCardInfo?>, Long>>()
 
     /** By page: whether it is a place, and when a server said so. */
     private val answers = HashMap<String, Pair<Boolean, Long>>()
@@ -184,6 +197,7 @@ class PinakesWebPagePlaces(
                     generation++
                     answers.clear()
                     unsaved.clear()
+                    cardsRead.clear()
                     rememberedRead = true
                 }
                 remembered?.let { store -> runCatching { withContext(io) { store.clear() } } }
@@ -196,6 +210,7 @@ class PinakesWebPagePlaces(
             lock.withLock {
                 readRemembered()
                 generation++
+                cardsRead.clear()
                 answers.entries.removeAll { (_, answer) -> answer.first }
                 answers.entries.forEach { it.setValue(false to LONG_AGO) }
             }
@@ -227,28 +242,72 @@ class PinakesWebPagePlaces(
         unsaved[uri] = if (place) null else answeredAt
     }
 
-    override suspend fun isPlace(uri: String): Boolean? {
+    override suspend fun isPlace(uri: String): Boolean? =
+        when (val read = cardOf(uri, kept = true)) {
+            is CardRead.Kept -> read.place
+            is CardRead.Card -> read.answer.isPlace()
+        }
+
+    /**
+     * The card of [place] for the names round: a web page's as [isPlace] reads it, a card a check read
+     * handed over once ([cardsRead]); any other link's straight from Pinakes.
+     */
+    override suspend fun card(place: String): SourceAnswer<PlaceCardInfo?> {
+        if (!withContext(io) { rule(place) }) return withContext(io) { data() }.card(listOf(place))
+        lock.withLock {
+            val (card, readAt) = cardsRead.remove(place) ?: return@withLock
+            if (now() - readAt in 0 until notPlaceKept) return card
+        }
+        val read = cardOf(place, kept = false) as CardRead.Card
+        // A check's read it waited on left its card to hand over.
+        lock.withLock { cardsRead.remove(place) }
+        return read.answer
+    }
+
+    /** What [cardOf] found: the answer kept for the page, or its card. */
+    private sealed interface CardRead {
+        data class Kept(
+            val place: Boolean,
+        ) : CardRead
+
+        data class Card(
+            val answer: SourceAnswer<PlaceCardInfo?>,
+        ) : CardRead
+    }
+
+    /**
+     * The card of [uri], from the read that runs for it or a new one; with [kept], the answer kept for
+     * it instead when there is one that is not to ask again.
+     */
+    private suspend fun cardOf(
+        uri: String,
+        kept: Boolean,
+    ): CardRead {
         while (true) {
             var own = false
             // One look under the lock, so a read that ends meanwhile is not started again.
             val answer =
                 lock.withLock {
-                    when (keptAnswer(uri)) {
-                        PageAnswer.Place -> {
-                            return true
-                        }
+                    // Also for the names round: its answer may replace a not-a-place one kept on the phone.
+                    readRemembered()
+                    if (kept) {
+                        when (keptAnswer(uri)) {
+                            PageAnswer.Place -> {
+                                return CardRead.Kept(true)
+                            }
 
-                        PageAnswer.NotPlace -> {
-                            return false
-                        }
+                            PageAnswer.NotPlace -> {
+                                return CardRead.Kept(false)
+                            }
 
-                        PageAnswer.NotPlaceToAskAgain, null -> {}
+                            PageAnswer.NotPlaceToAskAgain, null -> {}
+                        }
                     }
-                    reading.getOrPut(uri) { CompletableDeferred<Boolean?>().also { own = true } } to generation
+                    reading.getOrPut(uri) { CompletableDeferred<SourceAnswer<PlaceCardInfo?>>().also { own = true } } to generation
                 }
-            if (own) return read(uri, answer.first, answer.second)
+            if (own) return CardRead.Card(read(uri, answer.first, answer.second, handOver = kept))
             try {
-                return answer.first.await()
+                return CardRead.Card(answer.first.await())
             } catch (e: CancellationException) {
                 // This caller was cancelled itself, or the read it waited for was: then it reads.
                 currentCoroutineContext().ensureActive()
@@ -258,45 +317,52 @@ class PinakesWebPagePlaces(
 
     /**
      * Reads the card of [uri] and hands its answer, or its failure (also its cancellation), to those
-     * waiting on [answer]; the answer is kept only when no [forget] came since [startedIn]. The
-     * bookkeeping cannot be cancelled, so no one waits on a read that ended.
+     * waiting on [answer]; the answer, and with [handOver] the card for [card] to take, are kept only
+     * when no [forget] or [askAgain] came since [startedIn]. The bookkeeping cannot be cancelled, so no
+     * one waits on a read that ended.
      */
     private suspend fun read(
         uri: String,
-        answer: CompletableDeferred<Boolean?>,
+        answer: CompletableDeferred<SourceAnswer<PlaceCardInfo?>>,
         startedIn: Int,
-    ): Boolean? {
-        val read =
-            runCatching {
-                permits.withPermit {
-                    when (val card = data().card(listOf(uri))) {
-                        is SourceAnswer.Answered -> card.value?.isPlace == true
-                        SourceAnswer.Unreachable -> null
-                    }
-                }
-            }
-        val place = read.getOrNull()
-        val failure = read.exceptionOrNull()
+        handOver: Boolean,
+    ): SourceAnswer<PlaceCardInfo?> {
+        val read = runCatching { permits.withPermit { withContext(io) { data() }.card(listOf(uri)) } }
+        val card = read.getOrNull()
         withContext(NonCancellable) {
             lock.withLock {
                 try {
-                    if (place != null && startedIn == generation && (answers.size < kept || uri in answers)) {
+                    if (card is SourceAnswer.Answered && startedIn == generation) {
                         val answeredAt = now()
-                        val wasNotPlace = answers.put(uri, place to answeredAt)?.first == false
-                        remember(uri, place, answeredAt, wasNotPlace)
+                        if (answers.size < kept || uri in answers) {
+                            val place = card.isPlace() == true
+                            val wasNotPlace = answers.put(uri, place to answeredAt)?.first == false
+                            remember(uri, place, answeredAt, wasNotPlace)
+                        }
+                        // A check's card, for the names round; a names read's own card it has.
+                        if (handOver) {
+                            cardsRead.remove(uri)
+                            cardsRead[uri] = card to answeredAt
+                            if (cardsRead.size > CARDS_HANDED) cardsRead.remove(cardsRead.keys.first())
+                        }
                     }
                 } finally {
                     reading.remove(uri)
-                    if (failure != null) answer.completeExceptionally(failure) else answer.complete(place)
+                    read.fold(answer::complete, answer::completeExceptionally)
                 }
             }
         }
-        failure?.let { throw it }
-        return place
+        return read.getOrThrow()
     }
 
     private companion object {
         const val KEPT = 2000
+
+        /**
+         * Cards a check read that [card] can take: the pages two rounds of checks ask (a refresh's and a
+         * collections read's), as the names round asks them after the checks, a few at a time.
+         */
+        const val CARDS_HANDED = 2 * MAX_PAGE_CHECKS
         const val NOT_PLACE_KEPT_MS = 60 * 60 * 1000L
 
         /**
@@ -312,6 +378,13 @@ class PinakesWebPagePlaces(
         const val REMEMBERED_MS = 30 * 24 * 60 * 60 * 1000L
     }
 }
+
+/** Whether a card read answered that the page is a place: null when no server answered. */
+private fun SourceAnswer<PlaceCardInfo?>.isPlace(): Boolean? =
+    when (this) {
+        is SourceAnswer.Answered -> value?.isPlace == true
+        SourceAnswer.Unreachable -> null
+    }
 
 /**
  * At most this many bookmarked or tagged web pages are asked about in one account refresh, and at
