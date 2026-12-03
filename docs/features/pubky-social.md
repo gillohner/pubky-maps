@@ -43,7 +43,8 @@ page does. A row's place and Tag take up to two lines each before they end in "â
 
 On a screen wider than 720 dp (a tablet, a phone in landscape) the page is a 720 dp column in the
 middle, its bar too: the back arrow sits over the text's start and Refresh ends where the rows do.
-The sign-in's QR code sits in the middle of the column.
+The sign-in's QR code sits in the middle of the column. With a navigation bar at the screen's side,
+the column and its bar are centred in the room the navigation bar leaves.
 
 Its Tags and Bookmarks are those on places: map links and web pages (the core's `mayBeMapPlace`).
 These are not listed or counted:
@@ -185,7 +186,8 @@ The **Bookmarks** screen opens from the search page.
   1682248") and a summary its street.
 - On a screen wider than 720 dp (a tablet, a phone in landscape) each page is a 720 dp column in
   the middle, its bar too: the back arrow sits over the rows' icons, the title over their names, and
-  the share-file button ends where the rows do.
+  the share-file button ends where the rows do. With a navigation bar at the screen's side, the
+  column and its bar are centred in the room the navigation bar leaves.
 
 ### Share as a GPX file
 

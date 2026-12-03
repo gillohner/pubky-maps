@@ -31,9 +31,7 @@ import androidx.compose.ui.unit.dp
 import to.pubky.maps.ui.AppIcons
 import to.pubky.maps.ui.PageBar
 import to.pubky.maps.ui.PageColumnBox
-
-/** Settings lists stop growing wider than this on tablets, so rows and their switches stay together. */
-internal val MaxContentWidth = 720.dp
+import to.pubky.maps.ui.PageWidth
 
 /** A settings page: a top bar with a back arrow and a list, both centred on wide screens. */
 @Composable
@@ -60,7 +58,7 @@ internal fun SettingsScaffold(
     Scaffold(
         topBar = {
             PageBar(
-                maxWidth = MaxContentWidth,
+                maxWidth = PageWidth,
                 title = { Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                 navigationIcon = {
                     IconButton(onClick = onBack) {
@@ -83,7 +81,7 @@ internal fun SettingsList(
         LazyColumn(
             state = state,
             contentPadding = columnPadding,
-            modifier = Modifier.widthIn(max = MaxContentWidth).fillMaxWidth(),
+            modifier = Modifier.widthIn(max = PageWidth).fillMaxWidth(),
             content = content,
         )
     }

@@ -68,6 +68,7 @@ import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonObject
 import to.pubky.maps.ui.PageColumnBox
+import to.pubky.maps.ui.PageWidth
 import kotlin.math.max
 
 /** Reads the licence list with [loadLicences] off the main thread, then shows [LicencesScreen]. */
@@ -129,7 +130,7 @@ fun LicencesScreen(
                     sheetLibrary = null,
                     onDialogLibraryChange = { licenceShown = it },
                     onSheetLibraryChange = {},
-                    modifier = Modifier.widthIn(max = MaxContentWidth).fillMaxSize(),
+                    modifier = Modifier.widthIn(max = PageWidth).fillMaxSize(),
                     contentPadding = columnPadding,
                     libraryRow = { _, library, expanded, toggle, style ->
                         LicenceRow(library, expanded, toggle, style, onLicenceText = { licenceShown = it })
