@@ -16,15 +16,29 @@ data class Climb(
 )
 
 /**
+ * How high a track is along its length, for its chart: [heights] at [Gpx.PROFILE_SAMPLES] even steps
+ * from its start to its end (the gaps between its lines do not count, as for its length), each the
+ * mean of the heights read in that step, else the height between the points around it; and the
+ * [lowest] and [highest] height read.
+ */
+data class ElevationProfile(
+    val heights: List<Double>,
+    val lowest: Double,
+    val highest: Double,
+)
+
+/**
  * A track read from a GPX file: its name, its lines (each `trkseg` of its tracks and each of its
  * routes, `rte`), each of at least two points, and its [waypoints]. It has a line or a waypoint.
- * [climb] is known when every line has a height (`ele`) at two of its points or more.
+ * [climb] and [profile] are known when every line has a height (`ele`) at two of its points or more
+ * (the profile also needs a length).
  */
 data class Track(
     val name: String?,
     val lines: List<List<GeoPoint>>,
     val waypoints: List<Waypoint> = emptyList(),
     val climb: Climb? = null,
+    val profile: ElevationProfile? = null,
 ) {
     /** The length of all its lines, in metres; the gaps between them do not count. */
     val length: Double by lazy { lines.sumOf { line -> line.zipWithNext { a, b -> distanceMeters(a, b) }.sum() } }
@@ -52,6 +66,12 @@ object Gpx {
      * and lose at most this much at each turn from up to down.
      */
     const val CLIMB_STEP = 5.0
+
+    /**
+     * How many heights a track's [ElevationProfile] has: one per 3 to 4 dp of a phone's card, a line
+     * that looks smooth, and a mean over a long recording's 1,000 points each.
+     */
+    const val PROFILE_SAMPLES = 100
 
     /** Heights outside this range (metres) are no height on Earth: a wrong value, left out. */
     private val EARTH_HEIGHTS = -500.0..9_000.0
@@ -81,6 +101,53 @@ object Gpx {
     }
 
     /**
+     * The profile of a track [length] metres long whose heights are [heights], read at [at] metres
+     * along it (in order), or null with fewer than two heights or no length.
+     */
+    internal fun profileOf(
+        at: List<Double>,
+        heights: List<Double>,
+        length: Double,
+    ): ElevationProfile? {
+        if (heights.size < 2 || length <= 0.0) return null
+        val step = length / PROFILE_SAMPLES
+        val samples = ArrayList<Double>(PROFILE_SAMPLES)
+        // The first height not in a step yet; the last step takes what is left (a rounding's few
+        // millimetres past the length).
+        var next = 0
+        for (sample in 0 until PROFILE_SAMPLES) {
+            val end = if (sample == PROFILE_SAMPLES - 1) Double.POSITIVE_INFINITY else step * (sample + 1)
+            var sum = 0.0
+            var count = 0
+            while (next < at.size && at[next] < end) {
+                sum += heights[next]
+                count++
+                next++
+            }
+            samples += if (count > 0) sum / count else heightAt(at, heights, step * (sample + 0.5), next)
+        }
+        return ElevationProfile(samples, heights.min(), heights.max())
+    }
+
+    /**
+     * The height [distance] metres along, in a step with no height read: between the last height
+     * before it and the first after it ([after], its index), or the nearest one at either end.
+     */
+    private fun heightAt(
+        at: List<Double>,
+        heights: List<Double>,
+        distance: Double,
+        after: Int,
+    ): Double {
+        if (after == 0) return heights.first()
+        if (after >= at.size) return heights.last()
+        val from = at[after - 1]
+        val to = at[after]
+        val share = if (to > from) ((distance - from) / (to - from)).coerceIn(0.0, 1.0) else 0.0
+        return heights[after - 1] + share * (heights[after] - heights[after - 1])
+    }
+
+    /**
      * The track in [text], or null when it is no GPX file (its first element is not `gpx`) or it has
      * neither a line of two points nor a waypoint. A point outside the world's coordinates is left out.
      */
@@ -99,7 +166,18 @@ private class GpxReader : XmlHandler {
 
     /** The heights of [line]'s points read so far; [climb] summed over the lines kept, null once one has too few. */
     private var heights = ArrayList<Double>()
+
+    /** For each of [heights], the index in [line] of the point it is the height of. */
+    private var heightPoints = ArrayList<Int>()
     private var climb: Climb? = Climb(0.0, 0.0)
+
+    /**
+     * The heights of the lines kept and how far along the track (in metres, the gaps not counted)
+     * each was read, for the profile; emptied once [climb] is null. [lengthKept]: the lines' length.
+     */
+    private val profileAt = ArrayList<Double>()
+    private val profileHeights = ArrayList<Double>()
+    private var lengthKept = 0.0
 
     /**
      * Where in the path the line's point being read is (its index), while it was kept and has no
@@ -124,7 +202,31 @@ private class GpxReader : XmlHandler {
             lines = lines,
             waypoints = waypoints,
             climb = climb.takeIf { lines.isNotEmpty() },
+            profile = if (climb != null && lines.isNotEmpty()) Gpx.profileOf(profileAt, profileHeights, lengthKept) else null,
         )
+    }
+
+    /**
+     * Adds the heights of [kept], a line just kept, to the profile at how far along the track each
+     * point is; once a line has too few heights for the [climb], the profile is none and is let go.
+     */
+    private fun addToProfile(kept: List<GeoPoint>) {
+        if (climb == null) {
+            profileAt.clear()
+            profileHeights.clear()
+            return
+        }
+        var along = lengthKept
+        var point = 0
+        for ((index, height) in heightPoints.zip(heights)) {
+            while (point < index) {
+                along += distanceMeters(kept[point], kept[point + 1])
+                point++
+            }
+            profileAt.add(along)
+            profileHeights.add(height)
+        }
+        lengthKept += kept.zipWithNext { a, b -> distanceMeters(a, b) }.sum()
     }
 
     override fun start(
@@ -141,6 +243,7 @@ private class GpxReader : XmlHandler {
             "trkseg", "rte" -> {
                 line = ArrayList()
                 heights = ArrayList()
+                heightPoints = ArrayList()
             }
 
             "trkpt", "rtept" -> {
@@ -192,6 +295,7 @@ private class GpxReader : XmlHandler {
                         } else {
                             Gpx.climbOf(heights).let { line -> Climb(sum.up + line.up, sum.down + line.down) }
                         }
+                    addToProfile(it)
                 }
                 line = null
             }
@@ -202,7 +306,13 @@ private class GpxReader : XmlHandler {
 
             "ele" -> {
                 heightText?.let { text ->
-                    Gpx.height(text.toString())?.let(heights::add)
+                    val kept = line
+                    val height = Gpx.height(text.toString())
+                    if (kept != null && height != null) {
+                        heights.add(height)
+                        // The kept point is the last one of its line so far.
+                        heightPoints.add(kept.lastIndex)
+                    }
                     // A point's first height is its own; a second `ele` in it is not read.
                     keptPointAt = null
                 }

@@ -73,6 +73,10 @@ fun TrackCard(
                 // TalkBack reads the arrows as words ("450 m up"), not as "upwards arrow".
                 modifier = Modifier.padding(end = 8.dp).semantics { contentDescription = spoken },
             )
+            // Under the climb it draws, as OsmAnd's and CoMaps' track pages chart it.
+            shownProfile(track.track)?.let { profile ->
+                ElevationChart(profile, Modifier.fillMaxWidth().padding(top = 8.dp, end = 8.dp, bottom = 4.dp))
+            }
             Text(
                 text = "From a GPX file",
                 style = MaterialTheme.typography.bodyMedium,
@@ -120,17 +124,11 @@ internal fun trackFacts(
     val length = "Track$separator${formatDistance(track.length)}"
     val line = if (parts > 1) "$length in $parts parts" else length
     val climb =
-        track.climb?.let {
+        track.climb?.takeIf { showsClimb(track) }?.let {
             val up = it.up.roundToInt()
             val down = it.down.roundToInt()
-            when {
-                up == 0 && down == 0 -> null
-
-                spoken -> "$up m up, $down m down"
-
-                // No-break spaces: a line that wraps keeps an arrow with its height.
-                else -> "↑\u00A0$up\u00A0m ↓\u00A0$down\u00A0m"
-            }
+            // No-break spaces: a line that wraps keeps an arrow with its height.
+            if (spoken) "$up m up, $down m down" else "↑\u00A0$up\u00A0m ↓\u00A0$down\u00A0m"
         }
     return listOfNotNull(line, climb, waypoints).joinToString(separator)
 }

@@ -2,6 +2,7 @@ package to.pubky.maps.android
 
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
@@ -14,6 +15,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.tracks.Climb
+import to.pubky.maps.tracks.ElevationProfile
 import to.pubky.maps.tracks.OpenTrack
 import to.pubky.maps.tracks.Track
 import to.pubky.maps.tracks.TrackCard
@@ -22,7 +24,8 @@ import to.pubky.maps.ui.PubkyMapsTheme
 
 /**
  * The track card's Directions to start: a tap routes to the start; no button without an action for
- * it. Its climb is read in words by TalkBack.
+ * it. Its climb is read in words by TalkBack, and its elevation profile as its lowest and highest
+ * height; a flat track has none.
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(qualifiers = "w412dp-h915dp")
@@ -64,5 +67,22 @@ class TrackCardTest {
             )
         compose.setContent { PubkyMapsTheme { TrackCard(waypoints, onClose = {}) } }
         compose.onAllNodesWithText("Directions to start").assertCountEquals(0)
+    }
+
+    private val profile = ElevationProfile(heights = List(100) { 408.0 + it * 4.6 }, lowest = 408.0, highest = 869.0)
+
+    @Test
+    fun talkBackReadsTheProfilesLowestAndHighestHeight() {
+        val climbing = hike.copy(track = hike.track.copy(climb = Climb(up = 468.0, down = 7.0), profile = profile))
+        compose.setContent { PubkyMapsTheme { TrackCard(climbing, onClose = {}) } }
+        compose.onNodeWithContentDescription("Elevation profile, lowest 408 m, highest 869 m").assertExists()
+    }
+
+    @Test
+    fun aFlatTrackHasNoProfile() {
+        val flat = hike.copy(track = hike.track.copy(climb = Climb(up = 0.4, down = 0.2), profile = profile))
+        compose.setContent { PubkyMapsTheme { TrackCard(flat, onClose = {}) } }
+        compose.onAllNodesWithContentDescription("Elevation profile", substring = true).assertCountEquals(0)
+        compose.onNodeWithText("Track · 4.8 km").assertExists()
     }
 }
