@@ -142,6 +142,29 @@ class PlaceTextsTest {
             assertFalse(PlacePageState(tapped.copy(category = category, source = PlaceSource.Photon)).holdsHoursLine, category)
         }
         assertTrue(PlacePageState(tapped.copy(category = "Café", source = PlaceSource.Photon)).holdsHoursLine)
+        // A natural feature, as Photon ("Peak", "River"), the offline map's labels ("Lake") or Pinakes
+        // ("Mountain", "Lake body of water") name it: OSM gives it no hours either.
+        val natural =
+            listOf(
+                "Peak",
+                "Glacier",
+                "Water",
+                "Lake",
+                "River",
+                "Waterfall",
+                "Wood",
+                "Forest",
+                "Mountain pass",
+                "Mountain",
+                "Lake body of water",
+            )
+        for (category in natural) {
+            assertFalse(PlacePageState(tapped.copy(category = category, source = PlaceSource.Photon)).holdsHoursLine, category)
+        }
+        // A show cave and a thermal bath keep hours.
+        for (category in listOf("Cave entrance", "Hot spring")) {
+            assertTrue(PlacePageState(tapped.copy(category = category, source = PlaceSource.Photon)).holdsHoursLine, category)
+        }
         // A municipality Photon answers as a boundary, which has no category.
         assertFalse(PlacePageState(tapped.copy(category = null, source = PlaceSource.Photon)).holdsHoursLine)
         // A point of interest tapped on the map whose tile names no kind may still have hours.

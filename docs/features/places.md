@@ -39,8 +39,8 @@ the whole screen. On a wide screen it is a panel beside the map.
    card's address, if it has one, takes their place. Under it, whether the place is open now
    ("Open · Closes 18:00"); while the card of an OpenStreetMap place loads, a grey bar holds that
    line, so the actions do not move up when the hours come. A card with no hours takes the bar
-   away. Places that have no hours hold no bar: a stop, a town or district, a street, an address
-   or a building.
+   away. Places that have no hours hold no bar: a stop, a town or district, a street, an address,
+   a building, or a natural feature (a peak, a pass, a lake, a river, a forest).
 2. The actions (see below).
 3. At a public transport stop, its next [departures](departures.md).
 4. The Pinakes card's photo and text, with their credits.
