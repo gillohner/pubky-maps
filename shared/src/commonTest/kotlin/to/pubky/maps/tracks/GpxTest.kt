@@ -260,8 +260,33 @@ class GpxTest {
     fun aRecordedTracksTimesGiveHowLongItTook() {
         val track = assertNotNull(Gpx.read(withTimes(listOf("2026-11-30T09:00:00Z", "2026-11-30T10:15:00Z", "2026-11-30T12:20:30Z"))))
         assertEquals(3.hours + 20.minutes + 30.seconds, track.duration)
-        // Garmin Connect's, Strava's and OsmAnd's file has a time on its first point only: none to count from.
+        // A time on the first point only (and the file's own in its metadata): none to count from.
         assertNull(assertNotNull(Gpx.read(recorded)).duration)
+    }
+
+    @Test
+    fun aRoutesTimesCountTooAndTheFilesOwnTimeNot() {
+        val gpx =
+            """
+            <gpx><metadata><time>2026-11-30T06:00:00Z</time></metadata>
+            <rte><name>Planned</name><time>2026-11-30T05:00:00Z</time>
+              <rtept lat="47.1" lon="8.1"><time>2026-11-30T09:00:00Z</time></rtept>
+              <rtept lat="47.2" lon="8.2"><time>2026-11-30T09:50:00Z</time></rtept>
+            </rte></gpx>
+            """.trimIndent()
+        assertEquals(50.minutes, Gpx.read(gpx)?.duration)
+    }
+
+    @Test
+    fun aTimeLeftOpenEndsWithItsPoint() {
+        val gpx =
+            """
+            <gpx><trk><trkseg>
+              <trkpt lat="47.1" lon="8.1"><time>2026-11-30T09:00:00Z</trkpt>
+              <trkpt lat="47.2" lon="8.2"><time>2026-11-30T09:10:00Z</time></trkpt>
+            </trkseg></trk></gpx>
+            """.trimIndent()
+        assertEquals(10.minutes, Gpx.read(gpx)?.duration)
     }
 
     @Test
@@ -278,8 +303,14 @@ class GpxTest {
         assertEquals(30.minutes + 500.milliseconds, Gpx.read(fractions)?.duration)
         val offsets = withTimes(listOf("2026-11-30T10:00:00+01:00", "2026-11-30T09:40:00Z"))
         assertEquals(40.minutes, Gpx.read(offsets)?.duration)
-        val noZone = withTimes(listOf(" 2026-11-30T09:00:00 ", "2026-11-30T11:00:00"))
+        val noZone = withTimes(listOf(" 2026-11-30T09:00:00 ", "2026-11-30t11:00:00"))
         assertEquals(2.hours, Gpx.read(noZone)?.duration)
+        val behindUtc = withTimes(listOf("2026-11-30T09:00:00-05:00", "2026-11-30T15:00:00Z"))
+        assertEquals(1.hours, Gpx.read(behindUtc)?.duration)
+        // No time of day, or not a time at all: none.
+        assertNull(Gpx.time("2026-11-30"))
+        assertNull(Gpx.time("2026-11-30T25:00:00Z"))
+        assertNull(Gpx.time(""))
     }
 
     @Test

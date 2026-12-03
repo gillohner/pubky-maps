@@ -43,8 +43,8 @@ data class ElevationProfile(
  * routes, `rte`), each of at least two points, and its [waypoints]. It has a line or a waypoint.
  * [climb] and [profile] are known when every line has a height (`ele`) at two of its points or more
  * (the profile also needs a length). [duration] is how long the lines took, known when each of them
- * has a time (`time`) at two of its points or more (as [Gpx.lineDuration] gives it); a planned route
- * has none. [waypointsInFile] is how many waypoints the file has, more than [waypoints] when it has
+ * has a time (`time`) at two of its points or more (as [Gpx.lineDuration] gives it); a file without times
+ * (most planned routes) has none. [waypointsInFile] is how many waypoints the file has, more than [waypoints] when it has
  * more than [Gpx.MAX_WAYPOINTS].
  */
 data class Track(
@@ -152,8 +152,11 @@ object Gpx {
      */
     internal fun time(text: String): Instant? {
         val trimmed = text.trim()
-        if (trimmed.isEmpty()) return null
-        return parseInstant(trimmed) ?: parseInstant(trimmed + "Z")
+        val clock = trimmed.indexOfFirst { it == 'T' || it == 't' }
+        if (clock < 0) return null
+        // Parsed once: a failed parse throws, which costs far more than a read one over a large file.
+        val zoned = trimmed.substring(clock + 1).any { it == 'Z' || it == 'z' || it == '+' || it == '-' }
+        return parseInstant(if (zoned) trimmed else trimmed + "Z")
     }
 
     private fun parseInstant(text: String): Instant? =

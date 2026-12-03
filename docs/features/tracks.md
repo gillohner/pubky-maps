@@ -100,7 +100,8 @@ a ride a friend sent, a route planned on a website, the places of a trip.
   first time of each part to its last, the parts added, the gaps between them not counted (a break
   in the recording). A time without a zone is read as UTC. It shows only when every part has two
   times or more, its last after its first and at most 7 days after it (a GPS receiver's first fix
-  with a wrong date would read as years); a planned route has no times and shows none.
+  with a wrong date would read as years). Most planned routes have no times and show none; one whose
+  app wrote the times it expects (Komoot, gpx.studio) shows how long those say.
 - The profile is drawn from the same heights at 100 even steps along the track: each step the mean
   of the heights read in it, else the height between the points around it. Its lowest and highest
   heights are the lowest and highest read, so a short peak a step's mean flattens is still named.
