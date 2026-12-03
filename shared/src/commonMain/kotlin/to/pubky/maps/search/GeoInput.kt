@@ -109,14 +109,23 @@ private val CODE_AND_TOWN =
     Regex("^([23456789CFGHJMPQRVWX]{4,8}\\+[23456789CFGHJMPQRVWX]{2,7})[\\s,]+(\\S.*)$", RegexOption.IGNORE_CASE)
 
 /**
+ * A plus code shaped as [codeAndTown] reads one with a town (4, 6 or 8 characters before its `+`, at
+ * least 2 after it), then digits, hyphens, spaces and commas only: the postcode before the town
+ * (`9G8F+6X 8001`, `8FVC9G8F+6X, 8001`, `9G8F+6X 00-950`).
+ */
+private val CODE_AND_POSTCODE =
+    Regex("^(?:[23456789CFGHJMPQRVWX]{2}){2,4}\\+[23456789CFGHJMPQRVWX]{2,7}[\\s,]+\\d[\\d\\s,-]*$", RegexOption.IGNORE_CASE)
+
+/**
  * True when [text] may be a point that is still being typed, which [parseGeoInput] does not read yet:
  * - coordinates (`47.`, `-33`, `47.37,`, `47.37, 8.`, `47°22'`): digits with a decimal point, a comma,
  *   a semicolon, a degree, minute or second sign or a leading `+`/`-`, and nothing else but spaces
  *   and single hemisphere letters, but no sign right after a digit (`12.05-14.30` is a range, searched
  *   as text);
  * - a plus code before its `+` (`9G8`, `CFG`, `8FVC9G8F`: 3 to 8 characters of the plus-code
- *   alphabet with a letter), just after it (`8FVC9G8F+6`) or with the comma before its town
- *   (`8FVC9G8F+6X,`);
+ *   alphabet with a letter), just after it (`8FVC9G8F+6`), with the comma before its town
+ *   (`8FVC9G8F+6X,`) or with the postcode before its town (`9G8F+6X 8001`, until the town's first
+ *   letter);
  * - a `geo:` URI whose `q=` holds one of these, also with its `+` as typed (`q=8FVC9G8F+6`,
  *   `q=9G8F+6X`), with a percent escape not typed to its end (`q=47.37%2`, the start of `%2C`, a
  *   comma) or with a label after it (`q=9G8F+6X(Ho`, `q=9G8F+6X+%28Ho`; text after the label's `)`
@@ -154,13 +163,16 @@ private fun mayBeGeoQueryPointBeingTyped(input: String): Boolean {
  * is held when the text before it would be, as it is or with a mark after it.
  */
 private fun mayBeQueryPartPointBeingTyped(raw: String): Boolean {
-    val typed = listOf(decodeQueryPart(raw).trim(), plusCodeText(raw))
+    // A full code's `+` typed, then a postcode after a `+` that is a space (`q=8FVC9G8F+6X+8001`).
+    val typed = listOfNotNull(decodeQueryPart(raw).trim(), plusCodeText(raw), typedFullPlusCodeAndTown(raw))
     if (typed.any { it.isNotEmpty() && mayBeBarPointBeingTyped(it) }) return true
     // The escape not typed to its end may become a coordinate's mark (`47%C2` is `47°` being typed),
     // a plus code's `+` (`9G8F%2`) or a label's `(` (`8FVC9G8F+6X%2`, the start of `%28`).
     val finished = withoutUnfinishedEscape(raw)
     if (finished == raw) return false
-    val before = listOf(decodeQueryPart(finished).trim(), plusCodeText(finished)).filter { it.isNotEmpty() }
+    val before =
+        listOfNotNull(decodeQueryPart(finished).trim(), plusCodeText(finished), typedFullPlusCodeAndTown(finished))
+            .filter { it.isNotEmpty() }
     return before.any { mayBeBarPointBeingTyped(it) || mayBeBarPointBeingTyped("$it,") }
 }
 
@@ -202,6 +214,8 @@ private fun mayBeCoordinatesBeingTyped(input: String): Boolean {
 private fun mayBePlusCodeBeingTyped(input: String): Boolean =
     // A comma after a code comes before its town (`9G8F+6X, Zürich`).
     PLUS_CODE.matches(input.trimEnd { it == ',' || it.isWhitespace() }) ||
+        // So may a postcode (`9G8F+6X 8001 Zürich`): the code waits for the town's first letter.
+        CODE_AND_POSTCODE.matches(input) ||
         (
             input.length in PLUS_CODE_START_LENGTHS &&
                 input.all { it.uppercaseChar() in OLC_ALPHABET } &&
