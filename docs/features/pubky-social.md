@@ -78,6 +78,8 @@ after it.
   limit the field turns red and the page's button (**Post**, **Create collection with this place**)
   turns off. The limits: a Post and a photo's caption 2000 characters, a photo's description 1000, a
   Collection's title 100 and its description 500. The Tag field counts too, see [Tags](#tags).
+- A count never splits over two lines: at a large font the note wraps before "16 / 2000", not
+  inside it.
 
 ### Tags
 

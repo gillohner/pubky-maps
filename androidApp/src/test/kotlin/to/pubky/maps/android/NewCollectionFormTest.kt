@@ -106,20 +106,20 @@ class NewCollectionFormTest {
         show(ListPageState(placeName = "Conditorei Schober", lists = emptyList()))
         compose.onNode(title).performTextInput("\u0085\u3000")
         compose.onNode(create).assertIsNotEnabled()
-        compose.onNodeWithText("0 / $LIST_NAME_MAX").assertExists()
+        compose.onNodeWithText("0\u00A0/\u00A0$LIST_NAME_MAX").assertExists()
         compose.onNode(title).performTextInput("Coffee")
         compose.onNode(create).assertIsEnabled()
-        compose.onNodeWithText("6 / $LIST_NAME_MAX").assertExists()
+        compose.onNodeWithText("6\u00A0/\u00A0$LIST_NAME_MAX").assertExists()
     }
 
     @Test
     fun aTitleIsCountedInTheSpecsCharactersSoEmojiCountOnce() {
         show(ListPageState(placeName = "Conditorei Schober", lists = emptyList()))
         compose.onNode(title).performTextInput("🍰".repeat(LIST_NAME_MAX))
-        compose.onNodeWithText("$LIST_NAME_MAX / $LIST_NAME_MAX").assertExists()
+        compose.onNodeWithText("$LIST_NAME_MAX\u00A0/\u00A0$LIST_NAME_MAX").assertExists()
         compose.onNode(create).assertIsEnabled()
         compose.onNode(title).performTextInput("🍰")
-        compose.onNodeWithText("${LIST_NAME_MAX + 1} / $LIST_NAME_MAX").assertExists()
+        compose.onNodeWithText("${LIST_NAME_MAX + 1}\u00A0/\u00A0$LIST_NAME_MAX").assertExists()
         compose.onNode(create).assertIsNotEnabled()
     }
 

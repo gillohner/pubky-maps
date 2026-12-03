@@ -65,9 +65,9 @@ class PhotoPageCaptionTest {
     @Test
     fun theCaptionCountsWhatIsTyped() {
         show("")
-        compose.onNodeWithText("0 / $POST_MAX").assertExists()
+        compose.onNodeWithText("0\u00A0/\u00A0$POST_MAX").assertExists()
         compose.onNode(caption).performTextInput("Sunday afternoon")
-        compose.onNodeWithText("16 / $POST_MAX").assertExists()
+        compose.onNodeWithText("16\u00A0/\u00A0$POST_MAX").assertExists()
         compose.onNode(caption.and(inError.not())).assertExists()
         compose.onNode(post).assertIsEnabled()
     }
@@ -75,7 +75,7 @@ class PhotoPageCaptionTest {
     @Test
     fun aCaptionAtTheLimitCanBePosted() {
         show("a".repeat(POST_MAX))
-        compose.onNodeWithText("$POST_MAX / $POST_MAX").assertExists()
+        compose.onNodeWithText("$POST_MAX\u00A0/\u00A0$POST_MAX").assertExists()
         compose.onNode(caption.and(inError.not())).assertExists()
         compose.onNode(post).assertIsEnabled()
     }
@@ -84,7 +84,7 @@ class PhotoPageCaptionTest {
     fun aCaptionPastTheLimitSaysSoWherePostTurnsOff() {
         show("a".repeat(POST_MAX))
         compose.onNode(caption).performTextInput("!")
-        compose.onNodeWithText("${POST_MAX + 1} / $POST_MAX").assertExists()
+        compose.onNodeWithText("${POST_MAX + 1}\u00A0/\u00A0$POST_MAX").assertExists()
         compose.onNode(caption.and(inError)).assertExists()
         compose.onNode(post).assertIsNotEnabled()
     }
@@ -93,6 +93,6 @@ class PhotoPageCaptionTest {
     @Test
     fun theCaptionIsCountedAsThePostIsSent() {
         show("  \uD83D\uDE00\uD83D\uDE00  ")
-        compose.onNodeWithText("2 / $POST_MAX").assertExists()
+        compose.onNodeWithText("2\u00A0/\u00A0$POST_MAX").assertExists()
     }
 }

@@ -40,7 +40,7 @@ fun PostPage(
             onValueChange = onTextChange,
             label = { Text("What is it like?") },
             placeholder = { Text("Share what you liked, what to know before going, a tip for others.") },
-            supportingText = { Text("$length / $POST_MAX") },
+            supportingText = { Text(countText(length, POST_MAX)) },
             isError = length > POST_MAX,
             minLines = 6,
             keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),

@@ -379,13 +379,13 @@ class SavedAndListsTest {
 
         state = state.copy(newDescription = "x".repeat(LIST_DESCRIPTION_MAX))
         compose.onNode(create).assertIsEnabled()
-        compose.onNodeWithText("$LIST_DESCRIPTION_MAX / $LIST_DESCRIPTION_MAX").assertExists()
+        compose.onNodeWithText("$LIST_DESCRIPTION_MAX\u00A0/\u00A0$LIST_DESCRIPTION_MAX").assertExists()
 
         state = state.copy(newDescription = "x".repeat(LIST_DESCRIPTION_MAX) + " ")
         compose.onNode(create).assertIsEnabled()
 
         state = state.copy(newDescription = "🍰".repeat(300))
-        compose.onNodeWithText("300 / $LIST_DESCRIPTION_MAX").assertExists()
+        compose.onNodeWithText("300\u00A0/\u00A0$LIST_DESCRIPTION_MAX").assertExists()
         compose.onNode(create).assertIsEnabled()
 
         state = state.copy(newDescription = "x".repeat(LIST_DESCRIPTION_MAX + 1))
