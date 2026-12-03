@@ -15,6 +15,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -27,8 +28,10 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.intl.Locale
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.DpRect
 import androidx.compose.ui.unit.DpSize
@@ -491,6 +494,11 @@ fun MapRoute(
     // Whether the phone sheet is at its top stop, with the room the page leaves.
     var sheetAtTop by remember { mutableStateOf(false) }
 
+    // How high the place card and the controls over it cover the map (MapScreen reports it), and the
+    // opening of the track whose card was placed last: a cover measured for another card is not its.
+    var cardCover by remember { mutableStateOf<Dp?>(null) }
+    var trackCardPlacedFor by remember { mutableIntStateOf(-1) }
+
     fun pageRoomsOf(uri: String): Flow<PageRoom?> =
         snapshotFlow { uncoveredMap?.takeIf { it.first == uri }?.second?.let { PageRoom(it, sheetAtTop) } }
 
@@ -641,14 +649,19 @@ fun MapRoute(
     }
     // A track opened from a file: the map fits it once per opening, above its card, and a tapped
     // place closes so the card shows. Saved, as for a link's place, so returning from Settings or
-    // recreating the activity keeps where the user has moved the map since.
+    // recreating the activity keeps where the user has moved the map since. The fit waits (a frame or
+    // two) for this opening's card to be laid out, so it fits above the card as tall as it is at the
+    // phone's font size; a card that does not show in time gets the fit for one at the usual size.
     var trackFittedAt by rememberSaveable { mutableIntStateOf(0) }
     LaunchedEffect(track?.openedAt) {
         val fit = trackFit(track?.openedAt, trackFittedAt)
         trackFittedAt = fit.fittedAt
         val opened = track?.takeIf { fit.now } ?: return@LaunchedEffect
         tapped = null
-        mapState.animateCameraToBounds(trackBounds(opened.track), CameraFit(fitPadding = trackFitPadding(mapState.viewport?.size)))
+        // Counted as fitted already: a rotation in these frames leaves the map where it is, as a pick's
+        // move cut short does.
+        val cover = trackCardCover(opened.openedAt, snapshotFlow { CardLaidOut(trackCardPlacedFor, cardCover) })
+        mapState.animateCameraToBounds(trackBounds(opened.track), CameraFit(fitPadding = trackFitPadding(mapState.viewport?.size, cover)))
     }
     // A picked search result: the map moves to it, the same way, once per pick (SearchState.pickToMoveTo):
     // going back to its card or coming back from Settings keeps where the user has moved the map since.
@@ -810,6 +823,7 @@ fun MapRoute(
         areaPicker = areaPicker,
         onUncoveredMap = { room -> uncoveredMap = room?.let { r -> shown?.place?.uri?.let { it to r } } },
         onSheetAtTop = { sheetAtTop = it },
+        onCardCover = { cardCover = it },
         guidance = guidance,
         startSearch = startSearch,
         layers =
@@ -856,11 +870,16 @@ fun MapRoute(
 
                 trackCard != null -> {
                     {
-                        TrackCard(
-                            trackCard,
-                            onClose = onCloseTrack,
-                            onDirectionsToStart = trackStartDirections(trackCard, startDirections, ::openTapped),
-                        )
+                        // A card of its own per opening, so its placing tells the fit that the card
+                        // measured is this track's.
+                        key(trackCard.openedAt) {
+                            TrackCard(
+                                trackCard,
+                                onClose = onCloseTrack,
+                                onDirectionsToStart = trackStartDirections(trackCard, startDirections, ::openTapped),
+                                modifier = Modifier.onPlaced { trackCardPlacedFor = trackCard.openedAt },
+                            )
+                        }
                     }
                 }
 

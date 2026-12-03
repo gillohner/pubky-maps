@@ -50,10 +50,13 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalDensity
@@ -157,7 +160,9 @@ data class StartSearch(
  * page shows, [onUncoveredMap] is given the part of the map it leaves in view (under the search bar
  * and the notices under it, above the sheet and the controls riding on it, or beside the panel and
  * above the credits), in the map's dp; null while none shows. [onSheetAtTop] is told whether the
- * phone sheet is at its top stop.
+ * phone sheet is at its top stop. While [placeCard] shows, [onCardCover] is given how high the card and
+ * the controls over it (my location, the credits) cover the map from its bottom edge, as they are laid
+ * out at the font size the phone uses; null while no card shows.
  */
 @Composable
 fun MapScreen(
@@ -176,6 +181,7 @@ fun MapScreen(
     areaPicker: AreaPickerUi? = null,
     onUncoveredMap: (DpRect?) -> Unit = {},
     onSheetAtTop: (Boolean) -> Unit = {},
+    onCardCover: (Dp?) -> Unit = {},
     /** A route guiding the user: the map shows only its banner and bar, no search or place page. */
     guidance: GuidanceUi? = null,
     /** The layers the map can draw; null shows no Layers button. */
@@ -191,7 +197,9 @@ fun MapScreen(
     var layersOpen by rememberSaveable { mutableStateOf(false) }
     val mapTaken = guidance != null || areaPicker != null
     LaunchedEffect(mapTaken) { if (mapTaken) layersOpen = false }
-    BoxWithConstraints(modifier.fillMaxSize()) {
+    // The screen as laid out, to measure from its bottom edge how high the place card covers the map.
+    val screen = remember { Placed() }
+    BoxWithConstraints(modifier.fillMaxSize().onPlaced { screen.coordinates = it }) {
         val wide = maxWidth >= SidePanelMinWidth
         val mode = search?.state?.mode ?: SearchMode.Idle
         val sheetShown = search != null && !wide && mode == SearchMode.Results && placeCard == null && placePage == null
@@ -226,6 +234,11 @@ fun MapScreen(
         if (sheetShown || pageSheet) DisposableEffect(pageSheet) { onDispose { sheetTop = Float.POSITIVE_INFINITY } }
         val reportAtTop by rememberUpdatedState(onSheetAtTop)
         SideEffect { reportAtTop(sheetAtTop) }
+        // The card with the controls over it shows in the bottom column below (its height is reported
+        // once my location is placed over it); elsewhere nothing covers the map as a card does.
+        val reportCover by rememberUpdatedState(onCardCover)
+        val cardShown = placeCard != null && !sheetShown && !pageSheet && areaPicker == null && guidance == null
+        if (!cardShown) SideEffect { reportCover(null) }
         map()
         if (areaPicker != null) {
             AreaPickerOverlay(areaPicker, attribution)
@@ -352,6 +365,16 @@ fun MapScreen(
                         snackbars = !layersShown,
                         layers = layers,
                         onOpenLayers = { layersOpen = true },
+                        myLocationModifier =
+                            if (placeCard != null) {
+                                Modifier.onGloballyPositioned { button ->
+                                    val map = screen.coordinates?.takeIf { it.isAttached } ?: return@onGloballyPositioned
+                                    val top = map.localPositionOf(button, Offset.Zero).y
+                                    reportCover(with(density) { (map.size.height - top).toDp() })
+                                }
+                            } else {
+                                Modifier
+                            },
                     )
                     if (placeCard != null) {
                         Box(Modifier.padding(top = MapControlMargin)) { placeCard() }
@@ -554,6 +577,7 @@ private fun BottomControls(
     snackbars: Boolean = true,
     layers: MapLayersUi? = null,
     onOpenLayers: () -> Unit = {},
+    myLocationModifier: Modifier = Modifier,
 ) {
     Column(Modifier.fillMaxWidth()) {
         if (snackbars) {
@@ -580,7 +604,7 @@ private fun BottomControls(
             onClick = onMyLocation,
             size = 56.dp,
             tinted = true,
-            modifier = Modifier.align(Alignment.End),
+            modifier = Modifier.align(Alignment.End).then(myLocationModifier),
         )
         AttributionBar(links = attribution, modifier = Modifier.padding(top = 8.dp, start = creditsStart))
     }
@@ -793,3 +817,8 @@ internal fun resultsSheetRest(
         statusLine(state) != null -> SheetHeight.Peek
         else -> null
     }
+
+/** Where a layout was last placed: read when another one is, without a recomposition. */
+private class Placed {
+    var coordinates: LayoutCoordinates? = null
+}
