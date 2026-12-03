@@ -648,8 +648,9 @@ fun MapRoute(
 
     // A place opened from a link: the map moves to it once per opening, into the middle of the map
     // its page leaves in view. Saved, so returning from Settings or recreating the activity keeps
-    // where the user has moved the map since.
-    var centredAt by rememberSaveable { mutableIntStateOf(0) }
+    // where the user has moved the map since; a place shown in a new process has a placedAt of its own
+    // (LinkedPlaceState.placedAt), so the map moves to it also when it first composes with it.
+    var centredAt by rememberSaveable { mutableLongStateOf(0L) }
     LaunchedEffect(linkedPlace.placedAt) {
         if (linkedPlace.placedAt == centredAt) return@LaunchedEffect
         centredAt = linkedPlace.placedAt

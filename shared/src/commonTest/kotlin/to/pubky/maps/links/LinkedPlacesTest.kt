@@ -14,11 +14,72 @@ import to.pubky.maps.place.toPlaceRef
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNotEquals
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import kotlin.time.Clock
+import kotlin.time.Instant
 
 class LinkedPlacesTest {
-    private fun TestScope.linkedPlaces(links: MapLinks) = LinkedPlaces(links, backgroundScope)
+    /** The phone's clock, in milliseconds since 1970; a test moves it. */
+    private class TestClock(
+        var millis: Long = START,
+    ) : Clock {
+        override fun now(): Instant = Instant.fromEpochMilliseconds(millis)
+    }
+
+    private fun TestScope.linkedPlaces(
+        links: MapLinks,
+        clock: Clock = TestClock(),
+    ) = LinkedPlaces(links, backgroundScope, clock = clock)
+
+    @Test
+    fun aPlaceShownInANewRunIsNotTakenForTheOneTheMapMovedToInTheLastRun() =
+        runTest(StandardTestDispatcher()) {
+            // The last run: a link opened and the map moved to it; the activity keeps that placedAt in
+            // saved state.
+            val clock = TestClock()
+            val lastRun = linkedPlaces(FakeMapLinks { openedLink(source = it) }, clock)
+            lastRun.open("geo:47.37,8.54", emptyList())
+            runCurrent()
+            val centredAt = lastRun.state.value.placedAt
+
+            // The process was stopped. In the new one a link (or a saved point) is shown before the map
+            // first composes, so the map sees this placedAt first, with the last run's still saved.
+            clock.millis += 30_000
+            val newRun = linkedPlaces(FakeMapLinks { openedLink(source = it) }, clock)
+            newRun.open("geo:46.0,7.0", emptyList())
+            runCurrent()
+            assertNotEquals(centredAt, newRun.state.value.placedAt, "the map moves to the new link's place")
+            val shownRun = linkedPlaces(FakeMapLinks(), clock)
+            shownRun.show(PlaceRef("geo:46,7", "Home", GeoPoint(46.0, 7.0), null, PlaceSource.Coordinates))
+            assertNotEquals(centredAt, shownRun.state.value.placedAt, "the map moves to the saved point")
+        }
+
+    @Test
+    fun placesStillMoveTheMapWhenThePhonesClockGoesBack() =
+        runTest(StandardTestDispatcher()) {
+            val clock = TestClock()
+            val links = FakeMapLinks { openedLink(source = it, point = GeoPoint(52.5163, 13.3777)) }
+            links.fromText = { openedLink(source = it, point = GeoPoint(52.51, 13.39)) }
+            links.gate = CompletableDeferred()
+            val places = linkedPlaces(links, clock)
+            places.open("geo:52.51,13.39", emptyList())
+            runCurrent()
+            val shown = places.state.value.placedAt
+            assertEquals(START, shown)
+            // The clock goes back before the core's answer moves the point, and before the next link.
+            clock.millis -= 60_000
+            links.gate!!.complete(Unit)
+            runCurrent()
+            assertEquals(shown + 1, places.state.value.placedAt)
+            places.close()
+            assertEquals(shown + 1, places.state.value.placedAt, "a close moves the map nowhere")
+            links.gate = null
+            places.open("geo:52.51,13.39", emptyList())
+            runCurrent()
+            assertEquals(shown + 3, places.state.value.placedAt, "shown from the text, then refined")
+        }
 
     @Test
     fun aLinkOpensAsThePlaceOnTheMap() =
@@ -298,3 +359,6 @@ class LinkedPlacesTest {
         assertEquals("180", formatCoordinate(180.0))
     }
 }
+
+/** The clock's milliseconds when a test starts: 2025-11-24, long after 0 (the map's "moved to nothing yet"). */
+private const val START = 1_764_000_000_000L

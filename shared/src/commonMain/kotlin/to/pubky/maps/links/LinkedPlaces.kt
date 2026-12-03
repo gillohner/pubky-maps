@@ -16,6 +16,7 @@ import kotlinx.coroutines.launch
 import to.pubky.maps.place.PlaceRef
 import to.pubky.maps.place.toPlaceRef
 import to.pubky.maps.tracks.SharedFile
+import kotlin.time.Clock
 
 /** The place the map shows because a link was opened, and the links shared into the app. */
 data class LinkedPlaceState(
@@ -27,10 +28,13 @@ data class LinkedPlaceState(
     /** Grows with every [LinkedPlaces.open], [LinkedPlaces.show] and [LinkedPlaces.close]; a result of an older one is dropped. */
     val generation: Int = 0,
     /**
-     * Changes whenever [place] gets a new point to show. The map moves there once per value, so coming
-     * back from Settings does not move it again, and the same link opened twice does.
+     * Changes whenever [place] gets a new point to show, also from one run of the app to the next. The
+     * map moves there once per value, so coming back from Settings does not move it again, the same link
+     * opened twice does, and a place shown after the process was stopped is never taken for the one the
+     * map moved to before (the activity keeps that one's value in saved state). The clock's milliseconds
+     * when the point came, or one more than the value before when the clock went back.
      */
-    val placedAt: Int = 0,
+    val placedAt: Long = 0,
 )
 
 /**
@@ -44,6 +48,7 @@ data class LinkedPlaceState(
 class LinkedPlaces(
     private val links: MapLinks,
     private val scope: CoroutineScope,
+    private val clock: Clock = Clock.System,
     private val onPinakesReachable: (Boolean) -> Unit = {},
 ) {
     private val _state = MutableStateFlow(LinkedPlaceState())
@@ -75,7 +80,7 @@ class LinkedPlaces(
                 // Shown at once when the text names a point or a search; a short link waits for its
                 // redirect (its text holds no place).
                 val shownNow = fromText.point != null || fromText.query != null
-                if (shownNow) write(generation) { placed(fromText, generation, placedAt = 2 * generation) }
+                if (shownNow) write(generation) { placed(fromText, generation, placedAt = nextPlacedAt(it)) }
                 val refined =
                     try {
                         links.open(text, pinakesServers) ?: fromText
@@ -88,7 +93,7 @@ class LinkedPlaces(
                 if (pinakesServers.isNotEmpty() && !refined.coreUnavailable) onPinakesReachable(!refined.pinakesUnreachable)
                 write(generation) {
                     val moved = !shownNow || refined.point != fromText.point
-                    placed(refined, generation, placedAt = if (moved) 2 * generation + 1 else it.placedAt)
+                    placed(refined, generation, placedAt = if (moved) nextPlacedAt(it) else it.placedAt)
                 }
             }
     }
@@ -99,7 +104,7 @@ class LinkedPlaces(
      */
     fun show(place: PlaceRef) {
         job?.cancel()
-        _state.update { LinkedPlaceState(place = place, generation = it.generation + 1, placedAt = 2 * (it.generation + 1)) }
+        _state.update { LinkedPlaceState(place = place, generation = it.generation + 1, placedAt = nextPlacedAt(it)) }
     }
 
     /** Closes the place card. */
@@ -117,10 +122,17 @@ class LinkedPlaces(
         change: (LinkedPlaceState) -> LinkedPlaceState,
     ): LinkedPlaceState = _state.updateAndGet { if (it.generation == generation) change(it) else it }
 
+    /**
+     * A [LinkedPlaceState.placedAt] for a new point after [current]: worked out from [current], not
+     * from a count kept aside, so a state update that runs its change again still lands above the state
+     * it changes.
+     */
+    private fun nextPlacedAt(current: LinkedPlaceState): Long = maxOf(current.placedAt + 1, clock.now().toEpochMilliseconds())
+
     private fun placed(
         link: OpenedLink,
         generation: Int,
-        placedAt: Int,
+        placedAt: Long,
     ) = LinkedPlaceState(place = link.toPlaceRef(), provider = link.provider, generation = generation, placedAt = placedAt)
 
     /** [block]'s result, or null when it throws (a shared link must never crash the app). */
