@@ -20,16 +20,22 @@ send_intent() {
     if grep -q "Error" <<< "$started"; then fail "the intent did not reach the app: $started"; fi
 }
 
-# Waits for the place card titled $2 with the detail line $3, then saves screenshot $1.
+# Waits for the place card titled $2 showing each of the texts after it, then saves screenshot $1.
+# A text gets as long as the title: Details and the line without the coordinates show only once the
+# Pinakes card is in or has failed.
 expect_card() {
-    wait_for "$2" 60 > /dev/null || fail "no place card \"$2\" ($1)"
-    wait_for "$3" 5 > /dev/null || fail "the card \"$2\" lacks \"$3\" ($1)"
+    local shot=$1 title=$2 text
+    shift 2
+    wait_for "$title" 60 > /dev/null || fail "no place card \"$title\" ($shot)"
+    for text in "$@"; do
+        wait_for "$text" 60 > /dev/null || fail "the card \"$title\" lacks \"$text\" ($shot)"
+    done
     # The camera moves to the place and the tiles there load.
     sleep 4
-    screenshot "$1"
-    check_alive "$1"
+    screenshot "$shot"
+    check_alive "$shot"
     local xy
-    xy=$(wait_for "Close" 5) || fail "no Close on the card ($1)"
+    xy=$(wait_for "Close" 5) || fail "no Close on the card ($shot)"
     adb shell input tap $xy  # not tap_to: it closes the card, and the next link opens its own either way
 }
 
@@ -46,12 +52,13 @@ expect_card link-geo "Test" "From a map link"
 
 google='https://www.google.com/maps/place/Z%C3%BCrich+HB/@47.3721439,8.5351212,17z/data=!3m1!4b1!4m6!3m5!1s0x0:0x0!8m2!3d47.3778579!4d8.5403226'
 send_intent -a android.intent.action.VIEW -d "'$google'"
-expect_card link-google "Zürich HB" "47.37786, 8.54032 · From a Google Maps link"
+# The line under the title names the link's app; the point is listed once, under Details.
+expect_card link-google "Zürich HB" "From a Google Maps link" "47.37786, 8.54032"
 
 send_intent -a android.intent.action.SEND -t text/plain \
     --es android.intent.extra.TEXT "'https://osmand.net/map?pin=52.51628,13.37771'" \
     --es android.intent.extra.SUBJECT "'Brandenburger Tor'"
-expect_card link-shared "Brandenburger Tor" "52.51628, 13.37771 · From an OsmAnd link"
+expect_card link-shared "Brandenburger Tor" "From an OsmAnd link" "52.51628, 13.37771"
 
 check_strict_mode "map links"
 echo "map links open on the map"
