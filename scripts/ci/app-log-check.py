@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """Checks scripts/ci/app_log.py on logcat lines as the API 35 emulator writes them: only the app's
 latest process counts, StrictMode's reports are left out, the last lines are kept, the system's lines
-naming the app (ActivityManager, ActivityTaskManager) or an ANR (with its reason) come after them, and a log without the app says so. Also checks that emulator-lib.sh's
-fail() prints it into the job log.
+naming the app (ActivityManager, ActivityTaskManager) or an ANR (with its reason) come after them, and a log without the app says so. report()
+prints them in a group of the job log and keeps them, and a log it cannot read does not stop it. Also checks that emulator-lib.sh's fail() prints them into the job log (emulator-check.py and
+update-probe-check.py check the Python tests).
 CI: android.yml, build job.
 
 Usage: app-log-check.py
@@ -79,6 +80,27 @@ expect(code == 0 and out.index(mbgl) < out.index(drawn) < out.index("the system'
 expect(strict not in out and ours not in out and old not in out and old_named not in out, f"StrictMode or the old process printed: {out}")
 code, out = run([launcher])
 expect(code == 0 and out == f"no process of {pkg} in the log\n", f"no app: {code} {out!r}")
+
+
+def report(logcat, saved):
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out):
+        app_log.report(logcat, pkg, saved)
+    return out.getvalue()
+
+
+with tempfile.TemporaryDirectory() as tmp:
+    logcat, saved = Path(tmp) / "logcat.txt", Path(tmp) / "app-log.txt"
+    logcat.write_text("\n".join(log) + "\n")
+    out = report(logcat, saved)
+    expect(out.startswith("::group::The app's last log lines\n") and out.endswith("\n::endgroup::\n")
+           and out.index(mbgl) < out.index(drawn) < out.index(displayed) and strict not in out,
+           f"report prints the app's lines in a group: {out!r}")
+    expect(saved.exists() and saved.read_text() == run(log)[1], f"report keeps what it printed: {saved.read_text() if saved.exists() else None!r}")
+    saved.unlink()
+    out = report(Path(tmp) / "missing.txt", saved)
+    expect(out.startswith("::group::") and "could not read" in out and "missing.txt" in out and out.endswith("::endgroup::\n")
+           and saved.exists(), f"a log that cannot be read: {out!r}")
 
 # fail() prints it in a group of the job log, after saving the log it reads.
 lib = (here / "emulator-lib.sh").read_text()

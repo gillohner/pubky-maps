@@ -33,7 +33,7 @@ from pathlib import Path
 from typing import NamedTuple, Optional
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from emulator import PKG, Device, Failure, log  # noqa: E402
+from emulator import PKG, Device, log, run  # noqa: E402
 
 BLOCKED = ["pkarr.pubky.app", "pkarr.pubky.org", "httprelay.pubky.app", "homeserver.pubky.app", "pubky.app",
            "synonym.to", "8092--main--pinakes--gil.coder.riginode.xyz"]
@@ -451,8 +451,4 @@ def outbox_retries_the_closed_app(dev):
 
 
 if __name__ == "__main__":
-    try:
-        main()
-    except Failure as e:
-        print(f"FAIL {e}", flush=True)
-        sys.exit(1)
+    run(main, sys.argv[4])

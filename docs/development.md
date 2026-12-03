@@ -104,13 +104,17 @@ The `emulator-smoke` job of `.github/workflows/android.yml` runs, in order: the 
 sign-in probe, the links, search, place, Pubky places and offline tests. Separate jobs run the
 Synonym-blocked test and the update probe.
 
-A check of the bash emulator tests that fails through `fail` (`emulator-lib.sh`) saves the log as
-`logcat.txt` in the job's artifact and prints into the job log, in the group "The app's last log
-lines" (`scripts/ci/app_log.py`): the app's last log lines (StrictMode's reports left out),
-Android's last lines about its starts, and any app's ANR with its reason (also saved as
-`app-log.txt`). They are printed once per test, also when a check fails inside another (the app's
-own ANR found while waiting for a row): each failing check adds its error line. Read them there after a
-re-run: re-running a job deletes the earlier attempt's artifacts, while each attempt's job log stays.
+A failed emulator test saves the log as `logcat.txt` in the job's artifact and prints into the job
+log, in the group "The app's last log lines" (`scripts/ci/app_log.py`): the app's last log lines
+(StrictMode's reports left out), Android's last lines about its starts, and any app's ANR with its
+reason (also saved as `app-log.txt`). The bash tests print them when a check fails through `fail`
+(`emulator-lib.sh`), once per test, also when a check fails inside another (the app's own ANR found
+while waiting for a row): each failing check adds its error line. The sign-in probe and the
+Synonym-blocked test print them on any failure, also an adb error or a broken script (`run` in
+`scripts/ci/emulator.py`, checked by `scripts/ci/emulator-check.py`). The update probe prints them
+when a step failed, from the whole log it then saves as `logcat-all.txt` (its `logcat.txt` keeps only
+the probe's tags). Read them there after a re-run: re-running a job deletes the earlier attempt's
+artifacts, while each attempt's job log stays.
 
 When another app's "isn't responding" dialog swallowed a tap that opens a page, the bash emulator
 tests (`tap_to` in `scripts/ci/emulator-lib.sh`, see the smoke test below), the sign-in probe and the
@@ -211,7 +215,8 @@ A second run also blocks the first map style, and the map must draw from the nex
 
 Two signed release builds, a tampered feed and a tampered APK refused, and the real update installed
 from inside the app. `scripts/ci/update-probe-check.py` checks how the probe reads the screen under
-an "isn't responding" dialog and when a read shows no map.
+an "isn't responding" dialog and when a read shows no map, and that a failed probe prints the app's
+last log lines.
 
 ### StrictMode
 

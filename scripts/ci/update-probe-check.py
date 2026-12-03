@@ -5,12 +5,16 @@ the API 35 emulator dumps it). Another app's dialog is dismissed with "Wait" and
 again, so a check that something is not shown (no update offered over the map) sees the app, not
 the dialog; a failed read right after a dismissal is read again; at most 3 reads, 1 s apart; this
 app's own dialog fails the read, also inside a wait for a node, and is not taken for a wait that ran
-out. The checks that no update is offered on the map say when no read showed the map.
+out. The checks that no update is offered on the map say when no read showed the map. A failed
+probe saves the whole log and prints the app's last lines from it into the job log (app_log.py).
 CI: android.yml, build job.
 
 Usage: update-probe-check.py
 """
+import contextlib
 import importlib.util
+import io
+import subprocess
 import sys
 import tempfile
 import time
@@ -187,8 +191,52 @@ for screens, reads, want, waits, what in [
 got, fake = run([QUIET_MAP, MAP], lambda: probe.update_offered("Settings, update ready", 1))
 expect(got is False and fake.dumps == 1, f"update_offered with one read: {got!r} after {fake.dumps} dumps")
 
+# A failed probe prints the app's last log lines into the job log: a re-run deletes the artifacts.
+APP_LINE = "12-03 01:00:01.000  5881  5881 I PubkyMapsUpdates: updates: install: refused: BadHash"
+LOGCAT = ("12-03 01:00:00.000   550   550 I ActivityManager: Start proc 5881:to.pubky.maps/u0a209 for next-top-activity\n"
+          + APP_LINE + "\n")
+
+
+def report(stdout=LOGCAT, timeout=False):
+    """report_app_log() with `adb logcat -d` printing stdout (or timing out); returns (its output, what
+    the fake adb was asked, logcat-all.txt or None)."""
+    asked = []
+
+    def fake_run(args, **kwargs):
+        asked.append(args)
+        if timeout:
+            raise subprocess.TimeoutExpired(args, 120)
+        return type("Done", (), {"returncode": 0, "stdout": stdout, "stderr": ""})()
+
+    real = probe.subprocess
+    probe.subprocess = type("Subprocess", (), {"run": staticmethod(fake_run), "TimeoutExpired": subprocess.TimeoutExpired})
+    probe.log = lambda msg: None
+    text = io.StringIO()
+    with tempfile.TemporaryDirectory() as tmp:
+        probe.out = Path(tmp)
+        try:
+            with contextlib.redirect_stdout(text):
+                probe.report_app_log()
+        finally:
+            probe.subprocess = real
+        whole = probe.out / "logcat-all.txt"
+        return text.getvalue(), asked, whole.read_text() if whole.exists() else None
+
+
+out, asked, whole = report()
+expect(asked == [["adb", "logcat", "-d"]] and whole == LOGCAT, f"report_app_log saves the whole log: {asked}, {whole!r}")
+expect(out.startswith("::group::The app's last log lines") and out.count(APP_LINE) == 1
+       and out.endswith("::endgroup::\n"), f"report_app_log prints the app's lines: {out!r}")
+out, asked, whole = report(timeout=True)
+expect(whole is None and "::group::" in out and "could not read" in out, f"report_app_log when adb hangs: {out!r}")
+# main() calls it on a failure, before the failures are logged and the probe exits.
+source = PROBE.read_text()
+end = source[source.index('    report["failures"] = failures'):]
+expect(end.index("if failures:\n        report_app_log()") < end.index('log("FAIL " + f)') < end.index("sys.exit(1)"),
+       "main() does not print the app's lines before it fails")
+
 for f in failures:
     print(f"FAIL {f}")
 if failures:
     sys.exit(1)
-print("ok: update-probe.py reads past another app's ANR dialog and fails on its own")
+print("ok: update-probe.py reads past another app's ANR dialog and fails on its own; a failure prints the app's last lines")

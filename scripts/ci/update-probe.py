@@ -34,6 +34,9 @@ import threading
 import time
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))  # python3 -I leaves this directory out
+import app_log  # noqa: E402
+
 PKG = "to.pubky.maps"
 PORT = 18480
 OLD_CODE, NEW_CODE = 1000, 1001
@@ -242,6 +245,18 @@ def tap(node, what):
     log(f"tapped {what} at {x},{y}")
 
 
+def report_app_log():
+    """The app's last log lines into the job log (app_log.py): a re-run of the job deletes this
+    attempt's artifacts, its job log stays. logcat.txt holds only the probe's tags, so the whole log
+    is saved first, as logcat-all.txt."""
+    try:
+        r = subprocess.run(["adb", "logcat", "-d"], capture_output=True, text=True, errors="replace", timeout=120)
+        (out / "logcat-all.txt").write_text(r.stdout)
+    except (OSError, subprocess.TimeoutExpired) as e:
+        log(f"could not save the whole log: {e}")
+    app_log.report(out / "logcat-all.txt", PKG, out / "app-log.txt")
+
+
 def launch():
     adb("shell", "monkey", "-p", PKG, "-c", "android.intent.category.LAUNCHER", "1")
 
@@ -258,6 +273,8 @@ def main():
     adb("install", "-r", str(apk_old), timeout=600)
     adb("reverse", f"tcp:{PORT}", f"tcp:{PORT}")
     logfile = out / "logcat.txt"
+    # Large enough to keep the app's lines of the whole probe for a failure's report (report_app_log).
+    adb("logcat", "-G", "16M", check=False)
     adb("logcat", "-c")
     lc = subprocess.Popen(["adb", "logcat", "-v", "time", "PubkyMapsUpdates:V", "PackageInstaller:V",
                            "AndroidRuntime:E", "ActivityManager:I", "*:S"],
@@ -430,6 +447,8 @@ def main():
     report["failures"] = failures
     (out / "update-probe.json").write_text(json.dumps(report, indent=1))
     print(json.dumps(report, indent=1))
+    if failures:
+        report_app_log()
     for f in failures:
         log("FAIL " + f)
     if failures:

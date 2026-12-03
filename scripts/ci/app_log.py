@@ -7,12 +7,16 @@ app's lines), then ActivityManager's and ActivityTaskManager's last lines that n
 starts, "Displayed", "Fully drawn", a kill, a death) or an ANR of any app (another app's "isn't
 responding" dialog over the app takes taps meant for it), with its reason. Prints a line saying so when the log
 holds no process of the app.
-CI: emulator-lib.sh fail(); checked by app-log-check.py.
+CI: emulator-lib.sh fail(), emulator.py (the sign-in probe and the Synonym-blocked test) and
+update-probe.py through report(); checked by app-log-check.py.
 
 Usage: app_log.py <logcat.txt> <package>
 """
+import contextlib
+import io
 import re
 import sys
+from pathlib import Path
 
 APP_LINES = 60
 SYSTEM_LINES = 15
@@ -57,6 +61,22 @@ def main(path, package):
     for text in system:
         print(text)
     return 0
+
+
+def report(logcat, package, saved):
+    """Prints main()'s lines for `logcat` into the job log, in the group "The app's last log lines",
+    and keeps them as the file `saved`. A log that cannot be read says so in the group: it never hides
+    the failure being reported."""
+    text = io.StringIO()
+    try:
+        with contextlib.redirect_stdout(text):
+            main(logcat, package)
+    except Exception as e:  # noqa: BLE001 (the failure being reported matters more than its log)
+        text.write(f"could not read {logcat}: {e}\n")
+    Path(saved).write_text(text.getvalue())
+    print("::group::The app's last log lines")
+    print(text.getvalue(), end="")
+    print("::endgroup::", flush=True)
 
 
 if __name__ == "__main__":
