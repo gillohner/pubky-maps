@@ -2229,6 +2229,64 @@ class SearchControllerTest {
         }
 
     @Test
+    fun searchAsksPhotonAgainForAPlusCodesTownTheOfflineMapsPlaced() =
+        runTest {
+            search.photonDown = true
+            offlinePlaces = listOf(OfflinePlace("Lugano", null, "place", "city", null, GeoPoint(46.0038, 8.9512)))
+            val c = controller()
+            c.type("2X32+XJ Lugano")
+            advanceUntilIdle()
+            assertInLugano(
+                c.state.value.results
+                    .single(),
+            )
+            assertEquals(listOf("Lugano"), search.photonQueries)
+            assertEquals(setOf(ServicePart.Search), health.missing.value)
+            // Photon still down: Search asks it again, and the offline maps' point opens.
+            c.submit(area)
+            advanceUntilIdle()
+            assertEquals(listOf("Lugano", "Lugano"), search.photonQueries)
+            assertInLugano(assertNotNull(c.state.value.selected))
+            assertEquals(setOf(ServicePart.Search), health.missing.value)
+            // The connection is back: Search retries Photon, as for any source whose last answer was
+            // a failure, and opens the point it places.
+            search.photonDown = false
+            search.fixture = "lugano"
+            c.submit(area)
+            advanceUntilIdle()
+            assertEquals(listOf("Lugano", "Lugano", "Lugano"), search.photonQueries)
+            assertInLugano(assertNotNull(c.state.value.selected))
+            assertEquals(emptySet(), health.missing.value)
+            // Placed by Photon, the point is answered: Search again asks nothing.
+            c.onQueryChange("2X32+XJ Lugano", area)
+            c.submit(area)
+            advanceUntilIdle()
+            assertEquals(listOf("Lugano", "Lugano", "Lugano"), search.photonQueries)
+            assertEquals(emptyList(), search.pinakesQueries)
+        }
+
+    @Test
+    fun searchAsksPhotonAgainForAPlusCodesTownInAGeoLinkTheOfflineMapsPlaced() =
+        runTest {
+            search.photonDown = true
+            offlinePlaces = listOf(OfflinePlace("Lugano", null, "place", "city", null, GeoPoint(46.0038, 8.9512)))
+            val c = controller()
+            c.onQueryChange("geo:0,0?q=2X32%2BXJ+Lugano", area)
+            advanceUntilIdle()
+            assertInLugano(
+                c.state.value.results
+                    .single(),
+            )
+            search.photonDown = false
+            search.fixture = "lugano"
+            c.submit(area)
+            advanceUntilIdle()
+            assertEquals(listOf("Lugano", "Lugano"), search.photonQueries)
+            assertInLugano(assertNotNull(c.state.value.selected))
+            assertEquals(emptySet(), health.missing.value)
+        }
+
+    @Test
     fun whileItsTownIsTypedAPlusCodeShowsAPinOnlyForATownOfThatName() =
         runTest {
             search.fixture = "lugano"
