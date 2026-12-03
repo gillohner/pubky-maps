@@ -8,6 +8,7 @@ import com.github.takahirom.roborazzi.captureRoboImage
 import com.github.takahirom.roborazzi.fontScale
 import com.github.takahirom.roborazzi.size
 import com.github.takahirom.roborazzi.uiMode
+import kotlinx.datetime.TimeZone
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -21,6 +22,7 @@ import to.pubky.maps.tracks.TrackCard
 import to.pubky.maps.tracks.Waypoint
 import kotlin.time.Duration.Companion.hours
 import kotlin.time.Duration.Companion.minutes
+import kotlin.time.Instant
 
 /**
  * Screenshots of the map with a track opened from a GPX file (phone 412x915 dp, tablet 1280x800 dp,
@@ -76,6 +78,8 @@ class TrackScreenshotTest {
             onDirectionsToStart = if (track.track.lines.isNotEmpty()) ({}) else null,
             profileMark = mark,
             onProfileMark = {},
+            // Fixed, so the start reads the same on every machine.
+            zone = TimeZone.of("Europe/Zurich"),
         )
     }
 
@@ -114,6 +118,8 @@ class TrackScreenshotTest {
                     profile = uetlibergProfile,
                     // As recorded, the break not counted.
                     duration = 1.hours + 35.minutes,
+                    // A Sunday morning's start, 09:12 in Zürich.
+                    started = Instant.parse("2026-11-29T08:12:00Z"),
                 ),
             title = "Uetliberg & Felsenegg",
             openedAt = 1,

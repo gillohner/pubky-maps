@@ -8,6 +8,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import kotlinx.datetime.TimeZone
 import kotlinx.serialization.json.jsonPrimitive
 import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.links.OsmId
@@ -21,6 +22,7 @@ import to.pubky.maps.tracks.Track
 import to.pubky.maps.tracks.Waypoint
 import to.pubky.maps.tracks.closeLabel
 import to.pubky.maps.tracks.trackFacts
+import to.pubky.maps.tracks.trackSource
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -30,6 +32,7 @@ import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.hours
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
+import kotlin.time.Instant
 
 class TrackLineTest {
     @Test
@@ -171,6 +174,22 @@ class TrackLineTest {
         assertEquals("Track, 11 km, 1 minute", trackFacts(Track(null, listOf(line), duration = 20.seconds), spoken = true))
         assertEquals("Track, 11 km, 2 hours 1 minute", trackFacts(Track(null, listOf(line), duration = 121.minutes), spoken = true))
         assertEquals("Track, 11 km, 45 minutes", trackFacts(Track(null, listOf(line), duration = 45.minutes), spoken = true))
+    }
+
+    @Test
+    fun theCardSaysWhenARecordedTrackStartedInThePhonesZone() {
+        val line = listOf(GeoPoint(0.0, 0.0), GeoPoint(0.0, 0.1))
+        val hike = Track(null, listOf(line), duration = 1.hours, started = Instant.parse("2026-11-30T08:05:00Z"))
+        assertEquals("30\u00A0Nov\u00A02026,\u00A009:05 · From\u00A0a\u00A0GPX\u00A0file", trackSource(hike, TimeZone.of("Europe/Zurich")))
+        // The phone's zone, not the file's: late in New York is the next morning in Zürich.
+        val late = hike.copy(started = Instant.parse("2026-11-30T23:40:00-05:00"))
+        assertEquals("1\u00A0Dec\u00A02026,\u00A005:40 · From\u00A0a\u00A0GPX\u00A0file", trackSource(late, TimeZone.of("Europe/Zurich")))
+        assertEquals(
+            "30\u00A0Nov\u00A02026,\u00A023:40 · From\u00A0a\u00A0GPX\u00A0file",
+            trackSource(late, TimeZone.of("America/New_York")),
+        )
+        // A file without times (a planned route): where it came from only.
+        assertEquals("From a GPX file", trackSource(Track(null, listOf(line)), TimeZone.UTC))
     }
 
     @Test

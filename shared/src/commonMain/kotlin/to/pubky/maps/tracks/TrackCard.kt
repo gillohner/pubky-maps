@@ -22,6 +22,10 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import kotlinx.datetime.TimeZone
+import kotlinx.datetime.toLocalDateTime
+import to.pubky.maps.place.clock
+import to.pubky.maps.place.dateText
 import to.pubky.maps.routing.RoutingIcons
 import to.pubky.maps.routing.durationText
 import to.pubky.maps.search.formatDistance
@@ -39,7 +43,7 @@ private val MaxCardWidth = 560.dp
  * how long it is, where it came from, Close, and Directions to start when [onDirectionsToStart] is
  * given (a track with a line, and routing in the app). Its elevation profile shows [profileMark] (how
  * far along it, 0 to 1) and hands [onProfileMark] the point a touch on it, or TalkBack moving it as
- * a slider, marks.
+ * a slider, marks. A recorded track's start is told in the phone's [zone].
  */
 @Composable
 fun TrackCard(
@@ -49,6 +53,7 @@ fun TrackCard(
     onDirectionsToStart: (() -> Unit)? = null,
     profileMark: Double? = null,
     onProfileMark: ((Double) -> Unit)? = null,
+    zone: TimeZone = TimeZone.currentSystemDefault(),
 ) {
     Surface(
         modifier = modifier.widthIn(max = MaxCardWidth).fillMaxWidth(),
@@ -91,7 +96,7 @@ fun TrackCard(
                 )
             }
             Text(
-                text = "From a GPX file",
+                text = trackSource(track.track, zone),
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(end = 8.dp),
@@ -179,6 +184,23 @@ internal fun trackFacts(
         }
     return listOfNotNull(line, took, climb, waypoints).joinToString(separator)
 }
+
+/**
+ * Where the track came from, after when it started when the file has its times ([Track.started], in
+ * [zone]): "30 Nov 2026, 09:12 · From a GPX file", else "From a GPX file". The date first, as Strava
+ * and Komoot head a recorded tour with it: which walk of several of the same way this one is.
+ */
+internal fun trackSource(
+    track: Track,
+    zone: TimeZone,
+): String {
+    val started = track.started?.toLocalDateTime(zone) ?: return GPX_SOURCE
+    // No-break spaces: a line that wraps (a large font) breaks between the date and time and the source.
+    val at = "${dateText(started.date)}, ${clock(started.hour * 60 + started.minute)}"
+    return "${at.replace(' ', '\u00A0')} · ${GPX_SOURCE.replace(' ', '\u00A0')}"
+}
+
+private const val GPX_SOURCE = "From a GPX file"
 
 /** "3 hours 20 minutes", "1 hour", "45 minutes": [durationText]'s rounding, in words for TalkBack. */
 internal fun spokenDuration(duration: Duration): String {
