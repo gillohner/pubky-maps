@@ -40,6 +40,12 @@ data class OwnList(
     val pending: Boolean = false,
     /** Names of its places, for lists on this phone (homeserver lists name them from the account's labels). */
     val names: Map<String, String> = emptyMap(),
+    /**
+     * Where its places are, for lists on this phone, as their pages said when they were added or last
+     * opened (homeserver lists take them from the account's points, [OwnData.points]): a collection
+     * shared as a GPX file needs a point for each place.
+     */
+    val points: Map<String, GeoPoint> = emptyMap(),
     /** What it is about, as the user wrote it (pubky.app shows it under the name); null when it has none. */
     val description: String? = null,
     /**

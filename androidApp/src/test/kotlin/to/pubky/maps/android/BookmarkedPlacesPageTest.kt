@@ -80,11 +80,13 @@ class BookmarkedPlacesPageTest {
         places: List<SavedRow> = this.places,
         onBack: () -> Unit = {},
         onShareFile: ((SharedFile) -> Unit)? = {},
+        lists: List<OwnList> = listOf(coffee, walks),
+        points: Map<String, GeoPoint> = emptyMap(),
     ) {
         compose.setContent {
             PubkyMapsTheme {
                 SavedScreen(
-                    SavedScreenState(places = places, lists = listOf(coffee, walks), signedIn = true),
+                    SavedScreenState(places = places, lists = lists, signedIn = true, points = points),
                     onOpen = { _, _ -> },
                     onBack = onBack,
                     onShareFile = onShareFile,
@@ -209,10 +211,77 @@ class BookmarkedPlacesPageTest {
     }
 
     @Test
-    fun noShareIconOnACollectionsPage() {
+    fun noShareIconOnACollectionsPageWithoutAPoint() {
+        // Schober's point is not known on this phone (its bookmark row has none either).
         show()
         compose.onNodeWithText("Coffee in Zürich").performClick()
         compose.onAllNodesWithContentDescription(SHARE).assertCountEquals(0)
+        compose.onAllNodesWithContentDescription(SHARE_COLLECTION).assertCountEquals(0)
+    }
+
+    @Test
+    fun aCollectionsPageSharesItsPlacesWithAPointAsAGpxFileAndSaysHowManyAreLeftOut() {
+        val shared = mutableListOf<SharedFile>()
+        val lindenhof = "https://maps.app.goo.gl/x1"
+        show(
+            onShareFile = { shared += it },
+            lists = listOf(coffee.copy(items = listOf(schober, lindenhof, "geo:47.36667,8.55")), walks),
+            points = mapOf(schober to GeoPoint(47.37171, 8.54513)),
+        )
+        compose.onNodeWithText("Coffee in Zürich").performClick()
+        compose.onAllNodesWithContentDescription(SHARE).assertCountEquals(0)
+        compose.onNodeWithContentDescription(SHARE_COLLECTION).performClick()
+        compose.waitForIdle()
+
+        val file = shared.single()
+        assertEquals("Coffee in Zürich.gpx", file.name)
+        assertEquals("application/gpx+xml", file.mimeType)
+        val read = Gpx.read(file.text)
+        assertEquals("Coffee in Zürich", read?.name)
+        // Schober by the account's point, the dropped pin by its link; the Lindenhof's point is not known.
+        assertEquals(listOf("Conditorei Schober", "47.36667, 8.55"), read?.waypoints?.map { it.name })
+        compose.onNodeWithText("1 place in this collection is not in the file: this phone does not know where it is.").assertIsDisplayed()
+        compose.onNodeWithContentDescription("Dismiss").performClick()
+        compose.onAllNodesWithText("not in the file", substring = true).assertCountEquals(0)
+
+        // Back on the Bookmarks page, the icon is gone: the overview lists collections too.
+        compose.onNodeWithContentDescription("Back").performClick()
+        compose.onAllNodesWithContentDescription(SHARE_COLLECTION).assertCountEquals(0)
+        compose.onAllNodesWithContentDescription(SHARE).assertCountEquals(0)
+    }
+
+    @Test
+    fun aMessageAboutOnePagesFileGoesWithThePage() {
+        show(
+            lists = listOf(coffee.copy(items = listOf(schober, "https://maps.app.goo.gl/x1")), walks),
+            points = mapOf(schober to GeoPoint(47.37171, 8.54513)),
+        )
+        compose.onNodeWithText("Coffee in Zürich").performClick()
+        compose.onNodeWithContentDescription(SHARE_COLLECTION).performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText("1 place in this collection is not in the file: this phone does not know where it is.").assertIsDisplayed()
+
+        // Not dismissed: it leaves with the collection's page, not to sit under the Bookmarked places.
+        compose.onNodeWithContentDescription("Back").performClick()
+        compose.waitForIdle()
+        compose.onAllNodesWithText("not in the file", substring = true).assertCountEquals(0)
+        compose.onNodeWithText("Bookmarked places").performClick()
+        compose.waitForIdle()
+        compose.onAllNodesWithText("not in the file", substring = true).assertCountEquals(0)
+    }
+
+    @Test
+    fun theOverviewHasNoShareIcon() {
+        show(points = mapOf(schober to GeoPoint(47.37171, 8.54513)))
+        compose.onAllNodesWithContentDescription(SHARE_COLLECTION).assertCountEquals(0)
+        compose.onAllNodesWithContentDescription(SHARE).assertCountEquals(0)
+    }
+
+    @Test
+    fun noCollectionShareIconWhereTheAppCannotShareFiles() {
+        show(onShareFile = null, points = mapOf(schober to GeoPoint(47.37171, 8.54513)))
+        compose.onNodeWithText("Coffee in Zürich").performClick()
+        compose.onAllNodesWithContentDescription(SHARE_COLLECTION).assertCountEquals(0)
     }
 
     @Test
@@ -246,5 +315,6 @@ class BookmarkedPlacesPageTest {
 
     private companion object {
         const val SHARE = "Share bookmarks as GPX file"
+        const val SHARE_COLLECTION = "Share collection as GPX file"
     }
 }

@@ -120,6 +120,21 @@ class GpxWriterTest {
     }
 
     @Test
+    fun aFilesDescriptionIsInItsMetadataAfterItsName() {
+        val text =
+            GpxWriter.waypoints(
+                "Coffee in Zürich",
+                listOf(GpxWaypoint("Pin", GeoPoint(1.0, 2.0))),
+                GpxWriter.OpenStreetMap,
+                description = "Where to sit with a <book>",
+            )
+        assertTrue(
+            "<metadata>\n    <name>Coffee in Zürich</name>\n    <desc>Where to sit with a &lt;book&gt;</desc>\n    <copyright " in text,
+        )
+        assertTrue("<desc>" !in GpxWriter.waypoints("Places", listOf(GpxWaypoint("Pin", GeoPoint(1.0, 2.0))), description = " "))
+    }
+
+    @Test
     fun aWaypointWithoutDescriptionOrLinkHasOnlyItsName() {
         val text = GpxWriter.waypoints("Places", listOf(GpxWaypoint("Pin", GeoPoint(1.0, 2.0))))
         assertTrue("  </metadata>\n  <wpt lat=\"1\" lon=\"2\">\n    <name>Pin</name>\n  </wpt>\n</gpx>\n" in text)

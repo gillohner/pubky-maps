@@ -279,7 +279,15 @@ class SqlWriteStoreTest {
         val driver = JdbcSqliteDriver("jdbc:sqlite:${File(dir, "phone-data.db").path}", Properties())
         PhoneDataDatabase.Schema.create(driver)
         val phone = SqlPhoneStore(driver)
-        val phoneList = OwnList("phone:1", Kept.Phone, "Picnic spots", listOf("geo:1,2"), names = mapOf("geo:1,2" to "Lake"))
+        val phoneList =
+            OwnList(
+                "phone:1",
+                Kept.Phone,
+                "Picnic spots",
+                listOf("geo:1,2", "https://www.openstreetmap.org/node/1"),
+                names = mapOf("geo:1,2" to "Lake"),
+                points = mapOf("https://www.openstreetmap.org/node/1" to GeoPoint(47.37159, 8.54531)),
+            )
 
         phone.save(PhoneSaved("geo:1,2", "Lake", 10))
         phone.save(PhoneSaved("geo:3,4", null, 20, summary = "Hottingen, Zürich", summaryPartial = true))
@@ -300,6 +308,21 @@ class SqlWriteStoreTest {
         )
         assertEquals(listOf(phoneList), read.lists)
         assertEquals(setOf("geo:3,4"), read.pointPlaces)
+    }
+
+    @Test
+    fun aPhoneCollectionStoredBeforeCollectionsKeptPointsReadsWithNone() {
+        val driver = JdbcSqliteDriver("jdbc:sqlite:${File(dir, "phone-data.db").path}", Properties())
+        PhoneDataDatabase.Schema.create(driver)
+        PhoneDataDatabase(driver).phoneDataQueries.putList(
+            "phone:1",
+            """{"uri":"phone:1","kept":"Phone","name":"Picnic spots","items":["geo:1,2"],"names":{"geo:1,2":"Lake"}}""",
+        )
+
+        assertEquals(
+            listOf(OwnList("phone:1", Kept.Phone, "Picnic spots", listOf("geo:1,2"), names = mapOf("geo:1,2" to "Lake"))),
+            SqlPhoneStore(driver).read().lists,
+        )
     }
 
     @Test

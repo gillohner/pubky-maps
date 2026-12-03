@@ -658,6 +658,8 @@ class WriteControllerTest {
             writer.remember(target.copy(summary = SCHOBER_SUMMARY), setOf(OSM))
             runCurrent()
             assertEquals(SCHOBER_SUMMARY, writer.own.value.summaries[OSM], "the list entry says what and where it is")
+            assertEquals(SCHOBER, writer.own.value.points[OSM], "and where it is, for the collection's GPX file")
+            assertEquals(mapOf(OSM to SCHOBER), store.points())
 
             // Tagged later from a page with less to say (offline, no card).
             writer.tag(target.copy(summary = "Altstadt, Zürich", summaryPartial = true), "cake")
@@ -687,7 +689,7 @@ class WriteControllerTest {
             assertEquals(listOf(SavedEntry(OSM, Kept.Private, "Conditorei Schober", point = SCHOBER)), writer.own.value.saved)
             assertEquals("Lindenhof", writer.own.value.names[tagged], "the Account page names the tagged place")
             assertEquals(mapOf(OSM to "Conditorei Schober", tagged to "Lindenhof"), store.names, "a place not the user's keeps nothing")
-            assertEquals(mapOf(OSM to SCHOBER), store.points(), "only saved places keep a point")
+            assertEquals(mapOf(OSM to SCHOBER), store.points(), "only saved and collected places keep a point")
             assertEquals(emptyList(), sent, "nothing goes to the homeserver")
 
             // A name and point already kept stay.
@@ -1531,6 +1533,14 @@ class WriteControllerTest {
                     .items,
             )
 
+            // Where it is, for the collection's GPX file: signed out, the account's points are not there.
+            assertEquals(
+                mapOf(OSM to SCHOBER),
+                phone.data.lists
+                    .single()
+                    .points,
+            )
+
             writer.removeFromList(target, setOf(OSM), phone.data.lists.single())
             runCurrent()
             assertEquals(
@@ -1538,6 +1548,55 @@ class WriteControllerTest {
                 phone.data.lists
                     .single()
                     .items,
+            )
+            assertEquals(
+                emptyMap(),
+                phone.data.lists
+                    .single()
+                    .points,
+            )
+            assertEquals(emptyList(), writes.calls)
+        }
+
+    @Test
+    fun aPhoneCollectionKeepsWhereItsPlacesAreFromTheirPages() =
+        runTest {
+            account.value = AccountState.SignedOut()
+            val writer = controller()
+            writer.createList(target, "Picnic", Kept.Phone)
+            runCurrent()
+            assertEquals(
+                mapOf(OSM to SCHOBER),
+                phone.data.lists
+                    .single()
+                    .points,
+                "made from a page that knows its point",
+            )
+
+            // A place added before collections kept points (or from a page that did not know it yet)
+            // gets its point when its page opens; one kept stays.
+            val lindenhof = "https://www.openstreetmap.org/node/2"
+            val older =
+                phone.data.lists
+                    .single()
+                    .let { it.copy(items = it.items + lindenhof) }
+            phone.putList(older)
+            val restarted = controller()
+            restarted.remember(WriteTarget(lindenhof, "Lindenhof", GeoPoint(47.373, 8.541)), setOf(lindenhof))
+            restarted.remember(WriteTarget(OSM, "Schober", GeoPoint(47.0, 8.0)), setOf(OSM))
+            restarted.remember(WriteTarget(GOOGLE, "Not mine", GeoPoint(46.0, 7.0)), setOf(GOOGLE))
+            runCurrent()
+            assertEquals(
+                mapOf(OSM to SCHOBER, lindenhof to GeoPoint(47.373, 8.541)),
+                phone.data.lists
+                    .single()
+                    .points,
+            )
+            assertEquals(
+                mapOf(OSM to SCHOBER, lindenhof to GeoPoint(47.373, 8.541)),
+                restarted.own.value.lists
+                    .single()
+                    .points,
             )
             assertEquals(emptyList(), writes.calls)
         }

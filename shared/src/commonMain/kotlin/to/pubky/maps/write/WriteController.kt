@@ -471,8 +471,8 @@ class WriteController(
      * tagged that has no name, point or summary on this phone (saved on another device, before the last
      * sign-out, or before its card loaded) keeps [target]'s, so the Saved and Account pages name it, the
      * Saved page says what and where it is and the map shows its badge. Points are kept for saved
-     * places only, summaries for saved places and (signed in) places in the user's lists; a name,
-     * point or summary already kept stays, except a summary taken without Pinakes, which a full one
+     * places and places in the user's lists (a collection's GPX file needs them), summaries for saved
+     * places and (signed in) places in the user's lists; a name, point or summary already kept stays, except a summary taken without Pinakes, which a full one
      * replaces ([KeptSummary.partial]); other places keep nothing.
      */
     fun remember(
@@ -499,6 +499,19 @@ class WriteController(
                 changed = true
             }
         }
+        // A collection on this phone keeps where its places are, for its GPX file: one added before it
+        // kept points, or from a page that did not know its point yet, gets it when its page opens.
+        if (point != null) {
+            mine.lists.filter { it.kept == Kept.Phone }.forEach { list ->
+                val kept = phoneData.lists.firstOrNull { it.uri == list.uri } ?: return@forEach
+                val unplaced = kept.items.map(::normalize).filter { it in links && it !in kept.points }
+                if (unplaced.isEmpty()) return@forEach
+                val filled = kept.copy(points = kept.points + unplaced.associateWith { point })
+                io { phone.putList(filled) }
+                phoneData = phoneData.copy(lists = phoneData.lists.map { if (it.uri == kept.uri) filled else it })
+                changed = true
+            }
+        }
         // Not while signing out: the account's store is about to be cleared.
         if (viewer != null && signedIn?.user?.publicKey == viewer) {
             val homeSaved = mine.saved.filter { it.kept != Kept.Phone }
@@ -515,15 +528,20 @@ class WriteController(
                     changed = true
                 }
             }
+            val listed = mine.lists.flatMap { list -> list.items.filter { it in links } }
             if (point != null) {
-                homeSaved.filter { it.point == null }.map { it.place }.distinct().forEach { place ->
-                    io { store.putPoint(place, point) }
-                    points = points + (place to point)
-                    changed = true
-                }
+                // The places in the account's collections too, for a collection's GPX file (one on
+                // this phone keeps its own, above).
+                val homeListed = mine.lists.filter { it.kept != Kept.Phone }.flatMap { list -> list.items.filter { it in links } }
+                (homeSaved.filter { it.point == null }.map { it.place } + homeListed.filter { it !in points })
+                    .distinct()
+                    .forEach { place ->
+                        io { store.putPoint(place, point) }
+                        points = points + (place to point)
+                        changed = true
+                    }
             }
             if (summary != null) {
-                val listed = mine.lists.flatMap { list -> list.items.filter { it in links } }
                 (homeSaved.map { it.place } + listed).distinct().filter { summaries[it].replacedBy(summary, partial) }.forEach { place ->
                     val kept = KeptSummary(summary, partial)
                     io { store.putSummary(place, kept) }
@@ -598,7 +616,8 @@ class WriteController(
             val current = phoneData.lists.firstOrNull { it.uri == list.uri } ?: list
             val items = if (remove) current.items.filterNot { normalize(it) == place } else (current.items + place).distinct()
             val names = if (remove) current.names - place else current.names + listOfNotNull(target.name?.let { place to it })
-            val updated = current.copy(items = items, names = names)
+            val points = if (remove) current.points - place else current.points + listOfNotNull(target.point?.let { place to it })
+            val updated = current.copy(items = items, names = names, points = points)
             io { phone.putList(updated) }
             phoneData = phoneData.copy(lists = phoneData.lists.filterNot { it.uri == list.uri } + updated)
             publish()
@@ -633,6 +652,7 @@ class WriteController(
                     name = title,
                     items = listOf(place),
                     names = listOfNotNull(target.name?.let { place to it }).toMap(),
+                    points = listOfNotNull(target.point?.let { place to it }).toMap(),
                     description = about,
                 )
             io { phone.putList(list) }
@@ -1135,11 +1155,15 @@ class WriteController(
         // Those failed again go to the end, in the order they failed.
         cardsFailed = cardsFailed - found.keys - reads.failed + reads.failed
         val own = mutableOwn.value
+        // A collection's places too: its GPX file needs their points.
         val unplaced =
-            own.saved
-                .filter { it.kept != Kept.Phone && it.point == null }
-                .map { it.place }
-                .toSet()
+            (
+                own.saved.filter { it.kept != Kept.Phone && it.point == null }.map { it.place } +
+                    own.lists
+                        .filter { it.kept != Kept.Phone }
+                        .flatMap { it.items }
+                        .filter { it !in own.points }
+            ).toSet()
         var changed = false
         found.forEach { (place, card) ->
             // A name the user's page gave meanwhile stays.

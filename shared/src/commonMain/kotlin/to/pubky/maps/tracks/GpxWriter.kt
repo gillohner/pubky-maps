@@ -48,15 +48,17 @@ object GpxWriter {
 
     /**
      * A GPX file named [name] of [waypoints] (`wpt`) alone, in their order, each with its name, its
-     * description and its link when it has them, and the [copyright] of the data they came from.
+     * description and its link when it has them, the [copyright] of the data they came from and the
+     * file's own [description] (a collection's) when it has one.
      */
     fun waypoints(
         name: String,
         waypoints: List<GpxWaypoint>,
         copyright: GpxCopyright? = null,
+        description: String? = null,
     ): String =
         buildString {
-            head(name, copyright)
+            head(name, copyright, description)
             for (waypoint in waypoints) {
                 append("  <wpt lat=\"")
                     .append(degrees(waypoint.point.lat))
@@ -72,15 +74,18 @@ object GpxWriter {
             append("</gpx>\n")
         }
 
-    /** The XML declaration, the opening `gpx` and the file's `metadata`: its [name] and [copyright]. */
+    /** The XML declaration, the opening `gpx` and the file's `metadata`: its [name], [description] and [copyright]. */
     private fun StringBuilder.head(
         name: String,
         copyright: GpxCopyright?,
+        description: String? = null,
     ) {
         append("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n")
         append("<gpx version=\"1.1\" creator=\"Pubky Maps\" xmlns=\"http://www.topografix.com/GPX/1/1\">\n")
         append("  <metadata>\n")
+        // In the order GPX 1.1 sets: name, desc, author, copyright.
         append("    <name>").append(escaped(name)).append("</name>\n")
+        description?.takeIf { it.isNotBlank() }?.let { append("    <desc>").append(escaped(it)).append("</desc>\n") }
         if (copyright != null) {
             append("    <copyright author=\"").append(escaped(copyright.author)).append("\">\n")
             append("      <license>").append(escaped(copyright.license)).append("</license>\n")
@@ -149,9 +154,12 @@ data class GpxCopyright(
 /**
  * "Kunsthaus by car.gpx": [name] as a file's name other apps show and keep, with `.gpx`. The
  * characters file systems refuse (`/ \ : * ? " < > |` and control characters) become "-", and a very
- * long name is cut; a name with nothing left is "Route".
+ * long name is cut; a name with nothing left is [fallback].
  */
-fun gpxFileName(name: String): String {
+fun gpxFileName(
+    name: String,
+    fallback: String = "Route",
+): String {
     val safe =
         name
             .map { c -> if (c < ' ' || c in "/\\:*?\"<>|") '-' else c }
@@ -162,7 +170,7 @@ fun gpxFileName(name: String): String {
             // Not half of a letter written in two chars (an emoji) at the cut.
             .let { if (it.lastOrNull()?.isHighSurrogate() == true) it.dropLast(1) else it }
             .trim()
-    return (safe.ifEmpty { "Route" }) + ".gpx"
+    return (safe.ifEmpty { fallback }) + ".gpx"
 }
 
 /** Most file systems take 255 bytes; a name in letters of 2-3 bytes each still fits with `.gpx`. */

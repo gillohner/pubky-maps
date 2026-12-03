@@ -559,6 +559,9 @@ class PlaceNamesTest {
 
             assertEquals(listOf(SCHOBER), asked)
             assertEquals("Conditorei schober", controller.own.value.names[SCHOBER])
+            // And its point, for the collection's GPX file.
+            assertEquals(GeoPoint(47.37, 8.54), store.placePoints[SCHOBER])
+            assertEquals(GeoPoint(47.37, 8.54), controller.own.value.points[SCHOBER])
         }
 
     @Test

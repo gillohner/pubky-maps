@@ -14,6 +14,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.ui.PubkyMapsTheme
 import to.pubky.maps.write.Kept
 import to.pubky.maps.write.ListChoice
@@ -62,10 +63,13 @@ class CollectionOtherLinksTest {
                             lists = listOf(mixed, oneOther, placesOnly),
                             names = mapOf(schober to "Conditorei Schober", lindenhof to "Lindenhof"),
                             summaries = mapOf(schober to "Café · Napfgasse 4, 8001 Zürich", lindenhof to "Park · Altstadt, Zürich"),
+                            points = mapOf(schober to GeoPoint(47.37171, 8.54513)),
                             signedIn = true,
                         ),
                     onOpen = { _, _ -> },
                     onBack = {},
+                    // The page's GPX icon in the shots, as on the phone.
+                    onShareFile = {},
                 )
             }
         }
