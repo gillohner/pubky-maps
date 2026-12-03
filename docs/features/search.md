@@ -147,7 +147,9 @@ east of Greenwich. The same holds for such a point at the end of a `geo:` URI's 
 Text that may be the start of coordinates or of a plus code is not searched as you type, also when
 you pause: digits with a decimal point, a comma, a semicolon, a degree, minute or second sign or a
 leading `+`/`-` (`47.37,`, `47.37, 8.`, `47°22'`, `-33`), and 3 to 8 plus-code characters with a letter
-(`9G8`, `CFG`, `8FVC9G`), also a whole code with the comma before its town (`8FVC9G8F+6X,`). The same holds for the text after `q=` in a `geo:` URI you type, also
+(`9G8`, `CFG`, `8FVC9G`), also a whole code with the comma before its town (`8FVC9G8F+6X,`) or with
+a postcode after it, before its town (`9G8F+6X 8001`, `9G8F+6X 00-950`; in a `geo:` URI's `q=` a short
+code's `+` as `%2B`): the town is looked up from its first letter on. The same holds for the text after `q=` in a `geo:` URI you type, also
 while a percent escape is not typed to its end (`q=47.37%2`, the start of `%2C`, a comma, or
 `q=47%C2`, the start of `%C2%B0`, a degree sign) and while a label is typed after it: a short plus
 code with its `+` as typed (`q=9G8F+6X(Ho`) or any start of a point before the `(` waits for Search

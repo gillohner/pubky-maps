@@ -513,6 +513,35 @@ class GeoInputTest {
     }
 
     @Test
+    fun aPlusCodeWithThePostcodeBeforeItsTownWaitsForTheTown() {
+        // The postcode comes before the town's first letter: until then the code would go out as text.
+        for ((typed, postcode, town) in listOf(
+            Triple("9G8F+6X 8001 Zürich", "8001", "Zürich"),
+            Triple("2x32+xj, 6900 Lugano", "6900", "Lugano"),
+            Triple("9G8F+6XQ 8001, Zürich", "8001", "Zürich"),
+            Triple("8FVC9G8F+6X 8001 Zürich", "8001", "Zürich"),
+            Triple("geo:0,0?q=9G8F%2B6X+8001+Zürich", "8001", "Zürich"),
+            Triple("geo:0,0?q=8FVC9G8F+6X+8001+Zürich", "8001", "Zürich"),
+            Triple("geo:0,0?q=8FVC9G8F+6X+8001%2C+Zürich", "8001", "Zürich"),
+            // Postcodes with a hyphen (Poland, Portugal, Japan).
+            Triple("9G8F+6X 00-950 Warszawa", "00-950", "Warszawa"),
+            Triple("geo:0,0?q=9G8F%2B6X+1000-001+Lisboa", "1000-001", "Lisboa"),
+        )) {
+            val townStart = typed.lastIndexOf(town)
+            for (i in typed.indexOf(postcode) + 1..townStart) {
+                assertTrue(mayBePointBeingTyped(typed.take(i)), typed.take(i))
+            }
+            // From the town's first letter on, the town is looked up alone.
+            assertFalse(mayBePointBeingTyped(typed.take(townStart + 1)), typed.take(townStart + 1))
+        }
+        assertEquals(PlusCodeNearTown("9G8F+6X", "8001 Zürich"), plusCodeNearTown("9G8F+6X 8001 Zürich"))
+        // Digits after something that is no code a town would place stay a text search.
+        for (text in listOf("9G8+6X 8001", "9G8F+6 8001", "9G8F 6X 8001", "2222 8001", "9G8F+6X 8001 2.5")) {
+            assertFalse(mayBePointBeingTyped(text), text)
+        }
+    }
+
+    @Test
     fun aFullPlusCodeWithItsTownInAGeoUriIsItsOwnPoint() {
         val full = assertNotNull(point("8FVC9G8F+6X"))
         // Its `+` escaped or typed, the town after an escaped or typed space, with or without a label.

@@ -2080,6 +2080,29 @@ class SearchControllerTest {
         }
 
     @Test
+    fun aPlusCodeWithThePostcodeBeforeItsTownSendsOnlyTheTown() =
+        runTest {
+            search.fixture = "lugano"
+            val c = controller()
+            c.startEditing()
+            // Typed one character at a time with a pause after each: the code never goes out, also
+            // not while the postcode is typed; the town is looked up from its first letter on.
+            val typed = "2X32+XJ 6900 Lugano"
+            for (i in 1..typed.length) {
+                c.onQueryChange(typed.take(i), area)
+                advanceUntilIdle()
+            }
+            assertEquals(emptyList(), search.photonQueries.filter { "2X32" in it.uppercase() })
+            assertEquals(emptyList(), search.pinakesQueries)
+            assertEquals(listOf("6900 L", "6900 Lu", "6900 Lug", "6900 Luga", "6900 Lugan", "6900 Lugano"), search.photonQueries)
+            // Search places it near the town found.
+            c.submit(area)
+            advanceUntilIdle()
+            assertEquals(SearchMode.Selected, c.state.value.mode)
+            assertInLugano(assertNotNull(c.state.value.selected))
+        }
+
+    @Test
     fun aPlusCodeAsGoogleMapsCopiesItOpensOnSearch() =
         runTest {
             search.fixture = "lugano"
