@@ -10,8 +10,8 @@ a ride a friend sent, a route planned on a website, the places of a trip.
 - See the track's name, its length, how far it climbs and descends and its elevation profile in
   its card; tap **X** (TalkBack: "Close track", "Close waypoints" for a file of waypoints only) or
   Back to close it.
-- Touch or drag along the elevation profile to see where that point of the track is on the map, how
-  far along it is and how high.
+- Touch or drag along the elevation profile (with TalkBack: swipe up or down on it) to see where
+  that point of the track is on the map, how far along it is and how high.
 - Tap a waypoint to open its page: its name and description from the file, its coordinates,
   Directions, Bookmark.
 - Tap **Directions to start** on the track's card to get a route to where the track begins.
@@ -59,6 +59,9 @@ a ride a friend sent, a route planned on a website, the places of a trip.
   finger lifts or the phone turns, and goes with the card: a place, a search or directions opened over the track, Close
   or another file. TalkBack reads it after the chart's heights: "At 2.4 km, 728 m". The distance
   counts no gaps between the track's parts, as its length.
+- With TalkBack, the profile is a slider: swipe up or down on it to move the mark a twentieth of the
+  track forward or back; before the first mark it reads "No point marked", and the first swipe up
+  marks a twentieth along.
 - A place you tap, a search or directions show over the track; the track's card comes back when they
   close. The line stays until you close the track or open another file.
 - The track stays on the phone until you close it or open another file: after the app was closed

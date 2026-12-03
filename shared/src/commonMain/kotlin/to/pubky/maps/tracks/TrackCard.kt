@@ -36,7 +36,8 @@ private val MaxCardWidth = 560.dp
  * The card of a track opened from a GPX file, at the bottom of the map as a place's card: its name,
  * how long it is, where it came from, Close, and Directions to start when [onDirectionsToStart] is
  * given (a track with a line, and routing in the app). Its elevation profile shows [profileMark] (how
- * far along it, 0 to 1) and hands [onProfileMark] the point a touch on it marks.
+ * far along it, 0 to 1) and hands [onProfileMark] the point a touch on it, or TalkBack moving it as
+ * a slider, marks.
  */
 @Composable
 fun TrackCard(

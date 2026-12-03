@@ -1,11 +1,15 @@
 package to.pubky.maps.android
 
+import android.os.Bundle
+import android.view.View
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertCountEquals
@@ -17,7 +21,10 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
+import androidx.core.view.accessibility.AccessibilityNodeInfoCompat
+import androidx.core.view.accessibility.AccessibilityNodeInfoCompat.AccessibilityActionCompat
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -36,7 +43,8 @@ import to.pubky.maps.ui.PubkyMapsTheme
 /**
  * The track card's Directions to start: a tap routes to the start; no button without an action for
  * it. Its climb is read in words by TalkBack, and its elevation profile as its lowest and highest
- * height; a flat track has none. A touch or a drag on the profile marks a point along the track.
+ * height; a flat track has none. A touch or a drag on the profile marks a point along the track, and
+ * TalkBack moves the mark as a slider's.
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(qualifiers = "w412dp-h915dp")
@@ -140,5 +148,77 @@ class TrackCardTest {
         val chart = compose.onNodeWithContentDescription("Elevation profile", substring = true)
         chart.performTouchInput { click(center) }
         chart.assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.StateDescription))
+        // Nor a slider TalkBack could move.
+        chart.assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.ProgressBarRangeInfo))
+    }
+
+    @Test
+    fun talkBackMovesTheMarkByATwentiethOfTheTrack() {
+        val climbing = hike.copy(track = hike.track.copy(climb = Climb(up = 468.0, down = 7.0), profile = profile))
+        val marks = mutableListOf<Double>()
+        lateinit var view: View
+        compose.setContent {
+            view = LocalView.current
+            PubkyMapsTheme {
+                var mark by remember { mutableStateOf<Double?>(null) }
+                TrackCard(climbing, onClose = {}, profileMark = mark, onProfileMark = {
+                    marks += it
+                    mark = it
+                })
+            }
+        }
+        val chart = compose.onNodeWithContentDescription("Elevation profile", substring = true)
+        chart.assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "No point marked"))
+        val id = chart.fetchSemanticsNode().id
+        val provider = checkNotNull(view.accessibilityNodeProvider)
+
+        fun node() = AccessibilityNodeInfoCompat.wrap(checkNotNull(provider.createAccessibilityNodeInfo(id)))
+
+        fun offers(action: AccessibilityActionCompat) = node().actionList.any { it.id == action.id }
+
+        fun perform(
+            action: Int,
+            arguments: Bundle? = null,
+        ) {
+            compose.runOnUiThread { assertTrue(provider.performAction(id, action, arguments)) }
+            compose.waitForIdle()
+        }
+        // TalkBack takes it for a slider (a SeekBar) it can move forward from the start, not back.
+        assertEquals("android.widget.SeekBar", node().className)
+        assertTrue(offers(AccessibilityActionCompat.ACTION_SET_PROGRESS))
+        assertTrue(offers(AccessibilityActionCompat.ACTION_SCROLL_FORWARD))
+        assertFalse(offers(AccessibilityActionCompat.ACTION_SCROLL_BACKWARD))
+
+        // A swipe up moves the mark a twentieth of the track along, and its point is read.
+        perform(AccessibilityNodeInfoCompat.ACTION_SCROLL_FORWARD)
+        assertEquals(0.05, marks.last(), 1e-6)
+        chart.assert(
+            SemanticsMatcher("reads the mark's height") {
+                it.config.getOrNull(SemanticsProperties.StateDescription)?.endsWith(", 431 m") ==
+                    true
+            },
+        )
+        perform(AccessibilityNodeInfoCompat.ACTION_SCROLL_FORWARD)
+        assertEquals(0.10, marks.last(), 1e-6)
+        assertTrue(offers(AccessibilityActionCompat.ACTION_SCROLL_BACKWARD))
+        perform(AccessibilityNodeInfoCompat.ACTION_SCROLL_BACKWARD)
+        assertEquals(0.05, marks.last(), 1e-6)
+
+        // Set straight to its end, the end is marked and can go no further.
+        perform(
+            AccessibilityActionCompat.ACTION_SET_PROGRESS.id,
+            Bundle().apply { putFloat(AccessibilityNodeInfoCompat.ACTION_ARGUMENT_PROGRESS_VALUE, 1f) },
+        )
+        assertEquals(1.0, marks.last(), 0.0)
+        chart.assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "At 4.8 km, 869 m"))
+        assertFalse(offers(AccessibilityActionCompat.ACTION_SCROLL_FORWARD))
+
+        // A value that is no number is refused and leaves the mark where it is.
+        compose.runOnUiThread {
+            val nan = Bundle().apply { putFloat(AccessibilityNodeInfoCompat.ACTION_ARGUMENT_PROGRESS_VALUE, Float.NaN) }
+            assertFalse(provider.performAction(id, AccessibilityActionCompat.ACTION_SET_PROGRESS.id, nan))
+        }
+        compose.waitForIdle()
+        assertEquals(1.0, marks.last(), 0.0)
     }
 }
