@@ -29,8 +29,11 @@ import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.PointerInputScope
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.progressBarRangeInfo
+import androidx.compose.ui.semantics.setProgress
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.dp
 import to.pubky.maps.ui.isAppDark
@@ -47,7 +50,9 @@ private val ProfileDark = Color(0xFFCE93D8)
  *
  * With [onMark], a touch or a drag along it marks a point ([mark]: how far along its width, 0 to 1):
  * a line across the chart, a dot where it meets the profile, and how far along the track [length]
- * metres long the point is and how high, at the top on the side away from the mark.
+ * metres long the point is and how high, at the top on the side away from the mark. TalkBack hears it
+ * as a slider: a swipe up or down moves the mark by a twentieth of the track ([NO_MARK_SPOKEN] before
+ * the first).
  */
 @Composable
 internal fun ElevationChart(
@@ -70,7 +75,23 @@ internal fun ElevationChart(
         modifier.height(IntrinsicSize.Min).clearAndSetSemantics {
             contentDescription = spoken
             // TalkBack reads the marked point after the chart's heights: "At 1.2 km, 523 m".
-            if (markAt != null && markHeight != null) stateDescription = markSpoken(markAt * length, markHeight)
+            if (markAt != null && markHeight != null) {
+                stateDescription = markSpoken(markAt * length, markHeight)
+            } else if (onMark != null) {
+                // Not the "0 percent" Compose would give a slider at its start.
+                stateDescription = NO_MARK_SPOKEN
+            }
+            if (onMark != null) {
+                // A slider over the track's length: TalkBack's swipe up or down moves the mark by a
+                // twentieth of it, the step Compose gives a slider without steps.
+                progressBarRangeInfo = ProgressBarRangeInfo((markAt ?: 0.0).toFloat(), 0f..1f)
+                setProgress { fraction ->
+                    // A service may send any float; NaN would reach the mark's height.
+                    if (fraction.isNaN()) return@setProgress false
+                    marking?.invoke(fraction.toDouble().coerceIn(0.0, 1.0))
+                    true
+                }
+            }
         },
     ) {
         Box(
@@ -174,6 +195,9 @@ private fun widthFraction(
     x: Float,
     width: Int,
 ): Double = if (width <= 0) 0.0 else (x / width).toDouble().coerceIn(0.0, 1.0)
+
+/** What TalkBack says of a chart that can mark a point before one is marked. */
+internal const val NO_MARK_SPOKEN = "No point marked"
 
 /** "869 m", with a no-break space so the unit stays with its number. */
 private fun metres(height: Double): String = "${height.roundToInt()} m"
