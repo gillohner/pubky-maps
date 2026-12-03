@@ -212,11 +212,15 @@ fun PlaceHeader(
             val facts = listOfNotNull(page.categoryText(), context.distance)
             if (facts.isNotEmpty()) Text(facts.joinToString(" · "), style = MaterialTheme.typography.bodyMedium)
             page.detailText(context.provider)?.let { DetailLine(it, page.streetAddress) }
-            page.osm
-                ?.openingHours
-                ?.let(OpeningSchedule::parse)
-                ?.let { openingLine(it.status(context.now), context.now) }
-                ?.let { line -> OpeningText(line) }
+            val hours =
+                page.osm
+                    ?.openingHours
+                    ?.let(OpeningSchedule::parse)
+                    ?.let { openingLine(it.status(context.now), context.now) }
+            when {
+                hours != null -> OpeningText(hours)
+                page.holdsHoursLine -> HoursLineLoading()
+            }
             OfflineNote(page, context)
         }
         val row = placeActions(actions)
@@ -249,6 +253,25 @@ internal fun OpeningText(line: OpeningLine) {
             else -> Red
         }
     Text(line.text, style = MaterialTheme.typography.bodyMedium, color = color, fontWeight = FontWeight.Medium)
+}
+
+/**
+ * The room of the opening-hours line while the card that may bring it loads: a grey bar, as the
+ * page's other loading lines, in a line of the hours' own text height at every font size, so the
+ * header (and the phone sheet's lowest stop) does not grow when the hours come. TalkBack skips it.
+ */
+@Composable
+private fun HoursLineLoading() {
+    Box(Modifier.clearAndSetSemantics {}, contentAlignment = Alignment.CenterStart) {
+        Text(" ", style = MaterialTheme.typography.bodyMedium)
+        Box(
+            Modifier
+                .width(128.dp)
+                .height(14.dp)
+                .clip(RoundedCornerShape(7.dp))
+                .background(MaterialTheme.colorScheme.surfaceContainerHighest),
+        )
+    }
 }
 
 private fun Color.luminanceIsDark(): Boolean = (0.299f * red + 0.587f * green + 0.114f * blue) < 0.5f

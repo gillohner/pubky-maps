@@ -73,6 +73,19 @@ fun PlacePageState.detailText(provider: LinkProvider?): String? {
 }
 
 /**
+ * Whether the header holds the opening-hours line while the card loads: the card of an OpenStreetMap
+ * element may bring its hours, and a line that appeared only then would raise the sheet's lowest stop
+ * under the finger reaching for an action. Not when the hours are already shown (the offline areas
+ * keep them), nor for a public transport stop (its departures say when it is served), nor for a place
+ * with no OSM element (a link's point, a Pubky place), whose card seldom has hours; a dropped pin asks
+ * for no card. A card with no hours takes the line away, so that header gets one line shorter.
+ */
+val PlacePageState.holdsHoursLine: Boolean
+    get() =
+        cardLoading && place.osm != null && osm?.openingHours == null &&
+            !isTransitStop(cardCategory = null, cardTypes = emptyList(), category = place.category)
+
+/**
  * The place's coordinates as the Details section shows and copies them ("47.37786, 8.54032"); null when
  * the page has no point that is the place (a map view, a search near a point).
  */

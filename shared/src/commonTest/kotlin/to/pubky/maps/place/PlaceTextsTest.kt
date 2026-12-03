@@ -5,6 +5,8 @@ import kotlinx.datetime.LocalDateTime
 import kotlinx.datetime.LocalTime
 import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.links.LinkProvider
+import to.pubky.maps.links.OsmId
+import to.pubky.maps.links.OsmType
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -115,6 +117,28 @@ class PlaceTextsTest {
         assertNull(PlacePageState(pin).detailText(provider = null))
         // A card that failed leaves the coordinates to Details.
         assertNull(loading.copy(loading = loading.loading - PlacePart.Card, failed = setOf(PlacePart.Card)).detailText(provider = null))
+    }
+
+    @Test
+    fun whileTheCardOfAnOsmPlaceLoadsTheHeaderHoldsTheHoursLine() {
+        val node = OsmId(OsmType.Node, 270803095)
+        val tapped = PlaceRef(node.url, "Conditorei Schober", GeoPoint(47.37, 8.54), node, PlaceSource.Map)
+        val loading = PlacePageState(tapped)
+        assertTrue(loading.holdsHoursLine)
+        // Hours the offline areas keep are shown already: nothing to hold.
+        val kept = KeptDetails(mapOf("opening_hours" to "Mo-Su 09:00-18:00"), fetchedAt = 0)
+        assertFalse(loading.copy(keptDetails = kept).holdsHoursLine)
+        // Kept details without hours still leave the card to bring them.
+        assertTrue(loading.copy(keptDetails = kept.copy(facts = mapOf("phone" to "+41 44 251 80 60"))).holdsHoursLine)
+        // Once the card is in or has failed, the line is the hours or nothing.
+        assertFalse(loading.copy(loading = loading.loading - PlacePart.Card).holdsHoursLine)
+        assertFalse(loading.copy(loading = loading.loading - PlacePart.Card, failed = setOf(PlacePart.Card)).holdsHoursLine)
+        // A stop tapped on the map: its departures say when it is served.
+        assertFalse(PlacePageState(tapped.copy(category = "Tram stop")).holdsHoursLine)
+        assertTrue(PlacePageState(tapped.copy(category = "Café")).holdsHoursLine)
+        // A place with no OSM element, and a dropped pin, which asks for no card.
+        assertFalse(PlacePageState(tapped.copy(osm = null)).holdsHoursLine)
+        assertFalse(PlacePageState(tapped.copy(osm = null, source = PlaceSource.Coordinates), loading = emptySet()).holdsHoursLine)
     }
 
     @Test

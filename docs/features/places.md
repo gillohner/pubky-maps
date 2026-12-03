@@ -36,7 +36,9 @@ the whole screen. On a wide screen it is a panel beside the map.
    there: they are listed once, under Details, where a tap copies them. While the Pinakes card
    loads (Details waits for it), that line shows the coordinates of a place with no address yet
    (unless its name is them); once the card is in, or has failed, they move to Details and the
-   card's address, if it has one, takes their place.
+   card's address, if it has one, takes their place. Under it, whether the place is open now
+   ("Open · Closes 18:00"); while the card of an OpenStreetMap place loads (not a stop), a grey bar
+   holds that line, so the actions do not move up when the hours come. A card with no hours takes the bar away.
 2. The actions (see below).
 3. At a public transport stop, its next [departures](departures.md).
 4. The Pinakes card's photo and text, with their credits.

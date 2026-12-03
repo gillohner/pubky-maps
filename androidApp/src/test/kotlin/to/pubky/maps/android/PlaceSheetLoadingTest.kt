@@ -27,6 +27,8 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import to.pubky.maps.links.GeoPoint
+import to.pubky.maps.links.OsmId
+import to.pubky.maps.links.OsmType
 import to.pubky.maps.place.PlaceCardInfo
 import to.pubky.maps.place.PlacePageActions
 import to.pubky.maps.place.PlacePageContext
@@ -194,6 +196,22 @@ class PlaceSheetLoadingTest {
         shown = short.copy(card = card.copy(address = "Napfgasse 4, 8001 Zürich"))
         compose.waitForIdle()
         compose.onNodeWithText("Napfgasse 4, 8001 Zürich").assertExists()
+        assertNear(before, sheetHeight())
+    }
+
+    @Test
+    fun theLowestStopKeepsItsHeightWhenTheCardBringsOpeningHours() {
+        // A place tapped on the map is an OSM element: its card may bring opening hours, and their line
+        // ("Open · Closes 18:00") is held while it loads, so the actions do not move up when they come.
+        val node = OsmId(OsmType.Node, 1)
+        val tapped = loading.copy(place = place.copy(osm = node))
+        showAt(tapped, SheetStop.Peek)
+        val before = sheetHeight()
+        val hours = mapOf("opening_hours" to "Mo-Su 08:00-18:00")
+        shown = short.copy(place = tapped.place, card = card.copy(address = "Napfgasse 4, 8001 Zürich", facts = hours))
+        compose.waitForIdle()
+        compose.onNodeWithText("Napfgasse 4, 8001 Zürich").assertExists()
+        compose.onNodeWithText("Open · Closes 18:00").assertExists()
         assertNear(before, sheetHeight())
     }
 
