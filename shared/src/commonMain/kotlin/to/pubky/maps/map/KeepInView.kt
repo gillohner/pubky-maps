@@ -49,14 +49,16 @@ internal fun panIntoView(
 
 /**
  * Where on the screen the camera's centre goes so that a tapped place at [point] shows in [room] of
- * a map of [size]: null when it is in view already or its point on the screen is unknown.
+ * a map of [size] (at least [margin] from its edges): null when it is in view already or its point on
+ * the screen is unknown.
  */
 internal fun keepInViewCentre(
     point: DpOffset?,
     room: DpRect,
     size: DpSize,
+    margin: Dp = KeepInViewMargin,
 ): DpOffset? {
-    val shift = point?.let { panIntoView(it, room) } ?: return null
+    val shift = point?.let { panIntoView(it, room, margin) } ?: return null
     return DpOffset(size.width / 2 + shift.x, size.height / 2 + shift.y)
 }
 

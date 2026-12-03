@@ -5,9 +5,14 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.Saver
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.DpOffset
+import androidx.compose.ui.unit.DpRect
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.conflate
+import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withTimeoutOrNull
 import org.maplibre.compose.expressions.dsl.const
@@ -102,6 +107,48 @@ internal fun trackMarkPoint(
 ): GeoPoint? {
     if (track == null || mark == null || mark.openedAt != track.openedAt) return null
     return profileMarkPoint(track.track, mark.fraction)
+}
+
+/**
+ * Where on the screen the camera's centre goes so that the profile's mark at [point] on a map of
+ * [size] shows in the map the track's card leaves in view (the room the track's fit leaves, see
+ * [trackFitPadding]): in its middle once the mark has left that room, under the search bar, the card
+ * ([cardCover] high) or off the screen; null while it is in the room or cannot be projected.
+ */
+internal fun trackMarkCentre(
+    point: DpOffset?,
+    size: DpSize,
+    cardCover: Dp?,
+): DpOffset? {
+    val padding = trackFitPadding(size, cardCover)
+    val room =
+        DpRect(
+            left = padding.left,
+            top = padding.top,
+            right = size.width - padding.right,
+            bottom = size.height - padding.bottom,
+        )
+    // No margin inside it: the fit's padding already keeps the dot (22 dp across) off the controls and the screen's edges.
+    return keepInViewCentre(point, room, size, margin = 0.dp)
+}
+
+/**
+ * Keeps the profile's mark in view: each time [marks] moves it (a touch or a drag along the chart,
+ * TalkBack's swipe) out of the map the track's card leaves in view, the map pans (its zoom kept) so it
+ * is in the middle of that room again. A mark already set when this starts (kept over a rotation)
+ * moves nothing, so a map the user panned away from it stays where it is. While the map pans, the
+ * mark's newer moves wait and only the last is judged, from where the pan left the map.
+ */
+internal suspend fun keepTrackMarkInView(
+    marks: Flow<GeoPoint?>,
+    map: KeepInViewMap,
+    cardCover: () -> Dp?,
+) {
+    marks.drop(1).filterNotNull().conflate().collect { point ->
+        val size = map.size ?: return@collect
+        val centre = trackMarkCentre(map.screenPoint(point), size, cardCover()) ?: return@collect
+        map.centreOn(centre)
+    }
 }
 
 /** The mark kept while the track's card shows ([cardShown]); a place, a search or directions over the track take it away. */
