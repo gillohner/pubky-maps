@@ -7,8 +7,9 @@ a ride a friend sent, a route planned on a website, the places of a trip.
 
 - Open a `.gpx` file from a file manager, a browser's downloads or a messenger, and pick Pubky Maps.
 - Share a GPX file to Pubky Maps from another app's Share menu.
-- See the track's name, its length and how far it climbs and descends in its card; tap **X** (TalkBack: "Close track", "Close
-  waypoints" for a file of waypoints only) or Back to close it.
+- See the track's name, its length, how far it climbs and descends and its elevation profile in
+  its card; tap **X** (TalkBack: "Close track", "Close waypoints" for a file of waypoints only) or
+  Back to close it.
 - Tap a waypoint to open its page: its name from the file, its coordinates, Directions, Bookmark.
 - Tap **Directions to start** on the track's card to get a route to where the track begins.
 
@@ -38,6 +39,11 @@ a ride a friend sent, a route planned on a website, the places of a trip.
   "450 m up, 430 m down"), its waypoints ("· 4 waypoints"; "4 waypoints" alone for a file of waypoints only) and "From a
   GPX file". The name is the file's own (`metadata/name`), else its first track's or route's, else
   the file's name without `.gpx`, else "Track" ("Waypoints" for a file of waypoints only).
+- Under the climb, the elevation profile: how high the track is from its start (left) to its end
+  (right), a purple line filled below, between its lowest height (bottom line) and its highest (top
+  line), both named at its right ("869 m", "408 m"). TalkBack reads it as "Elevation profile, lowest
+  408 m, highest 869 m". It shows when the card names a climb and the track has a length; the parts are drawn one after the
+  other, as the gaps between them are no length.
 - A place you tap, a search or directions show over the track; the track's card comes back when they
   close. The line stays until you close the track or open another file.
 - The track stays on the phone until you close it or open another file: after the app was closed
@@ -55,6 +61,9 @@ a ride a friend sent, a route planned on a website, the places of a trip.
   recording's jitter of a few metres adds nothing. Each part is counted on its own, the gaps
   between them are no climb. A point without a height is skipped; a part with fewer than two
   heights leaves the climb out, and so does a track that neither climbs nor descends.
+- The profile is drawn from the same heights at 100 even steps along the track: each step the mean
+  of the heights read in it, else the height between the points around it. Its lowest and highest
+  heights are the lowest and highest read, so a short peak a step's mean flattens is still named.
 - A point outside the world's coordinates, or without them, is left out. A part with fewer than two
   points is left out.
 - Files up to 10 MB (about 100,000 points). A larger file says "This file is too large to open".
@@ -67,7 +76,8 @@ a ride a friend sent, a route planned on a website, the places of a trip.
 ## Code
 
 - `shared/src/commonMain/kotlin/to/pubky/maps/tracks/`: `Gpx.kt` (the reader), `TrackFiles.kt` (the
-  track shown, its messages), `KeptTrack.kt` (the track kept on the phone), `TrackCard.kt`.
+  track shown, its messages), `KeptTrack.kt` (the track kept on the phone), `TrackCard.kt`,
+  `ElevationChart.kt` (the card's elevation profile).
 - `shared/src/commonMain/kotlin/to/pubky/maps/map/TrackLine.kt`: the line on the map and its fit;
   `TrackWaypoints.kt`: the waypoints' badges, the page a tap opens and the track's start.
 - `androidApp/src/main/kotlin/to/pubky/maps/android/tracks/AndroidTrackReader.kt` reads the file;

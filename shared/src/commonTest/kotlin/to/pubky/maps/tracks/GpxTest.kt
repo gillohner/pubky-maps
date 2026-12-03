@@ -315,4 +315,61 @@ class GpxTest {
         assertEquals(5, track.lines.single().size)
         assertEquals(Climb(up = 50.0, down = 30.0), track.climb)
     }
+
+    @Test
+    fun aTracksHeightsGiveItsProfileFromStartToEnd() {
+        // Two equal steps along the track, 400 m to 500 m to 600 m.
+        val profile = assertNotNull(Gpx.read(withHeights(listOf(400.0, 500.0, 600.0)))?.profile)
+        assertEquals(Gpx.PROFILE_SAMPLES, profile.heights.size)
+        assertEquals(400.0, profile.heights.first())
+        assertEquals(600.0, profile.heights.last())
+        // A step with no height read takes the height between the points around it: a quarter of
+        // the way (sample 25 of 100, at its middle) is 51 % of the way to the middle point.
+        assertEquals(451.0, profile.heights[25], 1.0)
+        assertEquals(400.0, profile.lowest)
+        assertEquals(600.0, profile.highest)
+    }
+
+    @Test
+    fun theProfileRunsOnAcrossTheGapBetweenParts() {
+        val profile = assertNotNull(Gpx.read(withHeights(listOf(100.0, 200.0), listOf(300.0, 250.0)))?.profile)
+        assertEquals(100.0, profile.heights.first())
+        assertEquals(250.0, profile.heights.last())
+        // Three quarters along is half way along the second part, as the gap is no length:
+        // 300 -> 250 at 51 % of it.
+        assertEquals(274.5, profile.heights[75], 1.0)
+        assertEquals(100.0, profile.lowest)
+        assertEquals(300.0, profile.highest)
+    }
+
+    @Test
+    fun withoutHeightsOnEveryPartThereIsNoProfile() {
+        assertNull(Gpx.read(withHeights(listOf(null, null)))?.profile)
+        assertNull(Gpx.read(withHeights(listOf(100.0, 200.0), listOf(null, 300.0)))?.profile)
+        // A part with heights after one without them does not bring the profile back.
+        assertNull(Gpx.read(withHeights(listOf(null, 300.0), listOf(100.0, 200.0)))?.profile)
+        val waypoints = """<gpx><wpt lat="47.1" lon="8.1"><ele>400</ele></wpt><wpt lat="47.2" lon="8.2"><ele>900</ele></wpt></gpx>"""
+        assertNull(assertNotNull(Gpx.read(waypoints)).profile)
+    }
+
+    @Test
+    fun aPointWithoutAHeightKeepsItsPlaceInTheProfile() {
+        // The heights are at the first and the third point: the middle point's length still counts.
+        val profile = assertNotNull(Gpx.read(withHeights(listOf(100.0, null, 300.0)))?.profile)
+        assertEquals(151.0, profile.heights[25], 1.0)
+        assertEquals(249.0, profile.heights[74], 1.0)
+    }
+
+    @Test
+    fun eachSampleIsTheMeanOfTheHeightsInItsStep() {
+        // A height every metre, as high as it is far along: the first step (0 to 9.99 m) holds 0 to 9.
+        val along = (0..999).map { it.toDouble() }
+        val profile = assertNotNull(Gpx.profileOf(along, along, length = 999.0))
+        assertEquals(4.5, profile.heights.first(), 1e-9)
+        assertEquals(994.5, profile.heights.last(), 1e-9)
+        assertEquals(0.0, profile.lowest)
+        assertEquals(999.0, profile.highest)
+        assertNull(Gpx.profileOf(listOf(0.0), listOf(400.0), length = 10.0))
+        assertNull(Gpx.profileOf(listOf(0.0, 0.0), listOf(400.0, 410.0), length = 0.0))
+    }
 }

@@ -14,6 +14,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.GraphicsMode
 import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.tracks.Climb
+import to.pubky.maps.tracks.ElevationProfile
 import to.pubky.maps.tracks.OpenTrack
 import to.pubky.maps.tracks.Track
 import to.pubky.maps.tracks.TrackCard
@@ -68,6 +69,25 @@ class TrackScreenshotTest {
             )
         }
 
+    /**
+     * The climb from the station (408 m) along the Sihl, then steeply up through the forest to Uto
+     * Kulm (869 m), with a dip at Ringlikon.
+     */
+    private val uetlibergProfile =
+        ElevationProfile(
+            heights =
+                List(100) { i ->
+                    when {
+                        i < 20 -> 408.0 + i * 0.5
+                        i < 55 -> 418.0 + (i - 20) * 9.0
+                        i < 62 -> 733.0 - (i - 55) * 1.0
+                        else -> 726.0 + (i - 62) * (143.0 / 37)
+                    }
+                },
+            lowest = 408.0,
+            highest = 869.0,
+        )
+
     /** Zürich HB up to Uto Kulm, about 4 km, in two parts (a break in the recording), with its heights. */
     private val uetliberg =
         OpenTrack(
@@ -81,6 +101,7 @@ class TrackScreenshotTest {
                         ),
                     // From the station's 408 m up to Uto Kulm's 869 m.
                     climb = Climb(up = 468.0, down = 7.0),
+                    profile = uetlibergProfile,
                 ),
             title = "Uetliberg & Felsenegg",
             openedAt = 1,

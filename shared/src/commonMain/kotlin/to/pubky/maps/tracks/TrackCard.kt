@@ -73,6 +73,11 @@ fun TrackCard(
                 // TalkBack reads the arrows as words ("450 m up"), not as "upwards arrow".
                 modifier = Modifier.padding(end = 8.dp).semantics { contentDescription = spoken },
             )
+            // The profile goes under the climb line it shows in detail. OsmAnd's and CoMaps' track
+            // pages chart it too.
+            shownProfile(track.track)?.let { profile ->
+                ElevationChart(profile, Modifier.fillMaxWidth().padding(top = 8.dp, end = 8.dp, bottom = 4.dp))
+            }
             Text(
                 text = "From a GPX file",
                 style = MaterialTheme.typography.bodyMedium,
@@ -94,6 +99,17 @@ fun TrackCard(
 
 /** The track card's button that routes to the track's first point. */
 internal const val DIRECTIONS_TO_START = "Directions to start"
+
+/**
+ * The profile the card draws: the track's, when its card names a climb (a track that neither goes
+ * up nor down by a metre has a flat line to show).
+ */
+internal fun shownProfile(track: Track): ElevationProfile? = track.profile?.takeIf { showsClimb(track) }
+
+/** Whether the card names the track's climb: it has one and goes up or down by a metre or more. */
+internal fun showsClimb(track: Track): Boolean =
+    track.lines.isNotEmpty() &&
+        track.climb.let { it != null && (it.up.roundToInt() != 0 || it.down.roundToInt() != 0) }
 
 /** What Close says to TalkBack: "Close track", or "Close waypoints" for a file of waypoints only. */
 internal fun closeLabel(track: Track): String = if (track.lines.isEmpty()) "Close waypoints" else "Close track"
@@ -120,17 +136,11 @@ internal fun trackFacts(
     val length = "Track$separator${formatDistance(track.length)}"
     val line = if (parts > 1) "$length in $parts parts" else length
     val climb =
-        track.climb?.let {
+        track.climb?.takeIf { showsClimb(track) }?.let {
             val up = it.up.roundToInt()
             val down = it.down.roundToInt()
-            when {
-                up == 0 && down == 0 -> null
-
-                spoken -> "$up m up, $down m down"
-
-                // No-break spaces: a line that wraps keeps an arrow with its height.
-                else -> "↑\u00A0$up\u00A0m ↓\u00A0$down\u00A0m"
-            }
+            // No-break spaces: a line that wraps keeps an arrow with its height.
+            if (spoken) "$up m up, $down m down" else "↑\u00A0$up\u00A0m ↓\u00A0$down\u00A0m"
         }
     return listOfNotNull(line, climb, waypoints).joinToString(separator)
 }
