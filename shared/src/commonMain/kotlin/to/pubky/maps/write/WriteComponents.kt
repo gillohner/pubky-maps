@@ -41,6 +41,13 @@ import to.pubky.maps.ui.TextIcon
 /** Write pages are capped at this width and centred on tablets, like the settings pages. */
 private val MaxWriteWidth = 640.dp
 
+/**
+ * The space after a write page's bar action, on top of the bar's own 4 dp: a filled button (Post,
+ * Send) has no touch padding around it, as an icon button has, so the bar alone would leave it 4 dp
+ * from the screen's edge; with this it ends 16 dp from the edge, in line with the fields on a phone.
+ */
+private val WriteActionEndPadding = 12.dp
+
 /** Where a thing of the user's is kept, in two words: "Public", "Private", "On this phone". */
 val Kept.badgeText: String
     get() =
@@ -209,7 +216,8 @@ fun NoteText(
 
 /**
  * A full page for a write: a bar with Close, the [title] and the [place] it is about, then [content]
- * (scrolling, above the keyboard). [action] sits at the end of the bar (Post, Done).
+ * (scrolling, above the keyboard). [action] is a filled button at the end of the bar (Post, Send),
+ * 16 dp from the screen's edge.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -242,7 +250,11 @@ fun WritePage(
                 navigationIcon = {
                     IconButton(onClick = onClose) { Icon(AppIcons.Close, contentDescription = "Close") }
                 },
-                actions = { action?.invoke(this) },
+                actions = {
+                    action?.let {
+                        Row(Modifier.padding(end = WriteActionEndPadding), verticalAlignment = Alignment.CenterVertically) { it() }
+                    }
+                },
             )
         },
     ) { padding ->

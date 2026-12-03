@@ -1,0 +1,119 @@
+package to.pubky.maps.android
+
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
+import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import org.junit.Assert.assertEquals
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+import to.pubky.maps.links.GeoPoint
+import to.pubky.maps.osm.NotePage
+import to.pubky.maps.osm.NoteTarget
+import to.pubky.maps.ui.PubkyMapsTheme
+import to.pubky.maps.write.PhotoPage
+import to.pubky.maps.write.PhotoPageState
+import to.pubky.maps.write.PostPage
+
+/**
+ * The button at the end of a write page's bar (Post, Send) ends 16 dp from the screen's edge (the
+ * fields' margin on a phone), at the normal font and at Android's largest (200 %) on a 360 dp phone,
+ * instead of sitting 4 dp from it. Native graphics, so text is measured with real fonts.
+ */
+@RunWith(RobolectricTestRunner::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@Config(qualifiers = "w412dp-h915dp")
+class WritePageActionTest {
+    @get:Rule
+    val compose = createComposeRule()
+
+    private fun show(
+        fontScale: Float = 1f,
+        page: @Composable () -> Unit,
+    ) {
+        compose.setContent {
+            val density = LocalDensity.current
+            CompositionLocalProvider(LocalDensity provides Density(density.density, fontScale = fontScale)) {
+                PubkyMapsTheme { page() }
+            }
+        }
+    }
+
+    private val post: @Composable () -> Unit = {
+        PostPage(placeName = "Conditorei Schober", text = "Lovely terrace", onTextChange = {}, onPost = {}, onClose = {})
+    }
+
+    /** The gap between [button]'s end and the screen's right edge. */
+    private fun endGap(button: String): Dp {
+        val screen = compose.onRoot().getUnclippedBoundsInRoot()
+        return screen.right - compose.onNodeWithText(button).getUnclippedBoundsInRoot().right
+    }
+
+    private fun assertEndGap16(button: String) = assertEquals(16f, endGap(button).value, 0.5f)
+
+    @Test
+    fun postKeepsThePageMargin() {
+        show(page = post)
+        assertEndGap16("Post")
+    }
+
+    @Test
+    fun postLinesUpWithTheTextField() {
+        show(page = post)
+        val field = compose.onNode(hasSetTextAction()).getUnclippedBoundsInRoot()
+        assertEquals(
+            field.right.value,
+            compose
+                .onNodeWithText("Post")
+                .getUnclippedBoundsInRoot()
+                .right.value,
+            0.5f,
+        )
+    }
+
+    @Test
+    @Config(qualifiers = "w360dp-h780dp")
+    fun postKeepsThePageMarginAtTheLargestFont() {
+        show(fontScale = 2f, page = post)
+        assertEndGap16("Post")
+    }
+
+    @Test
+    @Config(qualifiers = "w1280dp-h800dp")
+    fun postEnds16DpFromTheEdgeOnATablet() {
+        show(page = post)
+        assertEndGap16("Post")
+    }
+
+    @Test
+    fun aPhotosPostKeepsThePageMargin() {
+        show { PhotoPage(PhotoPageState(placeName = "Conditorei Schober"), {}, {}, {}, {}, {}, {}) }
+        assertEndGap16("Post")
+    }
+
+    @Test
+    fun aNotesSendKeepsThePageMargin() {
+        show {
+            NotePage(
+                NoteTarget(GeoPoint(47.3722, 8.5446), "Conditorei Schober"),
+                "",
+                onTextChange = {},
+                send = null,
+                onSend = {},
+                onClose = {},
+            )
+        }
+        assertEndGap16("Send")
+    }
+}
