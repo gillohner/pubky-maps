@@ -179,6 +179,9 @@ The **Bookmarks** screen opens from the search page.
 - A place's or collection's name takes up to two lines and a summary up to three before they end in
   "…", so at the largest font a place without a name keeps its number ("OpenStreetMap relation
   1682248") and a summary its street.
+- On a screen wider than 720 dp (a tablet, a phone in landscape) each page is a 720 dp column in
+  the middle, its bar too: the back arrow sits over the rows' icons, the title over their names, and
+  the share-file button ends where the rows do.
 
 ### Share as a GPX file
 

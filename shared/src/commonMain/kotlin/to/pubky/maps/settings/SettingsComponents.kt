@@ -1,9 +1,7 @@
 package to.pubky.maps.settings
 
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
@@ -12,7 +10,6 @@ import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.selection.toggleable
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.ListItem
@@ -21,7 +18,6 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -33,11 +29,13 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import to.pubky.maps.ui.AppIcons
+import to.pubky.maps.ui.PageBar
+import to.pubky.maps.ui.PageColumnBox
 
 /** Settings lists stop growing wider than this on tablets, so rows and their switches stay together. */
 private val MaxContentWidth = 720.dp
 
-/** A settings page: a top bar with a back arrow and a list, centred on wide screens. */
+/** A settings page: a top bar with a back arrow and a list, both centred on wide screens. */
 @Composable
 internal fun SettingsPage(
     title: String,
@@ -50,8 +48,9 @@ internal fun SettingsPage(
 /**
  * A settings page's top bar with a back arrow over [body], which gets the room the bars take; for a page
  * whose list needs that room before it is laid out (a drag scrolls the list when it nears the bars).
+ * The bar is capped and centred with the list ([PageBar]), so on a tablet the arrow sits over the
+ * rows' start and the title over their text, not at the screen's edge.
  */
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun SettingsScaffold(
     title: String,
@@ -60,7 +59,8 @@ internal fun SettingsScaffold(
 ) {
     Scaffold(
         topBar = {
-            TopAppBar(
+            PageBar(
+                maxWidth = MaxContentWidth,
                 title = { Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                 navigationIcon = {
                     IconButton(onClick = onBack) {
@@ -79,10 +79,10 @@ internal fun SettingsList(
     state: LazyListState,
     content: LazyListScope.() -> Unit,
 ) {
-    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
+    PageColumnBox(barsPadding) { columnPadding ->
         LazyColumn(
             state = state,
-            contentPadding = barsPadding,
+            contentPadding = columnPadding,
             modifier = Modifier.widthIn(max = MaxContentWidth).fillMaxWidth(),
             content = content,
         )
