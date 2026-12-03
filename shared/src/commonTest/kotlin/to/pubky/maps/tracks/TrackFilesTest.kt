@@ -20,7 +20,35 @@ class TrackFilesTest {
     private val unnamed =
         """<gpx><trk><trkseg><trkpt lat="1" lon="1"/><trkpt lat="1.01" lon="1"/></trkseg></trk></gpx>"""
 
-    private fun TestScope.files(reader: TrackReader) = TrackFiles(reader, backgroundScope, parsing = StandardTestDispatcher(testScheduler))
+    private fun TestScope.files(
+        kept: KeptTrackStore? = null,
+        reader: TrackReader,
+    ) = TrackFiles(reader, backgroundScope, parsing = StandardTestDispatcher(testScheduler), kept = kept)
+
+    /** The phone's kept file, in memory; [reading] and [writing] hold a read or a write back until completed. */
+    private class FakeKept(
+        var file: TrackFile.Read? = null,
+        val reading: CompletableDeferred<Unit> = CompletableDeferred(Unit),
+        val failing: Boolean = false,
+        val writing: CompletableDeferred<Unit> = CompletableDeferred(Unit),
+    ) : KeptTrackStore {
+        override suspend fun read(): TrackFile.Read? {
+            reading.await()
+            if (failing) throw IllegalStateException("disk gone")
+            return file
+        }
+
+        override suspend fun keep(file: TrackFile.Read) {
+            writing.await()
+            if (failing) throw IllegalStateException("disk full")
+            this.file = file
+        }
+
+        override suspend fun forget() {
+            if (failing) throw IllegalStateException("disk gone")
+            file = null
+        }
+    }
 
     @Test
     fun anOpenedFileShowsItsTrackUntilClosed() =
@@ -160,5 +188,146 @@ class TrackFilesTest {
             files.open("content://b") { shown++ }
             runCurrent()
             assertEquals(1, shown)
+        }
+
+    @Test
+    fun theTrackShownIsKeptAndShownAgainInTheNextRunWithoutAFit() =
+        runTest(StandardTestDispatcher()) {
+            val kept = FakeKept()
+            val first = files(kept) { TrackFile.Read("ride.gpx", unnamed) }
+            first.showKept()
+            first.open("content://a")
+            runCurrent()
+            assertEquals(TrackFile.Read("ride.gpx", unnamed), kept.file)
+
+            val next = files(kept) { error("no file opened in this run") }
+            next.showKept()
+            runCurrent()
+            val shown = assertNotNull(next.state.value)
+            assertEquals("ride", shown.title)
+            assertEquals(1, shown.track.lines.size)
+            assertEquals(OpenTrack.KEPT, shown.openedAt)
+        }
+
+    @Test
+    fun closingTheTrackDeletesTheKeptFile() =
+        runTest(StandardTestDispatcher()) {
+            val kept = FakeKept(TrackFile.Read(null, gpx))
+            val files = files(kept) { TrackFile.Read(null, gpx) }
+            files.showKept()
+            runCurrent()
+            assertNotNull(files.state.value)
+            files.close()
+            runCurrent()
+            assertNull(kept.file)
+            assertNull(files.state.value)
+        }
+
+    @Test
+    fun aFileOpenedWhileTheKeptTrackIsReadIsShownAndKept() =
+        runTest(StandardTestDispatcher()) {
+            val reading = CompletableDeferred<Unit>()
+            val opening = CompletableDeferred<Unit>()
+            val kept = FakeKept(TrackFile.Read("old.gpx", unnamed), reading)
+            val files =
+                files(kept) {
+                    opening.await()
+                    TrackFile.Read("new.gpx", unnamed)
+                }
+            files.showKept()
+            runCurrent()
+            files.open("content://new")
+            reading.complete(Unit)
+            runCurrent()
+            // The kept track does not show while the file the user opened is still being read.
+            assertNull(files.state.value)
+            opening.complete(Unit)
+            runCurrent()
+            assertEquals("new", files.state.value?.title)
+            assertEquals(1, files.state.value?.openedAt)
+            assertEquals("new.gpx", kept.file?.name)
+        }
+
+    @Test
+    fun aFileThatShowsNothingAtTheStartLeavesTheKeptTrack() =
+        runTest(StandardTestDispatcher()) {
+            val reading = CompletableDeferred<Unit>()
+            val kept = FakeKept(TrackFile.Read("old.gpx", unnamed), reading)
+            val files = files(kept) { TrackFile.Read("page.html", "<html></html>") }
+            files.showKept()
+            runCurrent()
+            val message = async { files.messages.first() }
+            files.open("content://page")
+            runCurrent()
+            reading.complete(Unit)
+            runCurrent()
+            assertEquals(TrackFiles.NO_TRACK, message.await())
+            assertEquals("old", files.state.value?.title)
+            assertEquals(OpenTrack.KEPT, files.state.value?.openedAt)
+            assertEquals("old.gpx", kept.file?.name)
+        }
+
+    @Test
+    fun aTrackClosedThenAFileThatShowsNothingDoesNotBringTheKeptOneBack() =
+        runTest(StandardTestDispatcher()) {
+            val kept = FakeKept(TrackFile.Read("old.gpx", unnamed))
+            val files = files(kept) { TrackFile.Read("page.html", "<html></html>") }
+            files.showKept()
+            runCurrent()
+            files.close()
+            files.open("content://page")
+            runCurrent()
+            assertNull(files.state.value)
+            assertNull(kept.file)
+        }
+
+    @Test
+    fun aStoreThatFailsLeavesTheTrackShownForTheRun() =
+        runTest(StandardTestDispatcher()) {
+            val files = files(FakeKept(failing = true)) { TrackFile.Read(null, gpx) }
+            files.showKept()
+            files.open("content://a")
+            runCurrent()
+            assertEquals("Ride", files.state.value?.title)
+            files.close()
+            runCurrent()
+            // A failure in the background scope would fail the test as it ends.
+            assertNull(files.state.value)
+        }
+
+    @Test
+    fun aNewerFileDoesNotStopTheWriteOfTheTrackShown() =
+        runTest(StandardTestDispatcher()) {
+            val reading = CompletableDeferred<Unit>()
+            val kept = FakeKept(TrackFile.Read("old.gpx", unnamed), reading)
+            var answer = TrackFile.Read("new.gpx", unnamed)
+            val files = files(kept) { answer }
+            // The kept file is still being read, so the write of the file opened waits for it.
+            files.showKept()
+            runCurrent()
+            files.open("content://new")
+            runCurrent()
+            answer = TrackFile.Read("page.html", "<html></html>")
+            files.open("content://page")
+            runCurrent()
+            reading.complete(Unit)
+            runCurrent()
+            assertEquals("new", files.state.value?.title)
+            assertEquals("new.gpx", kept.file?.name)
+        }
+
+    @Test
+    fun closingWhileTheTrackIsStillWrittenDeletesItAfterTheWrite() =
+        runTest(StandardTestDispatcher()) {
+            val writing = CompletableDeferred<Unit>()
+            val kept = FakeKept(writing = writing)
+            val files = files(kept) { TrackFile.Read("ride.gpx", gpx) }
+            files.open("content://a")
+            runCurrent()
+            files.close()
+            runCurrent()
+            writing.complete(Unit)
+            runCurrent()
+            assertNull(kept.file)
         }
 }

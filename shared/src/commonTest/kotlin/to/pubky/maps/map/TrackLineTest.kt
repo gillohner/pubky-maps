@@ -5,6 +5,7 @@ import androidx.compose.ui.unit.dp
 import kotlinx.serialization.json.jsonPrimitive
 import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.place.PlaceSource
+import to.pubky.maps.tracks.OpenTrack
 import to.pubky.maps.tracks.Track
 import to.pubky.maps.tracks.Waypoint
 import to.pubky.maps.tracks.closeLabel
@@ -147,6 +148,16 @@ class TrackLineTest {
         // Back from Settings, or the activity recreated: the same opening.
         assertEquals(TrackFit(now = false, fittedAt = 1), trackFit(openedAt = 1, fittedAt = 1))
         assertEquals(TrackFit(now = true, fittedAt = 2), trackFit(openedAt = 2, fittedAt = 1))
+    }
+
+    @Test
+    fun aTrackKeptFromAnEarlierRunIsNotFitted() {
+        // The activity kept "3 fitted" over the process being stopped; the new run shows the kept track.
+        val kept = trackFit(openedAt = OpenTrack.KEPT, fittedAt = 3)
+        assertEquals(TrackFit(now = false, fittedAt = 0), kept)
+        assertEquals(TrackFit(now = false, fittedAt = 0), trackFit(openedAt = OpenTrack.KEPT, fittedAt = 0))
+        // A file opened after it is fitted.
+        assertEquals(TrackFit(now = true, fittedAt = 1), trackFit(openedAt = 1, fittedAt = kept.fittedAt))
     }
 
     @Test

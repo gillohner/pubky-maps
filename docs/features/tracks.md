@@ -30,7 +30,10 @@ a ride a friend sent, a route planned on a website, the places of a trip.
   the file's name without `.gpx`, else "Track" ("Waypoints" for a file of waypoints only).
 - A place you tap, a search or directions show over the track; the track's card comes back when they
   close. The line stays until you close the track or open another file.
-- The track is not kept: it is gone after the app is closed by the phone or by you.
+- The track stays on the phone until you close it or open another file: after the app was closed
+  (by you or by the phone) it shows again with its card, and the map stays where you left it. A file
+  opened as the app starts shows instead; one that shows nothing leaves the kept track. The track is
+  never sent anywhere and is not in an Android backup.
 
 ## What is read
 
@@ -49,7 +52,7 @@ a ride a friend sent, a route planned on a website, the places of a trip.
 ## Code
 
 - `shared/src/commonMain/kotlin/to/pubky/maps/tracks/`: `Gpx.kt` (the reader), `TrackFiles.kt` (the
-  track shown, its messages), `TrackCard.kt`.
+  track shown, its messages), `KeptTrack.kt` (the track kept on the phone), `TrackCard.kt`.
 - `shared/src/commonMain/kotlin/to/pubky/maps/map/TrackLine.kt`: the line on the map and its fit;
   `TrackWaypoints.kt`: the waypoints' badges and the page a tap opens.
 - `androidApp/src/main/kotlin/to/pubky/maps/android/tracks/AndroidTrackReader.kt` reads the file;

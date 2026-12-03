@@ -3,8 +3,10 @@ package to.pubky.maps.tracks
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
 import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
@@ -14,6 +16,8 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
 /** What reading a file another app handed over gave. */
@@ -41,19 +45,30 @@ data class OpenTrack(
     val track: Track,
     /** Its name, else the file's name without `.gpx`, else "Track" ("Waypoints" for a file of waypoints only). */
     val title: String,
-    /** Changes with every track opened: the map fits each one once, also the same file opened again. */
+    /**
+     * Changes with every track opened: the map fits each one once, also the same file opened again.
+     * [KEPT] for a track shown again from the phone, which the map does not fit.
+     */
     val openedAt: Int,
-)
+) {
+    companion object {
+        /** The [openedAt] of a track kept from an earlier run: shown where the user left the map. */
+        const val KEPT = 0
+    }
+}
 
 /**
  * Opens the GPX files other apps hand to Pubky Maps, one at a time: the track shows on the map until
  * the user closes it or opens another. A newer file replaces one still being read. Lives as long as
- * the app process, so the track survives the activity being recreated; it is not kept on the phone.
+ * the app process, so the track survives the activity being recreated; with [kept], the file of the
+ * track shown is kept on the phone until it is closed, and [showKept] shows it again in a new run.
+ * Call it from [scope]'s one thread, as the other functions.
  */
 class TrackFiles(
     private val reader: TrackReader,
     private val scope: CoroutineScope,
     private val parsing: CoroutineDispatcher = Dispatchers.Default,
+    private val kept: KeptTrackStore? = null,
 ) {
     private val _state = MutableStateFlow<OpenTrack?>(null)
 
@@ -69,6 +84,31 @@ class TrackFiles(
     private var job: Job? = null
     private var opened = 0
 
+    /** Files opened and tracks closed so far: a kept track read after one of them does not cover it. */
+    private var asked = 0
+
+    /** The kept track [showKept] is reading, while a file being opened may still fall back to it. */
+    private var keptTrack: Deferred<OpenTrack?>? = null
+
+    // Keeps the writes and deletes of the kept file in the order they were asked.
+    private val keeping = Mutex()
+
+    /**
+     * Shows the track kept on the phone from an earlier run, with its card but without moving the map,
+     * unless a file was opened or the track closed in the meantime. A file opened meanwhile that shows
+     * nothing leaves the kept track to show.
+     */
+    fun showKept() {
+        val store = kept ?: return
+        val askedBefore = asked
+        val reading = scope.async { readKept(store) }
+        keptTrack = reading
+        scope.launch {
+            val track = reading.await() ?: return@launch
+            if (asked == askedBefore && _state.value == null) _state.value = track
+        }
+    }
+
     /**
      * Reads the file at [uri] and shows its track, calling [onShown] first; says why when there is
      * none to show, and then leaves what is open as it is.
@@ -78,6 +118,7 @@ class TrackFiles(
         onShown: () -> Unit = {},
     ) {
         job?.cancel()
+        asked++
         job =
             scope.launch {
                 val message =
@@ -89,7 +130,9 @@ class TrackFiles(
                             } else {
                                 opened++
                                 onShown()
+                                keptTrack = null
                                 _state.value = OpenTrack(track, titleOf(track, file.name), opened)
+                                keep(file)
                                 null
                             }
                         }
@@ -102,16 +145,48 @@ class TrackFiles(
                             UNREADABLE
                         }
                     }
-                // The track shown before stays: the file the user picked shows nothing new.
+                // The track shown before stays: the file the user picked shows nothing new. At the
+                // start of a run, that is the kept one.
                 message?.let(_messages::trySend)
+                if (message != null && _state.value == null) keptTrack?.await()?.let { _state.value = it }
             }
     }
 
-    /** Closes the track: the map no longer draws it. */
+    /** Closes the track: the map no longer draws it, and it is no longer kept on the phone. */
     fun close() {
         job?.cancel()
+        asked++
+        keptTrack = null
         _state.update { null }
+        val store = kept ?: return
+        scope.launch { keeping.withLock { ignoringFailure { store.forget() } } }
     }
+
+    /**
+     * Keeps [file] on the phone as the track shown; a file that cannot be written still shows, for
+     * this run. Not part of the opening's job: a newer file cancels that, and must not take the write
+     * of the one shown with it. The lock keeps writes and deletes in the order asked.
+     */
+    private fun keep(file: TrackFile.Read) {
+        val store = kept ?: return
+        scope.launch { keeping.withLock { ignoringFailure { store.keep(file) } } }
+    }
+
+    private suspend fun readKept(store: KeptTrackStore): OpenTrack? {
+        val file = keeping.withLock { ignoringFailure { store.read() } } ?: return null
+        val track = withContext(parsing) { Gpx.read(file.text) } ?: return null
+        return OpenTrack(track, titleOf(track, file.name), OpenTrack.KEPT)
+    }
+
+    /** [block]'s answer, or null when it failed: the phone's storage must never crash the app. */
+    private suspend fun <T> ignoringFailure(block: suspend () -> T): T? =
+        try {
+            block()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            null
+        }
 
     private suspend fun read(uri: String): TrackFile =
         try {

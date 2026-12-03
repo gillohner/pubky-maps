@@ -51,6 +51,7 @@ import to.pubky.maps.search.openingHours
 import to.pubky.maps.status.ServiceHealth
 import to.pubky.maps.status.ServicePart
 import to.pubky.maps.tracks.TrackFiles
+import to.pubky.maps.tracks.androidKeptTrackStore
 import to.pubky.maps.update.UpdateController
 import to.pubky.maps.write.PlaceCards
 import to.pubky.maps.write.WriteController
@@ -144,10 +145,17 @@ class PubkyMapsApplication : Application() {
             if (reachable) serviceHealth.recovered(ServicePart.Pinakes) else serviceHealth.failed(ServicePart.Pinakes)
         }
 
-    /** The track of a GPX file another app sent; kept for the whole process like the map's other state, never on the phone. */
+    /**
+     * The track of a GPX file another app sent; kept for the whole process like the map's other state,
+     * and on the phone until it is closed, so the first use in a run shows it again.
+     */
     val tracks: TrackFiles by lazy {
         // Lazy: the content resolver is there only once the application is attached.
-        TrackFiles(AndroidTrackReader(contentResolver), CoroutineScope(scope.coroutineContext + Dispatchers.Main.immediate))
+        TrackFiles(
+            AndroidTrackReader(contentResolver),
+            CoroutineScope(scope.coroutineContext + Dispatchers.Main.immediate),
+            kept = androidKeptTrackStore(this),
+        ).also { it.showKept() }
     }
 
     lateinit var account: AccountUi
