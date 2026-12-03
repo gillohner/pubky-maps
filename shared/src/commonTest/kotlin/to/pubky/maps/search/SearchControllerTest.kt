@@ -18,6 +18,7 @@ import to.pubky.maps.place.PlaceRef
 import to.pubky.maps.place.PlaceSource
 import to.pubky.maps.status.ServiceHealth
 import to.pubky.maps.status.ServicePart
+import kotlin.math.abs
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -439,6 +440,27 @@ class SearchControllerTest {
                     .single()
                     .place.source,
             )
+        }
+
+    @Test
+    fun degreesMinutesAndSecondsBeingTypedShowNoOtherPoint() =
+        runTest {
+            val c = controller()
+            c.startEditing()
+            val typed = "47° 22' 12.5\" N, 8° 32' 4\" E"
+            // The latitudes shown on the way: "47° 22" is no point at 47, 22, "47°" none at 4, 7.
+            val shown = mutableListOf<Double>()
+            for (i in 1..typed.length) {
+                c.onQueryChange(typed.take(i), area)
+                advanceTimeBy(1_000)
+                c.state.value.results
+                    .singleOrNull { it.place.source == PlaceSource.Coordinates }
+                    ?.let { shown += it.place.point!!.lat }
+            }
+            advanceUntilIdle()
+            assertEquals(emptyList<String>(), search.photonQueries)
+            assertTrue(shown.isNotEmpty())
+            assertEquals(emptyList(), shown.filter { abs(it - 47.370139) > 1e-4 })
         }
 
     @Test

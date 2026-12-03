@@ -39,6 +39,7 @@ class GeoInputTest {
                 "N 47.37 E 8.54",
                 "47°22'N 8°32'E",
                 "47°22'12.5\"N 8°32'4\"E",
+                "47° 22' 12.5\" N, 8° 32' 4\" E",
                 "8FVC9G8F+6X",
                 "9G8F+6X",
                 "9G8F+6XQ",
@@ -212,6 +213,48 @@ class GeoInputTest {
         assertNear(GeoPoint(-33.856667, 151.215), point("33° 51.4' S, 151° 12.9' E"))
         assertNear(GeoPoint(47.37, 8.54), point("47.37° 8.54°"))
         assertNull(point("47°61'N 8°32'E"))
+    }
+
+    @Test
+    fun theStartOfDegreesMinutesAndSecondsReadsNoOtherPoint() {
+        val points =
+            listOf(
+                "47°22'12.5\"N 8°32'4\"E",
+                "47° 22' 12.5\" N, 8° 32' 4\" E",
+                "33° 51' 24\" S 151° 12' 54\" E",
+                "47°22'N 8°32'E",
+            )
+        for (typed in points) {
+            // Up to its hemisphere letter the first coordinate is not whole: its next number is
+            // its minutes or seconds ("47° 22" is 47°22', not 47, 22).
+            val firstEnd = typed.indexOfFirst { it == 'N' || it == 'S' }
+            val read = (1 until firstEnd).map { typed.take(it) }.filter { parseGeoInput(it) != null }
+            assertEquals(emptyList(), read, typed)
+        }
+        // Its minutes or seconds still being typed are no longitude.
+        assertNull(point("47°22'1"))
+        assertNull(point("47° 22"))
+        // A second coordinate in the same form, a hemisphere letter or a separator end the first one.
+        assertNear(GeoPoint(47.366667, 8.533333), point("47°22' 8°32'"))
+        assertNear(GeoPoint(47.0, 8.0), point("47° 8°"))
+        assertNear(GeoPoint(47.366667, 8.0), point("47°22'N 8"))
+        assertNear(GeoPoint(47.366667, 8.0), point("47°22', 8"))
+        assertNear(GeoPoint(47.37, 8.0), point("47°22'12\" 8"))
+        assertNear(GeoPoint(47.37, 8.54), point("47.37° 8.54"))
+        assertNear(GeoPoint(47.366667, 8.54), point("47°22' 8.54E"))
+        // A number that cannot be minutes or seconds: signed, or 3 digits before its decimals.
+        assertNear(GeoPoint(47.0, -8.0), point("47° -8"))
+        assertNear(GeoPoint(47.366667, -8.54), point("47°22' -8.54"))
+        assertNear(GeoPoint(-33.0, 151.0), point("-33° 151"))
+    }
+
+    @Test
+    fun twoNumbersThatTouchAreNoCoordinates() {
+        // One number with a second decimal point is not split into two coordinates.
+        assertNull(point("47.37698.54"))
+        assertNull(point("12.34.5"))
+        // A sign starts the second one.
+        assertEquals(GeoPoint(47.37, -8.54), point("47.37-8.54"))
     }
 
     @Test
