@@ -1,5 +1,6 @@
 package to.pubky.maps.offline
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -33,6 +34,7 @@ import to.pubky.maps.update.formatMegabytes
 /**
  * Offline maps: the areas downloaded to the phone, each with its state and size, a way to download
  * another (it opens the area picker on the map), to pause and continue a download and to delete one.
+ * Tapping an area shows it on the map ([onShow]), as Google Maps, CoMaps and OsmAnd do.
  */
 @Composable
 fun OfflineMapsScreen(
@@ -43,6 +45,7 @@ fun OfflineMapsScreen(
     onBack: () -> Unit,
     onPause: (String) -> Unit = {},
     problem: String? = null,
+    onShow: (String) -> Unit = {},
 ) {
     var deleting by rememberSaveable { mutableStateOf<String?>(null) }
     SettingsPage(title = "Offline maps", onBack = onBack) {
@@ -89,7 +92,13 @@ fun OfflineMapsScreen(
                 }
                 state.maps.forEach { map ->
                     item(key = map.id) {
-                        OfflineMapRow(map, onPause = { onPause(map.id) }, onResume = { onResume(map.id) }, onDelete = { deleting = map.id })
+                        OfflineMapRow(
+                            map,
+                            onShow = { onShow(map.id) }.takeIf { map.bounds != null },
+                            onPause = { onPause(map.id) },
+                            onResume = { onResume(map.id) },
+                            onDelete = { deleting = map.id },
+                        )
                     }
                 }
             }
@@ -115,12 +124,16 @@ fun OfflineMapsScreen(
 @Composable
 private fun OfflineMapRow(
     map: OfflineMap,
+    /** Null when the map's area is not known (MapLibre lost it): the row then takes no tap. */
+    onShow: (() -> Unit)?,
     onPause: () -> Unit,
     onResume: () -> Unit,
     onDelete: () -> Unit,
 ) {
     val status = map.status
     ListItem(
+        // The row's own buttons (Pause, Resume, Delete) keep their taps.
+        modifier = if (onShow != null) Modifier.clickable(onClickLabel = "Show on map", onClick = onShow) else Modifier,
         headlineContent = { Text(map.name) },
         supportingContent = {
             Column {

@@ -510,6 +510,12 @@ private fun AppNavigation(
                     onDelete = offline::delete,
                     onBack = back,
                     problem = problem,
+                    // The map frames the area (MapRoute); search closes, as for a place opened from Bookmarks.
+                    onShow = { id ->
+                        offline.show(id)
+                        search?.controller?.close()
+                        navController.popBackStack(MapDestination, inclusive = false)
+                    },
                 )
             }
         }

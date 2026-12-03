@@ -13,6 +13,7 @@ Format and how to add one: [README](README.md). Offline search is in [Search](se
 - 2026-11-26 **A new area is named after the most important place the map labels in the frame (city before town before village and so on), else "Map around <centre>".** Rows of coordinates cannot be told apart; the name is read from the drawn map, so it works offline and needs no server. (Replaces: always "Map around <centre>".)
 - 2026-11-26 **After Download, the Offline maps page opens to show the progress.** Google Maps does the same, and the progress is what you want to see next.
 - 2026-11-26 **The download client is made by the first request, not at app start.** The provider only loads requests while a download runs, and start time is not lost in `onCreate`.
+- 2026-12-03 **A tap on an area's row in Offline maps goes back to the map and frames that area (search and an open place close), above a track's card when one is open; its buttons keep their taps, and a row whose area MapLibre lost takes none.** Google Maps (View), CoMaps (Show on map) and OsmAnd all open a downloaded map on the map; before, the row did nothing and the user had to find the area by hand. The map only moves, as in CoMaps and OsmAnd, without an outline of the area: the frame fills the map.
 
 ## Updates
 
