@@ -58,6 +58,7 @@ val PlaceRefSaver: Saver<PlaceRef?, Any> =
                     place.address,
                     place.category,
                     place.locality,
+                    place.description,
                 )
             }
         },
@@ -79,6 +80,7 @@ val PlaceRefSaver: Saver<PlaceRef?, Any> =
                     address = saved[8] as? String,
                     category = saved[9] as? String,
                     locality = saved.getOrNull(10) as? String,
+                    description = saved.getOrNull(11) as? String,
                 )
             }
         },

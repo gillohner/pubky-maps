@@ -59,8 +59,8 @@ private const val GLYPH_SCALE = 0.55f
 
 /**
  * The page a waypoint's pin opens: a point of the file, named as the file names it, else by its
- * coordinates; [PlaceSource.Coordinates] as a dropped pin, so it is asked of no server (a file can
- * mark someone's home), and Directions route to it.
+ * coordinates, with the file's description of it; [PlaceSource.Coordinates] as a dropped pin, so it
+ * is asked of no server (a file can mark someone's home), and Directions route to it.
  */
 fun waypointPlace(waypoint: Waypoint): PlaceRef =
     PlaceRef(
@@ -70,6 +70,7 @@ fun waypointPlace(waypoint: Waypoint): PlaceRef =
         osm = null,
         source = PlaceSource.Coordinates,
         category = WAYPOINT,
+        description = waypoint.description,
     )
 
 /** What the page of a track's start says the place is, where a place's kind goes. */

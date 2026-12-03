@@ -37,6 +37,7 @@ import to.pubky.maps.map.MapScreen
 import to.pubky.maps.map.PlacePageSlot
 import to.pubky.maps.map.droppedPin
 import to.pubky.maps.map.routeCredits
+import to.pubky.maps.map.waypointPlace
 import to.pubky.maps.place.AlsoOnLink
 import to.pubky.maps.place.KeptDetails
 import to.pubky.maps.place.LocalRemoteImage
@@ -69,13 +70,14 @@ import to.pubky.maps.routing.RouteStatus
 import to.pubky.maps.routing.RouteStep
 import to.pubky.maps.routing.TravelMode
 import to.pubky.maps.routing.Turn
+import to.pubky.maps.tracks.Waypoint
 
 /**
  * Screenshots of the place page (phone 412x915 dp, tablet 1280x800 dp, light and dark): a place with
  * everything (Pinakes card with photo and OSM details, Pubky tags with the user's own, photos, posts,
  * lists, Also on), a sparse place (a Photon address only), one still loading, one shown offline
- * from the cache, and a pin dropped by a long-press. Photos are grey: images load over the network,
- * which the tests do not use.
+ * from the cache, a pin dropped by a long-press and a GPX file's waypoint with its description.
+ * Photos are grey: images load over the network, which the tests do not use.
  */
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
@@ -313,6 +315,21 @@ class PlaceScreenshotTest {
             place = droppedPin(47.38143, 8.56922),
             loading = emptySet(),
             locality = "Fluntern, Zürich",
+        )
+
+    /** A waypoint of a GPX file opened in the app: its name and its description from the file, no server asked. */
+    private val waypointPage =
+        PlacePageState(
+            place =
+                waypointPlace(
+                    Waypoint(
+                        "Uto Kulm",
+                        GeoPoint(47.3497, 8.4914),
+                        "Summit of the Uetliberg, 869 m. The lookout tower is open every day; the restaurant has a " +
+                            "terrace with a view over the lake and the Alps.\nTrain back from Uetliberg station, 10 minutes down.",
+                    ),
+                ),
+            loading = emptySet(),
         )
 
     private val actions =
@@ -854,6 +871,18 @@ class PlaceScreenshotTest {
 
     @Test
     fun droppedPinHalfPhoneLight() = capture("place-dropped-pin-half", Device.Phone, dark = false) { Page(droppedPinPage) }
+
+    @Test
+    fun waypointPhoneLight() = capture("place-waypoint", Device.Phone, dark = false) { Page(waypointPage) }
+
+    @Test
+    fun waypointPhoneDark() = capture("place-waypoint", Device.Phone, dark = true) { Page(waypointPage) }
+
+    @Test
+    fun waypointTabletLight() = capture("place-waypoint", Device.Tablet, dark = false) { Page(waypointPage) }
+
+    @Test
+    fun waypointTabletDark() = capture("place-waypoint", Device.Tablet, dark = true) { Page(waypointPage) }
 
     @Test
     fun offlinePhoneLight() = capture("place-offline", Device.Phone, dark = false) { Page(offline) }
