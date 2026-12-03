@@ -75,6 +75,8 @@ data class SavedScreenState(
     val names: Map<String, String> = emptyMap(),
     /** What and where places are ([SavedRow.summary]), for collection entries. */
     val summaries: Map<String, String> = emptyMap(),
+    /** Where places are ([OwnData.points]), for collection entries ([collectionPoint]). */
+    val points: Map<String, GeoPoint> = emptyMap(),
     /** The homeserver is being read again. */
     val refreshing: Boolean = false,
     /** Signed in: bookmarks and collections on the homeserver are shown too. */
@@ -91,7 +93,8 @@ private val MaxSavedWidth = 720.dp
  * so a long run of bookmarks never pushes the collections off the screen. A tap on a collection opens
  * its own page ([CollectionPage]); back (the arrow or the system back) returns here.
  * A tap on a place opens it on the map, with the name its row shows. [onShareFile] hands the
- * Bookmarked places to another app as a GPX file ([bookmarksGpx]); null where the app cannot share files.
+ * Bookmarked places or the open collection to another app as a GPX file ([bookmarksGpx],
+ * [collectionGpx]); null where the app cannot share files.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -141,7 +144,25 @@ fun SavedScreen(
     }
     val snackbars = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
-    val shareFile = onShareFile.takeIf { bookmarksOpen && open == null && state.places.any { it.point != null } }
+    // A message about one page's file ("… in this collection …") is not about the next page.
+    LaunchedEffect(openList, bookmarksOpen) { snackbars.currentSnackbarData?.dismiss() }
+    // The open page's places as a file, and what the message after the share says; null on the
+    // overview, which lists collections too, and where no place has a point.
+    val share: (() -> PlacesGpx?)? =
+        when {
+            open != null && open.items.any { collectionPoint(it, open, state) != null } -> {
+                { collectionGpx(open, state) }
+            }
+
+            open == null && bookmarksOpen && state.places.any { it.point != null } -> {
+                { bookmarksGpx(state.places) }
+            }
+
+            else -> {
+                null
+            }
+        }
+    val shareFile = onShareFile.takeIf { share != null }
     Scaffold(
         snackbarHost = { SnackbarHost(snackbars) },
         topBar = {
@@ -170,14 +191,15 @@ fun SavedScreen(
                 actions = {
                     // The route card's GPX icon, as OsmAnd and CoMaps export a favourites group as a file
                     // from its list: the places for another map app, a watch or a GPS unit. Only on the
-                    // Bookmarked places page, and only when a place has a point: a control is shown only
-                    // when it works.
-                    if (shareFile != null) {
+                    // Bookmarked places page and a collection's, and only when a place has a point: a
+                    // control is shown only when it works.
+                    if (shareFile != null && share != null) {
                         IconButton(onClick = {
                             // Written on the tap, not on each recomposition: a few hundred waypoints at most.
-                            val gpx = bookmarksGpx(state.places) ?: return@IconButton
+                            val gpx = share() ?: return@IconButton
                             shareFile(gpx.file)
-                            bookmarksLeftOutText(gpx.leftOut)?.let { text ->
+                            val leftOut = if (open != null) collectionLeftOutText(gpx.leftOut) else bookmarksLeftOutText(gpx.leftOut)
+                            leftOut?.let { text ->
                                 // Until dismissed: the share sheet covers it and the user may be in
                                 // the other app for a while, so a timed one would be gone unseen.
                                 scope.launch {
@@ -186,7 +208,10 @@ fun SavedScreen(
                                 }
                             }
                         }) {
-                            Icon(AppIcons.ExportFile, contentDescription = "Share bookmarks as GPX file")
+                            Icon(
+                                AppIcons.ExportFile,
+                                contentDescription = if (open != null) "Share collection as GPX file" else "Share bookmarks as GPX file",
+                            )
                         }
                     }
                 },
@@ -348,7 +373,6 @@ private fun CollectionPage(
     padding: PaddingValues,
     onOpen: (place: String, name: String?) -> Unit,
 ) {
-    val points = state.places.mapNotNull { row -> row.point?.let { row.place to it } }.toMap()
     val names = list.items.associateWith { list.names[it] ?: state.names[it] }
     val entriesToTellApart = rowsToTellApart(list.items.map { RowText(it, names[it], state.summaries[it]) })
     LazyColumn(contentPadding = padding, modifier = Modifier.widthIn(max = MaxSavedWidth).fillMaxWidth()) {
@@ -369,7 +393,11 @@ private fun CollectionPage(
         itemsIndexed(list.items, key = { index, _ -> "item:$index" }) { _, place ->
             val name = names[place]
             val summary = state.summaries[place]
-            val where = whereText(place, points[place]).takeIf { RowText(place, name, summary).key() in entriesToTellApart }
+            val where =
+                whereText(place, collectionPoint(place, list, state)).takeIf {
+                    RowText(place, name, summary).key() in
+                        entriesToTellApart
+                }
             val line = savedLine(summary, where)
             ListItem(
                 headlineContent = { Text(name ?: placeText(place), maxLines = ROW_LINES, overflow = TextOverflow.Ellipsis) },

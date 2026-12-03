@@ -1,6 +1,9 @@
 package to.pubky.maps.links
 
-/** A WGS84 point. */
+import kotlinx.serialization.Serializable
+
+/** A WGS84 point. Serializable for the places of a collection kept on this phone ([to.pubky.maps.write.OwnList.points]). */
+@Serializable
 data class GeoPoint(
     val lat: Double,
     val lon: Double,

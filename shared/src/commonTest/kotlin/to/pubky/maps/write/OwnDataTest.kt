@@ -186,6 +186,45 @@ class OwnDataTest {
     }
 
     @Test
+    fun thePointsAreThePhonesBookmarksAndSignedInTheAccountsByTheCoresSpelling() {
+        val lake = GeoPoint(47.3, 8.5)
+        val schober = GeoPoint(47.37171, 8.54513)
+        val phone =
+            PhoneData(
+                saved = listOf(PhoneSaved("geo:1,2", null, 5, point = lake)),
+                lists =
+                    listOf(
+                        OwnList(
+                            "phone:1",
+                            Kept.Phone,
+                            "Picnic",
+                            listOf("https://osm.org/node/1"),
+                            points =
+                                mapOf("https://osm.org/node/1" to schober),
+                        ),
+                    ),
+            )
+        val own = data(phone = phone, points = mapOf(GOOGLE to GeoPoint(46.0, 7.0)))
+        assertEquals(mapOf("geo:1,2" to lake, GOOGLE to GeoPoint(46.0, 7.0)), own.points)
+        // A phone collection's own points, under the core's spelling of its places.
+        assertEquals(mapOf(OSM to schober), own.lists.single().points)
+
+        val signedOut =
+            ownData(
+                viewer = null,
+                cached = null,
+                lists = emptyList(),
+                phone = phone,
+                queue = emptyList(),
+                confirmed = emptyList(),
+                labels = emptyMap(),
+                points = mapOf(GOOGLE to GeoPoint(46.0, 7.0)),
+                normalize = { it },
+            )
+        assertEquals(mapOf("geo:1,2" to lake), signedOut.points, "the account's points are not shown signed out")
+    }
+
+    @Test
     fun signedOutThereIsNoHomeserverDataButThePhonesStays() {
         val phone = PhoneData(saved = listOf(PhoneSaved("geo:1,2", null, 5)))
 

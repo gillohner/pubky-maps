@@ -99,6 +99,12 @@ data class OwnData(
     val pointPlaces: Set<String> = emptySet(),
     /** What and where the places the user wrote about are ([SavedEntry.summary]), by place as the core spells it. */
     val summaries: Map<String, String> = emptyMap(),
+    /**
+     * Where the places the user wrote about are, by place as the core spells it: the points kept with
+     * the bookmarks on this phone and, signed in, those kept for the account's places (a page opened,
+     * a write, a card read). A place in a collection on this phone has its own ([OwnList.points]).
+     */
+    val points: Map<String, GeoPoint> = emptyMap(),
 ) {
     /** What the user has about the place whose links are [links] (each spelled as the core stores it). */
     fun forPlace(links: Set<String>): OwnPlace {
@@ -189,7 +195,10 @@ internal fun ownData(
         saved["phone|$place"] =
             SavedEntry(place, Kept.Phone, it.name, point = it.point ?: geoLinkPoint(it.place), summary = it.summary)
     }
-    phone.lists.forEach { ownLists[it.uri] = it.copy(items = it.items.map(normalize)) }
+    phone.lists.forEach {
+        ownLists[it.uri] =
+            it.copy(items = it.items.map(normalize), points = it.points.mapKeys { (place, _) -> normalize(place) })
+    }
     if (signedIn) {
         cached.tags.forEach { tag ->
             val place = normalize(tag.place)
@@ -250,6 +259,9 @@ internal fun ownData(
         summaries =
             phone.saved.mapNotNull { saved -> saved.summary?.let { normalize(saved.place) to it } }.toMap() +
                 (if (signedIn) summaries else emptyMap()),
+        points =
+            phone.saved.mapNotNull { saved -> saved.point?.let { normalize(saved.place) to it } }.toMap() +
+                (if (signedIn) points else emptyMap()),
     )
 }
 

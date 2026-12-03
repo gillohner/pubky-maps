@@ -11,7 +11,8 @@ later.
 - See your Profile name, Tags and Bookmarks on the Account page, also offline.
 - On a place page: Bookmark, Tag, Post, Add photo, Add to collection.
 - Open the **Bookmarks** screen from the search page: your Bookmarked places and your Collections.
-- Share your Bookmarked places as a GPX file, for another map app, a watch or a GPS unit.
+- Share your Bookmarked places or a collection as a GPX file, for another map app, a watch or a GPS
+  unit.
 - See your Bookmarked places as purple badges on the map.
 
 ## Sign-in
@@ -180,20 +181,30 @@ The **Bookmarks** screen opens from the search page.
 ### Share as a GPX file
 
 The share-file button at the top of the Bookmarked places page (TalkBack: "Share bookmarks as GPX
-file") hands them to another app through Android's share sheet: OsmAnd, CoMaps, a watch's app, a
-message, a file.
+file") and of a collection's page ("Share collection as GPX file") hands its places to another app
+through Android's share sheet: OsmAnd, CoMaps, a watch's app, a message, a file.
 
 - The file is `Bookmarked places.gpx`: one GPX 1.1 waypoint per place, in the page's order, with the
   place's name (its link in words when it has none), its summary as the description and its web
   link, and OpenStreetMap's copyright in the file's metadata.
-- A place kept both on the phone and on the homeserver is one waypoint.
+- A collection's file is named after it (`Coffee in Zürich.gpx`) and has its description in the
+  file's metadata. Its places are named as the collection's page names them.
+- A place kept both on the phone and on the homeserver is one waypoint, as is a place a collection
+  holds twice.
 - A place whose point this phone does not know (Bookmarked on another device and not yet read here)
   is left out, and a message says how many until you dismiss it: "2 Bookmarked places are not in
-  the file: this phone does not know where they are."
+  the file: this phone does not know where they are." For a collection: "1 place in this collection
+  is not in the file: this phone does not know where it is."
+- This phone knows a place's point from its page: when you Bookmark it or add it to a collection, or
+  when you open it later. For a homeserver Bookmark or collection item it knows no name for, the app
+  takes the point from the place's Pinakes card (see [Naming your places](#naming-your-places)). A
+  collection item that already has a name here (added on another device, or named before collection
+  items kept points) gets its point only when you open its page.
+- A collection whose name leaves nothing for a file name (only dots) is `Collection.gpx`.
 - The file waits in the app's cache for the app you picked and is deleted after a day; a file that
   cannot be written (the phone's storage is full) says so.
-- The button shows only when a place has a point, and not on the Bookmarks overview or a collection's
-  page. At the largest font the page's title ends in "…" beside it.
+- The button shows only when a place has a point, and not on the Bookmarks overview. At the largest
+  font the page's title ends in "…" beside it.
 - The file is made on the phone; no server is asked.
 
 Left out of the Bookmarked places:
@@ -246,7 +257,8 @@ and collection item it knows no name for. So a Bookmark made on another device r
 
 - Not asked: a `geo:` point, or anything kept on the phone only.
 - Once per start, 50 at a time, at most 3 requests at once.
-- The app keeps the card's name, and a Bookmark's point for its badge.
+- The app keeps the card's name, a Bookmark's point for its badge, and a collection item's point for
+  the collection's GPX file.
 - A place a server answered with no name is not asked again for a week. That answer is stored with
   the account's data and deleted at sign-out. It is forgotten when you change the Pinakes server list,
   which asks those places again 2 s after the last edit.
@@ -296,8 +308,8 @@ Paths are under `shared/src/commonMain/kotlin/to/pubky/maps/` unless they start 
 - `account/WebPagePlaces.kt`, `account/AccountPlaces.kt`: web-page checks and naming places.
 - `write/WriteController.kt`, `write/PubkyWrites.kt`: writes and the outbox.
 - `write/TagPage.kt`, `write/PostPage.kt`, `write/PhotoPage.kt`, `write/ListPage.kt`: write pages.
-- `write/SavedScreen.kt`: the Bookmarks screen; `write/BookmarksGpx.kt`: the Bookmarked places as a
-  GPX file (`tracks/GpxWriter.kt`).
+- `write/SavedScreen.kt`: the Bookmarks screen; `write/PlacesGpx.kt`: the Bookmarked places or a
+  collection as a GPX file (`tracks/GpxWriter.kt`).
 - `androidApp/src/main/kotlin/to/pubky/maps/android/OutboxJob.kt`: the background job.
 
 ## Decisions

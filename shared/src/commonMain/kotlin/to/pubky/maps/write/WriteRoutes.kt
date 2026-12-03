@@ -234,7 +234,7 @@ fun ListRoute(
 /**
  * The Bookmarks page on the live [writes]; [onRefresh] reads the account again when it opens. [onOpen]
  * hears the point's page for a place saved from the page of a point of its own ([savedPagePoint]);
- * [onShareFile] hands the Bookmarked places to another app as a GPX file.
+ * [onShareFile] hands the Bookmarked places or a collection to another app as a GPX file.
  */
 @Composable
 fun SavedRoute(
@@ -270,6 +270,7 @@ fun SavedRoute(
                 take = own.take,
                 names = own.names,
                 summaries = own.summaries,
+                points = own.points,
                 refreshing = refreshing || own.listsLoading,
                 signedIn = signedIn,
             ),

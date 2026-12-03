@@ -71,7 +71,7 @@ in an Android backup.
 | `map-view.json` | The map's last view | Kept |
 | `recent-searches.json` | Recent searches | Kept |
 | `secrets/` | The session and a running sign-in, encrypted with an Android Keystore key | Session removed |
-| `account-cache.db` | The user's Profile name, Tags, Bookmarks and Collections; the names, points and summaries kept for homeserver Bookmarks; the outbox of writes; Pinakes' no-place and no-name answers (SQLDelight) | Deleted |
+| `account-cache.db` | The user's Profile name, Tags, Bookmarks and Collections; the names, points and summaries kept for homeserver Bookmarks and collection items; the outbox of writes; Pinakes' no-place and no-name answers (SQLDelight) | Deleted |
 | `outbox-photos/` | Photos waiting in the outbox | Deleted |
 | `phone-data.db` | What the user keeps on the phone only (Bookmarks, Collections) with their names, points and summaries; which `geo:` places were Bookmarked from a dropped pin or typed coordinates | Kept |
 | `place-cache.db` | What each place page showed, for reopening offline | Kept (own Tags and collections shown only to the account that saw them) |
@@ -84,7 +84,7 @@ in an Android backup.
 Other files:
 
 - `maplibre-copy.db` (in `cacheDir`): the copy of MapLibre's database the offline place index reads.
-- `shared/` (in `cacheDir`): files the app shared (a route's GPX, the Bookmarked places'), lent to the app picked through
+- `shared/` (in `cacheDir`): files the app shared (a route's GPX, the Bookmarked places', a collection's), lent to the app picked through
   `SharedFileProvider`; those over a day old are deleted at the next share.
 - SharedPreferences `updates` (`direct` flavour): a found update's signed feed file.
 
