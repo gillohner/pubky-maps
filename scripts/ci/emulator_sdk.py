@@ -56,7 +56,15 @@ def sdkmanager_path(android_home):
 
 def run_sdkmanager(args, stdin_text=None):
     """(exit code, output) of one sdkmanager run."""
-    done = subprocess.run(args, input=stdin_text, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    done = subprocess.run(
+        args,
+        input=stdin_text,
+        stdin=None if stdin_text is not None else subprocess.DEVNULL,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+        errors="replace",
+    )
     return done.returncode, done.stdout
 
 

@@ -206,12 +206,6 @@ with tempfile.TemporaryDirectory() as tmp:
     expect(code == 2, f"main with missing arguments: exit {code}")
 
 
-def env_value(text, name):
-    """A job's or workflow's `NAME: value`, the first one found."""
-    m = re.search(rf"(?m)^[ \t]+{re.escape(name)}:[ \t]*(\S+)", text)
-    return m.group(1) if m else None
-
-
 def text_of(step, name):
     return "\n".join(workflow.field(step, name))
 
@@ -233,10 +227,19 @@ def wiring_problems(name, text):
         first = installs[0]
         if first > runners[0]:
             problems.append(f"{where}: {STEP} runs after the first emulator step")
-        if workflow.field(job_steps[first], "if"):
-            problems.append(f"{where}: {STEP} is skipped by an if:, the action then downloads alone")
-        args = text_of(job_steps[first], "run").split(STEP, 1)[1].split("\n")[0].split()
+        install = job_steps[first]
+        for key in ("if", "continue-on-error", "env"):
+            if workflow.field(install, key):
+                problems.append(f"{where}: {STEP} has {key}:, so it may not install what the emulator steps start")
+        command = text_of(install, "run").strip()
+        if not command.startswith(f"python3 -I {STEP} ") or "\n" in command:
+            problems.append(f"{where}: {STEP} is not a step of its own (python3 -I {STEP} <api> <target> <arch>)")
+        args = command.split(STEP, 1)[1].split("\n")[0].split()
         for i in runners:
+            # The script installs the action's default channel and the image of api-level.
+            for key in ("channel", "system-image-api-level", "emulator-build"):
+                if workflow.field(job_steps[i], key):
+                    problems.append(f"{where}: an emulator step sets {key}:, which {STEP} does not install")
             want = [
                 workflow.value(job_steps[i], "api-level"),
                 workflow.value(job_steps[i], "target"),
@@ -275,12 +278,17 @@ JOB = """jobs:
 {late}"""
 GOOD = '      - name: emulator and system image\n        run: python3 -I scripts/ci/emulator_sdk.py "$API_LEVEL" "$TARGET" x86_64\n'
 expect(wiring_problems("t.yml", JOB.format(install=GOOD, late="")) == [], f"good wiring: {wiring_problems('t.yml', JOB.format(install=GOOD, late=''))}")
+canary = JOB.format(install=GOOD, late="").replace("          arch: x86_64\n", "          arch: x86_64\n          channel: canary\n")
+expect(wiring_problems("t.yml", canary) != [], "wiring check passed an emulator step on another channel")
 for label, install, late in [
     ("missing", "", ""),
     ("late", "", GOOD),
     ("conditional", GOOD.replace("        run:", "        if: steps.avd-cache.outputs.cache-hit != 'true'\n        run:"), ""),
     ("other arch", GOOD.replace("x86_64", "arm64-v8a"), ""),
     ("other target", GOOD.replace('"$TARGET"', "default"), ""),
+    ("failure-ignoring", GOOD.replace("        run:", "        continue-on-error: true\n        run:"), ""),
+    ("env-overriding", GOOD.replace("        run:", "        env:\n          TARGET: default\n        run:"), ""),
+    ("echo-only", GOOD.replace("python3 -I scripts", "echo python3 -I scripts"), ""),
 ]:
     expect(wiring_problems("t.yml", JOB.format(install=install, late=late)) != [], f"wiring check passed a {label} install step")
 

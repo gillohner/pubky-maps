@@ -106,10 +106,12 @@ Synonym-blocked test and the update probe.
 
 Before its first emulator step, each job that starts the emulator (also `release.yml`'s check of the
 published APK) installs the packages the emulator action would download (the emulator, the system
-image, the platform and build tools), with up to 3 tries 15 s apart (`scripts/ci/emulator_sdk.py`);
-the action then finds them installed. A try that failed prints a warning and sdkmanager's last lines.
+image, the platform, build tools and platform tools), with up to 3 tries 15 s apart
+(`scripts/ci/emulator_sdk.py`); the action then finds them installed. A try counts once sdkmanager
+ended without an error and the emulator and the system image are on disk. Each failed try prints
+sdkmanager's last lines, as a warning, or as an error after the last try.
 `scripts/ci/emulator-sdk-check.py` checks the tries and that every such job runs it first, for the API
-level, target and arch its emulator steps start.
+level, target and arch its emulator steps start, on the action's default channel.
 
 A failed emulator test saves the log as `logcat.txt` in the job's artifact and prints into the job
 log, in the group "The app's last log lines" (`scripts/ci/app_log.py`): the app's last log lines

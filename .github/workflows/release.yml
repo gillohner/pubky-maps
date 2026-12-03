@@ -313,7 +313,7 @@ jobs:
             ~/.android/adb*
           key: avd-${{ env.API_LEVEL }}-${{ env.TARGET }}-${{ env.PROFILE }}-x86_64-${{ steps.month.outputs.month }}
       # The emulator action's downloads, tried again when one breaks (scripts/ci/emulator_sdk.py).
-      - name: emulator and system image
+      - name: Android SDK packages of the emulator
         run: python3 -I scripts/ci/emulator_sdk.py "$API_LEVEL" "$TARGET" x86_64
       - name: create the AVD and its snapshot
         if: steps.avd-cache.outputs.cache-hit != 'true'
