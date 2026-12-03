@@ -94,7 +94,17 @@ class CollectionOtherLinksTest {
 
     @Test
     fun aCollectionFullWithOtherLinksSaysWhatFillsIt() {
-        val full = mixed.copy(items = (1..97).map { "geo:$it,1" })
+        showFull(mixed.copy(items = (1..97).map { "geo:$it,1" }))
+        compose.onNodeWithText("Full: 97 places and 3 other links").assertExists()
+    }
+
+    @Test
+    fun aCollectionFullWithOnePlaceSaysOnePlace() {
+        showFull(mixed.copy(items = listOf(lindenhof), otherItems = 99))
+        compose.onNodeWithText("Full: 1 place and 99 other links").assertExists()
+    }
+
+    private fun showFull(full: OwnList) {
         compose.setContent {
             PubkyMapsTheme {
                 ListPage(
@@ -109,7 +119,6 @@ class CollectionOtherLinksTest {
                 )
             }
         }
-        compose.onNodeWithText("Full: 97 places and 3 other links").assertExists()
     }
 
     private fun captureOpen(file: String) {
