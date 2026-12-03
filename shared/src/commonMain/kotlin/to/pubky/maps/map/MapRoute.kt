@@ -17,6 +17,7 @@ import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -505,7 +506,7 @@ fun MapRoute(
     // How high the place card and the controls over it cover the map (MapScreen reports it), and the
     // opening of the track whose card was placed last: a cover measured for another card is not its.
     var cardCover by remember { mutableStateOf<Dp?>(null) }
-    var trackCardPlacedFor by remember { mutableIntStateOf(-1) }
+    var trackCardPlacedFor by remember { mutableLongStateOf(-1L) }
 
     fun pageRoomsOf(uri: String): Flow<PageRoom?> =
         snapshotFlow { uncoveredMap?.takeIf { it.first == uri }?.second?.let { PageRoom(it, sheetAtTop) } }
@@ -660,7 +661,7 @@ fun MapRoute(
     // recreating the activity keeps where the user has moved the map since. The fit waits (a frame or
     // two) for this opening's card to be laid out, so it fits above the card as tall as it is at the
     // phone's font size; a card that does not show in time gets the fit for one at the usual size.
-    var trackFittedAt by rememberSaveable { mutableIntStateOf(0) }
+    var trackFittedAt by rememberSaveable { mutableLongStateOf(0L) }
     LaunchedEffect(track?.openedAt) {
         val fit = trackFit(track?.openedAt, trackFittedAt)
         trackFittedAt = fit.fittedAt
