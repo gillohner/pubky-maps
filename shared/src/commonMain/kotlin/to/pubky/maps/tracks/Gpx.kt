@@ -4,6 +4,9 @@ import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.links.OsmId
 import to.pubky.maps.search.distanceMeters
 import to.pubky.maps.search.osmIdFromUrl
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.days
+import kotlin.time.Instant
 
 /**
  * A waypoint of a GPX file (`wpt`): a point the file marks, with its name and its [description]
@@ -39,8 +42,10 @@ data class ElevationProfile(
  * A track read from a GPX file: its name, its lines (each `trkseg` of its tracks and each of its
  * routes, `rte`), each of at least two points, and its [waypoints]. It has a line or a waypoint.
  * [climb] and [profile] are known when every line has a height (`ele`) at two of its points or more
- * (the profile also needs a length). [waypointsInFile] is how many waypoints the file has, more than
- * [waypoints] when it has more than [Gpx.MAX_WAYPOINTS].
+ * (the profile also needs a length). [duration] is how long the lines took, known when each of them
+ * has a time (`time`) at two of its points or more (as [Gpx.lineDuration] gives it); a planned route
+ * has none. [waypointsInFile] is how many waypoints the file has, more than [waypoints] when it has
+ * more than [Gpx.MAX_WAYPOINTS].
  */
 data class Track(
     val name: String?,
@@ -49,6 +54,7 @@ data class Track(
     val climb: Climb? = null,
     val profile: ElevationProfile? = null,
     val waypointsInFile: Int = waypoints.size,
+    val duration: Duration? = null,
 ) {
     /** The length of all its lines, in metres; the gaps between them do not count. */
     val length: Double by lazy { lines.sumOf { line -> line.zipWithNext { a, b -> distanceMeters(a, b) }.sum() } }
@@ -99,7 +105,7 @@ data class Track(
  * (`metadata/name`, GPX 1.0's top `name`), else its first track's or route's; and its waypoints
  * (`wpt`), the first [MAX_WAYPOINTS] of them (and how many it has), with their names, descriptions (`desc`, else `cmt`)
  * and the OpenStreetMap place a link names (GPX 1.1's `link href`, GPX 1.0's `url`);
- * the lines' heights (`ele`) give the [Track.climb]. Times are not read. A small reader of its own, as no XML parser is common to the app's platforms;
+ * the lines' heights (`ele`) give the [Track.climb] and their times (`time`) the [Track.duration]. A small reader of its own, as no XML parser is common to the app's platforms;
  * it reads what GPX uses (elements, attributes, entities, comments, CDATA) and skips the rest.
  */
 object Gpx {
@@ -131,6 +137,44 @@ object Gpx {
 
     /** [text] of an `ele` element as a height, or null when it is none. */
     internal fun height(text: String): Double? = text.trim().toDoubleOrNull()?.takeIf { it in EARTH_HEIGHTS }
+
+    /**
+     * The longest one line of a track may take. A line is recorded in one go (a device starts a new
+     * segment when it stops recording); a span longer than this is a wrong date (a GPS receiver's
+     * first fix, a clock not yet set), not a walk.
+     */
+    val LONGEST_LINE = 7.days
+
+    /**
+     * [text] of a `time` element as an instant: an XML date and time (`2026-11-30T09:12:33Z`, with a
+     * fraction of a second or an offset such as `+01:00`); one without an offset is read as UTC, so
+     * the times of one file still count the time between them. Null when it is none.
+     */
+    internal fun time(text: String): Instant? {
+        val trimmed = text.trim()
+        if (trimmed.isEmpty()) return null
+        return parseInstant(trimmed) ?: parseInstant(trimmed + "Z")
+    }
+
+    private fun parseInstant(text: String): Instant? =
+        try {
+            Instant.parse(text)
+        } catch (_: IllegalArgumentException) {
+            null
+        }
+
+    /**
+     * How long one line took, from the first time read on its points to the last: null when it has
+     * none or one, or when the last is not after the first or more than [LONGEST_LINE] after it.
+     */
+    internal fun lineDuration(
+        first: Instant?,
+        last: Instant?,
+        times: Int,
+    ): Duration? {
+        if (first == null || last == null || times < 2) return null
+        return (last - first).takeIf { it.isPositive() && it <= LONGEST_LINE }
+    }
 
     /**
      * The climb of one line from its points' [heights] in order (a point without one left out): a
@@ -332,11 +376,25 @@ private class GpxReader : XmlHandler {
     private var lengthKept = 0.0
 
     /**
-     * Where in the path the line's point being read is (its index), while it was kept and has no
-     * height yet: an `ele` right in it is its height. Null otherwise.
+     * Where in the path the line's point being read is (its index), while it was kept: an `ele` and
+     * a `time` right in it are its height and its time. Null otherwise.
      */
     private var keptPointAt: Int? = null
     private var heightText: StringBuilder? = null
+
+    /** Whether the kept point being read has had its `ele`, its `time`: its first of each is its own. */
+    private var pointHeightRead = false
+    private var pointTimeRead = false
+
+    /**
+     * The first and the last time read on [line]'s points, and how many; [duration] summed over the
+     * lines kept, null once one has no duration ([Gpx.lineDuration]).
+     */
+    private var firstTime: Instant? = null
+    private var lastTime: Instant? = null
+    private var times = 0
+    private var duration: Duration? = Duration.ZERO
+    private var timeText: StringBuilder? = null
     private val waypoints = ArrayList<Waypoint>()
 
     /** How many waypoints with a point the file has, those past [Gpx.MAX_WAYPOINTS] too. */
@@ -369,6 +427,7 @@ private class GpxReader : XmlHandler {
             climb = climb.takeIf { lines.isNotEmpty() },
             profile = if (climb != null && lines.isNotEmpty()) Gpx.profileOf(profileAt, profileHeights, lengthKept) else null,
             waypointsInFile = waypointsInFile,
+            duration = duration.takeIf { lines.isNotEmpty() },
         )
     }
 
@@ -410,6 +469,9 @@ private class GpxReader : XmlHandler {
                 line = ArrayList()
                 heights = ArrayList()
                 heightPoints = ArrayList()
+                firstTime = null
+                lastTime = null
+                times = 0
             }
 
             "trkpt", "rtept" -> {
@@ -417,13 +479,20 @@ private class GpxReader : XmlHandler {
                     val point = pointOf(attributes)
                     val kept = line
                     keptPointAt = if (point != null && kept != null) path.size else null
+                    pointHeightRead = false
+                    pointTimeRead = false
                     if (point != null) kept?.add(point)
                 }
             }
 
             "ele" -> {
                 // Only right in the kept point: a point inside its extensions is none of the line's.
-                if (keptPointAt != null && keptPointAt == path.size - 1) heightText = StringBuilder()
+                if (keptPointAt != null && keptPointAt == path.size - 1 && !pointHeightRead) heightText = StringBuilder()
+            }
+
+            "time" -> {
+                // As for its height: only right in the kept point, and its first.
+                if (keptPointAt != null && keptPointAt == path.size - 1 && !pointTimeRead) timeText = StringBuilder()
             }
 
             "wpt" -> {
@@ -474,6 +543,7 @@ private class GpxReader : XmlHandler {
     override fun text(text: String) {
         nameText?.append(text)
         heightText?.append(text)
+        timeText?.append(text)
         waypointText?.append(text)
         urlText?.append(text)
     }
@@ -509,6 +579,9 @@ private class GpxReader : XmlHandler {
                             Gpx.climbOf(heights).let { line -> Climb(sum.up + line.up, sum.down + line.down) }
                         }
                     addToProfile(it)
+                    val took = duration
+                    val lineTook = Gpx.lineDuration(firstTime, lastTime, times)
+                    duration = if (took == null || lineTook == null) null else took + lineTook
                 }
                 line = null
             }
@@ -527,9 +600,21 @@ private class GpxReader : XmlHandler {
                         heightPoints.add(kept.lastIndex)
                     }
                     // A point's first height is its own; a second `ele` in it is not read.
-                    keptPointAt = null
+                    pointHeightRead = true
                 }
                 heightText = null
+            }
+
+            "time" -> {
+                timeText?.let { text ->
+                    Gpx.time(text.toString())?.let { time ->
+                        if (firstTime == null) firstTime = time
+                        lastTime = time
+                        times++
+                    }
+                    pointTimeRead = true
+                }
+                timeText = null
             }
 
             "wpt" -> {
