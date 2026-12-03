@@ -44,8 +44,9 @@ data class ElevationProfile(
  * [climb] and [profile] are known when every line has a height (`ele`) at two of its points or more
  * (the profile also needs a length). [duration] is how long the lines took, known when each of them
  * has a time (`time`) at two of its points or more (as [Gpx.lineDuration] gives it); a file without times
- * (most planned routes) has none. [waypointsInFile] is how many waypoints the file has, more than [waypoints] when it has
- * more than [Gpx.MAX_WAYPOINTS].
+ * (most planned routes) has none. [started] is the first time of its first line, known with [duration]
+ * (the same check that its times are a recording's keeps out a wrong date). [waypointsInFile] is how
+ * many waypoints the file has, more than [waypoints] when it has more than [Gpx.MAX_WAYPOINTS].
  */
 data class Track(
     val name: String?,
@@ -55,6 +56,7 @@ data class Track(
     val profile: ElevationProfile? = null,
     val waypointsInFile: Int = waypoints.size,
     val duration: Duration? = null,
+    val started: Instant? = null,
 ) {
     /** The length of all its lines, in metres; the gaps between them do not count. */
     val length: Double by lazy { lines.sumOf { line -> line.zipWithNext { a, b -> distanceMeters(a, b) }.sum() } }
@@ -391,12 +393,14 @@ private class GpxReader : XmlHandler {
 
     /**
      * The first and the last time read on [line]'s points, and how many; [duration] summed over the
-     * lines kept, null once one has no duration ([Gpx.lineDuration]).
+     * lines kept, null once one has no duration ([Gpx.lineDuration]); [started] the first time of the
+     * first line kept.
      */
     private var firstTime: Instant? = null
     private var lastTime: Instant? = null
     private var times = 0
     private var duration: Duration? = Duration.ZERO
+    private var started: Instant? = null
     private var timeText: StringBuilder? = null
     private val waypoints = ArrayList<Waypoint>()
 
@@ -431,6 +435,7 @@ private class GpxReader : XmlHandler {
             profile = if (climb != null && lines.isNotEmpty()) Gpx.profileOf(profileAt, profileHeights, lengthKept) else null,
             waypointsInFile = waypointsInFile,
             duration = duration.takeIf { lines.isNotEmpty() },
+            started = started.takeIf { duration != null },
         )
     }
 
@@ -585,6 +590,7 @@ private class GpxReader : XmlHandler {
                     val took = duration
                     val lineTook = Gpx.lineDuration(firstTime, lastTime, times)
                     duration = if (took == null || lineTook == null) null else took + lineTook
+                    if (lines.size == 1) started = firstTime
                 }
                 line = null
             }

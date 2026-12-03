@@ -13,6 +13,7 @@ import kotlin.time.Duration.Companion.hours
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
+import kotlin.time.Instant
 
 class GpxTest {
     /** A GPX 1.1 file as Garmin Connect, Strava and OsmAnd write it. */
@@ -262,6 +263,26 @@ class GpxTest {
         assertEquals(3.hours + 20.minutes + 30.seconds, track.duration)
         // A time on the first point only (and the file's own in its metadata): none to count from.
         assertNull(assertNotNull(Gpx.read(recorded)).duration)
+    }
+
+    @Test
+    fun aRecordedTrackStartedAtItsFirstPartsFirstTime() {
+        val morning = listOf(null, "2026-11-30T09:00:00+01:00", "2026-11-30T10:00:00+01:00")
+        val afternoon = listOf("2026-11-30T14:00:00Z", "2026-11-30T14:45:00Z")
+        assertEquals(Instant.parse("2026-11-30T08:00:00Z"), Gpx.read(withTimes(morning, afternoon))?.started)
+        // A first part of one point is no line: the start is the first drawn one's.
+        assertEquals(Instant.parse("2026-11-30T08:00:00Z"), Gpx.read(withTimes(listOf("2026-11-30T06:00:00Z"), morning))?.started)
+        // Only with how long it took: a part without times, or a receiver's wrong first date, tells no start.
+        assertNull(Gpx.read(withTimes(morning, listOf(null, null)))?.started)
+        assertNull(Gpx.read(withTimes(listOf("2007-04-16T09:00:00Z", "2026-11-30T10:00:00Z")))?.started)
+        assertNull(assertNotNull(Gpx.read(recorded)).started)
+        // The file's own time is not its start.
+        val route =
+            """<gpx><metadata><time>2026-11-30T06:00:00Z</time></metadata><rte>
+              <rtept lat="47.1" lon="8.1"><time>2026-11-30T09:00:00Z</time></rtept>
+              <rtept lat="47.2" lon="8.2"><time>2026-11-30T09:50:00Z</time></rtept>
+            </rte></gpx>"""
+        assertEquals(Instant.parse("2026-11-30T09:00:00Z"), Gpx.read(route)?.started)
     }
 
     @Test

@@ -7,8 +7,8 @@ a ride a friend sent, a route planned on a website, the places of a trip.
 
 - Open a `.gpx` file from a file manager, a browser's downloads or a messenger, and pick Pubky Maps.
 - Share a GPX file to Pubky Maps from another app's Share menu.
-- See the track's name, its length, how long a recorded track took, how far it climbs and descends and its elevation profile in
-  its card; tap **X** (TalkBack: "Close track", "Close waypoints" for a file of waypoints only) or
+- See the track's name, its length, when a recorded track started and how long it took, how far it
+  climbs and descends and its elevation profile in its card; tap **X** (TalkBack: "Close track", "Close waypoints" for a file of waypoints only) or
   Back to close it.
 - Touch or drag along the elevation profile (with TalkBack: swipe up or down on it) to see where
   that point of the track is on the map, how far along it is and how high. The map follows the
@@ -55,7 +55,9 @@ a ride a friend sent, a route planned on a website, the places of a trip.
   minutes"), how far it goes up and down when the file has its heights ("↑ 450 m ↓ 430 m"; TalkBack says
   "450 m up, 430 m down"), its waypoints ("· 4 waypoints"; "4 waypoints" alone for a file of waypoints only;
   "1000 of 1234 waypoints shown" for a file of more than the map shows) and "From a
-  GPX file". The name is the file's own (`metadata/name`), else its first track's or route's, else
+  GPX file". When the card says how long a track took, the start goes in front of that last line
+  ("29 Nov 2026, 09:12 · From a GPX file"): the first time of its first part, in the phone's time
+  zone. The name is the file's own (`metadata/name`), else its first track's or route's, else
   the file's name without `.gpx`, else "Track" ("Waypoints" for a file of waypoints only).
 - Under the climb, the elevation profile: how high the track is from its start (left) to its end
   (right), a purple line filled below, between its lowest height (bottom line) and its highest (top

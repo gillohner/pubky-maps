@@ -23,6 +23,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
 import androidx.core.view.accessibility.AccessibilityNodeInfoCompat
 import androidx.core.view.accessibility.AccessibilityNodeInfoCompat.AccessibilityActionCompat
+import kotlinx.datetime.TimeZone
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -39,12 +40,14 @@ import to.pubky.maps.tracks.Track
 import to.pubky.maps.tracks.TrackCard
 import to.pubky.maps.tracks.Waypoint
 import to.pubky.maps.ui.PubkyMapsTheme
+import kotlin.time.Duration.Companion.hours
+import kotlin.time.Instant
 
 /**
  * The track card's Directions to start: a tap routes to the start; no button without an action for
  * it. Its climb is read in words by TalkBack, and its elevation profile as its lowest and highest
  * height; a flat track has none. A touch or a drag on the profile marks a point along the track, and
- * TalkBack moves the mark as a slider's.
+ * TalkBack moves the mark as a slider's. A recorded track's card says when it started.
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(qualifiers = "w412dp-h915dp")
@@ -74,6 +77,13 @@ class TrackCardTest {
         compose.setContent { PubkyMapsTheme { TrackCard(climbing, onClose = {}) } }
         compose.onNodeWithContentDescription("Track, 4.8 km, 468 m up, 7 m down").assertExists()
         compose.onNodeWithText("Track · 4.8 km · ↑\u00A0468\u00A0m ↓\u00A07\u00A0m").assertExists()
+    }
+
+    @Test
+    fun aRecordedTracksCardSaysWhenItStarted() {
+        val recorded = hike.copy(track = hike.track.copy(duration = 1.hours, started = Instant.parse("2026-11-29T08:12:00Z")))
+        compose.setContent { PubkyMapsTheme { TrackCard(recorded, onClose = {}, zone = TimeZone.of("Europe/Zurich")) } }
+        compose.onNodeWithText("29\u00A0Nov\u00A02026,\u00A009:12 · From\u00A0a\u00A0GPX\u00A0file").assertExists()
     }
 
     @Test
