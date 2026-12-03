@@ -186,16 +186,19 @@ internal fun statusText(map: OfflineMap): String {
                 (status.retrying?.let { "\nTrying again: $it" } ?: "")
         }
 
+        // Every row names what the area takes on the phone, as Google Maps' and OsmAnd's lists do: a
+        // paused or stopped area takes room too, and deleting it is what frees it. A pause changes
+        // only the first word of the download's line.
         is OfflineMapStatus.Paused -> {
             if (status.update) {
-                "Update paused. Until it finishes, parts of this map may not show without a connection."
+                "Update paused · $size\nUntil it finishes, parts of this map may not show without a connection."
             } else {
-                "Paused at ${status.percent}%"
+                "Paused · ${status.percent}% · $size"
             }
         }
 
         OfflineMapStatus.TooLarge -> {
-            "Stopped: this area has more map data than one download may take. Delete it and download a smaller area."
+            "Stopped · $size\nThis area has more map data than one download may take. Delete it and download a smaller area."
         }
     }
 }

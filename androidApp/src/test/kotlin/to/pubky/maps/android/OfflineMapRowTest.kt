@@ -83,7 +83,7 @@ class OfflineMapRowTest {
     @Test
     fun resumeStartsUnderTheStatusTextAndResumesThatDownload() {
         list(OfflineMap("b", "Lugano", 1, OfflineMapStatus.Paused(64), 9_100_000))
-        assertEquals(left("Paused at 64%"), left("Resume"), 1f)
+        assertEquals(left("Paused", substring = true), left("Resume"), 1f)
         compose.onNodeWithText("Resume").performClick()
         assertEquals(listOf("b"), resumed)
     }

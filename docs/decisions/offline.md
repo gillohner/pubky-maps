@@ -27,6 +27,7 @@ Format and how to add one: [README](README.md). Offline search is in [Search](se
 - 2026-11-26 **An area whose check fetched new data shows "Updating" (at most 99 %) until the check's walks end.** MapLibre reports the next pack complete from before its walk for about 10 s, and the row showed a Resume that did nothing.
 - 2026-12-01 **An area that is not Ready shows at most 99 %.** A pack MapLibre has not reported complete can still count every resource done, so an area could read "Paused at 100 %".
 - 2026-11-30 **A paused download keeps its progress bar where it stopped; a paused update shows none.** Google Play and Android's download lists do the same, and MapLibre may count an update's pack complete.
+- 2026-12-03 **Every area's row names its size: "Paused · 64% · 9.1 MB", "Update paused · 18.4 MB", "Stopped · 49.8 MB", as "Ready" and "Downloading" did.** A paused or stopped area takes room on the phone too, and Google Maps and OsmAnd name each map's size whatever its state; with the same line as "Downloading", a pause changes only its first word. Before, only Ready and Downloading rows named it, so a user freeing room could not tell what a stopped area took.
 
 ## Freeing old tiles
 
