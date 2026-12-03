@@ -34,7 +34,8 @@ class BaselineProfileGenerator {
             device.executeShellCommand("logcat -c")
             startActivityAndWait()
             waitForMapDrawn()
-            waitFor(By.desc("Settings"), "no Settings button").click()
+            // "Settings" or "Settings, update ready".
+            waitFor(By.descStartsWith("Settings"), "no Settings button").click()
             waitFor(By.text("What is stored online"), "Settings did not open")
             device.pressBack()
             waitFor(By.desc("Show my location"), "back from Settings did not return to the map")

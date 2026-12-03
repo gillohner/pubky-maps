@@ -4,7 +4,7 @@ name: baseline-profile
 # Settings opened and closed. The two files go to the artifact `baseline-profile`; they are committed
 # to androidApp/src/directRelease/generated/baselineProfiles/ by hand, as a build never generates
 # them. Run it by hand (Actions > baseline-profile > Run workflow, on any branch) after a change to
-# what the start runs; it also runs on a push that changes the generator or this workflow.
+# what the start runs; it also runs on a push that changes the generator, this workflow or a version.
 on:
   workflow_dispatch:
   push:
@@ -12,6 +12,7 @@ on:
     paths:
       - "baselineprofile/**"
       - ".github/workflows/baseline-profile.yml"
+      - "gradle/libs.versions.toml"
 concurrency:
   group: baseline-profile-${{ github.ref }}
   cancel-in-progress: true
