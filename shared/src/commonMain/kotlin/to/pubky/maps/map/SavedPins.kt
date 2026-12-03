@@ -10,9 +10,6 @@ import androidx.compose.ui.graphics.vector.rememberVectorPainter
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.JsonPrimitive
-import kotlinx.serialization.json.intOrNull
-import kotlinx.serialization.json.jsonPrimitive
 import org.maplibre.compose.expressions.dsl.const
 import org.maplibre.compose.expressions.dsl.image
 import org.maplibre.compose.interaction.ClickResult
@@ -38,8 +35,6 @@ private val SavedPlaceColor = Color(0xFF7B1FA2)
 
 private val SavedPinSize = DpSize(22.dp, 22.dp)
 
-private const val INDEX = "i"
-
 /** The Material "bookmark" glyph (Apache-2.0, google/material-design-icons), as the Saved page's rows. */
 private const val BOOKMARK = "M17 3H7c-1.1 0-1.99.9-1.99 2L5 21l7-3 7 3V5c0-1.1-.9-2-2-2z"
 private const val CIRCLE = "M12 1a11 11 0 1 0 0 22a11 11 0 1 0 0-22z"
@@ -50,6 +45,27 @@ private const val GLYPH_SCALE = 0.55f
  * phone and on the homeserver is one pin), in the order of [saved].
  */
 internal fun savedPins(saved: List<SavedEntry>): List<SavedEntry> = saved.filter { it.point != null }.distinctBy { it.place }
+
+/** The map's badges of [saved] that have a point, each with its place (for [savedEntryOfPin]). */
+internal fun savedPinFeatures(saved: List<SavedEntry>): FeatureCollection<Point, JsonObject> =
+    FeatureCollection(
+        saved.mapNotNull { entry ->
+            val point = entry.point ?: return@mapNotNull null
+            Feature(
+                geometry = Point(Position(longitude = point.lon, latitude = point.lat)),
+                properties = JsonObject(mapOf(tapKeyProperty(entry.place))),
+            )
+        },
+    )
+
+/**
+ * The saved place of [saved] whose badge a tap hit, by the [properties] of the points the
+ * tap hit ([savedPinFeatures]); null when it is no longer saved.
+ */
+internal fun savedEntryOfPin(
+    properties: List<JsonObject?>,
+    saved: List<SavedEntry>,
+): SavedEntry? = tappedItem(properties, saved) { it.place }
 
 /**
  * The place page of a saved place's pin: the place as saved, where it was saved; a point saved from
@@ -86,18 +102,7 @@ internal fun SavedPins(
     saved: List<SavedEntry>,
     onSelect: (SavedEntry) -> Unit,
 ) {
-    val features =
-        remember(saved) {
-            FeatureCollection(
-                saved.mapIndexedNotNull { i, entry ->
-                    val point = entry.point ?: return@mapIndexedNotNull null
-                    Feature(
-                        geometry = Point(Position(longitude = point.lon, latitude = point.lat)),
-                        properties = JsonObject(mapOf(INDEX to JsonPrimitive(i))),
-                    )
-                },
-            )
-        }
+    val features = remember(saved) { savedPinFeatures(saved) }
     val source = rememberGeoJsonSource(GeoJsonData.Features(features))
     val painter = rememberVectorPainter(remember { savedPinIcon() })
     SymbolLayer(
@@ -108,14 +113,7 @@ internal fun SavedPins(
         // The map's own labels (the place's name among them) are placed as if the badges were not there.
         iconIgnorePlacement = const(true),
         onClick = { clicked ->
-            val index =
-                clicked
-                    .firstOrNull()
-                    ?.properties
-                    ?.get(INDEX)
-                    ?.jsonPrimitive
-                    ?.intOrNull
-            val entry = index?.let { saved.getOrNull(it) }
+            val entry = savedEntryOfPin(clicked.map { it.properties }, saved)
             if (entry != null) {
                 onSelect(entry)
                 ClickResult.Consume
