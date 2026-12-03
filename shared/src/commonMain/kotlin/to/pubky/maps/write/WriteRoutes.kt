@@ -19,6 +19,7 @@ import to.pubky.maps.map.savedPointPlace
 import to.pubky.maps.place.PlacePageController
 import to.pubky.maps.place.PlacePageState
 import to.pubky.maps.place.PlaceRef
+import to.pubky.maps.tracks.SharedFile
 import to.pubky.maps.update.makeRoom
 
 /** The user's writes as the app's screens use them; [photos] is null where photos cannot be picked. */
@@ -232,7 +233,8 @@ fun ListRoute(
 
 /**
  * The Bookmarks page on the live [writes]; [onRefresh] reads the account again when it opens. [onOpen]
- * hears the point's page for a place saved from the page of a point of its own ([savedPagePoint]).
+ * hears the point's page for a place saved from the page of a point of its own ([savedPagePoint]);
+ * [onShareFile] hands the Bookmarked places to another app as a GPX file.
  */
 @Composable
 fun SavedRoute(
@@ -242,6 +244,7 @@ fun SavedRoute(
     onRefresh: () -> Unit,
     onOpen: (place: String, point: PlaceRef?) -> Unit,
     onBack: () -> Unit,
+    onShareFile: ((SharedFile) -> Unit)? = null,
 ) {
     val own by writes.own.collectAsStateWithLifecycle()
     LaunchedEffect(Unit) {
@@ -272,6 +275,7 @@ fun SavedRoute(
             ),
         onOpen = { place, name -> onOpen(place, savedPagePoint(place, name, own)) },
         onBack = onBack,
+        onShareFile = onShareFile,
     )
 }
 

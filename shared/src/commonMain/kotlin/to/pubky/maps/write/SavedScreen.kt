@@ -21,12 +21,17 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarDuration
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -36,8 +41,10 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.launch
 import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.place.formatCoordinate
+import to.pubky.maps.tracks.SharedFile
 import to.pubky.maps.ui.AppIcons
 import to.pubky.maps.ui.SystemBack
 
@@ -83,7 +90,8 @@ private val MaxSavedWidth = 720.dp
  * Maps, CoMaps and OsmAnd keep starred places, bookmarks and favourites in a list among the others,
  * so a long run of bookmarks never pushes the collections off the screen. A tap on a collection opens
  * its own page ([CollectionPage]); back (the arrow or the system back) returns here.
- * A tap on a place opens it on the map, with the name its row shows.
+ * A tap on a place opens it on the map, with the name its row shows. [onShareFile] hands the
+ * Bookmarked places to another app as a GPX file ([bookmarksGpx]); null where the app cannot share files.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -91,6 +99,7 @@ fun SavedScreen(
     state: SavedScreenState,
     onOpen: (place: String, name: String?) -> Unit,
     onBack: () -> Unit,
+    onShareFile: ((SharedFile) -> Unit)? = null,
 ) {
     var openList by rememberSaveable { mutableStateOf<String?>(null) }
     // The take of the account the open collection was last kept or opened for.
@@ -130,7 +139,11 @@ fun SavedScreen(
         openList = uri
         openFor = state.take
     }
+    val snackbars = remember { SnackbarHostState() }
+    val scope = rememberCoroutineScope()
+    val shareFile = onShareFile.takeIf { bookmarksOpen && open == null && state.places.any { it.point != null } }
     Scaffold(
+        snackbarHost = { SnackbarHost(snackbars) },
         topBar = {
             TopAppBar(
                 title = {
@@ -152,6 +165,29 @@ fun SavedScreen(
                         },
                     ) {
                         Icon(AppIcons.ArrowBack, contentDescription = "Back")
+                    }
+                },
+                actions = {
+                    // The route card's GPX icon, as OsmAnd and CoMaps export a favourites group as a file
+                    // from its list: the places for another map app, a watch or a GPS unit. Only on the
+                    // Bookmarked places page, and only when a place has a point: a control is shown only
+                    // when it works.
+                    if (shareFile != null) {
+                        IconButton(onClick = {
+                            // Written on the tap, not on each recomposition: a few hundred waypoints at most.
+                            val gpx = bookmarksGpx(state.places) ?: return@IconButton
+                            shareFile(gpx.file)
+                            bookmarksLeftOutText(gpx.leftOut)?.let { text ->
+                                // Until dismissed: the share sheet covers it and the user may be in
+                                // the other app for a while, so a timed one would be gone unseen.
+                                scope.launch {
+                                    snackbars.currentSnackbarData?.dismiss()
+                                    snackbars.showSnackbar(text, withDismissAction = true, duration = SnackbarDuration.Indefinite)
+                                }
+                            }
+                        }) {
+                            Icon(AppIcons.ExportFile, contentDescription = "Share bookmarks as GPX file")
+                        }
                     }
                 },
             )
@@ -187,7 +223,7 @@ private val AccountTakeSaver =
     )
 
 /** The row and the page title for the user's bookmarks, as pubky.app's Bookmarks card names its posts. */
-private const val BOOKMARKED_PLACES = "Bookmarked places"
+internal const val BOOKMARKED_PLACES = "Bookmarked places"
 
 private const val NO_BOOKMARKS_HINT = "Places you bookmark show here. Tap Bookmark on a place's page."
 

@@ -269,7 +269,7 @@ fun DirectionsCard(
                                 }
                         }
                     }) {
-                        Icon(RoutingIcons.ExportFile, contentDescription = "Share route as GPX file")
+                        Icon(AppIcons.ExportFile, contentDescription = "Share route as GPX file")
                     }
                 }
                 // Beside the line that says which way the route goes ("By car from your location"), as

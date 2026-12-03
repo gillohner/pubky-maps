@@ -11,6 +11,7 @@ later.
 - See your Profile name, Tags and Bookmarks on the Account page, also offline.
 - On a place page: Bookmark, Tag, Post, Add photo, Add to collection.
 - Open the **Bookmarks** screen from the search page: your Bookmarked places and your Collections.
+- Share your Bookmarked places as a GPX file, for another map app, a watch or a GPS unit.
 - See your Bookmarked places as purple badges on the map.
 
 ## Sign-in
@@ -173,6 +174,25 @@ The **Bookmarks** screen opens from the search page.
   "…", so at the largest font a place without a name keeps its number ("OpenStreetMap relation
   1682248") and a summary its street.
 
+### Share as a GPX file
+
+The share-file button at the top of the Bookmarked places page (TalkBack: "Share bookmarks as GPX
+file") hands them to another app through Android's share sheet: OsmAnd, CoMaps, a watch's app, a
+message, a file.
+
+- The file is `Bookmarked places.gpx`: one GPX 1.1 waypoint per place, in the page's order, with the
+  place's name (its link in words when it has none), its summary as the description and its web
+  link, and OpenStreetMap's copyright in the file's metadata.
+- A place kept both on the phone and on the homeserver is one waypoint.
+- A place whose point this phone does not know (Bookmarked on another device and not yet read here)
+  is left out, and a message says how many until you dismiss it: "2 Bookmarked places are not in
+  the file: this phone does not know where they are."
+- The file waits in the app's cache for the app you picked and is deleted after a day; a file that
+  cannot be written (the phone's storage is full) says so.
+- The button shows only when a place has a point, and not on the Bookmarks overview or a collection's
+  page. At the largest font the page's title ends in "…" beside it.
+- The file is made on the phone; no server is asked.
+
 Left out of the Bookmarked places:
 
 - Bookmarks of other Pubky apps' objects in the same folder, such as pubky.app Posts.
@@ -273,7 +293,8 @@ Paths are under `shared/src/commonMain/kotlin/to/pubky/maps/` unless they start 
 - `account/WebPagePlaces.kt`, `account/AccountPlaces.kt`: web-page checks and naming places.
 - `write/WriteController.kt`, `write/PubkyWrites.kt`: writes and the outbox.
 - `write/TagPage.kt`, `write/PostPage.kt`, `write/PhotoPage.kt`, `write/ListPage.kt`: write pages.
-- `write/SavedScreen.kt`: the Bookmarks screen.
+- `write/SavedScreen.kt`: the Bookmarks screen; `write/BookmarksGpx.kt`: the Bookmarked places as a
+  GPX file (`tracks/GpxWriter.kt`).
 - `androidApp/src/main/kotlin/to/pubky/maps/android/OutboxJob.kt`: the background job.
 
 ## Decisions

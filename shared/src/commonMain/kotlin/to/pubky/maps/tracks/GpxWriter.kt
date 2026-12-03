@@ -30,16 +30,7 @@ object GpxWriter {
         copyright: GpxCopyright? = null,
     ): String =
         buildString {
-            append("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n")
-            append("<gpx version=\"1.1\" creator=\"Pubky Maps\" xmlns=\"http://www.topografix.com/GPX/1/1\">\n")
-            append("  <metadata>\n")
-            append("    <name>").append(escaped(name)).append("</name>\n")
-            if (copyright != null) {
-                append("    <copyright author=\"").append(escaped(copyright.author)).append("\">\n")
-                append("      <license>").append(escaped(copyright.license)).append("</license>\n")
-                append("    </copyright>\n")
-            }
-            append("  </metadata>\n")
+            head(name, copyright)
             append("  <trk>\n")
             append("    <name>").append(escaped(name)).append("</name>\n")
             append("    <trkseg>\n")
@@ -54,6 +45,49 @@ object GpxWriter {
             append("  </trk>\n")
             append("</gpx>\n")
         }
+
+    /**
+     * A GPX file named [name] of [waypoints] (`wpt`) alone, in their order, each with its name, its
+     * description and its link when it has them, and the [copyright] of the data they came from.
+     */
+    fun waypoints(
+        name: String,
+        waypoints: List<GpxWaypoint>,
+        copyright: GpxCopyright? = null,
+    ): String =
+        buildString {
+            head(name, copyright)
+            for (waypoint in waypoints) {
+                append("  <wpt lat=\"")
+                    .append(degrees(waypoint.point.lat))
+                    .append("\" lon=\"")
+                    .append(degrees(waypoint.point.lon))
+                    .append("\">\n")
+                // In the order GPX 1.1 sets: name, desc, link.
+                append("    <name>").append(escaped(waypoint.name)).append("</name>\n")
+                waypoint.description?.let { append("    <desc>").append(escaped(it)).append("</desc>\n") }
+                waypoint.link?.let { append("    <link href=\"").append(escaped(it)).append("\"/>\n") }
+                append("  </wpt>\n")
+            }
+            append("</gpx>\n")
+        }
+
+    /** The XML declaration, the opening `gpx` and the file's `metadata`: its [name] and [copyright]. */
+    private fun StringBuilder.head(
+        name: String,
+        copyright: GpxCopyright?,
+    ) {
+        append("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n")
+        append("<gpx version=\"1.1\" creator=\"Pubky Maps\" xmlns=\"http://www.topografix.com/GPX/1/1\">\n")
+        append("  <metadata>\n")
+        append("    <name>").append(escaped(name)).append("</name>\n")
+        if (copyright != null) {
+            append("    <copyright author=\"").append(escaped(copyright.author)).append("\">\n")
+            append("      <license>").append(escaped(copyright.license)).append("</license>\n")
+            append("    </copyright>\n")
+        }
+        append("  </metadata>\n")
+    }
 
     /** OpenStreetMap's credit and licence, for a file made from its data. */
     val OpenStreetMap = GpxCopyright(author = "OpenStreetMap contributors", license = "https://opendatacommons.org/licenses/odbl/")
@@ -97,6 +131,14 @@ object GpxWriter {
     private const val MICRO = 1_000_000.0
     private const val DECIMALS = 6
 }
+
+/** A waypoint of a GPX file [GpxWriter.waypoints] writes: its [name], [point], [description] and a web [link] to it. */
+data class GpxWaypoint(
+    val name: String,
+    val point: GeoPoint,
+    val description: String? = null,
+    val link: String? = null,
+)
 
 /** The `copyright` of a GPX file: who holds the rights to its data ([author]) and the [license]'s address. */
 data class GpxCopyright(

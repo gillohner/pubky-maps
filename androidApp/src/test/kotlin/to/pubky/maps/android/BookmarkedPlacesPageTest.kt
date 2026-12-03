@@ -11,6 +11,7 @@ import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isHeading
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
@@ -27,6 +28,8 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import to.pubky.maps.links.GeoPoint
+import to.pubky.maps.tracks.Gpx
+import to.pubky.maps.tracks.SharedFile
 import to.pubky.maps.ui.PubkyMapsTheme
 import to.pubky.maps.write.Kept
 import to.pubky.maps.write.OwnList
@@ -76,6 +79,7 @@ class BookmarkedPlacesPageTest {
     private fun show(
         places: List<SavedRow> = this.places,
         onBack: () -> Unit = {},
+        onShareFile: ((SharedFile) -> Unit)? = {},
     ) {
         compose.setContent {
             PubkyMapsTheme {
@@ -83,6 +87,7 @@ class BookmarkedPlacesPageTest {
                     SavedScreenState(places = places, lists = listOf(coffee, walks), signedIn = true),
                     onOpen = { _, _ -> },
                     onBack = onBack,
+                    onShareFile = onShareFile,
                 )
             }
         }
@@ -161,6 +166,62 @@ class BookmarkedPlacesPageTest {
         compose.onAllNodesWithText("0 places").assertCountEquals(1) // Sunday walks', not the bookmarks'
     }
 
+    @Test
+    fun theBookmarkedPlacesPageSharesThePlacesWithAPointAsAGpxFileAndSaysHowManyAreLeftOut() {
+        val shared = mutableListOf<SharedFile>()
+        show(onShareFile = { shared += it })
+        // Not on the overview: it lists collections too, and the file is the bookmarks'.
+        compose.onAllNodesWithContentDescription(SHARE).assertCountEquals(0)
+        compose.onNodeWithText("Bookmarked places").performClick()
+        compose.onNodeWithContentDescription(SHARE).performClick()
+        compose.waitForIdle()
+
+        val file = shared.single()
+        assertEquals("Bookmarked places.gpx", file.name)
+        assertEquals("application/gpx+xml", file.mimeType)
+        // The two Coops have points; Schober, Lindenhof and the geo: row (no point given here) have none.
+        assertEquals(listOf("Coop", "Coop"), Gpx.read(file.text)?.waypoints?.map { it.name })
+        compose.onNodeWithText("3 Bookmarked places are not in the file: this phone does not know where they are.").assertIsDisplayed()
+        // It waits for the user, who may come back from the other app after a while.
+        compose.mainClock.advanceTimeBy(60_000)
+        compose.onNodeWithText("3 Bookmarked places are not in the file: this phone does not know where they are.").assertIsDisplayed()
+        compose.onNodeWithContentDescription("Dismiss").performClick()
+        compose.onAllNodesWithText("not in the file", substring = true).assertCountEquals(0)
+    }
+
+    @Test
+    fun everyPlaceInTheFileSaysNothingAfterTheShare() {
+        val shared = mutableListOf<SharedFile>()
+        show(places = places.filter { it.point != null }, onShareFile = { shared += it })
+        compose.onNodeWithText("Bookmarked places").performClick()
+        compose.onNodeWithContentDescription(SHARE).performClick()
+        compose.waitForIdle()
+        assertEquals(1, shared.size)
+        compose.onAllNodesWithText("not in the file", substring = true).assertCountEquals(0)
+    }
+
+    @Test
+    fun noShareIconWhereItWouldShareNothing() {
+        // No bookmark with a point: the file would be empty.
+        show(places = places.filter { it.point == null })
+        compose.onNodeWithText("Bookmarked places").performClick()
+        compose.onAllNodesWithContentDescription(SHARE).assertCountEquals(0)
+    }
+
+    @Test
+    fun noShareIconOnACollectionsPage() {
+        show()
+        compose.onNodeWithText("Coffee in Zürich").performClick()
+        compose.onAllNodesWithContentDescription(SHARE).assertCountEquals(0)
+    }
+
+    @Test
+    fun noShareIconWhereTheAppCannotShareFiles() {
+        show(onShareFile = null)
+        compose.onNodeWithText("Bookmarked places").performClick()
+        compose.onAllNodesWithContentDescription(SHARE).assertCountEquals(0)
+    }
+
     private fun captureOpen(file: String) {
         show()
         compose.onNodeWithText("Bookmarked places").performClick()
@@ -182,4 +243,8 @@ class BookmarkedPlacesPageTest {
     @Test
     @Config(qualifiers = "w1280dp-h800dp-night")
     fun openTabletDark() = captureOpen("write-saved-bookmarks-open-tablet-dark")
+
+    private companion object {
+        const val SHARE = "Share bookmarks as GPX file"
+    }
 }
