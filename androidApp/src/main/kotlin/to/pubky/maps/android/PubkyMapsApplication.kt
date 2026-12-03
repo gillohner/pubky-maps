@@ -10,7 +10,6 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
-import kotlinx.coroutines.withContext
 import to.pubky.maps.BuildConfig
 import to.pubky.maps.account.AccountState
 import to.pubky.maps.account.AccountUi
@@ -53,7 +52,6 @@ import to.pubky.maps.status.ServicePart
 import to.pubky.maps.tracks.TrackFiles
 import to.pubky.maps.tracks.androidKeptTrackStore
 import to.pubky.maps.update.UpdateController
-import to.pubky.maps.write.PlaceCards
 import to.pubky.maps.write.WriteController
 import to.pubky.maps.write.androidWriteController
 
@@ -228,8 +226,8 @@ class PubkyMapsApplication : Application() {
                 core = core,
                 settings = settingsRepository,
                 webPages = webPages,
-                // The place services are built off the main thread: their cache opens a database.
-                cards = PlaceCards { place -> withContext(Dispatchers.IO) { places.data }.card(listOf(place)) },
+                // A web page's card is read once for its check and its name ([PinakesWebPagePlaces.card]).
+                cards = webPages,
             )
         // With the app closed too: a job Android runs when the phone has a network starts the process.
         followOutbox(this, outboxWaiting, scope)

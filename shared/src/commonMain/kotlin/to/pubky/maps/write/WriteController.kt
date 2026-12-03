@@ -1139,6 +1139,8 @@ class WriteController(
             scope.launch {
                 // Also an Error: the round must end on the queue, or no other would start.
                 val reads = attempt { readNames(missing, cards) }.getOrElse { NameReads(emptyMap(), emptySet(), down = true) }
+                // A web page's read answers its check too ([PinakesWebPagePlaces.card]): its answer goes to the phone.
+                attempt { webPages.save() }
                 enqueue { namesRead(reads, round) }
             }
     }

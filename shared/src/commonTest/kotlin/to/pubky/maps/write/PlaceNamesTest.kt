@@ -17,6 +17,7 @@ import kotlinx.coroutines.test.runTest
 import to.pubky.maps.account.AccountState
 import to.pubky.maps.account.AccountUser
 import to.pubky.maps.account.Connection
+import to.pubky.maps.account.WebPagePlaces
 import to.pubky.maps.account.accountPlaceLabel
 import to.pubky.maps.cache.CachedAccount
 import to.pubky.maps.cache.CachedBookmark
@@ -121,6 +122,7 @@ class PlaceNamesTest {
     private fun TestScope.controller(
         withCards: Boolean = true,
         run: CoroutineScope = backgroundScope,
+        webPages: WebPagePlaces = NoWebPages,
     ): WriteController {
         val controller =
             WriteController(
@@ -135,7 +137,7 @@ class PlaceNamesTest {
                 scope = run,
                 io = StandardTestDispatcher(testScheduler),
                 now = { clock },
-                webPages = NoWebPages,
+                webPages = webPages,
                 cards = placeCards.takeIf { withCards },
                 pinakesServers = pinakes,
             )
@@ -158,6 +160,26 @@ class PlaceNamesTest {
             assertEquals("Conditorei schober", own.names[SCHOBER], "the Account page's tag row")
             assertEquals(mapOf(ZURICH to "Zürich", SCHOBER to "Conditorei schober"), store.names, "kept for the next start")
             assertEquals(ZURICH_POINT, store.placePoints[ZURICH])
+        }
+
+    @Test
+    fun aNamesRoundSavesTheWebPageAnswersItsReadsGave() =
+        runTest {
+            // The cards come through the web pages' checks in the app: their answers are written after the round.
+            var saves = 0
+            val pages =
+                object : WebPagePlaces by NoWebPages {
+                    override suspend fun save() {
+                        saves++
+                    }
+                }
+            cards = mapOf(ZURICH to card(ZURICH, "Zürich"))
+            signedIn(bookmarks = listOf(ZURICH))
+            controller(webPages = pages)
+            runCurrent()
+
+            assertEquals(listOf(ZURICH), asked)
+            assertEquals(1, saves)
         }
 
     @Test

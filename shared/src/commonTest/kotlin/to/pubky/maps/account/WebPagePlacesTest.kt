@@ -28,6 +28,8 @@ import to.pubky.maps.place.PlacePost
 import to.pubky.maps.place.ResourceView
 import to.pubky.maps.place.parsePinakesCard
 import to.pubky.maps.search.SourceAnswer
+import to.pubky.maps.write.CardName
+import to.pubky.maps.write.readNames
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -728,6 +730,181 @@ class WebPagePlacesTest {
             data.broken = false
             assertEquals(false, places.isPlace(ARTICLE))
             assertEquals(listOf(ARTICLE, ARTICLE), data.asked)
+        }
+
+    // --- The names round's cards ([PinakesWebPagePlaces.card]) ---------------------------------
+
+    @Test
+    fun theNamesRoundGetsTheCardsTheChecksReadWithoutAskingAgain() =
+        runTest {
+            val data = CardData()
+            val places = PinakesWebPagePlaces(rule = { true }, data = { data }, now = { 0L })
+            assertEquals(true, places.isPlace(MUSEUM))
+            assertEquals(false, places.isPlace(ARTICLE))
+
+            val reads = readNames(listOf(MUSEUM, ARTICLE), places)
+
+            assertEquals(listOf(MUSEUM, ARTICLE), data.asked, "each page read once, for its check and its name")
+            assertEquals("Kunsthaus", reads.names.getValue(MUSEUM).name)
+            assertEquals(CardName(null, null), reads.names.getValue(ARTICLE), "no place names nothing")
+            assertFalse(reads.down)
+        }
+
+    @Test
+    fun aCardIsHandedOverOnceAndOnlyWithinTheHourOfItsRead() =
+        runTest {
+            val data = CardData()
+            var clock = 0L
+            val places = PinakesWebPagePlaces(rule = { true }, data = { data }, now = { clock })
+            places.isPlace(MUSEUM)
+            places.isPlace(ARTICLE)
+
+            places.card(MUSEUM)
+            places.card(MUSEUM)
+            clock = 60 * 60 * 1000L
+            places.card(ARTICLE)
+
+            assertEquals(listOf(MUSEUM, ARTICLE, MUSEUM, ARTICLE), data.asked)
+        }
+
+    @Test
+    fun aCardTheNamesRoundReadAnswersTheCheck() =
+        runTest {
+            val data = CardData()
+            val places = PinakesWebPagePlaces(rule = { true }, data = { data }, now = { 0L })
+
+            places.card(ARTICLE)
+
+            assertEquals(PageAnswer.NotPlace, places.known(ARTICLE))
+            assertEquals(false, places.isPlace(ARTICLE))
+            assertEquals(listOf(ARTICLE), data.asked)
+        }
+
+    @Test
+    fun aCheckAndTheNamesRoundAskingAtOnceShareOneRead() =
+        runTest {
+            val data = CardData(answerTime = 1.seconds)
+            val places = PinakesWebPagePlaces(rule = { true }, data = { data }, now = { 0L })
+
+            val check = async { places.isPlace(MUSEUM) }
+            val name = async { places.card(MUSEUM) }
+            val nameFirst = async { places.card(ARTICLE) }
+            runCurrent()
+            val checkAfter = async { places.isPlace(ARTICLE) }
+
+            assertEquals(true, check.await())
+            assertEquals("Kunsthaus", (name.await() as SourceAnswer.Answered).value?.name)
+            assertEquals(false, checkAfter.await())
+            assertTrue(nameFirst.await() is SourceAnswer.Answered)
+            assertEquals(listOf(MUSEUM, ARTICLE), data.asked)
+            places.card(MUSEUM)
+            assertEquals(listOf(MUSEUM, ARTICLE, MUSEUM), data.asked, "the shared read's card was taken")
+        }
+
+    @Test
+    fun noCardIsHandedOverAfterTheServerListChangedOrSignOut() =
+        runTest {
+            val data = CardData()
+            val places = PinakesWebPagePlaces(rule = { true }, data = { data }, now = { 0L })
+            places.isPlace(MUSEUM)
+            places.isPlace(ARTICLE)
+
+            places.askAgain()
+            places.card(MUSEUM)
+            places.forget()
+            places.card(MUSEUM)
+            places.isPlace(ARTICLE)
+            places.forget()
+            places.card(ARTICLE)
+
+            assertEquals(listOf(MUSEUM, ARTICLE, MUSEUM, MUSEUM, ARTICLE, ARTICLE), data.asked)
+        }
+
+    @Test
+    fun aLinkThatIsNoWebPageIsReadAsItIs() =
+        runTest {
+            val data = CardData()
+            val osm = "https://www.openstreetmap.org/node/1"
+            val places = PinakesWebPagePlaces(rule = { it != osm }, data = { data }, now = { 0L })
+
+            places.card(osm)
+            places.card(osm)
+
+            assertEquals(listOf(osm, osm), data.asked)
+            assertNull(places.known(osm), "no check's answer")
+        }
+
+    @Test
+    fun aCheckReadStillRunningWhenTheServerListChangesLeavesNoCard() =
+        runTest {
+            val data = CardData(answerTime = 1.seconds)
+            val places = PinakesWebPagePlaces(rule = { true }, data = { data }, now = { 0L })
+            val running = async { places.isPlace(MUSEUM) }
+            runCurrent()
+
+            places.askAgain()
+            running.await()
+            places.card(MUSEUM)
+
+            assertEquals(listOf(MUSEUM, MUSEUM), data.asked)
+        }
+
+    @Test
+    fun theNewest200CardsOfChecksAreHandedOverAndANamesReadPushesNoneOut() =
+        runTest {
+            val data = CardData()
+            val places = PinakesWebPagePlaces(rule = { true }, data = { data }, now = { 0L })
+            val pages = List(201) { "https://page.example.org/$it" }
+            pages.forEach { places.isPlace(it) }
+
+            places.card(MUSEUM)
+            pages.drop(1).forEach { places.card(it) }
+            places.card(pages.first())
+
+            assertEquals(pages + MUSEUM + pages.first(), data.asked, "the oldest was pushed out by the 201st check")
+        }
+
+    @Test
+    fun aNamesReadOfAPageKeptAsNoPlaceOnThePhoneThatIsAPlaceNowForgetsItThere() =
+        runTest {
+            val stored = MemoryNotPlacePages(mutableMapOf(MUSEUM to 0L))
+            val data = CardData()
+            val places = PinakesWebPagePlaces(rule = { true }, data = { data }, now = { 60_000L }, remembered = stored)
+
+            places.card(MUSEUM)
+            places.save()
+
+            assertEquals(emptyMap(), stored.pages)
+            assertEquals(PageAnswer.Place, places.known(MUSEUM))
+        }
+
+    @Test
+    fun theNamesRoundsReadsOfWebPagesCountTowardTheChecksThreeAtATime() =
+        runTest {
+            val data = CardData(answerTime = 1.seconds)
+            val places = PinakesWebPagePlaces(rule = { true }, data = { data }, now = { 0L })
+
+            val checks = listOf(MUSEUM, ARTICLE, NEWS).map { async { places.isPlace(it) } }
+            val name = async { places.card(UNANSWERED) }
+            checks.awaitAll()
+            name.await()
+
+            assertEquals(3, data.mostReading)
+            assertEquals(listOf(MUSEUM, ARTICLE, NEWS, UNANSWERED), data.asked)
+        }
+
+    @Test
+    fun aNamesRoundWithPinakesDownGetsNoCardAndKeepsNoAnswer() =
+        runTest {
+            val data = CardData()
+            data.down = true
+            val places = PinakesWebPagePlaces(rule = { true }, data = { data }, now = { 0L })
+
+            assertEquals(SourceAnswer.Unreachable, places.card(MUSEUM))
+            data.down = false
+            assertNull(places.known(MUSEUM))
+            assertEquals(true, places.isPlace(MUSEUM))
+            assertEquals(listOf(MUSEUM, MUSEUM), data.asked)
         }
 }
 
