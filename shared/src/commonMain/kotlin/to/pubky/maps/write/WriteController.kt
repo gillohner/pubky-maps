@@ -564,7 +564,7 @@ class WriteController(
                     if (current.otherItems == 0) {
                         "${OwnList.MAX_LIST_ITEMS} places"
                     } else {
-                        "${current.items.size} places and ${current.otherItemsText}"
+                        "${current.placesText} and ${current.otherItemsText}"
                     }
                 tell("“${list.name}” already holds $holds, the most a collection can hold.")
                 return@enqueue

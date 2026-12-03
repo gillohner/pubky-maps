@@ -1412,6 +1412,20 @@ class WriteControllerTest {
         }
 
     @Test
+    fun aListFullWithOnePlaceSaysOnePlace() =
+        runTest {
+            signedIn()
+            val writer = controller()
+            val full = coffeeList.copy(items = listOf("geo:1,1"), otherItems = 99)
+
+            writer.addToList(target, full)
+            runCurrent()
+
+            assertEquals(emptyList(), sent)
+            assertEquals(listOf("“Coffee” already holds 1 place and 99 other links, the most a collection can hold."), messages)
+        }
+
+    @Test
     fun aNewListGoesWhereTheUserChose() =
         runTest {
             signedIn()

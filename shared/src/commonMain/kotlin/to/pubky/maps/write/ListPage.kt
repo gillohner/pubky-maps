@@ -443,13 +443,11 @@ private fun ListRow(
     val list = choice.list
     // A full list can still lose the place. Changes to a list not sent yet are sent after it.
     val enabled = choice.holds || !list.full
-    val count = list.items.size
     val detail =
         when {
-            list.full && !choice.holds && list.otherItems > 0 -> "Full: $count places and ${list.otherItemsText}"
-            list.full && !choice.holds -> "Full: $count of ${OwnList.MAX_LIST_ITEMS} places"
-            count == 1 -> "1 place"
-            else -> "$count places"
+            list.full && !choice.holds && list.otherItems > 0 -> "Full: ${list.placesText} and ${list.otherItemsText}"
+            list.full && !choice.holds -> "Full: ${list.items.size} of ${OwnList.MAX_LIST_ITEMS} places"
+            else -> list.placesText
         }
     ListItem(
         headlineContent = { Text(list.name) },

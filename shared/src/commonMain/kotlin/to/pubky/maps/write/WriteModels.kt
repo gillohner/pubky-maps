@@ -51,6 +51,9 @@ data class OwnList(
     /** The spec's cap: a list holds at most this many items, places or not. */
     val full: Boolean get() = items.size + otherItems >= MAX_LIST_ITEMS
 
+    /** "1 place", "3 places", for [items]. */
+    val placesText: String get() = if (items.size == 1) "1 place" else "${items.size} places"
+
     /** "3 other links", for [otherItems]. */
     val otherItemsText: String get() = if (otherItems == 1) "1 other link" else "$otherItems other links"
 

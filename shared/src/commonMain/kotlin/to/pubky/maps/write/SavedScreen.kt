@@ -355,7 +355,7 @@ private fun CollectionPage(
 /** Where a collection is kept and how many places it holds ("Public · 2 places"). */
 @Composable
 private fun CollectionFacts(list: OwnList) {
-    KeptLine(list.kept) { Text(if (list.items.size == 1) "1 place" else "${list.items.size} places") }
+    KeptLine(list.kept) { Text(list.placesText) }
 }
 
 @Composable

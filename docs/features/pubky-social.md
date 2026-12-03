@@ -156,6 +156,9 @@ form for a new one: title, description and where it goes.
   line's place, so the form does not move.
 - Starting on the form (tapping into a field, typing, picking where it goes) opens it. It then stays
   until Cancel, back or Create, also when the read finds collections.
+- A full collection cannot be ticked, only unticked when it holds the place. When it does not hold
+  the place, its row says what fills it: "Full: 100 of 100 places", or "Full: 1 place and 99 other
+  links" when other apps' objects share it.
 
 ## The Bookmarks screen
 
