@@ -64,7 +64,7 @@ class TrackScreenshotTest {
     }
 
     /**
-     * A track's card has Directions to start; a file of waypoints only has no start to route to. [mark]:
+     * A track's card has Share and Directions to start; a file of waypoints only has no start to route to. [mark]:
      * a point marked on its elevation profile.
      */
     @Composable
@@ -75,6 +75,7 @@ class TrackScreenshotTest {
         TrackCard(
             track,
             onClose = {},
+            onShare = {},
             onDirectionsToStart = if (track.track.lines.isNotEmpty()) ({}) else null,
             profileMark = mark,
             onProfileMark = {},

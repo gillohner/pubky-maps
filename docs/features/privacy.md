@@ -33,6 +33,10 @@ These are kept in the no-backup folder, so they are never in an Android backup:
 - the GPX file of the track shown, until you close it (`open-track.txt`; see [Tracks](tracks.md));
 - the names, points and summaries of your Bookmarked places (never sent).
 
+A file you share (a route's GPX, your Bookmarks, a Collection, the track shown) is copied to the app's
+cache (`shared/`, not in an Android backup) for the app you picked to read; copies over a day old are
+deleted at the next share.
+
 Typed coordinates, dropped pins and a GPX file's waypoints open a page without any request; a
 waypoint linked to an OpenStreetMap place opens as that place ([Tracks](tracks.md)). See
 [Place pages](places.md#dropped-pins).

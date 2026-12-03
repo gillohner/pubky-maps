@@ -84,7 +84,7 @@ in an Android backup.
 Other files:
 
 - `maplibre-copy.db` (in `cacheDir`): the copy of MapLibre's database the offline place index reads.
-- `shared/` (in `cacheDir`): files the app shared (a route's GPX, the Bookmarked places', a collection's), lent to the app picked through
+- `shared/` (in `cacheDir`): files the app shared (a route's GPX, the Bookmarked places', a collection's, an opened track's), lent to the app picked through
   `SharedFileProvider`; those over a day old are deleted at the next share.
 - SharedPreferences `updates` (`direct` flavour): a found update's signed feed file.
 
