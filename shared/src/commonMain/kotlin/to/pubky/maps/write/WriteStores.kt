@@ -67,15 +67,15 @@ interface WriteStore {
     )
 
     /**
-     * The places a Pinakes server answered a card read for with no name between [since] and [until]
-     * (epoch ms); the answers outside that time (older, or timed after a clock set back) are deleted first.
+     * The places a Pinakes server answered a card read for with no name, or with no point when it was
+     * read for one ([unplacedPlaces]), between [since] and [until] (epoch ms); the answers outside that time (older, or timed after a clock set back) are deleted first.
      */
     fun namelessPlaces(
         since: Long,
         until: Long,
     ): Set<String>
 
-    /** Keeps that a card read for each of [places] was answered with no name at [answeredAt], all in one write. */
+    /** Keeps that a card read for each of [places] was answered without what it was read for at [answeredAt], all in one write. */
     fun putNamelessPlaces(
         places: Set<String>,
         answeredAt: Long,

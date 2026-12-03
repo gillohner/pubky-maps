@@ -196,10 +196,9 @@ through Android's share sheet: OsmAnd, CoMaps, a watch's app, a message, a file.
   the file: this phone does not know where they are." For a collection: "1 place in this collection
   is not in the file: this phone does not know where it is."
 - This phone knows a place's point from its page: when you Bookmark it or add it to a collection, or
-  when you open it later. For a homeserver Bookmark or collection item it knows no name for, the app
-  takes the point from the place's Pinakes card (see [Naming your places](#naming-your-places)). A
-  collection item that already has a name here (added on another device, or named before collection
-  items kept points) gets its point only when you open its page.
+  when you open it later. For a homeserver Bookmark or collection item it knows no point for (added on
+  another device, or before collection items kept points), the app takes the point from the place's
+  Pinakes card (see [Naming your places](#naming-your-places)), also when it already has its name.
 - A collection whose name leaves nothing for a file name (only dots) is `Collection.gpx`.
 - The file waits in the app's cache for the app you picked and is deleted after a day; a file that
   cannot be written (the phone's storage is full) says so.
@@ -252,16 +251,18 @@ kept) takes those its page shows when you open it. From then on it has its name 
 Account pages and, when Bookmarked, its badge on the map.
 
 Until then, online, the app asks your Pinakes servers for the card of each homeserver Bookmark, Tag
-and collection item it knows no name for. So a Bookmark made on another device reads "Zürich", not
-"OpenStreetMap relation 1682248".
+and collection item it knows no name for, and of each homeserver Bookmark and collection item it knows
+no point for. So a Bookmark made on another device reads "Zürich", not "OpenStreetMap relation
+1682248", has its badge on the map, and is in the GPX files.
 
 - Not asked: a `geo:` point, or anything kept on the phone only.
 - Once per start, 50 at a time, at most 3 requests at once.
 - The app keeps the card's name, a Bookmark's point for its badge, and a collection item's point for
-  the collection's GPX file.
-- A place a server answered with no name is not asked again for a week. That answer is stored with
-  the account's data and deleted at sign-out. It is forgotten when you change the Pinakes server list,
-  which asks those places again 2 s after the last edit.
+  the collection's GPX file. A name or point the phone already has stays.
+- A place a server answered with no name, or with no point when the app asked for its point, is not
+  asked again for a week. That answer is stored with the account's data and deleted at sign-out. It
+  is forgotten when you change the Pinakes server list, which asks those places again 2 s after the
+  last edit.
 
 When no server answers for a link (Pinakes answers 400 to a link with no scheme or over 2048 bytes):
 

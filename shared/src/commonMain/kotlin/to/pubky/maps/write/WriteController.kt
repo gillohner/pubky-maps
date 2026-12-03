@@ -118,8 +118,8 @@ class WriteController(
      */
     private val webPages: WebPagePlaces,
     /**
-     * Names the places of the user's homeserver data this phone knows no name for ([namelessPlaces]);
-     * without it they are named by their link.
+     * Names and places the places of the user's homeserver data this phone knows no name or point for
+     * ([placesToRead]); without it they are named by their link until their page is opened.
      */
     private val cards: PlaceCards? = null,
     /**
@@ -220,8 +220,8 @@ class WriteController(
 
     /**
      * The places of this account a server answered a card read for ([nameMissing]): in this process, and
-     * those it answered with no name within [NAMELESS_KEPT_FOR], kept on the phone. Not asked again
-     * (a place named is not asked anyway).
+     * those it answered with no name, or no point where one was missing, within [NAMELESS_KEPT_FOR], kept
+     * on the phone. Not asked again (a place named and placed is not asked anyway).
      */
     private var cardsAsked: Set<String> = emptySet()
 
@@ -233,7 +233,7 @@ class WriteController(
      */
     private var cardsFailed: Set<String> = emptySet()
 
-    /** Reads the cards of nameless places ([nameMissing]). */
+    /** Reads the cards of nameless or unplaced places ([nameMissing]). */
     private var namesJob: Job? = null
 
     /**
@@ -1106,11 +1106,11 @@ class WriteController(
     // --- Names ------------------------------------------------------------------------------
 
     /**
-     * Reads the cards of the places the user's homeserver data holds without a name ([namelessPlaces]:
-     * bookmarked, tagged or collected on another phone, in another app or before the app was installed
-     * again), [NAME_READS_PER_ROUND] at a time, and keeps their names (and a bookmark's point, for its
-     * pin) as a place page's would be kept, so the Bookmarks and Account pages name them and not
-     * "OpenStreetMap node 123". The bookmarks are private, but Pinakes is asked about each of them anyway
+     * Reads the cards of the places the user's homeserver data holds without a name, or a bookmark or
+     * collection item without a point ([placesToRead]: bookmarked, tagged or collected on another phone,
+     * in another app or before the app was installed again), [NAME_READS_PER_ROUND] at a time, and keeps
+     * their names (and a bookmark's or collection item's point, for its pin and the GPX files) as a place
+     * page's would be kept, so the Bookmarks and Account pages name them and not "OpenStreetMap node 123". The bookmarks are private, but Pinakes is asked about each of them anyway
      * when its page opens, and the web pages among them at each refresh ([webPages]). Online only;
      * a place no server answered for is asked again after the others, in the same run of rounds unless
      * Pinakes could not be reached ([NameReads.down]), else at the next account change or collections read
@@ -1119,7 +1119,8 @@ class WriteController(
      * and when the running round finds Pinakes down (it then starts no next round), those places wait
      * for the next account change or collections read too (were Pinakes down, another round would
      * cost up to three more reads that fail, at nearly every sign-in).
-     * A place a server answered with no name is not asked again for [NAMELESS_KEPT_FOR], also after a restart.
+     * A place a server answered with no name, or with no point when it was read for one, is not asked
+     * again for [NAMELESS_KEPT_FOR], also after a restart.
      */
     private fun nameMissing() {
         val cards = cards ?: return
@@ -1127,7 +1128,7 @@ class WriteController(
         // Not asked yet first (-1), then the failed ones by when they failed last (a stable sort).
         val failedOrder = cardsFailed.withIndex().associate { (index, place) -> place to index }
         val missing =
-            namelessPlaces(mutableOwn.value)
+            placesToRead(mutableOwn.value)
                 .filterNot { it in cardsAsked }
                 .sortedBy { failedOrder[it] ?: -1 }
                 .take(NAME_READS_PER_ROUND)
@@ -1156,14 +1157,7 @@ class WriteController(
         cardsFailed = cardsFailed - found.keys - reads.failed + reads.failed
         val own = mutableOwn.value
         // A collection's places too: its GPX file needs their points.
-        val unplaced =
-            (
-                own.saved.filter { it.kept != Kept.Phone && it.point == null }.map { it.place } +
-                    own.lists
-                        .filter { it.kept != Kept.Phone }
-                        .flatMap { it.items }
-                        .filter { it !in own.points }
-            ).toSet()
+        val unplaced = unplacedPlaces(own)
         var changed = false
         found.forEach { (place, card) ->
             // A name the user's page gave meanwhile stays.
@@ -1179,8 +1173,9 @@ class WriteController(
             }
         }
         if (changed) publish()
-        // So the next start does not ask about them again (a named place is not asked anyway).
-        val nameless = found.filterValues { it.name == null }.keys
+        // So the next start does not ask about them again: those answered with no name, and those
+        // answered with no point that were read for one (a named place with its point is not asked anyway).
+        val nameless = found.filter { (place, card) -> card.name == null || (card.point == null && place in unplaced) }.keys
         if (nameless.isNotEmpty()) ioOrNull { store.putNamelessPlaces(nameless, now()) }
         // The next round, unless Pinakes could not be reached: then at the next account change or collections
         // read (the places a collections read brought while this round ran wait for it too).
