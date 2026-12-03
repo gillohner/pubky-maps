@@ -114,11 +114,16 @@ you press Search.
 
 A short plus code (`9G8F+6X`) is placed near the map's centre. With a town after it, as Google Maps
 copies a plus code (`9G8F+6X Zürich`, `9G8F+6X, Zürich, Switzerland`), or before it (`Zürich 9G8F+6X`,
-`Zürich, Switzerland, 9G8F+6X`), also in a `geo:` URI's `q=` with the `+` as `%2B`, it is placed near
-that town: only the town is looked up, with Photon, or in your offline maps when Photon is not
-answering, and the code itself never leaves the phone. A full code with a town after or before it
-(`8FVC9G8F+6X Zürich`, `Zürich 8FVC9G8F+6X`, also in a `geo:` URI's `q=` with its `+` typed or as
-`%2B`: `q=8FVC9G8F+6X+Zürich`, `q=Zürich+8FVC9G8F+6X`) is the code's own point, with no lookup.
+`Zürich, Switzerland, 9G8F+6X`, also with the country or a label after the code: `Zürich 9G8F+6X,
+Switzerland`, `Zürich 9G8F+6X (Home)`), also in a `geo:` URI's `q=` with the `+` as `%2B` and with
+or without a label (`q=Lugano+2X32%2BXJ(Home)`), it is placed near that town: only the town is
+looked up, with Photon, or in your offline maps when Photon is not answering, and the code itself
+never leaves the phone. A full code with a town after or before it
+(`8FVC9G8F+6X Zürich`, `Zürich 8FVC9G8F+6X`, `Zürich 8FVC9G8F+6X Switzerland`, also in a `geo:` URI's
+`q=` with its `+` typed or as `%2B`: `q=8FVC9G8F+6X+Zürich`, `q=Zürich+8FVC9G8F+6X+Switzerland`), or
+with only its postcode (`8FVC9G8F+6X 8001`), is the code's own point, with no lookup. A code with a
+label after it (`9G8F+6X (Home)`, `8FVC9G8F+6X (Home)`) is its point with that label, in the bar as
+in a `geo:` URI.
 
 The town is looked up once it has 3 characters. While you type, the pin shows only for a place named
 exactly as the town typed so far (`Zurich` finds Zürich, `Zür` shows nothing yet); Search takes the
@@ -152,12 +157,13 @@ leading `+`/`-` (`47.37,`, `47.37, 8.`, `47°22'`, `-33`), and 3 to 8 plus-code 
 (`9G8`, `CFG`, `8FVC9G`), also a whole code with the comma before its town (`8FVC9G8F+6X,`) or with
 a postcode after it, before its town (`9G8F+6X 8001`, `9G8F+6X 00-950`; in a `geo:` URI's `q=` a short
 code's `+` as `%2B`): the town is looked up from its first letter on. A code edited before its town
-(`9G8F+6 Zürich`, `9G8+6X Zürich`) waits too. Typed after its town, a code waits from its 4th
+(`9G8F+6 Zürich`, `9G8+6X Zürich`), or after its town with text after it (`Zürich 9G8F+6,
+Switzerland`), waits too. Typed after its town, a code waits from its 4th
 character (`Zürich 9G8F`) until it is whole (`Zürich 9G8F+6X`), also with a comma after it; the town
 and the code's first 3 characters are searched as you type until then, as house numbers and the end
 of a postcode look the same (`Musterstraße 23c`, `London EC1V 9HX`). In a `geo:` URI's `q=` a short
-code with a town and its `+` as typed (`q=Zürich+9G8F+6X`, `q=9G8F+6X+Zürich`) waits for Search, as
-the code does alone. The same holds for the text after `q=` in a `geo:` URI you type, also
+code with a town and its `+` as typed (`q=Zürich+9G8F+6X`, `q=9G8F+6X+Zürich`,
+`q=Zürich+9G8F+6X+Switzerland`) waits for Search, as the code does alone. The same holds for the text after `q=` in a `geo:` URI you type, also
 while a percent escape is not typed to its end (`q=47.37%2`, the start of `%2C`, a comma, or
 `q=47%C2`, the start of `%C2%B0`, a degree sign) and while a label is typed after it: a short plus
 code with its `+` as typed (`q=9G8F+6X(Ho`) or any start of a point before the `(` waits for Search

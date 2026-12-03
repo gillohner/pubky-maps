@@ -508,7 +508,8 @@ class GeoInputTest {
         val full = assertNotNull(point("8FVC9G8F+6X"))
         assertEquals(full, point("8FVC9G8F+6X Zürich"))
         assertEquals(full, point("8fvc9g8f+6x, Zürich, Switzerland"))
-        assertNull(point("8FVC9G8F+6X 8001"))
+        // With only a postcode too: a full code needs no town.
+        assertEquals(full, point("8FVC9G8F+6X 8001"))
     }
 
     @Test
@@ -542,7 +543,9 @@ class GeoInputTest {
             "geo:0,0?q=Z%C3%BCrich+8FVC9G8F%2B6X",
             "geo:0,0?q=Zürich,+Switzerland,+8FVC9G8F+6X+",
         ).forEach { assertEquals(full, point(it, GeoPoint(10.0, 10.0)), it) }
-        assertNull(point("8001 8FVC9G8F+6X"))
+        listOf("8001 8FVC9G8F+6X", "geo:0,0?q=8FVC9G8F%2B6X+8001", "geo:0,0?q=8FVC9G8F+6X+8001").forEach {
+            assertEquals(full, point(it), it)
+        }
     }
 
     @Test
@@ -590,6 +593,70 @@ class GeoInputTest {
             "9G8F+6 8001",
             "9G8F+ (Home)",
         ).forEach { assertFalse(mayBePointBeingTyped(it), it) }
+    }
+
+    @Test
+    fun aPlusCodeAfterItsTownStaysACodeWithTextOrALabelAfterIt() {
+        // More after the code is part of its town, but for a label.
+        assertEquals(PlusCodeNearTown("9G8F+6X", "Zürich, Switzerland"), plusCodeNearTown("Zürich 9G8F+6X, Switzerland"))
+        assertEquals(PlusCodeNearTown("9G8F+6X", "Zürich, Sw"), plusCodeNearTown("Zürich 9G8F+6X Sw"))
+        assertEquals(PlusCodeNearTown("9G8F+6X", "Zürich"), plusCodeNearTown("Zürich 9G8F+6X (Ho"))
+        assertEquals(PlusCodeNearTown("9G8F+6X", "Zürich"), plusCodeNearTown("Zürich 9G8F+6X(Home)"))
+        // A full code is its own point, in the bar and in a `geo:` URI's `q=`, its `+` typed or escaped.
+        val full = assertNotNull(point("8FVC9G8F+6X"))
+        listOf(
+            "Zürich 8FVC9G8F+6X Switzerland",
+            "Zürich 8FVC9G8F+6X (Home)",
+            "geo:0,0?q=Zürich+8FVC9G8F+6X+Switzerland",
+            "geo:0,0?q=Zürich+8FVC9G8F%2B6X%2C+Switzerland",
+            "geo:0,0?q=Zürich+8FVC9G8F+6X(Home)",
+        ).forEach { assertEquals(full, point(it, GeoPoint(10.0, 10.0)), it) }
+        // In a `geo:` URI a short code with its town and a label is looked up by its town alone, also
+        // while the label is typed, the code first or last.
+        listOf(
+            "geo:0,0?q=Lugano+2X32%2BXJ(",
+            "geo:0,0?q=Lugano+2X32%2BXJ(Ho",
+            "geo:0,0?q=Lugano+2X32%2BXJ(Home)",
+            "geo:0,0?q=Lugano+2X32%2BXJ+%28Home%29",
+        ).forEach { assertEquals(GeoInput.Query("Lugano 2X32+XJ"), parseGeoInput(it, GeoPoint(47.37, 8.54)), it) }
+        assertEquals(GeoInput.Query("2X32+XJ Lugano"), parseGeoInput("geo:0,0?q=2X32%2BXJ+Lugano(Ho", GeoPoint(47.37, 8.54)))
+        // A code with a label in the bar is the code's point with that label, as in a `geo:` URI.
+        assertEquals(GeoInput.Point(full, label = "Home", zoom = 18.0), parseGeoInput("8FVC9G8F+6X (Home)"))
+        assertEquals(GeoInput.Point(full, label = "Ho", zoom = 18.0), parseGeoInput("Zürich 8FVC9G8F+6X(Ho"))
+        val nearCentre = assertNotNull(point("9G8F+6X", GeoPoint(47.37, 8.54)))
+        assertEquals(GeoInput.Point(nearCentre, label = null, zoom = 18.0), parseGeoInput("9G8F+6X (", GeoPoint(47.37, 8.54)))
+        assertNull(parseGeoInput("9G8F+6X (Home) x", GeoPoint(47.37, 8.54)))
+        // A code with its `+` edited with text after it waits too; plain text with a `+` in a `geo:`
+        // URI is searched as text.
+        listOf("Zürich 9G8F+6, Switzerland", "Zürich 9G8F+ Switzerland", "Zürich 9G8+6X, Switzerland").forEach {
+            assertTrue(mayBePointBeingTyped(it), it)
+        }
+        assertEquals(GeoInput.Query("London WC2H 9JQ UK"), parseGeoInput("geo:0,0?q=London+WC2H+9JQ+UK"))
+        // Typed one character at a time, the code is never search text: held, read by its town or a point.
+        for (typed in listOf(
+            "9G8F+6X (Home)",
+            "8FVC9G8F+6X 8001",
+            "geo:0,0?q=8FVC9G8F+6X+8001",
+            "Zürich 9G8F+6X, Switzerland",
+            "Zürich 9G8F+6X (Home)",
+            "Zürich 8FVC9G8F+6X Switzerland",
+            "geo:0,0?q=Lugano+2X32%2BXJ(Home)",
+            "geo:0,0?q=Lugano+2X32%2BXJ+Switzerland",
+            "geo:0,0?q=Zürich+9G8F+6X+Switzerland",
+            "geo:0,0?q=Zürich+8FVC9G8F+6X+Switzerland",
+        )) {
+            // From the code's 4th character on (the first 3 may go out, as house numbers look the same).
+            val codeStart = typed.substringAfter("q=").let { typed.length - it.length + it.indexOfFirst(Char::isDigit) }
+            for (i in codeStart + 4..typed.length) {
+                val text = typed.take(i)
+                val geo = parseGeoInput(text, GeoPoint(47.37, 8.54))
+                val searchText = (geo as? GeoInput.Query)?.text ?: text
+                assertTrue(
+                    geo is GeoInput.Point || plusCodeNearTown(searchText) != null || mayBePointBeingTyped(text),
+                    text,
+                )
+            }
+        }
     }
 
     @Test
@@ -641,7 +708,6 @@ class GeoInputTest {
         assertEquals(GeoInput.Point(full, label = "Home", zoom = 15.0), labelled)
         // A short code's `+` may be a space: with a town that stays its town's search; no code, no point.
         assertEquals(GeoInput.Query("9G8F+6X Zürich"), parseGeoInput("geo:0,0?q=9G8F%2B6X+Zürich", GeoPoint(47.37, 8.54)))
-        assertEquals(GeoInput.Query("8FVC9G8F 6X 8001"), parseGeoInput("geo:0,0?q=8FVC9G8F+6X+8001"))
         assertEquals(GeoInput.Query("8FVC9G8 6X Zürich"), parseGeoInput("geo:0,0?q=8FVC9G8+6X+Zürich"))
     }
 
