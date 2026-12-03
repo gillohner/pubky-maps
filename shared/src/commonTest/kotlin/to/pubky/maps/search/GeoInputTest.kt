@@ -490,7 +490,6 @@ class GeoInputTest {
             "9G8F+6X (Home)",
             "9G8F+6X(Home)",
             "M25 London",
-            "Zürich 9G8F+6X",
         ).forEach { assertNull(plusCodeNearTown(it), it) }
         // Such text is no point of its own, nor one being typed: it is looked up by its town.
         assertNull(parseGeoInput("9G8F+6X Zürich", GeoPoint(47.37, 8.54)))
@@ -510,6 +509,87 @@ class GeoInputTest {
         assertEquals(full, point("8FVC9G8F+6X Zürich"))
         assertEquals(full, point("8fvc9g8f+6x, Zürich, Switzerland"))
         assertNull(point("8FVC9G8F+6X 8001"))
+    }
+
+    @Test
+    fun aPlusCodeWithItsTownBeforeItIsReadAsWithItsTownAfterIt() {
+        assertEquals(PlusCodeNearTown("9G8F+6X", "Zürich"), plusCodeNearTown("Zürich 9G8F+6X"))
+        assertEquals(PlusCodeNearTown("2X32+XJ", "Lugano, Switzerland"), plusCodeNearTown(" Lugano, Switzerland, 2x32+xj "))
+        assertEquals(PlusCodeNearTown("9G8F+6X", "8001 Zürich"), plusCodeNearTown("8001 Zürich 9G8F+6X"))
+        assertEquals(PlusCodeNearTown("VC9G8F+6XQ", "St. Gallen"), plusCodeNearTown("St. Gallen VC9G8F+6XQ"))
+        // Such text is no point of its own: it is looked up by its town, also from a `geo:` URI.
+        assertNull(parseGeoInput("Zürich 9G8F+6X", GeoPoint(47.37, 8.54)))
+        val linked = assertIs<GeoInput.Query>(parseGeoInput("geo:0,0?q=Lugano+2X32%2BXJ", GeoPoint(47.37, 8.54)))
+        assertEquals(PlusCodeNearTown("2X32+XJ", "Lugano"), plusCodeNearTown(linked.text))
+        // No town before the code, no code a town would place, or no space or comma between them.
+        listOf(
+            "8001 9G8F+6X",
+            "Zürich 9G8+6X",
+            "Zürich 9G8F+6",
+            "Zürich9G8F+6X",
+            "Zürich 22+22",
+            "Main Street 22+22",
+            "Bus M4+M5",
+            "(Home) 9G8F+6X",
+        ).forEach { assertNull(plusCodeNearTown(it), it) }
+        // A full code needs no town: it is its own point, in the bar and in a `geo:` URI's `q=`,
+        // its `+` typed or escaped.
+        val full = assertNotNull(point("8FVC9G8F+6X"))
+        listOf(
+            "Zürich 8FVC9G8F+6X",
+            "Zürich, Switzerland, 8fvc9g8f+6x",
+            "geo:0,0?q=Zürich+8FVC9G8F+6X",
+            "geo:0,0?q=Z%C3%BCrich+8FVC9G8F%2B6X",
+            "geo:0,0?q=Zürich,+Switzerland,+8FVC9G8F+6X+",
+        ).forEach { assertEquals(full, point(it, GeoPoint(10.0, 10.0)), it) }
+        assertNull(point("8001 8FVC9G8F+6X"))
+    }
+
+    @Test
+    fun aPlusCodeTypedAfterItsTownWaitsUntilItIsWhole() {
+        // From its 4th character until it is whole, the code would go out with its town.
+        for (typed in listOf("Zürich 9G8F+6X", "Lugano, 2x32+xj", "Zürich 8FVC9G8F+6X")) {
+            val codeStart = typed.indexOfLast { it == ' ' } + 1
+            assertFalse(mayBePointBeingTyped(typed.take(codeStart + 3)), typed.take(codeStart + 3))
+            for (i in codeStart + 4..typed.length - 1) {
+                assertTrue(mayBePointBeingTyped(typed.take(i)), typed.take(i))
+            }
+            // Whole, it is read: a short code by its town, a full one as its own point.
+            assertTrue(plusCodeNearTown(typed) != null || point(typed) != null, typed)
+            assertFalse(mayBePointBeingTyped(typed), typed)
+        }
+        // A comma typed after it, or a character left out before its `+`, while it is edited.
+        listOf("Zürich, 9G8F+6X,", "Zürich 9G8+6X", "8001 9G8F", "Bus M4+M5").forEach { assertTrue(mayBePointBeingTyped(it), it) }
+        // In a `geo:` URI's `q=` too, its `+` typed or escaped; a short code's typed `+` may be a
+        // space, so such a code with a town waits for Search, as it does alone.
+        listOf(
+            "geo:0,0?q=Zürich+9G8F",
+            "geo:0,0?q=Zürich+9G8F%2B6",
+            "geo:0,0?q=Zürich+9G8F+6",
+            "geo:0,0?q=Zürich+9G8F+6X",
+            "geo:0,0?q=9G8F+6X+Zürich",
+            "geo:0,0?q=Zürich+8FVC9G8F+",
+            "geo:0,0?q=Zürich+8FVC9G8F%2",
+        ).forEach { assertTrue(mayBePointBeingTyped(it), it) }
+        // A code edited before its town: its `+` and what is left of it.
+        listOf("9G8F+6 Zürich", "9G8F+ Zürich", "8fvc9g8f+, Zürich", "9G8+6X Zürich", "M4+M5 Bus").forEach {
+            assertTrue(mayBePointBeingTyped(it), it)
+        }
+        // A last word of 4 or more plus-code characters waits as it does alone (`WC2H`); house
+        // numbers, the end of a postcode and other text are searched.
+        assertTrue(mayBePointBeingTyped("London WC2H"))
+        listOf(
+            "Zürich Hauptbahnhof",
+            "Route 66",
+            "Zürich 8001",
+            "Hotel H2",
+            "Zürich 9G8",
+            "Musterstraße 23c",
+            "London EC1V 9HX",
+            "Gate 22C",
+            "9G8F+6 8001",
+            "9G8F+ (Home)",
+        ).forEach { assertFalse(mayBePointBeingTyped(it), it) }
     }
 
     @Test

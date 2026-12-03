@@ -24,11 +24,11 @@ sealed interface GeoInput {
  * Reads coordinates in the forms map apps accept: decimal (`47.37, 8.54`, `47.37 8.54`,
  * `47.37N 8.54E`), degrees, minutes and seconds (`47°22'N 8°32'E`, `47°22'12.5"N 8°32'4"E`), `geo:`
  * URIs (with `z=`, `q=lat,lon(label)` or `q=text`) and plus codes (`8FVC9G8F+6X`, also with a town
- * after it, which it does not need; a short one like `9G8F+6X` is placed near [reference], the map
- * centre). A `geo:` URI's `q=` holding any of these forms is that point too, also with a `(label)`
- * after it; there a full plus code's `+` is its own (`q=8FVC9G8F+6X`, `q=8FVC9G8F+`,
- * `q=8FVC9G8F+6X+Zürich`), not a space (a short code needs `%2B`: `q=3584+CX` is a postcode). Null
- * for anything else.
+ * after or before it, which it does not need; a short one like `9G8F+6X` is placed near [reference],
+ * the map centre). A `geo:` URI's `q=` holding any of these forms is that point too, also with a
+ * `(label)` after it; there a full plus code's `+` is its own (`q=8FVC9G8F+6X`, `q=8FVC9G8F+`,
+ * `q=8FVC9G8F+6X+Zürich`, `q=Zürich+8FVC9G8F+6X`), not a space (a short code needs `%2B`: `q=3584+CX`
+ * is a postcode). Null for anything else.
  *
  * Two bare numbers count as coordinates only with a comma between them or a decimal point in both,
  * so "8001 2" stays a text search.
@@ -41,37 +41,57 @@ fun parseGeoInput(
     if (input.isEmpty() || input.length > MAX_INPUT) return null
     if (input.startsWith("geo:", ignoreCase = true)) return parseGeoUri(input, reference)
     parsePlusCode(input, reference)?.let { return GeoInput.Point(it, zoom = PLUS_CODE_ZOOM) }
-    fullPlusCodeBeforeTown(input)?.let { return GeoInput.Point(it, zoom = PLUS_CODE_ZOOM) }
+    fullPlusCodeWithTown(input)?.let { return GeoInput.Point(it, zoom = PLUS_CODE_ZOOM) }
     return parseCoordinates(input)?.let { GeoInput.Point(it) }
 }
 
-/** A full plus code followed by a town (`8FVC9G8F+6X Zürich`): the code's point, as a full code needs no town. */
-private fun fullPlusCodeBeforeTown(input: String): GeoPoint? =
+/**
+ * A full plus code with a town after or before it (`8FVC9G8F+6X Zürich`, `Zürich 8FVC9G8F+6X`): the
+ * code's point, as a full code needs no town.
+ */
+private fun fullPlusCodeWithTown(input: String): GeoPoint? =
     codeAndTown(input)
         ?.takeIf { (code, _) -> code.indexOf('+') == OLC_SEPARATOR_POSITION }
         ?.let { (code, _) -> parsePlusCode(code, null) }
 
 /**
- * A `geo:` query part ([raw], not decoded) read as a full plus code followed by a town: the code's
- * `+`, typed or `%2B`, stays and every `+` after it is a space (`q=8FVC9G8F+6X+Zürich` and
- * `q=8FVC9G8F%2B6X+Zürich` are `8FVC9G8F+6X Zürich`). Null when the first `+` is not a full code's.
+ * A `geo:` query part ([raw], not decoded) read as a plus code followed by a town: the code's `+`, its
+ * first, typed or `%2B`, stays and every `+` after it is a space (`q=9G8F+6X+Zürich` and
+ * `q=9G8F%2B6X+Zürich` are `9G8F+6X Zürich`). Null when it holds no `+`.
  */
-private fun typedFullPlusCodeAndTown(raw: String): String? {
+private fun typedPlusCodeAndTown(raw: String): String? {
     val typed = plusCodeText(raw)
-    if (typed.indexOf('+') != OLC_SEPARATOR_POSITION) return null
-    val afterCode = OLC_SEPARATOR_POSITION + 1
+    val afterCode = typed.indexOf('+') + 1
+    if (afterCode == 0) return null
     return typed.substring(0, afterCode) + typed.substring(afterCode).replace('+', ' ')
+}
+
+/** [typedPlusCodeAndTown] when its first `+` is a full code's (`q=8FVC9G8F+6X+Zürich`). */
+private fun typedFullPlusCodeAndTown(raw: String): String? = typedPlusCodeAndTown(raw)?.takeIf { it.indexOf('+') == OLC_SEPARATOR_POSITION }
+
+/**
+ * A `geo:` query part ([raw], not decoded) read as a town followed by a plus code: the last `+`, typed
+ * or `%2B`, is the code's and every `+` before the code is a space (`q=Zürich+8FVC9G8F+6X` and
+ * `q=Zürich+8FVC9G8F%2B6X` are `Zürich 8FVC9G8F+6X`). Null when nothing comes before the code.
+ */
+private fun typedTownAndPlusCode(raw: String): String? {
+    val typed = plusCodeText(raw)
+    val separator = typed.lastIndexOf('+')
+    if (separator < 0) return null
+    val codeStart = typed.substring(0, separator).indexOfLast { it == '+' || it == ',' || it.isWhitespace() } + 1
+    if (codeStart == 0) return null
+    return typed.substring(0, codeStart).replace('+', ' ') + typed.substring(codeStart)
 }
 
 /**
  * A short plus code with the town it lies near, as Google Maps copies a place's plus code
- * (`9G8F+6X Zürich, Switzerland`): the code alone names a spot only within about 100 km, the town
- * gives the rest ([plusCodeNearTown]).
+ * (`9G8F+6X Zürich, Switzerland`, or the town first: `Zürich 9G8F+6X`): the code alone names a spot
+ * only within about 100 km, the town gives the rest ([plusCodeNearTown]).
  */
 data class PlusCodeNearTown(
     /** The short code, in capitals (`9G8F+6X`). */
     val code: String,
-    /** The text after it, the town and maybe its country (`Zürich, Switzerland`). */
+    /** The text after or before it, the town and maybe its country (`Zürich, Switzerland`). */
     val town: String,
 ) {
     /** The code's point placed near [town]'s point. */
@@ -79,11 +99,11 @@ data class PlusCodeNearTown(
 }
 
 /**
- * Reads a short plus code followed by a town ([PlusCodeNearTown]): a code [parseGeoInput] would read
- * near the map centre (4 or 6 characters before its `+`, at least 2 after it), then a space or a
- * comma and text with a letter (`9G8F+6X Zürich`, `9G8F+6X, Zürich, Switzerland`). Null for anything
- * else, also for a code with a `(label)` after it or a full code ([parseGeoInput] reads it with a
- * town after it as its own point).
+ * Reads a short plus code with its town ([PlusCodeNearTown]): a code [parseGeoInput] would read near
+ * the map centre (4 or 6 characters before its `+`, at least 2 after it), then a space or a comma and
+ * text with a letter (`9G8F+6X Zürich`, `9G8F+6X, Zürich, Switzerland`), or such text before the code
+ * (`Zürich 9G8F+6X`, `Zürich, Switzerland, 9G8F+6X`). Null for anything else, also for a code with a
+ * `(label)` after it or a full code ([parseGeoInput] reads it with a town as its own point).
  */
 fun plusCodeNearTown(text: String): PlusCodeNearTown? {
     val input = text.trim()
@@ -93,12 +113,16 @@ fun plusCodeNearTown(text: String): PlusCodeNearTown? {
     return PlusCodeNearTown(code, town)
 }
 
-/** A plus code (4, 6 or 8 characters before its `+`) the town after it, as [plusCodeNearTown] reads them. */
+/**
+ * A plus code (4, 6 or 8 characters before its `+`) and the town after it, or the town before it with
+ * the code as the last word, as [plusCodeNearTown] reads them.
+ */
 private fun codeAndTown(input: String): Pair<String, String>? {
     if (input.length > MAX_INPUT) return null
-    val match = CODE_AND_TOWN.matchEntire(input) ?: return null
-    val code = match.groupValues[1].uppercase()
-    val town = match.groupValues[2]
+    val (code, town) =
+        CODE_AND_TOWN.matchEntire(input)?.let { it.groupValues[1].uppercase() to it.groupValues[2] }
+            ?: TOWN_AND_CODE.matchEntire(input)?.let { it.groupValues[2].uppercase() to it.groupValues[1] }
+            ?: return null
     if (code.indexOf('+') % 2 != 0 || town.none { it.isLetter() } || town.startsWith('(')) return null
     // A code that places nowhere (`22+22`, a first pair past the poles) is no code.
     if (parsePlusCode(code, GeoPoint(0.0, 0.0)) == null) return null
@@ -107,6 +131,10 @@ private fun codeAndTown(input: String): Pair<String, String>? {
 
 private val CODE_AND_TOWN =
     Regex("^([23456789CFGHJMPQRVWX]{4,8}\\+[23456789CFGHJMPQRVWX]{2,7})[\\s,]+(\\S.*)$", RegexOption.IGNORE_CASE)
+
+/** The town first (`Zürich 9G8F+6X`, `Zürich, 9G8F+6X`): the code is the last word. */
+private val TOWN_AND_CODE =
+    Regex("^(.*?[^\\s,])[\\s,]+([23456789CFGHJMPQRVWX]{4,8}\\+[23456789CFGHJMPQRVWX]{2,7})$", RegexOption.IGNORE_CASE)
 
 /**
  * A plus code shaped as [codeAndTown] reads one with a town (4, 6 or 8 characters before its `+`, at
@@ -124,8 +152,9 @@ private val CODE_AND_POSTCODE =
  *   as text);
  * - a plus code before its `+` (`9G8`, `CFG`, `8FVC9G8F`: 3 to 8 characters of the plus-code
  *   alphabet with a letter), just after it (`8FVC9G8F+6`), with the comma before its town
- *   (`8FVC9G8F+6X,`) or with the postcode before its town (`9G8F+6X 8001`, until the town's first
- *   letter);
+ *   (`8FVC9G8F+6X,`), with the postcode before its town (`9G8F+6X 8001`, until the town's first
+ *   letter), edited before its town (`9G8F+6 Zürich`), or being typed after its town (`Zürich 9G8F`,
+ *   `Zürich 9G8F+6`, from its 4th character until it is whole);
  * - a `geo:` URI whose `q=` holds one of these, also with its `+` as typed (`q=8FVC9G8F+6`,
  *   `q=9G8F+6X`), with a percent escape not typed to its end (`q=47.37%2`, the start of `%2C`, a
  *   comma) or with a label after it (`q=9G8F+6X(Ho`, `q=9G8F+6X+%28Ho`; text after the label's `)`
@@ -134,9 +163,9 @@ private val CODE_AND_POSTCODE =
  * Search does not ask for such text as the user types, so a pause halfway through a point does not
  * send its first part. Whole numbers (`8001`, `8001 2`) and other words (`E35`, `N47`, `A12`,
  * `1.5 km`) stay text searches. Some road names, postcodes and short words are made of plus-code
- * characters (`M25`, `WC2H`, `3584CX`, `CHF`): they wait for Search too, as no shape tells them from
- * a short code. A plus code that starts with digits only (`2222+22`) reads as a postcode until its
- * first letter or `+`.
+ * characters (`M25`, `WC2H`, `3584CX`, `CHF`): they wait for Search too, also as the last word after
+ * others from 4 characters on (`London WC2H`), as no shape tells them from a short code. A plus code
+ * that starts with digits only (`2222+22`) reads as a postcode until its first letter or `+`.
  */
 fun mayBePointBeingTyped(text: String): Boolean {
     val input = text.trim()
@@ -163,16 +192,24 @@ private fun mayBeGeoQueryPointBeingTyped(input: String): Boolean {
  * is held when the text before it would be, as it is or with a mark after it.
  */
 private fun mayBeQueryPartPointBeingTyped(raw: String): Boolean {
-    // A full code's `+` typed, then a postcode after a `+` that is a space (`q=8FVC9G8F+6X+8001`).
-    val typed = listOfNotNull(decodeQueryPart(raw).trim(), plusCodeText(raw), typedFullPlusCodeAndTown(raw))
+    // A code's `+` typed, then a postcode or a town after a `+` that is a space (`q=8FVC9G8F+6X+8001`,
+    // `q=9G8F+6X+Zürich`), or a town before the code (`q=Zürich+9G8F+6`, `q=Zürich+9G8F+6X`): a short
+    // code's `+` may be a space, so no point is read, but the code would go out with the map centre.
+    val decoded = decodeQueryPart(raw).trim()
+    val typed = listOfNotNull(decoded, plusCodeText(raw), typedPlusCodeAndTown(raw), typedTownAndPlusCode(raw))
     if (typed.any { it.isNotEmpty() && mayBeBarPointBeingTyped(it) }) return true
+    if (plusCodeNearTown(decoded) == null && typed.any { plusCodeNearTown(it) != null }) return true
     // The escape not typed to its end may become a coordinate's mark (`47%C2` is `47°` being typed),
     // a plus code's `+` (`9G8F%2`) or a label's `(` (`8FVC9G8F+6X%2`, the start of `%28`).
     val finished = withoutUnfinishedEscape(raw)
     if (finished == raw) return false
     val before =
-        listOfNotNull(decodeQueryPart(finished).trim(), plusCodeText(finished), typedFullPlusCodeAndTown(finished))
-            .filter { it.isNotEmpty() }
+        listOfNotNull(
+            decodeQueryPart(finished).trim(),
+            plusCodeText(finished),
+            typedPlusCodeAndTown(finished),
+            typedTownAndPlusCode(finished),
+        ).filter { it.isNotEmpty() }
     return before.any { mayBeBarPointBeingTyped(it) || mayBeBarPointBeingTyped("$it,") }
 }
 
@@ -216,11 +253,41 @@ private fun mayBePlusCodeBeingTyped(input: String): Boolean =
     PLUS_CODE.matches(input.trimEnd { it == ',' || it.isWhitespace() }) ||
         // So may a postcode (`9G8F+6X 8001 Zürich`): the code waits for the town's first letter.
         CODE_AND_POSTCODE.matches(input) ||
-        (
-            input.length in PLUS_CODE_START_LENGTHS &&
-                input.all { it.uppercaseChar() in OLC_ALPHABET } &&
-                input.any { it.isLetter() }
-        )
+        mayBePlusCodeStart(input, PLUS_CODE_START_LENGTHS) ||
+        // A code with a town that [plusCodeNearTown] does not read (yet) is no code with a town.
+        (codeAndTown(input) == null && (mayBePlusCodeBeforeTown(input) || mayBePlusCodeAfterTown(input)))
+
+/** Characters of the plus-code alphabet with a letter, as many as [lengths]: the start of a code, before its `+`. */
+private fun mayBePlusCodeStart(
+    word: String,
+    lengths: IntRange,
+): Boolean = word.length in lengths && word.all { it.uppercaseChar() in OLC_ALPHABET } && word.any { it.isLetter() }
+
+/**
+ * A code with its `+` as the first word, then text with a letter: the code edited after its town was
+ * typed (`9G8F+6 Zürich`, `9G8+6X Zürich`).
+ */
+private fun mayBePlusCodeBeforeTown(input: String): Boolean {
+    val wordEnd = input.indexOfFirst { it == ',' || it.isWhitespace() }
+    if (wordEnd <= 0) return false
+    val town = input.substring(wordEnd).trimStart { it == ',' || it.isWhitespace() }
+    return PLUS_CODE.matches(input.substring(0, wordEnd)) && town.any { it.isLetter() } && !town.startsWith('(')
+}
+
+/**
+ * The town written first, then a plus code being typed as the last word, also with a comma after it
+ * (`Zürich 9G8F`, `Zürich 9G8F+`, `Zürich, 9G8F+6`, `Zürich 9G8+6X`): the code waits from its 4th
+ * character until it is whole. Its first 3 may go out with the town, as house numbers and the end of
+ * postcodes look the same (`Musterstraße 23c`, `London EC1V 9HX`). Any text before it counts
+ * (`8001 9G8F`): the code would go out with it all the same.
+ */
+private fun mayBePlusCodeAfterTown(input: String): Boolean {
+    val text = input.trimEnd { it == ',' || it.isWhitespace() }
+    val wordStart = text.indexOfLast { it == ',' || it.isWhitespace() } + 1
+    if (wordStart == 0) return false
+    val word = text.substring(wordStart)
+    return PLUS_CODE.matches(word) || mayBePlusCodeStart(word, PLUS_CODE_AFTER_TOWN_START_LENGTHS)
+}
 
 /** A decimal point, a separator between the two numbers, or a degree, minute or second sign. */
 private const val COORDINATE_MARKS = ".,;°º'′’\"″”"
@@ -238,6 +305,9 @@ private val SIGN_AFTER_DIGIT = Regex("\\d[+-]")
  * Under 3 characters nothing is searched as you type.
  */
 private val PLUS_CODE_START_LENGTHS = 3..8
+
+/** [PLUS_CODE_START_LENGTHS] for a code typed after its town ([mayBePlusCodeAfterTown]). */
+private val PLUS_CODE_AFTER_TOWN_START_LENGTHS = 4..8
 
 private const val MAX_INPUT = 256
 private const val PLUS_CODE_ZOOM = 18.0
@@ -425,16 +495,17 @@ private fun parseGeoUri(
         val pointText = decodeQueryPart(pointRaw).trim()
         // A plus code: `%2B` is its `+`, and so is a `+` typed into a full one (8 characters before
         // it, also with nothing after it: `q=8FVC9G8F+`). In a short one a `+` may be a space
-        // (`q=3584+CX`, a postcode): that stays a search. A full code followed by a town is the
-        // code's point, as in the bar (`q=8FVC9G8F%2B6X+Zürich`, `q=8FVC9G8F+6X+Zürich`): neither
-        // is sent to a search service.
+        // (`q=3584+CX`, a postcode): that stays a search. A full code with a town after or before it
+        // is the code's point, as in the bar (`q=8FVC9G8F%2B6X+Zürich`, `q=8FVC9G8F+6X+Zürich`,
+        // `q=Zürich+8FVC9G8F+6X`): none is sent to a search service.
         val code =
             parsePlusCode(pointText, reference)
                 ?: listOfNotNull(plusCodeText(pointRaw), plusCodeAreaText(pointRaw))
                     .firstNotNullOfOrNull { typed ->
                         typed.takeIf { it.indexOf('+') == OLC_SEPARATOR_POSITION }?.let { parsePlusCode(it, null) }
                     }
-                ?: typedFullPlusCodeAndTown(pointRaw)?.let(::fullPlusCodeBeforeTown)
+                ?: listOfNotNull(typedFullPlusCodeAndTown(pointRaw), typedTownAndPlusCode(pointRaw))
+                    .firstNotNullOfOrNull(::fullPlusCodeWithTown)
         if (code != null) return GeoInput.Point(code, label = label, zoom = zoom ?: PLUS_CODE_ZOOM)
         parseCoordinates(pointText)?.let { return GeoInput.Point(it, label = label, zoom = zoom) }
         return GeoInput.Query(q)
