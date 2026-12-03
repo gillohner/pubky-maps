@@ -40,8 +40,9 @@ private val MaxCardWidth = 560.dp
 
 /**
  * The card of a track opened from a GPX file, at the bottom of the map as a place's card: its name,
- * how long it is, where it came from, Close, and Directions to start when [onDirectionsToStart] is
- * given (a track with a line, and routing in the app). Its elevation profile shows [profileMark] (how
+ * how long it is, where it came from, Close, Share when [onShare] is given (the file kept on the
+ * phone), and Directions to start when [onDirectionsToStart] is given (a track with a line, and
+ * routing in the app). Its elevation profile shows [profileMark] (how
  * far along it, 0 to 1) and hands [onProfileMark] the point a touch on it, or TalkBack moving it as
  * a slider, marks. A recorded track's start is told in the phone's [zone].
  */
@@ -50,6 +51,7 @@ fun TrackCard(
     track: OpenTrack,
     onClose: () -> Unit,
     modifier: Modifier = Modifier,
+    onShare: (() -> Unit)? = null,
     onDirectionsToStart: (() -> Unit)? = null,
     profileMark: Double? = null,
     onProfileMark: ((Double) -> Unit)? = null,
@@ -75,6 +77,12 @@ fun TrackCard(
                             .padding(top = 8.dp)
                             .semantics { heading() },
                 )
+                // Beside Close, as the route card's GPX icon sits beside its time: the file as it came, to a
+                // friend or to an app that leads along it (OsmAnd, Komoot, a watch's), as OsmAnd's and
+                // CoMaps' track menus share it. The same icon as the route's: it hands over a file.
+                if (onShare != null) {
+                    IconButton(onClick = onShare) { Icon(AppIcons.ExportFile, contentDescription = shareLabel(track.track)) }
+                }
                 IconButton(onClick = onClose) { Icon(AppIcons.Close, contentDescription = closeLabel(track.track)) }
             }
             val spoken = trackFacts(track.track, spoken = true)
@@ -127,6 +135,9 @@ internal fun shownProfile(track: Track): ElevationProfile? = track.profile?.take
 internal fun showsClimb(track: Track): Boolean =
     track.lines.isNotEmpty() &&
         track.climb.let { it != null && (it.up.roundToInt() != 0 || it.down.roundToInt() != 0) }
+
+/** What Share says to TalkBack: "Share track as GPX file", or "Share waypoints as GPX file" for a file of waypoints only. */
+internal fun shareLabel(track: Track): String = if (track.lines.isEmpty()) "Share waypoints as GPX file" else "Share track as GPX file"
 
 /** What Close says to TalkBack: "Close track", or "Close waypoints" for a file of waypoints only. */
 internal fun closeLabel(track: Track): String = if (track.lines.isEmpty()) "Close waypoints" else "Close track"

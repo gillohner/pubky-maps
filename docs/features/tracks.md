@@ -17,6 +17,9 @@ a ride a friend sent, a route planned on a website, the places of a trip.
   Directions, Bookmark. A waypoint that is an OpenStreetMap place (each place of a Collection shared
   from Pubky Maps) opens that place's page, with its details, Tags and Posts.
 - Tap **Directions to start** on the track's card to get a route to where the track begins.
+- Tap the Share icon beside **X** on the track's card (TalkBack: "Share track as GPX file", "Share
+  waypoints as GPX file") to send the file on: to a friend, or to an app that leads you along it
+  (OsmAnd, Komoot, a watch's app).
 
 ## How a track opens
 
@@ -92,6 +95,17 @@ a ride a friend sent, a route planned on a website, the places of a trip.
   (by you or by the phone) it shows again with its card, and the map stays where you left it. A file
   opened as the app starts shows instead; one that shows nothing leaves the kept track. The track is
   never sent anywhere and is not in an Android backup.
+
+## How a track is shared
+
+- Share hands over the GPX file as it came, all of it: also what the map does not show (times,
+  extensions, waypoints past the first 1,000). It is named after the card's title (`Uetliberg.gpx`;
+  characters file systems refuse become "-") and goes through the phone's share sheet, as a route's
+  GPX does.
+- The file is the copy kept on the phone, so a track shown again after the app was closed shares too.
+  When the phone could not keep the copy (its storage full), Share says "This track could not be
+  shared: the phone could not keep its file." A track closed, or another file opened, while its file
+  is read is not shared.
 
 ## What is read
 

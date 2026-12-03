@@ -217,6 +217,8 @@ fun MapRoute(
     /** The track a GPX file opened, drawn on the map with its card; null when none is open. */
     track: OpenTrack? = null,
     onCloseTrack: () -> Unit = {},
+    /** Shares the file of the track shown; null where it cannot. */
+    onShareTrack: (() -> Unit)? = null,
     /** One-off notes about files that showed no track ("no track in this file"). */
     trackMessages: Flow<String> = emptyFlow(),
 ) {
@@ -934,6 +936,7 @@ fun MapRoute(
                             TrackCard(
                                 trackCard,
                                 onClose = onCloseTrack,
+                                onShare = onShareTrack,
                                 onDirectionsToStart = trackStartDirections(trackCard, startDirections, ::openTapped),
                                 profileMark = trackMark?.takeIf { it.openedAt == trackCard.openedAt }?.fraction,
                                 onProfileMark = { trackMark = TrackMarkAt(trackCard.openedAt, it) },
