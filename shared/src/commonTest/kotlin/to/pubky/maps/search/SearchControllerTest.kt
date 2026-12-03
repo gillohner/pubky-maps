@@ -2103,6 +2103,79 @@ class SearchControllerTest {
         }
 
     @Test
+    fun aPlusCodeAfterItsTownSendsOnlyTheTown() =
+        runTest {
+            search.fixture = "lugano"
+            val c = controller()
+            c.startEditing()
+            // Typed one character at a time with a pause after each: the town is searched as text
+            // with the code's first 3 characters, then nothing goes out until the code is whole, and
+            // then only the town is looked up.
+            val typed = "Lugano 2X32+XJ"
+            for (i in 1..typed.length) {
+                c.onQueryChange(typed.take(i), area)
+                advanceUntilIdle()
+            }
+            assertEquals(listOf("Lug", "Luga", "Lugan", "Lugano", "Lugano 2", "Lugano 2X", "Lugano 2X3", "Lugano"), search.photonQueries)
+            assertEquals(emptyList(), search.pinakesQueries.filter { "2X32" in it.first.uppercase() })
+            assertInLugano(
+                c.state.value.results
+                    .single(),
+            )
+            // Search opens it without asking again.
+            c.submit(area)
+            advanceUntilIdle()
+            assertEquals(SearchMode.Selected, c.state.value.mode)
+            assertInLugano(assertNotNull(c.state.value.selected))
+            assertEquals("Lugano", search.photonQueries.last())
+        }
+
+    @Test
+    fun aPlusCodeAfterItsTownInAGeoLinkSendsOnlyTheTown() =
+        runTest {
+            search.fixture = "lugano"
+            val c = controller()
+            c.startEditing()
+            val typed = "geo:0,0?q=Lugano+2X32%2BXJ"
+            for (i in "geo:0,0?q=".length + 1..typed.length) {
+                c.onQueryChange(typed.take(i), area)
+                advanceUntilIdle()
+            }
+            assertEquals(emptyList(), search.photonQueries.filter { "2X32" in it.uppercase() })
+            assertEquals(emptyList(), search.pinakesQueries.filter { "2X32" in it.first.uppercase() })
+            assertEquals("Lugano", search.photonQueries.last())
+            assertInLugano(
+                c.state.value.results
+                    .single(),
+            )
+        }
+
+    @Test
+    fun aPlusCodeAfterItsTownWithTextOrALabelAfterItSendsOnlyTheTown() =
+        runTest {
+            search.fixture = "lugano"
+            // Typed one character at a time with a pause after each, then Search: the whole code never
+            // goes out, with a country or a label typed after it, in the bar and in a geo: link.
+            for (typed in listOf("Lugano 2X32+XJ, Switzerland", "Lugano 2X32+XJ (Home)", "geo:0,0?q=Lugano+2X32%2BXJ(Home)")) {
+                search.photonQueries.clear()
+                search.pinakesQueries.clear()
+                val c = controller()
+                c.startEditing()
+                for (i in 1..typed.length) {
+                    c.onQueryChange(typed.take(i), area)
+                    advanceUntilIdle()
+                }
+                c.submit(area)
+                advanceUntilIdle()
+                assertEquals(emptyList(), search.photonQueries.filter { "2X32" in it.uppercase() }, typed)
+                assertEquals(emptyList(), search.pinakesQueries.filter { "2X32" in it.first.uppercase() }, typed)
+                assertEquals(SearchMode.Selected, c.state.value.mode, typed)
+                assertInLugano(assertNotNull(c.state.value.selected))
+            }
+            assertEquals("Lugano", search.photonQueries.last())
+        }
+
+    @Test
     fun aPlusCodeAsGoogleMapsCopiesItOpensOnSearch() =
         runTest {
             search.fixture = "lugano"
