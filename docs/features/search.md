@@ -10,7 +10,8 @@ referenced on Pubky). Without a connection it answers from your
 - Type a name, address, street or town and pick a result. Its [place page](places.md) opens.
 - Narrow the list to **This area** or widen it to **Everywhere**.
 - Move the map and tap **Search this area** to search the new view.
-- Type coordinates, a `geo:` URI or a plus code to open a pin without any request.
+- Type coordinates, a `geo:` URI or a plus code to open a pin without any request. Paste a plus code
+  with its town (`9G8F+6X Zürich`) to open it near that town.
 - Clear your recent searches in Settings → Privacy → Clear search history.
 
 ## How a search runs
@@ -111,6 +112,19 @@ which names the pin. A full plus code keeps its `+` there (`geo:0,0?q=8FVC9G8F+6
 `+` as `%2B` (`q=9G8F%2B6X`): a URI's `+` is a space, and `q=3584+CX` is a postcode, searched when
 you press Search.
 
+A short plus code (`9G8F+6X`) is placed near the map's centre. Followed by a town, as Google Maps
+copies a plus code (`9G8F+6X Zürich`, `9G8F+6X, Zürich, Switzerland`, also in a `geo:` URI's `q=`
+with the `+` as `%2B`), it is placed near that town: only the town is looked up, with Photon, or in
+your offline maps when Photon is not answering, and the code itself never leaves the phone. A full
+code with a town after it (`8FVC9G8F+6X Zürich`, also in a `geo:` URI's `q=` with its `+` typed or
+as `%2B`: `q=8FVC9G8F+6X+Zürich`) is the code's own point, with no lookup.
+
+The town is looked up once it has 3 characters. While you type, the pin shows only for a place named
+exactly as the town typed so far (`Zurich` finds Zürich, `Zür` shows nothing yet); Search takes the
+first town found, else the first answer. With no town found Search says so: "No town “Atlantis”
+found to place the plus code 9G8F+6X.", or, without Photon, that the town cannot be looked up and
+that searching the code alone places it near the map's centre.
+
 Degrees, minutes and seconds open their pin once the first coordinate is whole: `47° 22` and
 `47°22'1` are still being typed (a bare number of up to 2 digits after `47°` is its minutes, after
 `47°22'` its seconds), so no pin at 47, 22 or 47.37, 1 shows on the way. The first coordinate is
@@ -129,7 +143,7 @@ east of Greenwich. The same holds for such a point at the end of a `geo:` URI's 
 Text that may be the start of coordinates or of a plus code is not searched as you type, also when
 you pause: digits with a decimal point, a comma, a semicolon, a degree, minute or second sign or a
 leading `+`/`-` (`47.37,`, `47.37, 8.`, `47°22'`, `-33`), and 3 to 8 plus-code characters with a letter
-(`9G8`, `CFG`, `8FVC9G`). The same holds for the text after `q=` in a `geo:` URI you type, also
+(`9G8`, `CFG`, `8FVC9G`), also a whole code with the comma before its town (`8FVC9G8F+6X,`). The same holds for the text after `q=` in a `geo:` URI you type, also
 while a percent escape is not typed to its end (`q=47.37%2`, the start of `%2C`, a comma, or
 `q=47%C2`, the start of `%C2%B0`, a degree sign) and while a label is typed after it: a short plus
 code with its `+` as typed (`q=9G8F+6X(Ho`) or any start of a point before the `(` waits for Search

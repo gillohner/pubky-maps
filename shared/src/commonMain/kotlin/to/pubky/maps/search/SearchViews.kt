@@ -406,8 +406,9 @@ internal fun recentsFor(
 }
 
 /** One line on what the list lacks: offline, one source missing, or nothing found. */
-internal fun statusLine(state: SearchState): String? =
-    when {
+internal fun statusLine(state: SearchState): String? {
+    townNotFound(state)?.let { return it }
+    return when {
         state.offline && state.offlineMaps == SourceState.Answered -> {
             if (state.listed.isEmpty() && state.resultsAreCurrent) {
                 if (state.listedScope == SearchScope.ThisArea && state.resultsViewKnown) {
@@ -454,6 +455,20 @@ internal fun statusLine(state: SearchState): String? =
             null
         }
     }
+}
+
+/** Why a short plus code with its town ([plusCodeNearTown]), also in a `geo:` URI's `q=`, shows no point: its town was not found. */
+private fun townNotFound(state: SearchState): String? {
+    val text = state.query.trim()
+    val near = plusCodeNearTown((parseGeoInput(text) as? GeoInput.Query)?.text ?: text) ?: return null
+    if (state.searching || !state.resultsAreCurrent || state.listed.isNotEmpty() || state.photon == SourceState.Idle) return null
+    val alone = "Search ${near.code} alone to place it near the map's centre."
+    return when {
+        state.photon == SourceState.Answered -> "No town “${near.town}” found to place the plus code ${near.code}."
+        state.offlineMaps == SourceState.Answered -> "“${near.town}” is not in your offline maps, and Photon is not answering. $alone"
+        else -> "The town “${near.town}” cannot be looked up: Photon is not answering. $alone"
+    }
+}
 
 @Composable
 private fun StatusLine(

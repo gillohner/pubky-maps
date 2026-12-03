@@ -10,6 +10,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.links.OsmId
 import to.pubky.maps.offline.OfflinePlace
 import to.pubky.maps.offline.OfflinePlaceSearch
@@ -216,7 +217,8 @@ data class SearchState(
  * pauses for [debounce] (300 ms: Photon's public server asks for fair use, and a request per
  * keystroke would also flood the list); pressing Search asks at once, whatever the length.
  * Coordinates never go to the network, nor does text that may be a point still being typed
- * ([mayBePointBeingTyped]) until Search is pressed. Photon and Pinakes are asked together and the
+ * ([mayBePointBeingTyped]) until Search is pressed; of a short plus code with its town
+ * ([PlusCodeNearTown]) only the town is looked up. Photon and Pinakes are asked together and the
  * list updates as each answers, so a slow or failing source never holds back the other. Each source is also asked for
  * the map in view ([SearchArea.viewToAsk], two requests at once, each shown as it comes), and the
  * places in view list first ([SearchRanking]). With a [viewer] (the
@@ -288,14 +290,22 @@ class SearchController(
 
             is GeoInput.Query -> {
                 // "geo:0,0?q=47.37,", "geo:0,0?q=47.37%2" and "geo:0,0?q=8FVC9G8F+6" are the first part of a point too.
-                val asks = geo.text.length >= MIN_QUERY_LENGTH && !mayBePointBeingTyped(trimmed)
+                val asks =
+                    plusCodeNearTown(geo.text)?.let { it.town.length >= MIN_QUERY_LENGTH }
+                        ?: (geo.text.length >= MIN_QUERY_LENGTH && !mayBePointBeingTyped(trimmed))
                 if (asks) searchLater(geo.text, area) else clearResults()
             }
 
             null -> {
                 // A geo: URI this app cannot read is no search text either. Nor is the first part of a
                 // point ("47.37, 8.", "8FVC9G"): a pause while typing it would send it; Search still asks.
-                val asks = trimmed.length >= MIN_QUERY_LENGTH && !geoLink && !mayBePointBeingTyped(trimmed)
+                // A plus code's town is looked up once 3 of its letters are typed ("9G8F+6X Zür").
+                val asks =
+                    !geoLink &&
+                        (
+                            plusCodeNearTown(trimmed)?.let { it.town.length >= MIN_QUERY_LENGTH }
+                                ?: (trimmed.length >= MIN_QUERY_LENGTH && !mayBePointBeingTyped(trimmed))
+                        )
                 if (asks) searchLater(trimmed, area) else clearResults()
             }
         }
@@ -323,10 +333,17 @@ class SearchController(
         _state.update { it.copy(mode = SearchMode.Results) }
         val current = state.value
         // Only a full answer counts: Search asks a source again that failed (the connection may be back).
+        // A plus code's town is answered once its point is shown.
         val haveAnswer =
-            current.resultsAreCurrent && current.photon == SourceState.Answered && current.pinakes == SourceState.Answered
-        // A search for this very text that is already on its way is awaited, not asked again.
-        val running = searchJob?.takeIf { it.isActive && this.searchText == searchText }
+            current.resultsAreCurrent &&
+                if (plusCodeNearTown(searchText) != null) {
+                    current.results.isNotEmpty()
+                } else {
+                    current.photon == SourceState.Answered && current.pinakes == SourceState.Answered
+                }
+        // A search for this very text that is already on its way is awaited, not asked again; but not
+        // a plus code's town looked up as typed, which takes only a town of that very name.
+        val running = searchJob?.takeIf { it.isActive && this.searchText == searchText && plusCodeNearTown(searchText) == null }
         if (running == null) {
             cancelSearch()
             if (!haveAnswer) startSearch(searchText, area, wait = false)
@@ -634,35 +651,20 @@ class SearchController(
         searchJob =
             scope.launch {
                 if (wait) delay(debounce)
-                run(text, area)
+                run(text, area, typing = wait)
             }
     }
 
     /** True while [query] is still the text in the bar (spaces around it do not count). */
     private fun SearchState.stillFor(query: String) = this.query.trim() == query.trim()
 
-    private fun clearResults() =
-        _state.update {
-            it.copy(
-                results = emptyList(),
-                resultsQuery = "",
-                photon = SourceState.Idle,
-                pinakes = SourceState.Idle,
-                offlineMaps = SourceState.Idle,
-                resultsViewKnown = false,
-                marked = emptyList(),
-                elsewhereLeftOut = false,
-                fittedElsewhere = false,
-            )
-        }
+    private fun clearResults() = _state.update { it.cleared() }
 
-    private fun showOnly(
-        result: SearchResult,
-        query: String,
-    ) = _state.update {
-        it.copy(
-            results = listOf(result),
-            resultsQuery = query,
+    /** The state with no results, no source asked. */
+    private fun SearchState.cleared() =
+        copy(
+            results = emptyList(),
+            resultsQuery = "",
             photon = SourceState.Idle,
             pinakes = SourceState.Idle,
             offlineMaps = SourceState.Idle,
@@ -671,7 +673,27 @@ class SearchController(
             elsewhereLeftOut = false,
             fittedElsewhere = false,
         )
-    }
+
+    private fun showOnly(
+        result: SearchResult,
+        query: String,
+    ) = _state.update { it.only(result, query) }
+
+    /** The state with [result] as its only result, for [query], no source asked. */
+    private fun SearchState.only(
+        result: SearchResult,
+        query: String,
+    ) = copy(
+        results = listOf(result),
+        resultsQuery = query,
+        photon = SourceState.Idle,
+        pinakes = SourceState.Idle,
+        offlineMaps = SourceState.Idle,
+        resultsViewKnown = false,
+        marked = emptyList(),
+        elsewhereLeftOut = false,
+        fittedElsewhere = false,
+    )
 
     /** The results [a] give for [text] searched in [area], listed for [scope]. */
     private fun ranked(
@@ -718,7 +740,9 @@ class SearchController(
     private suspend fun run(
         text: String,
         area: SearchArea,
+        typing: Boolean,
     ) {
+        plusCodeNearTown(text)?.let { return placeNearTown(it, area, typing) }
         val query = state.value.query
         val viewState = if (area.viewToAsk != null) SourceState.Loading else SourceState.Idle
         val answers = MutableStateFlow(Answers(SourceAnswers(inViewState = viewState), SourceAnswers(inViewState = viewState)))
@@ -774,6 +798,70 @@ class SearchController(
             }
         }
         searchBoth(text, area, answers, ::publish)
+    }
+
+    /**
+     * A short plus code with its town ([PlusCodeNearTown]): only the town is asked, of Photon, or of the
+     * offline maps when Photon cannot be reached (the code stays on the phone, and Pinakes lists no
+     * towns); the code is placed near the town found ([townPoint]) and is the only result, as a plain
+     * plus code is. With no town found the list is empty and its line says why (`statusLine`).
+     * While the town is being typed ([typing]) only a place named exactly as it is counts, and with
+     * none the list stays empty with no line until Search: `Lug` of `Lugano` must not show a pin in Lugo.
+     */
+    private suspend fun placeNearTown(
+        near: PlusCodeNearTown,
+        area: SearchArea,
+        typing: Boolean,
+    ) {
+        val query = state.value.query
+        _state.update {
+            if (it.stillFor(query)) {
+                it.copy(
+                    photon = SourceState.Loading,
+                    pinakes = SourceState.Idle,
+                    offlineMaps = SourceState.Idle,
+                    mapMovedSinceAsked = false,
+                )
+            } else {
+                it
+            }
+        }
+        val answer = search.photon(near.town, area)
+        if (answer is SourceAnswer.Answered) health?.recovered(ServicePart.Search)
+        val places = if (answer is SourceAnswer.Unreachable) searchOffline(near.town, area) else null
+        val named = if (typing) near.town.substringBefore(',').trim() else null
+        val point = townPoint(answer.valueOrEmpty(), places.orEmpty(), named)?.let(near::placedNear)
+        _state.update {
+            when {
+                !it.stillFor(query) -> {
+                    it
+                }
+
+                point != null -> {
+                    it.only(coordinateResult(point), query)
+                }
+
+                // Typed so far, the town may be the start of another: held, as a point being typed is,
+                // and Search says why it shows no point.
+                typing -> {
+                    it.cleared()
+                }
+
+                else -> {
+                    it.copy(
+                        results = emptyList(),
+                        resultsQuery = query,
+                        photon = answer.state(),
+                        pinakes = SourceState.Idle,
+                        offlineMaps = if (places != null) SourceState.Answered else SourceState.Idle,
+                        resultsViewKnown = false,
+                        marked = emptyList(),
+                        elsewhereLeftOut = false,
+                        fittedElsewhere = false,
+                    )
+                }
+            }
+        }
     }
 
     private suspend fun searchBoth(
@@ -940,6 +1028,24 @@ private fun SourceAnswer<*>.state(): SourceState =
         is SourceAnswer.Answered -> SourceState.Answered
         SourceAnswer.Unreachable -> SourceState.Unreachable
     }
+
+/**
+ * Where the town of a plus code ([PlusCodeNearTown]) lies: Photon's first place or boundary (a town,
+ * a region), else its first answer; with no answer from Photon, the offline maps' first place, else
+ * their first. Any of them is near enough: a short code is placed within about 50 km of it. With a
+ * town [named], only answers of that very name count (accents and case aside).
+ */
+internal fun townPoint(
+    photon: List<PhotonPlace>,
+    offline: List<OfflinePlace>,
+    named: String? = null,
+): GeoPoint? {
+    val key = named?.let(::normalizeForMatch)
+    val photonTowns = if (key == null) photon else photon.filter { p -> p.name?.let(::normalizeForMatch) == key }
+    val offlineTowns = if (key == null) offline else offline.filter { normalizeForMatch(it.name) == key }
+    return (photonTowns.firstOrNull { it.osmKey == "place" || it.osmKey == "boundary" } ?: photonTowns.firstOrNull())?.point
+        ?: (offlineTowns.firstOrNull { it.key == "place" } ?: offlineTowns.firstOrNull())?.point
+}
 
 /** The result for typed coordinates: a pin at the point, named by its label or its coordinates. */
 internal fun coordinateResult(geo: GeoInput.Point): SearchResult =
