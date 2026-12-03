@@ -127,7 +127,8 @@ internal fun closeLabel(track: Track): String = if (track.lines.isEmpty()) "Clos
 /**
  * "Track · 12 km", how many parts when it has more than one ("in 3 parts"), how far it goes up and
  * down when the file has the heights ("· ↑ 450 m ↓ 430 m"; [spoken] for TalkBack: "450 m up, 430 m
- * down") and its waypoints ("· 4 waypoints"); a file of waypoints only says how many ("4 waypoints").
+ * down") and its waypoints ("· 4 waypoints"; "· 1000 of 1234 waypoints shown" for a file of more than
+ * [Gpx.MAX_WAYPOINTS]); a file of waypoints only says how many ("4 waypoints").
  * A track with heights that neither goes up nor down by a metre says nothing of its climb.
  */
 internal fun trackFacts(
@@ -136,11 +137,27 @@ internal fun trackFacts(
 ): String {
     val separator = if (spoken) ", " else " · "
     val parts = track.lines.size
+    val shown = track.waypoints.size
     val waypoints =
-        when (val count = track.waypoints.size) {
-            0 -> null
-            1 -> "1 waypoint"
-            else -> "$count waypoints"
+        when {
+            shown == 0 -> {
+                null
+            }
+
+            // The map shows the first ones of a larger file: the card says the rest are not on it.
+            // No-break spaces: a line that wraps keeps "1000 of 1234" together.
+            track.waypointsInFile > shown -> {
+                val of = if (spoken) " of " else "\u00A0of\u00A0"
+                "$shown$of${track.waypointsInFile} waypoints shown"
+            }
+
+            shown == 1 -> {
+                "1 waypoint"
+            }
+
+            else -> {
+                "$shown waypoints"
+            }
         }
     if (parts == 0) return waypoints.orEmpty()
     val length = "Track$separator${formatDistance(track.length)}"

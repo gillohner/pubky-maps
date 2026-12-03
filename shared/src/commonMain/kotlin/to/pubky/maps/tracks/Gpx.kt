@@ -39,7 +39,8 @@ data class ElevationProfile(
  * A track read from a GPX file: its name, its lines (each `trkseg` of its tracks and each of its
  * routes, `rte`), each of at least two points, and its [waypoints]. It has a line or a waypoint.
  * [climb] and [profile] are known when every line has a height (`ele`) at two of its points or more
- * (the profile also needs a length).
+ * (the profile also needs a length). [waypointsInFile] is how many waypoints the file has, more than
+ * [waypoints] when it has more than [Gpx.MAX_WAYPOINTS].
  */
 data class Track(
     val name: String?,
@@ -47,6 +48,7 @@ data class Track(
     val waypoints: List<Waypoint> = emptyList(),
     val climb: Climb? = null,
     val profile: ElevationProfile? = null,
+    val waypointsInFile: Int = waypoints.size,
 ) {
     /** The length of all its lines, in metres; the gaps between them do not count. */
     val length: Double by lazy { lines.sumOf { line -> line.zipWithNext { a, b -> distanceMeters(a, b) }.sum() } }
@@ -95,13 +97,13 @@ data class Track(
  * Reads GPX 1.0 and 1.1 files (GPS Exchange Format) as apps and devices write them: the points of
  * their tracks (`trk`/`trkseg`/`trkpt`) and routes (`rte`/`rtept`). The name is the file's own
  * (`metadata/name`, GPX 1.0's top `name`), else its first track's or route's; and its waypoints
- * (`wpt`), the first [MAX_WAYPOINTS] of them, with their names, descriptions (`desc`, else `cmt`)
+ * (`wpt`), the first [MAX_WAYPOINTS] of them (and how many it has), with their names, descriptions (`desc`, else `cmt`)
  * and the OpenStreetMap place a link names (GPX 1.1's `link href`, GPX 1.0's `url`);
  * the lines' heights (`ele`) give the [Track.climb]. Times are not read. A small reader of its own, as no XML parser is common to the app's platforms;
  * it reads what GPX uses (elements, attributes, entities, comments, CDATA) and skips the rest.
  */
 object Gpx {
-    /** The most waypoints read from one file; a file of more is shown with these. */
+    /** The most waypoints read from one file; a file of more is shown with these, and its card says how many it has. */
     const val MAX_WAYPOINTS = 1000
 
     /**
@@ -337,6 +339,9 @@ private class GpxReader : XmlHandler {
     private var heightText: StringBuilder? = null
     private val waypoints = ArrayList<Waypoint>()
 
+    /** How many waypoints with a point the file has, those past [Gpx.MAX_WAYPOINTS] too. */
+    private var waypointsInFile = 0
+
     /**
      * The point of the waypoint open now (null: none, or one without a point), its name read so far,
      * and its `desc` and `cmt` (each its first) once read; [waypointText] is the one being read.
@@ -363,6 +368,7 @@ private class GpxReader : XmlHandler {
             waypoints = waypoints,
             climb = climb.takeIf { lines.isNotEmpty() },
             profile = if (climb != null && lines.isNotEmpty()) Gpx.profileOf(profileAt, profileHeights, lengthKept) else null,
+            waypointsInFile = waypointsInFile,
         )
     }
 
@@ -530,6 +536,7 @@ private class GpxReader : XmlHandler {
                 // Only the file's own: a waypoint inside another element's extensions is not one.
                 if (parent != "gpx" || path.size != 1) return
                 val point = waypoint
+                if (point != null) waypointsInFile++
                 if (point != null && waypoints.size < Gpx.MAX_WAYPOINTS) {
                     // `desc` is written for the person reading, `cmt` for the device: the comment only without one.
                     waypoints.add(Waypoint(waypointName, point, waypointDesc ?: waypointComment, waypointOsm))

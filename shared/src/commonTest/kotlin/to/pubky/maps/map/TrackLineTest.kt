@@ -15,6 +15,7 @@ import to.pubky.maps.links.OsmType
 import to.pubky.maps.place.PlaceRefSaver
 import to.pubky.maps.place.PlaceSource
 import to.pubky.maps.tracks.Climb
+import to.pubky.maps.tracks.Gpx
 import to.pubky.maps.tracks.OpenTrack
 import to.pubky.maps.tracks.Track
 import to.pubky.maps.tracks.Waypoint
@@ -138,6 +139,18 @@ class TrackLineTest {
         assertEquals("Track · 22 km in 2 parts · 2 waypoints", trackFacts(Track(null, listOf(line, line), listOf(point, point))))
         assertEquals("3 waypoints", trackFacts(Track(null, emptyList(), listOf(point, point, point))))
         assertEquals("1 waypoint", trackFacts(Track(null, emptyList(), listOf(point))))
+    }
+
+    @Test
+    fun theCardSaysWhenTheFileHasMoreWaypointsThanShown() {
+        val line = listOf(GeoPoint(0.0, 0.0), GeoPoint(0.0, 0.1))
+        val shown = List(Gpx.MAX_WAYPOINTS) { Waypoint(null, GeoPoint(0.0, 0.05)) }
+        val large = Track(null, listOf(line), shown, waypointsInFile = 1234)
+        assertEquals("Track · 11 km · 1000\u00A0of\u00A01234 waypoints shown", trackFacts(large))
+        assertEquals("Track, 11 km, 1000 of 1234 waypoints shown", trackFacts(large, spoken = true))
+        assertEquals("1000\u00A0of\u00A01001 waypoints shown", trackFacts(Track(null, emptyList(), shown, waypointsInFile = 1001)))
+        // All of them shown: just how many.
+        assertEquals("1000 waypoints", trackFacts(Track(null, emptyList(), shown)))
     }
 
     @Test
