@@ -13,7 +13,8 @@ a ride a friend sent, a route planned on a website, the places of a trip.
 - Touch or drag along the elevation profile (with TalkBack: swipe up or down on it) to see where
   that point of the track is on the map, how far along it is and how high.
 - Tap a waypoint to open its page: its name and description from the file, its coordinates,
-  Directions, Bookmark.
+  Directions, Bookmark. A waypoint that is an OpenStreetMap place (each place of a Collection shared
+  from Pubky Maps) opens that place's page, with its details, Tags and Posts.
 - Tap **Directions to start** on the track's card to get a route to where the track begins.
 
 ## How a track opens
@@ -33,6 +34,11 @@ a ride a friend sent, a route planned on a website, the places of a trip.
   place's pin.
 - A waypoint's page is a point of its own, as a dropped pin: "Waypoint" where a place's kind goes,
   named as the file names it, else by its coordinates. It is asked of no server.
+- A waypoint whose link is an OpenStreetMap place's address (`https://www.openstreetmap.org/node/…`,
+  `way/…` or `relation/…`, as Pubky Maps writes each place of a shared Collection) opens as that place,
+  as a tap on it on the map would: its details, Tags and Posts are asked for, and Bookmark and Tag are
+  of the place. The file's name shows until the place's card answers (also offline), the pin stays at
+  the file's point, and the file's description shows when the card has no text of its own. Other links are not opened.
 - Its description shows under the buttons, where a place's text goes: the waypoint's `desc`, else
   its `cmt`. A Collection shared from Pubky Maps puts each place's summary there, so a Collection
   file opened in the app shows it again. HTML in it reads as text (its common tags dropped; a line
@@ -72,8 +78,9 @@ a ride a friend sent, a route planned on a website, the places of a trip.
 ## What is read
 
 - The points of tracks (`trk`, `trkseg`, `trkpt`) and routes (`rte`, `rtept`) of GPX 1.0 and 1.1,
-  and the file's waypoints (`wpt`) with their names and descriptions, the first 1,000 of them.
-  Times, waypoints' heights, symbols, links and extensions are not read.
+  and the file's waypoints (`wpt`) with their names and descriptions, the first 1,000 of them, and
+  the first of a waypoint's links (GPX 1.1 `link href`, GPX 1.0 `url`) that is an OpenStreetMap
+  place's address. Times, waypoints' heights, symbols, other links and extensions are not read.
 - The climb comes from the points' heights (`ele`, the first of each point, between -500 and
   9,000 m). A height counts once it is 5 m or more above or below the last one counted, so a
   recording's jitter of a few metres adds nothing. Each part is counted on its own, the gaps

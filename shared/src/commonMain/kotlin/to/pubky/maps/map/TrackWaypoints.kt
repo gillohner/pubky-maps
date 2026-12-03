@@ -61,17 +61,24 @@ private const val GLYPH_SCALE = 0.55f
  * The page a waypoint's pin opens: a point of the file, named as the file names it, else by its
  * coordinates, with the file's description of it; [PlaceSource.Coordinates] as a dropped pin, so it
  * is asked of no server (a file can mark someone's home), and Directions route to it.
+ *
+ * A waypoint whose link names an OpenStreetMap place ([Waypoint.osm], as a Collection Pubky Maps
+ * shared writes each place) is that place instead, as a tap on it on the map opens it: its details,
+ * Tags and Posts are asked for, a Bookmark is of the place, and the file's name, point and
+ * description show until its card answers.
  */
-fun waypointPlace(waypoint: Waypoint): PlaceRef =
-    PlaceRef(
-        uri = "geo:${formatCoordinate(waypoint.point.lat)},${formatCoordinate(waypoint.point.lon)}",
+fun waypointPlace(waypoint: Waypoint): PlaceRef {
+    val osm = waypoint.osm
+    return PlaceRef(
+        uri = osm?.url ?: "geo:${formatCoordinate(waypoint.point.lat)},${formatCoordinate(waypoint.point.lon)}",
         name = waypoint.name,
         point = waypoint.point,
-        osm = null,
-        source = PlaceSource.Coordinates,
-        category = WAYPOINT,
+        osm = osm,
+        source = if (osm != null) PlaceSource.Map else PlaceSource.Coordinates,
+        category = WAYPOINT.takeIf { osm == null },
         description = waypoint.description,
     )
+}
 
 /** What the page of a track's start says the place is, where a place's kind goes. */
 const val TRACK_START = "Track start"

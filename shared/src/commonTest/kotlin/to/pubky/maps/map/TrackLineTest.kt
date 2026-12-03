@@ -10,6 +10,8 @@ import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.jsonPrimitive
 import to.pubky.maps.links.GeoPoint
+import to.pubky.maps.links.OsmId
+import to.pubky.maps.links.OsmType
 import to.pubky.maps.place.PlaceRefSaver
 import to.pubky.maps.place.PlaceSource
 import to.pubky.maps.tracks.Climb
@@ -179,6 +181,21 @@ class TrackLineTest {
         assertEquals(WAYPOINT, place.category)
         assertNull(waypointPlace(Waypoint(null, GeoPoint(1.0, 2.0))).name)
         assertNull(place.description)
+    }
+
+    @Test
+    fun aWaypointLinkedToAnOpenStreetMapPlaceOpensAsThatPlace() {
+        val osm = OsmId(OsmType.Node, 1234)
+        val place = waypointPlace(Waypoint("Schober", GeoPoint(47.37171, 8.54513), "Café", osm))
+        // The place as a tap on the map opens it: asked for its card, Tags and Posts, bookmarked as the place.
+        assertEquals("https://www.openstreetmap.org/node/1234", place.uri)
+        assertEquals(osm, place.osm)
+        assertEquals(PlaceSource.Map, place.source)
+        // The file's name, point and description until the card answers; its kind is the card's, not "Waypoint".
+        assertEquals("Schober", place.name)
+        assertEquals(GeoPoint(47.37171, 8.54513), place.point)
+        assertEquals("Café", place.description)
+        assertNull(place.category)
     }
 
     @Test
