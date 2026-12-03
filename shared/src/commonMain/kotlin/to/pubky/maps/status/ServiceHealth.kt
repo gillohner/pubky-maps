@@ -15,7 +15,7 @@ enum class ServicePart(
     /** Every Pinakes server failed: places from links show from their link text only. */
     Pinakes("Can't reach Pinakes"),
 
-    /** Neither Photon nor Pinakes answered the last search. */
+    /** Neither Photon nor Pinakes answered the last search, or Photon the town of a plus code. */
     Search("Search is offline"),
 
     /** No routing server answered the last route. */

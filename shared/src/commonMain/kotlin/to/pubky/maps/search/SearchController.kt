@@ -225,7 +225,8 @@ data class SearchState(
  * signed-in user's pubky id), Pinakes ranks places the people they follow referenced higher. When
  * Photon cannot be reached, the places of the offline maps ([offline]) answer in its place, so search
  * still finds places, towns and streets in the downloaded areas without a connection. When neither
- * online source answers, [health] names search as missing (the map's degraded line) until one does.
+ * online source answers (or Photon, the only one asked for a plus code's town), [health] names search
+ * as missing (the map's degraded line) until one does.
  * A result whose OSM element has opening hours kept by an offline area ([hours]) carries them, online
  * too: Photon and Pinakes' search answers have none.
  */
@@ -827,7 +828,12 @@ class SearchController(
             }
         }
         val answer = search.photon(near.town, area)
-        if (answer is SourceAnswer.Answered) health?.recovered(ServicePart.Search)
+        // Photon is the only server this search asks (Pinakes lists no towns), so it alone being
+        // unreachable is search offline, as both sources unreachable is for a text ([run]).
+        when (answer) {
+            is SourceAnswer.Answered -> health?.recovered(ServicePart.Search)
+            is SourceAnswer.Unreachable -> health?.failed(ServicePart.Search)
+        }
         val places = if (answer is SourceAnswer.Unreachable) searchOffline(near.town, area) else null
         val named = if (typing) near.town.substringBefore(',').trim() else null
         val point = townPoint(answer.valueOrEmpty(), places.orEmpty(), named)?.let(near::placedNear)

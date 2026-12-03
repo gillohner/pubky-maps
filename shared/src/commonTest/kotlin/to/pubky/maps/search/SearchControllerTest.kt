@@ -2145,6 +2145,37 @@ class SearchControllerTest {
         }
 
     @Test
+    fun aPlusCodesTownLookedUpWithoutPhotonNamesSearchOfflineOnTheMap() =
+        runTest {
+            search.photonDown = true
+            offlinePlaces = listOf(OfflinePlace("Lugano", null, "place", "city", null, GeoPoint(46.0038, 8.9512)))
+            val c = controller()
+            // Photon is the only server a plus code's town is asked of: the map says search is offline,
+            // as typed and on Search, also when the offline maps place the code.
+            c.type("2X32+XJ Lugano")
+            advanceUntilIdle()
+            assertInLugano(
+                c.state.value.results
+                    .single(),
+            )
+            assertEquals(setOf(ServicePart.Search), health.missing.value)
+            offlinePlaces = emptyList()
+            c.onQueryChange("2X32+XJ Lugano, Switzerland", area)
+            c.submit(area)
+            advanceUntilIdle()
+            assertEquals(emptyList(), c.state.value.results)
+            assertEquals(setOf(ServicePart.Search), health.missing.value)
+            // Photon is back: the next lookup clears it.
+            search.photonDown = false
+            search.fixture = "lugano"
+            c.submit(area)
+            advanceUntilIdle()
+            assertInLugano(assertNotNull(c.state.value.selected))
+            assertEquals(emptySet(), health.missing.value)
+            assertEquals(emptyList(), search.pinakesQueries)
+        }
+
+    @Test
     fun whileItsTownIsTypedAPlusCodeShowsAPinOnlyForATownOfThatName() =
         runTest {
             search.fixture = "lugano"
