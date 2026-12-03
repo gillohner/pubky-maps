@@ -211,6 +211,27 @@ class OfflineMapsTest {
         }
 
     @Test
+    fun showsAMapsAreaOnTheMapOnce() =
+        runTest(UnconfinedTestDispatcher()) {
+            val store = FakeStore()
+            val offline = offlineMaps(store)
+            offline.download(zurich, listOf(light))
+            val id = offline.maps().single().id
+
+            offline.show("area-unknown")
+            assertNull(offline.areaToShow.value)
+
+            offline.show(id)
+            assertEquals(zurich, offline.areaToShow.value)
+
+            offline.areaShown()
+            assertNull(offline.areaToShow.value)
+            // A second tap on the same row shows it again.
+            offline.show(id)
+            assertEquals(zurich, offline.areaToShow.value)
+        }
+
+    @Test
     fun saysWhichStylesItsPacksWereDownloadedInOnceTheStoreListsThem() =
         runTest(UnconfinedTestDispatcher()) {
             val store = FakeStore()

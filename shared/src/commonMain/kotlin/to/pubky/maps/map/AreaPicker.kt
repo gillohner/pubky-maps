@@ -40,7 +40,9 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.DpRect
+import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
+import org.maplibre.compose.util.DpPadding
 import to.pubky.maps.config.AttributionLink
 import to.pubky.maps.ui.AppIcons
 import to.pubky.maps.ui.MapSurfaces
@@ -71,6 +73,26 @@ fun mapTopControlsPadding(
     val underSearchBar = TopControlSize + MapControlMargin
     return maxOf(underSearchBar, (pickerFrame?.top ?: 0.dp) - safeTop - MapControlMargin)
 }
+
+/**
+ * The margins inside which the map frames an offline map's area shown from Offline maps: under the
+ * search bar and the line of missing parts, above the map's credits, and clear of the screen's sides.
+ * On a map too small for them, they shrink to leave the area at least half of it each way.
+ */
+internal fun areaFitPadding(size: DpSize): DpPadding {
+    val down = AREA_FIT_TOP + AREA_FIT_BOTTOM
+    val downScale = if (down > size.height / 2) (size.height / 2) / down else 1f
+    val side = AREA_FIT_SIDE.coerceAtMost(size.width / 4)
+    return DpPadding(left = side, top = AREA_FIT_TOP * downScale, right = side, bottom = AREA_FIT_BOTTOM * downScale)
+}
+
+/** Under the search bar and the line of missing parts under it, as for a track. */
+private val AREA_FIT_TOP: Dp = 112.dp
+
+/** Above the map's credits; my location's buttons on the right may cover the area's lowest corner. */
+private val AREA_FIT_BOTTOM: Dp = 56.dp
+
+private val AREA_FIT_SIDE: Dp = 32.dp
 
 /**
  * Picking an area to download: the map stays movable under a frame, the rest of it shaded; a bar on

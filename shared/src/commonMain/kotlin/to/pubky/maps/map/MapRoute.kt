@@ -47,6 +47,7 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.datetime.TimeZone
@@ -789,6 +790,30 @@ fun MapRoute(
         search?.controller?.close()
         onClosePlace()
         tapped = null
+    }
+    // An offline map's area the user asked to see (its row in Offline maps): the map frames it, with no
+    // place open over it, above an open track's card as a track's fit does. The move waits for the map,
+    // attached again on the way back from Settings, to have a viewport; it is taken then, before the
+    // move, so a rotation during the move does not move again, and one before it still moves.
+    val trackOpen by rememberUpdatedState(track)
+    LaunchedEffect(offline, mapState) {
+        offline?.areaToShow?.filterNotNull()?.collectLatest { area ->
+            onClosePlace()
+            tapped = null
+            val size = snapshotFlow { mapState.viewport?.size }.filterNotNull().first()
+            offline.areaShown()
+            val openTrack = trackOpen
+            val padding =
+                if (openTrack != null) {
+                    trackFitPadding(size, trackCardCover(openTrack.openedAt, snapshotFlow { CardLaidOut(trackCardPlacedFor, cardCover) }))
+                } else {
+                    areaFitPadding(size)
+                }
+            mapState.animateCameraToBounds(
+                BoundingBox(west = area.west, south = area.south, east = area.east, north = area.north),
+                CameraFit(fitPadding = padding),
+            )
+        }
     }
     // While the area picker is open the map only frames the area: a long-press drops no pin.
     val pickingArea by rememberUpdatedState(areaPicker != null)

@@ -230,6 +230,24 @@ class OfflineMaps(
         _picking.value = false
     }
 
+    private val _areaToShow = MutableStateFlow<AreaBounds?>(null)
+
+    /** The area of a map the user asked to see on the map ([show]), until the map moved to it ([areaShown]). */
+    val areaToShow: StateFlow<AreaBounds?> = _areaToShow.asStateFlow()
+
+    /**
+     * Asks the map to show the area of the map [id] (its row was tapped). A map whose area MapLibre
+     * lost ([OfflineMap.bounds] null) has nothing to show.
+     */
+    fun show(id: String) {
+        _areaToShow.value = (state.value as? OfflineMapsState.Ready)?.maps?.firstOrNull { it.id == id }?.bounds ?: return
+    }
+
+    /** The map moved to [areaToShow] (or began to): it does not move there again. */
+    fun areaShown() {
+        _areaToShow.value = null
+    }
+
     /**
      * Downloads [bounds] in each style of [styleUrls] (the first is the one on screen) and closes the
      * picker. [bounds] must fit in one download ([fitsInOneDownload]). The area is named after

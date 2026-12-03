@@ -8,6 +8,7 @@ the Pubky places in it with their Tags.
 
 - Open Settings → Offline maps → **Download an area** and frame the area on the map.
 - Watch each area's progress and size in the list; pause, resume and delete areas.
+- Tap an area in the list to see it on the map.
 - Use the map, [search](search.md#search-without-a-connection) and
   [place pages](places.md) of downloaded areas without a connection.
 
@@ -34,6 +35,9 @@ The picker refuses a larger area, and a download that grows past the limit stops
 - A download that was paused, or that was running when the app was closed, resumes from where it
   stopped. Its bar stays where it stopped. A paused update shows no bar, as MapLibre may count it
   complete.
+- Tapping an area goes back to the map and frames the area, under the search bar and above the
+  map's credits, or above a track's card when a track is open. Search and an open place close. TalkBack names the tap "Show on map". An area whose
+  bounds MapLibre lost takes no tap.
 - An area can be deleted.
 
 ## Keeping areas up to date
