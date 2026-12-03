@@ -18,14 +18,26 @@ fun profileMarkPoint(
     return track.pointAlong(fraction.coerceIn(0.0, 1.0) * track.length)
 }
 
-/** The height of the chart's line at [fraction] of its width: its [heights] are drawn evenly from edge to edge. */
+/** Where along the chart's width step [index] of [count] is drawn: at the middle of its part of the track. */
+internal fun profileStepAt(
+    index: Int,
+    count: Int,
+): Double = (index + 0.5) / count
+
+/**
+ * The height of the chart's line at [fraction] of its width: each of its [heights] is drawn at
+ * [profileStepAt], straight from one to the next, and level from the first to the left edge and from
+ * the last to the right one.
+ */
 internal fun heightAt(
     heights: List<Double>,
     fraction: Double,
 ): Double {
-    if (heights.size == 1) return heights[0]
-    val x = fraction * heights.lastIndex
-    val before = x.toInt().coerceAtMost(heights.lastIndex - 1)
+    // How many steps from the first step's middle; a fraction before it or past the last is that end's.
+    val x = fraction * heights.size - 0.5
+    if (heights.size == 1 || x <= 0.0) return heights[0]
+    if (x >= heights.lastIndex) return heights.last()
+    val before = x.toInt()
     val t = x - before
     return heights[before] + (heights[before + 1] - heights[before]) * t
 }

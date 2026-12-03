@@ -105,6 +105,9 @@ a ride a friend sent, a route planned on a website, the places of a trip.
 - The profile is drawn from the same heights at 100 even steps along the track: each step the mean
   of the heights read in it, else the height between the points around it. Its lowest and highest
   heights are the lowest and highest read, so a short peak a step's mean flattens is still named.
+  Each step is drawn at the middle of its part of the track, straight from one to the next and level
+  for the half step at either end, and the mark reads its height from that line, so the height it
+  names is the track's at the distance it names.
 - A point outside the world's coordinates, or without them, is left out. A part with fewer than two
   points is left out.
 - A file that is not quite valid XML still reads: an element left open (a `<br>` or an `ele` without its
