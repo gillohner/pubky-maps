@@ -219,18 +219,18 @@ class TrackFilesTest {
         }
 
     @Test
-    fun onlyAFileWithATrackTellsItWasShown() =
+    fun aFileWithNoTrackIsNoNewOpening() =
         runTest(StandardTestDispatcher()) {
             var text = gpx
             val files = files { TrackFile.Read("a.gpx", text) }
-            var shown = 0
-            files.open("content://a") { shown++ }
+            files.open("content://a")
             runCurrent()
-            assertEquals(1, shown)
+            val opening = assertNotNull(files.state.value).openedAt
+            // The map closes search and the open place once per opening (MapRoute, trackFit): none for this one.
             text = "<html></html>"
-            files.open("content://b") { shown++ }
+            files.open("content://b")
             runCurrent()
-            assertEquals(1, shown)
+            assertEquals(opening, files.state.value?.openedAt)
         }
 
     @Test

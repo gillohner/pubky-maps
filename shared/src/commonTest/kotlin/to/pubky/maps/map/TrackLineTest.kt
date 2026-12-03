@@ -309,6 +309,34 @@ class TrackLineTest {
     }
 
     @Test
+    fun aTrackOpenedWhileTheMapIsTakenIsFittedOnceItIsFree() {
+        // A file opened during guidance or with the area picker open: not fitted yet, not counted as fitted.
+        val taken = trackFit(openedAt = 2, fittedAt = 1, mapTaken = true)
+        assertEquals(TrackFit(now = false, fittedAt = 1), taken)
+        // Back from Settings while guidance still runs: it still waits.
+        assertEquals(taken, trackFit(openedAt = 2, fittedAt = taken.fittedAt, mapTaken = true))
+        // Guidance ended or the picker closed: fitted now, once.
+        val free = trackFit(openedAt = 2, fittedAt = taken.fittedAt, mapTaken = false)
+        assertEquals(TrackFit(now = true, fittedAt = 2), free)
+        assertEquals(TrackFit(now = false, fittedAt = 2), trackFit(openedAt = 2, fittedAt = free.fittedAt, mapTaken = false))
+        // Guidance started again over the fitted track: nothing moves.
+        assertEquals(TrackFit(now = false, fittedAt = 2), trackFit(openedAt = 2, fittedAt = free.fittedAt, mapTaken = true))
+    }
+
+    @Test
+    fun aPlaceOpenedWhileTheFitWaitsTakesTheMap() {
+        // A link opened during guidance: the waiting fit is dropped, so ending guidance does not close it.
+        val dropped = fittedAtAfterOpening(openedAt = 2, fittedAt = 1, mapTaken = true)
+        assertEquals(2L, dropped)
+        assertEquals(TrackFit(now = false, fittedAt = 2), trackFit(openedAt = 2, fittedAt = dropped, mapTaken = false))
+        // On a free map nothing waits: the fit's own closing, or a place opened after the fit, changes nothing.
+        assertEquals(1L, fittedAtAfterOpening(openedAt = 2, fittedAt = 1, mapTaken = false))
+        // No track, or the kept one of an earlier run (never fitted): nothing to drop.
+        assertEquals(1L, fittedAtAfterOpening(openedAt = null, fittedAt = 1, mapTaken = true))
+        assertEquals(0L, fittedAtAfterOpening(openedAt = OpenTrack.KEPT, fittedAt = 0, mapTaken = true))
+    }
+
+    @Test
     fun theCardShowsOnlyOnAFreeMap() {
         assertTrue(showsTrackCard(placeOpen = false, searchOpen = false, mapTaken = false))
         assertFalse(showsTrackCard(placeOpen = true, searchOpen = false, mapTaken = false))

@@ -116,13 +116,10 @@ class TrackFiles(
     }
 
     /**
-     * Reads the file at [uri] and shows its track, calling [onShown] first; says why when there is
-     * none to show, and then leaves what is open as it is.
+     * Reads the file at [uri] and shows its track; says why when there is none to show, and then
+     * leaves what is open as it is.
      */
-    fun open(
-        uri: String,
-        onShown: () -> Unit = {},
-    ) {
+    fun open(uri: String) {
         job?.cancel()
         asked++
         job =
@@ -135,7 +132,6 @@ class TrackFiles(
                                 NO_TRACK
                             } else {
                                 opened = maxOf(opened + 1, clock.now().toEpochMilliseconds())
-                                onShown()
                                 keptTrack = null
                                 _state.value = OpenTrack(track, titleOf(track, file.name), opened)
                                 keep(file)
