@@ -40,8 +40,57 @@ fun parseGeoInput(
     if (input.isEmpty() || input.length > MAX_INPUT) return null
     if (input.startsWith("geo:", ignoreCase = true)) return parseGeoUri(input, reference)
     parsePlusCode(input, reference)?.let { return GeoInput.Point(it, zoom = PLUS_CODE_ZOOM) }
+    // A full code needs no town: `8FVC9G8F+6X Zürich` is the code's point.
+    codeAndTown(input)?.takeIf { (code, _) -> code.indexOf('+') == OLC_SEPARATOR_POSITION }?.let { (code, _) ->
+        return parsePlusCode(code, null)?.let { GeoInput.Point(it, zoom = PLUS_CODE_ZOOM) }
+    }
     return parseCoordinates(input)?.let { GeoInput.Point(it) }
 }
+
+/**
+ * A short plus code with the town it lies near, as Google Maps copies a place's plus code
+ * (`9G8F+6X Zürich, Switzerland`): the code alone names a spot only within about 100 km, the town
+ * gives the rest ([plusCodeNearTown]).
+ */
+data class PlusCodeNearTown(
+    /** The short code, in capitals (`9G8F+6X`). */
+    val code: String,
+    /** The text after it, the town and maybe its country (`Zürich, Switzerland`). */
+    val town: String,
+) {
+    /** The code's point placed near [town]'s point. */
+    fun placedNear(town: GeoPoint): GeoInput.Point? = parsePlusCode(code, town)?.let { GeoInput.Point(it, zoom = PLUS_CODE_ZOOM) }
+}
+
+/**
+ * Reads a short plus code followed by a town ([PlusCodeNearTown]): a code [parseGeoInput] would read
+ * near the map centre (4 or 6 characters before its `+`, at least 2 after it), then a space or a
+ * comma and text with a letter (`9G8F+6X Zürich`, `9G8F+6X, Zürich, Switzerland`). Null for anything
+ * else, also for a code with a `(label)` after it or a full code ([parseGeoInput] reads it with a
+ * town after it as its own point).
+ */
+fun plusCodeNearTown(text: String): PlusCodeNearTown? {
+    val input = text.trim()
+    if (input.length > MAX_INPUT) return null
+    val (code, town) = codeAndTown(input) ?: return null
+    if (code.indexOf('+') == OLC_SEPARATOR_POSITION) return null
+    return PlusCodeNearTown(code, town)
+}
+
+/** A plus code (4, 6 or 8 characters before its `+`) the town after it, as [plusCodeNearTown] reads them. */
+private fun codeAndTown(input: String): Pair<String, String>? {
+    if (input.length > MAX_INPUT) return null
+    val match = CODE_AND_TOWN.matchEntire(input) ?: return null
+    val code = match.groupValues[1].uppercase()
+    val town = match.groupValues[2]
+    if (code.indexOf('+') % 2 != 0 || town.none { it.isLetter() } || town.startsWith('(')) return null
+    // A code that places nowhere (`22+22`, a first pair past the poles) is no code.
+    if (parsePlusCode(code, GeoPoint(0.0, 0.0)) == null) return null
+    return code to town
+}
+
+private val CODE_AND_TOWN =
+    Regex("^([23456789CFGHJMPQRVWX]{4,8}\\+[23456789CFGHJMPQRVWX]{2,7})[\\s,]+(\\S.*)$", RegexOption.IGNORE_CASE)
 
 /**
  * True when [text] may be a point that is still being typed, which [parseGeoInput] does not read yet:

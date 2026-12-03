@@ -10,7 +10,8 @@ referenced on Pubky). Without a connection it answers from your
 - Type a name, address, street or town and pick a result. Its [place page](places.md) opens.
 - Narrow the list to **This area** or widen it to **Everywhere**.
 - Move the map and tap **Search this area** to search the new view.
-- Type coordinates, a `geo:` URI or a plus code to open a pin without any request.
+- Type coordinates, a `geo:` URI or a plus code to open a pin without any request. Paste a plus code
+  with its town (`9G8F+6X Zürich`) to open it near that town.
 - Clear your recent searches in Settings → Privacy → Clear search history.
 
 ## How a search runs
@@ -110,6 +111,18 @@ which names the pin. A full plus code keeps its `+` there (`geo:0,0?q=8FVC9G8F+6
 `q=8FVC9G8F+` with nothing after it, as in the bar: its area of about 275 m). In a short one write the
 `+` as `%2B` (`q=9G8F%2B6X`): a URI's `+` is a space, and `q=3584+CX` is a postcode, searched when
 you press Search.
+
+A short plus code (`9G8F+6X`) is placed near the map's centre. Followed by a town, as Google Maps
+copies a plus code (`9G8F+6X Zürich`, `9G8F+6X, Zürich, Switzerland`, also in a `geo:` URI's `q=`
+with the `+` as `%2B`), it is placed near that town: only the town is looked up, with Photon, or in
+your offline maps when Photon is not answering, and the code itself never leaves the phone. A full
+code with a town after it (`8FVC9G8F+6X Zürich`) is the code's own point, with no lookup.
+
+The town is looked up once it has 3 characters. While you type, the pin shows only for a place named
+exactly as the town typed so far (`Zurich` finds Zürich, `Zür` shows nothing yet); Search takes the
+first town found, else the first answer. With no town found Search says so: "No town “Atlantis”
+found to place the plus code 9G8F+6X.", or, without Photon, that the town cannot be looked up and
+that searching the code alone places it near the map's centre.
 
 Degrees, minutes and seconds open their pin once the first coordinate is whole: `47° 22` and
 `47°22'1` are still being typed (a bare number of up to 2 digits after `47°` is its minutes, after

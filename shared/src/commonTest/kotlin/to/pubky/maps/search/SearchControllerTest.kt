@@ -49,6 +49,9 @@ class SearchControllerTest {
         /** Pinakes knows none of the places (no Pinakes fixture for [fixture]). */
         var pinakesEmpty = false
 
+        /** Photon answers with no place. */
+        var photonEmpty = false
+
         override suspend fun photon(
             query: String,
             area: SearchArea,
@@ -61,7 +64,11 @@ class SearchControllerTest {
                 return if (viewDown) SourceAnswer.Unreachable else SourceAnswer.Answered(Fixtures.photon(viewFixture ?: fixture), "p")
             }
             delay(photonDelay)
-            return if (photonDown) SourceAnswer.Unreachable else SourceAnswer.Answered(Fixtures.photon(fixture), "p")
+            return when {
+                photonDown -> SourceAnswer.Unreachable
+                photonEmpty -> SourceAnswer.Answered(emptyList(), "p")
+                else -> SourceAnswer.Answered(Fixtures.photon(fixture), "p")
+            }
         }
 
         override suspend fun pinakes(
@@ -2009,4 +2016,201 @@ class SearchControllerTest {
             )
             advanceUntilIdle()
         }
+
+    // 2X32+XJ is a spot in Lugano (8FRC2X32+XJ, 46.005, 8.9515). Placed near the map in Zürich it
+    // would be 8FVC2X32+XJ, 110 km north of it.
+    private fun assertInLugano(result: SearchResult) {
+        val point = assertNotNull(result.place.point)
+        assertTrue(abs(point.lat - 46.005) < 1e-3 && abs(point.lon - 8.9515) < 1e-3, "$point")
+        assertEquals(PlaceSource.Coordinates, result.place.source)
+    }
+
+    @Test
+    fun aShortPlusCodeWithItsTownIsPlacedNearTheTownAndOnlyTheTownIsAsked() =
+        runTest {
+            search.fixture = "lugano"
+            val c = controller()
+            c.startEditing()
+            c.type("2X32+XJ Lugano")
+            advanceUntilIdle()
+            // Typed one letter at a time: one question after the pause, for the town only.
+            assertEquals(listOf("Lugano"), search.photonQueries)
+            assertEquals(emptyList(), search.pinakesQueries)
+            assertInLugano(
+                c.state.value.results
+                    .single(),
+            )
+            assertNull(statusLine(c.state.value))
+            // Search opens it without asking again.
+            c.submit(area)
+            advanceUntilIdle()
+            assertEquals(SearchMode.Selected, c.state.value.mode)
+            assertInLugano(assertNotNull(c.state.value.selected))
+            assertEquals(listOf("Lugano"), search.photonQueries)
+        }
+
+    @Test
+    fun aPlusCodeAsGoogleMapsCopiesItOpensOnSearch() =
+        runTest {
+            search.fixture = "lugano"
+            val c = controller()
+            c.onQueryChange("2x32+xj, Lugano, Switzerland", area)
+            c.submit(area)
+            advanceUntilIdle()
+            assertEquals(listOf("Lugano, Switzerland"), search.photonQueries)
+            assertEquals(emptyList(), search.pinakesQueries)
+            assertEquals(SearchMode.Selected, c.state.value.mode)
+            assertInLugano(assertNotNull(c.state.value.selected))
+        }
+
+    @Test
+    fun aPlusCodeInAGeoLinkWithItsTownIsPlacedNearTheTown() =
+        runTest {
+            search.fixture = "lugano"
+            val c = controller()
+            c.onQueryChange("geo:0,0?q=2X32%2BXJ+Lugano", area)
+            advanceUntilIdle()
+            assertEquals(listOf("Lugano"), search.photonQueries)
+            assertEquals(emptyList(), search.pinakesQueries)
+            assertInLugano(
+                c.state.value.results
+                    .single(),
+            )
+        }
+
+    @Test
+    fun aPlusCodesTownIsAskedOnceThreeOfItsLettersAreTyped() =
+        runTest {
+            search.fixture = "lugano"
+            val c = controller()
+            c.type("2X32+XJ Lu")
+            advanceUntilIdle()
+            // Not the code with a letter or two after it as text, nor the town's first letters.
+            assertEquals(emptyList(), search.photonQueries)
+            assertEquals(emptyList(), search.pinakesQueries)
+            assertEquals(emptyList(), c.state.value.results)
+        }
+
+    @Test
+    fun withoutPhotonAPlusCodesTownIsFoundInTheOfflineMaps() =
+        runTest {
+            search.photonDown = true
+            offlinePlaces =
+                listOf(
+                    OfflinePlace("Lugano railway station", null, "railway", "station", null, GeoPoint(46.0055, 8.9468)),
+                    OfflinePlace("Lugano", null, "place", "city", null, GeoPoint(46.0038, 8.9512)),
+                )
+            val c = controller()
+            c.onQueryChange("2X32+XJ Lugano", area)
+            advanceUntilIdle()
+            assertEquals(listOf("Lugano"), offlineQueries)
+            assertInLugano(
+                c.state.value.results
+                    .single(),
+            )
+            assertNull(statusLine(c.state.value))
+        }
+
+    @Test
+    fun whileItsTownIsTypedAPlusCodeShowsAPinOnlyForATownOfThatName() =
+        runTest {
+            search.fixture = "lugano"
+            val c = controller()
+            c.type("2X32+XJ Lug")
+            advanceUntilIdle()
+            // Photon's first answer for "Lug" may be Lugo or a shop next to the map: no pin, no line yet.
+            assertEquals(listOf("Lug"), search.photonQueries)
+            assertEquals(emptyList(), c.state.value.results)
+            assertNull(statusLine(c.state.value))
+            // Search takes the first town answered.
+            c.submit(area)
+            advanceUntilIdle()
+            assertEquals(listOf("Lug", "Lug"), search.photonQueries)
+            assertInLugano(assertNotNull(c.state.value.selected))
+        }
+
+    @Test
+    fun aSearchPressedWhileTheTownIsLookedUpAsTypedAsksForAnyTown() =
+        runTest {
+            search.fixture = "lugano"
+            val c = controller()
+            c.onQueryChange("2X32+XJ Lug", area)
+            advanceTimeBy(350)
+            runCurrent()
+            assertEquals(listOf("Lug"), search.photonQueries)
+            c.submit(area)
+            advanceUntilIdle()
+            assertEquals(listOf("Lug", "Lug"), search.photonQueries)
+            assertInLugano(assertNotNull(c.state.value.selected))
+        }
+
+    @Test
+    fun aPlusCodeWhoseTownIsNotFoundSaysWhyOnSearch() =
+        runTest {
+            search.photonEmpty = true
+            val c = controller()
+            c.onQueryChange("2X32+XJ Atlantis", area)
+            advanceUntilIdle()
+            // As typed it is held: no line until Search.
+            assertEquals(emptyList(), c.state.value.results)
+            assertNull(statusLine(c.state.value))
+            c.submit(area)
+            advanceUntilIdle()
+            assertEquals(emptyList(), c.state.value.results)
+            assertEquals("No town “Atlantis” found to place the plus code 2X32+XJ.", statusLine(c.state.value))
+            c.onQueryChange("geo:0,0?q=2X32%2BXJ+Atlantis", area)
+            c.submit(area)
+            advanceUntilIdle()
+            assertEquals("No town “Atlantis” found to place the plus code 2X32+XJ.", statusLine(c.state.value))
+            search.photonDown = true
+            c.onQueryChange("2X32+XJ Lugano", area)
+            c.submit(area)
+            advanceUntilIdle()
+            assertEquals(emptyList(), c.state.value.results)
+            assertEquals(
+                "The town “Lugano” cannot be looked up: Photon is not answering. Search 2X32+XJ alone to place it near the map's centre.",
+                statusLine(c.state.value),
+            )
+            offlinePlaces = emptyList()
+            c.onQueryChange("2X32+XJ Lugano, Switzerland", area)
+            c.submit(area)
+            advanceUntilIdle()
+            assertEquals(
+                "“Lugano, Switzerland” is not in your offline maps, and Photon is not answering. Search 2X32+XJ alone to place it near the map's centre.",
+                statusLine(c.state.value),
+            )
+            // While the town is looked up the line says nothing yet.
+            search.photonDown = false
+            c.onQueryChange("2X32+XJ Atlantis", area)
+            c.submit(area)
+            advanceTimeBy(50)
+            runCurrent()
+            assertTrue(c.state.value.searching)
+            assertNull(statusLine(c.state.value))
+        }
+
+    @Test
+    fun aPlusCodesTownIsTheFirstPlaceAnswered() {
+        val lugano = Fixtures.photon("lugano")
+        val city = GeoPoint(46.0038007, 8.9512275)
+        assertEquals(city, townPoint(lugano, emptyList()))
+        // "Lugano Bar" in Zürich, listed first near the map, is no town; Photon's first answer is taken
+        // when none is one.
+        val bar = lugano.single { it.name == "Lugano Bar" }
+        assertEquals(city, townPoint(listOf(bar) + lugano, emptyList()))
+        assertEquals(bar.point, townPoint(listOf(bar), emptyList()))
+        // Without Photon's answers, the offline maps' the same way.
+        val offlineBar = OfflinePlace("Lugano Bar", null, "amenity", "bar", null, bar.point)
+        val offlineCity = OfflinePlace("Lugano", null, "place", "city", null, city)
+        assertEquals(city, townPoint(emptyList(), listOf(offlineBar, offlineCity)))
+        assertEquals(bar.point, townPoint(emptyList(), listOf(offlineBar)))
+        assertEquals(bar.point, townPoint(listOf(bar), listOf(offlineCity)))
+        assertNull(townPoint(emptyList(), emptyList()))
+        // A town named as typed: only answers of that name, accents and case aside.
+        assertEquals(city, townPoint(listOf(bar) + lugano, emptyList(), named = "lugano"))
+        assertNull(townPoint(lugano, emptyList(), named = "Lug"))
+        assertEquals(city, townPoint(emptyList(), listOf(offlineBar, offlineCity), named = "LUGANO"))
+        val zuerich = Fixtures.photon("zuerich")
+        assertEquals(zuerich.first().point, townPoint(zuerich, emptyList(), named = "Zurich"))
+    }
 }
