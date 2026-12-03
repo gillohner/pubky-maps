@@ -159,8 +159,9 @@ fails a tap that does not. The update probe's taps are plain.
 ### Links (`scripts/ci/emulator-links.sh`)
 
 A `geo:` link, a Google Maps link and a link shared as text each open Pubky Maps with the place's
-card (name and point). When Pinakes is unreachable from the emulator, the card comes from the link
-text, which is what is checked.
+card: its name, the line naming the link's app and, for a point, its coordinates under Details.
+When Pinakes is unreachable from the emulator, the card comes from the link text, which is what is
+checked.
 
 ### Search (`scripts/ci/emulator-search.sh`)
 

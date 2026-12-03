@@ -57,13 +57,20 @@ val PlacePageState.summary: String?
 val PlacePageState.summaryPartial: Boolean get() = card == null && PlacePart.Card in failed && place.address == null
 
 /**
- * The line under what the place is: its address, else its coordinates (unless the title is them),
- * and the app a link came from ("From a Google Maps link"), as on the place card.
+ * The line under what the place is: its address (else its district and town) and the app a link came
+ * from ("From a Google Maps link"). Once the card is in (or has failed), never the coordinates: the
+ * page lists them under Details, where a tap copies them. While the card loads, Details waits for it,
+ * so the line holds the coordinates of a place with no address yet (unless the title is them), as the
+ * place card does: a place tapped on the map has no address until its card brings one, and the line
+ * that then shows it was already there, so the address does not change the header's height (and the
+ * sheet's lowest stop). A card with no address takes the coordinates off the line.
  */
-fun PlacePageState.detailText(provider: LinkProvider?): String? =
-    listOfNotNull(place.copy(address = address).detailLine(), provider?.let { "From ${it.withArticle} link" })
+fun PlacePageState.detailText(provider: LinkProvider?): String? {
+    val where = if (cardLoading) place.copy(address = address).detailLine() else address
+    return listOfNotNull(where, provider?.let { "From ${it.withArticle} link" })
         .joinToString(" · ")
         .ifEmpty { null }
+}
 
 /**
  * The place's coordinates as the Details section shows and copies them ("47.37786, 8.54032"); null when

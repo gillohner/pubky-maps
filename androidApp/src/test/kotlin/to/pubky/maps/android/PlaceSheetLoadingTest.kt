@@ -11,6 +11,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import kotlinx.datetime.LocalDate
@@ -112,7 +113,12 @@ class PlaceSheetLoadingTest {
 
     private var shown by mutableStateOf(loading)
 
-    private fun showAtHalf(page: PlacePageState) {
+    private fun showAtHalf(page: PlacePageState) = showAt(page, SheetStop.Half)
+
+    private fun showAt(
+        page: PlacePageState,
+        stop: SheetStop,
+    ) {
         shown = page
         compose.setContent {
             PubkyMapsTheme {
@@ -121,7 +127,7 @@ class PlaceSheetLoadingTest {
                         shown,
                         context,
                         actions,
-                        SheetStop.Half,
+                        stop,
                         {},
                         maxHeight = MaxHeight,
                         modifier = Modifier.align(Alignment.BottomCenter).testTag("sheet"),
@@ -177,6 +183,18 @@ class PlaceSheetLoadingTest {
         // A cached page: its card is shown while the network is asked again.
         showAtHalf(short.copy(card = card, loading = setOf(PlacePart.Card, PlacePart.Social)))
         assertTrue("the sheet is ${sheetHeight()} tall", sheetHeight() < MaxHeight / 2 - 50.dp)
+    }
+
+    @Test
+    fun theLowestStopKeepsItsHeightWhenTheCardBringsAnAddress() {
+        // A place tapped on the map has no address until its card brings one; meanwhile the line under
+        // the category holds its coordinates, so the header has the line the address then takes.
+        showAt(loading, SheetStop.Peek)
+        val before = sheetHeight()
+        shown = short.copy(card = card.copy(address = "Napfgasse 4, 8001 Zürich"))
+        compose.waitForIdle()
+        compose.onNodeWithText("Napfgasse 4, 8001 Zürich").assertExists()
+        assertNear(before, sheetHeight())
     }
 
     private companion object {

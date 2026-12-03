@@ -681,8 +681,8 @@ private fun CoordinatesRow(coordinates: String) {
 }
 
 /**
- * The line under what the place is (its address, else its district and town, else its coordinates, and where
- * a link came from). When it holds a postal address, a long press copies the address alone, as in CoMaps and OsmAnd; TalkBack offers it as
+ * The line under what the place is (its address, else its district and town, else while the card
+ * loads its coordinates, and where a link came from). When it holds a postal address, a long press copies the address alone, as in CoMaps and OsmAnd; TalkBack offers it as
  * the long-press action. The line then says "Address copied" for a moment: Android 12 and older show
  * nothing when an app copies, and a long press has no other mark of having worked.
  */
