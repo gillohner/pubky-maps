@@ -4,6 +4,7 @@ import kotlinx.datetime.LocalDate
 import kotlinx.datetime.LocalDateTime
 import kotlinx.datetime.LocalTime
 import to.pubky.maps.links.GeoPoint
+import to.pubky.maps.links.LinkProvider
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -74,6 +75,28 @@ class PlaceTextsTest {
         assertEquals("Heimplatz 1, 8001 Zürich", PlacePageState(place, card = card).streetAddress)
         // Photon's address, when the place has one, still comes first.
         assertEquals("Heimplatz 1", PlacePageState(place.copy(address = "Heimplatz 1"), card = card).address)
+    }
+
+    @Test
+    fun theLineUnderTheKindLeavesThePointsCoordinatesToDetails() {
+        // A GPX waypoint: no address, no district and town; its coordinates are its Details row.
+        val waypoint =
+            PlaceRef(
+                "geo:47.3497,8.4914",
+                "Uto Kulm",
+                GeoPoint(47.3497, 8.4914),
+                null,
+                PlaceSource.Coordinates,
+                category = "Waypoint",
+            )
+        assertEquals("47.3497, 8.4914", PlacePageState(waypoint).coordinatesText)
+        assertNull(PlacePageState(waypoint).detailText(provider = null))
+        // A link's point keeps where the link came from.
+        assertEquals("From a Google Maps link", PlacePageState(waypoint).detailText(LinkProvider.Google))
+        // The district and town the offline maps give it still show.
+        assertEquals("Uetliberg, Stallikon", PlacePageState(waypoint, locality = "Uetliberg, Stallikon").detailText(provider = null))
+        // The place card has no Details section, so it still shows them.
+        assertEquals("47.3497, 8.4914", waypoint.detailLine())
     }
 
     @Test

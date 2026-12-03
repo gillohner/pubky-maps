@@ -31,7 +31,9 @@ the whole screen. On a wide screen it is a panel beside the map.
 
 ## What the page shows
 
-1. The name, what the place is, the distance and the address.
+1. The name, what the place is, the distance and the address (else its district and town), and for a
+   link the app it came from ("From a Google Maps link"). A point's coordinates are not repeated
+   there: they are listed once, under Details, where a tap copies them.
 2. The actions (see below).
 3. At a public transport stop, its next [departures](departures.md).
 4. The Pinakes card's photo and text, with their credits.

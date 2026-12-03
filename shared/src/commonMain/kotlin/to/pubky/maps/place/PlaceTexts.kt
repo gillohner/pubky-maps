@@ -57,11 +57,13 @@ val PlacePageState.summary: String?
 val PlacePageState.summaryPartial: Boolean get() = card == null && PlacePart.Card in failed && place.address == null
 
 /**
- * The line under what the place is: its address, else its coordinates (unless the title is them),
- * and the app a link came from ("From a Google Maps link"), as on the place card.
+ * The line under what the place is: its address (else its district and town) and the app a link came
+ * from ("From a Google Maps link"). Unlike the place card's line, never the coordinates: the page lists
+ * them under Details, where a tap copies them. While the card loads they show in neither place, so the
+ * header keeps its height when the card comes.
  */
 fun PlacePageState.detailText(provider: LinkProvider?): String? =
-    listOfNotNull(place.copy(address = address).detailLine(), provider?.let { "From ${it.withArticle} link" })
+    listOfNotNull(address, provider?.let { "From ${it.withArticle} link" })
         .joinToString(" · ")
         .ifEmpty { null }
 
