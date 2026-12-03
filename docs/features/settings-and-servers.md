@@ -18,6 +18,10 @@ opens in, the theme, offline maps, and information about the app.
 | About | Version, updates, licence, source code, open-source licences | [About](#about) |
 | Map data | The credits of every map source | [Data sources](../data-sources.md) |
 
+On a screen wider than 720 dp (a tablet, a phone in landscape) Settings and each of its pages are a
+720 dp column in the middle, the bar too: the back arrow sits over the rows' start and the title
+beside it, not at the screen's edge.
+
 ## Server lists
 
 Every service has an ordered list of servers:

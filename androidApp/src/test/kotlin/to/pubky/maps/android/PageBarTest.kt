@@ -1,0 +1,113 @@
+package to.pubky.maps.android
+
+import androidx.compose.ui.test.SemanticsNodeInteraction
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
+import androidx.compose.ui.test.isHeading
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import org.junit.Assert.assertEquals
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import to.pubky.maps.config.AppSettings
+import to.pubky.maps.links.GeoPoint
+import to.pubky.maps.settings.OpenInAppsScreen
+import to.pubky.maps.ui.PubkyMapsTheme
+import to.pubky.maps.write.Kept
+import to.pubky.maps.write.SavedRow
+import to.pubky.maps.write.SavedScreen
+import to.pubky.maps.write.SavedScreenState
+
+/** The width Settings' and Bookmarks' lists are capped at. */
+private val ListWidth = 720.dp
+
+/**
+ * On a tablet the bar of a page whose list is capped and centred (Settings and its pages, Bookmarks)
+ * is capped and centred with it, as a write page's is: the back arrow sits over the rows' start and
+ * the share button ends where they do, not at the screen's edges, 280 dp away. On a phone the bar
+ * is the usual one, the arrow 16 dp from the screen's edge.
+ */
+@RunWith(RobolectricTestRunner::class)
+@Config(qualifiers = "w1280dp-h800dp")
+class PageBarTest {
+    @get:Rule
+    val compose = createComposeRule()
+
+    private fun showOpenIn() {
+        compose.setContent {
+            PubkyMapsTheme { OpenInAppsScreen(AppSettings(), onUpdate = {}, onBack = {}) }
+        }
+    }
+
+    private fun showBookmarkedPlaces() {
+        val place = "https://www.openstreetmap.org/node/1"
+        val row = SavedRow(place, "Conditorei Schober", Kept.Private, point = GeoPoint(47.37, 8.54), summary = "Café")
+        compose.setContent {
+            PubkyMapsTheme {
+                SavedScreen(
+                    SavedScreenState(places = listOf(row), lists = emptyList(), signedIn = true),
+                    onOpen = { _, _ -> },
+                    onBack = {},
+                    onShareFile = {},
+                )
+            }
+        }
+        compose.onNodeWithText("Bookmarked places").performClick()
+    }
+
+    /** Where the capped list's rows start their text and icons (its edge plus the 16 dp page margin). */
+    private fun rowsStart(): Dp {
+        val screen = compose.onRoot().getUnclippedBoundsInRoot()
+        return (screen.right - screen.left - ListWidth) / 2 + 16.dp
+    }
+
+    /** The 24 dp icon of an icon button, centred in its 48 dp button. */
+    private fun SemanticsNodeInteraction.iconStart(): Dp {
+        val button = getUnclippedBoundsInRoot()
+        return (button.left + button.right) / 2 - 12.dp
+    }
+
+    private fun SemanticsNodeInteraction.iconEnd(): Dp = iconStart() + 24.dp
+
+    @Test
+    fun aSettingsPagesBackArrowStartsOverItsRows() {
+        showOpenIn()
+        val back = compose.onNodeWithContentDescription("Back").iconStart()
+        val intro = compose.onNodeWithText("Switch off the ones you never use", substring = true).getUnclippedBoundsInRoot().left
+        assertEquals(rowsStart().value, back.value, 0.5f)
+        assertEquals(intro.value, back.value, 0.5f)
+    }
+
+    @Test
+    fun theBookmarksBarLinesUpWithItsRows() {
+        showBookmarkedPlaces()
+        val screen = compose.onRoot().getUnclippedBoundsInRoot()
+        assertEquals(rowsStart().value, compose.onNodeWithContentDescription("Back").iconStart().value, 0.5f)
+        // The title over the rows' names (40 dp after their icons), the share button's icon ending
+        // where the rows end.
+        assertEquals(
+            (rowsStart() + 40.dp).value,
+            compose
+                .onNode(isHeading())
+                .getUnclippedBoundsInRoot()
+                .left.value,
+            0.5f,
+        )
+        val share = compose.onNodeWithContentDescription("Share bookmarks as GPX file").iconEnd()
+        assertEquals((screen.right - rowsStart()).value, share.value, 0.5f)
+    }
+
+    @Test
+    @Config(qualifiers = "w412dp-h915dp")
+    fun onAPhoneTheBackArrowKeepsThePageMargin() {
+        showOpenIn()
+        assertEquals(16f, compose.onNodeWithContentDescription("Back").iconStart().value, 0.5f)
+    }
+}

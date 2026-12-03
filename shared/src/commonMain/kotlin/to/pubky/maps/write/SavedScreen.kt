@@ -14,7 +14,6 @@ import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -25,7 +24,6 @@ import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -46,6 +44,7 @@ import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.place.formatCoordinate
 import to.pubky.maps.tracks.SharedFile
 import to.pubky.maps.ui.AppIcons
+import to.pubky.maps.ui.PageBar
 import to.pubky.maps.ui.SystemBack
 
 /** A bookmark or a collection entry on the Bookmarks page: the place as stored, its name when known. */
@@ -96,7 +95,6 @@ private val MaxSavedWidth = 720.dp
  * Bookmarked places or the open collection to another app as a GPX file ([bookmarksGpx],
  * [collectionGpx]); null where the app cannot share files.
  */
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SavedScreen(
     state: SavedScreenState,
@@ -166,7 +164,10 @@ fun SavedScreen(
     Scaffold(
         snackbarHost = { SnackbarHost(snackbars) },
         topBar = {
-            TopAppBar(
+            // Capped and centred with the list, so on a tablet the back arrow and the share button
+            // sit over the rows, not at the screen's edges.
+            PageBar(
+                maxWidth = MaxSavedWidth,
                 title = {
                     Text(
                         open?.name ?: if (bookmarksOpen) BOOKMARKED_PLACES else "Bookmarks",

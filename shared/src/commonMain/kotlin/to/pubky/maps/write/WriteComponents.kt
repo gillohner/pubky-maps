@@ -1,6 +1,5 @@
 package to.pubky.maps.write
 
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -8,17 +7,14 @@ import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -27,8 +23,6 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -40,6 +34,7 @@ import androidx.compose.ui.unit.constrainWidth
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import to.pubky.maps.ui.AppIcons
+import to.pubky.maps.ui.PageBar
 import to.pubky.maps.ui.TextIcon
 
 /**
@@ -228,7 +223,6 @@ fun NoteText(
  * in line with the fields' end: 16 dp from the screen's edge on a phone in portrait, at the 640 dp
  * column's end on a wider screen, where Close too lines up with the fields' start.
  */
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun WritePage(
     title: String,
@@ -241,18 +235,9 @@ fun WritePage(
     Scaffold(
         snackbarHost = { snackbarHostState?.let { SnackbarHost(it) } },
         topBar = {
-            // The bar's colour and the system bars' top and side insets span the screen; its contents
-            // are capped with the fields, so on a wide screen Close starts and Post ends where the
-            // fields do, not at the screen's edges, 300 dp and more away from them.
-            Box(
-                Modifier
-                    .fillMaxWidth()
-                    .background(TopAppBarDefaults.topAppBarColors().containerColor)
-                    .windowInsetsPadding(TopAppBarDefaults.windowInsets),
-                contentAlignment = Alignment.TopCenter,
-            ) {
-                WriteBar(title, place, onClose, action)
-            }
+            // Capped with the fields, so on a wide screen Close starts and Post ends where the fields
+            // do, not at the screen's edges.
+            WriteBar(title, place, onClose, action)
         },
     ) { padding ->
         Box(Modifier.fillMaxSize().padding(padding).imePadding(), contentAlignment = Alignment.TopCenter) {
@@ -270,8 +255,7 @@ fun WritePage(
     }
 }
 
-/** [WritePage]'s bar: Close, the title over the place, the action; no insets of its own. */
-@OptIn(ExperimentalMaterial3Api::class)
+/** [WritePage]'s bar: Close, the title over the place, the action. */
 @Composable
 private fun WriteBar(
     title: String,
@@ -279,9 +263,8 @@ private fun WriteBar(
     onClose: () -> Unit,
     action: (@Composable RowScope.() -> Unit)?,
 ) {
-    TopAppBar(
-        windowInsets = WindowInsets(0),
-        modifier = Modifier.widthIn(max = MaxWriteWidth).fillMaxWidth(),
+    PageBar(
+        maxWidth = MaxWriteWidth,
         title = {
             Column {
                 Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis)
