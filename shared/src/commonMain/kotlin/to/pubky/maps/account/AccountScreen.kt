@@ -8,7 +8,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -20,7 +19,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -32,7 +30,6 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -51,6 +48,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.github.alexzhirkevich.qrose.rememberQrCodePainter
 import to.pubky.maps.ui.AppIcons
+import to.pubky.maps.ui.PageBar
+import to.pubky.maps.ui.PageColumnBox
 import to.pubky.maps.ui.rememberSafeLinkOpener
 import to.pubky.maps.write.ROW_LINES
 import to.pubky.maps.write.WriteIcons
@@ -70,12 +69,14 @@ private const val LISTED_ITEMS = 50
  */
 private val PageMargin = 16.dp
 
+/** The width the page's column is capped at and centred in on a wide screen, as Settings' and Bookmarks'. */
+private val MaxAccountWidth = 720.dp
+
 /**
  * The account page: sign in with Pubky Ring, wait for its approval (Ring on this phone, or a QR code
  * for Ring on another one), and once signed in the user and what this phone has of their data.
  * [ringOnThisPhone] says whether an app here handles Ring's `pubkyauth://` links.
  */
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun AccountScreen(
     state: AccountState,
@@ -98,7 +99,10 @@ fun AccountScreen(
 ) {
     Scaffold(
         topBar = {
-            TopAppBar(
+            // Capped and centred with the page's column, as on Settings and Bookmarks: on a tablet the
+            // back arrow sits over the text's start and Refresh ends where the rows do.
+            PageBar(
+                maxWidth = MaxAccountWidth,
                 title = { Text("Account") },
                 navigationIcon = {
                     IconButton(onClick = onBack) {
@@ -114,18 +118,14 @@ fun AccountScreen(
                 },
             )
         },
-    ) { padding ->
-        Box(
-            Modifier
-                .fillMaxSize()
-                .padding(padding),
-            contentAlignment = Alignment.TopCenter,
-        ) {
+    ) { barsPadding ->
+        PageColumnBox(barsPadding) { columnPadding ->
             Column(
                 Modifier
-                    .widthIn(max = 720.dp)
+                    .widthIn(max = MaxAccountWidth)
                     .fillMaxWidth()
-                    .verticalScroll(rememberScrollState()),
+                    .verticalScroll(rememberScrollState())
+                    .padding(columnPadding),
             ) {
                 when (state) {
                     AccountState.Loading -> Loading()
@@ -157,7 +157,12 @@ private fun SignedOut(
     onSignIn: () -> Unit,
     reason: String?,
 ) {
-    Column(Modifier.padding(horizontal = PageMargin, vertical = 16.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .padding(horizontal = PageMargin, vertical = 16.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp),
+    ) {
         reason?.let { Text(it, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary) }
         Text("Sign in with Pubky", style = MaterialTheme.typography.headlineSmall)
         Text(
@@ -185,7 +190,13 @@ private fun SigningIn(
     onCancel: () -> Unit,
 ) {
     var showQr by rememberSaveable { mutableStateOf(false) }
-    Column(Modifier.padding(horizontal = PageMargin, vertical = 16.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+    // As wide as the page's column, not as its widest line, so the QR code centres on the page.
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .padding(horizontal = PageMargin, vertical = 16.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp),
+    ) {
         Text("Approve in Pubky Ring", style = MaterialTheme.typography.headlineSmall)
         when {
             state.returned -> {
