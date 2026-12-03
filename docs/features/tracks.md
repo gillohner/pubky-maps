@@ -72,6 +72,10 @@ a ride a friend sent, a route planned on a website, the places of a trip.
   heights are the lowest and highest read, so a short peak a step's mean flattens is still named.
 - A point outside the world's coordinates, or without them, is left out. A part with fewer than two
   points is left out.
+- A file that is not quite valid XML still reads: an element left open (a `<br>` or an `ele` without its
+  end) ends where the element around it ends, and an end tag with nothing of its name open is skipped, so the
+  points and waypoints after it still show. HTML written as markup in a description, not as text,
+  reads as the same HTML would as text.
 - Files up to 10 MB (about 100,000 points). A larger file says "This file is too large to open".
 - A file with neither a track nor a waypoint to show (another kind of file) says "This file has no
   track or waypoint Pubky Maps can show"; a file that cannot be read (moved, deleted) says so. A track already shown,

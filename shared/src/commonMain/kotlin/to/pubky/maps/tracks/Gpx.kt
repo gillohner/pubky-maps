@@ -157,6 +157,9 @@ object Gpx {
         return heights[after - 1] + share * (heights[after] - heights[after - 1])
     }
 
+    /** Whether [tag] is a tag of the HTML that descriptions use. */
+    internal fun isHtmlTag(tag: String): Boolean = HTML_TAG.matches(tag)
+
     /**
      * A waypoint's description as its page shows it, from the [text] of its `desc` or `cmt`, or null
      * when it says nothing. Some apps write HTML there: its tags are dropped (a line break, paragraph
@@ -351,8 +354,18 @@ private class GpxReader : XmlHandler {
                 if (nameWanted(parent)) nameText = StringBuilder()
             }
         }
+        // Some apps write a description's HTML as markup, not as text: it reads as the HTML it is.
+        waypointText?.let { if (path.size > 2) appendHtmlTag(it, "<$name>") }
         path.add(name)
         return true
+    }
+
+    /** Adds [tag] to a description being read when it is HTML that descriptions use; another element adds nothing. */
+    private fun appendHtmlTag(
+        text: StringBuilder,
+        tag: String,
+    ) {
+        if (Gpx.isHtmlTag(tag)) text.append(tag)
     }
 
     override fun text(text: String) {
@@ -361,10 +374,24 @@ private class GpxReader : XmlHandler {
         waypointText?.append(text)
     }
 
+    /**
+     * An element ends at the end tag of its name: one left open inside it (a `<br>` in a description,
+     * an `ele` without its end) ends with it, and an end tag with no element of its name open is none.
+     */
     override fun end(name: String) {
-        if (path.isEmpty()) return
-        path.removeAt(path.lastIndex)
+        val open = path.lastIndexOf(name)
+        if (open < 0) {
+            waypointText?.let { appendHtmlTag(it, "</$name>") }
+            return
+        }
+        while (path.size > open) endLast()
+    }
+
+    private fun endLast() {
+        val name = path.removeAt(path.lastIndex)
         val parent = path.lastOrNull()
+        // An element inside the description being read; the description itself ends right in its waypoint.
+        waypointText?.let { if (path.size > 2) appendHtmlTag(it, "</$name>") }
         when (name) {
             "trkseg", "rte" -> {
                 line?.takeIf { it.size >= 2 }?.let {
@@ -415,6 +442,7 @@ private class GpxReader : XmlHandler {
             }
 
             "desc", "cmt" -> {
+                if (parent != "wpt" || path.size != 2) return
                 val read = waypointText?.toString()?.let(Gpx::waypointText)
                 waypointText = null
                 if (read != null) {

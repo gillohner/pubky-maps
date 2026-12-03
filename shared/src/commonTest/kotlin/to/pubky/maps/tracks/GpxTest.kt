@@ -428,6 +428,47 @@ class GpxTest {
     }
 
     @Test
+    fun aDescriptionWrittenAsMarkupReadsAsItsHtml() {
+        // Not valid XML: some apps write a description's HTML as it is, with tags they never close.
+        val gpx =
+            """
+            <gpx><wpt lat="47.1" lon="8.1"><name>Hut</name><desc>Hut &amp; lake<br>Open <b>May</b><br>Bring cash</desc></wpt>
+            <wpt lat="47.2" lon="8.2"><name>Lake</name><desc>Swim<br/>here</b> or<foo>there</desc></wpt>
+            <wpt lat="47.3" lon="8.3"><name>Peak</name><desc><desc>Inner</desc> and outer</desc></wpt></gpx>
+            """.trimIndent()
+        assertEquals(
+            listOf(
+                // Its line breaks end lines, its other tags are dropped, and the waypoints after it are read.
+                Waypoint("Hut", GeoPoint(47.1, 8.1), "Hut & lake\nOpen May\nBring cash"),
+                // An end tag with nothing of its name open, and an element that is no HTML, add nothing but their text.
+                Waypoint("Lake", GeoPoint(47.2, 8.2), "Swim\nhere orthere"),
+                // A description inside the description does not end it.
+                Waypoint("Peak", GeoPoint(47.3, 8.3), "Inner and outer"),
+            ),
+            Gpx.read(gpx)?.waypoints,
+        )
+    }
+
+    @Test
+    fun anElementLeftOpenEndsWithTheOneAroundIt() {
+        val gpx =
+            """
+            <gpx><wpt lat="47.0" lon="8.0"><name>Start<cmt>Here</wpt>
+            <trk><trkseg>
+              <trkpt lat="47.1" lon="8.1"><ele>400</trkpt>
+              <trkpt lat="47.2" lon="8.2"><ele>450</ele></time></trkpt>
+            </trkseg></trk>
+            <wpt lat="47.3" lon="8.3"><name>End</name></wpt></gpx>
+            """.trimIndent()
+        val track = assertNotNull(Gpx.read(gpx))
+        // An `ele` with no end is still its point's height, and a stray end tag closes nothing.
+        assertEquals(Climb(up = 50.0, down = 0.0), track.climb)
+        assertEquals(listOf(GeoPoint(47.1, 8.1), GeoPoint(47.2, 8.2)), track.lines.single())
+        // A name left open takes the text up to its waypoint's end, and the waypoint after it is read.
+        assertEquals(listOf("StartHere", "End"), track.waypoints.map { it.name })
+    }
+
+    @Test
     fun aDescriptionKeepsOneBlankLineBetweenParagraphs() {
         assertEquals("First\n\nSecond", Gpx.waypointText("\n First \n\n\n\t\nSecond \n\n"))
     }
