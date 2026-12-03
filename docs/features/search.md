@@ -134,7 +134,9 @@ whole with a hemisphere letter, its seconds or decimals (`47°22'12" 8`, `47° 2
 comma or semicolon after it; a second number with a sign, 3 digits, a degree sign or a hemisphere
 letter is the longitude (`47°22', 8`, `47° -8`, `-33° 151`, `47° 8°`, and `47°22'N 8` on Search).
 One number is never split into two coordinates: `47°` is no point at 4, 7, nor `47.37698.54` one at
-47.3769, 8.54; a sign starts a second number (`47.37-8.54`).
+47.3769, 8.54. A sign right after a digit joins a range, not two coordinates: `12.05-14.30`
+(opening hours) and `1.5-2.5` are searched as text, also as you type once the sign is typed. Write a
+space or a comma before the longitude's sign (`47.37 -8.54`, `47.37,-8.54`).
 
 A latitude with its hemisphere letter after it, then a longitude with no letter and no sign
 (`40.446 N 79.982`, `47°22'N 8`), shows no pin and asks no server while you type: its ` W` or ` E`
