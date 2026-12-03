@@ -136,6 +136,16 @@ class PlaceTextsTest {
         // A stop tapped on the map: its departures say when it is served.
         assertFalse(PlacePageState(tapped.copy(category = "Tram stop")).holdsHoursLine)
         assertTrue(PlacePageState(tapped.copy(category = "Café")).holdsHoursLine)
+        // A town, a district, a street, an address or a building found by search: OSM gives them no hours.
+        val noHours = listOf("City", "Town", "Suburb", "Neighbourhood", "Street", "House", "Building", "Apartments", "Administrative area")
+        for (category in noHours) {
+            assertFalse(PlacePageState(tapped.copy(category = category, source = PlaceSource.Photon)).holdsHoursLine, category)
+        }
+        assertTrue(PlacePageState(tapped.copy(category = "Café", source = PlaceSource.Photon)).holdsHoursLine)
+        // A municipality Photon answers as a boundary, which has no category.
+        assertFalse(PlacePageState(tapped.copy(category = null, source = PlaceSource.Photon)).holdsHoursLine)
+        // A point of interest tapped on the map whose tile names no kind may still have hours.
+        assertTrue(PlacePageState(tapped.copy(category = null)).holdsHoursLine)
         // A place with no OSM element, and a dropped pin, which asks for no card.
         assertFalse(PlacePageState(tapped.copy(osm = null)).holdsHoursLine)
         assertFalse(PlacePageState(tapped.copy(osm = null, source = PlaceSource.Coordinates), loading = emptySet()).holdsHoursLine)
