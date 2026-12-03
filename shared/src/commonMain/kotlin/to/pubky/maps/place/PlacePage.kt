@@ -259,6 +259,7 @@ internal fun OpeningText(line: OpeningLine) {
  * The room of the opening-hours line while the card that may bring it loads: a grey bar, as the
  * page's other loading lines, in a line of the hours' own text height at every font size, so the
  * header (and the phone sheet's lowest stop) does not grow when the hours come. TalkBack skips it.
+ * One line: hours that wrap at a large font in a narrow panel still add their second line.
  */
 @Composable
 private fun HoursLineLoading() {

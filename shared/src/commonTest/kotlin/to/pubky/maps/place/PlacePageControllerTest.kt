@@ -257,6 +257,31 @@ class PlacePageControllerTest {
         }
 
     @Test
+    fun keptHoursComeInTheUpdateThatEndsTheCardsLoadingSoTheHeldLineNeverGoes() =
+        runTest {
+            // Pinakes unreachable, then a cached card without OSM details: each page shown either holds
+            // the hours line or shows the hours, never a moment with neither.
+            val cache = MemoryPlaceCache()
+            controller(FakePlaceData(), cache, details = KeptRosa(everyElement = true)).apply { open(schober) }
+            advanceUntilIdle()
+            for (place in listOf(tapped, schober)) {
+                val shown = mutableListOf<PlacePageState>()
+                val pages = controller(FakePlaceData().apply { pinakesDown = true }, cache, details = KeptRosa(everyElement = true))
+                val collecting =
+                    backgroundScope.launch(
+                        UnconfinedTestDispatcher(testScheduler),
+                    ) { pages.state.collect { it?.let(shown::add) } }
+                pages.open(place)
+                advanceUntilIdle()
+                collecting.cancel()
+                assertEquals("Mo-Su 08:00-18:00", shown.last().osm?.openingHours, place.name)
+                shown.forEach { page ->
+                    assertTrue(page.holdsHoursLine || page.osm?.openingHours != null, "${place.name}: $page")
+                }
+            }
+        }
+
+    @Test
     fun aPlacePinakesHasNoCardForShowsTheKeptDetailsOnlineToo() =
         runTest {
             val pages = controller(FakePlaceData(), details = KeptRosa())
