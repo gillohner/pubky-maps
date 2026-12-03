@@ -169,9 +169,15 @@ object Gpx {
     internal fun waypointText(text: String): String? {
         val plain =
             if (HTML_TAG.containsMatchIn(text)) {
-                HTML_ENTITIES.entries.fold(
-                    text.replace(HTML_LINE_END, "\n").replace(HTML_TAG, ""),
-                ) { decoded, (entity, char) -> decoded.replace(entity, char, ignoreCase = true) }
+                val marked =
+                    text
+                        .replace(BLOCK_MARK.toString(), "")
+                        .replace(HTML_LINE_END, "\n")
+                        .replace(HTML_BLOCK_START, BLOCK_MARK.toString())
+                        .replace(HTML_TAG, "")
+                HTML_ENTITIES.entries.fold(breakBeforeBlocks(marked)) { decoded, (entity, char) ->
+                    decoded.replace(entity, char, ignoreCase = true)
+                }
             } else {
                 text
             }
@@ -208,6 +214,39 @@ object Gpx {
      */
     private val HTML_LINE_END = Regex("(?:<br(?:\\s[^<>]*)?/?>|</(?:p|div|li|h[1-6]|tr)\\s*>)[ \t]*\r?\n?", RegexOption.IGNORE_CASE)
 
+    /**
+     * The start of a paragraph, block, list item, heading or table row: it starts a line when text is
+     * before it on its line, so "Intro<p>More" and "<li>One<li>Two" (with no end tags) are two lines.
+     */
+    private val HTML_BLOCK_START = Regex("<(?:p|div|li|h[1-6]|tr)(?:\\s[^<>]*)?>", RegexOption.IGNORE_CASE)
+
+    /** Where a block started in a text whose tags are dropped, until [breakBeforeBlocks] reads it. */
+    private const val BLOCK_MARK = '\u0000'
+
+    /** [text] with each [BLOCK_MARK] a new line when text is before it on its line, else nothing. */
+    private fun breakBeforeBlocks(text: String): String =
+        buildString {
+            var lineHasText = false
+            for (c in text) {
+                when {
+                    c == BLOCK_MARK -> {
+                        if (lineHasText) append('\n')
+                        lineHasText = false
+                    }
+
+                    c == '\n' -> {
+                        append(c)
+                        lineHasText = false
+                    }
+
+                    else -> {
+                        append(c)
+                        if (!c.isWhitespace()) lineHasText = true
+                    }
+                }
+            }
+        }
+
     /** The entities an HTML text uses most, as they read; `&amp;` last, so "&amp;lt;" stays "&lt;". */
     private val HTML_ENTITIES =
         linkedMapOf("&nbsp;" to " ", "&lt;" to "<", "&gt;" to ">", "&quot;" to "\"", "&#39;" to "'", "&apos;" to "'", "&amp;" to "&")
@@ -228,6 +267,9 @@ object Gpx {
 /** Builds a [Track] from the elements [XmlScanner] finds. */
 private class GpxReader : XmlHandler {
     private val path = ArrayList<String>()
+
+    /** How many elements of each name [path] holds, so an end tag with none open is skipped at once. */
+    private val openByName = HashMap<String, Int>()
     private val lines = ArrayList<List<GeoPoint>>()
     private var line: MutableList<GeoPoint>? = null
 
@@ -357,6 +399,7 @@ private class GpxReader : XmlHandler {
         // Some apps write a description's HTML as markup, not as text: it reads as the HTML it is.
         waypointText?.let { if (path.size > 2) appendHtmlTag(it, "<$name>") }
         path.add(name)
+        openByName[name] = (openByName[name] ?: 0) + 1
         return true
     }
 
@@ -379,16 +422,17 @@ private class GpxReader : XmlHandler {
      * an `ele` without its end) ends with it, and an end tag with no element of its name open is none.
      */
     override fun end(name: String) {
-        val open = path.lastIndexOf(name)
-        if (open < 0) {
+        if ((openByName[name] ?: 0) == 0) {
             waypointText?.let { appendHtmlTag(it, "</$name>") }
             return
         }
+        val open = path.lastIndexOf(name)
         while (path.size > open) endLast()
     }
 
     private fun endLast() {
         val name = path.removeAt(path.lastIndex)
+        openByName[name] = (openByName[name] ?: 1) - 1
         val parent = path.lastOrNull()
         // An element inside the description being read; the description itself ends right in its waypoint.
         waypointText?.let { if (path.size > 2) appendHtmlTag(it, "</$name>") }

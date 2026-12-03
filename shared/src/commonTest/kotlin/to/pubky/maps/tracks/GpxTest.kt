@@ -425,6 +425,13 @@ class GpxTest {
         assertEquals("3 < 5 and 7 > 2 <since 1875> &amp; so on", Gpx.waypointText("3 < 5 and 7 > 2 <since 1875> &amp; so on"))
         assertEquals("Map", Gpx.waypointText("""<a href="https://example.org/?a=1&b=2">Map</a><img src="x.jpg" />"""))
         assertNull(Gpx.waypointText("<p> </p><br>"))
+        // A paragraph, block or list item starts a line, also when it is never ended; ended ones add no blank line.
+        assertEquals("Intro\nMore", Gpx.waypointText("Intro<p>More"))
+        assertEquals("One\nTwo", Gpx.waypointText("<ul><li>One<li>Two</ul>"))
+        assertEquals("One\nTwo", Gpx.waypointText("<p>One</p><p>Two</p>"))
+        assertEquals("Text\nOne\nTwo", Gpx.waypointText("Text<ul><li>One</li><li class=\"x\">Two</li></ul>"))
+        // A tag that only starts with one of their names (`<pre>`) starts no line.
+        assertEquals("Nothing here", Gpx.waypointText("Nothing <pre>here"))
     }
 
     @Test
@@ -454,14 +461,15 @@ class GpxTest {
         val gpx =
             """
             <gpx><wpt lat="47.0" lon="8.0"><name>Start<cmt>Here</wpt>
-            <trk><trkseg>
+            <trk><desc>Up<br>and back</desc><trkseg>
               <trkpt lat="47.1" lon="8.1"><ele>400</trkpt>
               <trkpt lat="47.2" lon="8.2"><ele>450</ele></time></trkpt>
             </trkseg></trk>
             <wpt lat="47.3" lon="8.3"><name>End</name></wpt></gpx>
             """.trimIndent()
         val track = assertNotNull(Gpx.read(gpx))
-        // An `ele` with no end is still its point's height, and a stray end tag closes nothing.
+        // A `<br>` left open in the track's description and an `ele` with no end lose no point, and a stray
+        // end tag closes nothing.
         assertEquals(Climb(up = 50.0, down = 0.0), track.climb)
         assertEquals(listOf(GeoPoint(47.1, 8.1), GeoPoint(47.2, 8.2)), track.lines.single())
         // A name left open takes the text up to its waypoint's end, and the waypoint after it is read.
