@@ -7,6 +7,7 @@ import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.place.MapPlace
 import to.pubky.maps.place.PlaceRef
 import to.pubky.maps.place.PlaceSource
+import to.pubky.maps.search.PlaceKind
 import to.pubky.maps.search.SearchResult
 import to.pubky.maps.write.Kept
 import to.pubky.maps.write.SavedEntry
@@ -29,15 +30,38 @@ private val acrossTown = MapPlace("geo:47.3769,8.5417", "47.3769, 8.5417", 47.37
 class TapKeyTest {
     private fun properties(features: FeatureCollection<*, JsonObject>) = features.features.map { it.properties }
 
+    private fun highlight(
+        place: MapPlace,
+        kind: PlaceKind,
+    ) = PoiHighlight(place, tileIdsOf(listOf(place)), kind)
+
     @Test
-    fun aDotTappedAsItsPlaceBecameAHighlightOpensNoOtherPlace() {
+    fun aDotTappedAsItsPlaceBecameAHighlightOpensThatPlace() {
         // Drawn while the Schober was a dot; then the base map's tiles had it, so it is a highlight.
         val drawn = properties(placeDotFeatures(listOf(schober, acrossTown)))
-        val dots = listOf(acrossTown)
+        val pois = PubkyPois(highlights = listOf(highlight(schober, PlaceKind.Cafe)), dots = listOf(acrossTown))
 
-        // Its old dot passes the tap on (the highlights by their point open it), not the place across town.
-        assertNull(placeOfDot(listOf(drawn[0]), dots))
-        assertEquals(acrossTown, placeOfDot(listOf(drawn[1]), dots))
+        // Its old dot opens the Schober wherever on the dot the tap landed (the highlights by their point
+        // count only within 12 dp), not the place across town.
+        assertEquals(schober, placeOfDot(listOf(drawn[0]), pois))
+        assertEquals(acrossTown, placeOfDot(listOf(drawn[1]), pois))
+    }
+
+    @Test
+    fun aDotTappedAsItsWayOrRelationBecameAHighlightOpensItToo() {
+        // The highlights by their point leave a way or a relation out: Pinakes' point can be far from its icon.
+        val drawn = properties(placeDotFeatures(listOf(kunsthaus)))
+
+        assertEquals(kunsthaus, placeOfDot(drawn, PubkyPois(highlights = listOf(highlight(kunsthaus, PlaceKind.Culture)))))
+    }
+
+    @Test
+    fun aCurrentDotWinsOverAnOldOneOfAPlaceThatBecameAHighlight() {
+        // The map lists the Schober's old dot first; the Kunsthaus' dot, still a dot, was hit too.
+        val drawn = properties(placeDotFeatures(listOf(schober, kunsthaus)))
+        val pois = PubkyPois(highlights = listOf(highlight(schober, PlaceKind.Cafe)), dots = listOf(kunsthaus))
+
+        assertEquals(kunsthaus, placeOfDot(drawn, pois))
     }
 
     @Test
@@ -45,8 +69,10 @@ class TapKeyTest {
         val drawn = properties(placeDotFeatures(listOf(schober, kunsthaus, acrossTown)))
         val readAgain = listOf(acrossTown, kunsthaus, schober)
 
-        assertEquals(listOf(schober, kunsthaus, acrossTown), drawn.map { placeOfDot(listOf(it), readAgain) })
-        assertNull(placeOfDot(listOf(drawn[2]), listOf(schober, kunsthaus)))
+        assertEquals(listOf(schober, kunsthaus, acrossTown), drawn.map { placeOfDot(listOf(it), PubkyPois(dots = readAgain)) })
+        // A place the area no longer holds, as a dot or a highlight, opens nothing: the tap goes on.
+        val gone = PubkyPois(highlights = listOf(highlight(kunsthaus, PlaceKind.Culture)), dots = listOf(schober))
+        assertNull(placeOfDot(listOf(drawn[2]), gone))
     }
 
     @Test
@@ -80,13 +106,13 @@ class TapKeyTest {
     fun aStaleDotHitFirstDoesNotHideACurrentOneBesideIt() {
         val drawn = properties(placeDotFeatures(listOf(schober, kunsthaus)))
 
-        assertEquals(kunsthaus, placeOfDot(drawn, listOf(kunsthaus)))
-        assertNull(placeOfDot(drawn, emptyList()))
+        assertEquals(kunsthaus, placeOfDot(drawn, PubkyPois(dots = listOf(kunsthaus))))
+        assertNull(placeOfDot(drawn, PubkyPois()))
     }
 
     @Test
     fun aFeatureWithNoKeyIsNoItem() {
-        val places = listOf(schober)
+        val places = PubkyPois(dots = listOf(schober))
 
         assertNull(placeOfDot(listOf(null), places))
         assertNull(placeOfDot(listOf(JsonObject(emptyMap())), places))

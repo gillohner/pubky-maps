@@ -327,7 +327,7 @@ fun MapRoute(
             }
             if (pubkyPois.dots.isNotEmpty()) {
                 MapPlacesPins(
-                    pubkyPois.dots,
+                    pubkyPois,
                     onSelect = { place -> openTapped(place.toPlaceRef()) },
                     onCluster = { clusterTarget = it },
                 )

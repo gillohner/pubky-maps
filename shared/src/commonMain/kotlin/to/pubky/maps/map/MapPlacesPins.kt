@@ -35,27 +35,29 @@ internal fun placeDotFeatures(places: List<MapPlace>): FeatureCollection<Point, 
     )
 
 /**
- * The place of [places] whose dot a tap hit, by the [properties] of the points the tap hit ([placeDotFeatures]);
- * null when it is no longer one of them (it became a highlight, or the area's places were read again):
- * the tap then goes on to the highlights by their point and the base map ([tapTarget]).
+ * The place whose dot a tap hit, by the [properties] of the points the tap hit ([placeDotFeatures]): one of [pois]' dots,
+ * else one of its highlights. The map draws the dots again a moment after a place became a highlight, so a tap in
+ * between hits the place's old dot: it opens that place wherever on the dot it landed, while the highlights by their
+ * point ([tapTarget]) count only within 12 dp of it, less than the dot's reach (8 dp around the tap plus its 8 dp
+ * radius with the stroke). Null when the area's places no longer hold it: the tap then goes on to the base map.
  */
 internal fun placeOfDot(
     properties: List<JsonObject?>,
-    places: List<MapPlace>,
-): MapPlace? = tappedItem(properties, places) { it.uri }
+    pois: PubkyPois,
+): MapPlace? = tappedItem(properties, pois.dots) { it.uri } ?: tappedItem(properties, pois.highlights) { it.place.uri }?.place
 
 /**
- * The Pubky places layer: a dot per place, clustered by MapLibre's GeoJSON clustering (radius 50 px,
+ * The Pubky places layer: a dot per place of [pois]' dots, clustered by MapLibre's GeoJSON clustering (radius 50 px,
  * up to zoom 15) into larger dots for crowded areas. Tapping a dot opens its place; tapping a cluster
  * zooms in on it ([onCluster] gets its position).
  */
 @Composable
 internal fun MapPlacesPins(
-    places: List<MapPlace>,
+    pois: PubkyPois,
     onSelect: (MapPlace) -> Unit,
     onCluster: (Position) -> Unit,
 ) {
-    val features = remember(places) { placeDotFeatures(places) }
+    val features = remember(pois.dots) { placeDotFeatures(pois.dots) }
     val source =
         rememberGeoJsonSource(GeoJsonData.Features(features)) {
             cluster = true
@@ -91,7 +93,7 @@ internal fun MapPlacesPins(
         strokeWidth = const(2.dp),
         hitPadding = 8.dp,
         onClick = { clicked ->
-            val place = placeOfDot(clicked.map { it.properties }, places)
+            val place = placeOfDot(clicked.map { it.properties }, pois)
             if (place != null) {
                 onSelect(place)
                 ClickResult.Consume

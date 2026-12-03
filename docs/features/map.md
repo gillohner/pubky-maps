@@ -119,9 +119,12 @@ name beside it. (The map lays out its labels a moment after the place stops bein
 
 A tap on a Pubky place's dot, a bookmark's badge or a search result's pin opens that place, also
 when its list changed just before the map drew it again: the area's places read again after a pan,
-another bookmark removed, the results read again. A dot, badge or pin whose place is no longer in
-its list opens nothing by itself (a Pubky place that has just become a highlight, a removed
-bookmark); the tap goes on as above.
+another bookmark removed, the results read again. A Pubky place's dot still drawn after the place
+became a highlight opens that place from as far as any dot is hit (16 dp from its point along each
+axis), not only within the 12 dp a highlighted node's point counts, and also when the place is a
+way or a relation. Another dot at the tap that is still a dot wins over it. A dot whose place left
+the area's places (read again after a pan), or a badge or pin no longer in its list (a removed
+bookmark), opens nothing by itself; the tap goes on as above.
 
 ## Layers
 
