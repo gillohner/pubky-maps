@@ -53,8 +53,9 @@ next background optimisation. R8 puts the startup classes first in the dex files
 start. The store bundle reads the same files.
 
 `:baselineprofile` (`BaselineProfileGenerator`) writes them: it starts the release app (not shrunk,
-`nonMinifiedRelease`) cold until the map has drawn its first whole view, then opens Settings and goes
-back, several times over. It needs a running emulator or phone, so a build never generates them. To
+`nonMinifiedRelease`) cold until the map has drawn its first whole view, which makes the startup
+profile, and then also opens Settings and goes back, which the Baseline Profile adds, each several
+times over. It needs a running emulator or phone, so a build never generates them. To
 renew them after a change to what the start runs, run the `baseline-profile` workflow by hand on a
 branch, download its `baseline-profile` artifact and commit the two files there. With a device
 connected, `./gradlew :androidApp:generateDirectReleaseBaselineProfile` does the same locally.
