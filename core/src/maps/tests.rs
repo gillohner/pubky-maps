@@ -500,3 +500,17 @@ async fn an_empty_folder_is_no_error() {
     assert!(scan.posts.is_empty());
     assert_eq!(scan.unreadable, 0);
 }
+
+#[test]
+fn follow_files_name_their_pubky_in_both_folders() {
+    let key = "o1gg96ewuojmopcjbz8895478wdtxtzzuxnfjjz8o8e77csa1ngo";
+    assert_eq!(
+        followed_of(&format!("/pub/social/v1/follows/{key}.json")).as_deref(),
+        Some(key)
+    );
+    assert_eq!(
+        followed_of(&format!("/pub/pubky.app/follows/{key}")).as_deref(),
+        Some(key)
+    );
+    assert_eq!(followed_of("/pub/social/v1/follows/not-a-key.json"), None);
+}

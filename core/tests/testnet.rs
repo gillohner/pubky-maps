@@ -853,3 +853,133 @@ async fn typed_posts_need_their_capability_and_are_written_listed_and_deleted() 
     );
     assert!(core.delete_typed_post(other).await.is_err());
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[pubky_testnet::test]
+#[ignore = "needs Postgres: set TEST_PUBKY_CONNECTION_STRING and run with --include-ignored"]
+async fn followed_peoples_typed_posts_are_read_from_their_homeservers() {
+    let testnet = testnet().await;
+    let me = ring_user(&testnet).await;
+    let friend = ring_user(&testnet).await;
+    let friend_key = friend.public_key().z32();
+    let place = "https://www.openstreetmap.org/node/123".to_string();
+
+    // The friend writes two typed posts with the app.
+    let friend_core = core_for(&testnet).await;
+    sign_in_with_typed_posts(&friend_core, &friend).await;
+    let paid = build_typed_post(
+        friend_key.clone(),
+        place.clone(),
+        TypedPostDraft::Paid {
+            method: PaidMethod::Onchain,
+        },
+    )
+    .unwrap();
+    let review = build_typed_post(
+        friend_key.clone(),
+        place.clone(),
+        TypedPostDraft::Review {
+            rating: 5,
+            text: None,
+        },
+    )
+    .unwrap();
+    for built in [&paid, &review] {
+        friend_core
+            .put_typed_post(built.path.clone(), built.json.clone())
+            .await
+            .unwrap();
+    }
+
+    // I follow the friend (pubky.app's folder and the specs' one), and someone who never wrote one.
+    let root = me
+        .signin(pubky_testnet::pubky::ClientId::new("pubky.app").unwrap())
+        .await
+        .unwrap();
+    let nobody = Keypair::random().public_key().z32();
+    root.storage()
+        .put(
+            format!("/pub/social/v1/follows/{friend_key}.json"),
+            "{\"created_at\":1}",
+        )
+        .await
+        .unwrap();
+    root.storage()
+        .put(
+            format!("/pub/pubky.app/follows/{friend_key}"),
+            "{\"created_at\":1}",
+        )
+        .await
+        .unwrap();
+    root.storage()
+        .put(
+            format!("/pub/pubky.app/follows/{nobody}"),
+            "{\"created_at\":1}",
+        )
+        .await
+        .unwrap();
+
+    let core = core_for(&testnet).await;
+    sign_in(&core, &me).await;
+    let mut follows = core.list_follows().await.unwrap();
+    follows.sort();
+    let mut expected = vec![friend_key.clone(), nobody.clone()];
+    expected.sort();
+    assert_eq!(follows, expected, "each once, from both folders");
+
+    // Their posts, from their homeserver, newest first, without a session of theirs.
+    let scan = core
+        .list_public_typed_posts(friend_key.clone(), 10)
+        .await
+        .unwrap();
+    let uris: Vec<&str> = scan.posts.iter().map(|post| post.uri.as_str()).collect();
+    assert_eq!(uris, vec![review.uri.as_str(), paid.uri.as_str()]);
+    assert!(scan.posts.iter().all(|post| post.author == friend_key));
+    // Someone with no homeserver cannot be read (the app skips them); someone with no typed
+    // posts has none; a capped read stops at its cap.
+    let unknown = core.list_public_typed_posts(nobody, 10).await.unwrap_err();
+    assert!(matches!(unknown, CoreError::Network { .. }), "{unknown:?}");
+    let me_key = me.public_key().z32();
+    assert!(
+        core.list_public_typed_posts(me_key, 10)
+            .await
+            .unwrap()
+            .posts
+            .is_empty()
+    );
+    assert_eq!(
+        core.list_public_typed_posts(friend_key.clone(), 1)
+            .await
+            .unwrap()
+            .posts
+            .len(),
+        1
+    );
+
+    // One version read at the address an indexer gives, checked by the specs.
+    let read = core
+        .read_public_typed_post(format!("pubky://{friend_key}{}", paid.path))
+        .await
+        .unwrap();
+    assert_eq!(read.uri, paid.uri);
+    assert!(matches!(
+        read.content,
+        TypedPostContent::Paid {
+            method: PaidMethod::Onchain,
+            ..
+        }
+    ));
+    let gone = core
+        .read_public_typed_post(format!(
+            "pubky://{friend_key}/pub/maps/v1/posts/{0}/{0}.json",
+            "0034GTJ9NFM00"
+        ))
+        .await
+        .unwrap_err();
+    assert!(matches!(gone, CoreError::NotFound { .. }), "{gone:?}");
+    assert!(
+        core.read_public_typed_post(format!("pubky://{friend_key}/pub/social/v1/posts/x"))
+            .await
+            .is_err()
+    );
+}

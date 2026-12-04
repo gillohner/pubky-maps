@@ -165,7 +165,7 @@ struct SessionSlot {
 }
 
 pub(crate) struct Inner {
-    pubky: Pubky,
+    pub(crate) pubky: Pubky,
     session: Mutex<SessionSlot>,
     sign_ins: Arc<SignIns>,
     /// Holds `revalidate_session` after the homeserver answered (tests).
@@ -458,6 +458,43 @@ pub(crate) async fn delete_idempotent_owned(
     path: String,
 ) -> Result<(), CoreError> {
     delete_idempotent(&storage, &path).await
+}
+
+/// One listing page of another user's public folder `dir` (`/pub/...`), as [`list_own`] for the
+/// user's own.
+pub(crate) async fn list_public_dir(
+    pubky: Pubky,
+    user: String,
+    dir: String,
+    options: ListOptions,
+) -> Result<ListPage, CoreError> {
+    let address = public_address(&format!("pubky://{user}{dir}"))?;
+    let limit = page_limit(&options)?;
+    let storage = pubky.public_storage();
+    let mut builder = storage
+        .list(address)?
+        .limit(limit)
+        .reverse(options.reverse)
+        .shallow(options.shallow);
+    if let Some(cursor) = &options.cursor {
+        builder = builder.cursor(cursor);
+    }
+    Ok(to_page(builder.send().await?))
+}
+
+/// The bytes of another user's public file `pubky://<user>/pub/...`, `None` when it is gone.
+pub(crate) async fn get_public_optional(
+    pubky: Pubky,
+    uri: String,
+) -> Result<Option<Vec<u8>>, CoreError> {
+    let address = public_address(&uri)?;
+    match pubky.public_storage().get(address).await {
+        Ok(response) => read_body(response).await.map(Some),
+        Err(error) => match CoreError::from(error) {
+            CoreError::NotFound { .. } => Ok(None),
+            other => Err(other),
+        },
+    }
 }
 
 /// The session's info with its granted capabilities.

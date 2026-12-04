@@ -505,6 +505,45 @@ impl TypedPostFolder for OwnTypedPosts {
     }
 }
 
+/// Another user's public typed posts, read without a session.
+#[derive(Clone)]
+pub(crate) struct PublicTypedPosts {
+    pub pubky: pubky::Pubky,
+    pub user: String,
+}
+
+impl TypedPostFolder for PublicTypedPosts {
+    fn list(
+        &self,
+        dir: &str,
+        options: &ListOptions,
+    ) -> impl Future<Output = Result<crate::core::ListPage, CoreError>> + Send {
+        crate::core::list_public_dir(
+            self.pubky.clone(),
+            self.user.clone(),
+            dir.to_string(),
+            options.clone(),
+        )
+    }
+
+    fn read(&self, path: &str) -> impl Future<Output = Result<Option<Vec<u8>>, CoreError>> + Send {
+        crate::core::get_public_optional(self.pubky.clone(), format!("pubky://{}{path}", self.user))
+    }
+}
+
+/// The folders a user's follows are in: the specs' `social/v1` one and pubky.app's older one.
+const FOLLOW_DIRS: [&str; 2] = ["/pub/social/v1/follows/", "/pub/pubky.app/follows/"];
+
+/// Most follows read.
+pub const MAX_FOLLOWS: u32 = 500;
+
+/// The pubky a follow file names: `<pubky>.json` (`social/v1`) or `<pubky>` (pubky.app).
+fn followed_of(path: &str) -> Option<String> {
+    let name = path.rsplit('/').next()?;
+    let key = name.strip_suffix(".json").unwrap_or(name);
+    pubky::PublicKey::try_from(key).ok().map(|key| key.z32())
+}
+
 /// The newest `limit` typed posts of `author` in `folder`, newest first: the newest version of
 /// each post folder, read and checked. A version that is not a valid typed post is counted in
 /// `unreadable` and left out.
@@ -651,6 +690,99 @@ impl PubkyMapsCore {
                     crate::core::delete_idempotent_owned(storage.clone(), entry.path).await?;
                 }
             }
+        })
+        .await
+    }
+
+    /// Another user's newest `limit` typed posts (at most 500), newest first, read from their
+    /// homeserver without a session: `user` is their pubky (z-base-32).
+    pub async fn list_public_typed_posts(
+        &self,
+        user: String,
+        limit: u32,
+    ) -> Result<TypedPostScan, CoreError> {
+        let user = pubky::PublicKey::try_from(user.trim())
+            .map_err(|e| CoreError::validation(format!("pubky: {e}")))?
+            .z32();
+        let pubky = self.inner.pubky.clone();
+        self.run(async move {
+            let folder = PublicTypedPosts {
+                pubky,
+                user: user.clone(),
+            };
+            scan_typed_posts(folder, &user, limit).await
+        })
+        .await
+    }
+
+    /// One typed post version read from its author's homeserver at `version_uri`
+    /// (`pubky://<author>/pub/maps/v1/posts/<postId>/<editId>.json`, as an indexer names it) and
+    /// checked by the specs: an indexer's copy is never trusted. `NotFound` when it is gone.
+    pub async fn read_public_typed_post(
+        &self,
+        version_uri: String,
+    ) -> Result<TypedPost, CoreError> {
+        if !version_uri.contains(TYPED_POSTS_DIR) || !version_uri.starts_with("pubky://") {
+            return Err(CoreError::validation("not a typed post address"));
+        }
+        let pubky = self.inner.pubky.clone();
+        self.run(async move {
+            let bytes = crate::core::get_public_optional(pubky, version_uri.clone())
+                .await?
+                .ok_or_else(|| CoreError::NotFound {
+                    reason: "the typed post is gone".into(),
+                })?;
+            read_typed_post(version_uri, bytes)
+        })
+        .await
+    }
+
+    /// The pubkys the signed-in user follows (in `/pub/social/v1/follows/` and pubky.app's
+    /// `/pub/pubky.app/follows/`), each once, at most 500.
+    pub async fn list_follows(&self) -> Result<Vec<String>, CoreError> {
+        let inner = Arc::clone(&self.inner);
+        self.run(async move {
+            let me = inner.session()?.public_key().z32();
+            let mut follows: Vec<String> = Vec::new();
+            for dir in FOLLOW_DIRS {
+                let mut options = ListOptions {
+                    cursor: None,
+                    limit: 500,
+                    reverse: false,
+                    shallow: true,
+                };
+                loop {
+                    let page = match crate::core::list_public_dir(
+                        inner.pubky.clone(),
+                        me.clone(),
+                        dir.to_string(),
+                        options.clone(),
+                    )
+                    .await
+                    {
+                        Ok(page) => page,
+                        Err(CoreError::NotFound { .. }) => break,
+                        Err(other) => return Err(other),
+                    };
+                    if page.entries.is_empty() {
+                        break;
+                    }
+                    for entry in &page.entries {
+                        if let Some(key) = followed_of(&entry.path)
+                            && key != me
+                            && !follows.contains(&key)
+                        {
+                            follows.push(key);
+                        }
+                    }
+                    if follows.len() >= MAX_FOLLOWS as usize || page.next_cursor.is_none() {
+                        break;
+                    }
+                    options.cursor = page.next_cursor;
+                }
+            }
+            follows.truncate(MAX_FOLLOWS as usize);
+            Ok(follows)
         })
         .await
     }
