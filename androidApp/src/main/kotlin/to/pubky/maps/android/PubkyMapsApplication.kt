@@ -9,6 +9,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.emitAll
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.stateIn
 import to.pubky.maps.BuildConfig
 import to.pubky.maps.account.AccountState
@@ -43,6 +45,7 @@ import to.pubky.maps.offline.startOfflinePlaceDetails
 import to.pubky.maps.offline.startOfflinePlaceIndexer
 import to.pubky.maps.offline.startOfflinePubkyPlaces
 import to.pubky.maps.place.PlaceServices
+import to.pubky.maps.place.TypedPostsInputs
 import to.pubky.maps.place.androidPlaceServices
 import to.pubky.maps.search.SearchServices
 import to.pubky.maps.search.androidSearchServices
@@ -117,6 +120,8 @@ class PubkyMapsApplication : Application() {
             offline = offlinePubky,
             localities = offlinePlaces,
             details = offlineDetails,
+            // The account is made in onCreate; its state is followed from the first collection on.
+            typed = TypedPostsInputs(core::get, flow { emitAll(account.controller.state) }),
         )
     }
 

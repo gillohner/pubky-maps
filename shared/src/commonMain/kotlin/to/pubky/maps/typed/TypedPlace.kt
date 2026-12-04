@@ -1,0 +1,119 @@
+package to.pubky.maps.typed
+
+import to.pubky.maps.links.GeoPoint
+import to.pubky.maps.write.ConditionAbout
+import to.pubky.maps.write.ConditionIs
+import to.pubky.maps.write.FoundWhere
+import to.pubky.maps.write.OwnTypedPost
+import to.pubky.maps.write.TypedDraft
+import to.pubky.maps.write.conditionLifetimeDays
+import to.pubky.maps.write.summary
+
+private const val DAY_MS = 86_400_000L
+
+/** What a draft the user sent at [at] says, as a reader of it would read it. */
+fun TypedDraft.toContent(at: Long): TypedContent =
+    when (this) {
+        is TypedDraft.Paid -> TypedContent.Paid(how, at)
+        is TypedDraft.Condition -> TypedContent.Condition(about, state, note, at + conditionLifetimeDays(about) * DAY_MS)
+        is TypedDraft.Review -> TypedContent.Review(rating, text)
+        is TypedDraft.Access -> TypedContent.Access(entrance, toilet, note)
+        is TypedDraft.Found -> TypedContent.Found(taxon, common, count)
+    }
+
+/** The user's ([viewer]) typed posts sent from this phone in this run, as posts about their place. */
+fun sentViews(
+    own: List<OwnTypedPost>,
+    viewer: String,
+): List<TypedPostView> =
+    own.mapNotNull { post ->
+        val uri = post.uri ?: return@mapNotNull null
+        TypedPostView(uri, viewer, post.at, post.place, content = post.draft.toContent(post.at))
+    }
+
+/**
+ * A place page's typed posts (experimental), for its Typed posts section: what they say grouped by
+ * kind ([summary]), the user's own sent ones ([mine], which they can delete with [onDelete]), whether
+ * Nexus is still being read ([loading]) or could not be ([unreachable]).
+ */
+data class TypedPlaceUi(
+    val summary: TypedSummary,
+    val mine: List<TypedPostView>,
+    val loading: Boolean,
+    val unreachable: Boolean,
+    val onDelete: (uri: String) -> Unit,
+)
+
+/**
+ * The open place's typed posts from every source: the app index's about its [links] (spelled as the
+ * core stores them, [normalize]), the user's sent ones ([own], about this place already), and Nexus'
+ * ([nexus], when it is for these links); minus those being deleted ([deleted]).
+ */
+fun typedPlaceUi(
+    links: Set<String>,
+    normalize: (String) -> String,
+    index: List<TypedPostView>,
+    own: List<OwnTypedPost>,
+    deleted: Set<String>,
+    nexus: NexusTypedState?,
+    viewer: String?,
+    now: Long,
+    onDelete: (uri: String) -> Unit,
+): TypedPlaceUi {
+    val fromNexus = nexus?.takeIf { state -> state.links.any { normalize(it) in links } }
+    val posts =
+        mergeTypedPosts(
+            index = postsAbout(index, links, normalize),
+            own = viewer?.let { sentViews(own, it) }.orEmpty(),
+            nexus = fromNexus?.posts.orEmpty(),
+            deleted = deleted,
+        )
+    return TypedPlaceUi(
+        summary = summarize(posts, now, fromNexus?.counts.orEmpty()),
+        mine = if (viewer == null) emptyList() else posts.filter { it.author == viewer },
+        loading = fromNexus?.loading == true,
+        unreachable = fromNexus?.unreachable == true,
+        onDelete = onDelete,
+    )
+}
+
+/** A current condition on the map: the newest about [about] at the place [place], where it is. */
+data class ConditionDot(
+    val place: String,
+    val point: GeoPoint,
+    val about: ConditionAbout,
+    val state: ConditionIs,
+)
+
+/**
+ * The map's condition dots: for each place and subject the newest condition the app index knows,
+ * when it is current at [now] (an expired one is past and gets no dot) and the place's point is known:
+ * a `geo:` place's own, else one this phone kept for the place ([points], by the place as the core
+ * spells it).
+ */
+fun conditionDots(
+    posts: List<TypedPostView>,
+    now: Long,
+    points: Map<String, GeoPoint>,
+    normalize: (String) -> String,
+): List<ConditionDot> =
+    posts
+        .sortedByDescending { it.createdAt }
+        .mapNotNull { post -> (post.content as? TypedContent.Condition)?.let { post to it } }
+        .distinctBy { (post, condition) -> normalize(post.parent) to condition.about }
+        .filter { (_, condition) -> condition.expiresAt > now }
+        .mapNotNull { (post, condition) ->
+            val place = normalize(post.parent)
+            val point = post.point ?: points[place] ?: return@mapNotNull null
+            ConditionDot(place, point, condition.about, condition.state)
+        }
+
+/** One line saying what a typed post says, as the user's own rows say it ("Paid with Lightning"). */
+fun TypedContent.toDraftSummary(): String =
+    when (this) {
+        is TypedContent.Paid -> TypedDraft.Paid(how)
+        is TypedContent.Condition -> TypedDraft.Condition(about, state, note)
+        is TypedContent.Review -> TypedDraft.Review(rating, text)
+        is TypedContent.Access -> TypedDraft.Access(entrance, toilet, note)
+        is TypedContent.Found -> TypedDraft.Found(taxon, common, count, FoundWhere.Place)
+    }.summary()

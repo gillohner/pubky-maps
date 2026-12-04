@@ -77,6 +77,7 @@ class TypedPostWritesTest {
             assertEquals(1, own.size)
             assertEquals(TypedKind.Review, own[0].kind)
             assertEquals("★★★★☆ · Good coffee", own[0].summary)
+            assertEquals(TypedDraft.Review(4, "Good coffee"), own[0].draft)
             assertEquals("pubky://$ME/pub/maps/v1/posts/T1", own[0].uri, "sent: it has its address")
             assertTrue(store.queue().isEmpty())
         }
@@ -138,6 +139,27 @@ class TypedPostWritesTest {
             runCurrent()
             assertEquals(true, writer.writesWaiting())
             assertEquals(false, (null as WriteController?).writesWaiting(), "no writes at all: nothing waits")
+        }
+
+    @Test
+    fun aTypedPostIsDeletedThroughTheOutboxAndHiddenAtOnce() =
+        runTest {
+            signedIn()
+            val writer = controller()
+            writes.failures += CoreFailure.Network("offline")
+            val uri = "pubky://$ME/pub/maps/v1/posts/X"
+
+            writer.deleteTypedPost(target, uri)
+            runCurrent()
+
+            assertEquals(setOf(uri), writer.own.value.deletedTypedPosts, "hidden while it waits")
+            assertTrue(store.queue().single().op is WriteOp.DeleteTypedPost)
+
+            writer.flush()
+            runCurrent()
+            assertEquals(listOf("deleteTyped($uri)", "deleteTyped($uri)"), sent)
+            assertTrue(store.queue().isEmpty())
+            assertEquals(setOf(uri), writer.own.value.deletedTypedPosts, "and once deleted")
         }
 
     @Test

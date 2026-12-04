@@ -11,6 +11,7 @@ import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.runtime.SideEffect
@@ -127,11 +128,16 @@ import to.pubky.maps.search.SourceState
 import to.pubky.maps.search.categoryOnMap
 import to.pubky.maps.search.distanceText
 import to.pubky.maps.search.notListed
+import to.pubky.maps.search.osmIdFromUrl
 import to.pubky.maps.search.pointsToFit
 import to.pubky.maps.status.ServicePart
 import to.pubky.maps.tracks.OpenTrack
 import to.pubky.maps.tracks.SharedFile
 import to.pubky.maps.tracks.TrackCard
+import to.pubky.maps.typed.TypedPlaceUi
+import to.pubky.maps.typed.TypedServices
+import to.pubky.maps.typed.conditionDots
+import to.pubky.maps.typed.typedPlaceUi
 import to.pubky.maps.ui.SystemBack
 import to.pubky.maps.ui.isAppDark
 import to.pubky.maps.ui.rememberSafeLinkOpener
@@ -247,6 +253,32 @@ fun MapRoute(
             ?.saved
             .orEmpty()
     val savedPins by rememberUpdatedState(remember(saved) { savedPins(saved) })
+    // Typed posts' current conditions (experimental), only while their switch is on.
+    val typedIndex =
+        places
+            ?.typed
+            ?.takeIf { typedPosts }
+            ?.index
+            ?.state
+            ?.collectAsStateWithLifecycle()
+            ?.value
+    val ownPoints =
+        writes
+            ?.own
+            ?.collectAsStateWithLifecycle()
+            ?.value
+            ?.points
+            .orEmpty()
+    val conditionDots =
+        remember(typedIndex, ownPoints) {
+            typedIndex
+                ?.let { index ->
+                    conditionDots(index.posts, Clock.System.now().toEpochMilliseconds(), ownPoints) { link ->
+                        writes?.normalize(link)
+                            ?: link
+                    }
+                }.orEmpty()
+        }
     var clusterTarget by remember { mutableStateOf<Position?>(null) }
     val poiTiles = remember { PoiTiles() }
     val scope = rememberCoroutineScope()
@@ -352,6 +384,13 @@ fun MapRoute(
                     dark = dark,
                     onSelect = { waypoint -> openTapped(waypointPlace(waypoint)) },
                 )
+            }
+            if (conditionDots.isNotEmpty()) {
+                ConditionDots(conditionDots) { dot ->
+                    openTapped(
+                        PlaceRef(uri = dot.place, name = null, point = dot.point, osm = osmIdFromUrl(dot.place), source = PlaceSource.Map),
+                    )
+                }
             }
             // Above the Pubky places, under the opened place's pin (drawn on a saved place when it is opened).
             if (savedPins.isNotEmpty()) {
@@ -1351,6 +1390,7 @@ private fun rememberPlacePage(
             provider = shown.provider,
         )
     if (writes != null && own != null) RememberOwnPlace(page, own, writes)
+    val typedUi = rememberTypedPlace(places.typed?.takeIf { typedPosts }, page, writes, own, context.nowMillis)
     val actions =
         PlacePageActions(
             onClose = shown.onClose,
@@ -1375,6 +1415,7 @@ private fun rememberPlacePage(
             streetPhotos = streetPhotos?.takeIf { it.point == page.streetPhotoPoint }?.photos.orEmpty(),
             onOpenStreetPhoto = { photo -> streetPhotos?.point?.let { onOpenStreetPhoto(it, photo.id) } },
             departures = departures?.takeIf { it.stop == page.departureStop },
+            typed = typedUi,
         )
     return PlacePageSlot(
         full = stop == SheetStop.Full,
@@ -1471,6 +1512,65 @@ private fun RememberOwnPlace(
     val links = ownLinks(page, writes)
     val mine = own.forPlace(links)
     LaunchedEffect(writes, target, links, mine.saved, mine.tags, mine.lists) { writes.remember(target, links) }
+}
+
+/**
+ * The open place's typed posts (experimental) from [typed] (null while their switch is off, then no
+ * read starts): the app index is read again when stale, and the Experimental Nexus list is asked for
+ * the place's links; closed with the page.
+ */
+@Composable
+private fun rememberTypedPlace(
+    typed: TypedServices?,
+    page: PlacePageState,
+    writes: WriteController?,
+    own: OwnData?,
+    nowMillis: Long,
+): TypedPlaceUi? {
+    val normalize: (String) -> String = { link -> writes?.normalize(link) ?: link }
+    val links = remember(page.place, page.card, writes) { PlacePageController.placeLinks(page.place, page.card).map(normalize).toSet() }
+    val index =
+        typed
+            ?.index
+            ?.state
+            ?.collectAsStateWithLifecycle()
+            ?.value
+    val nexus =
+        typed
+            ?.place
+            ?.state
+            ?.collectAsStateWithLifecycle()
+            ?.value
+    DisposableEffect(typed, links) {
+        typed?.index?.refresh()
+        typed?.place?.open(
+            links.toList(),
+            known =
+                index
+                    ?.posts
+                    .orEmpty()
+                    .map { it.uri }
+                    .toSet(),
+        )
+        onDispose { typed?.place?.close() }
+    }
+    if (typed == null) return null
+    val viewer = own?.viewer
+    val target = page.writeTarget
+    return typedPlaceUi(
+        links = links,
+        normalize = normalize,
+        index = index?.posts.orEmpty(),
+        own = own?.forPlace(links)?.typedPosts.orEmpty(),
+        deleted = own?.deletedTypedPosts.orEmpty(),
+        nexus = nexus,
+        viewer = viewer,
+        now = nowMillis,
+        onDelete = { uri ->
+            writes?.deleteTypedPost(target, uri)
+            typed.index.forget(uri)
+        },
+    )
 }
 
 /** The place page's writes: what the user has about [page]'s place (by every link of it) and what they can do. */

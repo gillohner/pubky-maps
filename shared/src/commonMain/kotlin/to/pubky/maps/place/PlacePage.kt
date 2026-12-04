@@ -128,6 +128,8 @@ data class PlacePageActions(
     val onOpenStreetPhoto: (StreetPhoto) -> Unit = {},
     /** The next departures when the place is a public transport stop the timetable has; null for other places. */
     val departures: DeparturesState? = null,
+    /** The place's typed posts (experimental); null while Settings > Experimental's switch is off. */
+    val typed: to.pubky.maps.typed.TypedPlaceUi? = null,
 )
 
 /** "Start here" on a place page: the place as the start of directions to the places opened next. */
@@ -425,7 +427,8 @@ fun PlaceSections(
             posts.forEach { post -> PostRow(post, page.people[post.author], context) }
             if (page.morePosts) MorePostsRow(page.loadingMorePosts, actions.onLoadMorePosts)
         }
-        writes?.onTypedPost?.let { onAdd -> TypedPostsSection(writes.own.typedPosts, writes.waiting, writes.busy, context, onAdd) }
+        // Typed posts (experimental): both are null while their switch is off.
+        if (writes?.onTypedPost != null || actions.typed != null) TypedPostsSection(writes, actions.typed, context)
         val ownLists = writes?.own?.lists.orEmpty()
         // The user's own lists are known from their homeserver: one that no longer holds the place is left out.
         val lists = page.lists.filterNot { it.uri in writes?.own?.allLists.orEmpty() && ownLists.none { own -> own.uri == it.uri } }

@@ -8,7 +8,12 @@ homeserver, as a reply to the place. This is an experiment: the format may chang
 
 - Switch typed posts on in Settings → **Experimental** → **Typed posts (experimental)**. It is off
   until you switch it on.
-- Signed in, add a typed post on a place's page: **Add** in its **Typed posts** section.
+- See what typed posts say about a place on its page, in its **Typed posts** section: current
+  conditions, "Paid with Bitcoin here", the rating, access facts and species found. They come from
+  you and the people you follow, and from the Experimental Nexus.
+- See current conditions as dots on the map: green for OK, red for closed, dirty, broken or dry.
+- Signed in, add a typed post on a place's page: **Add** in its **Typed posts** section, and delete
+  your own.
 - Pick one of five kinds and fill in a few fields:
 
 | Kind | What it says | Fields |
@@ -19,8 +24,8 @@ homeserver, as a reply to the place. This is an experiment: the format may chang
 | Access | How the place is reached | Entrance (step-free, steps, ramp), accessible toilet (yes or no), a note |
 | Found | A species you found | Scientific name, common name, how many, where |
 
-With the switch off, nothing on this page shows anywhere in the app, and the sign-in asks for the
-same permissions as before.
+With the switch off, nothing on this page shows anywhere in the app, nothing about typed posts is
+read, and the sign-in asks for the same permissions as before.
 
 ## The switch and the sign-in
 
@@ -77,6 +82,62 @@ wrote on this phone, waiting or sent since the app started.
 Switching typed posts off hides all of this; a typed post already waiting in the outbox is still
 sent.
 
+Your own sent typed posts have **Delete** (TalkBack: "Delete typed post"). The delete goes through
+the outbox too, and the post is hidden at once.
+
+## Reading typed posts
+
+A place page shows its typed posts grouped by kind, under **Add**:
+
+| Group | What it shows |
+| --- | --- |
+| Conditions | The newest condition about each subject (water, toilet, …), current ones first: "Water: dry", "Now · 2 h ago · until 9 Dec". One past its expiry says "Past" and is never shown as current. |
+| Paid with Bitcoin here | The newest payment's date and how ("Last on 3 Dec 2026 · Lightning"), and how many typed posts say so |
+| Rating | The average of each person's newest rating ("★ 4.5", "2 ratings"): one person counts once |
+| Access | The newest entrance and accessible-toilet facts, and the newest notes (up to three) |
+| Found here | One line per species (common and scientific name, how many, when, how many finds) |
+| Yours | Your typed posts waiting to be sent, and your sent ones with **Delete** |
+
+While the Experimental Nexus is read the section says "Reading typed posts…". When none of its
+servers answer, it says so and shows the typed posts of you and the people you follow.
+
+### Where they come from
+
+Every typed post shown is read from its author's homeserver and checked by the core; an indexer's
+copy of what a post says is never used. They come from two sources, merged by the post's address:
+
+- **The app index**: your typed posts and those of the people you follow (your Follows in
+  `/pub/social/v1/follows/` and pubky.app's `/pub/pubky.app/follows/`), read from their homeservers.
+  - At most 50 per person (the newest), 200 people, 2000 posts in all, and 30 seconds per read: what
+    is read by then is kept, and the people not reached keep what the last read found. Someone whose
+    homeserver cannot be reached is left out of that read.
+  - Read when you sign in or switch typed posts on, and again when you open a place page once the
+    last read is 15 minutes old, while your homeserver can be reached.
+  - Kept on the phone (`typed-posts.json`, no-backup folder), so it shows offline; deleted at
+    sign-out.
+- **The Experimental Nexus**: for the open place, the newest typed posts about each of its links (at
+  most 3 links, 50 posts each) and how many of each kind there are. Nexus keeps no content: the app
+  reads each post it does not already have from its author's homeserver, at most 30 per place, 4 at a
+  time. Nexus only adds posts; it never hides one the app index has. "Paid with Bitcoin here" counts
+  Nexus' number when it knows of more than were read.
+
+### On the map
+
+The map shows a dot for each current condition the app index knows a place for: green when the
+newest says OK, red when it says closed, dirty, broken or dry. A condition about a `geo:` point is
+at that point; one about another link only where this phone knows the place's point (you
+Bookmarked, Tagged or opened it). A tap opens the place. An expired condition has no dot.
+
+TODO: the map has no Bitcoin layer yet; once it has one, its freshness can come from `paid` posts.
+
+## Servers
+
+Settings → Experimental → **Experimental Nexus** is a server list like the others (add, remove,
+reorder, reset; the next server when one fails). Its default is `Nexus (typed posts, experimental)`,
+a Nexus build that indexes typed posts: their kind, author and place, never what they say. It is not
+listed under Server lists, and Server lists still counts its 12 lists. It learns the places you
+open while typed posts are on.
+
 ## Details
 
 - The post is a `maps` post of the namespaced-posts draft of the Pubky social specs, built and
@@ -93,12 +154,19 @@ sent.
 
 Paths are under `shared/src/commonMain/kotlin/to/pubky/maps/` unless they start with `core/`.
 
-- `settings/ExperimentalScreen.kt`: the switch and the sign-in note.
+- `settings/ExperimentalScreen.kt`: the switch, the sign-in note and the server list row.
+- `typed/TypedPostIndex.kt`: the app index; `typed/TypedNexus.kt`: the Experimental Nexus reads;
+  `typed/PlaceTypedPosts.kt`: the open place's posts from Nexus and the merge;
+  `typed/TypedSummary.kt`, `typed/TypedPlace.kt`: grouping, the section's state, the map's dots.
+- `map/ConditionDots.kt`: the dots on the map.
+- `shared/src/androidMain/kotlin/to/pubky/maps/typed/AndroidTypedPosts.kt`: the core's reads and the
+  kept index.
 - `write/TypedPosts.kt`, `write/TypedPostPage.kt`: the kinds, the drafts and the page.
 - `write/WriteController.kt` (`typedPost`), `write/WriteModels.kt` (`WriteOp.TypedPost`): the outbox.
 - `place/TypedPostsSection.kt`: the section on the place page.
 - `account/AccountController.kt` (`signInAgain`): signing in again.
-- `core/src/maps.rs`, `core/src/auth.rs`: building, checking, writing and the permission.
+- `core/src/maps.rs`, `core/src/auth.rs`: building, checking, writing, reading (yours, another
+  user's, one version at an address), the Follows, and the permission.
 
 ## Decisions
 

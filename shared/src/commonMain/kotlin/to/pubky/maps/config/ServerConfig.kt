@@ -45,10 +45,22 @@ enum class Service(
     Departures("departures"),
     PkarrRelay("pkarr_relay"),
     AuthRelay("auth_relay"),
+
+    /**
+     * The Nexus fork that indexes typed posts (experimental). Asked only while Settings > Experimental >
+     * "Typed posts (experimental)" is on, and listed only on that page, not under Server lists.
+     */
+    ExperimentalNexus("experimental_nexus"),
     ;
+
+    /** Shown on Experimental, not on Server lists, and not counted there. */
+    val experimental: Boolean get() = this == ExperimentalNexus
 
     companion object {
         fun fromKey(key: String): Service? = entries.firstOrNull { it.key == key }
+
+        /** The services of Server lists: every one but the experimental ones. */
+        val listed: List<Service> get() = entries.filterNot { it.experimental }
     }
 }
 

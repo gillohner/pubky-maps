@@ -256,9 +256,11 @@ val TypedKind.title: String
 /** A typed post written on this phone, shown on its place's page while it waits and once it is sent. */
 data class OwnTypedPost(
     val place: String,
-    val kind: TypedKind,
-    val summary: String,
+    val draft: TypedDraft,
     val at: Long,
     /** The post's address once the homeserver has it. */
     val uri: String?,
-)
+) {
+    val kind: TypedKind get() = draft.kind
+    val summary: String get() = draft.summary()
+}

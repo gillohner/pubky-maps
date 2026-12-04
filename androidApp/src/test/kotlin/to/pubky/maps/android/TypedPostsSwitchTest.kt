@@ -19,6 +19,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import to.pubky.maps.config.AppSettings
+import to.pubky.maps.config.Service
 import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.place.PlacePageActions
 import to.pubky.maps.place.PlacePageContext
@@ -28,6 +29,7 @@ import to.pubky.maps.place.PlaceSections
 import to.pubky.maps.place.PlaceSource
 import to.pubky.maps.place.PlaceWriteActions
 import to.pubky.maps.settings.ExperimentalScreen
+import to.pubky.maps.settings.ServersScreen
 import to.pubky.maps.settings.TypedPostsGrant
 import to.pubky.maps.ui.PubkyMapsTheme
 import to.pubky.maps.write.OwnPlace
@@ -107,7 +109,15 @@ class TypedPostsSwitchTest {
     }
 
     @Test
-    fun experimentalTurnsTheSwitchOn() {
+    fun serverListsDoNotListTheExperimentalNexus() {
+        compose.setContent { PubkyMapsTheme { ServersScreen(AppSettings(), onOpenService = {}, onBack = {}) } }
+
+        compose.onAllNodesWithText("Experimental Nexus").assertCountEquals(0)
+    }
+
+    @Test
+    fun experimentalTurnsTheSwitchOnAndOpensItsServerList() {
+        val opened = mutableListOf<Service>()
         val changes = mutableListOf<Boolean>()
         compose.setContent {
             PubkyMapsTheme {
@@ -115,6 +125,7 @@ class TypedPostsSwitchTest {
                     settings = AppSettings(),
                     grant = TypedPostsGrant.Unknown,
                     onTypedPostsChange = { changes += it },
+                    onOpenService = { opened += it },
                     onSignInAgain = {},
                     onBack = {},
                 )
@@ -122,7 +133,9 @@ class TypedPostsSwitchTest {
         }
 
         compose.onNodeWithText("Typed posts (experimental)").performClick()
+        compose.onNodeWithText("Experimental Nexus").performClick()
         assertEquals(listOf(true), changes)
+        assertEquals(listOf(Service.ExperimentalNexus), opened)
         compose.onAllNodesWithText("Sign in again").assertCountEquals(0)
     }
 }

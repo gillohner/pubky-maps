@@ -5,6 +5,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import to.pubky.maps.config.AppSettings
+import to.pubky.maps.config.Service
 
 /**
  * Whether the signed-in user's sign-in lets the app write typed posts, for Settings > Experimental:
@@ -25,8 +26,8 @@ sealed interface SignInAgainDialog {
 }
 
 /**
- * Settings > Experimental: features still being tried. The switch "Typed posts (experimental)" is off
- * by default. Signed in with a sign-in that does not allow typed
+ * Settings > Experimental: features still being tried. The switch "Typed posts (experimental)" (off by
+ * default) and the Experimental Nexus server list its reads use. Signed in with a sign-in that does not allow typed
  * posts ([grant] [TypedPostsGrant.NotAllowed]), the page offers a new sign-in ([onSignInAgain]) under
  * the switch, and [dialog] asks once right after the switch went on.
  */
@@ -35,6 +36,7 @@ fun ExperimentalScreen(
     settings: AppSettings,
     grant: TypedPostsGrant,
     onTypedPostsChange: (Boolean) -> Unit,
+    onOpenService: (Service) -> Unit,
     onSignInAgain: () -> Unit,
     onBack: () -> Unit,
     dialog: SignInAgainDialog? = null,
@@ -59,6 +61,8 @@ fun ExperimentalScreen(
                 )
             }
         }
+        item { SectionHeader("Servers") }
+        item { ServiceRow(Service.ExperimentalNexus, settings, onClick = { onOpenService(Service.ExperimentalNexus) }) }
     }
     when (dialog) {
         SignInAgainDialog.Offer -> {

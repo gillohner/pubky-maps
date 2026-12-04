@@ -78,7 +78,7 @@ fun SettingsScreen(
     val openLink = rememberSafeLinkOpener()
     var confirmClear by remember { mutableStateOf(false) }
     var choosingTheme by rememberSaveable { mutableStateOf(false) }
-    val withSynonym = Service.entries.count { service -> settings.servers[service].any { SynonymHosts.isSynonymServer(it.url) } }
+    val withSynonym = Service.listed.count { service -> settings.servers[service].any { SynonymHosts.isSynonymServer(it.url) } }
     val appsOn = OpenInApp.entries.count { settings.isOpenInEnabled(it) }
     SettingsPage(title = "Settings", onBack = onBack) {
         // First, as Android's own Settings shows a waiting system update: one tap installs it.
@@ -110,7 +110,7 @@ fun SettingsScreen(
                 title = "Server lists",
                 summary =
                     "Map styles, search, places and Pubky services. " +
-                        "$withSynonym of ${Service.entries.size} lists use Synonym servers.",
+                        "$withSynonym of ${Service.listed.size} lists use Synonym servers.",
                 onClick = onOpenServers,
             )
         }

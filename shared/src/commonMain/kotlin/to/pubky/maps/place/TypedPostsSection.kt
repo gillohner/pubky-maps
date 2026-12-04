@@ -1,62 +1,228 @@
 package to.pubky.maps.place
 
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import kotlinx.datetime.toLocalDateTime
+import to.pubky.maps.typed.ConditionLine
+import to.pubky.maps.typed.TypedPlaceUi
+import to.pubky.maps.typed.TypedPostView
+import to.pubky.maps.typed.TypedSummary
+import to.pubky.maps.typed.toDraftSummary
 import to.pubky.maps.ui.AppIcons
+import to.pubky.maps.write.ConditionIs
 import to.pubky.maps.write.OwnTypedPost
 import to.pubky.maps.write.pendingText
 import to.pubky.maps.write.title
+import kotlin.math.roundToInt
 import kotlin.time.Instant
 
 /**
  * A place page's typed posts (experimental, only while Settings > Experimental's switch is on): the
- * title with **Add**, and the typed posts the user wrote about the place on this phone, newest first,
- * each with its kind and when (or that it waits to be sent).
+ * title with **Add** ([writes]' `onTypedPost`), what the typed posts about the place say grouped by
+ * kind ([typed]), and the user's own: those waiting to be sent, and those sent, each with Delete.
  */
 @Composable
 internal fun TypedPostsSection(
-    own: List<OwnTypedPost>,
-    waiting: Boolean,
-    busy: Boolean,
+    writes: PlaceWriteActions?,
+    typed: TypedPlaceUi?,
     context: PlacePageContext,
-    onAdd: () -> Unit,
 ) {
+    val onAdd = writes?.onTypedPost
     SectionTitle(
         "Typed posts",
-        action = { SectionAction(AppIcons.Add, "Add", onAdd) },
+        action = onAdd?.let { add -> { SectionAction(AppIcons.Add, "Add", add) } },
         actionInset = SectionActionInset,
     )
-    if (own.isEmpty()) {
-        Text(
-            "Experimental: Bitcoin accepted, conditions, ratings, access and species found, as facts others can use.",
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
-        )
+    val summary = typed?.summary ?: TypedSummary()
+    val waiting =
+        writes
+            ?.own
+            ?.typedPosts
+            .orEmpty()
+            .filter { it.uri == null }
+    val mine = typed?.mine.orEmpty()
+    when {
+        !summary.isEmpty -> SummaryBlocks(summary, context)
+        typed?.loading == true -> Line("Reading typed posts…")
+        waiting.isEmpty() && mine.isEmpty() -> Line(EMPTY)
     }
-    own.forEach { post ->
-        Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
-            val time =
-                if (post.uri == null) {
-                    pendingText(waiting, busy)
-                } else {
-                    val then = Instant.fromEpochMilliseconds(post.at).toLocalDateTime(context.timeZone)
-                    ageText(context.nowMillis, post.at, then.date)
-                }
-            Text(
-                "You · ${post.kind.title} · $time",
-                style = MaterialTheme.typography.labelLarge,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+    if (typed?.unreachable ==
+        true
+    ) {
+        Line("The Experimental Nexus cannot be reached: these are the typed posts of you and the people you follow.")
+    }
+    if (waiting.isNotEmpty() || mine.isNotEmpty()) {
+        Group("Yours")
+        waiting.forEach { post -> WaitingRow(post, writes?.waiting == true, writes?.busy == true) }
+        mine.forEach { post -> SentRow(post, context, onDelete = { typed?.onDelete?.invoke(post.uri) }) }
+    }
+}
+
+private const val EMPTY =
+    "Experimental: Bitcoin accepted, conditions, ratings, access and species found, as facts others can use."
+
+@Composable
+private fun SummaryBlocks(
+    summary: TypedSummary,
+    context: PlacePageContext,
+) {
+    if (summary.conditions.isNotEmpty()) {
+        Group("Conditions")
+        summary.conditions.forEach { ConditionRow(it, context) }
+    }
+    summary.paid?.let { paid ->
+        Group("Paid with Bitcoin here")
+        val times = if (paid.count == 1) "once" else "${paid.count} times"
+        Fact("Last on ${dateOf(paid.at, context)} · ${paid.how.title}", times)
+    }
+    summary.rating?.let { rating ->
+        Group("Rating")
+        val average = (rating.average * 10).roundToInt() / 10.0
+        val count = if (rating.count == 1) "1 rating" else "${rating.count} ratings"
+        Fact("★ $average", count)
+    }
+    summary.access?.let { access ->
+        Group("Access")
+        val facts =
+            listOfNotNull(
+                access.entrance?.title,
+                access.toilet?.let { if (it) "Accessible toilet" else "No accessible toilet" },
             )
-            Text(post.summary, style = MaterialTheme.typography.bodyLarge, maxLines = 4, overflow = TextOverflow.Ellipsis)
+        if (facts.isNotEmpty()) Fact(facts.joinToString(" · "), null)
+        access.notes.forEach { Fact(it, null) }
+    }
+    if (summary.found.isNotEmpty()) {
+        Group("Found here")
+        summary.found.forEach { found ->
+            val name = found.common?.let { "$it (${found.taxon})" } ?: found.taxon
+            val details =
+                listOfNotNull(
+                    found.count?.let { "$it seen" },
+                    dateOf(found.at, context),
+                    if (found.finds > 1) "${found.finds} finds" else null,
+                ).joinToString(" · ")
+            Fact(name, details)
         }
     }
 }
+
+/** A condition: current ones say until when, past ones say so (an expired condition is never shown as current). */
+@Composable
+private fun ConditionRow(
+    line: ConditionLine,
+    context: PlacePageContext,
+) {
+    val state = if (line.state == ConditionIs.Ok) "OK" else line.state.title.lowercase()
+    val time =
+        if (line.current) {
+            "Now · ${ageText(context.nowMillis, line.at, localDate(line.at, context))} · until ${dateOf(line.expiresAt, context)}"
+        } else {
+            "Past · ${ageText(context.nowMillis, line.at, localDate(line.at, context))}"
+        }
+    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp)) {
+        Text(
+            "${line.about.title}: $state",
+            style = MaterialTheme.typography.bodyLarge,
+            color = if (line.current) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Text(
+            listOfNotNull(time, line.note).joinToString(" · "),
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+}
+
+@Composable
+private fun WaitingRow(
+    post: OwnTypedPost,
+    waiting: Boolean,
+    busy: Boolean,
+) {
+    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
+        Text(
+            "${post.kind.title} · ${pendingText(waiting, busy)}",
+            style = MaterialTheme.typography.labelLarge,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Text(post.summary, style = MaterialTheme.typography.bodyLarge, maxLines = 4, overflow = TextOverflow.Ellipsis)
+    }
+}
+
+@Composable
+private fun SentRow(
+    post: TypedPostView,
+    context: PlacePageContext,
+    onDelete: () -> Unit,
+) {
+    Row(
+        Modifier.fillMaxWidth().padding(start = 16.dp, top = 4.dp, bottom = 4.dp, end = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text(
+                "${post.content.kind.title} · ${ageText(context.nowMillis, post.createdAt, localDate(post.createdAt, context))}",
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Text(post.content.toDraftSummary(), style = MaterialTheme.typography.bodyLarge, maxLines = 4, overflow = TextOverflow.Ellipsis)
+        }
+        IconButton(onClick = onDelete) { Icon(AppIcons.Delete, contentDescription = "Delete typed post") }
+    }
+}
+
+@Composable
+private fun Group(title: String) {
+    Text(
+        title,
+        style = MaterialTheme.typography.titleSmall,
+        fontWeight = FontWeight.SemiBold,
+        modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 2.dp).semantics { heading() },
+    )
+}
+
+@Composable
+private fun Fact(
+    text: String,
+    detail: String?,
+) {
+    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Text(text, style = MaterialTheme.typography.bodyLarge)
+        detail?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+    }
+}
+
+@Composable
+private fun Line(text: String) {
+    Text(
+        text,
+        style = MaterialTheme.typography.bodyMedium,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+    )
+}
+
+private fun localDate(
+    millis: Long,
+    context: PlacePageContext,
+) = Instant.fromEpochMilliseconds(millis).toLocalDateTime(context.timeZone).date
+
+private fun dateOf(
+    millis: Long,
+    context: PlacePageContext,
+): String = dateText(localDate(millis, context))

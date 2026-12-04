@@ -552,6 +552,7 @@ private fun AppNavigation(
                         dialog = if (waiting > 0) SignInAgainDialog.AfterWaiting(waiting) else SignInAgainDialog.Offer
                     }
                 },
+                onOpenService = { navController.open(ServerListDestination(it.key)) },
                 onSignInAgain = signInAgain,
                 onBack = back,
                 dialog = dialog,

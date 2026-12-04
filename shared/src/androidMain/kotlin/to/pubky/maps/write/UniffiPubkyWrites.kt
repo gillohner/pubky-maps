@@ -80,6 +80,8 @@ class UniffiPubkyWrites(
         json: String,
     ) = mapped { core.putTypedPost(path, json) }
 
+    override suspend fun deleteTypedPost(uri: String) = mapped { core.deleteTypedPost(uri) }
+
     override suspend fun put(
         path: String,
         json: String,

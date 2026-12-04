@@ -16,7 +16,7 @@ opens in, the theme, offline maps, and information about the app.
 | Offline maps | Download and manage areas | [Offline maps](offline.md) |
 | Notes waiting | Map notes not sent yet (shown only while some wait) | [Report a map problem](map-notes.md#notes-waiting-in-settings) |
 | About | Version, updates, licence, source code, open-source licences | [About](#about) |
-| Experimental | Typed posts (experimental), off by default | [Typed posts](typed-posts.md) |
+| Experimental | Typed posts (experimental), off by default, and the Experimental Nexus server list | [Typed posts](typed-posts.md) |
 | Map data | The credits of every map source | [Data sources](../data-sources.md) |
 
 On a screen wider than 720 dp (a tablet, a phone in landscape) Settings and each of its pages are a
@@ -62,6 +62,10 @@ do not fit on one line), and on a list page the server has the badge under its a
 
 The update feeds are a server list too (`ServerDefaults.updateFeeds`), but they are fixed per
 build and not part of your settings (see [Updates](updates.md)).
+
+The Experimental Nexus list (for [typed posts](typed-posts.md#servers)) is on Settings →
+Experimental, not under Server lists, and not counted in Server lists' "4 of 12 lists use Synonym
+servers". It is asked only while typed posts are on.
 
 The defaults live in `shared/src/commonMain/kotlin/to/pubky/maps/config/ServerDefaults.kt`. The
 rule for adding servers is in [AGENTS.md](../../AGENTS.md#server-list-rule).

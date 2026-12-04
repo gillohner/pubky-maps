@@ -74,6 +74,9 @@ interface PubkyWrites {
         json: String,
     )
 
+    /** Deletes the user's typed post [uri] with every version of it; one that is gone is no error. */
+    suspend fun deleteTypedPost(uri: String)
+
     /** Writes a built object to the user's homeserver. */
     suspend fun put(
         path: String,

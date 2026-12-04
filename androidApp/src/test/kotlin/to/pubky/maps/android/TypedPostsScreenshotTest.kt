@@ -35,6 +35,10 @@ import to.pubky.maps.place.PlaceWriteActions
 import to.pubky.maps.settings.ExperimentalScreen
 import to.pubky.maps.settings.SignInAgainDialog
 import to.pubky.maps.settings.TypedPostsGrant
+import to.pubky.maps.typed.NexusTypedState
+import to.pubky.maps.typed.TypedContent
+import to.pubky.maps.typed.TypedPostView
+import to.pubky.maps.typed.typedPlaceUi
 import to.pubky.maps.write.ConditionAbout
 import to.pubky.maps.write.ConditionIs
 import to.pubky.maps.write.EntranceIs
@@ -42,6 +46,8 @@ import to.pubky.maps.write.FoundChoice
 import to.pubky.maps.write.FoundChoices
 import to.pubky.maps.write.OwnPlace
 import to.pubky.maps.write.OwnTypedPost
+import to.pubky.maps.write.PaidHow
+import to.pubky.maps.write.TypedDraft
 import to.pubky.maps.write.TypedForm
 import to.pubky.maps.write.TypedKind
 import to.pubky.maps.write.TypedPostPage
@@ -60,6 +66,9 @@ class TypedPostsScreenshotTest {
     ) {
         Phone(412, 915),
         Tablet(1280, 800),
+
+        /** A phone as tall as a place page with its Typed posts section. */
+        TallPhone(412, 1700),
     }
 
     private fun capture(
@@ -86,6 +95,9 @@ class TypedPostsScreenshotTest {
 
     private val osm = "https://www.openstreetmap.org/node/270803095"
 
+    private val me = "8pinxsr5ctu1ou5ruzomw4fiz4fe1jybsr6o9dnb8jxcc7bpc3wo"
+    private val anna = "w36y3s9xx5s37y6xn3hkam6pz66wui8cwek6swg3x13c6bc1nu8y"
+
     // A park (a way): the place itself is offered for a find; a node, such as the café, is a point.
     private val mapped = FoundChoices.of("https://www.openstreetmap.org/way/26286213", GeoPoint(47.3722, 8.5446))
     private val pin = FoundChoices.of("geo:47.37689,8.54169", null)
@@ -99,6 +111,7 @@ class TypedPostsScreenshotTest {
         settings = AppSettings(typedPosts = on),
         grant = grant,
         onTypedPostsChange = {},
+        onOpenService = {},
         onSignInAgain = {},
         onBack = {},
         dialog = dialog,
@@ -132,7 +145,7 @@ class TypedPostsScreenshotTest {
     private val found = TypedForm(kind = TypedKind.Found, taxon = "Cantharellus cibarius", common = "Chanterelle", count = "12")
 
     @Composable
-    private fun Section() {
+    private fun Section(withReads: Boolean = true) {
         val place =
             PlaceRef(
                 uri = osm,
@@ -146,16 +159,88 @@ class TypedPostsScreenshotTest {
                 tags = emptyList(),
                 typedPosts =
                     listOf(
-                        OwnTypedPost(osm, TypedKind.Paid, "Paid with Lightning", 1_795_607_000_000, uri = null),
-                        OwnTypedPost(
-                            osm,
-                            TypedKind.Review,
-                            "★★★★☆ · Good coffee",
-                            1_795_600_000_000,
-                            uri = "pubky://me/pub/maps/v1/posts/A",
-                        ),
+                        OwnTypedPost(osm, TypedDraft.Paid(PaidHow.Lightning), 1_795_607_000_000, uri = null),
+                        OwnTypedPost(osm, TypedDraft.Review(4, "Good coffee"), 1_795_600_000_000, uri = "pubky://$me/pub/maps/v1/posts/A"),
                     ),
             )
+        val now = 1_795_608_000_000
+        val hour = 3_600_000L
+        val typed =
+            if (!withReads) {
+                null
+            } else {
+                typedPlaceUi(
+                    links = setOf(osm),
+                    normalize = { it },
+                    index =
+                        listOf(
+                            TypedPostView(
+                                "pubky://$anna/pub/maps/v1/posts/1",
+                                anna,
+                                now - 2 * hour,
+                                osm,
+                                content =
+                                    TypedContent.Condition(
+                                        ConditionAbout.Water,
+                                        ConditionIs.Dry,
+                                        "Tap is off",
+                                        now + 5 * 24 * hour,
+                                    ),
+                            ),
+                            TypedPostView(
+                                "pubky://$anna/pub/maps/v1/posts/2",
+                                anna,
+                                now - 80 * hour,
+                                osm,
+                                content =
+                                    TypedContent.Condition(
+                                        ConditionAbout.Toilet,
+                                        ConditionIs.Closed,
+                                        null,
+                                        now - 8 * hour,
+                                    ),
+                            ),
+                            TypedPostView(
+                                "pubky://$anna/pub/maps/v1/posts/3",
+                                anna,
+                                now - 30 * hour,
+                                osm,
+                                content =
+                                    TypedContent.Paid(
+                                        PaidHow.Lightning,
+                                        now - 30 * hour,
+                                    ),
+                            ),
+                            TypedPostView(
+                                "pubky://$anna/pub/maps/v1/posts/4",
+                                anna,
+                                now - 40 * hour,
+                                osm,
+                                content = TypedContent.Review(5, null),
+                            ),
+                            TypedPostView(
+                                "pubky://$anna/pub/maps/v1/posts/5",
+                                anna,
+                                now - 50 * hour,
+                                osm,
+                                content = TypedContent.Access(EntranceIs.Ramp, true, null),
+                            ),
+                            TypedPostView(
+                                "pubky://$anna/pub/maps/v1/posts/6",
+                                anna,
+                                now - 60 * hour,
+                                osm,
+                                content = TypedContent.Found("Cantharellus cibarius", "Chanterelle", 12),
+                            ),
+                        ),
+                    own = own.typedPosts,
+                    deleted = emptySet(),
+                    nexus = NexusTypedState(setOf(osm), counts = mapOf(TypedKind.Paid to 4), loading = false),
+                    viewer = me,
+                    now = now,
+                    onDelete = {},
+                )
+            }
         val actions =
             PlacePageActions(
                 onClose = {},
@@ -177,6 +262,7 @@ class TypedPostsScreenshotTest {
                         waiting = true,
                         onTypedPost = {},
                     ),
+                typed = typed,
             )
         Surface(Modifier.fillMaxSize()) {
             PlaceSections(
@@ -265,9 +351,13 @@ class TypedPostsScreenshotTest {
     fun foundExactPhoneLight() =
         capture("typed-post-found-exact", Device.Phone, dark = false) { Page(found.copy(found = FoundChoice.Exact), choices = pin) }
 
-    @Test fun sectionPhoneLight() = capture("typed-place-section", Device.Phone, dark = false) { Section() }
+    @Test fun sectionPhoneLight() = capture("typed-place-section", Device.TallPhone, dark = false) { Section() }
 
-    @Test fun sectionPhoneDark() = capture("typed-place-section", Device.Phone, dark = true) { Section() }
+    @Test fun sectionPhoneDark() = capture("typed-place-section", Device.TallPhone, dark = true) { Section() }
 
     @Test fun sectionTabletLight() = capture("typed-place-section", Device.Tablet, dark = false) { Section() }
+
+    @Test fun sectionLargeFontPhoneLight() = capture("typed-place-section", Device.TallPhone, dark = false, largeFont = true) { Section() }
+
+    @Test fun sectionOwnOnlyPhoneLight() = capture("typed-place-section-own", Device.Phone, dark = false) { Section(withReads = false) }
 }
