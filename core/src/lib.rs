@@ -11,6 +11,7 @@ mod config;
 mod core;
 mod error;
 mod links;
+mod maps;
 mod objects;
 mod place;
 mod secret;
@@ -18,7 +19,7 @@ mod signin;
 
 pub use crate::auth::{
     APP_PRIVATE_DIR, AuthCallback, AuthFlowType, AuthRequest, CALLBACK_HOST, CALLBACK_SCHEME,
-    CLIENT_ID, parse_auth_callback, requested_capabilities,
+    CLIENT_ID, parse_auth_callback, requested_capabilities, requested_capabilities_for,
 };
 pub use crate::config::{CoreConfig, DEFAULT_REQUEST_TIMEOUT_MS, default_core_config};
 pub use crate::core::{
@@ -30,6 +31,12 @@ pub use crate::links::{
     LinkPlace, LinkedPlace, MapApp, MapLink, MapPoint, MapProvider, OsmElementRef, TravelMode,
     build_directions_link, build_place_link, find_map_link, map_link_place_uri, parse_map_link,
     place_from_text,
+};
+pub use crate::maps::{
+    AccessEntrance, ConditionState, ConditionSubject, FoundSpot, MAX_TYPED_POSTS, PaidMethod,
+    TYPED_POSTS_DIR, TypedPlace, TypedPost, TypedPostContent, TypedPostDraft, TypedPostKind,
+    TypedPostScan, build_typed_post, condition_default_lifetime_ms, found_spot_uri,
+    grants_typed_posts, read_typed_post,
 };
 pub use crate::objects::{
     BuiltFile, BuiltObject, CollectionEdit, CollectionItem, build_bookmark, build_collection,

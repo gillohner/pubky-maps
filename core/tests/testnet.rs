@@ -10,8 +10,10 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use pubky_maps_core::{
-    CollectionEdit, CollectionItem, CoreError, ListOptions, PubkyMapsCore, SignInEvent, SignedIn,
-    default_core_config, requested_capabilities,
+    AccessEntrance, CollectionEdit, CollectionItem, ConditionState, ConditionSubject, CoreError,
+    FoundSpot, ListOptions, PaidMethod, PubkyMapsCore, SignInEvent, SignedIn, TypedPostContent,
+    TypedPostDraft, build_typed_post, default_core_config, grants_typed_posts,
+    requested_capabilities, requested_capabilities_for,
 };
 use pubky_testnet::EphemeralTestnet;
 use pubky_testnet::pubky::{Keypair, PubkySigner};
@@ -711,4 +713,132 @@ async fn own_lists_public_and_private() {
         .unwrap();
     assert_eq!(edited.items.len(), 1);
     assert_eq!(edited.other_items, 1);
+}
+
+/// A sign-in with typed posts switched on: Ring approves the link, the core gets the session.
+async fn sign_in_with_typed_posts(core: &Arc<PubkyMapsCore>, ring: &PubkySigner) -> SignedIn {
+    let request = core.start_sign_in_for(true).unwrap();
+    ring.approve_auth(&request.authorization_url())
+        .await
+        .expect("ring approves");
+    signed(
+        tokio::time::timeout(Duration::from_secs(60), core.await_sign_in())
+            .await
+            .expect("sign-in finishes in time")
+            .expect("sign-in succeeds"),
+    )
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[pubky_testnet::test]
+#[ignore = "needs Postgres: set TEST_PUBKY_CONNECTION_STRING and run with --include-ignored"]
+async fn typed_posts_need_their_capability_and_are_written_listed_and_deleted() {
+    let testnet = testnet().await;
+    let ring = ring_user(&testnet).await;
+    let author = ring.public_key().z32();
+    let place = "https://www.openstreetmap.org/node/123".to_string();
+    let review = TypedPostDraft::Review {
+        rating: 4,
+        text: Some("Good coffee".into()),
+    };
+
+    // A sign-in with the switch off asks for exactly the social set and cannot write them.
+    let core = core_for(&testnet).await;
+    let signed_off = sign_in(&core, &ring).await;
+    assert!(!grants_typed_posts(signed_off.info.capabilities.clone()));
+    let built = build_typed_post(author.clone(), place.clone(), review.clone()).unwrap();
+    let refused = core
+        .put_typed_post(built.path.clone(), built.json.clone())
+        .await
+        .unwrap_err();
+    assert!(matches!(refused, CoreError::Validation { .. }), "{refused:?}");
+    assert!(core.list_typed_posts(10).await.unwrap().posts.is_empty());
+
+    // With the switch on, the grant has the typed posts' folder too.
+    let core = core_for(&testnet).await;
+    let signed_on = sign_in_with_typed_posts(&core, &ring).await;
+    let mut granted = signed_on.info.capabilities.clone();
+    granted.sort();
+    let mut requested = requested_capabilities_for(true);
+    requested.sort();
+    assert_eq!(granted, requested);
+    assert!(grants_typed_posts(signed_on.info.capabilities.clone()));
+
+    let drafts = vec![
+        TypedPostDraft::Paid {
+            method: PaidMethod::Lightning,
+        },
+        TypedPostDraft::Condition {
+            subject: ConditionSubject::Water,
+            state: ConditionState::Dry,
+            note: None,
+            expires_at_ms: None,
+        },
+        TypedPostDraft::Found {
+            taxon: "Cantharellus cibarius".into(),
+            common: None,
+            count: Some(3),
+            spot: FoundSpot::Coarse {
+                lat: 47.376887,
+                lon: 8.541694,
+            },
+        },
+        TypedPostDraft::Access {
+            entrance: Some(AccessEntrance::StepFree),
+            toilet: None,
+            note: None,
+        },
+        review,
+    ];
+    let mut written = Vec::new();
+    for draft in drafts {
+        let built = build_typed_post(author.clone(), place.clone(), draft).unwrap();
+        core.put_typed_post(built.path.clone(), built.json.clone())
+            .await
+            .unwrap();
+        // Written again (an outbox retry): the same path, no second post.
+        core.put_typed_post(built.path.clone(), built.json.clone())
+            .await
+            .unwrap();
+        written.push(built);
+    }
+    // Anyone reads them at their public address.
+    let public = core
+        .public_get(format!("pubky://{author}{}", written[0].path))
+        .await
+        .unwrap();
+    assert_eq!(public, written[0].json.as_bytes());
+
+    let scan = core.list_typed_posts(100).await.unwrap();
+    assert_eq!(scan.unreadable, 0);
+    let uris: Vec<&str> = scan.posts.iter().map(|post| post.uri.as_str()).collect();
+    let mut expected: Vec<&str> = written.iter().rev().map(|built| built.uri.as_str()).collect();
+    assert_eq!(uris, expected, "newest first");
+    let found = scan
+        .posts
+        .iter()
+        .find(|post| matches!(post.content, TypedPostContent::Found { .. }))
+        .unwrap();
+    assert_eq!(found.parent, "geo:47.38,8.54;u=1000");
+
+    // A typed post is deleted with every version; deleting it again is no error.
+    core.delete_typed_post(written[4].uri.clone()).await.unwrap();
+    core.delete_typed_post(written[4].uri.clone()).await.unwrap();
+    expected.remove(0);
+    let after: Vec<String> = core
+        .list_typed_posts(100)
+        .await
+        .unwrap()
+        .posts
+        .into_iter()
+        .map(|post| post.uri)
+        .collect();
+    assert_eq!(after, expected);
+    // Another user's post is not this user's to delete.
+    let other = format!(
+        "pubky://{}/pub/maps/v1/posts/{}",
+        Keypair::random().public_key().z32(),
+        written[0].id
+    );
+    assert!(core.delete_typed_post(other).await.is_err());
 }

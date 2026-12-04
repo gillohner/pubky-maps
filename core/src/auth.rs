@@ -24,20 +24,26 @@ const CALLBACK_SOURCE: &str = "Pubky Maps";
 
 /// The directories the app asks write access for, narrowest first in mind: each write
 /// capability is total inside its directory.
-pub(crate) fn capability_scopes() -> Vec<String> {
-    vec![
+/// With `typed_posts` (the app's experimental switch) the typed posts' folder
+/// `/pub/maps/v1/posts/` comes last; without it the set is exactly the social one.
+pub(crate) fn capability_scopes(typed_posts: bool) -> Vec<String> {
+    let mut scopes = vec![
         social_path(Root::Pub, "tags/"),
         social_path(Root::Pub, "posts/"),
         social_path(Root::Pub, "files/"),
         social_path(Root::Priv, "bookmarks/"),
         social_path(Root::Priv, "posts/"),
         APP_PRIVATE_DIR.to_string(),
-    ]
+    ];
+    if typed_posts {
+        scopes.push(crate::maps::typed_posts_scope());
+    }
+    scopes
 }
 
-pub(crate) fn capabilities() -> Result<Capabilities, CoreError> {
+pub(crate) fn capabilities(typed_posts: bool) -> Result<Capabilities, CoreError> {
     let mut builder = Capabilities::builder();
-    for scope in capability_scopes() {
+    for scope in capability_scopes(typed_posts) {
         builder = builder
             .read_write(&scope)
             .map_err(|e| CoreError::internal(format!("capability {scope}: {e}")))?;
@@ -48,7 +54,13 @@ pub(crate) fn capabilities() -> Result<Capabilities, CoreError> {
 /// The capabilities a sign-in asks for, as `scope:rw` strings (for the consent text).
 #[uniffi::export]
 pub fn requested_capabilities() -> Vec<String> {
-    capability_scopes()
+    requested_capabilities_for(false)
+}
+
+/// The capabilities a sign-in asks for with typed posts switched on (`true`) or off.
+#[uniffi::export]
+pub fn requested_capabilities_for(typed_posts: bool) -> Vec<String> {
+    capability_scopes(typed_posts)
         .into_iter()
         .map(|scope| format!("{scope}:rw"))
         .collect()
@@ -232,6 +244,14 @@ struct SavedFlow {
     relay_index: usize,
     /// Unix seconds when the flow started.
     started_at: u64,
+    /// Typed posts' folder asked for too. Saved only when true, so a flow without it is
+    /// stored exactly as before typed posts existed.
+    #[serde(default, skip_serializing_if = "is_false")]
+    typed_posts: bool,
+}
+
+fn is_false(value: &bool) -> bool {
+    !*value
 }
 
 /// A pending flow read back from its saved form.
@@ -241,6 +261,7 @@ pub(crate) struct LoadedFlow {
     pub spec: FlowSpec,
     pub relay_index: usize,
     pub started_at: u64,
+    pub typed_posts: bool,
 }
 
 impl LoadedFlow {
@@ -276,6 +297,7 @@ pub(crate) fn save_flow(
     spec: &FlowSpec,
     relay_index: usize,
     started_at: u64,
+    typed_posts: bool,
 ) -> Result<Arc<SecretValue>, CoreError> {
     let saved = SavedFlow {
         v: SAVED_FLOW_VERSION,
@@ -284,6 +306,7 @@ pub(crate) fn save_flow(
         spec: spec.clone(),
         relay_index,
         started_at,
+        typed_posts,
     };
     let json = serde_json::to_string(&saved)
         .map_err(|e| CoreError::internal(format!("saving sign-in state: {e}")))?;
@@ -304,6 +327,7 @@ pub(crate) fn load_flow(state: &SecretValue) -> Result<LoadedFlow, CoreError> {
         spec: saved.spec,
         relay_index: saved.relay_index,
         started_at: saved.started_at,
+        typed_posts: saved.typed_posts,
     })
 }
 
@@ -324,9 +348,45 @@ mod tests {
                 "/priv/pubky.maps/:rw",
             ]
         );
-        let caps = capabilities().unwrap();
+        let caps = capabilities(false).unwrap();
         assert_eq!(caps.len(), 6);
         assert!(caps.iter().all(|cap| !cap.is_root()));
+        assert_eq!(requested_capabilities_for(false), requested_capabilities());
+    }
+
+    #[test]
+    fn typed_posts_add_only_their_folder() {
+        let mut expected = requested_capabilities();
+        expected.push("/pub/maps/v1/posts/:rw".to_string());
+        assert_eq!(requested_capabilities_for(true), expected);
+        let caps = capabilities(true).unwrap();
+        assert_eq!(caps.len(), 7);
+        assert!(caps.iter().all(|cap| !cap.is_root()));
+        assert!(crate::maps::grants_typed_posts(
+            caps.iter().map(ToString::to_string).collect()
+        ));
+        assert!(!crate::maps::grants_typed_posts(
+            capabilities(false)
+                .unwrap()
+                .iter()
+                .map(ToString::to_string)
+                .collect()
+        ));
+    }
+
+    #[test]
+    fn a_flow_without_typed_posts_is_saved_as_before() {
+        let state = GrantAuthFlowState {
+            authorization_url: "pubkyauth://signin_grant?secret=abc".into(),
+            client_key_secret: [7; 32],
+            approval_key_secret: None,
+        };
+        let off = save_flow(state.clone(), "n1", &FlowSpec::SignIn, 0, 1_000, false).unwrap();
+        assert!(!off.as_str().contains("typed_posts"));
+        assert!(!load_flow(&off).unwrap().typed_posts);
+        let on = save_flow(state, "n1", &FlowSpec::SignIn, 0, 1_000, true).unwrap();
+        assert!(on.as_str().contains("\"typed_posts\":true"));
+        assert!(load_flow(&on).unwrap().typed_posts);
     }
 
     #[test]
@@ -404,7 +464,7 @@ mod tests {
             homeserver: "8pinxxgqs41n4aididenw5apqp1urfmzdztr8jt4abrkdn435ewo".into(),
             signup_token: Some("AAAA-BBBB-CCCC".into()),
         };
-        let saved = save_flow(state.clone(), "n1", &spec, 1, 1_000).unwrap();
+        let saved = save_flow(state.clone(), "n1", &spec, 1, 1_000, false).unwrap();
         assert_eq!(format!("{saved:?}"), "SecretValue(<redacted>)");
         let loaded = load_flow(&saved).unwrap();
         assert!(loaded.flow == state);

@@ -75,6 +75,8 @@ struct Flow {
     flow: PubkyGrantAuthFlow,
     request: Arc<AuthRequest>,
     spec: FlowSpec,
+    /// The flow asks for the typed posts' folder too.
+    typed_posts: bool,
     relay_index: usize,
     relay_base: Option<String>,
     started_at: u64,
@@ -101,6 +103,7 @@ impl Flow {
             flow,
             request,
             spec: loaded.spec.clone(),
+            typed_posts: loaded.typed_posts,
             relay_index: loaded.relay_index,
             relay_base: loaded.relay_base(),
             started_at: loaded.started_at,
@@ -345,6 +348,7 @@ impl SignIns {
     fn build(
         &self,
         spec: &FlowSpec,
+        typed_posts: bool,
         relay_index: usize,
         chain: u64,
     ) -> Result<Arc<Flow>, CoreError> {
@@ -353,15 +357,16 @@ impl SignIns {
             .get(relay_index)
             .ok_or_else(|| CoreError::internal("no auth relay at that position"))?;
         let nonce = new_nonce();
-        let flow = PubkyGrantAuthFlow::builder(&capabilities()?, spec.kind()?, client_id()?)
-            .relay(relay.clone())
-            .client(self.client.clone())
-            .x_callback(x_callback(&nonce))
-            .start()?;
+        let flow =
+            PubkyGrantAuthFlow::builder(&capabilities(typed_posts)?, spec.kind()?, client_id()?)
+                .relay(relay.clone())
+                .client(self.client.clone())
+                .x_callback(x_callback(&nonce))
+                .start()?;
         let state = flow
             .save_local()
             .ok_or_else(|| CoreError::internal("sign-in flow has no exportable key"))?;
-        let saved = save_flow(state, &nonce, spec, relay_index, now_secs())?;
+        let saved = save_flow(state, &nonce, spec, relay_index, now_secs(), typed_posts)?;
         let loaded = load_flow(&saved)?;
         let request = AuthRequest::new(
             flow.authorization_url().to_string(),
@@ -382,8 +387,12 @@ impl SignIns {
 
     /// Starts a new sign-in on the first relay, replacing a running one. Needs the core's
     /// runtime context.
-    pub(crate) fn start(&self, spec: FlowSpec) -> Result<Arc<AuthRequest>, CoreError> {
-        let flow = self.build(&spec, 0, self.new_chain())?;
+    pub(crate) fn start(
+        &self,
+        spec: FlowSpec,
+        typed_posts: bool,
+    ) -> Result<Arc<AuthRequest>, CoreError> {
+        let flow = self.build(&spec, typed_posts, 0, self.new_chain())?;
         let request = Arc::clone(&flow.request);
         *lock(&self.pending) = Some(flow);
         self.revoke_parked();
@@ -536,7 +545,7 @@ impl SignIns {
         {
             return Err(CoreError::Cancelled);
         }
-        let next = self.build(&flow.spec, next_index, flow.chain)?;
+        let next = self.build(&flow.spec, flow.typed_posts, next_index, flow.chain)?;
         *slot = Some(Arc::clone(&next));
         Ok(Step::Switched { next })
     }
@@ -817,7 +826,7 @@ mod tests {
         let runtime = tokio::runtime::Runtime::new().unwrap();
         let sign_ins = offline_sign_ins(&runtime, &["http://127.0.0.1:9/inbox"]);
         let _context = runtime.enter();
-        sign_ins.start(FlowSpec::SignIn).unwrap();
+        sign_ins.start(FlowSpec::SignIn, false).unwrap();
         let old = lock(&sign_ins.pending).clone().unwrap();
         // What a waiting `await_sign_in` does after a relay failure.
         let fresh = sign_ins.restart(&old, 1, false).unwrap();
@@ -849,7 +858,7 @@ mod tests {
             &["http://127.0.0.1:9/inbox", "http://127.0.0.1:7/inbox"],
         );
         let _context = runtime.enter();
-        sign_ins.start(FlowSpec::SignIn).unwrap();
+        sign_ins.start(FlowSpec::SignIn, false).unwrap();
         let old = lock(&sign_ins.pending).clone().unwrap();
         let worn = sign_ins
             .restart(&old, RELAY_FAILURES_BEFORE_SWITCH - 1, false)
