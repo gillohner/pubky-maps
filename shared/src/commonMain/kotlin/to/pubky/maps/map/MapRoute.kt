@@ -1009,8 +1009,8 @@ fun MapRoute(
 /**
  * The area picker on the live map while [offline] asks for an area: the frame's area is measured
  * whenever the camera rests (and unknown while it moves, so Download never takes an area the frame
- * has left), back closes the picker, Download starts the download in [styleUrls], named after the
- * town the map labels in the frame.
+ * has left), the phone's free space is read as it opens, back closes the picker, Download starts the
+ * download in [styleUrls], named after the town the map labels in the frame.
  */
 @Composable
 private fun rememberAreaPicker(
@@ -1026,6 +1026,8 @@ private fun rememberAreaPicker(
     var frame by remember { mutableStateOf<DpRect?>(null) }
     // Download was tapped and the labels are being read: a second tap starts nothing.
     var naming by remember { mutableStateOf(false) }
+    // Read once each time the picker opens.
+    val freeBytes by produceState<Long?>(null, offline) { value = offline.freeBytes() }
     val area by produceState<AreaBounds?>(null, mapState) {
         // The viewport changes with every camera move and arrives once the map (attached again on
         // the way back from Settings) can convert screen points.
@@ -1036,6 +1038,7 @@ private fun rememberAreaPicker(
         fits = area?.let { fitsInOneDownload(it) },
         frame = frame,
         onFrame = { frame = it },
+        freeBytes = freeBytes,
         onDownload = {
             val bounds = area?.takeIf { fitsInOneDownload(it) }
             val shownFrame = frame

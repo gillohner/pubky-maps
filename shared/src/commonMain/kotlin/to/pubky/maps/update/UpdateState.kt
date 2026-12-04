@@ -161,3 +161,10 @@ fun formatMegabytes(bytes: Long): String {
     val tenths = (bytes + 50_000) / 100_000
     return "${tenths / 10}.${tenths % 10} MB"
 }
+
+/** "12.3 GB" from a gigabyte on, else as [formatMegabytes]: decimal units, like Android's storage screens. */
+fun formatStorage(bytes: Long): String {
+    if (bytes < 999_950_000) return formatMegabytes(bytes)
+    val tenths = (bytes + 50_000_000) / 100_000_000
+    return "${tenths / 10}.${tenths % 10} GB"
+}
