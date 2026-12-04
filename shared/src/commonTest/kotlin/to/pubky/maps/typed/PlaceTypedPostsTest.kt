@@ -55,6 +55,44 @@ class PlaceTypedPostsTest {
         }
 
     @Test
+    fun aPostAboutAnotherPlaceIsLeftOutWhateverNexusSays() =
+        runTest {
+            val elsewhere = post(FRIEND, "B", parent = "https://www.openstreetmap.org/node/99")
+            nexus.posts[NODE] = listOf(listed(elsewhere))
+            reader.versions[listed(elsewhere).versionUri] = elsewhere
+            val place = place()
+
+            place.open(listOf(NODE), known = emptySet())
+            runCurrent()
+
+            assertEquals(emptyList(), place.state.value!!.posts)
+        }
+
+    @Test
+    fun linksAreAskedAsTheCoreSpellsThemEachOnce() =
+        runTest {
+            val place = place()
+
+            place.open(listOf("http://osm.org/node/1", NODE), known = emptySet())
+            runCurrent()
+
+            assertEquals(listOf("posts($NODE)", "counts($NODE)"), nexus.asked.sorted().reversed())
+        }
+
+    @Test
+    fun theSameLinksAreNotAskedAgain() =
+        runTest {
+            val place = place()
+            place.open(listOf(NODE), known = emptySet())
+            runCurrent()
+
+            place.open(listOf(NODE), known = emptySet())
+            runCurrent()
+
+            assertEquals(2, nexus.asked.size)
+        }
+
+    @Test
     fun switchedOffNothingIsAsked() =
         runTest {
             enabled = false

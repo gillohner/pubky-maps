@@ -351,13 +351,21 @@ class TypedPostsScreenshotTest {
     fun foundExactPhoneLight() =
         capture("typed-post-found-exact", Device.Phone, dark = false) { Page(found.copy(found = FoundChoice.Exact), choices = pin) }
 
-    @Test fun sectionPhoneLight() = capture("typed-place-section", Device.TallPhone, dark = false) { Section() }
+    @Test fun sectionPhoneLight() = capture("typed-place-section", Device.Phone, dark = false) { Section() }
 
-    @Test fun sectionPhoneDark() = capture("typed-place-section", Device.TallPhone, dark = true) { Section() }
+    @Test fun sectionPhoneDark() = capture("typed-place-section", Device.Phone, dark = true) { Section() }
 
     @Test fun sectionTabletLight() = capture("typed-place-section", Device.Tablet, dark = false) { Section() }
 
-    @Test fun sectionLargeFontPhoneLight() = capture("typed-place-section", Device.TallPhone, dark = false, largeFont = true) { Section() }
+    @Test fun sectionTabletDark() = capture("typed-place-section", Device.Tablet, dark = true) { Section() }
+
+    @Test fun sectionAllTallPhoneLight() = capture("typed-place-section-all", Device.TallPhone, dark = false) { Section() }
+
+    @Test fun sectionAllTallPhoneDark() = capture("typed-place-section-all", Device.TallPhone, dark = true) { Section() }
+
+    @Test
+    fun sectionAllLargeFontTallPhoneLight() =
+        capture("typed-place-section-all", Device.TallPhone, dark = false, largeFont = true) { Section() }
 
     @Test fun sectionOwnOnlyPhoneLight() = capture("typed-place-section-own", Device.Phone, dark = false) { Section(withReads = false) }
 }

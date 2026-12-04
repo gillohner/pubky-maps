@@ -527,8 +527,53 @@ impl TypedPostFolder for PublicTypedPosts {
     }
 
     fn read(&self, path: &str) -> impl Future<Output = Result<Option<Vec<u8>>, CoreError>> + Send {
-        crate::core::get_public_optional(self.pubky.clone(), format!("pubky://{}{path}", self.user))
+        crate::core::get_public_optional(
+            self.pubky.clone(),
+            format!("pubky://{}{path}", self.user),
+            MAX_TYPED_POST_BYTES,
+        )
     }
+}
+
+/// The largest typed post version read from another user's homeserver: its document is at most
+/// 2000 code points (up to 8000 bytes, escaped at most 6 per byte in JSON), its envelope small.
+const MAX_TYPED_POST_BYTES: usize = 64 * 1024;
+
+/// Whether `uri` is exactly the address of a typed post version:
+/// `pubky://<pubky>/pub/maps/v1/posts/<postId>/<editId>[-<label>].json`, nothing before, between
+/// or after. Checked before any request, so an indexer cannot send the app to another file.
+fn is_typed_version_address(uri: &str) -> bool {
+    let Some(rest) = uri.strip_prefix("pubky://") else {
+        return false;
+    };
+    let Some((key, path)) = rest.split_once('/') else {
+        return false;
+    };
+    if pubky::PublicKey::try_from(key)
+        .map(|k| k.z32())
+        .ok()
+        .as_deref()
+        != Some(key)
+    {
+        return false;
+    }
+    let Some(tail) = format!("/{path}")
+        .strip_prefix(TYPED_POSTS_DIR)
+        .map(str::to_string)
+    else {
+        return false;
+    };
+    let Some((id, file)) = tail.split_once('/') else {
+        return false;
+    };
+    let Some(stem) = file.strip_suffix(".json") else {
+        return false;
+    };
+    let edit = stem.split_once('-').map_or(stem, |(edit, _)| edit);
+    !file.contains('/')
+        && !stem.contains(['?', '#', '%'])
+        && specs::validate_timestamp_id_format(id).is_ok()
+        && specs::validate_timestamp_id_format(edit).is_ok()
 }
 
 /// The folders a user's follows are in: the specs' `social/v1` one and pubky.app's older one.
@@ -722,16 +767,17 @@ impl PubkyMapsCore {
         &self,
         version_uri: String,
     ) -> Result<TypedPost, CoreError> {
-        if !version_uri.contains(TYPED_POSTS_DIR) || !version_uri.starts_with("pubky://") {
+        if !is_typed_version_address(&version_uri) {
             return Err(CoreError::validation("not a typed post address"));
         }
         let pubky = self.inner.pubky.clone();
         self.run(async move {
-            let bytes = crate::core::get_public_optional(pubky, version_uri.clone())
-                .await?
-                .ok_or_else(|| CoreError::NotFound {
-                    reason: "the typed post is gone".into(),
-                })?;
+            let bytes =
+                crate::core::get_public_optional(pubky, version_uri.clone(), MAX_TYPED_POST_BYTES)
+                    .await?
+                    .ok_or_else(|| CoreError::NotFound {
+                        reason: "the typed post is gone".into(),
+                    })?;
             read_typed_post(version_uri, bytes)
         })
         .await

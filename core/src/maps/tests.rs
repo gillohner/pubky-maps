@@ -514,3 +514,28 @@ fn follow_files_name_their_pubky_in_both_folders() {
     );
     assert_eq!(followed_of("/pub/social/v1/follows/not-a-key.json"), None);
 }
+
+#[test]
+fn only_exact_typed_post_version_addresses_are_read() {
+    let id = "0034GTJ9NFM00";
+    let ok = |uri: &str| is_typed_version_address(uri);
+    assert!(ok(&format!(
+        "pubky://{AUTHOR}/pub/maps/v1/posts/{id}/{id}.json"
+    )));
+    assert!(ok(&format!(
+        "pubky://{AUTHOR}/pub/maps/v1/posts/{id}/{id}-coffee.json"
+    )));
+    for bad in [
+        format!("pubky://{AUTHOR}/pub/x//pub/maps/v1/posts/{id}/{id}.json"),
+        format!("pubky://{AUTHOR}/pub/maps/v1/posts/{id}/{id}.json/../../x.json"),
+        format!("pubky://{AUTHOR}/pub/maps/v1/posts/{id}/x/{id}.json"),
+        format!("pubky://{AUTHOR}/pub/maps/v1/posts/{id}/{id}.txt"),
+        format!("pubky://{AUTHOR}/pub/maps/v1/posts/{id}/{id}.json?x=1"),
+        format!("pubky://{AUTHOR}/pub/social/v1/posts/{id}/{id}.json"),
+        format!("pubky://not-a-key/pub/maps/v1/posts/{id}/{id}.json"),
+        format!("https://{AUTHOR}/pub/maps/v1/posts/{id}/{id}.json"),
+        format!("pubky://{AUTHOR}/pub/maps/v1/posts/{id}/nope.json"),
+    ] {
+        assert!(!ok(&bad), "{bad}");
+    }
+}

@@ -482,14 +482,35 @@ pub(crate) async fn list_public_dir(
     Ok(to_page(builder.send().await?))
 }
 
-/// The bytes of another user's public file `pubky://<user>/pub/...`, `None` when it is gone.
+/// The bytes of another user's public file `pubky://<user>/pub/...`, `None` when it is gone; a
+/// body over `max_bytes` is refused (`Validation`) without being read whole.
 pub(crate) async fn get_public_optional(
     pubky: Pubky,
     uri: String,
+    max_bytes: usize,
 ) -> Result<Option<Vec<u8>>, CoreError> {
     let address = public_address(&uri)?;
     match pubky.public_storage().get(address).await {
-        Ok(response) => read_body(response).await.map(Some),
+        Ok(mut response) => {
+            if response
+                .content_length()
+                .is_some_and(|length| length > max_bytes as u64)
+            {
+                return Err(CoreError::validation(
+                    "the file is larger than a typed post can be",
+                ));
+            }
+            let mut body = Vec::new();
+            while let Some(chunk) = response.chunk().await.map_err(body_error)? {
+                body.extend_from_slice(&chunk);
+                if body.len() > max_bytes {
+                    return Err(CoreError::validation(
+                        "the file is larger than a typed post can be",
+                    ));
+                }
+            }
+            Ok(Some(body))
+        }
         Err(error) => match CoreError::from(error) {
             CoreError::NotFound { .. } => Ok(None),
             other => Err(other),

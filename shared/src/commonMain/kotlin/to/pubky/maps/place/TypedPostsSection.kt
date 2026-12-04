@@ -5,11 +5,17 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.heading
@@ -43,6 +49,7 @@ internal fun TypedPostsSection(
     context: PlacePageContext,
 ) {
     val onAdd = writes?.onTypedPost
+    var deleting by rememberSaveable { mutableStateOf<String?>(null) }
     SectionTitle(
         "Typed posts",
         action = onAdd?.let { add -> { SectionAction(AppIcons.Add, "Add", add) } },
@@ -61,15 +68,34 @@ internal fun TypedPostsSection(
         typed?.loading == true -> Line("Reading typed posts…")
         waiting.isEmpty() && mine.isEmpty() -> Line(EMPTY)
     }
-    if (typed?.unreachable ==
-        true
-    ) {
-        Line("The Experimental Nexus cannot be reached: these are the typed posts of you and the people you follow.")
+    if (typed?.unreachable == true) {
+        Line(
+            if (writes?.viewer != null) {
+                "No Experimental Nexus server answered: these are the typed posts of you and the people you follow."
+            } else {
+                "No Experimental Nexus server answered."
+            },
+        )
     }
     if (waiting.isNotEmpty() || mine.isNotEmpty()) {
         Group("Yours")
         waiting.forEach { post -> WaitingRow(post, writes?.waiting == true, writes?.busy == true) }
-        mine.forEach { post -> SentRow(post, context, onDelete = { typed?.onDelete?.invoke(post.uri) }) }
+        mine.forEach { post -> SentRow(post, context, onDelete = { deleting = post.uri }) }
+    }
+    deleting?.let { uri ->
+        // A typed post is public: as Google Maps asks before a review goes, the delete is confirmed.
+        AlertDialog(
+            onDismissRequest = { deleting = null },
+            title = { Text("Delete this typed post?") },
+            text = { Text("It is deleted from your homeserver. Apps and indexers that read it may still show it for a while.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    deleting = null
+                    typed?.onDelete?.invoke(uri)
+                }) { Text("Delete") }
+            },
+            dismissButton = { TextButton(onClick = { deleting = null }) { Text("Cancel") } },
+        )
     }
 }
 

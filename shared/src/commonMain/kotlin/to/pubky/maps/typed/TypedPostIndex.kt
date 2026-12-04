@@ -14,6 +14,8 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.Serializable
@@ -45,9 +47,10 @@ interface TypedIndexStore {
 
 /** How much one read of the app index may take: posts per person, people, posts in all, and time. */
 data class TypedIndexLimits(
-    val perUser: Int = 50,
+    val perUser: Int = 20,
     val followed: Int = 200,
     val total: Int = 2000,
+    /** The whole read, the user's own posts and the follows list included. */
     val budget: Duration = 30.seconds,
     val parallel: Int = 4,
     /** An index read this long ago is read again when the app is online. */
@@ -59,7 +62,6 @@ data class TypedIndexState(
     val viewer: String? = null,
     val posts: List<TypedPostView> = emptyList(),
     val readAt: Long? = null,
-    val reading: Boolean = false,
 )
 
 /**
@@ -67,7 +69,8 @@ data class TypedIndexState(
  * follow, read from their homeservers (never from an indexer), bounded by [limits], kept on the phone
  * ([store]) so they read offline, and read again once [TypedIndexLimits.staleAfter] passed while the
  * homeserver can be reached. Nothing is read or written while [enabled] (Settings > Experimental's
- * switch) is off; the kept index goes at sign-out or with another account.
+ * switch) is off: switching it off stops a running read and drops the kept index, as a sign-out or
+ * another account does.
  */
 class TypedPostIndex(
     private val reader: suspend () -> TypedPostReader,
@@ -85,6 +88,15 @@ class TypedPostIndex(
     private var readJob: Job? = null
     private var online = false
     private var on = false
+
+    /** One store operation at a time, so a write that was running cannot land after a clear. */
+    private val storeTurn = Mutex()
+
+    /** Posts the user deleted in this run: no read puts them back. */
+    private val forgotten = mutableSetOf<String>()
+
+    /** Where the next read starts in the follows list, so a list longer than one read reaches is read in turns. */
+    private var rotation = 0
 
     /** Follows the account and the switch; call once. */
     fun start() {
@@ -105,17 +117,18 @@ class TypedPostIndex(
     }
 
     /**
-     * Drops the post [uri] from the index and its kept copy (the user deleted it), so it is not shown
-     * again before the next read, also after a restart.
+     * Drops the post [uri] from the index and its kept copy (the user deleted it); no read in this run
+     * puts it back, so it is not shown again, also after a restart.
      */
     fun forget(uri: String) {
+        forgotten += uri
         val current = state.value
         val viewer = current.viewer ?: return
         if (current.posts.none { it.uri == uri }) return
         val posts = current.posts.filterNot { it.uri == uri }
         mutableState.value = current.copy(posts = posts)
         val readAt = current.readAt ?: return
-        scope.launch { withContext(io) { runCatching { store.write(StoredTypedIndex(viewer, readAt, posts)) } } }
+        scope.launch { keep(StoredTypedIndex(viewer, readAt, posts)) }
     }
 
     private suspend fun changed(
@@ -124,17 +137,20 @@ class TypedPostIndex(
         on: Boolean,
     ) {
         this.online = online
+        val wasOn = this.on
         this.on = on
-        if (viewer != state.value.viewer) {
+        if (viewer != state.value.viewer || (wasOn && !on)) {
+            // Another account, signed out, or switched off: what was kept is not for now.
             readJob?.cancel()
             readJob = null
+            rotation = 0
+            // Leaving an account (signed out, another one) or switching off drops the kept index; a
+            // sign-in from nobody reads it ([load] drops one of another account).
+            val leaving = (state.value.viewer != null && viewer != state.value.viewer) || (wasOn && !on)
             mutableState.value = TypedIndexState(viewer = viewer)
-            if (viewer == null) {
-                // Signed out (or another account): the kept index was that account's.
-                withContext(io) { runCatching { store.clear() } }
-                return
-            }
-            if (on) load(viewer)
+            if (leaving) storeTurn.withLock { withContext(io) { runCatching { store.clear() } } }
+            if (viewer == null || !on) return
+            load(viewer)
         } else if (on && viewer != null && state.value.readAt == null) {
             load(viewer)
         }
@@ -142,58 +158,79 @@ class TypedPostIndex(
     }
 
     private suspend fun load(viewer: String) {
-        val kept = withContext(io) { runCatching { store.read() }.getOrNull() }
-        if (state.value.viewer != viewer) return
+        val kept = storeTurn.withLock { withContext(io) { runCatching { store.read() }.getOrNull() } }
+        if (state.value.viewer != viewer || !on) return
         if (kept != null && kept.viewer == viewer) {
-            mutableState.value = state.value.copy(posts = kept.posts, readAt = kept.readAt)
+            mutableState.value = state.value.copy(posts = kept.posts.filterNot { it.uri in forgotten }, readAt = kept.readAt)
         } else if (kept != null) {
-            withContext(io) { runCatching { store.clear() } }
+            storeTurn.withLock { withContext(io) { runCatching { store.clear() } } }
+        }
+    }
+
+    /** Writes [index] unless the account or the switch changed meanwhile (checked inside the store's turn). */
+    private suspend fun keep(index: StoredTypedIndex) {
+        storeTurn.withLock {
+            if (state.value.viewer != index.viewer || !on) return
+            withContext(io) { runCatching { store.write(index) } }
         }
     }
 
     private suspend fun read(viewer: String) {
-        mutableState.value = state.value.copy(reading = true)
         val read =
             try {
-                readAll()
+                readAll(viewer)
             } catch (e: CancellationException) {
                 throw e
             } catch (_: CoreFailure) {
                 null
             }
-        if (state.value.viewer != viewer) return
-        if (read == null) {
-            // The homeserver could not be reached: what was kept stays, and is read again later.
-            mutableState.value = state.value.copy(reading = false)
-            return
-        }
-        val posts = read.sortedByDescending { it.createdAt }.distinctBy { it.uri }.take(limits.total)
+        if (state.value.viewer != viewer || !on) return
+        // The homeserver could not be reached, or not within the budget: what was kept stays.
+        if (read == null) return
+        val posts =
+            read
+                .filterNot { it.uri in forgotten }
+                .sortedByDescending { it.createdAt }
+                .distinctBy { it.uri }
+                .take(limits.total)
         val index = StoredTypedIndex(viewer, now(), posts)
-        withContext(io) { runCatching { store.write(index) } }
-        mutableState.value = state.value.copy(posts = posts, readAt = index.readAt, reading = false)
+        mutableState.value = state.value.copy(posts = posts, readAt = index.readAt)
+        keep(index)
     }
 
     /**
-     * The user's own posts, then those of up to [TypedIndexLimits.followed] people they follow,
-     * [TypedIndexLimits.parallel] at a time, within [TypedIndexLimits.budget]: what is read by then is
-     * kept, the people not reached keep what the last read found. A person whose homeserver cannot be
-     * reached is left out of this read. Null when the user's own homeserver cannot be reached.
+     * Within [TypedIndexLimits.budget]: the user's own posts, then those of up to
+     * [TypedIndexLimits.followed] people they follow, [TypedIndexLimits.parallel] at a time, until
+     * [TypedIndexLimits.total] posts. What is read when the budget ends is kept, and the people not
+     * reached keep what the last read found; the next read starts after the last person asked. A
+     * person whose homeserver cannot be reached is left out of this read. Null when the user's own
+     * posts could not be read within the budget; throws when their homeserver cannot be reached. When
+     * the follows cannot be read, every other person keeps what the last read found.
      */
-    private suspend fun readAll(): List<TypedPostView>? {
+    private suspend fun readAll(viewer: String): List<TypedPostView>? {
         val core = reader()
-        val own = core.own(limits.perUser)
-        val found = own.toMutableList()
+        val found = mutableListOf<TypedPostView>()
         val reached = mutableSetOf<String>()
-        val follows =
-            try {
-                core.follows().take(limits.followed)
-            } catch (e: CancellationException) {
-                throw e
-            } catch (_: CoreFailure) {
-                emptyList()
-            }
+        val previous = state.value.posts.filter { it.author != viewer }
+        var ownRead = false
+        var follows: List<String>? = null
+        var start = 0
+        var asked = 0
         withTimeoutOrNull(limits.budget) {
-            for (chunk in follows.chunked(limits.parallel)) {
+            found += core.own(limits.perUser)
+            ownRead = true
+            val list =
+                try {
+                    core.follows().take(limits.followed)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: CoreFailure) {
+                    return@withTimeoutOrNull
+                }
+            follows = list
+            start = if (list.isEmpty()) 0 else rotation % list.size
+            val turn = list.drop(start) + list.take(start)
+            for (chunk in turn.chunked(limits.parallel)) {
                 if (found.size >= limits.total) break
                 val answers =
                     coroutineScope {
@@ -211,6 +248,7 @@ class TypedPostIndex(
                                 }
                             }.awaitAll()
                     }
+                asked += chunk.size
                 for ((user, posts) in answers) {
                     if (posts != null) {
                         found += posts
@@ -219,9 +257,10 @@ class TypedPostIndex(
                 }
             }
         }
-        // People the budget did not reach (or whose homeserver failed) keep what the last read found.
-        val kept = state.value.posts.filter { it.author in follows && it.author !in reached }
-        return found + kept
+        if (!ownRead) return null
+        val read = follows ?: return found + previous
+        rotation = if (read.isEmpty()) 0 else (start + asked) % read.size
+        return found + previous.filter { it.author in read && it.author !in reached }
     }
 
     private fun viewerOf(account: AccountState): String? =

@@ -78,9 +78,8 @@ data class TypedPostView(
     val createdAt: Long,
     /** The place link it is about, as written. */
     val parent: String,
-    /** Where it is when [parent] is a `geo:` point, with its uncertainty in metres (null: unknown). */
+    /** Where it is when [parent] is a `geo:` point. */
     val point: GeoPoint? = null,
-    val uncertaintyM: Double? = null,
     val content: TypedContent,
 )
 
@@ -103,4 +102,7 @@ interface TypedPostReader {
 
     /** One version at [versionUri] (as Nexus names it), read from its author's homeserver and checked. */
     suspend fun read(versionUri: String): TypedPostView
+
+    /** [link] spelled as the core stores a place (as Tags and typed posts spell it); itself when it is no place link. */
+    fun normalize(link: String): String
 }

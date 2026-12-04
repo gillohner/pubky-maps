@@ -137,6 +137,8 @@ import to.pubky.maps.tracks.TrackCard
 import to.pubky.maps.typed.TypedPlaceUi
 import to.pubky.maps.typed.TypedServices
 import to.pubky.maps.typed.conditionDots
+import to.pubky.maps.typed.mergeTypedPosts
+import to.pubky.maps.typed.sentViews
 import to.pubky.maps.typed.typedPlaceUi
 import to.pubky.maps.ui.SystemBack
 import to.pubky.maps.ui.isAppDark
@@ -253,7 +255,8 @@ fun MapRoute(
             ?.saved
             .orEmpty()
     val savedPins by rememberUpdatedState(remember(saved) { savedPins(saved) })
-    // Typed posts' current conditions (experimental), only while their switch is on.
+    // Typed posts' current conditions (experimental), only while their switch is on; a condition that
+    // expires takes its dot away within a minute.
     val typedIndex =
         places
             ?.typed
@@ -262,21 +265,18 @@ fun MapRoute(
             ?.state
             ?.collectAsStateWithLifecycle()
             ?.value
-    val ownPoints =
-        writes
-            ?.own
-            ?.collectAsStateWithLifecycle()
-            ?.value
-            ?.points
-            .orEmpty()
+    val ownData = writes?.own?.collectAsStateWithLifecycle()?.value
+    val minute by remember { minuteClock() }.collectAsStateWithLifecycle(Clock.System.now())
     val conditionDots =
-        remember(typedIndex, ownPoints) {
+        remember(typedIndex, ownData?.points, ownData?.typedPosts, ownData?.deletedTypedPosts, minute) {
             typedIndex
                 ?.let { index ->
-                    conditionDots(index.posts, Clock.System.now().toEpochMilliseconds(), ownPoints) { link ->
-                        writes?.normalize(link)
-                            ?: link
-                    }
+                    val sent = ownData?.viewer?.let { viewer -> sentViews(ownData.typedPosts, viewer) }.orEmpty()
+                    conditionDots(
+                        posts = mergeTypedPosts(index.posts, sent, emptyList(), ownData?.deletedTypedPosts.orEmpty()),
+                        now = minute.toEpochMilliseconds(),
+                        points = ownData?.points.orEmpty(),
+                    ) { link -> writes?.normalize(link) ?: link }
                 }.orEmpty()
         }
     var clusterTarget by remember { mutableStateOf<Position?>(null) }
@@ -1528,7 +1528,12 @@ private fun rememberTypedPlace(
     nowMillis: Long,
 ): TypedPlaceUi? {
     val normalize: (String) -> String = { link -> writes?.normalize(link) ?: link }
-    val links = remember(page.place, page.card, writes) { PlacePageController.placeLinks(page.place, page.card).map(normalize).toSet() }
+    // In the controller's order, the place's own link first: Nexus is asked about the first three.
+    val linkList =
+        remember(page.place, page.card, writes) {
+            PlacePageController.placeLinks(page.place, page.card).map(normalize).distinct()
+        }
+    val asked = remember(linkList) { linkList.take(MAX_TYPED_LINKS) }
     val index =
         typed
             ?.index
@@ -1541,37 +1546,39 @@ private fun rememberTypedPlace(
             ?.state
             ?.collectAsStateWithLifecycle()
             ?.value
-    DisposableEffect(typed, links) {
+    // Closed with the page or the switch; asked again only when the links asked change, not when the
+    // card adds links Nexus is not asked about.
+    DisposableEffect(typed) { onDispose { typed?.place?.close() } }
+    LaunchedEffect(typed, asked) {
         typed?.index?.refresh()
-        typed?.place?.open(
-            links.toList(),
-            known =
-                index
-                    ?.posts
-                    .orEmpty()
-                    .map { it.uri }
-                    .toSet(),
-        )
-        onDispose { typed?.place?.close() }
+        typed?.place?.open(asked, known = index?.posts.orEmpty().mapTo(HashSet()) { it.uri })
     }
     if (typed == null) return null
     val viewer = own?.viewer
     val target = page.writeTarget
-    return typedPlaceUi(
-        links = links,
-        normalize = normalize,
-        index = index?.posts.orEmpty(),
-        own = own?.forPlace(links)?.typedPosts.orEmpty(),
-        deleted = own?.deletedTypedPosts.orEmpty(),
-        nexus = nexus,
-        viewer = viewer,
-        now = nowMillis,
-        onDelete = { uri ->
-            writes?.deleteTypedPost(target, uri)
-            typed.index.forget(uri)
-        },
-    )
+    val links = remember(linkList) { linkList.toSet() }
+    val ownHere = own?.forPlace(links)?.typedPosts.orEmpty()
+    val deleted = own?.deletedTypedPosts.orEmpty()
+    return remember(links, index?.posts, ownHere, deleted, nexus, viewer, nowMillis, target) {
+        typedPlaceUi(
+            links = links,
+            normalize = normalize,
+            index = index?.posts.orEmpty(),
+            own = ownHere,
+            deleted = deleted,
+            nexus = nexus,
+            viewer = viewer,
+            now = nowMillis,
+            onDelete = { uri ->
+                writes?.deleteTypedPost(target, uri)
+                typed.index.forget(uri)
+            },
+        )
+    }
 }
+
+/** How many of a place's links the Experimental Nexus is asked about. */
+private const val MAX_TYPED_LINKS = 3
 
 /** The place page's writes: what the user has about [page]'s place (by every link of it) and what they can do. */
 internal fun placeWriteActions(

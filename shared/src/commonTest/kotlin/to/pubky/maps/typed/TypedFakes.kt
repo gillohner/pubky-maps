@@ -24,6 +24,7 @@ fun post(
 class FakeTypedPostReader : TypedPostReader {
     val posts = mutableMapOf<String, List<TypedPostView>>()
     var follows: List<String> = emptyList()
+    var followsFail = false
     val failing = mutableSetOf<String>()
 
     /** Versions [read] answers, by version address. */
@@ -49,6 +50,7 @@ class FakeTypedPostReader : TypedPostReader {
 
     override suspend fun follows(): List<String> {
         calls += "follows"
+        if (followsFail) throw CoreFailure.Network("timeout")
         return follows
     }
 
@@ -56,6 +58,9 @@ class FakeTypedPostReader : TypedPostReader {
         calls += "read($versionUri)"
         return versions[versionUri] ?: throw CoreFailure.NotFound("gone")
     }
+
+    /** How the core spells links: http OSM links as the canonical ones, the rest as they are. */
+    override fun normalize(link: String): String = link.replace("http://osm.org/", "https://www.openstreetmap.org/")
 }
 
 class MemoryTypedIndexStore : TypedIndexStore {

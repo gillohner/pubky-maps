@@ -145,7 +145,70 @@ class TypedPostIndexTest {
 
             assertTrue(reader.calls.contains("own(2)"))
             assertTrue(reader.calls.count { it.startsWith("of(") } <= 3, "at most 3 people")
+            assertTrue(reader.calls.contains("of(user1, 2)"))
             assertEquals(6, index.state.value.posts.size, "and no more than 6 posts in all")
+        }
+
+    @Test
+    fun switchingOffStopsARunningReadAndDropsTheKeptIndex() =
+        runTest {
+            store.stored = StoredTypedIndex(ME, 500, listOf(post(ME, "A")))
+            val gate = kotlinx.coroutines.CompletableDeferred<Unit>()
+            reader.gate = gate
+            val index = index()
+            signedIn()
+            runCurrent()
+            assertTrue(reader.calls.contains("own(20)"), "a read is running")
+
+            enabled.value = false
+            runCurrent()
+            gate.complete(Unit)
+            runCurrent()
+
+            assertEquals(emptyList(), index.state.value.posts)
+            assertNull(store.stored, "the kept index names who the user follows: it goes")
+            assertEquals(1, reader.calls.size, "nothing more is read")
+        }
+
+    @Test
+    fun followsThatCannotBeReadKeepEveryonesPosts() =
+        runTest {
+            store.stored = StoredTypedIndex(ME, 500, listOf(post(FRIEND, "B"), post(ME, "old")))
+            reader.posts[ME] = listOf(post(ME, "A"))
+            reader.followsFail = true
+            val index = index()
+
+            signedIn()
+            runCurrent()
+
+            assertEquals(
+                listOf("A", "B"),
+                index.state.value.posts
+                    .map { it.uri.substringAfterLast('/') }
+                    .sorted(),
+            )
+        }
+
+    @Test
+    fun aPostForgottenWhileAReadRunsDoesNotComeBack() =
+        runTest {
+            reader.posts[ME] = listOf(post(ME, "A"), post(ME, "B"))
+            val gate = kotlinx.coroutines.CompletableDeferred<Unit>()
+            reader.gate = gate
+            val index = index()
+            signedIn()
+            runCurrent()
+
+            index.forget(post(ME, "A").uri)
+            gate.complete(Unit)
+            runCurrent()
+
+            assertEquals(
+                listOf("B"),
+                index.state.value.posts
+                    .map { it.uri.substringAfterLast('/') },
+            )
+            assertEquals(listOf("B"), store.stored?.posts?.map { it.uri.substringAfterLast('/') })
         }
 
     @Test

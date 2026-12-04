@@ -10,9 +10,12 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import to.pubky.maps.account.CoreFailure
 import to.pubky.maps.search.SourceAnswer
 import to.pubky.maps.write.TypedKind
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.seconds
 
 /**
  * A place's typed posts from Nexus: the posts it read and checked from their authors' homeservers,
@@ -29,11 +32,13 @@ data class NexusTypedState(
 
 /**
  * Reads the typed posts (experimental) of the open place from the Experimental Nexus list: for each
- * of the place's links (at most [maxLinks]) the newest posts whose `parent` it is and the counts by
- * kind. Nexus keeps no `content`, so each post it lists that [known] does not already have is read
- * from its author's homeserver at its address and checked by the core ([reader]), at most
- * [maxReads] per place, [parallel] at a time; a post that cannot be read is left out. Nothing is
- * asked while [enabled] (Settings > Experimental's switch) is off.
+ * of the place's links (spelled as the core stores places, at most [maxLinks]) the newest posts whose
+ * `parent` it is and the counts by kind, the links asked at the same time. Nexus keeps no `content`,
+ * so each post it lists that [open]'s `known` does not already have is read from its author's
+ * homeserver at its address and checked by the core ([reader]), at most [maxReads] per place,
+ * [parallel] at a time; a post that cannot be read, or whose `parent` is not one of the place's links,
+ * is left out. The whole read gets [budget]; what Nexus answered by then is shown. Nothing is asked
+ * while [enabled] (Settings > Experimental's switch) is off.
  */
 class PlaceTypedPosts(
     private val nexus: TypedNexus,
@@ -44,11 +49,15 @@ class PlaceTypedPosts(
     private val pageSize: Int = 50,
     private val maxReads: Int = 30,
     private val parallel: Int = 4,
+    private val budget: Duration = 20.seconds,
 ) {
     private val mutableState = MutableStateFlow<NexusTypedState?>(null)
     val state: StateFlow<NexusTypedState?> = mutableState.asStateFlow()
 
     private var job: Job? = null
+
+    /** The links last asked for, as given: a page whose links did not change is not read again. */
+    private var opened: List<String>? = null
 
     /**
      * Reads the place whose links are [links] (the first one is the place's own link). [known]: the
@@ -63,8 +72,9 @@ class PlaceTypedPosts(
             close()
             return
         }
-        if (state.value?.links == asked.toSet()) return
+        if (opened == asked && state.value != null) return
         job?.cancel()
+        opened = asked
         mutableState.value = NexusTypedState(asked.toSet())
         job = scope.launch { load(asked, known) }
     }
@@ -72,69 +82,95 @@ class PlaceTypedPosts(
     fun close() {
         job?.cancel()
         job = null
+        opened = null
         mutableState.value = null
     }
 
     private suspend fun load(
-        links: List<String>,
+        given: List<String>,
         known: Set<String>,
     ) {
-        val listed = mutableListOf<NexusTypedPost>()
-        val counts = mutableMapOf<TypedKind, Int>()
-        var answered = false
-        for (link in links) {
-            val posts = nexus.posts(link, pageSize)
-            if (posts is SourceAnswer.Answered) {
-                answered = true
-                listed += posts.value
-            }
-            val linkCounts = nexus.counts(link)
-            if (linkCounts is SourceAnswer.Answered) {
-                answered = true
-                linkCounts.value.forEach { (kind, count) -> counts[kind] = (counts[kind] ?: 0) + count }
-            }
-        }
-        val toRead =
-            listed
-                .filter { it.kind != null && it.uri !in known }
-                .distinctBy { it.uri }
-                .sortedByDescending { it.indexedAt }
-                .take(maxReads)
-        val read = readAll(toRead)
-        val current = state.value
-        if (current?.links != links.toSet()) return
-        mutableState.value = current.copy(posts = read, counts = counts, loading = false, unreachable = !answered)
-    }
-
-    private suspend fun readAll(posts: List<NexusTypedPost>): List<TypedPostView> {
-        if (posts.isEmpty()) return emptyList()
         val core =
             try {
                 reader()
             } catch (e: CancellationException) {
                 throw e
             } catch (_: CoreFailure) {
-                return emptyList()
+                null
             }
-        return posts.chunked(parallel).flatMap { chunk ->
-            coroutineScope {
-                chunk
-                    .map { post ->
-                        async {
-                            try {
-                                // The homeserver's copy, checked by the core; never Nexus' word for what it says.
-                                core.read(post.versionUri).takeIf { it.uri == post.uri }
-                            } catch (e: CancellationException) {
-                                throw e
-                            } catch (_: CoreFailure) {
-                                null
-                            }
-                        }
-                    }.awaitAll()
-                    .filterNotNull()
+        val links = given.map { core?.normalize(it) ?: it }.distinct()
+        var listed: List<NexusTypedPost> = emptyList()
+        val counts = mutableMapOf<TypedKind, Int>()
+        var answered = false
+        var read: List<TypedPostView> = emptyList()
+        withTimeoutOrNull(budget) {
+            val answers =
+                coroutineScope {
+                    links.map { link -> async { nexus.posts(link, pageSize) to nexus.counts(link) } }.awaitAll()
+                }
+            for ((posts, linkCounts) in answers) {
+                if (posts is SourceAnswer.Answered) {
+                    answered = true
+                    listed = listed + posts.value
+                }
+                if (linkCounts is SourceAnswer.Answered) {
+                    answered = true
+                    linkCounts.value.forEach { (kind, count) -> counts[kind] = (counts[kind] ?: 0) + count }
+                }
+            }
+            publish(given, read, counts, loading = true, answered)
+            val toRead =
+                listed
+                    .filter { it.kind != null && it.uri !in known }
+                    .distinctBy { it.uri }
+                    .sortedByDescending { it.indexedAt }
+                    .take(maxReads)
+            if (core != null) {
+                for (chunk in toRead.chunked(parallel)) {
+                    read = read + readChunk(core, chunk, links.toSet())
+                    publish(given, read, counts, loading = true, answered)
+                }
             }
         }
+        publish(given, read, counts, loading = false, answered)
     }
+
+    private fun publish(
+        given: List<String>,
+        posts: List<TypedPostView>,
+        counts: Map<TypedKind, Int>,
+        loading: Boolean,
+        answered: Boolean,
+    ) {
+        val current = state.value
+        if (current?.links != given.toSet()) return
+        mutableState.value = current.copy(posts = posts, counts = counts.toMap(), loading = loading, unreachable = !loading && !answered)
+    }
+
+    private suspend fun readChunk(
+        core: TypedPostReader,
+        chunk: List<NexusTypedPost>,
+        links: Set<String>,
+    ): List<TypedPostView> =
+        coroutineScope {
+            chunk
+                .map { post ->
+                    async {
+                        try {
+                            // The homeserver's copy, checked by the core; never Nexus' word for what it says, nor
+                            // for which place it is about.
+                            core
+                                .read(post.versionUri)
+                                .takeIf { it.uri == post.uri && core.normalize(it.parent) in links }
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (_: CoreFailure) {
+                            null
+                        }
+                    }
+                }.awaitAll()
+                .filterNotNull()
+        }
 }
 
 /**

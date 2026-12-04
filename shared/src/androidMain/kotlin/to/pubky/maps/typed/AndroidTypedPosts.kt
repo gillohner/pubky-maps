@@ -9,11 +9,13 @@ import to.pubky.maps.config.Service
 import to.pubky.maps.core.AccessEntrance
 import to.pubky.maps.core.ConditionState
 import to.pubky.maps.core.ConditionSubject
+import to.pubky.maps.core.CoreException
 import to.pubky.maps.core.PaidMethod
 import to.pubky.maps.core.PubkyMapsCore
 import to.pubky.maps.core.TypedPlace
 import to.pubky.maps.core.TypedPost
 import to.pubky.maps.core.TypedPostContent
+import to.pubky.maps.core.normalizePlaceUri
 import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.write.ConditionAbout
 import to.pubky.maps.write.ConditionIs
@@ -35,6 +37,13 @@ class UniffiTypedPostReader(
     override suspend fun follows(): List<String> = mapped { core.listFollows() }
 
     override suspend fun read(versionUri: String): TypedPostView = mapped { core.readPublicTypedPost(versionUri).toView() }
+
+    override fun normalize(link: String): String =
+        try {
+            normalizePlaceUri(link)
+        } catch (_: CoreException) {
+            link
+        }
 }
 
 /** A typed post as common code reads it. */
@@ -46,7 +55,6 @@ internal fun TypedPost.toView(): TypedPostView {
         createdAt = createdAtMs,
         parent = parent,
         point = geo?.let { GeoPoint(it.lat, it.lon) },
-        uncertaintyM = geo?.uncertaintyM,
         content =
             when (val c = content) {
                 is TypedPostContent.Paid -> {
@@ -136,6 +144,7 @@ class FileTypedIndexStore(
 
     override fun clear() {
         file.delete()
+        File(file.parentFile, file.name + ".new").delete()
     }
 }
 
