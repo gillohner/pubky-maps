@@ -35,6 +35,7 @@ internal fun startAccount(
     core: SharedCore,
     driver: SqlDriver,
     webPages: WebPagePlaces,
+    typedPosts: () -> Boolean,
 ): AccountUi {
     val key by lazy { androidKeystoreKey(SECRETS_KEY_ALIAS) }
     val secrets = EncryptedFileSecretStore(File(context.noBackupFilesDir, "secrets"), { key }, Dispatchers.IO)
@@ -49,6 +50,7 @@ internal fun startAccount(
             io = Dispatchers.IO,
             now = System::currentTimeMillis,
             webPages = webPages,
+            typedPosts = typedPosts,
         )
     controller.start(prepare = { importCiFixture(context, secrets, cache) })
     return AccountUi(controller, AndroidPubkyRing(context), health)

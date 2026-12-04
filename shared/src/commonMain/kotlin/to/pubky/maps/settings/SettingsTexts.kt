@@ -22,6 +22,7 @@ internal val Service.title: String
             Service.Departures -> "Departures"
             Service.PkarrRelay -> "Finding homeservers"
             Service.AuthRelay -> "Sign-in relay"
+            Service.ExperimentalNexus -> "Experimental Nexus"
         }
 
 internal val Service.description: String
@@ -77,6 +78,10 @@ internal val Service.description: String
 
             Service.AuthRelay -> {
                 "Carries your sign-in from Pubky Ring to this app."
+            }
+
+            Service.ExperimentalNexus -> {
+                "Nexus servers that index typed posts."
             }
         }
 

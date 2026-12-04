@@ -1,0 +1,134 @@
+package to.pubky.maps.write
+
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
+import to.pubky.maps.account.AccountState
+import to.pubky.maps.account.AccountUser
+import to.pubky.maps.account.Connection
+import to.pubky.maps.account.CoreFailure
+import to.pubky.maps.cache.CachedAccount
+import to.pubky.maps.config.AppSettings
+import to.pubky.maps.links.GeoPoint
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+private const val ME = "8pinxxgqs41n4aididenw5apqp1urfmzdztr8jt4abrkdn435ewo"
+private const val OSM = "https://www.openstreetmap.org/node/270803095"
+
+/** Typed posts (experimental) through the outbox. */
+@OptIn(ExperimentalCoroutinesApi::class)
+class TypedPostWritesTest {
+    private val writes = FakePubkyWrites()
+    private val store = MemoryWriteStore()
+    private val account = MutableStateFlow<AccountState>(AccountState.Loading)
+    private val messages = mutableListOf<String>()
+    private val target = WriteTarget(OSM, "Conditorei Schober", GeoPoint(47.37159, 8.54531))
+
+    private fun signedIn(connection: Connection = Connection.Online) {
+        account.value = AccountState.SignedIn(AccountUser(ME, "Ada"), CachedAccount(ME, "Ada", 500, emptyList(), emptyList()), connection)
+    }
+
+    private val sent: List<String> get() = writes.calls.filterNot { it.startsWith("lists(") }
+
+    private fun TestScope.controller(): WriteController {
+        val controller =
+            WriteController(
+                writes = { writes },
+                store = store,
+                phone = MemoryPhoneStore(),
+                files = MemoryOutboxFiles(),
+                account = account,
+                updateAccount = {},
+                refreshAccount = {},
+                settings = { AppSettings(typedPosts = true) },
+                scope = backgroundScope,
+                io = StandardTestDispatcher(testScheduler),
+                now = { 1_000L },
+                webPages = NoWebPages,
+                pinakesServers = MutableStateFlow(emptyList()),
+            )
+        backgroundScope.launch { controller.messages.collect { messages += it.text } }
+        runCurrent()
+        return controller
+    }
+
+    @Test
+    fun aTypedPostIsBuiltTrimmedQueuedAndSentToItsPath() =
+        runTest {
+            signedIn()
+            val writer = controller()
+
+            writer.typedPost(target, TypedDraft.Review(4, "  Good coffee  "))
+            runCurrent()
+
+            assertEquals(listOf("typed($OSM, ${TypedDraft.Review(4, "Good coffee")})"), writes.builds)
+            assertEquals(listOf("putTyped(/pub/maps/v1/posts/T1/T1.json)"), sent)
+            val own =
+                writer.own.value
+                    .forPlace(setOf(OSM))
+                    .typedPosts
+            assertEquals(1, own.size)
+            assertEquals(TypedKind.Review, own[0].kind)
+            assertEquals("★★★★☆ · Good coffee", own[0].summary)
+            assertEquals("pubky://$ME/pub/maps/v1/posts/T1", own[0].uri, "sent: it has its address")
+            assertTrue(store.queue().isEmpty())
+        }
+
+    @Test
+    fun offlineATypedPostWaitsInTheOutboxAndIsShownAsWaiting() =
+        runTest {
+            signedIn()
+            val writer = controller()
+            writes.failures += CoreFailure.Network("offline")
+
+            writer.typedPost(target, TypedDraft.Paid(PaidHow.Lightning))
+            runCurrent()
+
+            val queued = store.queue().single().op
+            assertTrue(queued is WriteOp.TypedPost && queued.draft == TypedDraft.Paid(PaidHow.Lightning) && queued.place == OSM)
+            val own =
+                writer.own.value
+                    .forPlace(setOf(OSM))
+                    .typedPosts
+                    .single()
+            assertNull(own.uri, "not sent yet")
+            assertEquals("Paid with Lightning", own.summary)
+        }
+
+    @Test
+    fun aTypedPostTheHomeserverRefusesIsTakenBackWithAMessage() =
+        runTest {
+            signedIn()
+            val writer = controller()
+            writes.failures += CoreFailure.Other("this sign-in does not allow typed posts")
+
+            writer.typedPost(target, TypedDraft.Condition(ConditionAbout.Water, ConditionIs.Dry, null))
+            runCurrent()
+
+            assertTrue(store.queue().isEmpty())
+            assertTrue(
+                writer.own.value.typedPosts
+                    .isEmpty(),
+            )
+            assertEquals(
+                listOf("Couldn't post “Water: dry”: this sign-in does not allow typed posts"),
+                messages,
+            )
+        }
+
+    @Test
+    fun signedOutATypedPostNeedsTheSignInFirst() =
+        runTest {
+            account.value = AccountState.SignedOut()
+            val writer = controller()
+
+            assertTrue(writer.needsSignIn(WriteIntent.TypedPost))
+        }
+}

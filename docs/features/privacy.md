@@ -13,6 +13,7 @@ Settings → **What is stored online** has a choice per kind of data the app has
 | Collections | Phone only, homeserver private, public | Homeserver private (a new collection asks) |
 | Photo locations | Phone only (the GPS spot is removed), public | Phone only |
 | Tags, Posts | Always public, by nature | Public |
+| Typed posts (experimental, off by default) | Always public, by nature; a find's spot rounded to about 1 km unless you pick the exact point | Public |
 
 The defaults and choices are in `DataKind` (`config/AppSettings.kt`).
 

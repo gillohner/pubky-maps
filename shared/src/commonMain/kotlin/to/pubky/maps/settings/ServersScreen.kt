@@ -27,7 +27,7 @@ fun ServersScreen(
 ) {
     SettingsPage(title = "Server lists", onBack = onBack) {
         item { PageIntro("Each list holds a service's servers in the order they are tried.") }
-        if (Service.entries.any { service -> settings.servers[service].any { SynonymHosts.isSynonymServer(it.url) } }) {
+        if (Service.listed.any { service -> settings.servers[service].any { SynonymHosts.isSynonymServer(it.url) } }) {
             item { PageIntro(SYNONYM_EXPLANATION) }
         }
         for ((group, services) in serviceGroups) {
@@ -40,7 +40,7 @@ fun ServersScreen(
 }
 
 @Composable
-private fun ServiceRow(
+internal fun ServiceRow(
     service: Service,
     settings: AppSettings,
     onClick: () -> Unit,

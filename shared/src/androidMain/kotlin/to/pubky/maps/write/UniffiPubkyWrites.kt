@@ -5,15 +5,22 @@ import to.pubky.maps.account.mapped
 import to.pubky.maps.account.parseTag
 import to.pubky.maps.cache.CachedBookmark
 import to.pubky.maps.cache.CachedTag
+import to.pubky.maps.core.AccessEntrance
 import to.pubky.maps.core.BuiltObject
 import to.pubky.maps.core.CollectionEdit
 import to.pubky.maps.core.CollectionItem
+import to.pubky.maps.core.ConditionState
+import to.pubky.maps.core.ConditionSubject
 import to.pubky.maps.core.CoreException
+import to.pubky.maps.core.FoundSpot
 import to.pubky.maps.core.OwnCollection
+import to.pubky.maps.core.PaidMethod
 import to.pubky.maps.core.PubkyMapsCore
+import to.pubky.maps.core.TypedPostDraft
 import to.pubky.maps.core.buildPhotoFile
 import to.pubky.maps.core.buildPhotoPost
 import to.pubky.maps.core.buildReview
+import to.pubky.maps.core.buildTypedPost
 import to.pubky.maps.core.normalizePlaceUri
 import to.pubky.maps.core.buildList as coreBuildList
 
@@ -61,6 +68,17 @@ class UniffiPubkyWrites(
         places: List<String>,
         private: Boolean,
     ): BuiltWrite = mapped { coreBuildList(author, name, description, places.map { CollectionItem(it, null) }, private).toWrite() }
+
+    override fun buildTypedPost(
+        author: String,
+        place: String,
+        draft: TypedDraft,
+    ): BuiltWrite = mapped { buildTypedPost(author, place, draft.toCore()).toWrite() }
+
+    override suspend fun putTypedPost(
+        path: String,
+        json: String,
+    ) = mapped { core.putTypedPost(path, json) }
 
     override suspend fun put(
         path: String,
@@ -129,3 +147,71 @@ internal fun OwnCollection.toOwnList() =
     )
 
 private fun BuiltObject.toWrite() = BuiltWrite(path = path, uri = uri, json = json)
+
+/** A typed post's draft as the core takes it. */
+internal fun TypedDraft.toCore(): TypedPostDraft =
+    when (this) {
+        is TypedDraft.Paid -> {
+            TypedPostDraft.Paid(
+                when (how) {
+                    PaidHow.Lightning -> PaidMethod.LIGHTNING
+                    PaidHow.Onchain -> PaidMethod.ONCHAIN
+                    PaidHow.Both -> PaidMethod.BOTH
+                },
+            )
+        }
+
+        is TypedDraft.Condition -> {
+            TypedPostDraft.Condition(about.toCore(), state.toCore(), note, expiresAtMs = null)
+        }
+
+        is TypedDraft.Review -> {
+            TypedPostDraft.Review(rating.coerceIn(0, 255).toUByte(), text)
+        }
+
+        is TypedDraft.Access -> {
+            TypedPostDraft.Access(
+                entrance?.let {
+                    when (it) {
+                        EntranceIs.StepFree -> AccessEntrance.STEP_FREE
+                        EntranceIs.Steps -> AccessEntrance.STEPS
+                        EntranceIs.Ramp -> AccessEntrance.RAMP
+                    }
+                },
+                toilet,
+                note,
+            )
+        }
+
+        is TypedDraft.Found -> {
+            TypedPostDraft.Found(
+                taxon,
+                common,
+                count?.coerceAtLeast(0)?.toUInt(),
+                when (val where = where) {
+                    FoundWhere.Place -> FoundSpot.Place
+                    is FoundWhere.Coarse -> FoundSpot.Coarse(where.point.lat, where.point.lon)
+                    is FoundWhere.Exact -> FoundSpot.Exact(where.point.lat, where.point.lon)
+                },
+            )
+        }
+    }
+
+internal fun ConditionAbout.toCore(): ConditionSubject =
+    when (this) {
+        ConditionAbout.Water -> ConditionSubject.WATER
+        ConditionAbout.Toilet -> ConditionSubject.TOILET
+        ConditionAbout.Trail -> ConditionSubject.TRAIL
+        ConditionAbout.Bench -> ConditionSubject.BENCH
+        ConditionAbout.Shelter -> ConditionSubject.SHELTER
+        ConditionAbout.Other -> ConditionSubject.OTHER
+    }
+
+internal fun ConditionIs.toCore(): ConditionState =
+    when (this) {
+        ConditionIs.Ok -> ConditionState.OK
+        ConditionIs.Closed -> ConditionState.CLOSED
+        ConditionIs.Dirty -> ConditionState.DIRTY
+        ConditionIs.Broken -> ConditionState.BROKEN
+        ConditionIs.Dry -> ConditionState.DRY
+    }

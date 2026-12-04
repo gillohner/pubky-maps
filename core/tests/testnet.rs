@@ -751,7 +751,10 @@ async fn typed_posts_need_their_capability_and_are_written_listed_and_deleted() 
         .put_typed_post(built.path.clone(), built.json.clone())
         .await
         .unwrap_err();
-    assert!(matches!(refused, CoreError::Validation { .. }), "{refused:?}");
+    assert!(
+        matches!(refused, CoreError::Validation { .. }),
+        "{refused:?}"
+    );
     assert!(core.list_typed_posts(10).await.unwrap().posts.is_empty());
 
     // With the switch on, the grant has the typed posts' folder too.
@@ -812,7 +815,11 @@ async fn typed_posts_need_their_capability_and_are_written_listed_and_deleted() 
     let scan = core.list_typed_posts(100).await.unwrap();
     assert_eq!(scan.unreadable, 0);
     let uris: Vec<&str> = scan.posts.iter().map(|post| post.uri.as_str()).collect();
-    let mut expected: Vec<&str> = written.iter().rev().map(|built| built.uri.as_str()).collect();
+    let mut expected: Vec<&str> = written
+        .iter()
+        .rev()
+        .map(|built| built.uri.as_str())
+        .collect();
     assert_eq!(uris, expected, "newest first");
     let found = scan
         .posts
@@ -822,8 +829,12 @@ async fn typed_posts_need_their_capability_and_are_written_listed_and_deleted() 
     assert_eq!(found.parent, "geo:47.38,8.54;u=1000");
 
     // A typed post is deleted with every version; deleting it again is no error.
-    core.delete_typed_post(written[4].uri.clone()).await.unwrap();
-    core.delete_typed_post(written[4].uri.clone()).await.unwrap();
+    core.delete_typed_post(written[4].uri.clone())
+        .await
+        .unwrap();
+    core.delete_typed_post(written[4].uri.clone())
+        .await
+        .unwrap();
     expected.remove(0);
     let after: Vec<String> = core
         .list_typed_posts(100)

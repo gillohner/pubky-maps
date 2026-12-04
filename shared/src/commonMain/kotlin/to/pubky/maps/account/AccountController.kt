@@ -63,6 +63,11 @@ sealed interface AccountState {
         val connection: Connection,
         val refreshing: Boolean = false,
         val signingOut: Boolean = false,
+        /**
+         * Whether this sign-in lets the app write typed posts (experimental): null until the homeserver
+         * was reached in this run (offline at start, the session is not restored yet).
+         */
+        val typedPostsGranted: Boolean? = null,
     ) : AccountState
 
     /** Sign-in cannot work on this phone (the Pubky library did not load). */
@@ -100,6 +105,8 @@ class AccountController(
     private val webPages: WebPagePlaces,
     /** Waits between restore attempts while the homeserver is unreachable; the last one repeats. */
     private val retryDelays: List<Duration> = listOf(15.seconds, 30.seconds, 60.seconds, 120.seconds, 300.seconds),
+    /** Settings > Experimental's typed posts switch, read as a sign-in starts: on, the sign-in asks for their folder too. */
+    private val typedPosts: () -> Boolean = { false },
 ) {
     private val mutableState = MutableStateFlow<AccountState>(AccountState.Loading)
     val state: StateFlow<AccountState> = mutableState.asStateFlow()
@@ -322,6 +329,48 @@ class AccountController(
         return result.await()
     }
 
+    /**
+     * Signs out and starts a new sign-in at once, for a permission the current sign-in lacks (typed
+     * posts): returns the new link, or null when nobody is signed in or the sign-in cannot start. The
+     * account's data on the phone goes as at a sign-out, the outbox with it, so the caller offers this
+     * only while no write waits.
+     */
+    suspend fun signInAgain(): String? {
+        val result = CompletableDeferred<String?>()
+        enqueue {
+            val signedIn = state.value as? AccountState.SignedIn
+            val core = core
+            if (signedIn == null || signedIn.signingOut || core == null) {
+                result.complete(null)
+                return@enqueue
+            }
+            // As [signOut]: nothing running for this session may land after it.
+            stopSessionJobs()
+            val signingOut = ++session
+            mutableState.value = signedIn.copy(signingOut = true, refreshing = false)
+            val installed = sessionInstalled
+            scope.launch(guard) {
+                val revoked =
+                    try {
+                        installed && call { core.signOut() }
+                    } catch (_: CoreFailure) {
+                        false
+                    }
+                enqueue {
+                    try {
+                        if (session == signingOut) {
+                            signedOut(notice = if (revoked) null else NOT_REVOKED)
+                            result.complete(startSignIn())
+                        }
+                    } finally {
+                        result.complete(null)
+                    }
+                }
+            }
+        }
+        return result.await()
+    }
+
     /** Ring's return link (`pubkymaps://auth/…`) opened the app. */
     fun onRingCallback(url: String) = enqueue { ringCallback(url) }
 
@@ -472,7 +521,7 @@ class AccountController(
         revokeJob?.join()
         val started =
             try {
-                core.startSignIn()
+                core.startSignIn(typedPosts())
             } catch (e: CoreFailure) {
                 mutableState.value = AccountState.SignedOut(notice = "The sign-in could not start: ${e.reason}")
                 return null
@@ -610,7 +659,13 @@ class AccountController(
         secrets.delete(SecretStore.PENDING_SIGN_IN)
         sessionInstalled = true
         val cached = io { cache.read() } ?: CachedAccount(publicKey, null, null, emptyList(), emptyList())
-        mutableState.value = AccountState.SignedIn(AccountUser(publicKey, cached.name), cached, Connection.Online)
+        mutableState.value =
+            AccountState.SignedIn(
+                AccountUser(publicKey, cached.name),
+                cached,
+                Connection.Online,
+                typedPostsGranted = step.session.typedPosts,
+            )
         health.recovered(ServicePart.Homeserver)
         refreshData()
     }
@@ -650,7 +705,13 @@ class AccountController(
         // After the cache calls, as in [refreshed]: when they fail, the next retry waits one step longer.
         retries = 0
         retryAsked = false
-        mutableState.value = AccountState.SignedIn(AccountUser(cached.publicKey, cached.name), cached, Connection.Online)
+        mutableState.value =
+            AccountState.SignedIn(
+                AccountUser(cached.publicKey, cached.name),
+                cached,
+                Connection.Online,
+                typedPostsGranted = restoredSession.typedPosts,
+            )
         health.recovered(ServicePart.Homeserver)
         refreshData()
     }

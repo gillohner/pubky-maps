@@ -54,6 +54,26 @@ interface PubkyWrites {
         private: Boolean,
     ): BuiltWrite
 
+    /**
+     * A typed post (experimental) about [place] by [author]: a `maps` post under `/pub/maps/v1/posts/`,
+     * built and checked by the core with the specs' `maps` kinds, its id minted now, so it can wait in
+     * the outbox and is sent with [putTypedPost] to this same path.
+     */
+    fun buildTypedPost(
+        author: String,
+        place: String,
+        draft: TypedDraft,
+    ): BuiltWrite
+
+    /**
+     * Writes a typed post built by [buildTypedPost]. Refused ([to.pubky.maps.account.CoreFailure.Other])
+     * when the sign-in does not allow typed posts.
+     */
+    suspend fun putTypedPost(
+        path: String,
+        json: String,
+    )
+
     /** Writes a built object to the user's homeserver. */
     suspend fun put(
         path: String,

@@ -51,7 +51,7 @@ class RealCoreSignInTest {
 
     @Test
     fun theLinkIsAPubkyRingLinkOnTheConfiguredRelayThatReturnsToTheApp() {
-        val link = realCore().startSignIn()
+        val link = realCore().startSignIn(typedPosts = false)
 
         assertTrue(link.url.startsWith("pubkyauth://"), "a Ring link")
         assertEquals("$relay/", query(link.url, "relay")?.let { if (it.endsWith("/")) it else "$it/" })
@@ -62,9 +62,18 @@ class RealCoreSignInTest {
     }
 
     @Test
+    fun theSwitchOffAsksForTheSocialSetAndOnAddsOnlyTheTypedPostsFolder() {
+        val social =
+            "/pub/social/v1/tags/:rw,/pub/social/v1/posts/:rw,/pub/social/v1/files/:rw," +
+                "/priv/social/v1/bookmarks/:rw,/priv/social/v1/posts/:rw,/priv/pubky.maps/:rw"
+        assertEquals(social, query(realCore().startSignIn(typedPosts = false).url, "caps"))
+        assertEquals("$social,/pub/maps/v1/posts/:rw", query(realCore().startSignIn(typedPosts = true).url, "caps"))
+    }
+
+    @Test
     fun ringsReturnLinksAreReadOnlyForTheirOwnSignIn() {
         val core = realCore()
-        val link = core.startSignIn()
+        val link = core.startSignIn(typedPosts = false)
 
         assertEquals(RingCallback.Success, core.ringCallback("pubkymaps://auth/success?nonce=${link.nonce}", link.nonce))
         assertEquals(RingCallback.Cancel, core.ringCallback("pubkymaps://auth/cancel?nonce=${link.nonce}", link.nonce))
@@ -75,7 +84,7 @@ class RealCoreSignInTest {
 
     @Test
     fun aSignInContinuesInANewProcessFromItsPendingState() {
-        val link = realCore().startSignIn()
+        val link = realCore().startSignIn(typedPosts = false)
 
         val resumed = realCore().resumeSignIn(link.pendingState)
 
@@ -88,7 +97,7 @@ class RealCoreSignInTest {
     fun aCancelledSignInEndsItsWait(): Unit =
         runBlocking {
             val core = realCore()
-            core.startSignIn()
+            core.startSignIn(typedPosts = false)
             val waiting = async(Dispatchers.IO) { runCatching { core.awaitSignIn() } }
             // The wait is running (on a relay that refuses: it retries for about 14 s).
             delay(500)

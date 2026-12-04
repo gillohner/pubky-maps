@@ -103,6 +103,15 @@ object ServerDefaults {
                     ),
                 // The Pubky SDK's default sign-in relay (DEFAULT_HTTP_RELAY_INBOX).
                 Service.AuthRelay to listOf(ServerEntry("Pubky HTTP relay", "https://httprelay.pubky.app/inbox")),
+                // A Nexus fork that also indexes typed posts (experimental; no content, only kind, author and
+                // place), beside the development Nexus on the same staging homeserver.
+                Service.ExperimentalNexus to
+                    listOf(
+                        ServerEntry(
+                            "Nexus (typed posts, experimental)",
+                            "https://18480--main--music-node--gil.coder.riginode.xyz",
+                        ),
+                    ),
             ),
         )
 

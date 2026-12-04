@@ -21,6 +21,8 @@ The app opens Ring's `pubkyauth://` link, or shows it as a QR code when Ring is 
 Ring sends you back with `pubkymaps://auth/…`.
 
 - Sign-in uses the Pkarr relay and sign-in relay server lists, from the next start after a change.
+- With [typed posts](typed-posts.md) switched on, the sign-in also asks for their folder
+  (`/pub/maps/v1/posts/`); off, it asks for exactly the folders it always did.
 - A running sign-in and the session are stored encrypted with an Android Keystore key, never in a
   backup.
 - When the homeserver cannot be reached, the app stays signed in, shows the cached data and says so

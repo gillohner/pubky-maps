@@ -74,6 +74,17 @@ class ServerConfigTest {
     }
 
     @Test
+    fun theExperimentalNexusIsListedOnlyOnExperimental() {
+        assertEquals(
+            listOf("https://18480--main--music-node--gil.coder.riginode.xyz"),
+            defaults[Service.ExperimentalNexus].map { it.url },
+        )
+        assertEquals("Nexus (typed posts, experimental)", defaults[Service.ExperimentalNexus].single().name)
+        assertEquals(Service.entries - Service.ExperimentalNexus, Service.listed)
+        assertEquals(12, Service.listed.size, "Server lists counts the lists it always did")
+    }
+
+    @Test
     fun serviceKeysAreStableAndUnique() {
         assertEquals(
             Service.entries.size,

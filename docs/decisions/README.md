@@ -20,6 +20,7 @@ reason. The reason is what lets the next person change a decision safely.
 | [map-links.md](map-links.md) | Reading, following and building map links, Open in |
 | [tracks.md](tracks.md) | Opening GPX files, the track on the map |
 | [ui-ux.md](ui-ux.md) | Settings layout, sheets, large fonts, dark theme |
+| [typed-posts.md](typed-posts.md) | Typed posts (experimental): the switch, the format, the sign-in, writing and reading them |
 
 ## Format
 

@@ -6,8 +6,12 @@ package to.pubky.maps.account
  * never do.
  */
 interface PubkyCore {
-    /** Starts a Pubky Ring sign-in and returns its link. A running sign-in is replaced. */
-    fun startSignIn(): SignInLink
+    /**
+     * Starts a Pubky Ring sign-in and returns its link. A running sign-in is replaced. With [typedPosts]
+     * (Settings > Experimental's switch is on) it also asks for the typed posts' folder; without it, it
+     * asks for exactly the set it asked for before typed posts existed.
+     */
+    fun startSignIn(typedPosts: Boolean): SignInLink
 
     /** Continues a sign-in after the process was killed, from [SignInLink.pendingState]. */
     fun resumeSignIn(pendingState: String): SignInLink
@@ -95,6 +99,8 @@ enum class RingCallback { Success, Error, Cancel }
 data class AccountSession(
     val publicKey: String,
     val homeserver: String?,
+    /** The sign-in lets the app write typed posts (experimental): it was made with the switch on. */
+    val typedPosts: Boolean = false,
 )
 
 data class Page<T>(
