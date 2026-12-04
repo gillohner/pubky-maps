@@ -192,6 +192,21 @@ fn a_found_spot_is_coarse_unless_the_user_chooses_the_point() {
         found_spot_uri(PLACE.into(), FoundSpot::Place).unwrap(),
         PLACE
     );
+    // A link that names a point is never published as the place of a find.
+    for link in [
+        "geo:47.376887,8.541694",
+        "https://www.google.com/maps/@47.376912,8.541694,17z",
+        "https://maps.apple.com/?ll=47.376912,8.541694",
+    ] {
+        assert!(
+            found_spot_uri(link.into(), FoundSpot::Place).is_err(),
+            "{link}"
+        );
+        assert!(
+            build_typed_post(AUTHOR.into(), link.into(), found(FoundSpot::Place)).is_err(),
+            "{link}"
+        );
+    }
     assert!(
         found_spot_uri(
             PLACE.into(),
@@ -247,6 +262,22 @@ fn the_specs_rules_refuse_bad_drafts() {
             }
         )
         .is_err()
+    );
+}
+
+#[test]
+fn coarse_points_round_halves_away_from_zero() {
+    // The app shows the rounded point before posting; it must be the one published.
+    assert_eq!(
+        found_spot_uri(
+            PLACE.into(),
+            FoundSpot::Coarse {
+                lat: 47.005,
+                lon: -8.545
+            }
+        )
+        .unwrap(),
+        "geo:47.01,-8.55;u=1000"
     );
 }
 

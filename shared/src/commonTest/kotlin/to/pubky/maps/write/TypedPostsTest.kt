@@ -48,7 +48,19 @@ class TypedPostsTest {
         val choices = FoundChoices.of("https://www.openstreetmap.org/way/5", point)
         assertEquals(listOf(FoundChoice.Place, FoundChoice.Coarse, FoundChoice.Exact), choices.offered)
         assertEquals(FoundChoice.Place, choices.default)
-        assertEquals(FoundWhere.Place, choices.where(choices.default))
+        assertEquals(FoundWhere.Place, choices.where(choices.default!!))
+    }
+
+    @Test
+    fun aMapAppsLinkIsNeverTheFindsPlaceItMayNameAnExactPoint() {
+        val google = "https://www.google.com/maps/@47.376912,8.541694,17z"
+        val withPoint = FoundChoices.of(google, point)
+        assertEquals(listOf(FoundChoice.Coarse, FoundChoice.Exact), withPoint.offered)
+        assertEquals(FoundChoice.Coarse, withPoint.default)
+        assertEquals(FoundChoice.Coarse, withPoint.chosen(FoundChoice.Place), "a choice not offered falls back to the default")
+        val noPoint = FoundChoices.of(google, null)
+        assertTrue(noPoint.offered.isEmpty())
+        assertNull(TypedForm(kind = TypedKind.Found, taxon = "Bufo bufo").draft(noPoint), "nowhere to place it")
     }
 
     @Test
@@ -81,6 +93,9 @@ class TypedPostsTest {
         assertEquals("8.50", twoDecimals(8.4999))
         assertEquals("-0.01", twoDecimals(-0.0051))
         assertEquals("0.00", twoDecimals(-0.0049))
+        // Halves away from zero, as the core rounds the point it publishes.
+        assertEquals("-8.55", twoDecimals(-8.545))
+        assertEquals("47.01", twoDecimals(47.005))
     }
 
     @Test

@@ -1286,7 +1286,7 @@ internal fun failedText(
             is WriteOp.Tag -> "add the tag “${op.label}”"
             is WriteOp.Untag -> "remove the tag “${op.label}”"
             is WriteOp.Post -> "post your text"
-            is WriteOp.TypedPost -> "post “${op.draft.summary()}”"
+            is WriteOp.TypedPost -> "post “${op.draft.summary().shortened()}”"
             is WriteOp.Photo -> "post your photo"
             is WriteOp.Save -> "bookmark the place"
             is WriteOp.Unsave -> "remove the bookmark"
@@ -1295,3 +1295,6 @@ internal fun failedText(
         }
     return "Couldn't $what" + (reason?.let { ": $it" } ?: ".")
 }
+
+/** [this] cut to 60 characters with "…", for a message that names what failed. */
+private fun String.shortened(): String = if (length <= 60) this else take(59).trimEnd() + "…"

@@ -32,7 +32,12 @@ on, the sign-in also asks Pubky Ring for that folder.
   again signs you out and starts a new sign-in at once.
 - While changes wait on the phone to be sent, the app does not sign you out for this: it says to
   sign in again once they are sent, as a sign-out drops them.
-- The typed post page says so too, and **Post** stays off until the sign-in allows typed posts.
+- When the old sign-in cannot be revoked (no connection), you stay signed out with the note that
+  Pubky Ring still lists it, and sign in from the Account page.
+- The typed post page says so too, and **Post** is off while the app knows your sign-in does not
+  allow typed posts. Before the app reached your homeserver in this run (offline at start), a typed
+  post waits in the outbox; if the sign-in turns out not to allow it, it is taken back with a
+  message.
 
 ## Writing a typed post
 
@@ -54,21 +59,22 @@ Typed posts are public, so a find is placed only roughly unless you choose other
 
 - On the page of a mapped place (an OpenStreetMap element: a park, a forest), the find is at that
   place by default.
-- On the page of a point (a dropped pin, coordinates), it is at that point rounded to about 1 km,
-  marked as such (`;u=1000`). The page shows the rounded coordinates.
+- On any other page with a point (a dropped pin, coordinates, a link from another map app), it is
+  at that point rounded to about 1 km, marked as such (`;u=1000`). The page shows the rounded
+  coordinates. Such a link is never used as the find's place, as it may name the exact point.
 - **The exact point** is used only when you pick it; the page then says that anyone can see it.
+- A page with neither (a web page with no point) cannot take a find: the page says so.
 
 ### Sending
 
 A typed post goes through the outbox like a Post: it shows at once in the place's **Typed posts**
 section ("You · Paid here · Waiting for a connection"), works offline, and is sent when the
-homeserver can be reached. One the homeserver refuses is taken back with a message.
+homeserver can be reached. One that is refused (by the homeserver, or by the app when the sign-in
+does not allow typed posts) is taken back with a message. The section lists the typed posts you
+wrote on this phone, waiting or sent since the app started.
 
-## Servers
-
-Settings → Experimental → **Experimental Nexus** is a server list like the others (add, remove,
-reorder, reset). Its default is `Nexus (typed posts, experimental)`, a Nexus build that indexes
-typed posts. It is not listed under Server lists.
+Switching typed posts off hides all of this; a typed post already waiting in the outbox is still
+sent.
 
 ## Details
 
@@ -78,13 +84,15 @@ typed posts. It is not listed under Server lists.
 - `kind` is the bare kind name (`paid`, `condition`, `review`, `access`, `found`), `content` the
   kind's document as JSON text, `parent` the place link the app's Tags and Posts use.
 - The permission is `/pub/maps/v1/posts/:rw`. The core refuses to write a typed post without it,
-  with a message, rather than sending a write the homeserver would refuse.
+  with a message, rather than sending a write the homeserver would refuse. It also reads the path
+  and body back as a valid typed post of the user before writing, and refuses a find placed at a
+  link that is no OpenStreetMap element.
 
 ## Code
 
 Paths are under `shared/src/commonMain/kotlin/to/pubky/maps/` unless they start with `core/`.
 
-- `settings/ExperimentalScreen.kt`: the switch, the sign-in note and the server list row.
+- `settings/ExperimentalScreen.kt`: the switch and the sign-in note.
 - `write/TypedPosts.kt`, `write/TypedPostPage.kt`: the kinds, the drafts and the page.
 - `write/WriteController.kt` (`typedPost`), `write/WriteModels.kt` (`WriteOp.TypedPost`): the outbox.
 - `place/TypedPostsSection.kt`: the section on the place page.

@@ -89,7 +89,8 @@ pub enum AccessEntrance {
 /// Where a `found` post says the species was.
 #[derive(Debug, Clone, Copy, PartialEq, uniffi::Enum)]
 pub enum FoundSpot {
-    /// The place's own link (an OpenStreetMap element, a pasted link).
+    /// The place's own link, only when it is an OpenStreetMap element (a park, a forest): a link
+    /// that names a point (`geo:`, a map app's link) would publish that point exactly.
     Place,
     /// The point rounded to about 1 km, written with `;u=1000`.
     Coarse { lat: f64, lon: f64 },
@@ -211,7 +212,15 @@ pub fn condition_default_lifetime_ms(subject: ConditionSubject) -> i64 {
 #[uniffi::export]
 pub fn found_spot_uri(place: String, spot: FoundSpot) -> Result<String, CoreError> {
     match spot {
-        FoundSpot::Place => normalize_place_uri(place),
+        FoundSpot::Place => {
+            let link = normalize_place_uri(place)?;
+            match MapsPlaceLink::parse(&link) {
+                Ok(MapsPlaceLink::OsmElement { .. }) => Ok(link),
+                _ => Err(CoreError::validation(
+                    "a find is placed at a mapped place or a rounded point, not at a link that names a point",
+                )),
+            }
+        }
         FoundSpot::Coarse { lat, lon } => specs::coarse_geo_uri(lat, lon)
             .ok_or_else(|| CoreError::validation("not a point on the map")),
         FoundSpot::Exact { lat, lon } => geo_place_uri(lat, lon, 5),
@@ -589,9 +598,9 @@ impl PubkyMapsCore {
             let session = inner.session()?;
             let author = session.public_key().z32();
             own_post_id(&author, &path)?;
-            if !path.ends_with(".json") {
-                return Err(CoreError::validation("not a typed post version path"));
-            }
+            // The path and the body read back as one valid typed post of this user, so nothing
+            // else is ever written through here.
+            read_typed_post(format!("pubky://{author}{path}"), json.clone().into_bytes())?;
             check_grant(&session).await?;
             session
                 .storage()
@@ -613,21 +622,29 @@ impl PubkyMapsCore {
             check_grant(&session).await?;
             let storage = session.storage();
             let dir = format!("{TYPED_POSTS_DIR}{id}/");
+            // Listed again after each page is deleted: the deleted ones are gone from the listing.
             let options = ListOptions {
                 cursor: None,
                 limit: 100,
                 reverse: false,
                 shallow: false,
             };
-            let page = match crate::core::list_own_dir(storage.clone(), dir, options).await {
-                Ok(page) => page,
-                Err(CoreError::NotFound { .. }) => return Ok(()),
-                Err(other) => return Err(other),
-            };
-            for entry in page.entries {
-                crate::core::delete_idempotent_owned(storage.clone(), entry.path).await?;
+            loop {
+                let page =
+                    match crate::core::list_own_dir(storage.clone(), dir.clone(), options.clone())
+                        .await
+                    {
+                        Ok(page) => page,
+                        Err(CoreError::NotFound { .. }) => return Ok(()),
+                        Err(other) => return Err(other),
+                    };
+                if page.entries.is_empty() {
+                    return Ok(());
+                }
+                for entry in page.entries {
+                    crate::core::delete_idempotent_owned(storage.clone(), entry.path).await?;
+                }
             }
-            Ok(())
         })
         .await
     }

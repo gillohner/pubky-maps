@@ -97,9 +97,11 @@ It bundles the `pubky` SDK (0.18), `pubky-social-specs` (1.0.0-rc.2) and the wor
   `/pub/maps/v1/posts/`; `deleteTypedPost(uri)` deletes every version of one of the user's posts;
   `listTypedPosts(limit)` reads the user's newest (at most 500), newest first, each checked by the
   specs (`readTypedPost(versionUri, bytes)` does the same for one stored version).
-  `foundSpotUri` gives the place link a find gets (the place's own link, its point rounded to about
-  1 km with `;u=1000`, or the exact point), `conditionDefaultLifetimeMs` a condition's default
-  expiry, and `grantsTypedPosts(capabilities)` whether a session may write them.
+  `foundSpotUri` gives the place link a find gets (the place's own link, only an OpenStreetMap
+  element, its point rounded to about 1 km with `;u=1000`, or the exact point),
+  `conditionDefaultLifetimeMs` a condition's default expiry, and `grantsTypedPosts(capabilities)`
+  whether a session may write them. `putTypedPost` also reads the path and body back as one valid
+  typed post of the user before writing.
   `startSignInFor(true)` also asks for `/pub/maps/v1/posts/:rw` (`requestedCapabilitiesFor`);
   `startSignIn()` is `startSignInFor(false)`.
 - Errors: one `CoreException` with the cases `Network`, `Auth`, `NotSignedIn`, `NotFound`,

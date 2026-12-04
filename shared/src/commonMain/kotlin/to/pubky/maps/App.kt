@@ -33,6 +33,7 @@ import kotlinx.serialization.Serializable
 import to.pubky.maps.account.AccountRoute
 import to.pubky.maps.account.AccountState
 import to.pubky.maps.account.AccountUi
+import to.pubky.maps.account.SignInAgain
 import to.pubky.maps.account.accountPlaceLabel
 import to.pubky.maps.account.accountRowTarget
 import to.pubky.maps.config.AppSettings
@@ -521,9 +522,23 @@ private fun AppNavigation(
                     dialog = SignInAgainDialog.AfterWaiting(waiting)
                 } else if (account != null) {
                     scope.launch {
-                        val link = account.controller.signInAgain()
-                        navController.open(AccountDestination)
-                        if (link != null && account.ring.isInstalled()) account.ring.open(link)
+                        // The account queue checks the outbox again: a sign-out drops what waits in it.
+                        when (val result = account.controller.signInAgain { writes?.controller?.waiting?.value ?: false }) {
+                            is SignInAgain.Started -> {
+                                navController.open(AccountDestination)
+                                if (account.ring.isInstalled()) account.ring.open(result.link)
+                            }
+
+                            SignInAgain.NotRevoked -> {
+                                navController.open(AccountDestination)
+                            }
+
+                            SignInAgain.WritesWaiting -> {
+                                dialog = SignInAgainDialog.AfterWaiting(maxOf(waiting, 1))
+                            }
+
+                            SignInAgain.NotSignedIn -> {}
+                        }
                     }
                 }
             }
@@ -536,7 +551,6 @@ private fun AppNavigation(
                         dialog = if (waiting > 0) SignInAgainDialog.AfterWaiting(waiting) else SignInAgainDialog.Offer
                     }
                 },
-                onOpenService = { navController.open(ServerListDestination(it.key)) },
                 onSignInAgain = signInAgain,
                 onBack = back,
                 dialog = dialog,
@@ -632,18 +646,23 @@ private fun AppNavigation(
                         PostRoute(writes.controller, target, onClose = back)
                     }
 
+                    // Switched off meanwhile (a sign-in first that ended after it): no typed post page.
                     WriteIntent.TypedPost -> {
-                        TypedPostRoute(
-                            writes = writes.controller,
-                            target = target,
-                            grant = typedPostsGrant(accountState),
-                            onSignInAgain = {
-                                navController.popBackStack(MapDestination, inclusive = false)
-                                navController.open(SettingsDestination)
-                                navController.open(ExperimentalDestination)
-                            },
-                            onClose = back,
-                        )
+                        if (!settings.typedPosts) {
+                            LaunchedEffect(Unit) { navController.popBackStack() }
+                        } else {
+                            TypedPostRoute(
+                                writes = writes.controller,
+                                target = target,
+                                grant = typedPostsGrant(accountState),
+                                onSignInAgain = {
+                                    navController.popBackStack(MapDestination, inclusive = false)
+                                    navController.open(SettingsDestination)
+                                    navController.open(ExperimentalDestination)
+                                },
+                                onClose = back,
+                            )
+                        }
                     }
 
                     WriteIntent.Photo -> {

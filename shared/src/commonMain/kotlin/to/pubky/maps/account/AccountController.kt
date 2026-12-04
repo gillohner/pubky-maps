@@ -22,6 +22,25 @@ import to.pubky.maps.status.ServicePart
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
 
+/** How [AccountController.signInAgain] ended. */
+sealed interface SignInAgain {
+    /** Signed out and a new sign-in started: open [link] in Pubky Ring. */
+    data class Started(
+        val link: String,
+    ) : SignInAgain {
+        override fun toString(): String = "Started(<redacted>)"
+    }
+
+    /** Nothing done: writes wait on the phone (or it is not known yet whether they do). */
+    data object WritesWaiting : SignInAgain
+
+    /** Signed out, but the old sign-in could not be revoked; the Account page says so. */
+    data object NotRevoked : SignInAgain
+
+    /** Nobody was signed in, or the new sign-in could not start. */
+    data object NotSignedIn : SignInAgain
+}
+
 /** The signed-in user as the app shows them. */
 data class AccountUser(
     /** z-base-32, 52 characters. */
@@ -331,18 +350,26 @@ class AccountController(
 
     /**
      * Signs out and starts a new sign-in at once, for a permission the current sign-in lacks (typed
-     * posts): returns the new link, or null when nobody is signed in or the sign-in cannot start. The
-     * account's data on the phone goes as at a sign-out, the outbox with it, so the caller offers this
-     * only while no write waits.
+     * posts). The account's data on the phone goes as at a sign-out, the outbox with it, so it is done
+     * only when [writesWaiting] says no write waits (null: not known yet, which also refuses). When the
+     * old sign-in cannot be revoked (the homeserver cannot be reached), it stops signed out with the
+     * notice a sign-out gives, so the user learns that Pubky Ring still lists it, and signs in from there.
      */
-    suspend fun signInAgain(): String? {
-        val result = CompletableDeferred<String?>()
+    suspend fun signInAgain(writesWaiting: () -> Boolean?): SignInAgain {
+        val result = CompletableDeferred<SignInAgain>()
         enqueue {
             val signedIn = state.value as? AccountState.SignedIn
             val core = core
-            if (signedIn == null || signedIn.signingOut || core == null) {
-                result.complete(null)
-                return@enqueue
+            when {
+                signedIn == null || signedIn.signingOut || core == null -> {
+                    result.complete(SignInAgain.NotSignedIn)
+                    return@enqueue
+                }
+
+                writesWaiting() != false -> {
+                    result.complete(SignInAgain.WritesWaiting)
+                    return@enqueue
+                }
             }
             // As [signOut]: nothing running for this session may land after it.
             stopSessionJobs()
@@ -359,11 +386,16 @@ class AccountController(
                 enqueue {
                     try {
                         if (session == signingOut) {
-                            signedOut(notice = if (revoked) null else NOT_REVOKED)
-                            result.complete(startSignIn())
+                            if (installed && !revoked) {
+                                signedOut(notice = NOT_REVOKED)
+                                result.complete(SignInAgain.NotRevoked)
+                            } else {
+                                signedOut(notice = null)
+                                result.complete(startSignIn()?.let { SignInAgain.Started(it) } ?: SignInAgain.NotSignedIn)
+                            }
                         }
                     } finally {
-                        result.complete(null)
+                        result.complete(SignInAgain.NotSignedIn)
                     }
                 }
             }

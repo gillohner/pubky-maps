@@ -35,9 +35,11 @@ import androidx.compose.ui.unit.dp
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import to.pubky.maps.links.GeoPoint
+import to.pubky.maps.search.osmIdFromUrl
 import to.pubky.maps.settings.TypedPostsGrant
 import kotlin.math.abs
-import kotlin.math.roundToLong
+import kotlin.math.sign
+import kotlin.math.truncate
 
 /** Where a `found` post may say the species was, as the page offers it ([FoundWhere]). */
 @Serializable
@@ -87,10 +89,11 @@ data class TypedForm(
             TypedKind.Found -> {
                 val count = count.trim().takeIf { it.isNotEmpty() }
                 val number = count?.toIntOrNull()
-                if (count != null && number == null) {
+                val where = choices.chosen(found)?.let(choices::where)
+                if ((count != null && number == null) || where == null) {
                     null
                 } else {
-                    TypedDraft.Found(taxon, common.takeIf { it.isNotBlank() }, number, choices.where(found ?: choices.default))
+                    TypedDraft.Found(taxon, common.takeIf { it.isNotBlank() }, number, where)
                 }
             }
         }
@@ -108,23 +111,28 @@ data class TypedForm(
 }
 
 /**
- * Where a `found` post about a place may say the species was: the place's link when it is no bare point
- * (an OpenStreetMap element: public already), the place's point rounded to about 1 km, or the point
- * itself. [default] is the place's link for an element, else the rounded point: an exact spot is
- * published only when the user picks it.
+ * Where a `found` post about a place may say the species was: the place's link when it is an
+ * OpenStreetMap element (a park, a forest: public already), the place's point rounded to about 1 km,
+ * or the point itself. [default] is the element when there is one, else the rounded point; the exact
+ * point is published only when the user picks it. Any other link (a `geo:` point, a map app's link)
+ * may name a point exactly, so it is never offered as the place: a page with neither an element nor a
+ * point offers nothing ([offered] empty), and a find cannot be posted there.
  */
 data class FoundChoices(
-    val placeLink: Boolean,
+    val osmElement: Boolean,
     val point: GeoPoint?,
 ) {
     val offered: List<FoundChoice> =
         listOfNotNull(
-            FoundChoice.Place.takeIf { placeLink || point == null },
+            FoundChoice.Place.takeIf { osmElement },
             FoundChoice.Coarse.takeIf { point != null },
             FoundChoice.Exact.takeIf { point != null },
         )
 
-    val default: FoundChoice get() = offered.first()
+    val default: FoundChoice? get() = offered.firstOrNull()
+
+    /** [choice] when it is offered, else the default. */
+    fun chosen(choice: FoundChoice?): FoundChoice? = choice?.takeIf { it in offered } ?: default
 
     fun where(choice: FoundChoice): FoundWhere {
         val point = point
@@ -136,25 +144,26 @@ data class FoundChoices(
     }
 
     companion object {
-        /** For the place [uri] at [point]: a `geo:` link is a bare point, anything else a place's own link. */
+        /** For the place [uri] at [point] (a `geo:` link's own point when the page did not say). */
         fun of(
             uri: String,
             point: GeoPoint?,
-        ): FoundChoices {
-            val bare = uri.trim().startsWith("geo:", ignoreCase = true)
-            // A bare point's page always knows its point; read it from the link when the page did not say.
-            return FoundChoices(placeLink = !bare, point = point ?: if (bare) geoLinkPoint(uri) else null)
-        }
+        ): FoundChoices = FoundChoices(osmElement = osmIdFromUrl(uri) != null, point = point ?: geoLinkPoint(uri))
     }
 }
 
-/** [value] with two decimals, as the core rounds a point to about 1 km ("47.38"). */
+/**
+ * [value] with two decimals, as the core rounds a point to about 1 km ("47.38"): halves away from zero,
+ * as Rust's `f64::round`, so the page shows the point that is published.
+ */
 internal fun twoDecimals(value: Double): String {
-    val hundredths = (value * 100).roundToLong()
-    val sign = if (hundredths < 0) "-" else ""
-    val whole = abs(hundredths) / 100
+    val scaled = value * 100
+    val truncated = truncate(scaled)
+    val hundredths = (if (abs(scaled - truncated) >= 0.5) truncated + sign(scaled) else truncated).toLong()
+    val minus = if (hundredths < 0) "-" else ""
+    val units = abs(hundredths) / 100
     val rest = (abs(hundredths) % 100).toString().padStart(2, '0')
-    return "$sign$whole.$rest"
+    return "$minus$units.$rest"
 }
 
 /**
@@ -323,15 +332,19 @@ private fun FoundFields(
         modifier = Modifier.fillMaxWidth(),
     )
     WriteSection("Where") {
-        val chosen = form.found ?: choices.default
-        RadioRows(choices.offered, chosen, { choice -> foundChoiceText(choice, choices.point) }) { onFormChange(form.copy(found = it)) }
-        NoteText(
-            if (chosen == FoundChoice.Exact) {
-                "Anyone can see the exact spot. Pick it only for a find that is fine to share."
-            } else {
-                "Typed posts are public: by default a find is placed only roughly, so its spot stays yours."
-            },
-        )
+        val chosen = choices.chosen(form.found)
+        if (chosen == null) {
+            NoteText("This place has no point and no OpenStreetMap link to place a find at.")
+        } else {
+            RadioRows(choices.offered, chosen, { choice -> foundChoiceText(choice, choices.point) }) { onFormChange(form.copy(found = it)) }
+            NoteText(
+                if (chosen == FoundChoice.Exact) {
+                    "Anyone can see the exact spot. Pick it only for a find that is fine to share."
+                } else {
+                    "Typed posts are public: by default a find is placed only roughly, so its spot stays yours."
+                },
+            )
+        }
     }
 }
 

@@ -111,8 +111,6 @@ Server addresses are ordered lists.
 - The update feeds are fixed per build and not part of the user's settings.
 
 Which feature uses which list: [Settings and servers](features/settings-and-servers.md#server-lists).
-The Experimental Nexus list (`Service.ExperimentalNexus`, [typed posts](features/typed-posts.md)) is
-edited on Settings → Experimental and left out of Server lists (`Service.listed`).
 
 ## Networking
 

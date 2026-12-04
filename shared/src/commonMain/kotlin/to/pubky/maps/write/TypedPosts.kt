@@ -1,5 +1,6 @@
 package to.pubky.maps.write
 
+import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import to.pubky.maps.links.GeoPoint
 
@@ -7,7 +8,8 @@ import to.pubky.maps.links.GeoPoint
  * Typed posts (experimental, behind Settings > Experimental > "Typed posts (experimental)"): small
  * structured facts about a place, written as `maps` posts under `/pub/maps/v1/posts/`. The core
  * builds and checks them with the namespaced-posts fork of the specs; these types mirror the core's
- * so common code does not need the bindings. The format may change.
+ * so common code does not need the bindings. The format may change. A draft waits in the outbox
+ * as JSON, so the serial names stay as they are.
  */
 
 /** The kinds of typed posts, in the order the write page offers them. [key] is the spec's kind name. */
@@ -45,14 +47,17 @@ enum class EntranceIs { StepFree, Steps, Ramp }
 @Serializable
 sealed interface FoundWhere {
     @Serializable
+    @SerialName("place")
     data object Place : FoundWhere
 
     @Serializable
+    @SerialName("coarse")
     data class Coarse(
         val point: GeoPoint,
     ) : FoundWhere
 
     @Serializable
+    @SerialName("exact")
     data class Exact(
         val point: GeoPoint,
     ) : FoundWhere
@@ -64,6 +69,7 @@ sealed interface TypedDraft {
     val kind: TypedKind
 
     @Serializable
+    @SerialName("paid")
     data class Paid(
         val how: PaidHow,
     ) : TypedDraft {
@@ -71,6 +77,7 @@ sealed interface TypedDraft {
     }
 
     @Serializable
+    @SerialName("condition")
     data class Condition(
         val about: ConditionAbout,
         val state: ConditionIs,
@@ -80,6 +87,7 @@ sealed interface TypedDraft {
     }
 
     @Serializable
+    @SerialName("review")
     data class Review(
         val rating: Int,
         val text: String?,
@@ -88,6 +96,7 @@ sealed interface TypedDraft {
     }
 
     @Serializable
+    @SerialName("access")
     data class Access(
         val entrance: EntranceIs?,
         val toilet: Boolean?,
@@ -97,6 +106,7 @@ sealed interface TypedDraft {
     }
 
     @Serializable
+    @SerialName("found")
     data class Found(
         val taxon: String,
         val common: String?,

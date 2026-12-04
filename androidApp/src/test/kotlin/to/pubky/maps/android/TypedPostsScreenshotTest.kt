@@ -97,7 +97,6 @@ class TypedPostsScreenshotTest {
         settings = AppSettings(typedPosts = on),
         grant = grant,
         onTypedPostsChange = {},
-        onOpenService = {},
         onSignInAgain = {},
         onBack = {},
         dialog = dialog,

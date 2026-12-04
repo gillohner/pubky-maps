@@ -12,6 +12,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
 
 /** The sign-in with Settings > Experimental's typed posts switch off and on. */
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -76,10 +77,10 @@ class TypedPostsSignInTest {
             signedIn(account, AccountSession(USER, "homeserver"))
             typedPosts = true
 
-            val link = async { account.signInAgain() }
+            val result = async { account.signInAgain { false } }
             runCurrent()
 
-            assertEquals(core.link(2).url, link.await())
+            assertEquals(SignInAgain.Started(core.link(2).url), result.await())
             assertEquals(listOf(false, true), core.signInsTypedPosts)
             assertEquals(AccountState.SigningIn(core.link(2).url), account.state.value)
             assertNull(secrets.values[SecretStore.SESSION], "the old sign-in is gone")
@@ -97,10 +98,44 @@ class TypedPostsSignInTest {
             account.start()
             runCurrent()
 
-            val link = async { account.signInAgain() }
+            val result = async { account.signInAgain { false } }
             runCurrent()
 
-            assertNull(link.await())
+            assertEquals(SignInAgain.NotSignedIn, result.await())
             assertEquals(emptyList(), core.signInsTypedPosts)
+        }
+
+    @Test
+    fun signingInAgainWaitsForTheOutboxAndForKnowingIt() =
+        runTest {
+            val account = controller()
+            signedIn(account, AccountSession(USER, "homeserver"))
+            typedPosts = true
+
+            for (waiting in listOf(true, null)) {
+                val result = async { account.signInAgain { waiting } }
+                runCurrent()
+                assertEquals(SignInAgain.WritesWaiting, result.await(), "waiting=$waiting")
+            }
+            assertIs<AccountState.SignedIn>(account.state.value)
+            assertEquals("grant-secret", secrets.values[SecretStore.SESSION], "still signed in")
+            assertEquals(listOf(false), core.signInsTypedPosts)
+        }
+
+    @Test
+    fun aSignInThatCannotBeRevokedStopsSignedOutAndSaysSo() =
+        runTest {
+            val account = controller()
+            signedIn(account, AccountSession(USER, "homeserver"))
+            typedPosts = true
+            core.signOutResult = { throw CoreFailure.Network("offline") }
+
+            val result = async { account.signInAgain { false } }
+            runCurrent()
+
+            assertEquals(SignInAgain.NotRevoked, result.await())
+            val state = assertIs<AccountState.SignedOut>(account.state.value)
+            assertTrue(state.notice!!.contains("Pubky Ring still lists it"))
+            assertEquals(listOf(false), core.signInsTypedPosts, "no new sign-in until the user asks")
         }
 }

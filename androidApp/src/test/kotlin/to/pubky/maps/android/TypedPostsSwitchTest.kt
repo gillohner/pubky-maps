@@ -19,7 +19,6 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import to.pubky.maps.config.AppSettings
-import to.pubky.maps.config.Service
 import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.place.PlacePageActions
 import to.pubky.maps.place.PlacePageContext
@@ -29,12 +28,11 @@ import to.pubky.maps.place.PlaceSections
 import to.pubky.maps.place.PlaceSource
 import to.pubky.maps.place.PlaceWriteActions
 import to.pubky.maps.settings.ExperimentalScreen
-import to.pubky.maps.settings.ServersScreen
 import to.pubky.maps.settings.TypedPostsGrant
 import to.pubky.maps.ui.PubkyMapsTheme
 import to.pubky.maps.write.OwnPlace
 
-/** Typed posts are behind their switch: off, the place page and Server lists are as before. */
+/** Typed posts are behind their switch: off, the place page is as before. */
 @RunWith(RobolectricTestRunner::class)
 class TypedPostsSwitchTest {
     @get:Rule
@@ -109,23 +107,14 @@ class TypedPostsSwitchTest {
     }
 
     @Test
-    fun serverListsDoNotListTheExperimentalNexus() {
-        compose.setContent { PubkyMapsTheme { ServersScreen(AppSettings(), onOpenService = {}, onBack = {}) } }
-
-        compose.onAllNodesWithText("Experimental Nexus").assertCountEquals(0)
-    }
-
-    @Test
-    fun experimentalTurnsTheSwitchOnAndOpensItsServerList() {
+    fun experimentalTurnsTheSwitchOn() {
         val changes = mutableListOf<Boolean>()
-        val opened = mutableListOf<Service>()
         compose.setContent {
             PubkyMapsTheme {
                 ExperimentalScreen(
                     settings = AppSettings(),
                     grant = TypedPostsGrant.Unknown,
                     onTypedPostsChange = { changes += it },
-                    onOpenService = { opened += it },
                     onSignInAgain = {},
                     onBack = {},
                 )
@@ -133,9 +122,7 @@ class TypedPostsSwitchTest {
         }
 
         compose.onNodeWithText("Typed posts (experimental)").performClick()
-        compose.onNodeWithText("Experimental Nexus").performClick()
         assertEquals(listOf(true), changes)
-        assertEquals(listOf(Service.ExperimentalNexus), opened)
         compose.onAllNodesWithText("Sign in again").assertCountEquals(0)
     }
 }
