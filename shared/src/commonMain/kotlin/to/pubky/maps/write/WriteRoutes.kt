@@ -63,6 +63,7 @@ val WriteIntent.signInReason: String
             WriteIntent.Post -> "Sign in to write about this place."
             WriteIntent.Photo -> "Sign in to add a photo of this place."
             WriteIntent.AddToList -> "Sign in to add this place to a collection."
+            WriteIntent.TypedPost -> "Sign in to add a typed post about this place."
         }
 
 /** The links of [target]'s place, spelled as the core stores them: every link of the open page when it is the same place. */

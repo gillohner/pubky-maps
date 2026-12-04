@@ -105,6 +105,25 @@ class FakePubkyWrites : PubkyWrites {
         return BuiltWrite("/$root/social/v1/posts/L$name/L$name.json", "pubky://$author/$root/social/v1/posts/L$name", "{}")
     }
 
+    override fun buildTypedPost(
+        author: String,
+        place: String,
+        draft: TypedDraft,
+    ): BuiltWrite {
+        builds += "typed($place, $draft)"
+        val id = "T${++posts}"
+        return BuiltWrite(
+            "/pub/maps/v1/posts/$id/$id.json",
+            "pubky://$author/pub/maps/v1/posts/$id",
+            """{"kind":"${draft.kind.key}","parent":"$place"}""",
+        )
+    }
+
+    override suspend fun putTypedPost(
+        path: String,
+        json: String,
+    ) = call("putTyped($path)")
+
     override suspend fun put(
         path: String,
         json: String,

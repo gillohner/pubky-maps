@@ -70,7 +70,13 @@ class FakePubkyCore : PubkyCore {
 
     fun link(n: Int) = SignInLink(url = "pubkyauth://signin_grant?flow=$n&secret=s$n", nonce = "nonce$n", pendingState = "state$n")
 
-    override fun startSignIn(): SignInLink = link(++flows).also { current = it }
+    /** What each sign-in was started with: typed posts' folder asked for or not. */
+    val signInsTypedPosts = mutableListOf<Boolean>()
+
+    override fun startSignIn(typedPosts: Boolean): SignInLink {
+        signInsTypedPosts += typedPosts
+        return link(++flows).also { current = it }
+    }
 
     override fun resumeSignIn(pendingState: String): SignInLink {
         val n = pendingState.removePrefix("state").toIntOrNull() ?: throw CoreFailure.Other("bad state")

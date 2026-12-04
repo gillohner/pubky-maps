@@ -46,7 +46,7 @@ private const val LICENCE_URL = "$SOURCE_URL/blob/main/LICENSE"
  * Settings: a grouped list, one group per topic (the [account] where there is one, offline maps
  * where there are ([offlineMaps], their summary, not null) and the notes to OpenStreetMap waiting on
  * the phone while some do ([notesWaiting], their summary, not null), servers, privacy, other apps,
- * display, about, map data). Groups with more to set open their own page. About shows
+ * display, about, experimental, map data). Groups with more to set open their own page. About shows
  * the update rows in builds that update themselves ([updates] not null); an update ready to install
  * also shows as a card above every group, with Install ([onInstallUpdate]). Privacy has "Clear search
  * history" where search keeps one ([recentSearchCount] not null).
@@ -73,6 +73,7 @@ fun SettingsScreen(
     onOpenOfflineMaps: () -> Unit = {},
     notesWaiting: String? = null,
     onOpenNotesWaiting: () -> Unit = {},
+    onOpenExperimental: () -> Unit = {},
 ) {
     val openLink = rememberSafeLinkOpener()
     var confirmClear by remember { mutableStateOf(false) }
@@ -185,6 +186,15 @@ fun SettingsScreen(
                 headlineContent = { Text("Open-source licences") },
                 supportingContent = { Text("The libraries in this app and their licences") },
                 modifier = Modifier.clickable(onClick = onOpenLicences),
+            )
+        }
+        // After About, as Android's own Developer options: out of the way of everyday settings.
+        item { SectionHeader("Experimental") }
+        item {
+            LinkRow(
+                title = "Experimental",
+                summary = if (settings.typedPosts) "Typed posts are on." else "Features still being tried out. All off.",
+                onClick = onOpenExperimental,
             )
         }
         item { SectionHeader("Map data") }

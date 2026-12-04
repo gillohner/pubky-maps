@@ -1,0 +1,28 @@
+# Decisions: Typed posts (experimental)
+
+Format and how to add one: [README](README.md).
+
+## The switch and the format
+
+- 2026-12-04 **Typed posts sit behind Settings > Experimental > "Typed posts (experimental)", off by default; with it off the app shows no typed-post control, makes no new typed-post request and asks for no new permission; a typed post already in the outbox is still sent.** The format is a draft on a fork of the specs and may change, so nobody meets it without choosing to; a post the user made is theirs to send.
+- 2026-12-04 **The Experimental page comes after About in Settings, as Android's own Developer options.** It is out of the way of everyday settings, and the screens of everyone who never opens it stay as they were.
+- 2026-12-04 **Typed posts are `maps` posts at `/pub/maps/v1/posts/{postId}/{editId}.json`, built and checked by the namespaced-posts fork of the specs, pinned by commit.** That is the fork's draft layout: the same ids, versions and post rules as social posts, with the kind's document as `content`.
+- 2026-12-04 **The core depends on the fork as a second, renamed crate (`pubky-social-specs-maps`) beside the released `pubky-social-specs`; every other object stays on the released crate.** Cargo holds both (one from crates.io, one from git, with the fork's network client turned off), so nothing the app already writes can change with the experiment.
+- 2026-12-04 **A typed post's `parent` is the place link the app's Tags and Posts use (the core's `normalize_place_uri`).** Readers and indexers then find a place's typed posts with the same link as its Tags and Posts.
+
+- 2026-12-04 **The Experimental Nexus server list comes with the typed-post reads that use it, not with the switch and the writes.** A server list that nothing reads would be a control that does not work.
+
+## Sign-in
+
+- 2026-12-04 **The sign-in asks for `/pub/maps/v1/posts/:rw` only while the switch is on; off, the app calls the same core function as before typed posts, and a waiting sign-in's stored state is byte for byte as before.** A permission the user did not ask for would show in Pubky Ring for every user.
+- 2026-12-04 **Turning the switch on while signed in without that permission asks once to sign in again, and Experimental keeps a "Sign in again" row; signing in again is a sign-out and a new sign-in, done only when the account queue finds no write waiting, and it stops signed out with the usual note when the old sign-in cannot be revoked.** Pubky Ring has no way to add a permission to a grant, a sign-out clears the outbox with the account's data, and the user must learn that Ring still lists an old sign-in.
+- 2026-12-04 **The core checks the grant before it writes a typed post and refuses with a message, instead of letting the homeserver answer 403.** A 403 reads as an ended sign-in, which would sign the user out over one experimental post.
+
+## Writing
+
+- 2026-12-04 **A typed post goes through the outbox like a Post: built (its id minted) when the user posts, sent later to that same path.** It then works offline and a retry rewrites the same post.
+- 2026-12-04 **The typed post page has one row of kinds (Paid here, Condition, Review, Access, Found) above the few fields of the chosen one, and keeps what was typed when the kind changes.** Each kind is a short form, as Google Maps' "Add a fact" and OsmAnd's quick actions are, and switching back must not lose a long note.
+- 2026-12-04 **"Paid here" says only how (Lightning, on-chain or both); the time is the post's own.** A later payment is a new post, and the spec reads the post's time when `at` is absent.
+- 2026-12-04 **A condition's expiry is the spec's default for its subject (water 7 days, toilet 3, trail 14, bench 30, shelter 14, other 7), said on the page.** One less field; the defaults fit how fast each changes.
+- 2026-12-04 **A find is placed by default at the place's own link only when it is an OpenStreetMap area (a way or relation), else at its point rounded to about 1 km with `;u=1000`; the exact point only when the user picks it, with a line saying anyone can see it; the core refuses any other link as a find's place, an OpenStreetMap node included.** `/pub` is public and a spot of a rare species or a mushroom patch is often private, while a mapped park or forest is public already; a `geo:` link, a map app's link and a node (a single tree, a spring) name the exact point, as the spec's "or uses an area element" means.
+- 2026-12-04 **The page rounds the shown point as the core does (halves away from zero), and a host test checks the page's lifetimes and rounding against the core.** The point the page shows must be the one published.

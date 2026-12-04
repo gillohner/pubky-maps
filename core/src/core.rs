@@ -164,7 +164,7 @@ struct SessionSlot {
     generation: u64,
 }
 
-struct Inner {
+pub(crate) struct Inner {
     pubky: Pubky,
     session: Mutex<SessionSlot>,
     sign_ins: Arc<SignIns>,
@@ -208,7 +208,7 @@ impl Drop for AbortOnDrop {
 #[derive(uniffi::Object)]
 pub struct PubkyMapsCore {
     handle: Handle,
-    inner: Arc<Inner>,
+    pub(crate) inner: Arc<Inner>,
     /// Plain HTTPS client for map links: short-link hops and Pinakes lookups (no redirects).
     pub(crate) links: reqwest::Client,
     /// Last field: shut down after everything else is dropped.
@@ -222,7 +222,7 @@ impl Drop for PubkyMapsCore {
 }
 
 impl Inner {
-    fn session(&self) -> Result<PubkySession, CoreError> {
+    pub(crate) fn session(&self) -> Result<PubkySession, CoreError> {
         lock(&self.session)
             .current
             .clone()
@@ -433,6 +433,36 @@ async fn list_own(
         builder = builder.cursor(cursor);
     }
     Ok(to_page(builder.send().await?))
+}
+
+/// [`list_own`] on owned arguments, for tasks spawned on the core's runtime.
+pub(crate) async fn list_own_dir(
+    storage: SessionStorage,
+    dir: String,
+    options: ListOptions,
+) -> Result<ListPage, CoreError> {
+    list_own(&storage, &dir, &options).await
+}
+
+/// [`get_optional`] on owned arguments.
+pub(crate) async fn get_optional_owned(
+    storage: SessionStorage,
+    path: String,
+) -> Result<Option<Vec<u8>>, CoreError> {
+    get_optional(&storage, &path).await
+}
+
+/// [`delete_idempotent`] on owned arguments.
+pub(crate) async fn delete_idempotent_owned(
+    storage: SessionStorage,
+    path: String,
+) -> Result<(), CoreError> {
+    delete_idempotent(&storage, &path).await
+}
+
+/// The session's info with its granted capabilities.
+pub(crate) async fn session_info_of(session: &PubkySession) -> SessionInfo {
+    session_info(session).await
 }
 
 /// The place a stored bookmark points at, `None` when it is not a valid bookmark or its
@@ -695,8 +725,14 @@ impl PubkyMapsCore {
     /// `pubkyauth://`) or show it as a QR code, then `await_sign_in()`. A running sign-in is
     /// replaced; a result of an earlier one that was never collected is revoked.
     pub fn start_sign_in(&self) -> Result<Arc<AuthRequest>, CoreError> {
+        self.start_sign_in_for(false)
+    }
+
+    /// `start_sign_in`, also asking for the typed posts' folder `/pub/maps/v1/posts/` when
+    /// `typed_posts` (the app's experimental switch is on). `false` is `start_sign_in`.
+    pub fn start_sign_in_for(&self, typed_posts: bool) -> Result<Arc<AuthRequest>, CoreError> {
         let _context = self.handle.enter();
-        self.inner.sign_ins.start(FlowSpec::SignIn)
+        self.inner.sign_ins.start(FlowSpec::SignIn, typed_posts)
     }
 
     /// Starts a sign-up: Ring creates the account on `homeserver` (z-base-32 key), with an
@@ -713,10 +749,13 @@ impl PubkyMapsCore {
             .map(|t| t.trim().to_string())
             .filter(|t| !t.is_empty());
         let _context = self.handle.enter();
-        self.inner.sign_ins.start(FlowSpec::SignUp {
-            homeserver,
-            signup_token,
-        })
+        self.inner.sign_ins.start(
+            FlowSpec::SignUp {
+                homeserver,
+                signup_token,
+            },
+            false,
+        )
     }
 
     /// Picks a sign-in up again after the process was killed, from the last stored

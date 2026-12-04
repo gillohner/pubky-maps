@@ -16,6 +16,7 @@ opens in, the theme, offline maps, and information about the app.
 | Offline maps | Download and manage areas | [Offline maps](offline.md) |
 | Notes waiting | Map notes not sent yet (shown only while some wait) | [Report a map problem](map-notes.md#notes-waiting-in-settings) |
 | About | Version, updates, licence, source code, open-source licences | [About](#about) |
+| Experimental | Typed posts (experimental), off by default | [Typed posts](typed-posts.md) |
 | Map data | The credits of every map source | [Data sources](../data-sources.md) |
 
 On a screen wider than 720 dp (a tablet, a phone in landscape) Settings and each of its pages are a
@@ -130,7 +131,8 @@ Settings are one JSON file with a schema version, written by AndroidX DataStore
 Paths are under `shared/src/commonMain/kotlin/to/pubky/maps/`.
 
 - `settings/SettingsScreen.kt`, `settings/ServersScreen.kt`, `settings/ServerListScreen.kt`,
-  `settings/AddServerScreen.kt`, `settings/StoredOnlineScreen.kt`, `settings/OpenInAppsScreen.kt`.
+  `settings/AddServerScreen.kt`, `settings/StoredOnlineScreen.kt`, `settings/OpenInAppsScreen.kt`,
+  `settings/ExperimentalScreen.kt`.
 - `config/ServerDefaults.kt`, `config/ServerUrl.kt`, `config/SynonymHosts.kt`.
 - `status/ServiceHealth.kt`.
 

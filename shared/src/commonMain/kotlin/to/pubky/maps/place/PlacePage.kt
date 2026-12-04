@@ -158,6 +158,8 @@ data class PlaceWriteActions(
     /** Writes wait for the homeserver (no connection, or [busy]). */
     val waiting: Boolean = false,
     val busy: Boolean = false,
+    /** Opens the typed post page (experimental); null while Settings > Experimental's switch is off. */
+    val onTypedPost: (() -> Unit)? = null,
 )
 
 /** The place page's clock and language, passed in so screenshots and tests are fixed. */
@@ -423,6 +425,7 @@ fun PlaceSections(
             posts.forEach { post -> PostRow(post, page.people[post.author], context) }
             if (page.morePosts) MorePostsRow(page.loadingMorePosts, actions.onLoadMorePosts)
         }
+        writes?.onTypedPost?.let { onAdd -> TypedPostsSection(writes.own.typedPosts, writes.waiting, writes.busy, context, onAdd) }
         val ownLists = writes?.own?.lists.orEmpty()
         // The user's own lists are known from their homeserver: one that no longer holds the place is left out.
         val lists = page.lists.filterNot { it.uri in writes?.own?.allLists.orEmpty() && ownLists.none { own -> own.uri == it.uri } }
@@ -514,7 +517,7 @@ private fun SectionTitleText(
 private val SectionTitleStart = 16.dp
 
 /** Where a [SectionAction]'s icon starts inside it: its text button's padding. */
-private val SectionActionInset = ButtonDefaults.TextButtonContentPadding.calculateStartPadding(LayoutDirection.Ltr)
+internal val SectionActionInset = ButtonDefaults.TextButtonContentPadding.calculateStartPadding(LayoutDirection.Ltr)
 
 /** Where a tag pill's or "Add tag"'s leading icon starts: Material's chip with a leading icon, as the Tag page's chips. */
 private val ChipIconStart = 8.dp
@@ -524,7 +527,7 @@ private val ChipIconGap = 8.dp
 
 /** A section's add button beside its title ("Write a post", "Add to collection"). */
 @Composable
-private fun SectionAction(
+internal fun SectionAction(
     icon: ImageVector,
     text: String,
     onClick: () -> Unit,

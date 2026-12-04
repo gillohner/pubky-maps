@@ -23,7 +23,7 @@ These shape most of the design:
 | --- | --- |
 | `shared` | UI and logic in Kotlin Multiplatform with Compose Multiplatform. Targets Android, `iosArm64` and `iosSimulatorArm64`. |
 | `androidApp` | The Android app (`to.pubky.maps`): activity, application, background job, flavours. |
-| `core` | The Rust core: sign-in, the homeserver, the social objects. See [core/README.md](../core/README.md). |
+| `core` | The Rust core: sign-in, the homeserver, the social objects, and typed posts (experimental, with a fork of the specs: [Typed posts](features/typed-posts.md#details)). See [core/README.md](../core/README.md). |
 | `core/map-links` | Rust crate that reads and builds map links, with no network or FFI dependencies. See [core/map-links/README.md](../core/map-links/README.md). |
 
 - The map is drawn by MapLibre Native through

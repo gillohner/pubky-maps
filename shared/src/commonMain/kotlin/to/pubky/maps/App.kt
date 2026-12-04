@@ -8,9 +8,12 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -25,10 +28,12 @@ import coil3.network.ktor3.KtorNetworkFetcherFactory
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.serialization.Serializable
 import to.pubky.maps.account.AccountRoute
 import to.pubky.maps.account.AccountState
 import to.pubky.maps.account.AccountUi
+import to.pubky.maps.account.SignInAgain
 import to.pubky.maps.account.accountPlaceLabel
 import to.pubky.maps.account.accountRowTarget
 import to.pubky.maps.config.AppSettings
@@ -59,12 +64,15 @@ import to.pubky.maps.place.StreetPhotoRoute
 import to.pubky.maps.search.SearchServices
 import to.pubky.maps.search.searchHttpClient
 import to.pubky.maps.settings.AddServerScreen
+import to.pubky.maps.settings.ExperimentalScreen
 import to.pubky.maps.settings.LicencesRoute
 import to.pubky.maps.settings.OpenInAppsScreen
 import to.pubky.maps.settings.ServerListScreen
 import to.pubky.maps.settings.ServersScreen
 import to.pubky.maps.settings.SettingsScreen
+import to.pubky.maps.settings.SignInAgainDialog
 import to.pubky.maps.settings.StoredOnlineScreen
+import to.pubky.maps.settings.TypedPostsGrant
 import to.pubky.maps.tracks.AppTracks
 import to.pubky.maps.ui.PubkyMapsTheme
 import to.pubky.maps.ui.SystemBack
@@ -78,10 +86,12 @@ import to.pubky.maps.write.PhotoRoute
 import to.pubky.maps.write.PostRoute
 import to.pubky.maps.write.SavedRoute
 import to.pubky.maps.write.TagRoute
+import to.pubky.maps.write.TypedPostRoute
 import to.pubky.maps.write.WriteIntent
 import to.pubky.maps.write.WriteTarget
 import to.pubky.maps.write.WriteUi
 import to.pubky.maps.write.signInReason
+import to.pubky.maps.write.writesWaiting
 
 @Serializable
 private data object MapDestination
@@ -122,6 +132,9 @@ private data object SavedDestination
 
 @Serializable
 private data object NotesWaitingDestination
+
+@Serializable
+private data object ExperimentalDestination
 
 /**
  * A write page about the place [uri] (named [name]): which page is [intent]'s name. [pointPage]: the
@@ -435,6 +448,7 @@ private fun AppNavigation(
                     navController.open(WriteDestination(intent, target))
                 },
                 onOpenSaved = writes?.let { { navController.open(SavedDestination) } },
+                typedPosts = settings.typedPosts,
                 onReportProblem = places?.notes?.let { { target -> navController.open(NoteDestination(target)) } },
                 onOpenStreetPhoto = { place, photo -> navController.open(StreetPhotoDestination(place, photo)) },
                 offline = offline,
@@ -490,6 +504,58 @@ private fun AppNavigation(
                         ?.value
                         ?.let(::notesWaitingSummary),
                 onOpenNotesWaiting = { navController.open(NotesWaitingDestination) },
+                onOpenExperimental = { navController.open(ExperimentalDestination) },
+            )
+        }
+        composable<ExperimentalDestination> {
+            val scope = rememberCoroutineScope()
+            val waiting =
+                writes
+                    ?.controller
+                    ?.own
+                    ?.collectAsStateWithLifecycle()
+                    ?.value
+                    ?.pending ?: 0
+            val grant = typedPostsGrant(accountState)
+            var dialog by remember { mutableStateOf<SignInAgainDialog?>(null) }
+            val signInAgain: () -> Unit = {
+                if (waiting > 0) {
+                    dialog = SignInAgainDialog.AfterWaiting(waiting)
+                } else if (account != null) {
+                    scope.launch {
+                        // The account queue checks the outbox again: a sign-out drops what waits in it.
+                        when (val result = account.controller.signInAgain { writes?.controller.writesWaiting() }) {
+                            is SignInAgain.Started -> {
+                                navController.open(AccountDestination)
+                                if (account.ring.isInstalled()) account.ring.open(result.link)
+                            }
+
+                            SignInAgain.NotRevoked -> {
+                                navController.open(AccountDestination)
+                            }
+
+                            SignInAgain.WritesWaiting -> {
+                                dialog = SignInAgainDialog.AfterWaiting(maxOf(waiting, 1))
+                            }
+
+                            SignInAgain.NotSignedIn -> {}
+                        }
+                    }
+                }
+            }
+            ExperimentalScreen(
+                settings = settings,
+                grant = grant,
+                onTypedPostsChange = { on ->
+                    update { it.copy(typedPosts = on) }
+                    if (on && grant == TypedPostsGrant.NotAllowed) {
+                        dialog = if (waiting > 0) SignInAgainDialog.AfterWaiting(waiting) else SignInAgainDialog.Offer
+                    }
+                },
+                onSignInAgain = signInAgain,
+                onBack = back,
+                dialog = dialog,
+                onDialogDone = { dialog = null },
             )
         }
         if (offline != null) {
@@ -581,6 +647,25 @@ private fun AppNavigation(
                         PostRoute(writes.controller, target, onClose = back)
                     }
 
+                    // Switched off meanwhile (a sign-in first that ended after it): no typed post page.
+                    WriteIntent.TypedPost -> {
+                        if (!settings.typedPosts) {
+                            LaunchedEffect(Unit) { navController.popBackStack() }
+                        } else {
+                            TypedPostRoute(
+                                writes = writes.controller,
+                                target = target,
+                                grant = typedPostsGrant(accountState),
+                                onSignInAgain = {
+                                    navController.popBackStack(MapDestination, inclusive = false)
+                                    navController.open(SettingsDestination)
+                                    navController.open(ExperimentalDestination)
+                                },
+                                onClose = back,
+                            )
+                        }
+                    }
+
                     WriteIntent.Photo -> {
                         writes.photos?.let { PhotoRoute(writes.controller, it, settings, target, onClose = back) }
                     }
@@ -653,3 +738,11 @@ private fun AppNavigation(
         }
     }
 }
+
+/** Whether the signed-in user's sign-in lets the app write typed posts, for the Experimental page and the typed post page. */
+internal fun typedPostsGrant(state: AccountState?): TypedPostsGrant =
+    when ((state as? AccountState.SignedIn)?.takeUnless { it.signingOut }?.typedPostsGranted) {
+        true -> TypedPostsGrant.Allowed
+        false -> TypedPostsGrant.NotAllowed
+        null -> TypedPostsGrant.Unknown
+    }

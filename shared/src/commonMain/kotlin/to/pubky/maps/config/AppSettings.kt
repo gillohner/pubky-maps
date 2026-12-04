@@ -153,6 +153,11 @@ data class AppSettings(
     val streetPhotosLayer: Boolean = false,
     /** Light or dark for the app and its map; follows the phone until the user picks one in Settings. */
     val theme: ThemeChoice = ThemeChoice.System,
+    /**
+     * Typed posts (experimental): place pages offer them and the sign-in asks for their folder. Off
+     * until the user turns it on in Settings > Experimental.
+     */
+    val typedPosts: Boolean = false,
 ) {
     companion object {
         /**

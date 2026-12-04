@@ -5,7 +5,9 @@ homeserver, and builds the social objects the app writes about places: tags, rev
 lists and saved places. Kotlin calls it through UniFFI (package `to.pubky.maps.core`).
 
 It bundles the `pubky` SDK (0.18), `pubky-social-specs` (1.0.0-rc.2) and the workspace's
-`map-links` crate. Object ids, paths and validation come from the specs crate.
+`map-links` crate. Object ids, paths and validation come from the specs crate. Typed posts
+(experimental) come from the namespaced-posts fork of the specs, a second crate renamed
+`pubky-social-specs-maps` and pinned by commit; nothing else uses it.
 
 ## API in short
 
@@ -88,11 +90,26 @@ It bundles the `pubky` SDK (0.18), `pubky-social-specs` (1.0.0-rc.2) and the wor
   `buildCollection`, `buildList` with `private`, `buildBookmark`) return the same objects without
   the network, with their ids minted, so the app can queue them and `put` them later to the same
   path.
+- Typed posts (experimental, `maps` posts under `/pub/maps/v1/posts/`): `buildTypedPost(author,
+  place, draft)` builds one of the five kinds (`TypedPostDraft`: paid, condition, found, access,
+  review) about the place link (normalised as for tags), its id minted, for the outbox;
+  `putTypedPost(path, json)` writes it, refused with `Validation` when the grant lacks
+  `/pub/maps/v1/posts/`; `deleteTypedPost(uri)` deletes every version of one of the user's posts;
+  `listTypedPosts(limit)` reads the user's newest (at most 500), newest first, each checked by the
+  specs (`readTypedPost(versionUri, bytes)` does the same for one stored version).
+  `foundSpotUri` gives the place link a find gets (the place's own link, only an OpenStreetMap
+  way or relation, its point rounded to about 1 km with `;u=1000`, or the exact point),
+  `conditionDefaultLifetimeMs` a condition's default expiry, and `grantsTypedPosts(capabilities)`
+  whether a session may write them. `putTypedPost` also reads the path and body back as one valid
+  typed post of the user before writing.
+  `startSignInFor(true)` also asks for `/pub/maps/v1/posts/:rw` (`requestedCapabilitiesFor`);
+  `startSignIn()` is `startSignInFor(false)`.
 - Errors: one `CoreException` with the cases `Network`, `Auth`, `NotSignedIn`, `NotFound`,
   `Validation`, `RateLimited`, `Server`, `Cancelled` and `Internal`.
 
 The sign-in asks for `/pub/social/v1/{tags,posts,files}/`, `/priv/social/v1/{bookmarks,posts}/`
-and the app folder `/priv/pubky.maps/`, all read-write. `/priv` is alpha in Pubky: the
+and the app folder `/priv/pubky.maps/`, all read-write, and with typed posts on
+`/pub/maps/v1/posts/` too. `/priv` is alpha in Pubky: the
 homeserver operator can read it.
 
 ## Build and test

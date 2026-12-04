@@ -3179,9 +3179,9 @@ dependencies = [
 
 [[package]]
 name = "pin-project-lite"
-version = "0.2.18"
+version = "0.2.19"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c938015719552d665fd0553b90d96cd7ff58e83e4c061ca99e6bb78865a72752"
+checksum = "f120c8d5021b34abd2f2ffd7ee96687cbcd6c54a3e68d86b6169f4a5cd480ffe"
 
 [[package]]
 name = "pkarr"
@@ -3672,7 +3672,8 @@ dependencies = [
  "base64 0.22.1",
  "map-links",
  "pubky 0.18.0",
- "pubky-social-specs",
+ "pubky-social-specs 1.0.0",
+ "pubky-social-specs 1.0.0-rc.2",
  "pubky-testnet",
  "rand 0.9.5",
  "reqwest",
@@ -3699,6 +3700,22 @@ dependencies = [
  "js-sys",
  "mime",
  "pubky 0.10.0",
+ "serde",
+ "serde_json",
+ "url",
+ "wasm-bindgen",
+]
+
+[[package]]
+name = "pubky-social-specs"
+version = "1.0.0"
+source = "git+https://github.com/gillohner/pubky-app-specs?rev=2e11090a740d979f97dd6b5f391c5f84c6c32a06#2e11090a740d979f97dd6b5f391c5f84c6c32a06"
+dependencies = [
+ "base32",
+ "base64 0.22.1",
+ "blake3",
+ "js-sys",
+ "mime",
  "serde",
  "serde_json",
  "url",

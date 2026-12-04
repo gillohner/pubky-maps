@@ -120,6 +120,22 @@ sealed interface WriteOp {
         val json: String,
     ) : WriteOp
 
+    /**
+     * A typed post (experimental) built when the user wrote it: a `maps` post under
+     * `/pub/maps/v1/posts/` ([path], [uri], [json] from the core's builder), sent like a post.
+     */
+    @Serializable
+    @SerialName("typed_post")
+    data class TypedPost(
+        override val place: String,
+        val draft: TypedDraft,
+        /** When the user wrote it, epoch ms. */
+        val at: Long,
+        val path: String,
+        val uri: String,
+        val json: String,
+    ) : WriteOp
+
     @Serializable
     @SerialName("save")
     data class Save(
@@ -179,7 +195,7 @@ data class WriteTarget(
 )
 
 /** What the user wanted to do when the app asked them to sign in first. */
-enum class WriteIntent { Save, Tag, Post, Photo, AddToList }
+enum class WriteIntent { Save, Tag, Post, Photo, AddToList, TypedPost }
 
 /** A write that waits for the user to sign in. */
 data class SignInFirst(

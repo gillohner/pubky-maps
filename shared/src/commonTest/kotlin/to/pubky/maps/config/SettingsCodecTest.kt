@@ -18,7 +18,7 @@ class SettingsCodecTest {
             .withServerRemoved(Service.PkarrRelay, "https://pkarr.pubky.org")
             .withStorage(DataKind.CheckIns, StorageChoice.Public)
             .withOpenIn(OpenInApp.Waze, false)
-            .copy(followLocalRules = false, voiceGuidance = false, streetPhotosLayer = true, theme = ThemeChoice.Dark)
+            .copy(followLocalRules = false, voiceGuidance = false, streetPhotosLayer = true, theme = ThemeChoice.Dark, typedPosts = true)
 
     private fun assertAdded(result: AppSettings.AddServerResult) = (result as AppSettings.AddServerResult.Added).settings
 
@@ -67,6 +67,15 @@ class SettingsCodecTest {
     fun theStreetPhotoLayerIsOffUntilTheUserTurnsItOn() {
         assertFalse(codec.decode("{}").streetPhotosLayer)
         assertTrue(codec.decode("""{"schemaVersion": $SETTINGS_SCHEMA_VERSION, "streetPhotosLayer": true}""").streetPhotosLayer)
+    }
+
+    @Test
+    fun typedPostsAreOffUntilTheUserTurnsThemOnAndTheFileIsAsBeforeWhileOff() {
+        assertFalse(codec.decode("{}").typedPosts)
+        assertFalse("typedPosts" in codec.encode(AppSettings()), "off: no new member in the file")
+        assertTrue("\"typedPosts\": true" in codec.encode(AppSettings(typedPosts = true)))
+        assertTrue(codec.decode("""{"schemaVersion": $SETTINGS_SCHEMA_VERSION, "typedPosts": true}""").typedPosts)
+        assertFalse(AppSettings.afterLostFile().typedPosts, "a lost file never turns an experiment on")
     }
 
     @Test

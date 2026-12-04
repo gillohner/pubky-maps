@@ -82,6 +82,8 @@ data class OwnData(
     /** The take of the account this is for; null while the account is not known yet (at start). */
     val take: AccountTake? = null,
     val posts: List<OwnPost> = emptyList(),
+    /** Typed posts (experimental) written on this phone: waiting, or sent in this run. */
+    val typedPosts: List<OwnTypedPost> = emptyList(),
     /** Writes waiting to be sent. */
     val pending: Int = 0,
     /** Writes wait: the last attempt to send failed for lack of a connection (or [busy]). */
@@ -116,6 +118,7 @@ data class OwnData(
             posts = posts.filter { it.photoFile == null },
             photos = posts.filter { it.photoFile != null },
             allLists = lists.map { it.uri }.toSet(),
+            typedPosts = typedPosts.filter { it.place in links }.sortedByDescending { it.at },
         )
     }
 }
@@ -132,6 +135,8 @@ data class OwnPlace(
     val photos: List<OwnPost>,
     /** Every list of the user's that is known, holding the place or not. */
     val allLists: Set<String> = emptySet(),
+    /** Typed posts (experimental) written about it on this phone, newest first. */
+    val typedPosts: List<OwnTypedPost> = emptyList(),
 ) {
     val isSaved: Boolean get() = saved.isNotEmpty()
     val labels: Set<String>? get() = tags?.map { it.label }?.toSet()
@@ -189,6 +194,7 @@ internal fun ownData(
     val saved = LinkedHashMap<String, SavedEntry>()
     val ownLists = LinkedHashMap<String, OwnList>()
     val posts = mutableListOf<OwnPost>()
+    val typedPosts = mutableListOf<OwnTypedPost>()
     val named = labels.mapKeys { normalize(it.key) }
     phone.saved.forEach {
         val place = normalize(it.place)
@@ -224,6 +230,10 @@ internal fun ownData(
                     posts += OwnPost(normalize(op.place), op.caption.orEmpty(), op.at, done.uri, photoFile = op.file)
                 }
 
+                op is WriteOp.TypedPost -> {
+                    typedPosts += OwnTypedPost(normalize(op.place), op.draft.kind, op.draft.summary(), op.at, done.uri)
+                }
+
                 // Lists sent are stored as the homeserver returned them (in [lists]).
                 op is WriteOp.CreateList || op is WriteOp.EditList -> {}
 
@@ -234,9 +244,22 @@ internal fun ownData(
         }
         queue.forEach { (_, op) ->
             when (op) {
-                is WriteOp.Post -> posts += OwnPost(normalize(op.place), op.text, op.at, uri = null)
-                is WriteOp.Photo -> posts += OwnPost(normalize(op.place), op.caption.orEmpty(), op.at, uri = null, photoFile = op.file)
-                else -> apply(op, pending = true, tags, saved, ownLists, named, points, summaries, normalize)
+                is WriteOp.Post -> {
+                    posts += OwnPost(normalize(op.place), op.text, op.at, uri = null)
+                }
+
+                is WriteOp.Photo -> {
+                    posts += OwnPost(normalize(op.place), op.caption.orEmpty(), op.at, uri = null, photoFile = op.file)
+                }
+
+                is WriteOp.TypedPost -> {
+                    typedPosts +=
+                        OwnTypedPost(normalize(op.place), op.draft.kind, op.draft.summary(), op.at, uri = null)
+                }
+
+                else -> {
+                    apply(op, pending = true, tags, saved, ownLists, named, points, summaries, normalize)
+                }
             }
         }
     }
@@ -251,6 +274,7 @@ internal fun ownData(
                 .sortedBy { (it.name ?: it.place).lowercase() },
         lists = ownLists.values.toList(),
         posts = posts.sortedByDescending { it.at },
+        typedPosts = typedPosts.sortedByDescending { it.at },
         pending = if (signedIn) queue.size else 0,
         names =
             phone.saved.mapNotNull { saved -> saved.name?.let { normalize(saved.place) to it } }.toMap() +
@@ -314,7 +338,7 @@ private fun apply(
             lists[op.list] = list.copy(items = items, pending = list.pending || pending)
         }
 
-        is WriteOp.Post, is WriteOp.Photo -> {}
+        is WriteOp.Post, is WriteOp.Photo, is WriteOp.TypedPost -> {}
     }
 }
 

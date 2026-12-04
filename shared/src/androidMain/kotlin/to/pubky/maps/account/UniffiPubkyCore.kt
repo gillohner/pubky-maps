@@ -14,6 +14,7 @@ import to.pubky.maps.core.SecretValue
 import to.pubky.maps.core.SessionInfo
 import to.pubky.maps.core.SignInEvent
 import to.pubky.maps.core.defaultCoreConfig
+import to.pubky.maps.core.grantsTypedPosts
 import to.pubky.maps.core.parseAuthCallback
 import to.pubky.maps.core.use
 import kotlin.time.Duration
@@ -55,7 +56,11 @@ suspend fun createUniffiPubkyCore(core: suspend () -> PubkyMapsCore): PubkyCore 
 class UniffiPubkyCore(
     private val core: PubkyMapsCore,
 ) : PubkyCore {
-    override fun startSignIn(): SignInLink = mapped { core.startSignIn().toLink() }
+    override fun startSignIn(typedPosts: Boolean): SignInLink =
+        mapped {
+            // Off: the call of before typed posts existed, so the request is the same as then.
+            (if (typedPosts) core.startSignInFor(true) else core.startSignIn()).toLink()
+        }
 
     override fun resumeSignIn(pendingState: String): SignInLink =
         mapped { SecretValue(pendingState).use { core.resumeSignIn(it).toLink() } }
@@ -144,7 +149,8 @@ private fun AuthRequest.toLink(): SignInLink =
         )
     }
 
-private fun SessionInfo.toSession() = AccountSession(publicKey = publicKey, homeserver = homeserver)
+private fun SessionInfo.toSession() =
+    AccountSession(publicKey = publicKey, homeserver = homeserver, typedPosts = grantsTypedPosts(capabilities))
 
 /** Runs a core call with its errors as [CoreFailure]. */
 internal inline fun <T> mapped(call: () -> T): T =

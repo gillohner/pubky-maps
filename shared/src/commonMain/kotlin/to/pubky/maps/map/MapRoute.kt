@@ -194,6 +194,8 @@ fun MapRoute(
     onWrite: (WriteTarget, WriteIntent) -> Unit = { _, _ -> },
     /** Opens the Saved screen; null where there is none. */
     onOpenSaved: (() -> Unit)? = null,
+    /** Settings > Experimental's typed posts switch: place pages offer typed posts only while it is on. */
+    typedPosts: Boolean = false,
     /** Opens a note to OpenStreetMap about a place; null where notes are not available. */
     onReportProblem: ((NoteTarget) -> Unit)? = null,
     /** Opens a place's street-level photo (its id) in the photo viewer, the place's point first. */
@@ -713,6 +715,7 @@ fun MapRoute(
                 directionsUi,
                 onReportProblem,
                 onOpenStreetPhoto,
+                typedPosts,
             ) {
                 sheetMoved = true
             }
@@ -1294,6 +1297,7 @@ private fun rememberPlacePage(
     directions: DirectionsUi?,
     onReportProblem: ((NoteTarget) -> Unit)?,
     onOpenStreetPhoto: (GeoPoint, String) -> Unit,
+    typedPosts: Boolean,
     onSheetMoved: () -> Unit,
 ): PlacePageSlot? {
     LaunchedEffect(shown?.place) {
@@ -1355,7 +1359,14 @@ private fun rememberPlacePage(
             onOpenIn = { openIn?.open?.invoke(it) },
             onOpenLink = rememberSafeLinkOpener(),
             onLoadMorePosts = places.pages::loadMorePosts,
-            writes = if (writes != null && own != null) placeWriteActions(page, own, writes, onWrite, publicTagsExplained) else null,
+            writes =
+                if (writes != null &&
+                    own != null
+                ) {
+                    placeWriteActions(page, own, writes, onWrite, publicTagsExplained, typedPosts)
+                } else {
+                    null
+                },
             onDirections =
                 startDirections?.let { start -> directionsAction(start, shown.place, page.place.point ?: page.card?.point) },
             directions = directions?.takeIf { it.directions.placeUri == shown.place.uri },
@@ -1469,6 +1480,7 @@ internal fun placeWriteActions(
     writes: WriteController,
     onWrite: (WriteTarget, WriteIntent) -> Unit,
     publicTagsExplained: Boolean,
+    typedPosts: Boolean = false,
 ): PlaceWriteActions {
     val links = ownLinks(page, writes)
     val ownPlace = own.forPlace(links)
@@ -1508,6 +1520,7 @@ internal fun placeWriteActions(
         onPublicTagsExplained = writes::markPublicTagsExplained,
         waiting = own.offline,
         busy = own.busy,
+        onTypedPost = if (typedPosts) ({ open(WriteIntent.TypedPost) }) else null,
     )
 }
 

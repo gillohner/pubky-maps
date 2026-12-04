@@ -216,7 +216,11 @@ class PubkyMapsApplication : Application() {
         // services' client and server list, one set of answers for both, kept with the account cache.
         val cacheDriver = accountCacheDriver(this)
         val webPages = androidWebPagePlaces(SqlNotPlacePages(cacheDriver)) { places.data }
-        account = startAccount(this, scope, serviceHealth, core, cacheDriver, webPages)
+        account =
+            startAccount(this, scope, serviceHealth, core, cacheDriver, webPages) {
+                // Not read yet: off, so the sign-in asks for what it asked for before typed posts.
+                settingsRepository.settings.value?.typedPosts == true
+            }
         writes =
             androidWriteController(
                 context = this,

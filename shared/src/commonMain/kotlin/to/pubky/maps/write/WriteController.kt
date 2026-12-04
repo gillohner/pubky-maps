@@ -341,7 +341,7 @@ class WriteController(
         return when (intent) {
             WriteIntent.Save -> settings().storage(DataKind.SavedPlaces) != StorageChoice.PhoneOnly
             WriteIntent.AddToList -> settings().storage(DataKind.Lists) != StorageChoice.PhoneOnly
-            WriteIntent.Tag, WriteIntent.Post, WriteIntent.Photo -> true
+            WriteIntent.Tag, WriteIntent.Post, WriteIntent.Photo, WriteIntent.TypedPost -> true
         }
     }
 
@@ -418,6 +418,20 @@ class WriteController(
         val trimmed = frozenTrim(text)
         val built = build { core, author -> core.buildPost(author, target.uri, trimmed) } ?: return@enqueue
         add(target, WriteOp.Post(target.uri, trimmed, now(), built.path, built.uri, built.json))
+        send()
+    }
+
+    /**
+     * Posts a typed post (experimental) about the place: built now by the core, queued and sent like a
+     * post. A `found` post's spot is in [draft] ([FoundWhere]).
+     */
+    fun typedPost(
+        target: WriteTarget,
+        draft: TypedDraft,
+    ) = enqueue {
+        val trimmed = draft.trimmed()
+        val built = build { core, author -> core.buildTypedPost(author, target.uri, trimmed) } ?: return@enqueue
+        add(target, WriteOp.TypedPost(target.uri, trimmed, now(), built.path, built.uri, built.json))
         send()
     }
 
@@ -860,6 +874,11 @@ class WriteController(
                 op.uri
             }
 
+            is WriteOp.TypedPost -> {
+                core.putTypedPost(op.path, op.json)
+                op.uri
+            }
+
             // The file first, then the post that attaches it.
             is WriteOp.Photo -> {
                 val bytes = io { files.read(op.file) } ?: throw CoreFailure.Other("the photo is no longer on this phone")
@@ -991,7 +1010,7 @@ class WriteController(
                 }
             }
 
-            is WriteOp.Post, is WriteOp.Photo -> {}
+            is WriteOp.Post, is WriteOp.Photo, is WriteOp.TypedPost -> {}
         }
         confirmed = confirmed + Confirmed(op, at, uri = result as? String)
     }
@@ -1267,6 +1286,7 @@ internal fun failedText(
             is WriteOp.Tag -> "add the tag “${op.label}”"
             is WriteOp.Untag -> "remove the tag “${op.label}”"
             is WriteOp.Post -> "post your text"
+            is WriteOp.TypedPost -> "post “${op.draft.summary().shortened()}”"
             is WriteOp.Photo -> "post your photo"
             is WriteOp.Save -> "bookmark the place"
             is WriteOp.Unsave -> "remove the bookmark"
@@ -1275,3 +1295,13 @@ internal fun failedText(
         }
     return "Couldn't $what" + (reason?.let { ": $it" } ?: ".")
 }
+
+/** [this] cut to 60 characters with "…", for a message that names what failed. */
+private fun String.shortened(): String = if (length <= 60) this else take(59).trimEnd() + "…"
+
+/**
+ * Whether writes wait in the outbox, for a sign-out that would drop them (signing in again for typed
+ * posts): null while this controller has not read the outbox yet, which refuses; no controller at all
+ * (no writes in this build) means nothing waits.
+ */
+fun WriteController?.writesWaiting(): Boolean? = if (this == null) false else waiting.value
