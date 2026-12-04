@@ -186,16 +186,20 @@ internal fun statusText(map: OfflineMap): String {
                 (status.retrying?.let { "\nTrying again: $it" } ?: "")
         }
 
+        // A paused or stopped download names what it takes on the phone, as Google Maps' and OsmAnd's
+        // lists do: it takes room too, and deleting it is what frees it. A pause changes only the first
+        // word of the download's line. A paused update names none: MapLibre counts only the new
+        // release's tiles fetched so far, while the old release's are still on the phone.
         is OfflineMapStatus.Paused -> {
             if (status.update) {
                 "Update paused. Until it finishes, parts of this map may not show without a connection."
             } else {
-                "Paused at ${status.percent}%"
+                "Paused · ${status.percent}% · $size"
             }
         }
 
         OfflineMapStatus.TooLarge -> {
-            "Stopped: this area has more map data than one download may take. Delete it and download a smaller area."
+            "Stopped · $size\nThis area has more map data than one download may take. Delete it and download a smaller area."
         }
     }
 }

@@ -31,7 +31,9 @@ The picker refuses a larger area, and a download that grows past the limit stops
 
 ## The list of areas
 
-- Each area shows its progress and size. Progress shows at most 99 % until the area reads "Ready".
+- Each area shows its progress and what it takes on the phone, also while its download is paused
+  or stopped ("Paused · 64% · 9.1 MB"); a paused update names no size. Progress shows at most 99 %
+  until the area reads "Ready".
 - A download that was paused, or that was running when the app was closed, resumes from where it
   stopped. Its bar stays where it stopped. A paused update shows no bar, as MapLibre may count it
   complete.

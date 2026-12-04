@@ -1406,10 +1406,16 @@ class OfflineMapsTest {
             "Downloading · 42% · 6.3\u00A0MB\nTrying again: No connection",
             text(OfflineMapStatus.Downloading(42, "No connection")),
         )
-        assertEquals("Paused at 64%", text(OfflineMapStatus.Paused(64)))
+        // A paused or stopped download names what it takes on the phone too; a pause changes only the first word.
+        assertEquals("Paused · 64% · 6.3\u00A0MB", text(OfflineMapStatus.Paused(64)))
+        // A paused update names no size: MapLibre counts only the new release's tiles fetched so far.
         assertEquals(
             "Update paused. Until it finishes, parts of this map may not show without a connection.",
             text(OfflineMapStatus.Paused(64, update = true)),
+        )
+        assertEquals(
+            "Stopped · 49.8\u00A0MB\nThis area has more map data than one download may take. Delete it and download a smaller area.",
+            text(OfflineMapStatus.TooLarge, bytes = 49_800_000),
         )
         val two = OfflineMapsState.Ready(List(2) { OfflineMap("$it", "Map", 1, OfflineMapStatus.Ready, 0) })
         assertEquals("2 areas on this phone.", offlineMapsSummary(two))
