@@ -217,12 +217,16 @@ class PlacePageController(
     private fun needsLocality(place: PlaceRef): Boolean =
         localities != null && place.point != null && place.pinned && place.address == null && place.locality == null
 
-    /** The OSM details the offline areas keep for the element of a place whose card has none. */
-    private suspend fun loadDetails(place: PlaceRef) {
-        val details = details ?: return
-        val osm = place.osm ?: return
-        val kept = withContext(io) { runCatching { details.detailsOf(osm) }.getOrNull() } ?: return
-        update(place) { it.copy(keptDetails = kept) }
+    /**
+     * The OSM details the offline areas keep for the element of a place whose card has none. Read before
+     * the update that shows the card (or ends its loading), and set in it: the header holds the hours
+     * line while the card loads ([holdsHoursLine]), and kept hours that came one update later would
+     * take that line away and bring it back, raising the sheet's lowest stop after all.
+     */
+    private suspend fun keptDetailsOf(place: PlaceRef): KeptDetails? {
+        val details = details ?: return null
+        val osm = place.osm ?: return null
+        return withContext(io) { runCatching { details.detailsOf(osm) }.getOrNull() }
     }
 
     private suspend fun load(place: PlaceRef) {
@@ -240,11 +244,17 @@ class PlacePageController(
         // After the cache, so a saved street address is not replaced by the district and town for a moment;
         // marked in the same update, so the page never looks settled without them (a save keeps its summary).
         val lookUpLocality = cached?.card?.address == null && needsLocality(place)
+        // A cached card without OSM details shows with the ones the offline areas keep before Pinakes is
+        // asked again: the page is then laid out as it stays, instead of the kept rows arriving above
+        // the coordinates when Pinakes answers.
+        val keptFirst = cached?.card != null && cached.card.osmDetails() == null
+        val keptEarly = if (keptFirst) keptDetailsOf(place) else null
         if (cached != null) {
             update(place) {
                 it.copy(
                     localityLoading = lookUpLocality,
                     card = cached.card,
+                    keptDetails = keptEarly ?: it.keptDetails,
                     social = cached.social,
                     people = cached.people.associateBy { p -> p.id },
                     posts = cached.posts,
@@ -259,24 +269,15 @@ class PlacePageController(
             if (cached == null) update(place) { it.copy(localityLoading = true) }
             localityJob = scope.launch { loadLocality(place) }
         }
-        // A cached card without OSM details shows with the ones the offline areas keep before Pinakes is
-        // asked again: the page is then laid out as it stays, instead of the kept rows arriving above
-        // the coordinates when Pinakes answers.
-        val keptFirst = cached?.card != null && cached.card.osmDetails() == null
-        if (keptFirst) loadDetails(place)
-        val card =
-            when (val answer = data.card(listOfNotNull(place.uri, place.osm?.url))) {
-                is SourceAnswer.Answered -> {
-                    update(place) { it.copy(card = answer.value, loading = it.loading - PlacePart.Card) }
-                    answer.value
-                }
-
-                SourceAnswer.Unreachable -> {
-                    update(place) { it.copy(loading = it.loading - PlacePart.Card, failed = it.failed + PlacePart.Card) }
-                    cached?.card
-                }
-            }
-        if (card.osmDetails() == null && !keptFirst) loadDetails(place)
+        val answer = data.card(listOfNotNull(place.uri, place.osm?.url))
+        val card = if (answer is SourceAnswer.Answered) answer.value else cached?.card
+        val kept = if (card.osmDetails() == null && !keptFirst) keptDetailsOf(place) else null
+        update(place) {
+            when (answer) {
+                is SourceAnswer.Answered -> it.copy(card = answer.value, loading = it.loading - PlacePart.Card)
+                SourceAnswer.Unreachable -> it.copy(loading = it.loading - PlacePart.Card, failed = it.failed + PlacePart.Card)
+            }.copy(keptDetails = kept ?: it.keptDetails)
+        }
         coroutineScope {
             launch { loadSocial(place, card, viewer) }
             launch { loadLists(place, card, viewer) }

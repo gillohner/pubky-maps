@@ -73,6 +73,68 @@ fun PlacePageState.detailText(provider: LinkProvider?): String? {
 }
 
 /**
+ * Whether the header holds the opening-hours line while the card loads: the card of an OpenStreetMap
+ * element may bring its hours, and a line that appeared only then would raise the sheet's lowest stop
+ * under the finger reaching for an action. Not when the hours are already shown (the offline areas
+ * keep them), nor for a public transport stop (its departures say when it is served), nor for a town,
+ * district, street, address, building or natural feature found by search (OSM gives them no hours),
+ * nor for a place with no OSM element (a link's point, a Pubky place), whose card seldom has hours; a
+ * dropped pin asks for no card. A card with no hours takes the line away, so that header gets one
+ * line shorter.
+ */
+val PlacePageState.holdsHoursLine: Boolean
+    get() =
+        cardLoading && place.osm != null && osm?.openingHours == null && !hasNoHours(place) &&
+            !isTransitStop(cardCategory = null, cardTypes = emptyList(), category = place.category)
+
+/**
+ * Whether [place] is a kind OSM gives no opening hours: an area, a street, an address, a building or
+ * a natural feature ([NO_HOURS_CATEGORIES]), or a Photon answer with no category, which [categoryOf]
+ * gives only an administrative boundary (a municipality, a district, a canton).
+ */
+private fun hasNoHours(place: PlaceRef): Boolean =
+    place.category in NO_HOURS_CATEGORIES || (place.source == PlaceSource.Photon && place.category == null)
+
+/**
+ * What search and the map call a place that has no opening hours, in [categoryOf]'s words: the
+ * `place=*` areas (from a country to a hamlet, a square or a house address), a street, a building
+ * where an address search finds it (`building=yes`, `apartments`, `house`, ...), a natural feature
+ * (`natural=*` peaks, lakes, woods, ..., also the offline map's peak and water labels; `waterway=*`
+ * rivers, streams, waterfalls; a mountain pass, a forest; Pinakes' landforms and bodies of water),
+ * and the area Pinakes names a boundary Photon gave no category. A cave entrance and a hot spring are
+ * left out: a show cave and a thermal bath keep hours.
+ */
+private val NO_HOURS_CATEGORIES: Set<String> =
+    (
+        (
+            "continent country state region province district county subdistrict municipality city borough suburb " +
+                "quarter neighbourhood city_block plot town village hamlet isolated_dwelling farm allotments square " +
+                "locality island islet archipelago house"
+        ).split(' ').mapNotNull { categoryOf("place", it, photonType = null) } +
+            (
+                "yes apartments residential house detached semidetached_house terrace bungalow dormitory cabin hut " +
+                    "garage garages shed commercial industrial construction"
+            ).split(' ').mapNotNull { categoryOf("building", it, photonType = "house") } +
+            (
+                "peak volcano hill mountain_range ridge arete saddle cliff rock stone scree valley glacier bay cape " +
+                    "strait beach sand coastline water lake sea ocean river wood tree tree_row scrub heath grassland " +
+                    "wetland spring bare_rock peninsula plateau gorge dune reef shoal fell"
+            ).split(' ').mapNotNull { categoryOf("natural", it, photonType = null) } +
+            "river stream brook canal waterfall rapids dam weir"
+                .split(' ')
+                .mapNotNull { categoryOf("waterway", it, photonType = null) } +
+            (
+                "AdministrativeArea Landform Mountain BodyOfWater LakeBodyOfWater RiverBodyOfWater SeaBodyOfWater " +
+                    "OceanBodyOfWater Pond Reservoir"
+            ).split(' ').mapNotNull(::schemaTypeLabel) +
+            listOfNotNull(
+                categoryOf("highway", "residential", photonType = "street"),
+                categoryOf("mountain_pass", "yes", photonType = null),
+                categoryOf("landuse", "forest", photonType = null),
+            )
+    ).toSet()
+
+/**
  * The place's coordinates as the Details section shows and copies them ("47.37786, 8.54032"); null when
  * the page has no point that is the place (a map view, a search near a point).
  */

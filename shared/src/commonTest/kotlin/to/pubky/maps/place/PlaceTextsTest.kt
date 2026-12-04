@@ -5,6 +5,8 @@ import kotlinx.datetime.LocalDateTime
 import kotlinx.datetime.LocalTime
 import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.links.LinkProvider
+import to.pubky.maps.links.OsmId
+import to.pubky.maps.links.OsmType
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -115,6 +117,61 @@ class PlaceTextsTest {
         assertNull(PlacePageState(pin).detailText(provider = null))
         // A card that failed leaves the coordinates to Details.
         assertNull(loading.copy(loading = loading.loading - PlacePart.Card, failed = setOf(PlacePart.Card)).detailText(provider = null))
+    }
+
+    @Test
+    fun whileTheCardOfAnOsmPlaceLoadsTheHeaderHoldsTheHoursLine() {
+        val node = OsmId(OsmType.Node, 270803095)
+        val tapped = PlaceRef(node.url, "Conditorei Schober", GeoPoint(47.37, 8.54), node, PlaceSource.Map)
+        val loading = PlacePageState(tapped)
+        assertTrue(loading.holdsHoursLine)
+        // Hours the offline areas keep are shown already: nothing to hold.
+        val kept = KeptDetails(mapOf("opening_hours" to "Mo-Su 09:00-18:00"), fetchedAt = 0)
+        assertFalse(loading.copy(keptDetails = kept).holdsHoursLine)
+        // Kept details without hours still leave the card to bring them.
+        assertTrue(loading.copy(keptDetails = kept.copy(facts = mapOf("phone" to "+41 44 251 80 60"))).holdsHoursLine)
+        // Once the card is in or has failed, the line is the hours or nothing.
+        assertFalse(loading.copy(loading = loading.loading - PlacePart.Card).holdsHoursLine)
+        assertFalse(loading.copy(loading = loading.loading - PlacePart.Card, failed = setOf(PlacePart.Card)).holdsHoursLine)
+        // A stop tapped on the map: its departures say when it is served.
+        assertFalse(PlacePageState(tapped.copy(category = "Tram stop")).holdsHoursLine)
+        assertTrue(PlacePageState(tapped.copy(category = "Café")).holdsHoursLine)
+        // A town, a district, a street, an address or a building found by search: OSM gives them no hours.
+        val noHours = listOf("City", "Town", "Suburb", "Neighbourhood", "Street", "House", "Building", "Apartments", "Administrative area")
+        for (category in noHours) {
+            assertFalse(PlacePageState(tapped.copy(category = category, source = PlaceSource.Photon)).holdsHoursLine, category)
+        }
+        assertTrue(PlacePageState(tapped.copy(category = "Café", source = PlaceSource.Photon)).holdsHoursLine)
+        // A natural feature, as Photon ("Peak", "River"), the offline map's labels ("Lake") or Pinakes
+        // ("Mountain", "Lake body of water") name it: OSM gives it no hours either.
+        val natural =
+            listOf(
+                "Peak",
+                "Glacier",
+                "Water",
+                "Lake",
+                "River",
+                "Waterfall",
+                "Wood",
+                "Forest",
+                "Mountain pass",
+                "Mountain",
+                "Lake body of water",
+            )
+        for (category in natural) {
+            assertFalse(PlacePageState(tapped.copy(category = category, source = PlaceSource.Photon)).holdsHoursLine, category)
+        }
+        // A show cave and a thermal bath keep hours.
+        for (category in listOf("Cave entrance", "Hot spring")) {
+            assertTrue(PlacePageState(tapped.copy(category = category, source = PlaceSource.Photon)).holdsHoursLine, category)
+        }
+        // A municipality Photon answers as a boundary, which has no category.
+        assertFalse(PlacePageState(tapped.copy(category = null, source = PlaceSource.Photon)).holdsHoursLine)
+        // A point of interest tapped on the map whose tile names no kind may still have hours.
+        assertTrue(PlacePageState(tapped.copy(category = null)).holdsHoursLine)
+        // A place with no OSM element, and a dropped pin, which asks for no card.
+        assertFalse(PlacePageState(tapped.copy(osm = null)).holdsHoursLine)
+        assertFalse(PlacePageState(tapped.copy(osm = null, source = PlaceSource.Coordinates), loading = emptySet()).holdsHoursLine)
     }
 
     @Test
