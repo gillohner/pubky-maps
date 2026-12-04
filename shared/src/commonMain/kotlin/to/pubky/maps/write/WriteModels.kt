@@ -136,6 +136,14 @@ sealed interface WriteOp {
         val json: String,
     ) : WriteOp
 
+    /** Deletes the user's typed post [uri] (every version of it). */
+    @Serializable
+    @SerialName("typed_post_delete")
+    data class DeleteTypedPost(
+        override val place: String,
+        val uri: String,
+    ) : WriteOp
+
     @Serializable
     @SerialName("save")
     data class Save(

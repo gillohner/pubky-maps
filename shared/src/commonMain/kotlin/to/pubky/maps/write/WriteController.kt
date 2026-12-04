@@ -435,6 +435,14 @@ class WriteController(
         send()
     }
 
+    /** Deletes the user's typed post [uri] about the place, through the outbox like the other writes. */
+    fun deleteTypedPost(
+        target: WriteTarget,
+        uri: String,
+    ) = enqueue {
+        if (add(target, WriteOp.DeleteTypedPost(target.uri, uri))) send()
+    }
+
     /** Posts [photo] of the place with its [alt] text and [caption]. */
     fun photo(
         target: WriteTarget,
@@ -879,6 +887,10 @@ class WriteController(
                 op.uri
             }
 
+            is WriteOp.DeleteTypedPost -> {
+                core.deleteTypedPost(op.uri)
+            }
+
             // The file first, then the post that attaches it.
             is WriteOp.Photo -> {
                 val bytes = io { files.read(op.file) } ?: throw CoreFailure.Other("the photo is no longer on this phone")
@@ -1010,7 +1022,7 @@ class WriteController(
                 }
             }
 
-            is WriteOp.Post, is WriteOp.Photo, is WriteOp.TypedPost -> {}
+            is WriteOp.Post, is WriteOp.Photo, is WriteOp.TypedPost, is WriteOp.DeleteTypedPost -> {}
         }
         confirmed = confirmed + Confirmed(op, at, uri = result as? String)
     }
@@ -1287,6 +1299,7 @@ internal fun failedText(
             is WriteOp.Untag -> "remove the tag “${op.label}”"
             is WriteOp.Post -> "post your text"
             is WriteOp.TypedPost -> "post “${op.draft.summary().shortened()}”"
+            is WriteOp.DeleteTypedPost -> "delete the typed post"
             is WriteOp.Photo -> "post your photo"
             is WriteOp.Save -> "bookmark the place"
             is WriteOp.Unsave -> "remove the bookmark"

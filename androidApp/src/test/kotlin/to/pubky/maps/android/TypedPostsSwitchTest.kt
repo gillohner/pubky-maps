@@ -5,6 +5,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -19,6 +20,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import to.pubky.maps.config.AppSettings
+import to.pubky.maps.config.Service
 import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.place.PlacePageActions
 import to.pubky.maps.place.PlacePageContext
@@ -28,7 +30,12 @@ import to.pubky.maps.place.PlaceSections
 import to.pubky.maps.place.PlaceSource
 import to.pubky.maps.place.PlaceWriteActions
 import to.pubky.maps.settings.ExperimentalScreen
+import to.pubky.maps.settings.ServersScreen
 import to.pubky.maps.settings.TypedPostsGrant
+import to.pubky.maps.typed.TypedContent
+import to.pubky.maps.typed.TypedPlaceUi
+import to.pubky.maps.typed.TypedPostView
+import to.pubky.maps.typed.summarize
 import to.pubky.maps.ui.PubkyMapsTheme
 import to.pubky.maps.write.OwnPlace
 
@@ -38,7 +45,10 @@ class TypedPostsSwitchTest {
     @get:Rule
     val compose = createComposeRule()
 
-    private fun placePage(onTypedPost: (() -> Unit)?) {
+    private fun placePage(
+        onTypedPost: (() -> Unit)?,
+        typed: TypedPlaceUi? = null,
+    ) {
         compose.setContent {
             PubkyMapsTheme {
                 PlaceSections(
@@ -81,6 +91,7 @@ class TypedPostsSwitchTest {
                                     onAddToList = {},
                                     onTypedPost = onTypedPost,
                                 ),
+                            typed = typed,
                         ),
                     modifier = Modifier.verticalScroll(rememberScrollState()),
                 )
@@ -106,8 +117,54 @@ class TypedPostsSwitchTest {
         assertEquals(1, opened)
     }
 
+    private fun mine(canDelete: Boolean): TypedPlaceUi {
+        val post =
+            TypedPostView(
+                "pubky://me/pub/maps/v1/posts/A",
+                "me",
+                1_795_600_000_000,
+                "https://www.openstreetmap.org/node/1",
+                content = TypedContent.Review(4, null),
+            )
+        return TypedPlaceUi(
+            summarize(
+                listOf(post),
+                1_795_608_000_000,
+            ),
+            listOf(post),
+            loading = false,
+            unreachable = false,
+            canDelete = canDelete,
+            onDelete = {
+            },
+        )
+    }
+
     @Test
-    fun experimentalTurnsTheSwitchOn() {
+    fun yourPostsHaveDeleteWhenTheSignInAllowsIt() {
+        placePage(onTypedPost = {}, typed = mine(canDelete = true))
+
+        compose.onAllNodesWithContentDescription("Delete typed post").assertCountEquals(1)
+    }
+
+    @Test
+    fun withoutThePermissionYourPostsHaveNoDeleteButSaySignInAgain() {
+        placePage(onTypedPost = {}, typed = mine(canDelete = false))
+
+        compose.onAllNodesWithContentDescription("Delete typed post").assertCountEquals(0)
+        compose.onAllNodesWithText("sign in again in Settings → Experimental", substring = true).assertCountEquals(1)
+    }
+
+    @Test
+    fun serverListsDoNotListTheExperimentalNexus() {
+        compose.setContent { PubkyMapsTheme { ServersScreen(AppSettings(), onOpenService = {}, onBack = {}) } }
+
+        compose.onAllNodesWithText("Experimental Nexus").assertCountEquals(0)
+    }
+
+    @Test
+    fun experimentalTurnsTheSwitchOnAndOpensItsServerList() {
+        val opened = mutableListOf<Service>()
         val changes = mutableListOf<Boolean>()
         compose.setContent {
             PubkyMapsTheme {
@@ -115,6 +172,7 @@ class TypedPostsSwitchTest {
                     settings = AppSettings(),
                     grant = TypedPostsGrant.Unknown,
                     onTypedPostsChange = { changes += it },
+                    onOpenService = { opened += it },
                     onSignInAgain = {},
                     onBack = {},
                 )
@@ -122,7 +180,9 @@ class TypedPostsSwitchTest {
         }
 
         compose.onNodeWithText("Typed posts (experimental)").performClick()
+        compose.onNodeWithText("Experimental Nexus").performClick()
         assertEquals(listOf(true), changes)
+        assertEquals(listOf(Service.ExperimentalNexus), opened)
         compose.onAllNodesWithText("Sign in again").assertCountEquals(0)
     }
 }

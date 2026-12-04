@@ -41,7 +41,7 @@ enum class ConditionIs { Ok, Closed, Dirty, Broken, Dry }
 enum class EntranceIs { StepFree, Steps, Ramp }
 
 /**
- * Where a `found` post says the species was. [Place]: the place's own link (an OpenStreetMap element);
+ * Where a `found` post says the species was. [Place]: the place's own link (an OpenStreetMap way or relation);
  * [Coarse]: its point rounded to about 1 km, marked so (`;u=1000`); [Exact]: the point itself.
  */
 @Serializable
@@ -256,9 +256,11 @@ val TypedKind.title: String
 /** A typed post written on this phone, shown on its place's page while it waits and once it is sent. */
 data class OwnTypedPost(
     val place: String,
-    val kind: TypedKind,
-    val summary: String,
+    val draft: TypedDraft,
     val at: Long,
     /** The post's address once the homeserver has it. */
     val uri: String?,
-)
+) {
+    val kind: TypedKind get() = draft.kind
+    val summary: String get() = draft.summary()
+}

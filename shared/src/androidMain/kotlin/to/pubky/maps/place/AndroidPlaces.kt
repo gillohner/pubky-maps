@@ -21,7 +21,16 @@ import to.pubky.maps.routing.HttpRouting
 import to.pubky.maps.routing.routingHttpClient
 import to.pubky.maps.search.searchHttpClient
 import to.pubky.maps.status.ServiceHealth
+import to.pubky.maps.typed.androidTypedServices
 import java.io.File
+
+/** What typed posts' reads need beyond the place services: the Rust core and the account. */
+class TypedPostsInputs(
+    val core: suspend () -> to.pubky.maps.core.PubkyMapsCore,
+    val account: kotlinx.coroutines.flow.Flow<to.pubky.maps.account.AccountState>,
+    /** The user's typed posts whose delete the homeserver confirmed. */
+    val deleted: kotlinx.coroutines.flow.Flow<Set<String>>,
+)
 
 /**
  * Place pages for the app process: Pinakes and Nexus through the user's server lists in [settings],
@@ -50,6 +59,11 @@ fun androidPlaceServices(
     offline: KeptPubkyPlaces,
     localities: OfflineLocality,
     details: KeptPlaceDetails,
+    /**
+     * Typed posts (experimental): the Rust core that reads homeservers and the account it reads for;
+     * null where there are none. They ask nothing while their switch is off.
+     */
+    typed: TypedPostsInputs? = null,
 ): PlaceServices {
     fun servers(service: Service): List<String> = (settings.settings.value ?: AppSettings()).servers[service].map { it.url }
     val client = searchHttpClient(appVersion)
@@ -97,5 +111,6 @@ fun androidPlaceServices(
         streetPhotos = StreetPhotosController(HttpPanoramax(client, servers = { servers(Service.Panoramax) }), main, health),
         streetPhotoLayer = StreetPhotoLayer(HttpStreetPhotoTiles(client), main, health),
         departures = DeparturesController(HttpTransportApi(client, servers = { servers(Service.Departures) }), main, health),
+        typed = typed?.let { androidTypedServices(context, main, it.core, it.account, it.deleted, settings, client) },
     )
 }

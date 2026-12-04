@@ -449,6 +449,7 @@ private fun AppNavigation(
                 },
                 onOpenSaved = writes?.let { { navController.open(SavedDestination) } },
                 typedPosts = settings.typedPosts,
+                typedPostsGrant = typedPostsGrant(accountState),
                 onReportProblem = places?.notes?.let { { target -> navController.open(NoteDestination(target)) } },
                 onOpenStreetPhoto = { place, photo -> navController.open(StreetPhotoDestination(place, photo)) },
                 offline = offline,
@@ -552,6 +553,7 @@ private fun AppNavigation(
                         dialog = if (waiting > 0) SignInAgainDialog.AfterWaiting(waiting) else SignInAgainDialog.Offer
                     }
                 },
+                onOpenService = { navController.open(ServerListDestination(it.key)) },
                 onSignInAgain = signInAgain,
                 onBack = back,
                 dialog = dialog,

@@ -31,7 +31,7 @@ These shape most of the design:
 - Versions of every tool and library are in `gradle/libs.versions.toml`.
 - `shared` code is under `shared/src/commonMain/kotlin/to/pubky/maps/`, one folder per area:
   `account`, `cache`, `config`, `links`, `map`, `offline`, `osm`, `place`, `routing`, `search`,
-  `settings`, `status`, `tracks`, `ui`, `update`, `write`.
+  `settings`, `status`, `tracks`, `typed`, `ui`, `update`, `write`.
 
 ## The Rust core
 
@@ -79,6 +79,7 @@ in an Android backup.
 | `offline-places.db` | The offline place index and the OSM details of offline areas | Kept |
 | `offline-pubky-places.db` | Pubky places of offline areas and their Tags from Nexus | Kept |
 | `note-outbox.db` | Map notes waiting to be sent | Kept |
+| `typed-posts.json` | The app index of [typed posts](features/typed-posts.md#where-they-come-from) (experimental): yours and those of the people you follow | Deleted |
 | `open-track.txt` | The GPX file of the track shown, under a line with its name, until the track is closed | Kept |
 
 Other files:
@@ -111,6 +112,8 @@ Server addresses are ordered lists.
 - The update feeds are fixed per build and not part of the user's settings.
 
 Which feature uses which list: [Settings and servers](features/settings-and-servers.md#server-lists).
+The Experimental Nexus list (`Service.ExperimentalNexus`, [typed posts](features/typed-posts.md)) is
+edited on Settings → Experimental and left out of Server lists (`Service.listed`).
 
 ## Networking
 

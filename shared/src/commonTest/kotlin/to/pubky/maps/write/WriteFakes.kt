@@ -124,6 +124,8 @@ class FakePubkyWrites : PubkyWrites {
         json: String,
     ) = call("putTyped($path)")
 
+    override suspend fun deleteTypedPost(uri: String) = call("deleteTyped($uri)")
+
     override suspend fun put(
         path: String,
         json: String,

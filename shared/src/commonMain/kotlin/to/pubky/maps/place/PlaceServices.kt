@@ -31,6 +31,8 @@ class PlaceServices(
     val streetPhotos: StreetPhotosController? = null,
     val streetPhotoLayer: StreetPhotoLayer? = null,
     val departures: DeparturesController? = null,
+    /** Typed posts (experimental) of the open place and the app index; they ask nothing while their switch is off. */
+    val typed: to.pubky.maps.typed.TypedServices? = null,
 )
 
 /** What "Open in" offers for a place, and how an entry is opened; none where map links are missing. */

@@ -102,6 +102,10 @@ It bundles the `pubky` SDK (0.18), `pubky-social-specs` (1.0.0-rc.2) and the wor
   `conditionDefaultLifetimeMs` a condition's default expiry, and `grantsTypedPosts(capabilities)`
   whether a session may write them. `putTypedPost` also reads the path and body back as one valid
   typed post of the user before writing.
+  Other users' typed posts, read without a session: `listPublicTypedPosts(user, limit)` (newest
+  first), `readPublicTypedPost(versionUri)` (the newest version of the post an indexer names, from
+  its author's homeserver, only at an exact typed post address, at most 64 KB), and
+  `listFollows()` (the user's Follows in `/pub/social/v1/follows/` and `/pub/pubky.app/follows/`).
   `startSignInFor(true)` also asks for `/pub/maps/v1/posts/:rw` (`requestedCapabilitiesFor`);
   `startSignIn()` is `startSignInFor(false)`.
 - Errors: one `CoreException` with the cases `Network`, `Auth`, `NotSignedIn`, `NotFound`,

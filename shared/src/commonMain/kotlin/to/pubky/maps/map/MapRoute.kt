@@ -11,6 +11,7 @@ import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.runtime.SideEffect
@@ -127,11 +128,16 @@ import to.pubky.maps.search.SourceState
 import to.pubky.maps.search.categoryOnMap
 import to.pubky.maps.search.distanceText
 import to.pubky.maps.search.notListed
+import to.pubky.maps.search.osmIdFromUrl
 import to.pubky.maps.search.pointsToFit
+import to.pubky.maps.settings.TypedPostsGrant
 import to.pubky.maps.status.ServicePart
 import to.pubky.maps.tracks.OpenTrack
 import to.pubky.maps.tracks.SharedFile
 import to.pubky.maps.tracks.TrackCard
+import to.pubky.maps.typed.TypedPlaceUi
+import to.pubky.maps.typed.TypedServices
+import to.pubky.maps.typed.typedPlaceUi
 import to.pubky.maps.ui.SystemBack
 import to.pubky.maps.ui.isAppDark
 import to.pubky.maps.ui.rememberSafeLinkOpener
@@ -196,6 +202,8 @@ fun MapRoute(
     onOpenSaved: (() -> Unit)? = null,
     /** Settings > Experimental's typed posts switch: place pages offer typed posts only while it is on. */
     typedPosts: Boolean = false,
+    /** Whether the user's sign-in may write typed posts: Delete shows only when it may (or is not known yet). */
+    typedPostsGrant: TypedPostsGrant = TypedPostsGrant.Unknown,
     /** Opens a note to OpenStreetMap about a place; null where notes are not available. */
     onReportProblem: ((NoteTarget) -> Unit)? = null,
     /** Opens a place's street-level photo (its id) in the photo viewer, the place's point first. */
@@ -352,6 +360,15 @@ fun MapRoute(
                     dark = dark,
                     onSelect = { waypoint -> openTapped(waypointPlace(waypoint)) },
                 )
+            }
+            // Typed posts' current conditions (experimental): composed only while their switch is on.
+            val typed = places?.typed
+            if (typedPosts && typed != null) {
+                TypedConditionDots(typed, writes) { dot ->
+                    openTapped(
+                        PlaceRef(uri = dot.place, name = null, point = dot.point, osm = osmIdFromUrl(dot.place), source = PlaceSource.Map),
+                    )
+                }
             }
             // Above the Pubky places, under the opened place's pin (drawn on a saved place when it is opened).
             if (savedPins.isNotEmpty()) {
@@ -716,6 +733,7 @@ fun MapRoute(
                 onReportProblem,
                 onOpenStreetPhoto,
                 typedPosts,
+                typedPostsGrant,
             ) {
                 sheetMoved = true
             }
@@ -1298,6 +1316,7 @@ private fun rememberPlacePage(
     onReportProblem: ((NoteTarget) -> Unit)?,
     onOpenStreetPhoto: (GeoPoint, String) -> Unit,
     typedPosts: Boolean,
+    typedPostsGrant: TypedPostsGrant,
     onSheetMoved: () -> Unit,
 ): PlacePageSlot? {
     LaunchedEffect(shown?.place) {
@@ -1351,6 +1370,7 @@ private fun rememberPlacePage(
             provider = shown.provider,
         )
     if (writes != null && own != null) RememberOwnPlace(page, own, writes)
+    val typedUi = rememberTypedPlace(places.typed?.takeIf { typedPosts }, page, writes, own, context.nowMillis, typedPostsGrant)
     val actions =
         PlacePageActions(
             onClose = shown.onClose,
@@ -1375,6 +1395,7 @@ private fun rememberPlacePage(
             streetPhotos = streetPhotos?.takeIf { it.point == page.streetPhotoPoint }?.photos.orEmpty(),
             onOpenStreetPhoto = { photo -> streetPhotos?.point?.let { onOpenStreetPhoto(it, photo.id) } },
             departures = departures?.takeIf { it.stop == page.departureStop },
+            typed = typedUi,
         )
     return PlacePageSlot(
         full = stop == SheetStop.Full,
@@ -1472,6 +1493,72 @@ private fun RememberOwnPlace(
     val mine = own.forPlace(links)
     LaunchedEffect(writes, target, links, mine.saved, mine.tags, mine.lists) { writes.remember(target, links) }
 }
+
+/**
+ * The open place's typed posts (experimental) from [typed] (null while their switch is off, then no
+ * read starts): the app index is read again when stale, and the Experimental Nexus list is asked for
+ * the place's links; closed with the page.
+ */
+@Composable
+private fun rememberTypedPlace(
+    typed: TypedServices?,
+    page: PlacePageState,
+    writes: WriteController?,
+    own: OwnData?,
+    nowMillis: Long,
+    grant: TypedPostsGrant,
+): TypedPlaceUi? {
+    val normalize: (String) -> String = { link -> writes?.normalize(link) ?: link }
+    // In the controller's order, the place's own link first: Nexus is asked about the first three.
+    val linkList =
+        remember(page.place, page.card, writes) {
+            PlacePageController.placeLinks(page.place, page.card).map(normalize).distinct()
+        }
+    val asked = remember(linkList) { linkList.take(MAX_TYPED_LINKS) }
+    val index =
+        typed
+            ?.index
+            ?.state
+            ?.collectAsStateWithLifecycle()
+            ?.value
+    val nexus =
+        typed
+            ?.place
+            ?.state
+            ?.collectAsStateWithLifecycle()
+            ?.value
+    // Closed with the page or the switch; asked again only when the links asked change, not when the
+    // card adds links Nexus is not asked about.
+    DisposableEffect(typed) { onDispose { typed?.place?.close() } }
+    LaunchedEffect(typed, asked) {
+        typed?.index?.refresh()
+        typed?.place?.open(asked, known = index?.posts.orEmpty().mapTo(HashSet()) { it.uri })
+    }
+    if (typed == null) return null
+    val viewer = own?.viewer
+    val target = page.writeTarget
+    val links = remember(linkList) { linkList.toSet() }
+    val ownHere = own?.forPlace(links)?.typedPosts.orEmpty()
+    val deleted = own?.deletedTypedPosts.orEmpty()
+    return remember(links, index?.posts, ownHere, deleted, nexus, viewer, nowMillis, target, grant) {
+        typedPlaceUi(
+            links = links,
+            normalize = normalize,
+            index = index?.posts.orEmpty(),
+            own = ownHere,
+            deleted = deleted,
+            nexus = nexus,
+            viewer = viewer,
+            now = nowMillis,
+            // Hidden at once through the outbox's deletes; the kept index forgets it once it is deleted.
+            canDelete = grant != TypedPostsGrant.NotAllowed,
+            onDelete = { uri -> writes?.deleteTypedPost(target, uri) },
+        )
+    }
+}
+
+/** How many of a place's links the Experimental Nexus is asked about. */
+private const val MAX_TYPED_LINKS = 3
 
 /** The place page's writes: what the user has about [page]'s place (by every link of it) and what they can do. */
 internal fun placeWriteActions(

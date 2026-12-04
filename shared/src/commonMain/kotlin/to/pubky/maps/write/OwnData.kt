@@ -84,6 +84,10 @@ data class OwnData(
     val posts: List<OwnPost> = emptyList(),
     /** Typed posts (experimental) written on this phone: waiting, or sent in this run. */
     val typedPosts: List<OwnTypedPost> = emptyList(),
+    /** The user's typed posts being deleted or deleted in this run, by address: no source shows them. */
+    val deletedTypedPosts: Set<String> = emptySet(),
+    /** Of [deletedTypedPosts], those the homeserver confirmed in this run: the kept index forgets them. */
+    val sentTypedPostDeletes: Set<String> = emptySet(),
     /** Writes waiting to be sent. */
     val pending: Int = 0,
     /** Writes wait: the last attempt to send failed for lack of a connection (or [busy]). */
@@ -195,6 +199,8 @@ internal fun ownData(
     val ownLists = LinkedHashMap<String, OwnList>()
     val posts = mutableListOf<OwnPost>()
     val typedPosts = mutableListOf<OwnTypedPost>()
+    val deletedTypedPosts = mutableSetOf<String>()
+    val sentTypedPostDeletes = mutableSetOf<String>()
     val named = labels.mapKeys { normalize(it.key) }
     phone.saved.forEach {
         val place = normalize(it.place)
@@ -231,7 +237,12 @@ internal fun ownData(
                 }
 
                 op is WriteOp.TypedPost -> {
-                    typedPosts += OwnTypedPost(normalize(op.place), op.draft.kind, op.draft.summary(), op.at, done.uri)
+                    typedPosts += OwnTypedPost(normalize(op.place), op.draft, op.at, done.uri)
+                }
+
+                op is WriteOp.DeleteTypedPost -> {
+                    deletedTypedPosts += op.uri
+                    sentTypedPostDeletes += op.uri
                 }
 
                 // Lists sent are stored as the homeserver returned them (in [lists]).
@@ -254,7 +265,11 @@ internal fun ownData(
 
                 is WriteOp.TypedPost -> {
                     typedPosts +=
-                        OwnTypedPost(normalize(op.place), op.draft.kind, op.draft.summary(), op.at, uri = null)
+                        OwnTypedPost(normalize(op.place), op.draft, op.at, uri = null)
+                }
+
+                is WriteOp.DeleteTypedPost -> {
+                    deletedTypedPosts += op.uri
                 }
 
                 else -> {
@@ -274,7 +289,9 @@ internal fun ownData(
                 .sortedBy { (it.name ?: it.place).lowercase() },
         lists = ownLists.values.toList(),
         posts = posts.sortedByDescending { it.at },
-        typedPosts = typedPosts.sortedByDescending { it.at },
+        typedPosts = typedPosts.filterNot { it.uri in deletedTypedPosts }.sortedByDescending { it.at },
+        deletedTypedPosts = deletedTypedPosts,
+        sentTypedPostDeletes = sentTypedPostDeletes,
         pending = if (signedIn) queue.size else 0,
         names =
             phone.saved.mapNotNull { saved -> saved.name?.let { normalize(saved.place) to it } }.toMap() +
@@ -338,7 +355,7 @@ private fun apply(
             lists[op.list] = list.copy(items = items, pending = list.pending || pending)
         }
 
-        is WriteOp.Post, is WriteOp.Photo, is WriteOp.TypedPost -> {}
+        is WriteOp.Post, is WriteOp.Photo, is WriteOp.TypedPost, is WriteOp.DeleteTypedPost -> {}
     }
 }
 

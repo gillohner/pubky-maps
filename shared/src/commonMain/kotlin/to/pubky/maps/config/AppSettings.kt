@@ -154,8 +154,9 @@ data class AppSettings(
     /** Light or dark for the app and its map; follows the phone until the user picks one in Settings. */
     val theme: ThemeChoice = ThemeChoice.System,
     /**
-     * Typed posts (experimental): place pages offer them and the sign-in asks for their folder. Off
-     * until the user turns it on in Settings > Experimental.
+     * Typed posts (experimental): place pages offer and show them, the sign-in asks for their folder,
+     * and the app index and the Experimental Nexus list are read. Off until the user turns it on in
+     * Settings > Experimental.
      */
     val typedPosts: Boolean = false,
 ) {
