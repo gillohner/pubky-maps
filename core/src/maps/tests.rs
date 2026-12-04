@@ -516,6 +516,71 @@ fn follow_files_name_their_pubky_in_both_folders() {
 }
 
 #[test]
+fn a_version_address_names_its_author_and_post() {
+    let id = "0034GTJ9NFM00";
+    let edit = "0034GTJ9NFM10";
+    assert_eq!(
+        typed_version_post(&format!(
+            "pubky://{AUTHOR}/pub/maps/v1/posts/{id}/{edit}.json"
+        )),
+        Some((AUTHOR.to_string(), id.to_string()))
+    );
+    assert_eq!(
+        typed_version_post(&format!(
+            "pubky://{AUTHOR}/pub/social/v1/posts/{id}/{id}.json"
+        )),
+        None
+    );
+}
+
+#[tokio::test]
+async fn the_newest_version_is_read_whichever_one_is_named() {
+    let folder = FakeFolder::default();
+    let first = build_typed_post(
+        AUTHOR.into(),
+        PLACE.into(),
+        TypedPostDraft::Condition {
+            subject: ConditionSubject::Water,
+            state: ConditionState::Dry,
+            note: None,
+            expires_at_ms: None,
+        },
+    )
+    .unwrap();
+    folder.put(&first);
+    // The author corrects it: a newer version of the same post.
+    let owner = PubkyId::try_from(AUTHOR).unwrap();
+    let corrected = specs::MapsPost::new_condition(
+        specs::MapsConditionSubject::Water,
+        specs::MapsConditionState::Ok,
+        None,
+        None,
+        PLACE.into(),
+    );
+    let edit = corrected
+        .edit_version(&first.id, first.edit_id.as_deref().unwrap(), &owner, None)
+        .unwrap();
+    folder.put_raw(
+        edit.path.clone(),
+        &serde_json::to_string(&corrected).unwrap(),
+    );
+
+    let read = newest_version(&folder, AUTHOR, &first.id)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(read.uri, first.uri);
+    assert_eq!(read.edit_id, edit.edit_id);
+    assert!(matches!(
+        read.content,
+        TypedPostContent::Condition {
+            state: ConditionState::Ok,
+            ..
+        }
+    ));
+}
+
+#[test]
 fn only_exact_typed_post_version_addresses_are_read() {
     let id = "0034GTJ9NFM00";
     let ok = |uri: &str| is_typed_version_address(uri);

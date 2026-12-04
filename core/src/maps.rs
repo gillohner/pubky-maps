@@ -576,6 +576,21 @@ fn is_typed_version_address(uri: &str) -> bool {
         && specs::validate_timestamp_id_format(edit).is_ok()
 }
 
+/// The author and post id of an exact typed post version address ([`is_typed_version_address`]).
+fn typed_version_post(uri: &str) -> Option<(String, String)> {
+    if !is_typed_version_address(uri) {
+        return None;
+    }
+    let rest = uri.strip_prefix("pubky://")?;
+    let (author, path) = rest.split_once('/')?;
+    let id = format!("/{path}")
+        .strip_prefix(TYPED_POSTS_DIR)?
+        .split('/')
+        .next()?
+        .to_string();
+    Some((author.to_string(), id))
+}
+
 /// The folders a user's follows are in: the specs' `social/v1` one and pubky.app's older one.
 const FOLLOW_DIRS: [&str; 2] = ["/pub/social/v1/follows/", "/pub/pubky.app/follows/"];
 
@@ -760,25 +775,29 @@ impl PubkyMapsCore {
         .await
     }
 
-    /// One typed post version read from its author's homeserver at `version_uri`
-    /// (`pubky://<author>/pub/maps/v1/posts/<postId>/<editId>.json`, as an indexer names it) and
-    /// checked by the specs: an indexer's copy is never trusted. `NotFound` when it is gone.
+    /// The newest version of the typed post that `version_uri` names
+    /// (`pubky://<author>/pub/maps/v1/posts/<postId>/<editId>.json`, as an indexer names it), read
+    /// from its author's homeserver (its folder listed, the greatest edit read) and checked by the
+    /// specs: an indexer's word is trusted neither for what a post says nor for which version is
+    /// current. `NotFound` when the post is gone or holds no valid version.
     pub async fn read_public_typed_post(
         &self,
         version_uri: String,
     ) -> Result<TypedPost, CoreError> {
-        if !is_typed_version_address(&version_uri) {
+        let Some((author, id)) = typed_version_post(&version_uri) else {
             return Err(CoreError::validation("not a typed post address"));
-        }
+        };
         let pubky = self.inner.pubky.clone();
         self.run(async move {
-            let bytes =
-                crate::core::get_public_optional(pubky, version_uri.clone(), MAX_TYPED_POST_BYTES)
-                    .await?
-                    .ok_or_else(|| CoreError::NotFound {
-                        reason: "the typed post is gone".into(),
-                    })?;
-            read_typed_post(version_uri, bytes)
+            let folder = PublicTypedPosts {
+                pubky,
+                user: author.clone(),
+            };
+            newest_version(&folder, &author, &id)
+                .await?
+                .ok_or_else(|| CoreError::NotFound {
+                    reason: "the typed post is gone".into(),
+                })
         })
         .await
     }

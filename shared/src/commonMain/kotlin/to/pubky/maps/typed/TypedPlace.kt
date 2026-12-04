@@ -33,7 +33,8 @@ fun sentViews(
 
 /**
  * A place page's typed posts (experimental), for its Typed posts section: what they say grouped by
- * kind ([summary]), the user's own sent ones ([mine], which they can delete with [onDelete]), whether
+ * kind ([summary]), the user's own sent ones ([mine], which they can delete with [onDelete] when
+ * [canDelete]), whether
  * Nexus is still being read ([loading]) or could not be ([unreachable]).
  */
 data class TypedPlaceUi(
@@ -41,6 +42,8 @@ data class TypedPlaceUi(
     val mine: List<TypedPostView>,
     val loading: Boolean,
     val unreachable: Boolean,
+    /** The sign-in may delete typed posts (false only when the app knows it may not: no Delete then). */
+    val canDelete: Boolean,
     val onDelete: (uri: String) -> Unit,
 )
 
@@ -58,6 +61,7 @@ fun typedPlaceUi(
     nexus: NexusTypedState?,
     viewer: String?,
     now: Long,
+    canDelete: Boolean = true,
     onDelete: (uri: String) -> Unit,
 ): TypedPlaceUi {
     val fromNexus = nexus?.takeIf { state -> state.links.any { normalize(it) in links } }
@@ -73,6 +77,7 @@ fun typedPlaceUi(
         mine = if (viewer == null) emptyList() else posts.filter { it.author == viewer },
         loading = fromNexus?.loading == true,
         unreachable = fromNexus?.unreachable == true,
+        canDelete = canDelete,
         onDelete = onDelete,
     )
 }

@@ -82,9 +82,12 @@ wrote on this phone, waiting or sent since the app started.
 Switching typed posts off hides all of this; a typed post already waiting in the outbox is still
 sent.
 
-Your own sent typed posts have **Delete** (TalkBack: "Delete typed post"). It asks first ("Delete
-this typed post?"), then deletes every version of it through the outbox, and hides it at once, also
-after a restart while the delete waits.
+Your own sent typed posts have **Delete** (TalkBack: "Delete typed post") while your sign-in allows
+typed posts; without that permission the section says to sign in again in Settings → Experimental
+instead. Delete asks first ("Delete this typed post?"), then deletes every version of it through the
+outbox, and hides it at once, also after a restart while the delete waits. Once the homeserver
+confirms the delete, the kept index forgets the post too; a delete the homeserver refuses shows the
+post again, with a message.
 
 ## Reading typed posts
 
@@ -122,8 +125,9 @@ copy of what a post says is never used. They come from two sources, merged by th
 - **The Experimental Nexus**: for the open place, the newest typed posts about each of its links (at
   most 3 links, 50 posts each) and how many of each kind there are, asked once per place and not
   again while its page stays open. Nexus keeps no content: the app reads each post it does not
-  already have from its author's homeserver, at most 30 per place, 4 at a time, and only at a typed
-  post's exact address (at most 64 KB). A post whose own place is not this place is left out, whatever
+  already have from its author's homeserver, at most 30 per place, 4 at a time: the newest version
+  in the post's folder there (at most 64 KB), whichever version Nexus names, and only for an exact
+  typed post address. A post whose own place is not this place is left out, whatever
   Nexus says. Nexus only adds posts; it never hides one the app index has. "Paid with Bitcoin here"
   counts Nexus' number when it knows of more than were read.
 

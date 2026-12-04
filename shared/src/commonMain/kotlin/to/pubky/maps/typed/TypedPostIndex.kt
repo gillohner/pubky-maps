@@ -13,6 +13,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -81,6 +82,11 @@ class TypedPostIndex(
     private val io: CoroutineDispatcher,
     private val now: () -> Long,
     private val limits: TypedIndexLimits = TypedIndexLimits(),
+    /**
+     * The user's typed posts whose delete the homeserver confirmed (the outbox's); each is forgotten.
+     * A delete that waits or was refused leaves the post in the index: the outbox hides a waiting one.
+     */
+    private val deleted: Flow<Set<String>> = emptyFlow(),
 ) {
     private val mutableState = MutableStateFlow(TypedIndexState())
     val state: StateFlow<TypedIndexState> = mutableState.asStateFlow()
@@ -100,6 +106,7 @@ class TypedPostIndex(
 
     /** Follows the account and the switch; call once. */
     fun start() {
+        scope.launch { deleted.collect { uris -> uris.forEach(::forget) } }
         scope.launch {
             combine(account, enabled) { account, on -> Triple(viewerOf(account), onlineOf(account), on) }
                 .distinctUntilChanged()
@@ -117,11 +124,11 @@ class TypedPostIndex(
     }
 
     /**
-     * Drops the post [uri] from the index and its kept copy (the user deleted it); no read in this run
-     * puts it back, so it is not shown again, also after a restart.
+     * Drops the post [uri] from the index and its kept copy (its delete was confirmed); no read in this
+     * run puts it back, so it is not shown again, also after a restart.
      */
-    fun forget(uri: String) {
-        forgotten += uri
+    private fun forget(uri: String) {
+        if (!forgotten.add(uri)) return
         val current = state.value
         val viewer = current.viewer ?: return
         if (current.posts.none { it.uri == uri }) return

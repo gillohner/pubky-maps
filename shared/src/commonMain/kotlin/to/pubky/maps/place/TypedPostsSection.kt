@@ -80,7 +80,11 @@ internal fun TypedPostsSection(
     if (waiting.isNotEmpty() || mine.isNotEmpty()) {
         Group("Yours")
         waiting.forEach { post -> WaitingRow(post, writes?.waiting == true, writes?.busy == true) }
-        mine.forEach { post -> SentRow(post, context, onDelete = { deleting = post.uri }) }
+        val canDelete = typed?.canDelete == true
+        mine.forEach { post -> SentRow(post, context, onDelete = if (canDelete) ({ deleting = post.uri }) else null) }
+        if (mine.isNotEmpty() && !canDelete) {
+            Line("Your sign-in does not allow typed posts: sign in again in Settings → Experimental to delete them.")
+        }
     }
     deleting?.let { uri ->
         // A typed post is public: as Google Maps asks before a review goes, the delete is confirmed.
@@ -194,7 +198,8 @@ private fun WaitingRow(
 private fun SentRow(
     post: TypedPostView,
     context: PlacePageContext,
-    onDelete: () -> Unit,
+    /** Null while the sign-in cannot delete it: no Delete is shown then. */
+    onDelete: (() -> Unit)?,
 ) {
     Row(
         Modifier.fillMaxWidth().padding(start = 16.dp, top = 4.dp, bottom = 4.dp, end = 4.dp),
@@ -208,7 +213,7 @@ private fun SentRow(
             )
             Text(post.content.toDraftSummary(), style = MaterialTheme.typography.bodyLarge, maxLines = 4, overflow = TextOverflow.Ellipsis)
         }
-        IconButton(onClick = onDelete) { Icon(AppIcons.Delete, contentDescription = "Delete typed post") }
+        onDelete?.let { IconButton(onClick = it) { Icon(AppIcons.Delete, contentDescription = "Delete typed post") } }
     }
 }
 

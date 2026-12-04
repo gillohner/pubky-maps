@@ -22,6 +22,7 @@ class TypedPostIndexTest {
     private val store = MemoryTypedIndexStore()
     private val account = MutableStateFlow<AccountState>(AccountState.SignedOut())
     private val enabled = MutableStateFlow(true)
+    private val deletes = MutableStateFlow<Set<String>>(emptySet())
     private var clock = 1_000_000L
 
     private fun signedIn(connection: Connection = Connection.Online) {
@@ -38,6 +39,7 @@ class TypedPostIndexTest {
             io = StandardTestDispatcher(testScheduler),
             now = { clock },
             limits = limits,
+            deleted = deletes,
         ).also {
             it.start()
             runCurrent()
@@ -199,7 +201,7 @@ class TypedPostIndexTest {
             signedIn()
             runCurrent()
 
-            index.forget(post(ME, "A").uri)
+            deletes.value = setOf(post(ME, "A").uri)
             gate.complete(Unit)
             runCurrent()
 
@@ -219,7 +221,7 @@ class TypedPostIndexTest {
             signedIn()
             runCurrent()
 
-            index.forget(post(ME, "A").uri)
+            deletes.value = setOf(post(ME, "A").uri)
             runCurrent()
 
             assertEquals(

@@ -28,6 +28,8 @@ import java.io.File
 class TypedPostsInputs(
     val core: suspend () -> to.pubky.maps.core.PubkyMapsCore,
     val account: kotlinx.coroutines.flow.Flow<to.pubky.maps.account.AccountState>,
+    /** The user's typed posts whose delete the homeserver confirmed. */
+    val deleted: kotlinx.coroutines.flow.Flow<Set<String>>,
 )
 
 /**
@@ -109,6 +111,6 @@ fun androidPlaceServices(
         streetPhotos = StreetPhotosController(HttpPanoramax(client, servers = { servers(Service.Panoramax) }), main, health),
         streetPhotoLayer = StreetPhotoLayer(HttpStreetPhotoTiles(client), main, health),
         departures = DeparturesController(HttpTransportApi(client, servers = { servers(Service.Departures) }), main, health),
-        typed = typed?.let { androidTypedServices(context, main, it.core, it.account, settings, client) },
+        typed = typed?.let { androidTypedServices(context, main, it.core, it.account, it.deleted, settings, client) },
     )
 }

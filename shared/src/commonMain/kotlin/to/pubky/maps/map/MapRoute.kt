@@ -130,15 +130,13 @@ import to.pubky.maps.search.distanceText
 import to.pubky.maps.search.notListed
 import to.pubky.maps.search.osmIdFromUrl
 import to.pubky.maps.search.pointsToFit
+import to.pubky.maps.settings.TypedPostsGrant
 import to.pubky.maps.status.ServicePart
 import to.pubky.maps.tracks.OpenTrack
 import to.pubky.maps.tracks.SharedFile
 import to.pubky.maps.tracks.TrackCard
 import to.pubky.maps.typed.TypedPlaceUi
 import to.pubky.maps.typed.TypedServices
-import to.pubky.maps.typed.conditionDots
-import to.pubky.maps.typed.mergeTypedPosts
-import to.pubky.maps.typed.sentViews
 import to.pubky.maps.typed.typedPlaceUi
 import to.pubky.maps.ui.SystemBack
 import to.pubky.maps.ui.isAppDark
@@ -204,6 +202,8 @@ fun MapRoute(
     onOpenSaved: (() -> Unit)? = null,
     /** Settings > Experimental's typed posts switch: place pages offer typed posts only while it is on. */
     typedPosts: Boolean = false,
+    /** Whether the user's sign-in may write typed posts: Delete shows only when it may (or is not known yet). */
+    typedPostsGrant: TypedPostsGrant = TypedPostsGrant.Unknown,
     /** Opens a note to OpenStreetMap about a place; null where notes are not available. */
     onReportProblem: ((NoteTarget) -> Unit)? = null,
     /** Opens a place's street-level photo (its id) in the photo viewer, the place's point first. */
@@ -255,30 +255,6 @@ fun MapRoute(
             ?.saved
             .orEmpty()
     val savedPins by rememberUpdatedState(remember(saved) { savedPins(saved) })
-    // Typed posts' current conditions (experimental), only while their switch is on; a condition that
-    // expires takes its dot away within a minute.
-    val typedIndex =
-        places
-            ?.typed
-            ?.takeIf { typedPosts }
-            ?.index
-            ?.state
-            ?.collectAsStateWithLifecycle()
-            ?.value
-    val ownData = writes?.own?.collectAsStateWithLifecycle()?.value
-    val minute by remember { minuteClock() }.collectAsStateWithLifecycle(Clock.System.now())
-    val conditionDots =
-        remember(typedIndex, ownData?.points, ownData?.typedPosts, ownData?.deletedTypedPosts, minute) {
-            typedIndex
-                ?.let { index ->
-                    val sent = ownData?.viewer?.let { viewer -> sentViews(ownData.typedPosts, viewer) }.orEmpty()
-                    conditionDots(
-                        posts = mergeTypedPosts(index.posts, sent, emptyList(), ownData?.deletedTypedPosts.orEmpty()),
-                        now = minute.toEpochMilliseconds(),
-                        points = ownData?.points.orEmpty(),
-                    ) { link -> writes?.normalize(link) ?: link }
-                }.orEmpty()
-        }
     var clusterTarget by remember { mutableStateOf<Position?>(null) }
     val poiTiles = remember { PoiTiles() }
     val scope = rememberCoroutineScope()
@@ -385,8 +361,10 @@ fun MapRoute(
                     onSelect = { waypoint -> openTapped(waypointPlace(waypoint)) },
                 )
             }
-            if (conditionDots.isNotEmpty()) {
-                ConditionDots(conditionDots) { dot ->
+            // Typed posts' current conditions (experimental): composed only while their switch is on.
+            val typed = places?.typed
+            if (typedPosts && typed != null) {
+                TypedConditionDots(typed, writes) { dot ->
                     openTapped(
                         PlaceRef(uri = dot.place, name = null, point = dot.point, osm = osmIdFromUrl(dot.place), source = PlaceSource.Map),
                     )
@@ -755,6 +733,7 @@ fun MapRoute(
                 onReportProblem,
                 onOpenStreetPhoto,
                 typedPosts,
+                typedPostsGrant,
             ) {
                 sheetMoved = true
             }
@@ -1337,6 +1316,7 @@ private fun rememberPlacePage(
     onReportProblem: ((NoteTarget) -> Unit)?,
     onOpenStreetPhoto: (GeoPoint, String) -> Unit,
     typedPosts: Boolean,
+    typedPostsGrant: TypedPostsGrant,
     onSheetMoved: () -> Unit,
 ): PlacePageSlot? {
     LaunchedEffect(shown?.place) {
@@ -1390,7 +1370,7 @@ private fun rememberPlacePage(
             provider = shown.provider,
         )
     if (writes != null && own != null) RememberOwnPlace(page, own, writes)
-    val typedUi = rememberTypedPlace(places.typed?.takeIf { typedPosts }, page, writes, own, context.nowMillis)
+    val typedUi = rememberTypedPlace(places.typed?.takeIf { typedPosts }, page, writes, own, context.nowMillis, typedPostsGrant)
     val actions =
         PlacePageActions(
             onClose = shown.onClose,
@@ -1526,6 +1506,7 @@ private fun rememberTypedPlace(
     writes: WriteController?,
     own: OwnData?,
     nowMillis: Long,
+    grant: TypedPostsGrant,
 ): TypedPlaceUi? {
     val normalize: (String) -> String = { link -> writes?.normalize(link) ?: link }
     // In the controller's order, the place's own link first: Nexus is asked about the first three.
@@ -1559,7 +1540,7 @@ private fun rememberTypedPlace(
     val links = remember(linkList) { linkList.toSet() }
     val ownHere = own?.forPlace(links)?.typedPosts.orEmpty()
     val deleted = own?.deletedTypedPosts.orEmpty()
-    return remember(links, index?.posts, ownHere, deleted, nexus, viewer, nowMillis, target) {
+    return remember(links, index?.posts, ownHere, deleted, nexus, viewer, nowMillis, target, grant) {
         typedPlaceUi(
             links = links,
             normalize = normalize,
@@ -1569,10 +1550,9 @@ private fun rememberTypedPlace(
             nexus = nexus,
             viewer = viewer,
             now = nowMillis,
-            onDelete = { uri ->
-                writes?.deleteTypedPost(target, uri)
-                typed.index.forget(uri)
-            },
+            // Hidden at once through the outbox's deletes; the kept index forgets it once it is deleted.
+            canDelete = grant != TypedPostsGrant.NotAllowed,
+            onDelete = { uri -> writes?.deleteTypedPost(target, uri) },
         )
     }
 }

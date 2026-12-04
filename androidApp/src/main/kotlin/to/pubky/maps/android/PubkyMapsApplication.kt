@@ -9,8 +9,10 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import to.pubky.maps.BuildConfig
 import to.pubky.maps.account.AccountState
@@ -121,7 +123,12 @@ class PubkyMapsApplication : Application() {
             localities = offlinePlaces,
             details = offlineDetails,
             // The account is made in onCreate; its state is followed from the first collection on.
-            typed = TypedPostsInputs(core::get, flow { emitAll(account.controller.state) }),
+            typed =
+                TypedPostsInputs(
+                    core::get,
+                    flow { emitAll(account.controller.state) },
+                    flow { emitAll(writes.own.map { it.sentTypedPostDeletes }.distinctUntilChanged()) },
+                ),
         )
     }
 

@@ -86,6 +86,8 @@ data class OwnData(
     val typedPosts: List<OwnTypedPost> = emptyList(),
     /** The user's typed posts being deleted or deleted in this run, by address: no source shows them. */
     val deletedTypedPosts: Set<String> = emptySet(),
+    /** Of [deletedTypedPosts], those the homeserver confirmed in this run: the kept index forgets them. */
+    val sentTypedPostDeletes: Set<String> = emptySet(),
     /** Writes waiting to be sent. */
     val pending: Int = 0,
     /** Writes wait: the last attempt to send failed for lack of a connection (or [busy]). */
@@ -198,6 +200,7 @@ internal fun ownData(
     val posts = mutableListOf<OwnPost>()
     val typedPosts = mutableListOf<OwnTypedPost>()
     val deletedTypedPosts = mutableSetOf<String>()
+    val sentTypedPostDeletes = mutableSetOf<String>()
     val named = labels.mapKeys { normalize(it.key) }
     phone.saved.forEach {
         val place = normalize(it.place)
@@ -239,6 +242,7 @@ internal fun ownData(
 
                 op is WriteOp.DeleteTypedPost -> {
                     deletedTypedPosts += op.uri
+                    sentTypedPostDeletes += op.uri
                 }
 
                 // Lists sent are stored as the homeserver returned them (in [lists]).
@@ -287,6 +291,7 @@ internal fun ownData(
         posts = posts.sortedByDescending { it.at },
         typedPosts = typedPosts.filterNot { it.uri in deletedTypedPosts }.sortedByDescending { it.at },
         deletedTypedPosts = deletedTypedPosts,
+        sentTypedPostDeletes = sentTypedPostDeletes,
         pending = if (signedIn) queue.size else 0,
         names =
             phone.saved.mapNotNull { saved -> saved.name?.let { normalize(saved.place) to it } }.toMap() +

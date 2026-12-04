@@ -160,6 +160,32 @@ class TypedPostWritesTest {
             assertEquals(listOf("deleteTyped($uri)", "deleteTyped($uri)"), sent)
             assertTrue(store.queue().isEmpty())
             assertEquals(setOf(uri), writer.own.value.deletedTypedPosts, "and once deleted")
+            assertEquals(setOf(uri), writer.own.value.sentTypedPostDeletes, "the kept index may forget it now")
+        }
+
+    @Test
+    fun aRefusedDeleteLeavesThePostShown() =
+        runTest {
+            signedIn()
+            val writer = controller()
+            writes.failures += CoreFailure.Other("this sign-in does not allow typed posts")
+            val uri = "pubky://$ME/pub/maps/v1/posts/X"
+
+            writer.deleteTypedPost(target, uri)
+            runCurrent()
+
+            assertTrue(store.queue().isEmpty())
+            assertTrue(
+                writer.own.value.deletedTypedPosts
+                    .isEmpty(),
+                "it is still on the homeserver: shown again",
+            )
+            assertTrue(
+                writer.own.value.sentTypedPostDeletes
+                    .isEmpty(),
+                "and kept in the index",
+            )
+            assertEquals(listOf("Couldn't delete the typed post: this sign-in does not allow typed posts"), messages)
         }
 
     @Test

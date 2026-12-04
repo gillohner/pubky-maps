@@ -5,6 +5,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -31,6 +32,10 @@ import to.pubky.maps.place.PlaceWriteActions
 import to.pubky.maps.settings.ExperimentalScreen
 import to.pubky.maps.settings.ServersScreen
 import to.pubky.maps.settings.TypedPostsGrant
+import to.pubky.maps.typed.TypedContent
+import to.pubky.maps.typed.TypedPlaceUi
+import to.pubky.maps.typed.TypedPostView
+import to.pubky.maps.typed.summarize
 import to.pubky.maps.ui.PubkyMapsTheme
 import to.pubky.maps.write.OwnPlace
 
@@ -40,7 +45,10 @@ class TypedPostsSwitchTest {
     @get:Rule
     val compose = createComposeRule()
 
-    private fun placePage(onTypedPost: (() -> Unit)?) {
+    private fun placePage(
+        onTypedPost: (() -> Unit)?,
+        typed: TypedPlaceUi? = null,
+    ) {
         compose.setContent {
             PubkyMapsTheme {
                 PlaceSections(
@@ -83,6 +91,7 @@ class TypedPostsSwitchTest {
                                     onAddToList = {},
                                     onTypedPost = onTypedPost,
                                 ),
+                            typed = typed,
                         ),
                     modifier = Modifier.verticalScroll(rememberScrollState()),
                 )
@@ -106,6 +115,44 @@ class TypedPostsSwitchTest {
         compose.onNodeWithText("Typed posts").performScrollTo()
         compose.onNodeWithText("Add").performScrollTo().performClick()
         assertEquals(1, opened)
+    }
+
+    private fun mine(canDelete: Boolean): TypedPlaceUi {
+        val post =
+            TypedPostView(
+                "pubky://me/pub/maps/v1/posts/A",
+                "me",
+                1_795_600_000_000,
+                "https://www.openstreetmap.org/node/1",
+                content = TypedContent.Review(4, null),
+            )
+        return TypedPlaceUi(
+            summarize(
+                listOf(post),
+                1_795_608_000_000,
+            ),
+            listOf(post),
+            loading = false,
+            unreachable = false,
+            canDelete = canDelete,
+            onDelete = {
+            },
+        )
+    }
+
+    @Test
+    fun yourPostsHaveDeleteWhenTheSignInAllowsIt() {
+        placePage(onTypedPost = {}, typed = mine(canDelete = true))
+
+        compose.onAllNodesWithContentDescription("Delete typed post").assertCountEquals(1)
+    }
+
+    @Test
+    fun withoutThePermissionYourPostsHaveNoDeleteButSaySignInAgain() {
+        placePage(onTypedPost = {}, typed = mine(canDelete = false))
+
+        compose.onAllNodesWithContentDescription("Delete typed post").assertCountEquals(0)
+        compose.onAllNodesWithText("sign in again in Settings → Experimental", substring = true).assertCountEquals(1)
     }
 
     @Test

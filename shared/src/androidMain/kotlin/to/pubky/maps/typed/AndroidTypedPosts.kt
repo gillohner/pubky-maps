@@ -158,6 +158,7 @@ fun androidTypedServices(
     main: kotlinx.coroutines.CoroutineScope,
     core: suspend () -> PubkyMapsCore,
     account: kotlinx.coroutines.flow.Flow<to.pubky.maps.account.AccountState>,
+    deleted: kotlinx.coroutines.flow.Flow<Set<String>>,
     settings: to.pubky.maps.config.SettingsRepository,
     client: io.ktor.client.HttpClient,
 ): TypedServices {
@@ -172,6 +173,7 @@ fun androidTypedServices(
             scope = main,
             io = Dispatchers.IO,
             now = System::currentTimeMillis,
+            deleted = deleted,
         )
     index.start()
     val nexus =
