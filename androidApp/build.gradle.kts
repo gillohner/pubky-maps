@@ -187,7 +187,7 @@ val checkReleaseProfiles =
         startClass.set("Lto/pubky/maps/android/MainActivity;")
         report.set(layout.buildDirectory.file("releaseProfiles/checked.txt"))
     }
-// CHECK-HOOK-PENDING
+tasks.named("check") { dependsOn(checkReleaseProfiles) }
 
 /**
  * Builds the Rust core (core/) for the app's ABIs with cargo-ndk (scripts/build-android.sh) into
