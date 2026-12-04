@@ -2,9 +2,12 @@ package to.pubky.maps.offline
 
 import android.content.Context
 import android.net.ConnectivityManager
+import android.os.StatFs
 import android.util.Log
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.io.files.Path
 import org.maplibre.compose.map.DefaultMapRuntime
 import org.maplibre.compose.offline.offlineStorage
@@ -68,6 +71,8 @@ fun startMapRuntime(
  * They check for new map data only on a network Android does not count as metered (no network
  * counts as metered); an update they began pauses when the phone moves to a metered network (a
  * moment without a network pauses only a walk whose first seconds, [QUIET_CHECK], end in it).
+ * The free space they name is that of the no-backup folder, where MapLibre's database is, read off
+ * the main thread (StrictMode counts it as disk work).
  */
 fun androidOfflineMaps(
     context: Context,
@@ -79,5 +84,14 @@ fun androidOfflineMaps(
         scope = scope,
         unmetered = { connectivity?.isActiveNetworkMetered == false },
         metered = { connectivity?.activeNetwork != null && connectivity.isActiveNetworkMetered },
+        freeSpace = { freeBytesIn(context.noBackupFilesDir) },
     )
 }
+
+/** The bytes free for this app on the volume of [folder]; null when Android cannot say. */
+suspend fun freeBytesIn(folder: File): Long? =
+    withContext(Dispatchers.IO) {
+        runCatching { StatFs(folder.path).availableBytes }
+            .onFailure { Log.w("PubkyMapsMap", "The free space for offline maps could not be read", it) }
+            .getOrNull()
+    }

@@ -44,8 +44,10 @@ import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import org.maplibre.compose.util.DpPadding
 import to.pubky.maps.config.AttributionLink
+import to.pubky.maps.offline.OfflineLimits
 import to.pubky.maps.ui.AppIcons
 import to.pubky.maps.ui.MapSurfaces
+import to.pubky.maps.update.formatStorage
 
 /** The area picker over the map: plain state, so screenshots need no map. */
 data class AreaPickerUi(
@@ -55,6 +57,8 @@ data class AreaPickerUi(
     val frame: DpRect? = null,
     /** The frame, in dp from the map's top start corner (the overlay covers the map exactly). */
     val onFrame: (DpRect) -> Unit = {},
+    /** The bytes the phone has free for the download; null until read, or when it cannot be. */
+    val freeBytes: Long? = null,
     val onDownload: () -> Unit = {},
     val onCancel: () -> Unit = {},
 )
@@ -95,9 +99,26 @@ private val AREA_FIT_BOTTOM: Dp = 56.dp
 private val AREA_FIT_SIDE: Dp = 32.dp
 
 /**
+ * Under this much free space a download may not fit: each of the two styles takes at most
+ * [OfflineLimits.MAX_TILE_BYTES] of tiles (less when they share their tiles).
+ */
+internal const val LOW_SPACE_BYTES: Long = 2 * OfflineLimits.MAX_TILE_BYTES
+
+/** Whether [freeBytes] may be too little for a download. */
+internal fun lowOnSpace(freeBytes: Long): Boolean = freeBytes < LOW_SPACE_BYTES
+
+/** The picker's line on the phone's free space, as Google Maps names what is available before a download. */
+internal fun freeSpaceText(freeBytes: Long): String =
+    if (lowOnSpace(freeBytes)) {
+        "Only ${formatStorage(freeBytes)} free on this phone, less than a download may take. Free some space first."
+    } else {
+        "${formatStorage(freeBytes)} free on this phone."
+    }
+
+/**
  * Picking an area to download: the map stays movable under a frame, the rest of it shaded; a bar on
  * top says what to do and closes the picker, a card at the bottom says whether the area fits in one
- * download and starts it. The map's credits stay under the card.
+ * download, how much room the phone has for it, and starts it. The map's credits stay under the card.
  */
 @Composable
 internal fun AreaPickerOverlay(
@@ -195,6 +216,16 @@ private fun AreaPickerControls(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(top = 4.dp),
                 )
+                // Only for an area that can be downloaded: for a too large one, zooming in comes first.
+                val free = picker.freeBytes
+                if (picker.fits == true && free != null) {
+                    Text(
+                        freeSpaceText(free),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = if (lowOnSpace(free)) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(top = 4.dp),
+                    )
+                }
                 Row(
                     Modifier.fillMaxWidth().padding(top = 8.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
