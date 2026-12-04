@@ -41,7 +41,7 @@ enum class ConditionIs { Ok, Closed, Dirty, Broken, Dry }
 enum class EntranceIs { StepFree, Steps, Ramp }
 
 /**
- * Where a `found` post says the species was. [Place]: the place's own link (an OpenStreetMap element);
+ * Where a `found` post says the species was. [Place]: the place's own link (an OpenStreetMap way or relation);
  * [Coarse]: its point rounded to about 1 km, marked so (`;u=1000`); [Exact]: the point itself.
  */
 @Serializable

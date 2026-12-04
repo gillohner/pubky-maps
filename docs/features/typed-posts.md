@@ -158,8 +158,8 @@ open while typed posts are on.
   kind's document as JSON text, `parent` the place link the app's Tags and Posts use.
 - The permission is `/pub/maps/v1/posts/:rw`. The core refuses to write a typed post without it,
   with a message, rather than sending a write the homeserver would refuse. It also reads the path
-  and body back as a valid typed post of the user before writing, and refuses a find placed at a
-  link that is no OpenStreetMap way or relation.
+  and body back as a valid typed post of the user before writing, and, when it builds a find,
+  refuses the place's own link unless it is an OpenStreetMap way or relation.
 
 ## Code
 

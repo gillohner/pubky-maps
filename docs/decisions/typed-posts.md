@@ -9,7 +9,6 @@ Format and how to add one: [README](README.md).
 - 2026-12-04 **Typed posts are `maps` posts at `/pub/maps/v1/posts/{postId}/{editId}.json`, built and checked by the namespaced-posts fork of the specs, pinned by commit.** That is the fork's draft layout: the same ids, versions and post rules as social posts, with the kind's document as `content`.
 - 2026-12-04 **The core depends on the fork as a second, renamed crate (`pubky-social-specs-maps`) beside the released `pubky-social-specs`; every other object stays on the released crate.** Cargo holds both (one from crates.io, one from git, with the fork's network client turned off), so nothing the app already writes can change with the experiment.
 - 2026-12-04 **A typed post's `parent` is the place link the app's Tags and Posts use (the core's `normalize_place_uri`).** Readers and indexers then find a place's typed posts with the same link as its Tags and Posts.
-
 - 2026-12-04 **The Experimental Nexus server list comes with the typed-post reads that use it, not with the switch and the writes.** A server list that nothing reads would be a control that does not work.
 
 ## Sign-in
