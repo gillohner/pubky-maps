@@ -35,6 +35,7 @@ import androidx.compose.ui.unit.dp
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import to.pubky.maps.links.GeoPoint
+import to.pubky.maps.links.OsmType
 import to.pubky.maps.search.osmIdFromUrl
 import to.pubky.maps.settings.TypedPostsGrant
 import kotlin.math.abs
@@ -112,19 +113,20 @@ data class TypedForm(
 
 /**
  * Where a `found` post about a place may say the species was: the place's link when it is an
- * OpenStreetMap element (a park, a forest: public already), the place's point rounded to about 1 km,
- * or the point itself. [default] is the element when there is one, else the rounded point; the exact
- * point is published only when the user picks it. Any other link (a `geo:` point, a map app's link)
- * may name a point exactly, so it is never offered as the place: a page with neither an element nor a
- * point offers nothing ([offered] empty), and a find cannot be posted there.
+ * OpenStreetMap area (a way or relation: a park, a forest, public already), the place's point rounded
+ * to about 1 km, or the point itself. [default] is the area when there is one, else the rounded point;
+ * the exact point is published only when the user picks it. Any other link may name a point exactly,
+ * so it is never offered as the place: a `geo:` point, a map app's link, and an OpenStreetMap node
+ * (a tree, a spring: its link is its exact point). A page with neither an area nor a point offers
+ * nothing ([offered] empty), and a find cannot be posted there.
  */
 data class FoundChoices(
-    val osmElement: Boolean,
+    val osmArea: Boolean,
     val point: GeoPoint?,
 ) {
     val offered: List<FoundChoice> =
         listOfNotNull(
-            FoundChoice.Place.takeIf { osmElement },
+            FoundChoice.Place.takeIf { osmArea },
             FoundChoice.Coarse.takeIf { point != null },
             FoundChoice.Exact.takeIf { point != null },
         )
@@ -148,7 +150,11 @@ data class FoundChoices(
         fun of(
             uri: String,
             point: GeoPoint?,
-        ): FoundChoices = FoundChoices(osmElement = osmIdFromUrl(uri) != null, point = point ?: geoLinkPoint(uri))
+        ): FoundChoices =
+            FoundChoices(
+                osmArea = osmIdFromUrl(uri)?.let { it.type != OsmType.Node } == true,
+                point = point ?: geoLinkPoint(uri),
+            )
     }
 }
 

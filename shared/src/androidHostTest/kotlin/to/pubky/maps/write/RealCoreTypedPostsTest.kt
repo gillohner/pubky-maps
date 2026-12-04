@@ -17,7 +17,7 @@ import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
 
 private const val AUTHOR = "8pinxxgqs41n4aididenw5apqp1urfmzdztr8jt4abrkdn435ewo"
-private const val PLACE = "https://www.openstreetmap.org/node/270803095"
+private const val PLACE = "https://www.openstreetmap.org/way/270803095"
 
 /** Typed posts (experimental) built by the real Rust core through [UniffiPubkyWrites]. */
 class RealCoreTypedPostsTest {
@@ -45,7 +45,7 @@ class RealCoreTypedPostsTest {
                 TypedDraft.Found("Bufo bufo", "Common toad", 2, FoundWhere.Place),
             )
         for (draft in drafts) {
-            val built = writes.buildTypedPost(AUTHOR, "http://osm.org/node/270803095", draft)
+            val built = writes.buildTypedPost(AUTHOR, "http://osm.org/way/270803095", draft)
             assertTrue(built.path.startsWith("/pub/maps/v1/posts/"), built.path)
             assertTrue(built.uri.startsWith("pubky://$AUTHOR/pub/maps/v1/posts/"), built.uri)
             val body = json(built.json)
@@ -66,6 +66,14 @@ class RealCoreTypedPostsTest {
         )
         assertFailsWith<CoreFailure> {
             writes.buildTypedPost(AUTHOR, "geo:47.005,-8.545", TypedDraft.Found("Bufo bufo", null, null, FoundWhere.Place))
+        }
+        // A node's link is its exact point.
+        assertFailsWith<CoreFailure> {
+            writes.buildTypedPost(
+                AUTHOR,
+                "https://www.openstreetmap.org/node/1",
+                TypedDraft.Found("Bufo bufo", null, null, FoundWhere.Place),
+            )
         }
     }
 

@@ -52,6 +52,15 @@ class TypedPostsTest {
     }
 
     @Test
+    fun aFindOnANodesPageIsRoundedTheNodeIsAPoint() {
+        val choices = FoundChoices.of("https://www.openstreetmap.org/node/270803095", point)
+        assertEquals(listOf(FoundChoice.Coarse, FoundChoice.Exact), choices.offered, "a node's link is its exact point")
+        assertEquals(FoundChoice.Coarse, choices.default)
+        assertTrue(FoundChoices.of("https://www.openstreetmap.org/node/1", null).offered.isEmpty())
+        assertEquals(FoundChoice.Place, FoundChoices.of("https://www.openstreetmap.org/relation/1682248", null).default)
+    }
+
+    @Test
     fun aMapAppsLinkIsNeverTheFindsPlaceItMayNameAnExactPoint() {
         val google = "https://www.google.com/maps/@47.376912,8.541694,17z"
         val withPoint = FoundChoices.of(google, point)

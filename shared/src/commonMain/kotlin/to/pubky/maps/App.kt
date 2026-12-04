@@ -91,6 +91,7 @@ import to.pubky.maps.write.WriteIntent
 import to.pubky.maps.write.WriteTarget
 import to.pubky.maps.write.WriteUi
 import to.pubky.maps.write.signInReason
+import to.pubky.maps.write.writesWaiting
 
 @Serializable
 private data object MapDestination
@@ -523,7 +524,7 @@ private fun AppNavigation(
                 } else if (account != null) {
                     scope.launch {
                         // The account queue checks the outbox again: a sign-out drops what waits in it.
-                        when (val result = account.controller.signInAgain { writes?.controller?.waiting?.value ?: false }) {
+                        when (val result = account.controller.signInAgain { writes?.controller.writesWaiting() }) {
                             is SignInAgain.Started -> {
                                 navController.open(AccountDestination)
                                 if (account.ring.isInstalled()) account.ring.open(result.link)

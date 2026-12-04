@@ -1298,3 +1298,10 @@ internal fun failedText(
 
 /** [this] cut to 60 characters with "…", for a message that names what failed. */
 private fun String.shortened(): String = if (length <= 60) this else take(59).trimEnd() + "…"
+
+/**
+ * Whether writes wait in the outbox, for a sign-out that would drop them (signing in again for typed
+ * posts): null while this controller has not read the outbox yet, which refuses; no controller at all
+ * (no writes in this build) means nothing waits.
+ */
+fun WriteController?.writesWaiting(): Boolean? = if (this == null) false else waiting.value

@@ -85,7 +85,9 @@ class TypedPostsScreenshotTest {
     }
 
     private val osm = "https://www.openstreetmap.org/node/270803095"
-    private val mapped = FoundChoices.of(osm, GeoPoint(47.3722, 8.5446))
+
+    // A park (a way): the place itself is offered for a find; a node, such as the café, is a point.
+    private val mapped = FoundChoices.of("https://www.openstreetmap.org/way/26286213", GeoPoint(47.3722, 8.5446))
     private val pin = FoundChoices.of("geo:47.37689,8.54169", null)
 
     @Composable

@@ -89,8 +89,9 @@ pub enum AccessEntrance {
 /// Where a `found` post says the species was.
 #[derive(Debug, Clone, Copy, PartialEq, uniffi::Enum)]
 pub enum FoundSpot {
-    /// The place's own link, only when it is an OpenStreetMap element (a park, a forest): a link
-    /// that names a point (`geo:`, a map app's link) would publish that point exactly.
+    /// The place's own link, only when it is an OpenStreetMap way or relation (an area: a park, a
+    /// forest): a link that names a point (`geo:`, a map app's link, an OSM node) would publish that
+    /// point exactly.
     Place,
     /// The point rounded to about 1 km, written with `;u=1000`.
     Coarse { lat: f64, lon: f64 },
@@ -214,10 +215,15 @@ pub fn found_spot_uri(place: String, spot: FoundSpot) -> Result<String, CoreErro
     match spot {
         FoundSpot::Place => {
             let link = normalize_place_uri(place)?;
+            // A way or relation is an area; a node is a point, and its link names it exactly.
             match MapsPlaceLink::parse(&link) {
-                Ok(MapsPlaceLink::OsmElement { .. }) => Ok(link),
+                Ok(MapsPlaceLink::OsmElement { element, .. })
+                    if element != specs::MapsOsmElement::Node =>
+                {
+                    Ok(link)
+                }
                 _ => Err(CoreError::validation(
-                    "a find is placed at a mapped place or a rounded point, not at a link that names a point",
+                    "a find is placed at a mapped area or a rounded point, not at a link that names a point",
                 )),
             }
         }

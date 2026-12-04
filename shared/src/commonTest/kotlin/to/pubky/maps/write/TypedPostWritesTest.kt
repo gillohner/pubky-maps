@@ -124,6 +124,23 @@ class TypedPostWritesTest {
         }
 
     @Test
+    fun signingInAgainKnowsWhetherWritesWaitOnlyOnceTheOutboxIsRead() =
+        runTest {
+            val writer = controller()
+            assertNull(writer.writesWaiting(), "not read yet: a sign-out must wait")
+
+            signedIn()
+            runCurrent()
+            assertEquals(false, writer.writesWaiting())
+
+            writes.failures += CoreFailure.Network("offline")
+            writer.typedPost(target, TypedDraft.Paid(PaidHow.Lightning))
+            runCurrent()
+            assertEquals(true, writer.writesWaiting())
+            assertEquals(false, (null as WriteController?).writesWaiting(), "no writes at all: nothing waits")
+        }
+
+    @Test
     fun signedOutATypedPostNeedsTheSignInFirst() =
         runTest {
             account.value = AccountState.SignedOut()

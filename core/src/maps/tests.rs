@@ -5,7 +5,8 @@ use super::*;
 use crate::core::{ListEntry, ListPage};
 
 const AUTHOR: &str = "8pinxxgqs41n4aididenw5apqp1urfmzdztr8jt4abrkdn435ewo";
-const PLACE: &str = "https://www.openstreetmap.org/node/123";
+/// An area (a way): the only kind of OpenStreetMap element a find may name as its place.
+const PLACE: &str = "https://www.openstreetmap.org/way/123";
 
 fn version_uri(built: &BuiltObject) -> String {
     format!("pubky://{AUTHOR}{}", built.path)
@@ -62,7 +63,7 @@ fn every_kind_builds_under_the_maps_folder_and_reads_back() {
         assert_eq!(
             post.place,
             TypedPlace::Osm {
-                element: OsmElement::Node,
+                element: OsmElement::Way,
                 id: 123
             }
         );
@@ -194,6 +195,9 @@ fn a_found_spot_is_coarse_unless_the_user_chooses_the_point() {
     );
     // A link that names a point is never published as the place of a find.
     for link in [
+        // A node is a point: its link names it exactly (a single tree, a spring).
+        "https://www.openstreetmap.org/node/123",
+        "http://osm.org/node/123",
         "geo:47.376887,8.541694",
         "https://www.google.com/maps/@47.376912,8.541694,17z",
         "https://maps.apple.com/?ll=47.376912,8.541694",

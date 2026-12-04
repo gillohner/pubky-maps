@@ -57,11 +57,12 @@ when you switch kinds.
 
 Typed posts are public, so a find is placed only roughly unless you choose otherwise:
 
-- On the page of a mapped place (an OpenStreetMap element: a park, a forest), the find is at that
-  place by default.
-- On any other page with a point (a dropped pin, coordinates, a link from another map app), it is
-  at that point rounded to about 1 km, marked as such (`;u=1000`). The page shows the rounded
-  coordinates. Such a link is never used as the find's place, as it may name the exact point.
+- On the page of a mapped area (an OpenStreetMap way or relation: a park, a forest), the find is at
+  that place by default.
+- On any other page with a point (an OpenStreetMap node such as a tree or a spring, a dropped pin,
+  coordinates, a link from another map app), it is at that point rounded to about 1 km, marked as
+  such (`;u=1000`). The page shows the rounded coordinates. Such a link is never used as the find's
+  place, as it names the exact point.
 - **The exact point** is used only when you pick it; the page then says that anyone can see it.
 - A page with neither (a web page with no point) cannot take a find: the page says so.
 
@@ -86,7 +87,7 @@ sent.
 - The permission is `/pub/maps/v1/posts/:rw`. The core refuses to write a typed post without it,
   with a message, rather than sending a write the homeserver would refuse. It also reads the path
   and body back as a valid typed post of the user before writing, and refuses a find placed at a
-  link that is no OpenStreetMap element.
+  link that is no OpenStreetMap way or relation.
 
 ## Code
 
