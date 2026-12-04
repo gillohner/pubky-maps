@@ -20,14 +20,16 @@ import to.pubky.maps.config.ServerDefaults
 import to.pubky.maps.map.AreaPickerUi
 import to.pubky.maps.map.MapScreen
 import to.pubky.maps.map.MapSearch
-import to.pubky.maps.offline.freeBytesIn
+import to.pubky.maps.offline.mapDatabaseFile
+import to.pubky.maps.offline.mapStorageFreeBytes
 import to.pubky.maps.search.SearchActions
 import to.pubky.maps.search.SearchState
 import to.pubky.maps.ui.PubkyMapsTheme
 
 /**
- * The area picker's card names the phone's free space for an area that fits in one download, and
- * warns when it may be too little; the free space is read from the folder of MapLibre's database.
+ * The area picker's card names the phone's free space for an area that fits in one download (also
+ * while it is measured), and warns when it may be too little; the free space is read from the folder
+ * of MapLibre's database.
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(qualifiers = "w412dp-h915dp")
@@ -77,9 +79,10 @@ class AreaPickerFreeSpaceTest {
     }
 
     @Test
-    fun anAreaStillMeasuredNamesNoFreeSpace() {
+    fun whileTheAreaIsMeasuredTheFreeSpaceStays() {
+        // The map moving: the line stays, so the card and the frame keep their size during a pan.
         show(AreaPickerUi(fits = null, freeBytes = 12_340_000_000))
-        compose.onNodeWithText("free on this phone", substring = true).assertDoesNotExist()
+        compose.onNodeWithText("12.3 GB free on this phone.").assertIsDisplayed()
     }
 
     @Test
@@ -89,10 +92,11 @@ class AreaPickerFreeSpaceTest {
     }
 
     @Test
-    fun theFreeSpaceIsWhatTheDatabaseFolderHasForTheApp() {
-        val folder = ApplicationProvider.getApplicationContext<Context>().noBackupFilesDir
+    fun theFreeSpaceIsWhatTheMapDatabasesFolderHasForTheApp() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        assertEquals(context.noBackupFilesDir, mapDatabaseFile(context).parentFile)
         // 4 KB blocks: 1,000 available to the app of 3,000 free.
-        ShadowStatFs.registerStats(folder, 10_000, 3_000, 1_000)
-        assertEquals(4_096_000L, runBlocking { freeBytesIn(folder) })
+        ShadowStatFs.registerStats(context.noBackupFilesDir, 10_000, 3_000, 1_000)
+        assertEquals(4_096_000L, runBlocking { mapStorageFreeBytes(context) })
     }
 }

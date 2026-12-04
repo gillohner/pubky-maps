@@ -99,13 +99,13 @@ private val AREA_FIT_BOTTOM: Dp = 56.dp
 private val AREA_FIT_SIDE: Dp = 32.dp
 
 /**
- * Under this much free space a download may not fit: each of the two styles takes at most
- * [OfflineLimits.MAX_TILE_BYTES] of tiles (less when they share their tiles).
+ * Under this much free space a download may not fit: the tiles of each of the two styles take at most
+ * [OfflineLimits.MAX_TILE_BYTES] (less when they share their tiles; fonts and the place index come on top).
  */
 internal const val LOW_SPACE_BYTES: Long = 2 * OfflineLimits.MAX_TILE_BYTES
 
-/** Whether [freeBytes] may be too little for a download. */
-internal fun lowOnSpace(freeBytes: Long): Boolean = freeBytes < LOW_SPACE_BYTES
+/** Whether [freeBytes] may be too little for a download, as [formatStorage] shows it (99.97 MB reads 100.0 MB). */
+internal fun lowOnSpace(freeBytes: Long): Boolean = (freeBytes + 50_000) / 100_000 < LOW_SPACE_BYTES / 100_000
 
 /** The picker's line on the phone's free space, as Google Maps names what is available before a download. */
 internal fun freeSpaceText(freeBytes: Long): String =
@@ -216,9 +216,10 @@ private fun AreaPickerControls(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(top = 4.dp),
                 )
-                // Only for an area that can be downloaded: for a too large one, zooming in comes first.
+                // Not for a too large area, where zooming in comes first. It stays while the area is
+                // measured (the map moving), so the card and the frame keep their size during a pan.
                 val free = picker.freeBytes
-                if (picker.fits == true && free != null) {
+                if (picker.fits != false && free != null) {
                     Text(
                         freeSpaceText(free),
                         style = MaterialTheme.typography.bodyMedium,

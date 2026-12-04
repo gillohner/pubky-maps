@@ -37,7 +37,7 @@ fun configureMapRuntime(
         context.cacheDir.listFiles { file -> file.name.startsWith("maplibre-cache.db") }?.forEach { it.delete() }
     }
     DefaultMapRuntime.configure {
-        cacheFile = Path(File(context.noBackupFilesDir, "maplibre.db").path)
+        cacheFile = Path(mapDatabaseFile(context).path)
         resourceProvider =
             OfflineMapResources(
                 { offlineHttpClient(appVersion) },
@@ -84,14 +84,23 @@ fun androidOfflineMaps(
         scope = scope,
         unmetered = { connectivity?.isActiveNetworkMetered == false },
         metered = { connectivity?.activeNetwork != null && connectivity.isActiveNetworkMetered },
-        freeSpace = { freeBytesIn(context.noBackupFilesDir) },
+        freeSpace = { mapStorageFreeBytes(context) },
     )
 }
 
-/** The bytes free for this app on the volume of [folder]; null when Android cannot say. */
-suspend fun freeBytesIn(folder: File): Long? =
+/**
+ * MapLibre's database: the map cache and the offline maps. In the no-backup folder, as Android empties
+ * the cache folder when storage runs low, and offline maps must survive that.
+ */
+fun mapDatabaseFile(context: Context): File = File(context.noBackupFilesDir, "maplibre.db")
+
+/**
+ * The bytes free for this app on the volume of MapLibre's database; null when Android cannot say.
+ * Read on [Dispatchers.IO], the folder's lookup included (it checks the folder on disk).
+ */
+suspend fun mapStorageFreeBytes(context: Context): Long? =
     withContext(Dispatchers.IO) {
-        runCatching { StatFs(folder.path).availableBytes }
+        runCatching { StatFs(mapDatabaseFile(context).parent).availableBytes }
             .onFailure { Log.w("PubkyMapsMap", "The free space for offline maps could not be read", it) }
             .getOrNull()
     }

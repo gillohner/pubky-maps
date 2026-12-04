@@ -26,7 +26,9 @@ class AreaPickerFreeSpaceTest {
     @Test
     fun lessThanTwoDownloadLimitsWarnsThatTheDownloadMayNotFit() {
         // Two styles, each at most 50 MB of tiles.
-        assertTrue(lowOnSpace(99_999_999))
+        assertTrue(lowOnSpace(99_949_999))
+        // Shown as 100.0 MB, so not "only 100.0 MB, less than a download may take".
+        assertFalse(lowOnSpace(99_950_000))
         assertEquals(
             "Only 40.0 MB free on this phone, less than a download may take. Free some space first.",
             freeSpaceText(40_000_000),

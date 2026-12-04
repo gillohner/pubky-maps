@@ -1009,8 +1009,8 @@ fun MapRoute(
 /**
  * The area picker on the live map while [offline] asks for an area: the frame's area is measured
  * whenever the camera rests (and unknown while it moves, so Download never takes an area the frame
- * has left), the phone's free space is read as it opens, back closes the picker, Download starts the download in [styleUrls], named after the
- * town the map labels in the frame.
+ * has left), the phone's free space is read as it opens, back closes the picker, Download starts the
+ * download in [styleUrls], named after the town the map labels in the frame.
  */
 @Composable
 private fun rememberAreaPicker(
