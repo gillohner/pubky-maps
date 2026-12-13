@@ -77,6 +77,9 @@ class GpxWriterTest {
         // An emoji cut in two at the end is left out whole.
         val emoji = gpxFileName("a".repeat(79) + "😊b")
         assertEquals("a".repeat(79) + ".gpx", emoji)
+        // So is a flag whose second letter is past the cut.
+        val flag = gpxFileName("a".repeat(77) + "\uD83C\uDDE8\uD83C\uDDED")
+        assertEquals("a".repeat(77) + ".gpx", flag)
     }
 
     @Test

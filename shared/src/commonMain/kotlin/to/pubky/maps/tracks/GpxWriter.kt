@@ -166,9 +166,8 @@ fun gpxFileName(
             .joinToString("")
             .trim()
             .trim('.')
-            .take(MAX_FILE_NAME)
-            // Not half of a letter written in two chars (an emoji) at the cut.
-            .let { if (it.lastOrNull()?.isHighSurrogate() == true) it.dropLast(1) else it }
+            // Not inside a character (an emoji, a flag, an accent) at the cut.
+            .let { it.take(cutEnd(it, MAX_FILE_NAME)) }
             .trim()
     return (safe.ifEmpty { fallback }) + ".gpx"
 }
