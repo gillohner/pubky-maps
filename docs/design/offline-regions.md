@@ -191,6 +191,9 @@ the search and routing files with their sizes are examples; no search or routing
 - "Download <region>" shows on the map only in Offline mode or without a connection, where the map
   has no region for the place in view.
 
+Where the switch is, what the map shows while it is on, and the pages that list the regions are in
+[the redesign](redesign.md#offline-mode-and-regions).
+
 The regions are drawn with VersaTiles Colorful, light or dark. Online, the first style of the
 default list is OpenFreeMap Liberty, so the map looks different in Offline mode unless VersaTiles
 Colorful is your first style.

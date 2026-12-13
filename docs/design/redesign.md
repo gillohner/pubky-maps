@@ -409,10 +409,10 @@ Rules:
 
 The online map stays the default. Downloaded regions serve **Offline mode**, and the phone falls
 back to them by itself when it has no connection. [Offline maps](../features/offline.md) describes
-today's square areas. The region packs (source, format, list of regions) are a design of their own;
-this section is their screens. They are built with the region downloads, not by a slice: the
-offline icon's sheet, the switch in the Layers sheet, the download chip (in slice 7's notice place
-once that is there), and the Offline maps page.
+today's square areas. The region packs (source, format, list of regions) are a design of their own,
+[Offline regions](offline-regions.md); this section is their screens. They are built with the
+region downloads, not by a slice: the offline icon's sheet, the switch in the Layers sheet, the
+download chip (in slice 7's notice place once that is there), and the Offline maps page.
 
 ### Offline mode
 
