@@ -1,0 +1,81 @@
+{
+    "version": "0.2.0",
+    "api_shape": 2,
+    "user_agent": "pinakes/0.2.0 (+https://pubky.app; info@synonym.to)",
+    "resolves": [
+        "web",
+        "pubky",
+        "geo",
+        "osm",
+        "event",
+        "calendar",
+        "media",
+        "isbn",
+        "doi",
+        "nostr",
+        "activitypub",
+        "official"
+    ],
+    "spelling_rules": "83918d4c89d3a399",
+    "limits": {
+        "lookup": 500,
+        "change_lookup": 500,
+        "occurrence_lookup": 500,
+        "search_page": 500,
+        "related_taggers": 200,
+        "related_window_days": 365,
+        "related_refs_per_tagger": 1000,
+        "related_min_shared": 2,
+        "related_tag_sample": 2000,
+        "related_seed_links": 32,
+        "collapse_refs_per_member": 10000,
+        "requests_per_minute": 120,
+        "previews_per_minute": 30,
+        "previews_per_uri_per_minute": 30
+    },
+    "osm_licence": {
+        "licence": "ODbL-1.0",
+        "attribution": "\u00a9 OpenStreetMap contributors (ODbL)",
+        "url": "https://opendatacommons.org/licenses/odbl/1-0/",
+        "dump": "/v1/dumps/osm_place.ndjson.gz",
+        "updated_at": "2026-12-13T01:28:29.576513792Z"
+    },
+    "catalogues": [
+        {
+            "name": "wikidata",
+            "enabled": false
+        },
+        {
+            "name": "musicbrainz",
+            "enabled": false
+        },
+        {
+            "name": "osm",
+            "enabled": false
+        },
+        {
+            "name": "openalex",
+            "enabled": false
+        },
+        {
+            "name": "podcastindex",
+            "enabled": false
+        },
+        {
+            "name": "tranco",
+            "enabled": false
+        },
+        {
+            "name": "software",
+            "enabled": false
+        },
+        {
+            "name": "gleif",
+            "enabled": false
+        },
+        {
+            "name": "openfoodfacts",
+            "enabled": false
+        }
+    ]
+}

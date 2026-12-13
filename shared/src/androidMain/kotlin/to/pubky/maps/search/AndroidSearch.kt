@@ -7,6 +7,7 @@ import kotlinx.coroutines.flow.StateFlow
 import okio.FileSystem
 import okio.Path.Companion.toOkioPath
 import to.pubky.maps.config.AppSettings
+import to.pubky.maps.config.ServerChecker
 import to.pubky.maps.config.Service
 import to.pubky.maps.offline.OfflinePlaceSearch
 import to.pubky.maps.status.ServiceHealth
@@ -38,9 +39,10 @@ fun androidSearchServices(
         )
 
     fun servers(service: Service): List<String> = (settings.value ?: AppSettings()).servers[service].map { it.url }
+    val client = searchHttpClient(appVersion)
     val search =
         HttpPlaceSearch(
-            client = searchHttpClient(appVersion),
+            client = client,
             photonServers = { servers(Service.Photon) },
             pinakesServers = { servers(Service.Pinakes) },
             language = { Locale.getDefault().language },
@@ -52,5 +54,10 @@ fun androidSearchServices(
         SearchController(search, recents, controllerScope, viewer = viewer, health = health, offline = offline, hours = hours)
     // The start search's page covers the map and says itself when search is offline; closing it would
     // also tell the map's line that search is back while the map's own search still fails.
-    return SearchServices(controller(health), recents, start = controller(health = null))
+    return SearchServices(
+        controller(health),
+        recents,
+        start = controller(health = null),
+        checkPinakes = ServerChecker("Pinakes") { url -> checkPinakesServer(client, url) },
+    )
 }

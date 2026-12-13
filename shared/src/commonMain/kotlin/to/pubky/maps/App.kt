@@ -730,7 +730,13 @@ private fun AppNavigation(
         composable<AddServerDestination> { entry ->
             val service = Service.fromKey(entry.toRoute<AddServerDestination>().serviceKey)
             if (service != null) {
-                AddServerScreen(service = service, settings = settings, onUpdate = update, onDone = back)
+                AddServerScreen(
+                    service = service,
+                    settings = settings,
+                    onUpdate = update,
+                    onDone = back,
+                    check = search?.checkPinakes?.takeIf { service == Service.Pinakes },
+                )
             }
         }
         composable<StoredOnlineDestination> {
