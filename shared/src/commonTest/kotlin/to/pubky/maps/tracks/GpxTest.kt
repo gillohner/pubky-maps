@@ -790,6 +790,40 @@ class GpxTest {
     }
 
     @Test
+    fun anEndTagInAnotherCaseEndsItsElement() {
+        // Not valid XML: some writers close an element in another case than they opened it.
+        val gpx =
+            """
+            <gpx><wpt lat="47.0" lon="8.0"><name>Start</NAME></WPT>
+            <wpt lat="47.1" lon="8.1"><name>Hut</name><desc>Open <B>May</b><br>Cash</desc></wpt>
+            <trk><trkseg>
+              <trkpt lat="47.1" lon="8.1"><ele>400</ELE></TrkPt>
+              <trkpt lat="47.2" lon="8.2"><ele>450</ele></trkpt>
+            </TRKSEG></trk>
+            <wpt lat="47.3" lon="8.3"><name>End</name></wpt></gpx>
+            """.trimIndent()
+        val track = assertNotNull(Gpx.read(gpx))
+        // The points and waypoints after each such end tag are read where they are, not inside it.
+        assertEquals(listOf(GeoPoint(47.1, 8.1), GeoPoint(47.2, 8.2)), track.lines.single())
+        assertEquals(Climb(up = 50.0, down = 0.0), track.climb)
+        assertEquals(listOf("Start", "Hut", "End"), track.waypoints.map { it.name })
+        assertEquals("Open May\nCash", track.waypoints[1].description)
+    }
+
+    @Test
+    fun anEndTagEndsTheElementOfItsExactNameFirst() {
+        // `</trkpt>` ends the `trkpt` it names, with the `TRKPT` left open in it, so the next point is the line's.
+        val gpx =
+            """
+            <gpx><trk><trkseg>
+              <trkpt lat="47.1" lon="8.1"><TRKPT></trkpt>
+              <trkpt lat="47.2" lon="8.2"></trkpt>
+            </trkseg></trk></gpx>
+            """.trimIndent()
+        assertEquals(listOf(GeoPoint(47.1, 8.1), GeoPoint(47.2, 8.2)), assertNotNull(Gpx.read(gpx)).lines.single())
+    }
+
+    @Test
     fun aDescriptionKeepsOneBlankLineBetweenParagraphs() {
         assertEquals("First\n\nSecond", Gpx.waypointText("\n First \n\n\n\t\nSecond \n\n"))
     }

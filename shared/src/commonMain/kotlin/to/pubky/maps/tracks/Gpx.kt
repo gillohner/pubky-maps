@@ -505,6 +505,9 @@ private class GpxReader : XmlHandler {
 
     /** How many elements of each name [path] holds, so an end tag with none open is skipped at once. */
     private val openByName = HashMap<String, Int>()
+
+    /** As [openByName], by the name in lower case, for an end tag in another case than its start. */
+    private val openByLowerName = HashMap<String, Int>()
     private val lines = ArrayList<List<GeoPoint>>()
     private var line: MutableList<GeoPoint>? = null
 
@@ -680,6 +683,7 @@ private class GpxReader : XmlHandler {
         waypointText?.let { if (path.size > 2) appendHtmlTag(it, "<$name>") }
         path.add(name)
         openByName[name] = (openByName[name] ?: 0) + 1
+        name.lowercase().let { openByLowerName[it] = (openByLowerName[it] ?: 0) + 1 }
         return true
     }
 
@@ -711,19 +715,31 @@ private class GpxReader : XmlHandler {
     /**
      * An element ends at the end tag of its name: one left open inside it (a `<br>` in a description,
      * an `ele` without its end) ends with it, and an end tag with no element of its name open is none.
+     * An end tag in another case than its start (`<trkpt>…</TRKPT>`) ends it when no element of its
+     * exact name is open, so the points after it are not read as inside it.
      */
     override fun end(name: String) {
-        if ((openByName[name] ?: 0) == 0) {
+        val lower = name.lowercase()
+        val open =
+            when {
+                (openByName[name] ?: 0) > 0 -> path.lastIndexOf(name)
+
+                // Compared as the counts are kept, so a count above 0 always finds its element.
+                (openByLowerName[lower] ?: 0) > 0 -> path.indexOfLast { it.lowercase() == lower }
+
+                else -> -1
+            }
+        if (open < 0) {
             waypointText?.let { appendHtmlTag(it, "</$name>") }
             return
         }
-        val open = path.lastIndexOf(name)
         while (path.size > open) endLast()
     }
 
     private fun endLast() {
         val name = path.removeAt(path.lastIndex)
         openByName[name] = (openByName[name] ?: 1) - 1
+        name.lowercase().let { openByLowerName[it] = (openByLowerName[it] ?: 1) - 1 }
         val parent = path.lastOrNull()
         // An element inside the description being read; the description itself ends right in its waypoint.
         waypointText?.let { if (path.size > 2) appendHtmlTag(it, "</$name>") }
