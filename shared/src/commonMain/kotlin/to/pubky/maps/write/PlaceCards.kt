@@ -19,7 +19,43 @@ import kotlin.time.Duration.Companion.days
 fun interface PlaceCards {
     /** [place]'s card ([SourceAnswer.Answered] with null when Pinakes does not know it); unreachable when no server answered. */
     suspend fun card(place: String): SourceAnswer<PlaceCardInfo?>
+
+    /**
+     * The cards of [places] read together (one Pinakes lookup), by place: only those the answer
+     * settles ([settledCards]), or unreachable when no server answered; [readNames] reads the others
+     * one by one with [card]. Null when none was looked up (none it takes, or one that cannot look
+     * up several at once).
+     */
+    suspend fun cards(places: List<String>): SourceAnswer<Map<String, PlaceCardInfo>>? = null
 }
+
+/**
+ * The places of [asked] that [cards] (a Pinakes lookup's answer for them) settles: a card is the card
+ * of each place that is its `uri` or one of its `refs` (the links people referenced that lead to it,
+ * also other spellings of the same link). A place no card names is not settled, also when Pinakes
+ * does not know it: the lookup says nothing for an unknown link, and a card it gives under another
+ * spelling than the one asked (one of more than five spellings, or a link only Pinakes rewrites)
+ * cannot be told apart from it, so [card] asks for it on its own.
+ */
+internal fun settledCards(
+    asked: List<String>,
+    cards: List<PlaceCardInfo>,
+): Map<String, PlaceCardInfo> {
+    // A link's own card first, then the first card that lists it among its refs (the lookup keeps the order asked).
+    val byLink = cards.reversed().associateBy { it.uri }.toMutableMap()
+    cards.forEach { card -> card.refs.forEach { link -> if (link !in byLink) byLink[link] = card } }
+    return asked.mapNotNull { place -> byLink[place]?.let { place to it } }.toMap()
+}
+
+/**
+ * Whether Pinakes' lookup takes [place] among others: one link it refuses (no scheme, or longer than
+ * 2048 bytes in UTF-8) makes it refuse the whole lookup, so such a link is read on its own and only
+ * its own read fails.
+ */
+internal fun lookupTakes(place: String): Boolean = LINK_SCHEME.containsMatchIn(place) && place.encodeToByteArray().size <= MAX_LINK_BYTES
+
+private val LINK_SCHEME = Regex("^[A-Za-z][A-Za-z0-9+.-]*:")
+private const val MAX_LINK_BYTES = 2048
 
 /** What a place's card says for the user's own rows: its name and where it is (either may be missing). */
 internal data class CardName(
@@ -71,7 +107,10 @@ internal class NameReads(
 )
 
 /**
- * The cards [cards] gives for [places], [PARALLEL_NAME_READS] at a time. A read no server answered
+ * The cards [cards] gives for [places]: first all together ([PlaceCards.cards], one request for a
+ * round), then those it did not settle one by one, [PARALLEL_NAME_READS] at a time. A lookup no server
+ * answered counts as the first read of the round that failed, one that was answered as a read that
+ * was. A read no server answered
  * for does not stop the round on its own, so one link a server refuses does not keep the places after
  * it from being named; [FAILED_READS_TO_STOP] in a row do (see [NameReads.down]). Until a read is
  * answered, no more than [FAILED_READS_TO_STOP] start, so a Pinakes that is down costs that many reads.
@@ -81,16 +120,31 @@ internal suspend fun readNames(
     places: List<String>,
     cards: PlaceCards,
 ): NameReads {
+    val together =
+        try {
+            cards.cards(places)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (
+            // A lookup that fails settles nothing, as one no server answered: each place is read on its own.
+            @Suppress("TooGenericExceptionCaught") e: Exception,
+        ) {
+            SourceAnswer.Unreachable
+        }
+    val settled = (together as? SourceAnswer.Answered)?.value.orEmpty()
     val permits = Semaphore(PARALLEL_NAME_READS)
     // Read and set by the reads on the controller's one thread only.
-    var started = 0
-    var failedInARow = 0
-    var answered = false
+    // A lookup no server answered is the round's first failed read, so a Pinakes that is down costs no more reads.
+    val lookupFailed = together == SourceAnswer.Unreachable
+    var started = if (lookupFailed) 1 else 0
+    var failedInARow = if (lookupFailed) 1 else 0
+    var answered = together is SourceAnswer.Answered
     var stopped = false
     val failed = mutableSetOf<String>()
     val answers =
         coroutineScope {
             places
+                .filterNot { it in settled }
                 .map { place ->
                     async {
                         permits.withPermit {
@@ -111,8 +165,7 @@ internal suspend fun readNames(
                                 is SourceAnswer.Answered -> {
                                     failedInARow = 0
                                     answered = true
-                                    val card = answer.value?.takeIf { it.isPlace }
-                                    place to CardName(card?.name?.trim()?.ifEmpty { null }, card?.point)
+                                    place to answer.value.name()
                                 }
 
                                 SourceAnswer.Unreachable -> {
@@ -126,10 +179,16 @@ internal suspend fun readNames(
                 }.awaitAll()
         }
     return NameReads(
-        names = answers.filterNotNull().toMap(),
+        names = settled.mapValues { (_, card) -> card.name() } + answers.filterNotNull(),
         failed = failed,
-        down = stopped || (!answered && failed.isNotEmpty()),
+        down = stopped || (!answered && (lookupFailed || failed.isNotEmpty())),
     )
+}
+
+/** What [this] card names for the user's own rows: nothing when it is no place, or there is no card. */
+private fun PlaceCardInfo?.name(): CardName {
+    val card = this?.takeIf { it.isPlace }
+    return CardName(card?.name?.trim()?.ifEmpty { null }, card?.point)
 }
 
 /** Card reads at a time: they share Pinakes with the place pages, the map's Pubky places and the web-page checks. */

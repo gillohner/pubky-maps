@@ -37,6 +37,13 @@ interface PlaceData {
     /** The card of the first of [uris] Pinakes knows; an answer of null when it knows none. */
     suspend fun card(uris: List<String>): SourceAnswer<PlaceCardInfo?>
 
+    /**
+     * The cards Pinakes knows among [uris] (1 to [LOOKUP_BATCH] links), read together in one request:
+     * one card for each link it knows, in the order asked, none for a link it does not know. A link
+     * Pinakes refuses (no scheme, longer than 2048 bytes) makes it refuse them all.
+     */
+    suspend fun cards(uris: List<String>): SourceAnswer<List<PlaceCardInfo>>
+
     /** The public lists that hold the card [cardId], the [viewer]'s own first. */
     suspend fun collections(
         cardId: String,
@@ -80,6 +87,9 @@ interface PlaceData {
         viewer: String?,
     ): SourceAnswer<List<PlaceList>>
 }
+
+/** The most links one Pinakes lookup (`POST /v1/resources/lookup`) takes. */
+const val LOOKUP_BATCH = 500
 
 /** A map area: west, south, east, north in degrees. */
 data class GeoBox(
@@ -135,6 +145,13 @@ class HttpPlaceData(
                 val url = url(server, "v1", "resources", "by-uri") { append("uri", uri) }
                 getOrNull(url)?.let { json -> withContext(Dispatchers.Default) { parsePinakesCard(json) } }
             }
+        }
+
+    override suspend fun cards(uris: List<String>): SourceAnswer<List<PlaceCardInfo>> =
+        pinakes.first(pinakesServers()) { server ->
+            val body = JsonObject(mapOf("uris" to JsonArray(uris.distinct().take(LOOKUP_BATCH).map(::JsonPrimitive))))
+            val json = post(url(server, "v1", "resources", "lookup"), body.toString())
+            withContext(Dispatchers.Default) { parsePinakesCards(json) }
         }
 
     override suspend fun collections(

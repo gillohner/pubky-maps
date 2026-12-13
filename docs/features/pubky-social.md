@@ -269,7 +269,12 @@ no point for. So a Bookmark made on another device reads "Zürich", not "OpenStr
 1682248", has its badge on the map, and is in the GPX files.
 
 - Not asked: a `geo:` point, or anything kept on the phone only.
-- Once per start, 50 at a time, at most 3 requests at once.
+- Once per start, 50 at a time. The places that are no web page go in one request (Pinakes'
+  lookup); a card names each link that is its own or one of the spellings people used for it.
+- Read on their own, at most 3 requests at once: web pages, and what the lookup did not name (a link
+  Pinakes does not know, a link under another spelling, a link with no scheme or over 2048 bytes,
+  which would make it refuse the whole lookup). When no server answers the lookup, each place is
+  read on its own, and the lookup counts as the first read with no answer.
 - A web page is read once for its check (see [Web pages: place or not](#web-pages-place-or-not)) and
   its name: a card a check read in the last hour names it without a new request, and a check and the
   naming asking at the same time share one request. The naming's own read answers the check too, and
@@ -285,7 +290,7 @@ When no server answers for a link (Pinakes answers 400 to a link with no scheme 
 
 - It does not stop the places after it and is asked again after them.
 - Three reads in a row with no answer, or a round with none answered, stop asking, as Pinakes being
-  down. Until a read is answered, at most three start.
+  down. Until a read or the lookup is answered, at most three start, the lookup among them.
 - The rest is asked at the next refresh, reconnection, or collections read after the stop. The
   places a collections read brought while the round ran wait for it too.
 - The failed ones are asked last, the one that failed longest ago first. So three refused links do

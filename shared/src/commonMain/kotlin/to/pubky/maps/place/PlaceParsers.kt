@@ -19,8 +19,17 @@ import to.pubky.maps.search.geoPointOrNull
 // commonTest/fixtures/place, recorded by scripts/place/record-fixtures.py).
 
 /** Reads a Pinakes card read (`GET /v1/resources/by-uri`). */
-fun parsePinakesCard(json: String): PlaceCardInfo {
-    val card = SearchJson.decodeFromString(PinakesCardRead.serializer(), json)
+fun parsePinakesCard(json: String): PlaceCardInfo = SearchJson.decodeFromString(PinakesCardRead.serializer(), json).info()
+
+/**
+ * Reads the cards of a Pinakes lookup (`POST /v1/resources/lookup`): those it knows, in the order
+ * asked. A lookup's card is shorter than a read's (no address, category or facts).
+ */
+fun parsePinakesCards(json: String): List<PlaceCardInfo> =
+    SearchJson.decodeFromString(ListSerializer(PinakesCardRead.serializer()), json).map { it.info() }
+
+private fun PinakesCardRead.info(): PlaceCardInfo {
+    val card = this
     return PlaceCardInfo(
         id = card.id,
         uri = card.uri,

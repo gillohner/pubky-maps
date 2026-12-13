@@ -72,6 +72,18 @@ class PlaceParsersTest {
     }
 
     @Test
+    fun aLookupGivesTheCardsItKnowsInTheOrderAsked() {
+        // Asked: Kunsthaus, OSM node 1 (unknown), Schober, Hauptbahnhof, Henrici.
+        val cards = parsePinakesCards(read("pinakes-lookup-zurich.json"))
+        assertEquals(listOf("Kunsthaus", "Conditorei schober", "Zürich Hauptbahnhof", "Henrici"), cards.map { it.name })
+        assertTrue(cards.all { it.isPlace && it.point != null })
+        // The other spellings of Schober's link people used.
+        assertTrue("http://www.openstreetmap.org/node/270803095" in cards[1].refs)
+        // A lookup's card is a short one: no address.
+        assertNull(cards[0].address)
+    }
+
+    @Test
     fun osmDetailsFromTheCardFacts() {
         // Babu's Bakery's attributes as Pinakes stores them (its dump), the way the card's facts carry them.
         val details =

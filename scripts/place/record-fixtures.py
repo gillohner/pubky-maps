@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Records the place page fixtures the mapper tests read: Pinakes cards (by-uri), the lists holding
+"""Records the place page fixtures the mapper tests read: Pinakes cards (by-uri, and several in one
+lookup as the names round of Bookmarks, Tags and Collections asks them), the lists holding
 a place, the places in a map area, and Nexus' views of the same places (by_ids, replies, embeds,
 users, collection posts), asked as the app asks for them.
 
@@ -20,6 +21,7 @@ SCHOBER = "https://www.openstreetmap.org/node/270803095"  # tags by several peop
 GROSSMUENSTER_WIKIDATA = "https://www.wikidata.org/wiki/Q684948"  # image with credits, description
 HAUPTBAHNHOF = "https://www.openstreetmap.org/node/1236383343"
 HENRICI = "https://www.openstreetmap.org/node/633601362"
+UNKNOWN = "https://www.openstreetmap.org/node/1"  # a link Pinakes does not know: no card in a lookup
 BBOX = "8.52,47.36,8.56,47.38"  # Zürich's old town
 
 
@@ -53,6 +55,9 @@ def main() -> None:
     save(out, "pinakes-card-kunsthaus.json", kunsthaus)
     save(out, "pinakes-card-schober.json", schober)
     save(out, "pinakes-card-grossmuenster-wikidata.json", by_uri(GROSSMUENSTER_WIKIDATA))
+
+    lookup = [KUNSTHAUS, UNKNOWN, SCHOBER, HAUPTBAHNHOF, HENRICI]
+    save(out, "pinakes-lookup-zurich.json", request(f"{pinakes}/v1/resources/lookup", {"uris": lookup}))
 
     collections = request(f"{pinakes}/v1/resources/{schober['id']}/collections?limit=20")
     save(out, "pinakes-collections-schober.json", collections)

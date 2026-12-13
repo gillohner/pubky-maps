@@ -16,10 +16,13 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import to.pubky.maps.cache.CachedAccount
 import to.pubky.maps.cache.NotPlacePages
+import to.pubky.maps.place.LOOKUP_BATCH
 import to.pubky.maps.place.PlaceCardInfo
 import to.pubky.maps.place.PlaceData
 import to.pubky.maps.search.SourceAnswer
 import to.pubky.maps.write.PlaceCards
+import to.pubky.maps.write.lookupTakes
+import to.pubky.maps.write.settledCards
 import kotlin.coroutines.CoroutineContext
 import kotlin.coroutines.EmptyCoroutineContext
 import kotlin.time.Duration.Companion.seconds
@@ -112,8 +115,8 @@ interface WebPagePlaces {
  * without a name or point), so a web page is read once for both at sign-in: a web page's card is
  * read as a check's is (an answer kept for the checks too, a running read shared), and a card a check
  * read is handed over once without asking again, within [notPlaceKept] of its read ([CARDS_HANDED]
- * at most, the newest). A link that is no web page (an OpenStreetMap or `pubky://` link) is read as
- * it is.
+ * at most, the newest). The links that are no web page (OpenStreetMap or `pubky://` links) are looked
+ * up together ([cards]); one the lookup does not settle is read as it is.
  */
 class PinakesWebPagePlaces(
     private val rule: (String) -> Boolean,
@@ -262,6 +265,23 @@ class PinakesWebPagePlaces(
         // A check's read it waited on left its card to hand over.
         lock.withLock { cardsRead.remove(place) }
         return read.answer
+    }
+
+    /**
+     * The cards of [places] that are no web page, in one Pinakes lookup ([PlaceData.cards]) of those it
+     * takes ([lookupTakes]); a web page is read as [card] reads it, with its check.
+     */
+    override suspend fun cards(places: List<String>): SourceAnswer<Map<String, PlaceCardInfo>>? {
+        val links =
+            withContext(io) { places.filterNot(rule) }
+                .filter(::lookupTakes)
+                .distinct()
+                .take(LOOKUP_BATCH)
+        if (links.isEmpty()) return null
+        return when (val answer = withContext(io) { data() }.cards(links)) {
+            is SourceAnswer.Answered -> SourceAnswer.Answered(settledCards(links, answer.value), answer.server)
+            SourceAnswer.Unreachable -> SourceAnswer.Unreachable
+        }
     }
 
     /** What [cardOf] found: the answer kept for the page, or its card. */
