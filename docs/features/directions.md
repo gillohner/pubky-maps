@@ -85,7 +85,8 @@ would not fit beside both buttons.
 - The file is one GPX 1.1 track of the route's line, as the map draws it, from its start to its end.
 - It is named after the way the route goes: "To Kunsthaus by car", "From Kunsthaus on foot"
   (swapped), "Hotel Adler to Kunsthaus by bike" (from a chosen start). The file's name is the same
-  with `.gpx`; characters file systems refuse become "-".
+  with `.gpx`; characters file systems refuse become "-", and a name longer than 80 characters is
+  cut there, never inside an emoji, a flag or a letter and its accent.
 - It credits OpenStreetMap's contributors and the ODbL, as the route is made from OpenStreetMap.
 - A route from your position starts at your position: whoever gets the file sees where you were.
 - The file is kept in the app's cache for the app you picked to read; files shared over a day ago

@@ -843,6 +843,10 @@ class GpxTest {
         // A cut with no space near it does not split an emoji.
         val emoji = assertNotNull(Gpx.waypointText("a\uD83D\uDE00".repeat(1_000)))
         assertTrue(!emoji.dropLast(1).last().isHighSurrogate(), emoji.takeLast(3))
+        // Nor a sequence of emoji joined into one.
+        val family = "\uD83D\uDC68\u200D\uD83D\uDC69\u200D\uD83D\uDC67"
+        val joined = assertNotNull(Gpx.waypointText("a".repeat(Gpx.MAX_DESCRIPTION - 3) + family + "b"))
+        assertEquals("a".repeat(Gpx.MAX_DESCRIPTION - 3) + "…", joined)
         // A text of the limit is kept whole.
         assertEquals("y".repeat(Gpx.MAX_DESCRIPTION), Gpx.waypointText("y".repeat(Gpx.MAX_DESCRIPTION)))
     }
