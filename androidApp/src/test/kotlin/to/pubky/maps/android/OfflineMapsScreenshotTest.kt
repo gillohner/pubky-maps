@@ -99,7 +99,10 @@ class OfflineMapsScreenshotTest {
     }
 
     @Composable
-    private fun Picker(fits: Boolean) {
+    private fun Picker(
+        fits: Boolean,
+        freeBytes: Long = 12_340_000_000,
+    ) {
         MapScreen(
             attribution =
                 ServerDefaults.lists
@@ -111,7 +114,7 @@ class OfflineMapsScreenshotTest {
             onMyLocation = {},
             onOpenSettings = {},
             search = MapSearch(SearchState(), recents = emptyList(), userLocation = null, actions = SearchActions()),
-            areaPicker = AreaPickerUi(fits = fits),
+            areaPicker = AreaPickerUi(fits = fits, freeBytes = freeBytes),
         ) { MapPlaceholder() }
     }
 
@@ -162,6 +165,14 @@ class OfflineMapsScreenshotTest {
 
     @Test
     fun areaPickerTooLargePhoneLight() = capture("area-picker-too-large", Device.Phone, dark = false) { Picker(fits = false) }
+
+    @Test
+    fun areaPickerLowSpacePhoneLight() =
+        capture("area-picker-low-space", Device.Phone, dark = false) { Picker(fits = true, freeBytes = 40_000_000) }
+
+    @Test
+    fun areaPickerLowSpacePhoneDark() =
+        capture("area-picker-low-space", Device.Phone, dark = true) { Picker(fits = true, freeBytes = 40_000_000) }
 
     @Test
     fun areaPickerLargeFontPhoneLight() = capture("area-picker", Device.Phone, dark = false, largeFont = true) { Picker(fits = true) }

@@ -29,6 +29,13 @@ Limits for one download (OpenFreeMap's terms for offline downloads, applied to e
 
 The picker refuses a larger area, and a download that grows past the limit stops.
 
+For an area that fits, the picker's card also says how much space the phone has free, for example
+"12.3 GB free on this phone." The line stays while the map moves. Under 100 MB (the tiles of two
+styles at the 50 MB limit; fonts and the place index come on top) it turns red and says a download
+may not fit: "Only 40.0 MB free on this phone, less than a download may take. Free some space first."
+Download still works then, as two styles that share their tiles take less. The free space is read
+each time the picker opens, on the volume of the map database.
+
 ## The list of areas
 
 - Each area shows its progress and what it takes on the phone, also while its download is paused

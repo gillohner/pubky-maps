@@ -95,7 +95,8 @@ sealed interface OfflineMapsState {
  * the phone is on a network with a data cap now (not without a network, where a download only
  * waits), which pauses an update the app began once it runs. [downloading] is true from just
  * before a download starts until every pack this process started is complete, stopped or deleted;
- * [OfflineMapResources] throttles requests while it is.
+ * [OfflineMapResources] throttles requests while it is. [freeSpace] reads how many bytes the phone
+ * has free where the maps are stored (null when it cannot say), for the picker to name.
  */
 class OfflineMaps(
     private val store: PackStore,
@@ -104,6 +105,7 @@ class OfflineMaps(
     private val newId: () -> String = { Random.nextLong().toULong().toString(radix = 36) },
     private val unmetered: () -> Boolean = { true },
     private val metered: () -> Boolean = { !unmetered() },
+    private val freeSpace: suspend () -> Long? = { null },
 ) {
     private val started = MutableStateFlow<Set<Any>>(emptySet())
 
@@ -229,6 +231,9 @@ class OfflineMaps(
     fun stopPicking() {
         _picking.value = false
     }
+
+    /** The bytes the phone has free where the maps are stored; null when it cannot say. */
+    suspend fun freeBytes(): Long? = freeSpace()
 
     private val _areaToShow = MutableStateFlow<AreaBounds?>(null)
 

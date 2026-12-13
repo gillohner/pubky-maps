@@ -85,7 +85,7 @@ fun startOfflinePlaceIndexer(
 ) {
     val tiles =
         MapLibreDatabaseCopy(
-            database = File(context.noBackupFilesDir, "maplibre.db"),
+            database = mapDatabaseFile(context),
             copy = File(context.cacheDir, "maplibre-copy.db"),
             openCopy = { AndroidSqliteDriver(MapLibreLayout, context, it.path) },
         )
