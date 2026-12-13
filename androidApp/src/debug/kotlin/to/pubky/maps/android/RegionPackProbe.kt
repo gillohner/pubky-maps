@@ -6,12 +6,12 @@ import okio.FileSystem
 import okio.Path.Companion.toOkioPath
 import to.pubky.maps.offline.LocalMapFile
 import to.pubky.maps.offline.LocalMapFiles
+import to.pubky.maps.offline.inflateZlibOrGzip
 import to.pubky.maps.offline.regions.PmtilesArchive
-import java.io.ByteArrayInputStream
+import to.pubky.maps.offline.regions.PmtilesFormatException
 import java.io.File
 import java.io.IOException
 import java.util.concurrent.ConcurrentHashMap
-import java.util.zip.GZIPInputStream
 
 /**
  * Debug builds only: the region-pack emulator test (scripts/ci/emulator-region-pack.sh) puts a
@@ -27,10 +27,10 @@ import java.util.zip.GZIPInputStream
  */
 internal fun regionPackProbe(context: Context): LocalMapFiles? = RegionPackProbe { File(context.filesDir, "region-probe") }
 
-private const val REGION_PROBE_ORIGIN = "https://region-probe.invalid/"
+internal const val REGION_PROBE_ORIGIN = "https://region-probe.invalid/"
 private const val TAG = "PubkyMapsRegionProbe"
 
-private class RegionPackProbe(
+internal class RegionPackProbe(
     directory: () -> File,
 ) : LocalMapFiles {
     /** Found on the first read, off the main thread. */
@@ -49,6 +49,9 @@ private class RegionPackProbe(
         } catch (e: IOException) {
             Log.w(TAG, "could not read $path", e)
             LocalMapFile.Missing
+        } catch (e: PmtilesFormatException) {
+            Log.w(TAG, "could not read $path", e)
+            LocalMapFile.Missing
         }
     }
 
@@ -58,17 +61,16 @@ private class RegionPackProbe(
         x: Int,
         y: Int,
     ): LocalMapFile {
+        // Opened once: the first tiles of a start are asked for at the same time.
         val archive =
-            packs.getOrPut(pack) {
-                PmtilesArchive.open(FileSystem.SYSTEM, File(directory, "$pack.pmtiles").toOkioPath(), ::gunzip)
+            packs.computeIfAbsent(pack) {
+                PmtilesArchive.open(FileSystem.SYSTEM, File(directory, "$pack.pmtiles").toOkioPath(), ::inflateZlibOrGzip)
             }
         val bytes = archive.tile(z, x, y)
         // The test counts these lines: the tiles on screen came from the pack, through this reader.
         Log.i(TAG, "tile $pack/$z/$x/$y: ${bytes?.size ?: "not in the pack"}")
         return bytes?.let { LocalMapFile.Bytes(it) } ?: LocalMapFile.Empty
     }
-
-    private fun gunzip(bytes: ByteArray): ByteArray = GZIPInputStream(ByteArrayInputStream(bytes)).use { it.readBytes() }
 
     private companion object {
         val safePath = Regex("[A-Za-z0-9._@/-]+")

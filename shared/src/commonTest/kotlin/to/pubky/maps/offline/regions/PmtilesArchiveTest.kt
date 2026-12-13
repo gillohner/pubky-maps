@@ -17,9 +17,11 @@ class PmtilesArchiveTest {
     /** Stands in for gzip, which common tests have none of: gzip's two first bytes, then the bytes turned round. */
     private val pack: (ByteArray) -> ByteArray = { byteArrayOf(0x1f, 0x8b.toByte()) + it.reversedArray() }
     private val unpacked = ArrayList<Int>()
-    private val unpack: (ByteArray) -> ByteArray = {
-        unpacked += it.size
-        it.copyOfRange(2, it.size).reversedArray()
+    private val limits = ArrayList<Int>()
+    private val unpack: (ByteArray, Int) -> ByteArray = { bytes, limit ->
+        unpacked += bytes.size
+        limits += limit
+        bytes.copyOfRange(2, bytes.size).reversedArray()
     }
 
     private val vaduz = Zxy(14, 8625, 5753)
@@ -34,7 +36,7 @@ class PmtilesArchiveTest {
 
     private fun open(
         bytes: ByteArray,
-        gunzip: (ByteArray) -> ByteArray = unpack,
+        gunzip: (ByteArray, Int) -> ByteArray = unpack,
     ): PmtilesArchive {
         fileSystem.createDirectories(path.parent!!)
         fileSystem.write(path) { write(bytes) }
@@ -150,6 +152,22 @@ class PmtilesArchiveTest {
             assertContentEquals("tile 13".encodeToByteArray(), archive.tile(13, vaduz.x shr 1, vaduz.y shr 1))
             assertEquals(4, unpacked.size)
             assertEquals("""{"name":"Liechtenstein"}""", archive.metadata())
+            // Each part is unpacked with a limit, the same one: 64 MB.
+            assertEquals(listOf(64 shl 20), limits.distinct())
+        }
+    }
+
+    @Test
+    fun aPartThatUnpacksPastItsLimitFailsTheTile() {
+        val file = pmtilesOf(pyramid, PmtilesHeader.COMPRESSION_GZIP, pack)
+        // A gunzip that keeps to no limit: the reader still refuses what is over it.
+        var calls = 0
+        val archive = open(file, gunzip = { bytes, limit -> if (calls++ == 0) unpack(bytes, limit) else ByteArray(limit + 1) })
+        archive.use { assertTrue(assertFailsWith<PmtilesFormatException> { it.tile(0, 0, 0) }.message!!.contains("more than")) }
+        // One that throws at its limit, as the phone's does.
+        calls = 0
+        open(file, gunzip = { bytes, limit -> if (calls++ == 0) unpack(bytes, limit) else throw IllegalStateException("too large") }).use {
+            assertTrue(assertFailsWith<PmtilesFormatException> { it.tile(0, 0, 0) }.message!!.contains("could not be unpacked"))
         }
     }
 
@@ -158,7 +176,7 @@ class PmtilesArchiveTest {
         val file = pmtilesOf(mapOf(Zxy(0, 0, 0) to "plain".encodeToByteArray()), PmtilesHeader.COMPRESSION_GZIP)
         // The header says gzip, the tile's bytes do not start as gzip does: MapLibre's reader gives
         // such a tile as it is, and so does this one. (The directories go through gunzip, here a no-op.)
-        open(file, gunzip = { it }).use { assertContentEquals("plain".encodeToByteArray(), it.tile(0, 0, 0)) }
+        open(file, gunzip = { bytes, _ -> bytes }).use { assertContentEquals("plain".encodeToByteArray(), it.tile(0, 0, 0)) }
     }
 
     @Test
@@ -177,7 +195,7 @@ class PmtilesArchiveTest {
         // 3 is brotli, which the planet file's tiles come in, and 4 zstd.
         for ((field, method) in listOf(97 to 3, 98 to 3, 98 to 4, 97 to 0)) {
             val file = pmtilesOf(pyramid).also { it[field] = method.toByte() }
-            assertTrue(assertFailsWith<PmtilesFormatException> { open(file) }.message!!.contains("only gzip"))
+            assertTrue(assertFailsWith<PmtilesFormatException> { open(file) }.message!!.contains("only gzip or none"))
         }
     }
 
@@ -221,7 +239,29 @@ class PmtilesArchiveTest {
         assertFailsWith<PmtilesFormatException> { parseDirectory(ByteArray(12) { 0x80.toByte() }) }
         // An entry of no bytes.
         assertFailsWith<PmtilesFormatException> { parseDirectory(byteArrayOf(1, 0, 1, 0, 1)) }
+        // Two entries with the same tile id: the ids must rise, or the search goes wrong.
+        assertFailsWith<PmtilesFormatException> { parseDirectory(byteArrayOf(2, 5, 0, 1, 1, 3, 3, 1, 0)) }
+        // A step so large that the id would wrap round.
+        val wrapping =
+            byteArrayOf(2) + ByteArray(8) { 0xff.toByte() } + byteArrayOf(0x7f) + ByteArray(8) { 0xff.toByte() } +
+                byteArrayOf(0x7f, 1, 1, 3, 3, 1, 0)
+        assertFailsWith<PmtilesFormatException> { parseDirectory(wrapping) }
         assertEquals(0, parseDirectory(byteArrayOf(0)).tileIds.size)
+    }
+
+    @Test
+    fun aDirectorysOffsetsAreStoredPlusOneAndZeroMeansRightAfterTheEntryBefore() {
+        // Three entries: ids 7, 8, 12; one tile each; lengths 10, 20, 30; offsets stored as 1, 0, 101.
+        val directory = parseDirectory(byteArrayOf(3, 7, 1, 4, 1, 1, 1, 10, 20, 30, 1, 0, 101))
+        assertContentEquals(longArrayOf(7, 8, 12), directory.tileIds)
+        // The first is at 0 (1 less than stored), the second right after it, the third at 100.
+        assertContentEquals(longArrayOf(0, 10, 100), directory.offsets)
+        assertContentEquals(intArrayOf(10, 20, 30), directory.lengths)
+        // A first entry stored as 0 has no entry before it: 0 is not an offset plus one.
+        assertFailsWith<PmtilesFormatException> { parseDirectory(byteArrayOf(1, 7, 1, 10, 0)) }
+        assertEquals(1, directory.find(8))
+        assertEquals(1, directory.find(11))
+        assertEquals(-1, directory.find(6))
     }
 
     private fun rootLength(file: ByteArray): Long =

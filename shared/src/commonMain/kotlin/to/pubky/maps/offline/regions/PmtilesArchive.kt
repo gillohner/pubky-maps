@@ -13,7 +13,10 @@ import kotlin.concurrent.Volatile
  * of [HEADER_LENGTH] bytes; a tile is found by its place on a Hilbert curve ([tileId]) in the root
  * directory, which names the tile's bytes or a leaf directory that does (at most [MAX_DEPTH]
  * directories deep). Packs are written with gzip for the directories and the tiles, the one
- * compression MapLibre's own PMTiles reader takes too; [gunzip] unpacks both.
+ * compression MapLibre's own PMTiles reader takes too (parts stored without compression are read
+ * as they are). [gunzip] unpacks both: it is given the gzip bytes and the most bytes they may
+ * unpack to, and must throw rather than give more, so a damaged or hostile pack cannot fill the
+ * phone's memory.
  *
  * Every call reads from disk and blocks. Reads may run at the same time from several threads.
  */
@@ -22,7 +25,7 @@ class PmtilesArchive private constructor(
     private val size: Long,
     val header: PmtilesHeader,
     private val root: Directory,
-    private val gunzip: (ByteArray) -> ByteArray,
+    private val gunzip: (bytes: ByteArray, limit: Int) -> ByteArray,
 ) : AutoCloseable {
     private val leaves = LeafCache(LEAF_CACHE_SIZE)
 
@@ -47,7 +50,8 @@ class PmtilesArchive private constructor(
             if (run != 0L) {
                 if (id - directory.tileIds[entry] >= run) return null
                 val stored = read(header.tileDataOffset, header.tileDataLength, offset, length, MAX_TILE_BYTES)
-                return if (header.tileCompression == PmtilesHeader.COMPRESSION_GZIP && stored.isGzip()) unpack(stored) else stored
+                val gzip = header.tileCompression == PmtilesHeader.COMPRESSION_GZIP && stored.isGzip()
+                return if (gzip) unpack(stored, MAX_TILE_BYTES) else stored
             }
             directory = leaf(offset, length)
         }
@@ -59,7 +63,8 @@ class PmtilesArchive private constructor(
         if (header.metadataLength == 0L) return "{}"
         if (header.metadataLength > MAX_DIRECTORY_BYTES) throw PmtilesFormatException("The pack's metadata is too large")
         val stored = readAt(header.metadataOffset, header.metadataLength.toInt())
-        return (if (header.internalCompression == PmtilesHeader.COMPRESSION_GZIP) unpack(stored) else stored).decodeToString()
+        val gzip = header.internalCompression == PmtilesHeader.COMPRESSION_GZIP
+        return (if (gzip) unpack(stored, MAX_DIRECTORY_BYTES) else stored).decodeToString()
     }
 
     override fun close() = file.close()
@@ -73,14 +78,21 @@ class PmtilesArchive private constructor(
                 .also { leaves.put(offset, it) }
 
     private fun directoryOf(stored: ByteArray): Directory =
-        parseDirectory(if (header.internalCompression == PmtilesHeader.COMPRESSION_GZIP) unpack(stored) else stored)
+        parseDirectory(if (header.internalCompression == PmtilesHeader.COMPRESSION_GZIP) unpack(stored, MAX_DIRECTORY_BYTES) else stored)
 
-    private fun unpack(stored: ByteArray): ByteArray =
-        try {
-            gunzip(stored)
-        } catch (e: Exception) {
-            throw PmtilesFormatException("A part of the pack could not be unpacked: ${e.message}")
-        }
+    private fun unpack(
+        stored: ByteArray,
+        limit: Int,
+    ): ByteArray {
+        val unpacked =
+            try {
+                gunzip(stored, limit)
+            } catch (e: Exception) {
+                throw PmtilesFormatException("A part of the pack could not be unpacked: ${e.message}")
+            }
+        if (unpacked.size > limit) throw PmtilesFormatException("A part of the pack unpacks to more than $limit bytes")
+        return unpacked
+    }
 
     /** [length] bytes at [offset] of the section that starts at [sectionOffset] and is [sectionLength] long. */
     private fun read(
@@ -120,7 +132,7 @@ class PmtilesArchive private constructor(
         /** The highest zoom a tile id is defined for. */
         const val MAX_ZOOM = 26
 
-        /** Far above any real directory (a few hundred kB unpacked) or vector tile (a few MB). */
+        /** Far above any real directory (a few hundred kB unpacked) or vector tile (a few MB), stored or unpacked. */
         private const val MAX_DIRECTORY_BYTES = 64 shl 20
         private const val MAX_TILE_BYTES = 64 shl 20
 
@@ -129,13 +141,13 @@ class PmtilesArchive private constructor(
 
         /**
          * Opens the pack at [path]. Throws [PmtilesFormatException] for a file that is not a PMTiles
-         * version 3 file or is compressed with something other than gzip, and okio's IOException
-         * when the file cannot be read.
+         * version 3 file or is compressed with something other than gzip (or nothing), and okio's
+         * IOException when the file cannot be read.
          */
         fun open(
             fileSystem: FileSystem,
             path: Path,
-            gunzip: (ByteArray) -> ByteArray,
+            gunzip: (bytes: ByteArray, limit: Int) -> ByteArray,
         ): PmtilesArchive {
             val file = fileSystem.openReadOnly(path)
             try {
@@ -272,7 +284,7 @@ data class PmtilesHeader(
                 )
             for (compression in listOf(header.internalCompression, header.tileCompression)) {
                 if (compression != COMPRESSION_NONE && compression != COMPRESSION_GZIP) {
-                    throw PmtilesFormatException("The pack is compressed with method $compression; only gzip is read")
+                    throw PmtilesFormatException("The pack is compressed with method $compression; only gzip or none is read")
                 }
             }
             val parts =
@@ -342,7 +354,10 @@ internal fun parseDirectory(bytes: ByteArray): Directory {
     val offsets = LongArray(n)
     var id = 0L
     for (i in 0 until n) {
-        id += reader.next()
+        // The ids rise from entry to entry (the first may be 0); a step back would break the search.
+        val step = reader.next()
+        if (step < 0 || (step == 0L && i > 0) || id + step < id) throw PmtilesFormatException("A directory of the pack is damaged")
+        id += step
         tileIds[i] = id
     }
     for (i in 0 until n) runLengths[i] = reader.next()
@@ -355,7 +370,7 @@ internal fun parseDirectory(bytes: ByteArray): Directory {
         val stored = reader.next()
         offsets[i] = if (stored == 0L && i > 0) offsets[i - 1] + lengths[i - 1] else stored - 1
     }
-    if (id < 0 || runLengths.any { it < 0 } || offsets.any { it < 0 }) throw PmtilesFormatException("A directory of the pack is damaged")
+    if (runLengths.any { it < 0 } || offsets.any { it < 0 }) throw PmtilesFormatException("A directory of the pack is damaged")
     return Directory(tileIds, runLengths, lengths, offsets)
 }
 
