@@ -54,6 +54,16 @@ object ServerDefaults {
                             attribution = versaTilesCredits,
                         ),
                     ),
+                // The signed list of region packs, a file of the pipeline's latest published release
+                // (github.com/gillohner/pubky-maps-regions). Any mirror can serve it and the packs
+                // beside it: the app checks the signature and each file's SHA-256, not the server.
+                Service.Regions to
+                    listOf(
+                        ServerEntry(
+                            "Pubky Maps regions (GitHub)",
+                            "https://github.com/gillohner/pubky-maps-regions/releases/latest/download/regions.json",
+                        ),
+                    ),
                 Service.Photon to listOf(ServerEntry("Photon by Komoot", "https://photon.komoot.io", listOf(photon, openStreetMap))),
                 Service.Pinakes to
                     listOf(ServerEntry("Pinakes (development)", "https://8092--main--pinakes--gil.coder.riginode.xyz")),

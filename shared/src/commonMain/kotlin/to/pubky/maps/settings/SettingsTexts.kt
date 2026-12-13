@@ -12,6 +12,7 @@ internal val Service.title: String
         when (this) {
             Service.MapStyleLight -> "Map style, light"
             Service.MapStyleDark -> "Map style, dark"
+            Service.Regions -> "Offline regions"
             Service.Photon -> "Search"
             Service.Pinakes -> "Places"
             Service.Nexus -> "Tags and posts"
@@ -34,6 +35,12 @@ internal val Service.description: String
 
             Service.MapStyleDark -> {
                 "The look of the map and its tiles in dark mode."
+            }
+
+            Service.Regions -> {
+                "Where the list of regions to download comes from. Each address is a signed list (regions.json); " +
+                    "a region's files are fetched from beside it, or from where the list names them. " +
+                    "The server learns which regions you download."
             }
 
             Service.Photon -> {

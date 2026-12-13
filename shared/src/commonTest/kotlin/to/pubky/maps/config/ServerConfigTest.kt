@@ -81,7 +81,7 @@ class ServerConfigTest {
         )
         assertEquals("Nexus (typed posts, experimental)", defaults[Service.ExperimentalNexus].single().name)
         assertEquals(Service.entries - Service.ExperimentalNexus, Service.listed)
-        assertEquals(12, Service.listed.size, "Server lists counts the lists it always did")
+        assertEquals(13, Service.listed.size, "Server lists counts the lists it always did, and Offline regions")
     }
 
     @Test
