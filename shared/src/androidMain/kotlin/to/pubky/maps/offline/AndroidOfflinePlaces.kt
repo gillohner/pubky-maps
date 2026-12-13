@@ -18,6 +18,7 @@ import to.pubky.maps.config.AppSettings
 import to.pubky.maps.config.Service
 import to.pubky.maps.offline.db.OfflinePlacesDatabase
 import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.IOException
 import java.io.RandomAccessFile
@@ -198,8 +199,28 @@ internal object MapLibreLayout : SqlSchema<QueryResult.Value<Unit>> {
 }
 
 /** Unpacks zlib data (MapLibre's compressed tiles) or gzip data (a tile as some servers send it). */
-internal fun inflateZlibOrGzip(bytes: ByteArray): ByteArray {
+internal fun inflateZlibOrGzip(bytes: ByteArray): ByteArray = inflateZlibOrGzip(bytes, Int.MAX_VALUE)
+
+/**
+ * Unpacks zlib or gzip data that may unpack to at most [limit] bytes, and throws an [IOException]
+ * as soon as it holds more: a part of a downloaded region pack, whose size nothing vouches for
+ * ([to.pubky.maps.offline.regions.PmtilesArchive]).
+ */
+fun inflateZlibOrGzip(
+    bytes: ByteArray,
+    limit: Int,
+): ByteArray {
     val input = ByteArrayInputStream(bytes)
     val gzip = bytes.size >= 2 && bytes[0] == 0x1f.toByte() && bytes[1] == 0x8b.toByte()
-    return (if (gzip) GZIPInputStream(input) else InflaterInputStream(input)).use { it.readBytes() }
+    return (if (gzip) GZIPInputStream(input) else InflaterInputStream(input)).use { unpacked ->
+        val out = ByteArrayOutputStream()
+        val buffer = ByteArray(64 * 1024)
+        while (true) {
+            val read = unpacked.read(buffer)
+            if (read < 0) break
+            if (out.size() > limit - read) throw IOException("The data unpacks to more than $limit bytes")
+            out.write(buffer, 0, read)
+        }
+        out.toByteArray()
+    }
 }

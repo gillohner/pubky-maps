@@ -131,7 +131,7 @@ The rules for screenshots are in [AGENTS.md](../AGENTS.md#screenshot-rule).
 
 The `emulator-smoke` job of `.github/workflows/android.yml` runs, in order: the smoke test, the
 sign-in probe, the links, search, place, Pubky places and offline tests. Separate jobs run the
-Synonym-blocked test and the update probe.
+Synonym-blocked test, the region-pack test and the update probe.
 
 Before its first emulator step, each job that starts the emulator (also `release.yml`'s check of the
 published APK) installs the packages the emulator action would download (the emulator, the system
@@ -225,6 +225,41 @@ Two tiny styles are served on the runner.
   the dark one `must-revalidate` too, so both are kept from the cache.
 - Search (its servers gone too) finds the bakery each fixture tile holds.
 - The area deletes.
+
+### Region pack (`scripts/ci/emulator-region-pack.sh`)
+
+The job `region-pack` draws a region pack without a network. It runs when the packs' reader
+(`offline/regions/`, `LocalMapFiles.kt`, `OfflineMapResources.kt`, `AndroidOfflineMaps.kt`),
+`RegionPackProbe.kt`, `PubkyMapsApplication.kt`, the test's scripts, `gradle/libs.versions.toml`
+(MapLibre's own PMTiles reader comes with maplibre-compose) or `android.yml` changed; on main, when
+the push changed one of them.
+
+1. `scripts/ci/region_pack.py` cuts a pack of Liechtenstein as the pipeline will cut every pack: the
+   polygon from Geofabrik's index, its bounding box out of VersaTiles' planet files over range
+   requests (`versatiles convert`, gzip PMTiles), then the tiles that touch the polygon
+   (`pmtiles extract`). It adds the VersaTiles Colorful style in two variants, its sprite, and its
+   two fonts without the Chinese, Japanese and Korean ranges. The tools and the fonts are pinned by
+   SHA-256.
+2. The folder goes into the debug app's files (`files/region-probe/`), the phone into flight mode,
+   and MapLibre's cache is deleted before every start.
+3. The map opens on Vaduz at zoom 8, 12, 14, 17 and 20, once per variant:
+   - `provider`: the debug app answers `https://region-probe.invalid/` from the folder
+     (`RegionPackProbe.kt`), the tiles through `PmtilesArchive`. The app logs each tile it reads,
+     and the test fails when none of the view's zoom (14 at most) was read or one above 14 was asked
+     for.
+   - `native`: MapLibre reads the pack itself as a `pmtiles://file://` source; the app must log no
+     tile.
+4. Each view must draw (many colours, no single one over nearly all of the map) with no "could not
+   load" notice, and both variants must agree on 90 % of the map's pixels (`scripts/ci/png_same.py`).
+   StrictMode's reports are read after each view, as each start clears the log.
+
+The screenshots are `<variant>-z<zoom>.png` in the artifact `region-pack-api35`, with
+`region-probe.json` (the pack's sizes and tile counts). `scripts/ci/region-pack-check.py` (build job)
+checks the style variants, the polygon handling and the picture comparison without a network.
+
+The test needs `download.versatiles.org`, `download.geofabrik.de`, `tiles.versatiles.org` and three
+GitHub release downloads. When one of them is down the test fails at its start, while it makes the
+pack, before the app is installed: run the job again later.
 
 ### Sign-in probe (`scripts/ci/sign-in-probe.py`)
 

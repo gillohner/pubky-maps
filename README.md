@@ -84,7 +84,8 @@ Read [AGENTS.md](AGENTS.md) before you change anything: it has the gates every c
 - [Architecture](docs/architecture.md): modules, the Rust core, data on the phone, servers.
 - [Development](docs/development.md): build, run, tests, CI and releases.
 - [Decisions](docs/decisions/README.md): what was decided and why, by topic.
-- Designs for work in progress: [Redesign](docs/design/redesign.md).
+- Designs for work in progress: [Redesign](docs/design/redesign.md),
+  [Offline regions](docs/design/offline-regions.md).
 - [Data sources and attribution](docs/data-sources.md)
 - [AGENTS.md](AGENTS.md): rules for every change. [CONTRIBUTING.md](CONTRIBUTING.md): how to
   contribute.

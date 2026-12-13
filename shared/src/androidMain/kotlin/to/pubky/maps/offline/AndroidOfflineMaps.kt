@@ -18,7 +18,8 @@ import java.io.File
  * Sets up MapLibre for the process, before its first map: its database (the map cache and the
  * offline maps) in the no-backup folder, and [OfflineMapResources] for the map's styles and, while
  * [downloading], every request of the map, telling [fetchedNewData] when a download's request got
- * new map data; a style [keepsCopy] says is an offline area's keeps its cached copy without its server. MapLibre's
+ * new map data; a style [keepsCopy] says is an offline area's keeps its cached copy without its server;
+ * requests for map files kept on the phone ([local]) are answered from them. MapLibre's
  * default database is in the cache folder, which Android empties when the phone runs low on
  * storage, so the one from before is deleted in [scope]: this runs on the main thread at app start,
  * and listing and deleting files there is disk work the start waits for (StrictMode fails the
@@ -32,6 +33,7 @@ fun configureMapRuntime(
     downloading: () -> Boolean,
     fetchedNewData: () -> Unit,
     keepsCopy: suspend (styleUrl: String) -> Boolean,
+    local: LocalMapFiles? = null,
 ) {
     scope.launch {
         context.cacheDir.listFiles { file -> file.name.startsWith("maplibre-cache.db") }?.forEach { it.delete() }
@@ -44,6 +46,7 @@ fun configureMapRuntime(
                 downloading,
                 fetchedNewData = fetchedNewData,
                 keepsCopy = keepsCopy,
+                local = local,
             )
     }
 }

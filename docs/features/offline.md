@@ -168,6 +168,9 @@ Paths are under `shared/src/commonMain/kotlin/to/pubky/maps/`.
 - `offline/OfflinePubkyPlaces.kt`: Pubky places and Tags of each area.
 - `offline/OfflinePlaceDetails.kt`: OSM details from Overpass (`OverpassPlaceDetails`).
 - `offline/OfflinePlaceIndexer.kt`, `offline/OfflinePlaceIndex.kt`: the offline search index.
+- `offline/regions/PmtilesArchive.kt`, `offline/LocalMapFiles.kt`: reading a region pack and
+  answering the map from files on the phone. No screen uses them yet; see
+  [Offline regions](../design/offline-regions.md).
 
 ## Decisions
 

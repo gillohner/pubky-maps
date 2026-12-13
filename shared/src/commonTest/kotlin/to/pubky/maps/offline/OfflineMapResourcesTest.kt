@@ -40,6 +40,7 @@ class OfflineMapResourcesTest {
         engine: MockEngine,
         onClientMade: () -> Unit = {},
         offlineStyles: Set<String> = setOf(style),
+        local: LocalMapFiles? = null,
         fetchedNewData: () -> Unit = {},
     ) = OfflineMapResources(
         {
@@ -53,7 +54,64 @@ class OfflineMapResourcesTest {
         clock = clock,
         fetchedNewData = fetchedNewData,
         keepsCopy = { it in offlineStyles },
+        local = local,
     )
+
+    /** Map files on the phone under one address: a style, one tile, and an empty tile beside it. */
+    private val onPhone =
+        object : LocalMapFiles {
+            val origin = "https://regions.example.invalid/"
+            val read = ArrayList<String>()
+
+            override fun holds(url: String): Boolean = url.startsWith(origin)
+
+            override suspend fun read(url: String): LocalMapFile {
+                read += url
+                return when (url.removePrefix(origin)) {
+                    "style/colorful.json" -> LocalMapFile.Bytes("{}".encodeToByteArray())
+                    "tiles/14/8625/5753" -> LocalMapFile.Bytes(byteArrayOf(26, 2))
+                    "tiles/14/8626/5753" -> LocalMapFile.Empty
+                    else -> LocalMapFile.Missing
+                }
+            }
+        }
+
+    @Test
+    fun mapFilesOnThePhoneAreAnsweredFromThemAndNeverFetched() =
+        runTest {
+            var made = 0
+            val engine = MockEngine { respond("from the network") }
+            // No download runs: the provider would leave a tile to MapLibre's own client.
+            val resources = resources(downloading = false, engine = engine, onClientMade = { made++ }, local = onPhone)
+            for (kind in listOf(MapResourceKind.Style, MapResourceKind.Tile, MapResourceKind.Glyphs, MapResourceKind.SpriteImage)) {
+                assertTrue(resources.accepts("${onPhone.origin}anything", kind))
+            }
+            assertFalse(resources.accepts(tile, MapResourceKind.Tile))
+
+            val tileLoad = assertIs<MapResourceLoad.Bytes>(resources.load(offline = false, url = "${onPhone.origin}tiles/14/8625/5753"))
+            assertContentEquals(byteArrayOf(26, 2), tileLoad.bytes)
+            // Expired at once and to be checked first: the map cache's copy never answers in a pack's place.
+            assertEquals(now, tileLoad.expires)
+            assertTrue(tileLoad.mustRevalidate)
+            val empty = assertIs<MapResourceLoad.NoContent>(resources.load(offline = false, url = "${onPhone.origin}tiles/14/8626/5753"))
+            assertEquals(now, empty.expires)
+            val missing = assertIs<MapResourceLoad.Failed>(resources.load(offline = false, url = "${onPhone.origin}glyphs/none/0-255.pbf"))
+            assertEquals(MapResourceError.NotFound, missing.reason)
+            // An offline download's request for them too, and a copy MapLibre holds does not stand in.
+            assertIs<MapResourceLoad.Bytes>(
+                resources.load(offline = true, url = "${onPhone.origin}style/colorful.json", priorExpires = now + 1.hours),
+            )
+            assertEquals(4, onPhone.read.size)
+            assertEquals(0, made)
+            assertEquals(0, engine.requestHistory.size)
+        }
+
+    @Test
+    fun withoutMapFilesOnThePhoneNothingChanges() {
+        val idle = resources(downloading = false, engine = MockEngine { respond("") })
+        assertFalse(idle.accepts("${onPhone.origin}tiles/14/8625/5753", MapResourceKind.Tile))
+        assertTrue(idle.accepts("${onPhone.origin}style/colorful.json", MapResourceKind.Style))
+    }
 
     @Test
     fun theClientIsMadeByTheFirstRequestNotAtStart() =
