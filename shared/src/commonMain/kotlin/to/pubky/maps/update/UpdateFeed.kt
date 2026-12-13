@@ -46,6 +46,11 @@ data class UpdateFeed(
     /** The oldest Android (API level) the APK installs on. */
     val minSdk: Int,
     val apk: FeedApk,
+    /**
+     * No update feed names a type. The list of offline regions is signed with the same key and names
+     * one, so a document with a type is another signed file and is refused ([FeedProblem.Unreadable]).
+     */
+    val type: String? = null,
 )
 
 /** The file on the server: the feed document as a string and an Ed25519 signature over its UTF-8 bytes. */
@@ -134,6 +139,7 @@ fun readSignedFeed(
         }
     val problem =
         when {
+            feed.type != null -> FeedProblem.Unreadable
             feed.format != FEED_FORMAT -> FeedProblem.UnknownFormat
             feed.app != appId -> FeedProblem.WrongApp
             feed.channel != channel.id -> FeedProblem.WrongChannel

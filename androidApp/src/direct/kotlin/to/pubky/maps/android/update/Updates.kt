@@ -8,6 +8,7 @@ import android.provider.Settings
 import androidx.core.content.FileProvider
 import androidx.core.net.toUri
 import to.pubky.maps.BuildConfig
+import to.pubky.maps.android.crypto.Ed25519Verifier
 import to.pubky.maps.config.ServerConfigRepository
 import to.pubky.maps.update.InstalledBuild
 import to.pubky.maps.update.UpdateChannel
