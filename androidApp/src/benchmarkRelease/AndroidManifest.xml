@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <application>
+        <!-- The frame timing build only (benchmarkRelease, never published): the benchmark hands the
+             app its settings and map view before it starts it, as `run-as` cannot write into a build
+             that is not debuggable (BenchmarkSetupReceiver). -->
+        <receiver
+            android:name=".android.BenchmarkSetupReceiver"
+            android:exported="true" />
+    </application>
+
+</manifest>

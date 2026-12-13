@@ -1,2 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
-<manifest />
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <!-- The tests run in their own process and look the app up before they start it. -->
+    <queries>
+        <package android:name="to.pubky.maps" />
+    </queries>
+
+</manifest>
