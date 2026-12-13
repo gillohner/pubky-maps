@@ -24,6 +24,7 @@ Update the docs in the same pull request as the change.
 | Build, tests, CI or releases | `docs/development.md` |
 | Modules, data stores, server lists, networking | `docs/architecture.md` |
 | A new top-level area, the install steps or the quick start | `README.md` (keep it short; link to the feature doc) |
+| A design for work that is not built yet | `docs/design/<topic>.md`, with a status line at the top; what a change builds moves into the feature doc |
 
 ## Wording
 
@@ -143,4 +144,4 @@ topics: [docs/decisions/README.md](docs/decisions/README.md).
 - No dead code and no stubs that pretend a feature works. A control is shown only when it works.
 - Conventional commit messages (`feat(map): ...`, `fix: ...`, `ci: ...`).
 - Docs describe the code as it is: no plans, no history. The reasons behind it live in
-  `docs/decisions/`.
+  `docs/decisions/`. Only `docs/design/` holds designs for work in progress.
