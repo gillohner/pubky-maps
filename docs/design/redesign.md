@@ -450,6 +450,9 @@ Online with Offline mode off, the map never shows this chip.
 
 ### Settings → Offline maps
 
+Built, except the Offline mode switch, which comes with the map drawing the regions; the page as it
+is: [Offline maps](../features/offline.md#the-offline-maps-page).
+
 1. **Offline mode** (switch) and **Download on Wi-Fi only** (switch, on by default).
 2. **On this phone**, with the total size in its title ("On this phone · 1.4 GB"): downloaded and
    downloading regions, then **Custom areas** (the square areas, shown only when there are any).

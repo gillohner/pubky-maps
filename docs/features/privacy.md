@@ -49,6 +49,7 @@ For every file, see [Architecture](../architecture.md#data-on-the-phone).
 | Pinakes | The map's view (widened to a 1/16° grid); which areas are downloaded (the area widened to a 1/16° grid); the links of your Bookmarked and Tagged web pages and of places it names for you |
 | Nexus | The places you open; which places are in your downloaded areas |
 | Overpass | Which areas you keep |
+| Offline regions (and the servers its list names) | That you opened Offline maps, at most once a day, and which regions you download and update |
 | Valhalla | The start and end of each route |
 | OpenStreetMap API | The notes you send (public, anonymous) |
 | Panoramax | The point of each place opened; with the layer on, the tiles the map shows |

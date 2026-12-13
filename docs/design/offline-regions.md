@@ -9,10 +9,11 @@ This page says where the map data of a region comes from, how it is packed, how 
 are, how the app finds and checks them, when the map draws them, and what is still to build. The
 numbers were measured on 2026-12-13.
 
-Today the app downloads a framed square from the map style's own server, at most 3,000 tiles
-([Offline maps](../features/offline.md)). Nothing on this page has changed that yet: the app can
-read a pack and draw it, which the [region-pack emulator test](../development.md#region-pack-scriptsciemulator-region-packsh)
-proves, and no screen offers regions.
+Offline maps lists the regions, downloads and checks them, keeps them up to date and deletes
+them ([Offline maps](../features/offline.md)); the framed squares of at most 3,000 tiles stay as
+custom areas. The app can read a pack and draw it, which the
+[region-pack emulator test](../development.md#region-pack-scriptsciemulator-region-packsh) proves,
+but the map does not draw the downloaded regions yet, and there is no Offline mode yet.
 
 ## Where the map data comes from
 
@@ -153,6 +154,9 @@ the search and routing files with their sizes are examples; no search or routing
 ```
 
 - `format` rises only for a change an older app cannot read; an app ignores names it does not know.
+- The app reads a manifest only with `type` `pubky-maps-regions` and none of an update feed's
+  top-level names, and keeps it only when its `built` is newer than the manifest it has: a server
+  cannot hand it an older, correctly signed list.
 - `id` and `parent` are Geofabrik's. A region with `files` can be downloaded; one without is a
   heading for its parts, and its size is the sum of theirs.
 - `bbox` is west, south, east, north. The polygons are in the one `boundaries` file, a GeoJSON
@@ -212,7 +216,8 @@ and sprite name only files on the phone, and the app answers its requests itself
   fetched from the network.
 - A small pack of the whole world at zoom 0 to 6 (33 MB) gives the map around the regions.
 - MapLibre keeps what a provider answers in its map cache. Answers from the phone are marked as
-  expired and to be checked first, so a pack that was replaced is not hidden by the old one's tiles.
+  expired, so a pack that was replaced is not hidden by the old one's tiles; a file is also marked
+  `must-revalidate`, an empty tile cannot be.
 
 The emulator test draws Liechtenstein's pack both ways, through the app's reader and as a
 `pmtiles://file://` source read by MapLibre, in flight mode at zoom 8, 12, 14, 17 and 20. Both draw
