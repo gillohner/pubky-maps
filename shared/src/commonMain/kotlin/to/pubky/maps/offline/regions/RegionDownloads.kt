@@ -362,6 +362,49 @@ class RegionDownloads(
         }
     }
 
+    /**
+     * A newer list names other files for regions still on their way to the phone (not installed):
+     * their downloads take the newer files, keeping what was fetched of a file the newer list names
+     * the same (name and SHA-256), so Try again fetches what is on the server now.
+     */
+    suspend fun followList(newer: List<RegionPack>) {
+        awaitLoaded()
+        lock.withLock {
+            var changed = false
+            for (pack in newer) {
+                val job = jobs.firstOrNull { it.pack.id == pack.id } ?: continue
+                val onPhone = installed.any { it.id == pack.id } || (pack.id == WORLD_ID && world != null)
+                if (onPhone || pack.built <= job.pack.built) continue
+                stopActive(pack.id)
+                val same =
+                    pack.files
+                        .filter { file ->
+                            job.pack.files.any { it.name == file.name && it.sha256 == file.sha256 }
+                        }.map { it.name }
+                val gone = job.pack.files.filter { it.name !in same }
+                folder(job.pack.external)?.let { folder ->
+                    for (file in gone) {
+                        delete(folder.resolve(file.name + PART))
+                        if (file.name in job.done) delete(folder.resolve(file.name))
+                    }
+                }
+                val replaced =
+                    job.copy(
+                        pack = pack.copy(external = job.pack.external),
+                        failed = null,
+                        done = job.done.filter { it in same },
+                    )
+                jobs = jobs.map { if (it.pack.id == pack.id) replaced else it }
+                progress[pack.id] = bytesOnPhone(replaced)
+                changed = true
+            }
+            if (changed) {
+                save()
+                reconcile()
+            }
+        }
+    }
+
     fun pause(id: String) = change(id) { it.copy(paused = true) }
 
     /** Goes on with a paused download; one that failed starts its tries again, and so does a failed world map. */
@@ -664,10 +707,14 @@ class RegionDownloads(
             sources.remove(packFile.name)
             done += packFile.size
             // The move and its record go together: a pause or cancel between them would leave a file
-            // in place that no record names.
-            withContext(NonCancellable) {
-                fileSystem.atomicMove(part, target)
-                record(id, packFile, folder, done)
+            // in place that no record names. [lock] first, while a stop can still cancel the wait: a
+            // stop holds it while it waits for this try to end, so waiting for it in NonCancellable
+            // would wait for each other. Once it is held no stop can begin.
+            lock.withLock {
+                withContext(NonCancellable) {
+                    fileSystem.atomicMove(part, target)
+                    recordLocked(id, packFile, folder, done)
+                }
             }
         }
         lock.withLock {
@@ -689,7 +736,15 @@ class RegionDownloads(
         packFile: PackFile,
         folder: Path,
         done: Long,
-    ) = lock.withLock {
+    ) = lock.withLock { recordLocked(id, packFile, folder, done) }
+
+    /** [record] with [lock] held by the caller. */
+    private fun recordLocked(
+        id: String,
+        packFile: PackFile,
+        folder: Path,
+        done: Long,
+    ) {
         jobs = jobs.map { if (it.pack.id == id) it.copy(done = it.done + packFile.name) else it }
         // An update's file replaces the one on the phone right away: the region's record names it.
         val current = if (id == WORLD_ID) world else installed.firstOrNull { it.id == id }

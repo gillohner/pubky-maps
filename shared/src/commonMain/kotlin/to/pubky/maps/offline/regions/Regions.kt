@@ -65,6 +65,7 @@ class Regions(
                 _hasRemovable.value = removable() != null
                 catalog.load()
                 launch { followUpdates() }
+                launch { followPending() }
                 delay(startupDelay)
                 downloads.awaitLoaded()
                 if (downloads.state.value.installed
@@ -73,6 +74,24 @@ class Regions(
                     refresh()
                 }
             }
+    }
+
+    /** Downloads still on their way take the files a newer list names, on any network (nothing is fetched by this). */
+    private suspend fun followPending() {
+        catalog.state.map { it.tree }.distinctUntilChanged().collect { tree ->
+            if (tree == null) return@collect
+            val waiting =
+                downloads.state
+                    .first { it.loaded }
+                    .downloads
+                    .map { it.id }
+            downloads.followList(
+                waiting.mapNotNull { id ->
+                    tree[id]?.takeIf { it.downloadable }?.let { tree.packOf(it, external = false) }
+                        ?: if (id == WORLD_ID) tree.worldPack() else null
+                },
+            )
+        }
     }
 
     /** On a network without a data cap, the regions on the phone fetch the files a newer list names. */

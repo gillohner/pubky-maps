@@ -178,6 +178,19 @@ class RegionRowsTest {
     }
 
     @Test
+    fun aRegionWhoseUpdateFailedStaysARegionOnThePhone() {
+        val phone =
+            RegionsState(
+                loaded = true,
+                installed = listOf(packOf("berlin")),
+                downloads = listOf(downloading("berlin", DownloadPhase.Failed("The file is no longer on the server."))),
+            )
+        val row = rowOf("berlin", phone)
+        assertEquals(RegionRowState.UpdateFailed("The file is no longer on the server."), row.state)
+        assertEquals("Update failed: The file is no longer on the server.", row.supportingLine)
+    }
+
+    @Test
     fun aFailedRowNamesOnlyItsReason() {
         val row = RegionRow("a", "A", RegionRowState.Failed("The file is no longer on the server."), context = "Germany")
         assertEquals("Failed: The file is no longer on the server.", row.supportingLine)

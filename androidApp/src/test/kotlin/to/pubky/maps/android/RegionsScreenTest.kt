@@ -35,8 +35,10 @@ import to.pubky.maps.offline.OfflineMapStatus
 import to.pubky.maps.offline.OfflineMapsScreen
 import to.pubky.maps.offline.OfflineMapsState
 import to.pubky.maps.offline.RegionPageScreen
+import to.pubky.maps.offline.regions.DownloadPhase
 import to.pubky.maps.offline.regions.NetworkKind
 import to.pubky.maps.offline.regions.RegionActions
+import to.pubky.maps.offline.regions.RegionDownload
 import to.pubky.maps.offline.regions.RegionsState
 import to.pubky.maps.offline.regions.RegionsUi
 import to.pubky.maps.ui.PubkyMapsTheme
@@ -384,6 +386,27 @@ class RegionsScreenTest {
         compose.onNodeWithText("Luxembourg").performClick()
         compose.onNodeWithText("Cancel download").performClick()
         assertEquals(listOf("resume luxembourg", "resume luxembourg", "cancel luxembourg"), calls)
+    }
+
+    @Test
+    @Config(qualifiers = PHONE_LIGHT)
+    fun aRegionWhoseUpdateFailedKeepsShowOnMapAndDelete() {
+        val failedUpdate =
+            RegionFixtures.everyState.copy(
+                downloads =
+                    listOf(
+                        RegionDownload(RegionFixtures.pack("liechtenstein"), DownloadPhase.Failed("The server is busy."), 0, auto = true),
+                    ),
+            )
+        show { Europe(ui(failedUpdate)) }
+        compose.onNodeWithText("Update failed: The server is busy.").assertExists()
+        compose.onNodeWithText("Liechtenstein").performClick()
+        compose.onNodeWithContentDescription("More for Liechtenstein").performClick()
+        compose.onNodeWithText("Try the update again").performClick()
+        compose.onNodeWithContentDescription("More for Liechtenstein").performClick()
+        compose.onNodeWithText("Delete").performClick()
+        compose.onNodeWithText("Delete Liechtenstein?").assertExists()
+        assertEquals(listOf("show liechtenstein", "resume liechtenstein"), calls)
     }
 
     @Test

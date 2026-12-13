@@ -880,6 +880,38 @@ class RegionDownloadsTest {
         }
 
     @Test
+    fun aDownloadOnItsWayTakesTheFilesOfANewerList() =
+        runTest(StandardTestDispatcher()) {
+            val downloads = engine()
+            val old = pack("bern", serve = false)
+            downloads.download(old, null, anyNetwork = false)
+            advanceUntilIdle()
+            // The release it was queued from is gone.
+            assertEquals(DownloadPhase.Failed("The file is no longer on the server."), phase(downloads, "bern"))
+            // A newer list: another map at another address, the same land cover (which the server has).
+            val map = content(7, 900)
+            server.files["$base/next/bern.tiles.pmtiles"] = map
+            server.files[old.files[1].url] = content(51, 100)
+            val newer =
+                old.copy(
+                    files =
+                        listOf(
+                            PackFile("tiles", "bern.tiles.pmtiles", "$base/next/bern.tiles.pmtiles", 900, sha256(map))
+                                .also { assertEquals(900, it.size) },
+                            old.files[1],
+                        ),
+                    built = 2_000,
+                )
+            downloads.followList(listOf(newer))
+            advanceUntilIdle()
+            assertEquals(listOf(newer), downloads.state.value.installed)
+            // A region on the phone is not touched: its update goes through checkUpdates.
+            downloads.followList(listOf(newer.copy(built = 3_000, files = emptyList())))
+            advanceUntilIdle()
+            assertEquals(listOf(newer), downloads.state.value.installed)
+        }
+
+    @Test
     fun mirrorsAreAddressesWithAPathOverHttps() {
         assertEquals("https://m.example/maps/bern.pmtiles", mirrorAddress("https://m.example/maps/regions.json", "bern.pmtiles"))
         assertNull(mirrorAddress("https://m.example", "bern.pmtiles"))

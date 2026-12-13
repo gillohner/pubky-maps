@@ -54,6 +54,7 @@ Two lines and one control at the end. The line names the state and the size once
 | On the phone | "312 MB · October 2026" (the month of its map data) | Menu: Show on map, Delete | Shows it on the map |
 | Update waits | "Update · 318 MB" (what the update fetches) | Menu: Update, Show on map, Delete | Shows it on the map |
 | Failed | "Failed:" and the reason, in red | Try again | Menu: Try again, Cancel download |
+| On the phone, its update failed | "Update failed:" and the reason, in red | Menu: Try the update again, Show on map, Delete | Shows it on the map |
 
 With TalkBack the row says its name, its state and its line, and each button its action with the
 region's name ("Download Zürich", "Pause the download of Zürich").
@@ -85,6 +86,8 @@ region's name ("Download Zürich", "Pause the download of Zürich").
   20 MB more. If not, a snackbar names both sizes: "Sweden needs 1.2 GB, and this phone has 640 MB
   free." A download that runs out of room later fails at once.
 - If the world map fails, the next region you download, resume or update starts it again.
+- A download on its way (waiting, paused or failed) takes the files a newer list names, keeping
+  what was fetched of a file that did not change, so Try again fetches what the server has now.
 - Cancel download removes what was fetched. Delete removes the region's files; with the last region
   the world map goes too.
 

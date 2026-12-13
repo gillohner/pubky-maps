@@ -49,6 +49,11 @@ sealed interface RegionRowState {
     data class Failed(
         val reason: String,
     ) : RegionRowState
+
+    /** On the phone, and its update failed: the region still draws, with its files from before. */
+    data class UpdateFailed(
+        val reason: String,
+    ) : RegionRowState
 }
 
 /** One row: a region or a heading. [context] names its country in search results and under "On this phone". */
@@ -62,7 +67,8 @@ data class RegionRow(
     val supportingLine: String
         get() {
             val line = stateLine(state)
-            return if (context == null || state is RegionRowState.Failed) line else "$context · $line"
+            val failed = state is RegionRowState.Failed || state is RegionRowState.UpdateFailed
+            return if (context == null || failed) line else "$context · $line"
         }
 
     /** The share of the download on the phone, 0 to 1; null where the row shows no ring with a value. */
@@ -127,6 +133,10 @@ internal fun stateLine(state: RegionRowState): String =
         is RegionRowState.Failed -> {
             "Failed: ${state.reason}"
         }
+
+        is RegionRowState.UpdateFailed -> {
+            "Update failed: ${state.reason}"
+        }
     }
 
 /** "128 of 312 MB": the unit once when both sizes have the same. */
@@ -171,6 +181,8 @@ private fun stateOf(
         if (download.auto && installed != null && download.phase is DownloadPhase.Waiting) {
             return RegionRowState.UpdateWaits((size - done).coerceAtLeast(0))
         }
+        // The region is still on the phone: its row keeps Show on map and Delete.
+        if (installed != null && download.phase is DownloadPhase.Failed) return RegionRowState.UpdateFailed(download.phase.reason)
         return when (val phase = download.phase) {
             is DownloadPhase.Waiting -> RegionRowState.Waiting(phase.reason, size)
             DownloadPhase.Downloading -> RegionRowState.Downloading(done, size)

@@ -205,18 +205,37 @@ internal fun RegionRowItem(
     val state = row.state
     val tap: Pair<String, () -> Unit>? =
         when (state) {
-            is RegionRowState.Heading -> "Open" to { actions.onOpen(row.id) }
-            is RegionRowState.NotOnPhone -> "Download" to { questions.download(row) }
-            is RegionRowState.OnPhone, is RegionRowState.UpdateWaits -> "Show on map" to { actions.onShow(row.id) }
-            RegionRowState.Checking -> null
-            else -> "Options" to { menu = true }
+            is RegionRowState.Heading -> {
+                "Open" to { actions.onOpen(row.id) }
+            }
+
+            is RegionRowState.NotOnPhone -> {
+                "Download" to { questions.download(row) }
+            }
+
+            is RegionRowState.OnPhone, is RegionRowState.UpdateWaits, is RegionRowState.UpdateFailed -> {
+                "Show on map" to { actions.onShow(row.id) }
+            }
+
+            RegionRowState.Checking -> {
+                null
+            }
+
+            else -> {
+                "Options" to { menu = true }
+            }
         }
     ListItem(
         headlineContent = { Text(row.name) },
         supportingContent = {
             Text(
                 row.supportingLine,
-                color = if (state is RegionRowState.Failed) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                color =
+                    if (state is RegionRowState.Failed || state is RegionRowState.UpdateFailed) {
+                        MaterialTheme.colorScheme.error
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    },
             )
         },
         trailingContent = {
@@ -240,6 +259,7 @@ internal fun stateWord(state: RegionRowState): String? =
         is RegionRowState.Downloading -> "Downloading"
         is RegionRowState.OnPhone -> "On this phone"
         is RegionRowState.UpdateWaits -> "On this phone"
+        is RegionRowState.UpdateFailed -> "On this phone"
         else -> null
     }
 
@@ -278,7 +298,7 @@ private fun RowEnd(
             }
         }
 
-        is RegionRowState.OnPhone, is RegionRowState.UpdateWaits -> {
+        is RegionRowState.OnPhone, is RegionRowState.UpdateWaits, is RegionRowState.UpdateFailed -> {
             EndButton(AppIcons.MoreVert, "More for ${row.name}", onMenu)
         }
 
@@ -362,6 +382,14 @@ private fun RowMenu(
 
             is RegionRowState.Failed -> {
                 listOf("Try again" to { actions.onResume(row.id) }, "Cancel download" to { actions.onCancel(row.id) })
+            }
+
+            is RegionRowState.UpdateFailed -> {
+                listOf(
+                    "Try the update again" to { actions.onResume(row.id) },
+                    "Show on map" to { actions.onShow(row.id) },
+                    "Delete" to { questions.deleting = row },
+                )
             }
 
             else -> {
