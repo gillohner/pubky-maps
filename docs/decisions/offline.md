@@ -66,3 +66,16 @@ Format and how to add one: [README](README.md). Offline search is in [Search](se
 - 2026-11-26 **An offline place's district and town come from the area's own place labels, nearest of each weighted by a reach per kind (city 12 km, town 5 km, village 2 km, suburb 2.5 km and so on); a street address from Photon or the card replaces them.** The tiles carry no boundaries or addresses, and weighting keeps a city's suburbs named after the city.
 - 2026-11-26 **Shortbread's `capital` and `state_capital` are stored as cities.** The rest of the app knows only city, town and village; a small capital then reaches as far as a city where nothing nearer does.
 - 2026-11-26 **A place page with no address takes its district and town from the offline index (the element's stored ones, else the labels around its point) when an indexed place lies within 500 m; three indexes keep the lookup under 1 ms.** Offline, a tapped place showed only its coordinates, twice.
+
+## Offline mode and region screens
+
+These lines decide the screens of [the redesign](../design/redesign.md#offline-mode-and-regions);
+they are built with the region downloads.
+
+- 2026-12-13 **The online map stays the default. Offline mode is a switch (the first row of Settings → Offline maps, and in the sheet the map's offline icon opens) that makes the app use only what is on the phone; without a connection the app falls back to the downloaded regions by itself.** Region downloads are for travelling without a connection, not a reason to take the live map, search and routes from someone who is online.
+- 2026-12-13 **Offline mode and a phone without a connection show on the map as one `cloud_off` icon in the search bar and the hint "Search offline", not as a banner.** The state lasts for hours, and a banner that long is clutter; the icon is where search, the thing that changes most, starts.
+- 2026-12-13 **"Download <Region> · size" shows on the map only in Offline mode or without a connection, from zoom 7, when the region around the map's centre is not on the phone, in the one notice place.** Online, the map draws without it, so the prompt would be an advert; maps.me and Organic Maps show theirs from zoom 10, where their world map ends.
+- 2026-12-13 **The region list is pages (continent, then country, then region), not an expanding tree, with search in the bar.** Three levels of indents do not fit a phone, and Organic Maps and CoMaps drill down the same way.
+- 2026-12-13 **A region's row has two lines and one control at its end: a download button, a progress ring that pauses and resumes, or a menu; progress shows once.** Today's area row has four heights, shows the percent as text and as a bar, and has up to three tap targets.
+- 2026-12-13 **A region download that failed three times shows "Failed" with its reason and Try again.** An area's download retries without end under "Downloading", so a download that can never finish (no room, a file that is gone) looks alive.
+- 2026-12-13 **The square picker stays as "Custom area", the last row of Offline maps, and its areas are listed as Custom areas.** It needs no region pack, so it works with any map server of the list and where no region exists; areas already on phones keep working.

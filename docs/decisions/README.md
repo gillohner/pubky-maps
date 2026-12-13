@@ -14,12 +14,12 @@ reason. The reason is what lets the next person change a decision safely.
 | [pubky-and-sign-in.md](pubky-and-sign-in.md) | The core's objects, sign-in, the outbox, Tags, Posts, Bookmarks, Collections, Pinakes checks |
 | [map-and-tiles.md](map-and-tiles.md) | Styles, credits, location, the opening view, Pubky places on the map, points of interest, taps, layers |
 | [search.md](search.md) | Sources, ranking, layout, scope chips, category searches, offline search |
-| [offline.md](offline.md) | Downloads, updates, freeing old tiles, Pubky places and details of areas, district and town |
+| [offline.md](offline.md) | Downloads, updates, freeing old tiles, Pubky places and details of areas, district and town, Offline mode and the region screens |
 | [places.md](places.md) | Place pages, actions, content, the kept copy, map notes, street-level photos, departures |
 | [directions.md](directions.md) | Directions, Start here, guidance, voice |
 | [map-links.md](map-links.md) | Reading, following and building map links, Open in |
 | [tracks.md](tracks.md) | Opening GPX files, the track on the map |
-| [ui-ux.md](ui-ux.md) | Settings layout, sheets, large fonts, dark theme |
+| [ui-ux.md](ui-ux.md) | Settings layout, sheets, large fonts, dark theme, the [redesign](../design/redesign.md) |
 | [typed-posts.md](typed-posts.md) | Typed posts (experimental): the switch, the format, the sign-in, writing and reading them |
 
 ## Format
