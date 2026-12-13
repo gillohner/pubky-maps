@@ -86,8 +86,8 @@ count. One `rememberAssistiveService()` in `ui/` answers it.
 | --- | --- |
 | You move the map (a pan, zoom or turn by gesture that lasts 250 ms) | Layers, My location, the zoom buttons and the notice fade out. They fade in 400 ms after the map rests. The search bar, the credits and the compass stay. A move the app makes (a search result, My location) fades nothing |
 | You tap the map where there is no place, with nothing open | The search bar slides up and the buttons fade: only the map and the credits are left. Another tap or Back brings them back |
-| A sheet is at its lowest or half height | Layers, My location and the credits ride on the sheet's top edge, 12 over it |
-| A sheet rises over half | They fade over the 64 dp before the top of their column would reach the search bar, and are gone from there up (today's rule, with a fade) |
+| A sheet is at its lowest or half height | The whole column of round buttons and the credits ride on the sheet's top edge, 12 over it |
+| A sheet rises over half | They fade over the 64 dp before the top of their column would reach the search bar (in route planning, the route panel), and are gone from there up (today's rule, with a fade) |
 | Route planning | The route panel takes the search bar's place; the buttons stay |
 | Guidance | The banner takes the search bar's place. Bottom end: voice, and **Re-centre** only after you moved the map. No Layers, no compass, and nothing fades while you move the map. On a wide screen the banner and the bar are as wide as the side panel, at the start |
 | Area picker | Only the picker's bar and card, as today |
@@ -104,15 +104,15 @@ A faded control takes no tap (alpha under 0.5).
 | Both | Round buttons bottom end. Credits and the scale bar at the bottom start of the map beside the panel. The notice at the top centre of the map beside the panel |
 
 The panel is one container (corner 28, as a sheet). On the idle map there is no panel, only the
-search bar. Search, results, the place page and route planning change inside the panel; it is as
-high as its content, at most down to 16 over the bottom edge. A place page's header and Close stay
-at the panel's top while the page scrolls. Layers, **Map data** and the offline sheet are bottom
-sheets at most 640 wide, centred, on every screen.
+search bar. Search, results, the place page, a track and route planning change inside the panel; it
+is as high as its content, at most down to 16 over the bottom edge. A place page's header and Close
+stay at the panel's top while the page scrolls. Layers, **Map data** and the offline sheet are
+bottom sheets at most 640 wide, centred, on every screen.
 
 ## Bottom sheets
 
 One component, `ui/MapSheet.kt`, for every sheet on a phone: results, place, route, track, layers,
-Map data.
+Map data and the offline sheet.
 
 ### Heights
 
@@ -137,9 +137,9 @@ Map data.
   half.
 - The page or list drags the sheet too: up raises the sheet before the list scrolls; down with the
   list at its top lowers it (as today).
-- Dragging down from the lowest stop closes a place, route or layers sheet. A phone sheet has no
-  Close button; Back closes it too. The side panel keeps Close. The results sheet stays at its
-  lowest stop: the search bar's Back closes search.
+- Dragging down from the lowest stop closes a place, route, track or one-height sheet. A phone sheet
+  has no Close button; Back closes it too. The side panel keeps Close. The results sheet stays at
+  its lowest stop: the search bar's Back closes search.
 - A stop whose height changes (a route arrives, the hours load) is animated to, not jumped to.
 - Top corners are 28. The sheet's content fades in with the sheet's first 64 dp.
 
@@ -187,7 +187,7 @@ Material 3's shapes, always through `MaterialTheme.shapes`.
 | `extraSmall` | 4 | The area picker's frame, chart marks |
 | `small` | 8 | Tag pills, badges, chips |
 | `medium` | 12 | Photos and cards inside a sheet or page |
-| `large` | 16 | Cards that float over the map (guidance banner and bar, track card, picker card) |
+| `large` | 16 | Cards that float over the map (guidance banner and bar, picker card) |
 | `extraLarge` | 28 | Sheets (top corners), the side panel, dialogs |
 | full | pill | Search bar, round buttons, buttons, the notice chip, the credits chip |
 
@@ -205,7 +205,7 @@ every script the map shows is covered. No text sets a size or a weight of its ow
 | `bodyLarge` | 16 | List headlines, the search field, Post text |
 | `bodyMedium` | 14 | Supporting lines, the notice chip, descriptions |
 | `bodySmall` | 12 | Dates, step distances, counters |
-| `labelLarge` | 14 | Buttons, chips, the download chip |
+| `labelLarge` | 14 | Buttons, chips |
 | `labelMedium` | 12 | Badges, a row's distance |
 | `labelSmall` | 11 | The credits chip |
 
@@ -217,7 +217,7 @@ every script the map shows is covered. No text sets a size or a weight of its ow
 | Over the map | `surfaceContainerLowest`, 3 dp shadow | `surfaceContainerHigh`, 1 dp `outlineVariant` edge, no shadow | Search bar, round buttons, floating cards |
 | Sheet and side panel | `surfaceContainerLow`, 3 dp shadow | `surfaceContainerLow`; the side panel has the edge | Every sheet |
 | Inside a sheet | `surfaceContainerHigh`, no shadow | the same | Cards, the step preview. Skeleton bars are `surfaceContainerHighest`, so they show inside a card too |
-| Notice chip | `surfaceContainerHighest`; `errorContainer` when the map cannot load | the same, with the edge | [Notices](#notices) |
+| Notice chip | `surfaceContainerHighest`; `errorContainer` when the map cannot load; `primaryContainer` for the download chip | the same, with the edge | [Notices](#notices) |
 | Selected | `secondaryContainer` | the same | Picked chips, rows, mode tabs |
 
 Shadows are 0 or 3 dp; only a row being dragged has 6 dp. The dark edge is the rule of
@@ -254,11 +254,11 @@ neutral greys with a trace of teal (chroma 4), so the map stays the most colourf
 Contrast (WCAG 2.1, computed for these values): `onSurface`, `onSurfaceVariant`, `primary`, `error`
 and `success` are at least 4.5:1 on `surface` and on every `surfaceContainer` role, and every "on"
 colour is at least 4.5:1 on its container, in light and dark. The lowest pairs are 4.97:1 (light
-`primary` on `surfaceContainerHighest`; dark `inversePrimary` on `inverseSurface`). `outline` is
-at least 3:1 on every surface. This meets AA for text and for the borders that mark a control (a
-text field). The 1 dp dark edge uses `outlineVariant`, under 3:1: it only sets a floating control
-off from a dark map; the control's icon or text is what marks it. White on the
-seed `#00897B` is only 4.32:1, which is why `primary` is the darker `#006B5F`. Slice 1b adds a
+`primary` on `surfaceContainerHighest`; dark `inversePrimary` on `inverseSurface`). `outline` is at
+least 3:1 on `surface` and every `surfaceContainer` role. This meets AA for text and for the borders
+that mark a control (a text field). The 1 dp dark edge uses `outlineVariant`, under 3:1: it only
+sets a floating control off from a dark map; the control's icon or text is what marks it. White on
+the seed `#00897B` is only 4.32:1, which is why `primary` is the darker `#006B5F`. Slice 1b adds a
 unit test that computes these pairs.
 
 What the map itself draws keeps its colours, in one file (`ui/MapColors.kt`): Pubky places teal
@@ -307,9 +307,9 @@ Spatial springs move and size things; effects springs fade and tint them.
 | Compass and scale bar | Fade: effects | maplibre-compose's `DisappearingCompassButton`, `DisappearingScaleBar(visibilityDuration = 1.5.seconds)` |
 | Sheet opens (place preview in) | Hidden → lowest or half: sheet spring. Content fades in over the first 64 dp | `AnchoredDraggableState.animateTo` |
 | Sheet settles after a drag | Sheet spring from the finger's speed | `AnchoredDraggableState.animateTo(stop, Motion.sheet)`, the stop picked by `ui/SheetFling.kt` (`AnchoredDraggableDefaults.flingBehavior` has no speed threshold of its own) |
-| A result row becomes the place sheet | The row's bounds grow into the sheet's header: spatial | `SharedTransitionLayout`, `Modifier.sharedBounds` |
+| A result row becomes the place sheet | The row's bounds grow into the sheet's header: spatial slow | `SharedTransitionLayout`, `Modifier.sharedBounds` |
 | A map pin becomes the place sheet | The place's pin grows from nothing to its size in 250 ms while the sheet opens. MapLibre draws the pin, so it cannot share bounds with Compose | `CircleLayer(radiusTransition = …)` |
-| Search opens | The search bar grows into the search page: spatial. The 8 category tiles fade and scale from 0.92, 20 ms apart | `SharedTransitionLayout` + `sharedBounds`; `Modifier.animateEnterExit` |
+| Search opens | The search bar grows into the search page: spatial slow. The 8 category tiles fade and scale from 0.92, 20 ms apart | `SharedTransitionLayout` + `sharedBounds`; `Modifier.animateEnterExit` |
 | Results come in | Skeleton rows cross-fade to results: effects. Rows that move or join: spatial fast | `AnimatedContent`; `LazyColumn` + `Modifier.animateItem()` |
 | Route panel in | The panel slides down from the top and fades in as the search bar fades out: spatial | `AnimatedContent(slideInVertically + fadeIn togetherWith fadeOut)` |
 | Route line draws in | Start to end in 600 ms, standard easing | `LineLayer(gradient = …)` on a source made with `GeoJsonOptions { lineMetrics = true }`, the gradient's stop driven by `Animatable` (a gradient has no transition of its own) |
@@ -381,11 +381,13 @@ Rules:
   chip, never "The map could not load".
 - A chip of priority 2, 4 or 5 is dismissed by a swipe to the side (TalkBack: the action Dismiss).
   It then stays away until the app starts again; the download chip, for that region.
-- Without a connection, priority 4 shows nothing: the offline icon in the search bar says it once.
+- In Offline mode or without a connection, priority 4 shows nothing: the offline icon in the
+  search bar says it once.
 - A part's text names no server software. Five of the six stay ("Can't reach your homeserver",
   "Search is offline", "Can't reach routing", "Can't reach street-level photos", "Can't reach
-  departures"); "Can't reach Pinakes" becomes "Can't reach Pubky places". Search's own lines
-  ("Photon is not answering") become "Search is not answering".
+  departures"); "Can't reach Pinakes" becomes "Can't reach Pubky places" (slice 7). The results'
+  own lines change in slice 4: "Photon is not answering" becomes "Search is not answering", and
+  "Pinakes is not answering" becomes "Pubky places are not answering".
 - A failure is said where it happens and only there: a route that fails says so in the route
   sheet, a search that fails in the results. The chip does not repeat it.
 - What answers something you just did is a snackbar at the bottom, over the sheet: "Copied", a
@@ -408,8 +410,9 @@ the Offline maps page.
 - The switch is the first row of Settings → Offline maps: **Offline mode**, "Use only what is on
   this phone: the map, search and place details of your regions." It is off by default.
 - On, the app asks no server for the map, search, places or routes, and does not look for an app
-  update. Tags, Posts and Bookmarks you write wait, as they do without a connection. Regions still
-  download when you start one, and update on Wi-Fi.
+  update. Tags, Posts and Bookmarks you write wait, as they do without a connection. A region
+  still downloads when you start it, and regions fetch their updates by themselves on Wi-Fi; on
+  mobile data a region's row shows "Update · 318 MB" until you tap Update.
 - **Directions** uses the region's routing data once regions carry it. Until then the route sheet
   says "Routes need a connection" with **Turn off Offline mode**.
 - On the map, Offline mode and a phone without a connection look the same: a `cloud_off` icon in
@@ -427,7 +430,7 @@ the Offline maps page.
 
 | State | Chip | A tap |
 | --- | --- | --- |
-| Not on the phone | Download icon, "Download Zürich · 180 MB" | Starts the download, or lets it wait as a row does |
+| Not on the phone | Download icon, "Download Zürich · 180 MB" | Does what the row's Download button does, with its question on mobile data |
 | Waiting | "Zürich waits for Wi-Fi", or "for a connection" | Opens Offline maps |
 | Downloading | A progress ring, "Zürich · 42 %" | Opens Offline maps |
 | Done | "Zürich is ready" for 2 s, then the chip leaves | |
@@ -455,13 +458,13 @@ A region's row is two lines, 72 high, with one control at its end:
 | --- | --- | --- | --- |
 | A continent or a country with parts | "3 of 16 on this phone · 4.1 GB" | Chevron | Opens the page |
 | Not on the phone | "312 MB" | Download button | Downloads |
-| Waiting | "Waits for Wi-Fi · 312 MB" | Cancel button | Menu: Download now, Cancel |
+| Waiting | "Waits for Wi-Fi · 312 MB", or "Waits for a connection · 312 MB" | Cancel button | Menu: Download now (only with a connection), Cancel download |
 | Downloading | "128 of 312 MB" | Progress ring with Pause in it | Menu: Pause, Cancel download |
 | Paused | "Paused · 128 of 312 MB" | The ring, stopped, with Resume in it | Menu: Resume, Cancel download |
 | Checking | "Checking the download…" | Ring without a value | |
 | On this phone | "312 MB · December 2026" | Menu: Show on map, Delete | Show on map |
 | Update waits | "Update · 318 MB" | Menu: Update, Show on map, Delete | Show on map |
-| Failed, after 3 tries | The reason, in `error` | Try again button | Menu: Try again, Remove |
+| Failed, after 3 tries | "Failed:" and the reason, in `error` | Try again button | Menu: Try again, Cancel download |
 
 - Progress shows once, as the ring; the sizes show once, in the line.
 - A download started on mobile data, with **Download on Wi-Fi only** on, asks: **Wait for Wi-Fi** or
@@ -476,7 +479,8 @@ A region's row is two lines, 72 high, with one control at its end:
 Each slice is one pull request; the first is two. It records new reference screenshots for the
 screens it changes (phone and tablet, light and dark, and the largest font), adds tests for the
 behaviour, updates the feature docs and the emulator scripts in `scripts/ci/` that tap or read the
-changed texts, and gives in its description the numbers of its row in [Measuring](#measuring).
+changed texts, and gives in its description the numbers of its row in [Measuring](#measuring)
+(1a and 1b: every row).
 
 ### 1. Theme tokens
 
@@ -489,8 +493,8 @@ Two pull requests, in this order.
 
 - Adds the harness of [Measuring](#measuring) and runs it on today's UI, unchanged.
 
-Checks: the job is green three times on the same commit; the baseline table and the spread between
-the three runs are filled in.
+Checks: the job is green three times on the same commit; the baseline and spread columns of
+[Measuring](#measuring) are filled in.
 
 **1b. Tokens and icons.** Files: `ui/Theme.kt`, new `ui/Tokens.kt`, `ui/Motion.kt`,
 `ui/MapColors.kt`, `ui/AppIcons.kt` (merges `write/WriteIcons.kt`, `place/PlaceIcons.kt`,
@@ -504,13 +508,14 @@ the three runs are filled in.
 
 Checks: every reference screenshot recorded again and looked at. A unit test computes the contrast
 pairs. A check fails the build on `Color(0x` outside `ui/Theme.kt` and `ui/MapColors.kt`, and on
-`RoundedCornerShape(` outside `ui/`. Frame timing stays within the spread of 1a.
+`RoundedCornerShape(` outside `ui/`. Every path meets the gate of [Measuring](#measuring).
 
 ### 2. Map chrome
 
 Files: `map/MapScreen.kt`, `map/MapRoute.kt`, `search/SearchViews.kt` (the bar), `map/MapLayers.kt`,
 new `map/MapChrome.kt` (what shows when), `map/CameraMoves.kt` (every camera move with its
-animation) and `map/MapData.kt` (the credits sheet), `settings/SettingsScreen.kt` and
+animation) and `map/MapData.kt` (the credits sheet; slice 3 moves it onto `MapSheet`),
+`settings/SettingsScreen.kt` and
 `config/SettingsCodec.kt` (Zoom buttons).
 
 - Before: search bar and Settings as two shapes; 48 and 56 dp buttons; a credits line of three
@@ -519,6 +524,8 @@ animation) and `map/MapData.kt` (the credits sheet), `settings/SettingsScreen.kt
   rules, the compass and scale bar in their new places, the three camera animations.
 - Before: three credit links on the map, and credits again in the results, the route card and
   guidance. After: the credits chip and **Map data**.
+- The offline icon shows for "no connection", with the hint "Search offline"; a tap says so in a
+  snackbar. The region downloads add Offline mode and the icon's sheet.
 - The Layers panel slides in and its scrim fades (`AnimatedVisibility`); slice 3 moves it onto
   `MapSheet`.
 
@@ -531,8 +538,8 @@ screen). Unit tests for `MapChrome`'s rules, with TalkBack and with animations r
 Files: new `ui/MapSheet.kt`, `place/PlaceSheet.kt`, `place/PlaceSheetState.kt`,
 `place/PlacePage.kt`, `place/PlaceActionRow.kt`, `place/PlaceCard.kt` (the place card goes: one
 design for a place; "Opening the link…" becomes the sheet's skeleton), `tracks/TrackCard.kt` and
-`map/MapLayers.kt` (onto `MapSheet`), `map/KeepInView.kt`, `map/ShowPlace.kt`, `map/PlacePin.kt`,
-`map/DroppedPin.kt`.
+`map/MapLayers.kt` and `map/MapData.kt` (onto `MapSheet`), `map/KeepInView.kt`, `map/ShowPlace.kt`,
+`map/PlacePin.kt`, `map/DroppedPin.kt`.
 
 - Before: 10 tap targets at the lowest height; the sheet appears in one frame; drag does not close
   it. After: [Heights](#heights) and [Drag, fling and spring](#drag-fling-and-spring).
@@ -576,7 +583,8 @@ Files: `routing/DirectionsViews.kt`, `routing/GuidanceViews.kt`, `map/RouteLine.
 - Before: 18 tap targets in the place sheet's header, 12 of them in the card. After:
   **Directions** changes the
   screen to route planning. A top panel (about 112 high) in the search bar's place: Back, one line
-  "Your location → Kunsthaus" (a tap chooses the start), swap, and the tabs Car, Bike, Walk. The
+  "Your location → Kunsthaus" (a tap on an end opens the search for that end), swap, and the tabs
+  Car, Bike, Walk. The
   route sheet at the bottom ([Heights](#heights)).
 - Before: status sentences of 2 to 4 lines. After: one line and one action in the route sheet.
 - Guidance: the banner (turn icon, distance, street), a bottom bar with the time left, the arrival
@@ -601,9 +609,9 @@ and the files that hold the other copies of a section title, badge or radio row
   supporting line, 16 padding, text starting at 56; only the signed-in Account row, with its
   avatar, starts at 72): a chevron for a page, `open_in_new` for a link, a switch, or nothing for a
   row that only informs.
-- Before: 9 section titles for 15 Settings rows. After: 5 groups. Account. Map: Theme, Zoom
-  buttons, Offline maps, Open in other apps, Map data. Privacy: What is stored online, Clear search
-  history, Notes waiting. Servers: Server lists, Experimental. About.
+- Before: 9 section titles for 15 Settings rows. After: 5 groups. Account. Map: Theme, Zoom buttons,
+  Offline maps, Open in other apps, Map data (opens the same sheet). Privacy: What is stored online,
+  Clear search history, Notes waiting. Servers: Server lists, Experimental. About.
 - Before: an area row with four heights, the progress as text and as a bar, a text button pulled
   left. After: the row of [Settings → Offline maps](#settings--offline-maps), for today's areas.
 - Before: every Bookmarks row has a badge line. After: the page says once where its rows are kept;
@@ -652,19 +660,20 @@ comes from.
   (`frameDurationCpuMs`: the UI and render threads' time for a frame), leaves the first iteration
   out as warm-up, and prints P50, P90, P99, the longest frame and the frame count into the job
   summary.
-- **Gate.** P99 is at most 32 ms: in steady state no more than one frame in a hundred runs over two
-  60 Hz frames. The longest frame is reported, not gated, because CI's emulator stalls single
-  frames. A
-  path whose baseline is already over 32 ms must not get worse at P90 and P99 by more than the
-  spread slice 1a measured between runs, or 10 % if that is larger, until a slice brings it under.
-  Until slice 1a has recorded the baseline and the spread, the numbers are reported, not gated.
+- **Baseline and spread.** Slice 1a runs each path three times on one commit. A path's baseline is
+  the median of the three P90 and P99 values; its spread is the highest minus the lowest.
+- **Gate.** P99 is at most 32 ms plus the path's spread: in steady state no more than one frame in
+  a hundred runs over two 60 Hz frames. The longest frame is reported, not gated, because CI's
+  emulator stalls single frames. A path whose baseline is already over 32 ms must not get worse at
+  P90 and P99 by more than its spread, or 10 % if that is larger, until a slice brings it under.
+  Until slice 1a has recorded baseline and spread, the numbers are reported, not gated.
 - **Limit.** An emulator's numbers are not a phone's. They compare one change with the last on the
   same emulator.
 - **What it does not see.** MapLibre renders the map on its own thread, so the time to draw a
   camera move, the route line and the pins is not in these numbers. Their check is the emulator
   tests' screenshots at the start and the end of each move.
 
-| Benchmark | Path | Slice | Baseline (slice 1a fills this in) |
+| Benchmark | Path | Slice | Baseline P50 / P90 / P99, spread (slice 1a fills these in) |
 | --- | --- | --- | --- |
 | `mapPan` | 6 swipes over the idle map | 2 | |
 | `mapAlone` | 6 taps on the empty map | 2 | new in slice 2 |
