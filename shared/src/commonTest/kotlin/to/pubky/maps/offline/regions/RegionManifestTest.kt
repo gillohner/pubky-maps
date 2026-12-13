@@ -196,6 +196,8 @@ class RegionManifestTest {
                 "an upper-case hash" to manifestJson().replace(sha(4), sha(4).uppercase().replace('0', 'A')),
                 "a file name that leaves the folder" to manifestJson().replace("/berlin.osm-vector.pmtiles", "/..%2Fberlin.pmtiles"),
                 "a hidden file name" to manifestJson().replace("/berlin.osm-vector.pmtiles", "/.berlin"),
+                "the app's own list's name" to manifestJson().replace("/berlin.osm-vector.pmtiles", "/regions.json"),
+                "a part's name" to manifestJson().replace("/berlin.osm-vector.pmtiles", "/bayern.osm-vector.pmtiles.part"),
                 "an address with a query" to manifestJson().replace("berlin.osm-vector.pmtiles", "berlin.pmtiles?x=1"),
                 "files without the map" to
                     withRegions(

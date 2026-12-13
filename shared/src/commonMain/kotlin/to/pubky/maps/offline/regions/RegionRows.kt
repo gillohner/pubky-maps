@@ -140,22 +140,6 @@ internal fun doneOf(
     return if (part.endsWith(unit)) "${part.substringBefore('\u00A0')} of $total" else "$part of $total"
 }
 
-/** What TalkBack says for the row: its name and its state in words. */
-internal fun RegionRow.spoken(): String =
-    when (val state = state) {
-        is RegionRowState.Downloading -> "$name, downloading, ${percent(state.done, state.bytes)} percent"
-        is RegionRowState.Paused -> "$name, paused at ${percent(state.done, state.bytes)} percent"
-        is RegionRowState.OnPhone -> "$name, on this phone, $supportingLine"
-        is RegionRowState.UpdateWaits -> "$name, on this phone, an update waits, ${formatRegionSize(state.bytes)}"
-        is RegionRowState.NotOnPhone -> "$name, not on this phone, $supportingLine"
-        else -> "$name, $supportingLine"
-    }
-
-private fun percent(
-    done: Long,
-    bytes: Long,
-): Int = (fraction(done, bytes) * 100).toInt()
-
 /** The row of [region] in a page of [tree]: a heading for a region with parts, else its state on the phone. */
 fun rowOf(
     region: ManifestRegion,
@@ -180,15 +164,17 @@ private fun stateOf(
     val download = phone.download(id)
     val installed = phone.installed(id)
     if (download != null) {
-        val size = download.pack.bytes
+        // An update counts only the files it fetches.
+        val size = download.fetchBytes
+        val done = download.fetchedBytes
         // An update the app began waits or runs out of sight until it is its turn on Wi-Fi.
         if (download.auto && installed != null && download.phase is DownloadPhase.Waiting) {
-            return RegionRowState.UpdateWaits((size - download.doneBytes).coerceAtLeast(0))
+            return RegionRowState.UpdateWaits((size - done).coerceAtLeast(0))
         }
         return when (val phase = download.phase) {
             is DownloadPhase.Waiting -> RegionRowState.Waiting(phase.reason, size)
-            DownloadPhase.Downloading -> RegionRowState.Downloading(download.doneBytes, size)
-            DownloadPhase.Paused -> RegionRowState.Paused(download.doneBytes, size)
+            DownloadPhase.Downloading -> RegionRowState.Downloading(done, size)
+            DownloadPhase.Paused -> RegionRowState.Paused(done, size)
             DownloadPhase.Checking -> RegionRowState.Checking
             is DownloadPhase.Failed -> RegionRowState.Failed(phase.reason)
         }

@@ -84,6 +84,19 @@ class RegionDownloadsJobTest {
     }
 
     @Test
+    fun aStartLeavesTheRunningJobAloneUntilWhatThePhoneKeptIsRead() {
+        jobs.schedule(regionDownloadsJob(context, JobInfo.NETWORK_TYPE_UNMETERED))
+        val downloads = MutableStateFlow(RegionsState(loaded = false))
+        followRegionDownloads(context, downloads, scope)
+        ShadowLooper.idleMainLooper()
+        // Not cancelled while the downloads are not read yet.
+        assertTrue(jobs.getPendingJob(REGION_DOWNLOADS_JOB_ID) != null)
+        downloads.value = state(download("austria", DownloadPhase.Waiting(WaitReason.WiFi)))
+        ShadowLooper.idleMainLooper()
+        assertTrue(jobs.getPendingJob(REGION_DOWNLOADS_JOB_ID) != null)
+    }
+
+    @Test
     fun aRunLastsWhileADownloadRunsAndSaysWhetherAnyStillWaits() =
         runTest {
             val downloads = MutableStateFlow(state(download("austria", DownloadPhase.Downloading)))

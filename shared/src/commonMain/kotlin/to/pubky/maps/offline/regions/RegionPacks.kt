@@ -64,6 +64,8 @@ internal data class StoredDownload(
     val failed: String? = null,
     /** The names of the files already checked and moved into place. */
     val done: List<String> = emptyList(),
+    /** An update's bytes the phone held already when it was queued: they are not part of what it fetches. */
+    val kept: Long = 0,
 )
 
 @Serializable

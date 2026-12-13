@@ -57,6 +57,8 @@ class HttpRegionFetch(
                 }.execute { response -> read(response, offset, size, sink) }
         } catch (e: CancellationException) {
             throw e
+        } catch (e: PartWriteException) {
+            throw e
         } catch (e: IOException) {
             FetchResult.Error("The connection was lost.")
         } catch (e: Exception) {

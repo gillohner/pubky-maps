@@ -113,14 +113,25 @@ fun androidNetworkKind(context: Context): StateFlow<NetworkKind> {
     val state = MutableStateFlow(currentKind(connectivity))
     connectivity?.registerDefaultNetworkCallback(
         object : ConnectivityManager.NetworkCallback() {
+            // The default network as last heard of; Android calls a default-network callback on one thread, in order.
+            private var current: Network? = null
+
+            override fun onAvailable(network: Network) {
+                current = network
+            }
+
             override fun onCapabilitiesChanged(
                 network: Network,
                 networkCapabilities: NetworkCapabilities,
             ) {
+                current = network
                 state.value = kindOf(networkCapabilities)
             }
 
+            // Only the default's loss: a late report of the one before must not say "no connection".
             override fun onLost(network: Network) {
+                if (network != current) return
+                current = null
                 state.value = NetworkKind.None
             }
         },

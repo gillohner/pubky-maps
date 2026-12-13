@@ -15,6 +15,7 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
@@ -65,7 +66,8 @@ internal fun followRegionDownloads(
 ): Job =
     scope.launch {
         val jobs = context.getSystemService(JobScheduler::class.java) ?: return@launch
-        downloads.map(::networkFor).distinctUntilChanged().collectLatest { network ->
+        // Not before what the phone kept was read: that would cancel the run that started this process.
+        downloads.filter { it.loaded }.map(::networkFor).distinctUntilChanged().collectLatest { network ->
             val scheduled = jobs.getPendingJob(REGION_DOWNLOADS_JOB_ID)
             when {
                 network == null -> {

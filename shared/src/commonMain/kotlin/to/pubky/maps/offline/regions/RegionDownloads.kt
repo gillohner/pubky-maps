@@ -80,8 +80,14 @@ data class RegionDownload(
     val auto: Boolean,
     /** Whether it may run on a network with a data cap, as the Wi-Fi switch and the user's "Download now" stand. */
     val meteredAllowed: Boolean = false,
+    /** An update's files that were on the phone already: counted in [doneBytes], not fetched. */
+    val keptBytes: Long = 0,
 ) {
     val id: String get() = pack.id
+
+    /** What the download fetches in all, and what of it is on the phone: an update counts only its changed files. */
+    val fetchBytes: Long get() = pack.bytes - keptBytes
+    val fetchedBytes: Long get() = (doneBytes - keptBytes).coerceIn(0, fetchBytes)
 }
 
 data class RegionsState(
@@ -267,16 +273,29 @@ class RegionDownloads(
         anyNetwork: Boolean,
     ): StartResult {
         awaitLoaded()
-        val free = folder(pack.external)?.let { freeSpace(it) }
+        val regionFolder = folder(pack.external)
+        val free = regionFolder?.let { freeSpace(it) }
+        val freeInternal = if (regionFolder == internal) free else freeSpace(internal)
         return lock.withLock {
             if (jobs.any { it.pack.id == pack.id } || installed.any { it.id == pack.id }) return@withLock StartResult.Nothing
-            val wanted = listOfNotNull(pack, worldPack?.takeIf { world == null && jobs.none { job -> job.pack.id == it.id } })
-            val needed = wanted.sumOf { it.bytes }
+            val newWorld = worldPack?.takeIf { world == null && jobs.none { job -> job.pack.id == it.id } }
+
+            // What waits to be fetched to the same storage counts too: two downloads must not count the same room.
+            fun waiting(onExternal: Boolean) =
+                jobs
+                    .filter { it.pack.external == onExternal && it.failed == null }
+                    .sumOf { (it.pack.bytes - bytesOnPhone(it)).coerceAtLeast(0) }
+            val needed = pack.bytes + waiting(pack.external) + if (pack.external) 0 else newWorld?.bytes ?: 0
             if (free != null && free < needed + ROOM_MARGIN) return@withLock StartResult.NoRoom(pack.name, needed, free)
-            for (new in wanted) {
-                if (jobs.none { it.pack.id == new.id }) jobs = jobs + StoredDownload(new, anyNetwork = anyNetwork)
+            if (pack.external && newWorld != null && freeInternal != null) {
+                val world = newWorld.bytes + waiting(false)
+                if (freeInternal < world + ROOM_MARGIN) return@withLock StartResult.NoRoom(pack.name, world, freeInternal)
+            }
+            for (new in listOfNotNull(pack, newWorld)) {
+                jobs = jobs + StoredDownload(new, anyNetwork = anyNetwork)
                 progress[new.id] = 0
             }
+            reviveWorld(anyNetwork)
             save()
             reconcile()
             StartResult.Started
@@ -311,21 +330,33 @@ class RegionDownloads(
         awaitLoaded()
         lock.withLock {
             val current = (if (pack.id == WORLD_ID) world else installed.firstOrNull { it.id == pack.id }) ?: return@withLock
-            val waiting = jobs.firstOrNull { it.pack.id == pack.id }
+            var waiting = jobs.firstOrNull { it.pack.id == pack.id }
+            // An update queued from an older list fetches files that list named: a newer one takes its place.
+            if (waiting != null && pack.built > waiting.pack.built) {
+                stopActive(pack.id)
+                jobs = jobs - waiting
+                removeParts(waiting, alsoDone = false)
+                waiting = null
+            }
             // An update the app began and the user now asks for runs as the user's own.
             if (waiting != null) {
                 if (!auto) {
                     jobs =
-                        jobs.map { if (it.pack.id == pack.id) it.copy(auto = false, anyNetwork = anyNetwork, paused = false) else it }
+                        jobs.map {
+                            if (it.pack.id == pack.id) it.copy(auto = false, anyNetwork = anyNetwork, paused = false, failed = null) else it
+                        }
                 }
             } else {
                 val changed = changedFiles(current, pack)
                 if (changed.isEmpty()) return@withLock
-                val kept = pack.files.filter { it !in changed }.map { it.name }
+                val kept = pack.files.filter { it !in changed }
                 val update = pack.copy(external = current.external)
-                jobs = jobs + StoredDownload(update, anyNetwork = anyNetwork, auto = auto, done = kept)
-                progress[pack.id] = update.files.filter { it.name in kept }.sumOf { it.size }
+                jobs =
+                    jobs +
+                    StoredDownload(update, anyNetwork = anyNetwork, auto = auto, done = kept.map { it.name }, kept = kept.sumOf { it.size })
+                progress[pack.id] = kept.sumOf { it.size }
             }
+            if (pack.id != WORLD_ID && !auto) reviveWorld(anyNetwork)
             save()
             reconcile()
         }
@@ -333,22 +364,39 @@ class RegionDownloads(
 
     fun pause(id: String) = change(id) { it.copy(paused = true) }
 
-    /** Goes on with a paused download; one that failed starts its tries again. */
-    fun resume(id: String) = change(id) { it.copy(paused = false, failed = null) }
+    /** Goes on with a paused download; one that failed starts its tries again, and so does a failed world map. */
+    fun resume(id: String) = change(id, reviveWorld = true) { it.copy(paused = false, failed = null) }
 
     /** "Download now": the download no longer waits for Wi-Fi. */
-    fun downloadNow(id: String) = change(id) { it.copy(anyNetwork = true, auto = false, paused = false, failed = null) }
+    fun downloadNow(id: String) = change(id, reviveWorld = true) { it.copy(anyNetwork = true, auto = false, paused = false, failed = null) }
 
     private fun change(
         id: String,
+        reviveWorld: Boolean = false,
         change: (StoredDownload) -> StoredDownload,
     ) = scope.launch {
         lock.withLock {
             if (jobs.none { it.pack.id == id }) return@withLock
             jobs = jobs.map { if (it.pack.id == id) change(it) else it }
+            if (reviveWorld) reviveWorld(jobs.first { it.pack.id == id }.anyNetwork)
             save()
             reconcile()
         }
+    }
+
+    /**
+     * The world map downloads out of sight, so it has no Try again of its own: whatever the user does
+     * to a region (download, resume, update) starts a failed or paused world map's tries again too.
+     */
+    private fun reviveWorld(anyNetwork: Boolean) {
+        jobs =
+            jobs.map {
+                if (it.pack.id == WORLD_ID && (it.failed != null || it.paused)) {
+                    it.copy(failed = null, paused = false, anyNetwork = it.anyNetwork || anyNetwork)
+                } else {
+                    it
+                }
+            }
     }
 
     /**
@@ -427,7 +475,8 @@ class RegionDownloads(
 
     /**
      * The path of [file] of [pack] on the phone, for whoever reads the packs; null while the
-     * removable storage the pack is on is not in the phone.
+     * removable storage the pack is on is not in the phone. Reads the disk (finding the app's folders
+     * does): call it off the main thread.
      */
     fun pathOf(
         pack: RegionPack,
@@ -482,7 +531,7 @@ class RegionDownloads(
                 downloads =
                     jobs.map {
                         val bytes = if (active?.id == it.pack.id) liveBytes else progress[it.pack.id] ?: 0
-                        RegionDownload(it.pack, phaseOf(it), bytes, it.auto, it.anyNetwork || (!it.auto && !wifiOnly.value))
+                        RegionDownload(it.pack, phaseOf(it), bytes, it.auto, it.anyNetwork || (!it.auto && !wifiOnly.value), it.kept)
                     },
             )
     }
@@ -535,7 +584,8 @@ class RegionDownloads(
                     // The network's state can arrive a moment after the request that it failed.
                     delay(SETTLE)
                     if (network.value == NetworkKind.None && !failure.final) break
-                    failures = if (liveBytes > before) 1 else failures + 1
+                    // Only tries in a row that fetched nothing count.
+                    failures = if (liveBytes > before) 0 else failures + 1
                     if (failure.final || failures >= MAX_TRIES) {
                         lock.withLock {
                             jobs = jobs.map { if (it.pack.id == id) it.copy(failed = failure.reason) else it }
@@ -543,7 +593,7 @@ class RegionDownloads(
                         }
                         break
                     }
-                    delay(RETRY_DELAYS[(failures - 1).coerceAtMost(RETRY_DELAYS.lastIndex)])
+                    delay(RETRY_DELAYS[(failures - 1).coerceIn(0, RETRY_DELAYS.lastIndex)])
                 }
             }
         } finally {
@@ -569,8 +619,12 @@ class RegionDownloads(
         } catch (e: TransferFailed) {
             e
         } catch (e: IOException) {
-            TransferFailed("The phone could not store the download: ${e.message ?: "unknown error"}")
+            TransferFailed(storageText(e))
+        } catch (e: PartWriteException) {
+            TransferFailed(storageText(e.cause))
         }
+
+    private fun storageText(e: Throwable?): String = "The phone could not store the download: ${e?.message ?: "unknown error"}"
 
     /** One try: fetches, checks and puts in place every file [id]'s download still lacks, then the pack. */
     private suspend fun fetchFiles(id: String) {
@@ -589,6 +643,13 @@ class RegionDownloads(
         var done = pack.files.filter { it.name in job.done }.sumOf { it.size }
         for (packFile in missing) {
             val part = folder.resolve(packFile.name + PART)
+            val target = folder.resolve(packFile.name)
+            // Moved into place just before the app died, but not recorded: taken once it checks out.
+            if (sizeOf(part) == 0L && sizeOf(target) == packFile.size && sha256Of(target) == packFile.sha256) {
+                done += packFile.size
+                record(id, packFile, folder, done)
+                continue
+            }
             if (sizeOf(part) > packFile.size) fileSystem.delete(part, mustExist = false)
             if (sizeOf(part) < packFile.size) fetchFile(id, packFile, part, done)
             setChecking(id, true)
@@ -601,29 +662,44 @@ class RegionDownloads(
                 throw TransferFailed("The downloaded file was damaged.")
             }
             sources.remove(packFile.name)
-            fileSystem.atomicMove(part, folder.resolve(packFile.name))
             done += packFile.size
-            lock.withLock {
-                jobs = jobs.map { if (it.pack.id == id) it.copy(done = it.done + packFile.name) else it }
-                // An update's file replaces the one on the phone right away: the region's record names it.
-                val current = if (id == WORLD_ID) world else installed.firstOrNull { it.id == id }
-                val replaced = current?.files?.firstOrNull { it.kind == packFile.kind }
-                if (replaced != null && replaced.name != packFile.name) delete(folder.resolve(replaced.name))
-                installed = installed.map { if (it.id == id) it.withFile(packFile) else it }
-                if (id == WORLD_ID) world = world?.withFile(packFile)
-                liveBytes = done
-                save()
-                publish()
+            // The move and its record go together: a pause or cancel between them would leave a file
+            // in place that no record names.
+            withContext(NonCancellable) {
+                fileSystem.atomicMove(part, target)
+                record(id, packFile, folder, done)
             }
         }
         lock.withLock {
             val finished = jobs.firstOrNull { it.pack.id == id } ?: return@withLock
             jobs = jobs - finished
             progress.remove(id)
+            val before = if (id == WORLD_ID) world else installed.firstOrNull { it.id == id }
+            // A kind of file the newer list no longer has (land cover, after the switch to another schema) goes.
+            before?.files?.filter { old -> pack.files.none { it.name == old.name } }?.forEach { delete(folder.resolve(it.name)) }
             if (id == WORLD_ID) world = pack else installed = installed.filterNot { it.id == id } + pack
             save()
             publish()
         }
+    }
+
+    /** [packFile] of [id]'s download is in place: the download and, for an update, the region's record name it. */
+    private suspend fun record(
+        id: String,
+        packFile: PackFile,
+        folder: Path,
+        done: Long,
+    ) = lock.withLock {
+        jobs = jobs.map { if (it.pack.id == id) it.copy(done = it.done + packFile.name) else it }
+        // An update's file replaces the one on the phone right away: the region's record names it.
+        val current = if (id == WORLD_ID) world else installed.firstOrNull { it.id == id }
+        val replaced = current?.files?.firstOrNull { it.kind == packFile.kind }
+        if (replaced != null && replaced.name != packFile.name) delete(folder.resolve(replaced.name))
+        installed = installed.map { if (it.id == id) it.withFile(packFile) else it }
+        if (id == WORLD_ID) world = world?.withFile(packFile)
+        liveBytes = done
+        save()
+        publish()
     }
 
     /** Fetches the rest of [packFile] into [part], from the first address that has it. */
@@ -633,7 +709,7 @@ class RegionDownloads(
         part: Path,
         doneBefore: Long,
     ) {
-        val all = (mirrors().map { it.substringBeforeLast('/') + "/" + packFile.name } + packFile.url).distinct()
+        val all = (mirrors().mapNotNull { mirrorAddress(it, packFile.name) } + packFile.url).distinct()
         // An address that sent a damaged file is asked only after the others.
         val addresses = all.filterNot { it in suspect } + all.filter { it in suspect }
         var last: FetchResult = FetchResult.Unavailable("No server has the file.", gone = true)
@@ -729,8 +805,12 @@ class RegionDownloads(
             count: Int,
         ) {
             coroutineContext.ensureActive()
-            val out = sink ?: fileSystem.appendingSink(part).buffer().also { sink = it }
-            out.write(bytes, 0, count)
+            try {
+                val out = sink ?: fileSystem.appendingSink(part).buffer().also { sink = it }
+                out.write(bytes, 0, count)
+            } catch (e: IOException) {
+                throw PartWriteException(e)
+            }
             size += count
             onSize(size)
         }
@@ -764,6 +844,29 @@ class RegionDownloads(
             free: Long,
         ): String = "$name needs ${formatRegionSize(needed)}, and this phone has ${formatRegionSize(free)} free."
     }
+}
+
+/**
+ * The phone could not write a downloaded file (a full disk, storage that went): not the server's
+ * fault, so a fetch passes it on instead of calling it a lost connection.
+ */
+class PartWriteException(
+    override val cause: IOException,
+) : Exception(cause.message, cause)
+
+/**
+ * Where a mirror at [listUrl] (an address of the Offline regions list) keeps the file [name]: beside
+ * the list. Null for an address with no path to put the name beside, or not over https (or http to
+ * the phone itself, which the server list allows).
+ */
+internal fun mirrorAddress(
+    listUrl: String,
+    name: String,
+): String? {
+    val secure = listUrl.startsWith("https://") || listUrl.startsWith("http://127.0.0.1") || listUrl.startsWith("http://localhost")
+    val path = listUrl.substringAfter("://", "")
+    if (!secure || '/' !in path) return null
+    return listUrl.substringBeforeLast('/') + "/" + name
 }
 
 private fun RegionPack.withFile(file: PackFile): RegionPack = copy(files = files.filterNot { it.kind == file.kind } + file)

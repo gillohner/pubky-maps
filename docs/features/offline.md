@@ -71,18 +71,20 @@ region's name ("Download Zürich", "Pause the download of Zürich").
 - A row's month is that of the region's OpenStreetMap data, which the list names for each region
   (Geofabrik makes each region's extract on its own day).
 - One region downloads at a time; the others wait their turn.
-- Each file is asked for beside each address of the server list first (a mirror), then at the
-  address the list names. A server whose file has another size is passed over.
+- Each file is asked for beside each https address of the server list first (a mirror), then at the
+  address the list names. A server whose file has another size is passed over, and one that sent a
+  damaged file is asked last.
 - A download that stops (a pause, a lost connection, the app closed, the phone restarted) goes on
   from the bytes already on the phone, with a range request.
 - Each file is checked against the list's size and SHA-256 before it is moved into place. A file
   that does not match is deleted.
 - A try that fails is tried again after 5 and 20 seconds. After 3 tries in a row that fetched
-  nothing the row shows Failed with the reason. A try that ends because the connection went is not
+  nothing the row shows Failed with the reason; a try that fetched something starts the count again. A try that ends because the connection went is not
   counted: the download waits for a connection.
-- Before a download starts, the phone must have room for it and 20 MB more. If not, a snackbar names
-  both sizes: "Sweden needs 1.2 GB, and this phone has 640 MB free." A download that runs out of
-  room later fails at once.
+- Before a download starts, the phone must have room for it, the downloads already waiting and
+  20 MB more. If not, a snackbar names both sizes: "Sweden needs 1.2 GB, and this phone has 640 MB
+  free." A download that runs out of room later fails at once.
+- If the world map fails, the next region you download, resume or update starts it again.
 - Cancel download removes what was fetched. Delete removes the region's files; with the last region
   the world map goes too.
 
@@ -105,6 +107,8 @@ some minutes, and the next run goes on where it stopped.
 
 A region's files changed when the list names them with another SHA-256. Then:
 
+- An update's row counts only what it fetches ("12 of 40 MB"); a file kind the newer list no longer
+  has is deleted when the update ends.
 - On a network without a data cap, the app fetches only the changed files by itself, on the first
   start a day after it last fetched the list (while regions are on the phone, 30 s after the start)
   and when Offline maps opens. A changed file replaces the old one once it is checked.

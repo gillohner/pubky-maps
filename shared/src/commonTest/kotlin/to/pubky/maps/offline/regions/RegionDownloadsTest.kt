@@ -8,6 +8,7 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
@@ -741,6 +742,160 @@ class RegionDownloadsTest {
             downloads.download(pack("bern", external = true), null, anyNetwork = false)
             advanceUntilIdle()
             assertEquals(DownloadPhase.Failed("The storage Bern is kept on is not in the phone."), phase(downloads, "bern"))
+        }
+
+    @Test
+    fun aFailedWorldMapStartsAgainWithTheNextRegionOrTryAgain() =
+        runTest(StandardTestDispatcher()) {
+            val downloads = engine()
+            val world = world()
+            server.files.remove("$base/world.pmtiles")
+            downloads.download(pack("bern"), world, anyNetwork = false)
+            advanceUntilIdle()
+            // The region is on the phone; the world map gave up out of sight.
+            assertNotNull(downloads.state.value.installed("bern"))
+            assertIs<DownloadPhase.Failed>(phase(downloads, WORLD_ID))
+            // The next region the user downloads starts it again.
+            world()
+            downloads.download(pack("chur", seed = 2), world, anyNetwork = false)
+            advanceUntilIdle()
+            assertNotNull(downloads.state.value.world)
+            assertTrue(
+                downloads.state.value.downloads
+                    .isEmpty(),
+            )
+        }
+
+    @Test
+    fun aKindOfFileTheNewerListDropsIsDeleted() =
+        runTest(StandardTestDispatcher()) {
+            val downloads = engine()
+            val old = pack("bern")
+            downloads.download(old, null, anyNetwork = false)
+            advanceUntilIdle()
+            // A build in another schema: the map under another name, and no land cover.
+            val map = content(9, 800)
+            server.files["$base/bern.openmaptiles.pmtiles"] = map
+            val newer =
+                old.copy(
+                    files = listOf(PackFile("tiles", "bern.openmaptiles.pmtiles", "$base/bern.openmaptiles.pmtiles", 800, sha256(map))),
+                    built = 2_000,
+                )
+            downloads.update(newer, anyNetwork = false)
+            advanceUntilIdle()
+            assertEquals(listOf(newer), downloads.state.value.installed)
+            assertEquals(
+                listOf(folder / "bern.openmaptiles.pmtiles", folder / RegionDownloads.STATE_FILE),
+                fileSystem.list(folder).sorted(),
+            )
+        }
+
+    @Test
+    fun aFileInPlaceThatNoRecordNamesIsTakenWhenItChecksOut() =
+        runTest(StandardTestDispatcher()) {
+            val first = engineScope()
+            val downloads = engine(first)
+            server.hold = CompletableDeferred()
+            downloads.download(pack("bern"), null, anyNetwork = false)
+            runCurrent()
+            first.cancel()
+            runCurrent()
+            server.hold = null
+            // The app died right after moving the map into place.
+            fileSystem.delete(folder / "bern.tiles.pmtiles.part")
+            fileSystem.write(folder / "bern.tiles.pmtiles") { write(content(1, 1_000)) }
+            server.requests.clear()
+            val again = engine()
+            advanceUntilIdle()
+            assertNotNull(again.state.value.installed("bern"))
+            assertEquals(listOf("$base/bern.landcover.pmtiles"), server.requests.map { it.first })
+        }
+
+    @Test
+    fun aTryThatFetchedSomethingStartsTheCountAgain() =
+        runTest(StandardTestDispatcher()) {
+            val downloads = engine()
+            val bern = pack("bern")
+            // The first try fetches 300 bytes and breaks; then the file is gone twice; then back.
+            server.breakAfter = 300
+            var calls = 0
+            val real = server.files.getValue("$base/bern.tiles.pmtiles")
+            server.onChunk = { }
+            downloads.download(bern, null, anyNetwork = false)
+            runCurrent()
+            server.files.remove("$base/bern.tiles.pmtiles")
+            advanceTimeBy(RegionDownloads.RETRY_DELAYS.sumOf { it.inWholeMilliseconds } + 10_000)
+            runCurrent()
+            calls = server.requests.size
+            // Two fruitless tries after a fruitful one: not failed yet.
+            assertEquals(3, calls)
+            assertEquals(DownloadPhase.Downloading, phase(downloads, "bern"))
+            server.files["$base/bern.tiles.pmtiles"] = real
+            advanceUntilIdle()
+            assertNotNull(downloads.state.value.installed("bern"))
+        }
+
+    @Test
+    fun aNewerListReplacesAnUpdateQueuedFromAnOlderOne() =
+        runTest(StandardTestDispatcher()) {
+            val downloads = engine()
+            val old = pack("bern")
+            downloads.download(old, null, anyNetwork = false)
+            advanceUntilIdle()
+            val december =
+                old.copy(
+                    files = listOf(old.files[0].copy(url = "$base/gone.pmtiles", sha256 = sha(70)), old.files[1]),
+                    built = 2_000,
+                )
+            downloads.update(december, anyNetwork = false)
+            advanceUntilIdle()
+            assertIs<DownloadPhase.Failed>(phase(downloads, "bern"))
+            val map = content(5, 1_000)
+            server.files["$base/bern.tiles.pmtiles"] = map
+            val january = old.copy(files = listOf(old.files[0].copy(sha256 = sha256(map)), old.files[1]), built = 3_000)
+            downloads.update(january, anyNetwork = false)
+            advanceUntilIdle()
+            assertEquals(listOf(january), downloads.state.value.installed)
+        }
+
+    @Test
+    fun anUpdateCountsOnlyTheFilesItFetches() =
+        runTest(StandardTestDispatcher()) {
+            val downloads = engine()
+            val old = pack("bern")
+            downloads.download(old, null, anyNetwork = false)
+            advanceUntilIdle()
+            val cover = content(8, 100)
+            server.files["$base/bern.landcover.pmtiles"] = cover
+            val newer = old.copy(files = listOf(old.files[0], old.files[1].copy(sha256 = sha256(cover))), built = 2_000)
+            server.hold = CompletableDeferred()
+            downloads.update(newer, anyNetwork = false)
+            runCurrent()
+            val update = downloads.state.value.download("bern")!!
+            assertEquals(100, update.fetchBytes)
+            assertEquals(1_000, update.keptBytes)
+            assertTrue(update.fetchedBytes in 0..100)
+            server.hold = null
+            advanceUntilIdle()
+        }
+
+    @Test
+    fun mirrorsAreAddressesWithAPathOverHttps() {
+        assertEquals("https://m.example/maps/bern.pmtiles", mirrorAddress("https://m.example/maps/regions.json", "bern.pmtiles"))
+        assertNull(mirrorAddress("https://m.example", "bern.pmtiles"))
+        assertNull(mirrorAddress("http://m.example/regions.json", "bern.pmtiles"))
+        assertEquals("http://127.0.0.1:8765/bern.pmtiles", mirrorAddress("http://127.0.0.1:8765/regions.json", "bern.pmtiles"))
+    }
+
+    @Test
+    fun aDownloadCountsTheRoomOthersWaitFor() =
+        runTest(StandardTestDispatcher()) {
+            network.value = NetworkKind.None
+            val downloads = engine()
+            free = RegionDownloads.ROOM_MARGIN + 1_500
+            assertEquals(StartResult.Started, downloads.download(pack("bern"), null, anyNetwork = false))
+            // 1,100 bytes wait already: another 1,100 do not fit in 1,500.
+            assertIs<StartResult.NoRoom>(downloads.download(pack("chur", seed = 2), null, anyNetwork = false))
         }
 
     @Test

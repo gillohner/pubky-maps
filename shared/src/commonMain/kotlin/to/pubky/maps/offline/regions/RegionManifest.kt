@@ -135,6 +135,9 @@ private val FEED_NAMES = setOf("feed", "app", "channel", "versionCode", "version
 
 private val SHA256_HEX = Regex("^[0-9a-f]{64}$")
 
+/** Names the app keeps beside the packs (its own files, a file coming in): no pack may take one. */
+private val RESERVED = Regex("(^manifest\\.json|^regions\\.json|\\.part|\\.new|\\.checked)$")
+
 /** A file's name becomes a file on the phone: letters, digits, dots, dashes and underscores, not starting with a dot. */
 private val FILE_NAME = Regex("^[A-Za-z0-9_-][A-Za-z0-9._-]{0,199}$")
 private val json = Json { ignoreUnknownKeys = true }
@@ -279,7 +282,7 @@ private class ManifestParser(
         if (!allowed || url.any { it.isWhitespace() } || '?' in url || '#' in url) throw DamagedManifest()
         if (size !in 1 until MAX_REGION_FILE_BYTES || !SHA256_HEX.matches(sha256)) throw DamagedManifest()
         val result = RegionFile(url, size, sha256)
-        if (!FILE_NAME.matches(result.name) || !names.add(result.name)) throw DamagedManifest()
+        if (!FILE_NAME.matches(result.name) || RESERVED.containsMatchIn(result.name) || !names.add(result.name)) throw DamagedManifest()
         return result
     }
 
