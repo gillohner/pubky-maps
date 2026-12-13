@@ -31,8 +31,8 @@ and the code.
 | Idle map | 7: search bar, Settings, Layers, My location, 3 credit links. Plus 2 always-on texts, 66 characters: the search hint and the credits line | 5: search bar, Settings in the bar, Layers, My location, credits. Plus 2 texts, 36 characters |
 | Idle map while you move it | 7 | 3: search bar, Settings, credits |
 | Place sheet at its lowest height, signed in | 10: handle, Close, 8 icon actions | 3: handle, Directions, Bookmark |
-| Directions at the sheet's lowest height | 18 in the sheet, 12 of them in the directions card (46 % of the screen, 76 % at the largest font) | 3 in the sheet (handle, Start, More), 6 in the top panel |
-| Guidance | 7, with 5 credit links | 3: voice, End, credits |
+| Directions at the sheet's lowest height | 18 in the sheet, 12 of them in the directions card (46 % of the screen, 76 % at the largest font) | 3 in the sheet (handle, Start, More), 7 in the top panel (Back, the two ends, swap, three tabs) |
+| Guidance | 7, with 4 credit links and Report a map error | 3: voice, End, credits |
 
 The idle map is already sparse. The clutter is in the states that add to it:
 
@@ -63,7 +63,7 @@ The idle map is already sparse. The clutter is in the states that add to it:
 | --- | --- | --- | --- |
 | Search bar | Top, 16 from the edges and the status bar | 56 high, full width, pill. Search icon, hint "Search", Settings icon button (48) at its end. While the field has focus or holds text, Back and clear take the place of the search icon, the offline icon and Settings | Always |
 | Offline icon | In the search bar, before Settings | 48 target, `cloud_off` | Only in Offline mode or without a connection ([Offline](#offline-mode-and-regions)) |
-| Layers | Bottom end, over My location, 12 apart | 48 round | Always |
+| Layers | Bottom end, over My location, 12 apart | 48 round. Opens the Layers sheet: a switch per layer, and the **Offline mode** switch | Always |
 | My location | Bottom end, 16 from the edges | 48 round, icon in `primary`; filled icon while the map follows you | Always |
 | Credits | Bottom start, 16 from the edges | One chip with the copyright credits of the map style on screen, from its server-list entry ("© OpenMapTiles © OpenStreetMap" on the default style), `labelSmall`, one 48 high touch target. A tap opens **Map data**, a sheet with every credit of what is on screen in full, as links (the map's provider, search, routing), and **Report a map error** | Always |
 | Compass | Bottom end, at the top of the buttons' column | 48 round | Only while the map is turned or tilted |
@@ -363,24 +363,33 @@ end state; the emulator test does the same for a camera move.
 ## Notices
 
 A notice is one chip under the search bar: an icon, a short text and at most one action. Each text
-fits one line at the normal font and wraps, never cut, at a larger one. One chip shows at a time;
-the chip never lists parts.
+fits one line at the normal font and wraps, never cut, at a larger one. One chip shows at a time,
+with one exception below; the chip never lists parts.
 
 | Priority | Notice | Text | A tap |
 | --- | --- | --- | --- |
 | 1 | The map cannot load, with a connection and Offline mode off | "The map could not load" | Retry |
-| 2 | No map of this area on the phone, in Offline mode or without a connection | "Download Zürich · 180 MB" | Downloads ([Offline](#offline-mode-and-regions)) |
+| 1 | The phone holds no map of this view, in Offline mode or without a connection, and the download chip does not apply | "No map of this area on this phone" | Without a connection: tries again, as Retry does. In Offline mode: opens Offline maps |
+| 2 | The region of this view is not on the phone, in Offline mode or without a connection | "Download Zürich · 180 MB" | Downloads ([Offline](#offline-mode-and-regions)) |
 | 3 | Results are open and you moved the map | "Search this area" | Searches |
 | 4 | A service is missing | One part: its text. More than one: "Some services can't be reached" | Opens a sheet that lists each part with its text and **Try again** |
 | 5 | An update is ready | "Update ready" | Installs. The chip replaces the snackbar; the dot on Settings and the card in Settings stay |
 
 Rules:
 
-- A chip waits while one of a higher priority shows, and shows when that one leaves. Priorities 1
-  and 2 never meet: in Offline mode or without a connection, a view with no map raises the download
-  chip, never "The map could not load".
+- A chip waits while one of a higher priority shows, and shows when that one leaves. The exception:
+  "Search this area" is an action, so it shows under a priority 1 notice, 8 apart, as today.
+- The two priority 1 notices never meet. A blank map always says why: when the download chip does
+  not apply (no list of regions on the phone, the map is further out than zoom 7, or the chip was
+  dismissed), "No map of this area on this phone" shows. It cannot be dismissed and leaves when the
+  map draws.
+- Slice 7 builds both priority 1 notices and keeps today's sentence without a connection ("The map
+  could not load. Check your connection.", with Retry). The region downloads change that case to
+  "No map of this area on this phone" and add the download chip.
 - A chip of priority 2, 4 or 5 is dismissed by a swipe to the side (TalkBack: the action Dismiss).
-  It then stays away until the app starts again; the download chip, for that region.
+  A dismissed download chip stays away for that region, and a dismissed update chip, until the app
+  starts again. A dismissed "service is missing" chip covers only the parts missing at that
+  moment: another part that goes missing raises the chip again.
 - In Offline mode or without a connection, priority 4 shows nothing: the offline icon in the
   search bar says it once.
 - A part's text names no server software. Five of the six stay ("Can't reach your homeserver",
@@ -402,13 +411,15 @@ The online map stays the default. Downloaded regions serve **Offline mode**, and
 back to them by itself when it has no connection. [Offline maps](../features/offline.md) describes
 today's square areas. The region packs (source, format, list of regions) are a design of their own;
 this section is their screens. They are built with the region downloads, not by a slice: the
-offline icon and its sheet, the download chip (in slice 7's notice place once that is there), and
-the Offline maps page.
+offline icon's sheet, the switch in the Layers sheet, the download chip (in slice 7's notice place
+once that is there), and the Offline maps page.
 
 ### Offline mode
 
-- The switch is the first row of Settings → Offline maps: **Offline mode**, "Use only what is on
-  this phone: the map, search and place details of your regions." It is off by default.
+- The switch is **Offline mode**, "Use only what is on this phone: the map, search and place
+  details of your regions." It is off by default. It is in three places, as one setting: a row of
+  the map's Layers sheet (one tap from the map, also while online), the first row of Settings →
+  Offline maps, and the sheet of the offline icon.
 - On, the app asks no server for the map, search, places or routes, and does not look for an app
   update. Tags, Posts and Bookmarks you write wait, as they do without a connection. A region
   still downloads when you start it, and regions fetch their updates by themselves on Wi-Fi; on
@@ -632,6 +643,8 @@ line).
   them.
   After: [Notices](#notices).
 - Before: an update is a dot, a snackbar and a card. After: the chip, the dot and the card.
+- Without a connection, "The map could not load. Check your connection." and Retry stay as the
+  priority 1 chip until the region downloads ship.
 
 Checks: unit tests for the priority order and for "one at a time". The Synonym-blocked test reads
 each missing part in the sheet. Benchmark `notices`.
@@ -662,10 +675,12 @@ comes from.
   summary.
 - **Baseline and spread.** Slice 1a runs each path three times on one commit. A path's baseline is
   the median of the three P90 and P99 values; its spread is the highest minus the lowest.
-- **Gate.** P99 is at most 32 ms plus the path's spread: in steady state no more than one frame in
-  a hundred runs over two 60 Hz frames. The longest frame is reported, not gated, because CI's
-  emulator stalls single frames. A path whose baseline is already over 32 ms must not get worse at
-  P90 and P99 by more than its spread, or 10 % if that is larger, until a slice brings it under.
+- **Gate.** P99 is at most 32 ms plus the path's spread, and the spread counts for 4 ms at most: in
+  steady state no more than one frame in a hundred runs over two 60 Hz frames. The longest frame is
+  reported, not gated, because CI's emulator stalls single frames. Slice 1a does not merge with a
+  path whose P99 spread is over 4 ms: it makes that path's run steadier first (a longer path, more
+  iterations). A path whose baseline is already over 32 ms must not get worse at P90 and P99 by
+  more than its spread (4 ms at most), or 10 % if that is larger, until a slice brings it under.
   Until slice 1a has recorded baseline and spread, the numbers are reported, not gated.
 - **Limit.** An emulator's numbers are not a phone's. They compare one change with the last on the
   same emulator.
