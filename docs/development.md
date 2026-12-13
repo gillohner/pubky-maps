@@ -75,7 +75,9 @@ the median time to the first frame and to the map drawn, the fastest and slowest
 profile saves (`scripts/ci/startup_benchmark.py`); the results are the `startup-benchmark` artifact.
 The emulator draws with a software GPU and the tiles come over the network, so these are slower than
 a phone and only comparable with each other; nothing fails on a slow start (the emulator smoke test
-holds the start-time budget). The profile run fails when the APK ships no Baseline Profile. With a
+holds the start-time budget). The profile run fails when the APK ships no Baseline Profile. The trace
+ends the fully drawn time with the window's next frame after the app's report, so the app asks for
+one (`MapDrawnReport.kt`); the map itself draws on its own thread. With a
 device connected, `./gradlew :baselineprofile:connectedDirectBenchmarkReleaseAndroidTest` runs it locally (on an
 emulator with `-Pandroid.testInstrumentationRunnerArguments.androidx.benchmark.suppressErrors=EMULATOR`).
 

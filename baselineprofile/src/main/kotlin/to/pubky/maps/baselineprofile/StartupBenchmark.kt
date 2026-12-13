@@ -50,16 +50,14 @@ class StartupBenchmark {
         ) {
             startActivityAndWait()
             waitForMapDrawn()
-            // The fully drawn time ends with the first frame the RenderThread draws after the app's
-            // report, which has to be in the trace. The emulator's software GPU had not drawn it
-            // 0.2 s after the "map drawn" line, when the iteration ended (baseline-profile run
-            // 49145844690: "No RT frame slice ... after reportFullyDrawn").
+            // The fully drawn time ends with the frame the app's window draws after its report
+            // (MapDrawnReport.kt), which has to be in the trace; the line can be read before it.
             Thread.sleep(FRAME_AFTER_REPORT_MS)
         }
 
     private companion object {
         // Ten cold starts each keep the median steady on the emulator, in about two minutes a test.
         const val ITERATIONS = 10
-        const val FRAME_AFTER_REPORT_MS = 2_000L
+        const val FRAME_AFTER_REPORT_MS = 1_000L
     }
 }
