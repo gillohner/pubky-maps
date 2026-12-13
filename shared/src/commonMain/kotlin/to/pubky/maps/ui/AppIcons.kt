@@ -283,7 +283,7 @@ object AppIcons {
         )
     }
 
-    /** A file handed to another app (a route or a collection as a GPX file). */
+    /** A file handed to another app (a route, the Bookmarked places or a track as a GPX file). */
     val ExportFile: ImageVector by lazy {
         icon(
             "ExportFile",

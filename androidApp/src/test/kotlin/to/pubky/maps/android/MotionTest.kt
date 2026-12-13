@@ -17,6 +17,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
 import org.robolectric.util.ReflectionHelpers
 import to.pubky.maps.ui.assistiveServiceOn
 import to.pubky.maps.ui.reducedMotion
@@ -132,10 +133,12 @@ class MotionTest {
 
 /**
  * Switch Access switched on in Android's settings while a password manager's service is already
- * enabled changes neither touch exploration nor accessibility as a whole; the screen reads the
- * services again when it comes back.
+ * enabled changes neither touch exploration nor accessibility as a whole; before Android 13 nothing
+ * tells the app, so the screen reads the services again when it comes back. Run on Android 12,
+ * where that read is the only way the change is seen.
  */
 @RunWith(RobolectricTestRunner::class)
+@Config(sdk = [32])
 class AssistiveServiceOnReturnTest {
     @get:Rule
     val compose = createAndroidComposeRule<ComponentActivity>()
@@ -166,6 +169,8 @@ class AssistiveServiceOnReturnTest {
         shadowOf(manager).setEnabledAccessibilityServiceList(
             listOf(passwords, service(AccessibilityServiceInfo.CAPABILITY_CAN_PERFORM_GESTURES)),
         )
+        compose.waitForIdle()
+        assertEquals(false, assistive)
         compose.activityRule.scenario.moveToState(Lifecycle.State.RESUMED)
         compose.waitForIdle()
         assertEquals(true, assistive)
