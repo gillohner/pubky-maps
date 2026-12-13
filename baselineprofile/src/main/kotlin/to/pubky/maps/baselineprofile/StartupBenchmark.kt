@@ -56,7 +56,7 @@ class StartupBenchmark {
         }
 
     private companion object {
-        // Ten cold starts each keep the median steady on the emulator, in about two minutes a test.
+        // Ten cold starts each, about four minutes a test on the CI emulator (run 49154274941).
         const val ITERATIONS = 10
         const val FRAME_AFTER_REPORT_MS = 1_000L
     }

@@ -71,8 +71,10 @@ The same workflow measures what a cold start takes on the API 35 emulator (`Star
 `measure` job): ten cold starts of the shrunk release app (`benchmarkRelease`, signed with the debug
 key) without a compiled profile, as the first starts after an install from GitHub, and ten with the
 Baseline Profile compiled, each until the map has drawn its first whole view. Its job summary gives
-the median time to the first frame and to the map drawn, the fastest and slowest start, and what the
-profile saves (`scripts/ci/startup_benchmark.py`); the results are the `startup-benchmark` artifact.
+the median time to the first frame and to the map drawn, the fastest and slowest start, what the
+profile saves and how many starts Macrobenchmark could read from their traces
+(`scripts/ci/startup_benchmark.py`); the results are the `startup-benchmark` artifact, the test's
+logcat the `measure-reports` artifact.
 The emulator draws with a software GPU and the tiles come over the network, so these are slower than
 a phone and only comparable with each other; nothing fails on a slow start (the emulator smoke test
 holds the start-time budget). The profile run fails when the APK ships no Baseline Profile. The trace
