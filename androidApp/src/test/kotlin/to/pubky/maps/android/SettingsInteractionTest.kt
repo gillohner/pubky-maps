@@ -1,6 +1,7 @@
 package to.pubky.maps.android
 
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -23,6 +24,10 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performCustomAccessibilityActionWithLabel
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.performTouchInput
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleOwner
+import androidx.lifecycle.LifecycleRegistry
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.github.takahirom.roborazzi.ExperimentalRoborazziApi
 import com.github.takahirom.roborazzi.RoborazziOptions
 import com.github.takahirom.roborazzi.captureScreenRoboImage
@@ -219,6 +224,47 @@ class SettingsInteractionTest {
         compose.onNode(hasSetTextAction() and hasText(pinakes)).performTextReplacement("$pinakes/other")
 
         compose.onNodeWithText("Add anyway").assertDoesNotExist()
+    }
+
+    @Test
+    @Config(qualifiers = "$PHONE-notnight-mdpi")
+    fun anAnswerThatComesAfterThePageWasLeftAddsNothing() {
+        val answer = CompletableDeferred<ServerCheck>()
+        // The page's own lifecycle, as NavHost gives each page: a page being left is no longer started.
+        val page =
+            object : LifecycleOwner {
+                val registry = LifecycleRegistry.createUnsafe(this).apply { currentState = Lifecycle.State.RESUMED }
+                override val lifecycle: Lifecycle get() = registry
+            }
+        show { onUpdate ->
+            CompositionLocalProvider(LocalLifecycleOwner provides page) {
+                AddServerScreen(Service.Pinakes, settings, onUpdate, onDone = {}, check = ServerChecker("Pinakes") { answer.await() })
+            }
+        }
+        compose.onNode(hasSetTextAction() and hasText("https://")).performTextReplacement(pinakes)
+        compose.onNodeWithText("Add").performClick()
+        compose.onNodeWithText("Checking…").assertExists()
+
+        compose.runOnIdle { page.registry.currentState = Lifecycle.State.CREATED }
+        answer.complete(ServerCheck.Accepted)
+        compose.waitForIdle()
+
+        assertEquals(AppSettings().servers[Service.Pinakes], settings.servers[Service.Pinakes])
+    }
+
+    @Test
+    @Config(qualifiers = "$PHONE-notnight-mdpi")
+    fun aRefusalOnTheNextCheckTakesAddAnywayAway() {
+        var answer: ServerCheck = ServerCheck.Unreachable("No answer from this address. Check it, or add it anyway.")
+        openAddServerAndType(pinakes, Service.Pinakes, ServerChecker("Pinakes") { answer })
+        compose.onNodeWithText("Add anyway").assertExists()
+
+        answer = ServerCheck.Refused("This address does not answer as a Pinakes server.")
+        compose.onNodeWithText("Add").performClick()
+
+        compose.onNodeWithText("This address does not answer as a Pinakes server.").assertExists()
+        compose.onNodeWithText("Add anyway").assertDoesNotExist()
+        assertEquals(AppSettings().servers[Service.Pinakes], settings.servers[Service.Pinakes])
     }
 
     @Test

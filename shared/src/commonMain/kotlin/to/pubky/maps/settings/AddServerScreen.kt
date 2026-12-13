@@ -22,6 +22,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
@@ -52,7 +54,10 @@ fun AddServerScreen(
     var mayAddAnyway by rememberSaveable { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     var checking by remember { mutableStateOf<Job?>(null) }
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
     val add: () -> Unit = {
+        checking?.cancel()
+        checking = null
         val (address, label) = url to name
         onUpdate { current ->
             (current.withServerAdded(service, address, label) as? AppSettings.AddServerResult.Added)?.settings ?: current
@@ -80,6 +85,8 @@ fun AddServerScreen(
                     scope.launch(start = CoroutineStart.LAZY) {
                         val answer = check.check(address)
                         checking = null
+                        // A page being left (back during the check) is no longer started: its answer adds nothing.
+                        if (!lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) return@launch
                         when (answer) {
                             ServerCheck.Accepted -> {
                                 add()
@@ -87,6 +94,7 @@ fun AddServerScreen(
 
                             is ServerCheck.Refused -> {
                                 error = answer.reason
+                                mayAddAnyway = false
                             }
 
                             is ServerCheck.Unreachable -> {
@@ -95,6 +103,9 @@ fun AddServerScreen(
                             }
                         }
                     }
+                // Asked again: what the last check said no longer holds.
+                error = null
+                mayAddAnyway = false
                 checking = job
                 job.start()
             }

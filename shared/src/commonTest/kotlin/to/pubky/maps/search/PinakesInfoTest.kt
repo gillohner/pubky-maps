@@ -15,7 +15,6 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertIs
-import kotlin.test.assertTrue
 
 class PinakesInfoTest {
     private val json = headersOf(HttpHeaders.ContentType, "application/json")
@@ -41,7 +40,6 @@ class PinakesInfoTest {
 
         assertEquals("0.2.0", info.version)
         assertEquals(PINAKES_API_SHAPE, info.apiShape)
-        assertTrue("osm" in info.resolves && "geo" in info.resolves && "event" in info.resolves)
     }
 
     @Test
@@ -76,7 +74,9 @@ class PinakesInfoTest {
                 val check = checkPinakesServer(client { respond(infoWith(shape), HttpStatusCode.OK, json) }, "https://pinakes.test")
 
                 assertEquals(
-                    ServerCheck.Refused("This Pinakes (version 0.2.0) answers in card shape $shape. Pubky Maps reads shape 2."),
+                    ServerCheck.Refused(
+                        "This Pinakes (version 0.2.0) sends places in a form Pubky Maps cannot read (card shape $shape, not 2).",
+                    ),
                     check,
                 )
             }

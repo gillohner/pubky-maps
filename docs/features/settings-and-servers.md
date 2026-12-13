@@ -48,10 +48,11 @@ button says "Checking…":
 - it is added when it answers as a Pinakes whose cards are in the shape the app reads (`api_shape` 2);
 - it is refused, with the reason under the address, when it answers as something else (an error
   page, another service, a page that is not Pinakes' info) or as a Pinakes in another card shape
-  ("This Pinakes (version 0.1.0) answers in card shape 1. Pubky Maps reads shape 2.");
+  ("This Pinakes (version 0.1.0) sends places in a form Pubky Maps cannot read (card shape 1, not 2).");
 - when it does not answer (no connection, a timeout, a server error, "too many requests"), the page
   says so and offers **Add anyway** beside Add, as the phone may be offline or the server down for a
-  while. Changing the address stops a running check and hides Add anyway.
+  while. Add asks again, and a refusal then hides Add anyway. Changing the address or leaving the
+  page stops a running check: its answer adds nothing.
 
 Servers of the other lists are added as typed. Servers run by Synonym are marked: on Server lists a
 service that uses one has a Synonym badge at the end of its title's line (under the title when both

@@ -25,8 +25,6 @@ data class PinakesInfo(
     val version: String,
     /** The shape of its cards; the app reads [PINAKES_API_SHAPE]. */
     val apiShape: Int,
-    /** The kinds of links it resolves (`web`, `osm`, `geo`, `event`, ...). */
-    val resolves: List<String>,
 )
 
 /** Pinakes' info URL on [server]. */
@@ -36,7 +34,7 @@ fun pinakesInfoUrl(server: String): String = URLBuilder(server).apply { appendPa
 fun parsePinakesInfo(json: String): PinakesInfo {
     val info = SearchJson.decodeFromString(PinakesInfoAnswer.serializer(), json)
     require(info.version.isNotBlank()) { "No version" }
-    return PinakesInfo(version = info.version.trim(), apiShape = info.apiShape, resolves = info.resolves)
+    return PinakesInfo(version = info.version.trim(), apiShape = info.apiShape)
 }
 
 /**
@@ -70,7 +68,7 @@ suspend fun checkPinakesServer(
         } ?: return ServerCheck.Refused("This address does not answer as a Pinakes server.")
     if (info.apiShape != PINAKES_API_SHAPE) {
         return ServerCheck.Refused(
-            "This Pinakes (version ${info.version}) answers in card shape ${info.apiShape}. Pubky Maps reads shape $PINAKES_API_SHAPE.",
+            "This Pinakes (version ${info.version}) sends places in a form Pubky Maps cannot read (card shape ${info.apiShape}, not $PINAKES_API_SHAPE).",
         )
     }
     return ServerCheck.Accepted
@@ -80,5 +78,4 @@ suspend fun checkPinakesServer(
 private data class PinakesInfoAnswer(
     val version: String,
     @SerialName("api_shape") val apiShape: Int,
-    val resolves: List<String> = emptyList(),
 )
