@@ -103,6 +103,10 @@ private data class StoredSettings(
     val theme: String? = null,
     /** Written only when on (its default is off), as [streetPhotosLayer]. */
     val typedPosts: Boolean? = null,
+    /** Written only when off, as [followLocalRules]. */
+    val regionsWifiOnly: Boolean? = null,
+    /** Written only when on (its default is off), as [streetPhotosLayer]. */
+    val regionsOnRemovable: Boolean? = null,
 )
 
 private fun AppSettings.toStored(schemaVersion: Int) =
@@ -123,6 +127,8 @@ private fun AppSettings.toStored(schemaVersion: Int) =
         streetPhotosLayer = if (streetPhotosLayer) true else null,
         theme = theme.takeUnless { it == ThemeChoice.System }?.key,
         typedPosts = if (typedPosts) true else null,
+        regionsWifiOnly = if (regionsWifiOnly) null else false,
+        regionsOnRemovable = if (regionsOnRemovable) true else null,
     )
 
 private fun StoredSettings.toSettings(): AppSettings {
@@ -162,5 +168,7 @@ private fun StoredSettings.toSettings(): AppSettings {
         streetPhotosLayer ?: false,
         theme?.let { ThemeChoice.fromKey(it) } ?: ThemeChoice.System,
         typedPosts ?: false,
+        regionsWifiOnly ?: true,
+        regionsOnRemovable ?: false,
     )
 }

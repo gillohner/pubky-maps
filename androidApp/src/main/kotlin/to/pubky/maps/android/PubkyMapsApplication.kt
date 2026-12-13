@@ -21,6 +21,7 @@ import to.pubky.maps.account.SharedCore
 import to.pubky.maps.account.androidWebPagePlaces
 import to.pubky.maps.account.coreServersForTheRun
 import to.pubky.maps.account.createPubkyMapsCore
+import to.pubky.maps.android.crypto.Ed25519Verifier
 import to.pubky.maps.android.tracks.AndroidTrackReader
 import to.pubky.maps.android.update.startUpdater
 import to.pubky.maps.cache.SqlNotPlacePages
@@ -42,6 +43,8 @@ import to.pubky.maps.offline.androidOfflineMaps
 import to.pubky.maps.offline.androidOfflinePlacesDriver
 import to.pubky.maps.offline.androidOfflinePubkyStore
 import to.pubky.maps.offline.configureMapRuntime
+import to.pubky.maps.offline.regions.Regions
+import to.pubky.maps.offline.regions.androidRegions
 import to.pubky.maps.offline.startMapRuntime
 import to.pubky.maps.offline.startOfflinePlaceDetails
 import to.pubky.maps.offline.startOfflinePlaceIndexer
@@ -57,6 +60,7 @@ import to.pubky.maps.status.ServicePart
 import to.pubky.maps.tracks.TrackFiles
 import to.pubky.maps.tracks.androidKeptTrackStore
 import to.pubky.maps.update.UpdateController
+import to.pubky.maps.update.decodePublicKey
 import to.pubky.maps.write.WriteController
 import to.pubky.maps.write.androidWriteController
 
@@ -189,6 +193,22 @@ class PubkyMapsApplication : Application() {
         }
     }
 
+    /**
+     * The regions to download for use without a connection. Their list is taken only when signed with
+     * one of the build's keys (the release key; dev and debug builds also the dev key).
+     */
+    val regions: Regions by lazy {
+        androidRegions(
+            context = this,
+            scope = scope,
+            settings = settingsRepository,
+            appVersion = BuildConfig.VERSION_NAME,
+            trustedKeys = { BuildConfig.REGIONS_PUBLIC_KEYS.split(',').map(::decodePublicKey) },
+            verifier = Ed25519Verifier,
+            allowLocalHttp = BuildConfig.DEBUG,
+        )
+    }
+
     /** Makes MapLibre's runtime in the background; MainActivity calls it as it is created. */
     fun prepareMapRuntime() = startMapRuntime(scope)
 
@@ -248,6 +268,10 @@ class PubkyMapsApplication : Application() {
             )
         // With the app closed too: a job Android runs when the phone has a network starts the process.
         followOutbox(this, outboxWaiting, scope)
+        // Region downloads that waited (the app was closed, the phone restarted) go on, and a job
+        // starts the process for them when the phone has the network they need.
+        regions.start()
+        followRegionDownloads(this, regions.downloads.state, scope)
         // Writes and notes that wait for a connection are sent as soon as the phone has one: the
         // homeserver is tried again first (writes wait for it), then the outbox, and the notes.
         getSystemService(ConnectivityManager::class.java)?.registerDefaultNetworkCallback(

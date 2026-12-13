@@ -19,6 +19,7 @@ class SettingsCodecTest {
             .withStorage(DataKind.CheckIns, StorageChoice.Public)
             .withOpenIn(OpenInApp.Waze, false)
             .copy(followLocalRules = false, voiceGuidance = false, streetPhotosLayer = true, theme = ThemeChoice.Dark, typedPosts = true)
+            .copy(regionsWifiOnly = false, regionsOnRemovable = true)
 
     private fun assertAdded(result: AppSettings.AddServerResult) = (result as AppSettings.AddServerResult.Added).settings
 
@@ -76,6 +77,26 @@ class SettingsCodecTest {
         assertTrue("\"typedPosts\": true" in codec.encode(AppSettings(typedPosts = true)))
         assertTrue(codec.decode("""{"schemaVersion": $SETTINGS_SCHEMA_VERSION, "typedPosts": true}""").typedPosts)
         assertFalse(AppSettings.afterLostFile().typedPosts, "a lost file never turns an experiment on")
+    }
+
+    @Test
+    fun regionsWaitForWifiAndStayInternalUntilTheUserSaysOtherwise() {
+        val defaults = codec.decode("{}")
+        assertTrue(defaults.regionsWifiOnly)
+        assertFalse(defaults.regionsOnRemovable)
+        val text = codec.encode(AppSettings())
+        assertFalse("regions" in text, text)
+        val changed = codec.decode(codec.encode(AppSettings(regionsWifiOnly = false, regionsOnRemovable = true)))
+        assertFalse(changed.regionsWifiOnly)
+        assertTrue(changed.regionsOnRemovable)
+    }
+
+    @Test
+    fun theRegionListIsAServerListWithTheReleasesManifestFirst() {
+        assertEquals(
+            listOf("https://github.com/gillohner/pubky-maps-regions/releases/latest/download/regions.json"),
+            AppSettings().servers[Service.Regions].map { it.url },
+        )
     }
 
     @Test

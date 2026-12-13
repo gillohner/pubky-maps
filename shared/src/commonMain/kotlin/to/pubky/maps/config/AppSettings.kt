@@ -159,6 +159,16 @@ data class AppSettings(
      * Settings > Experimental.
      */
     val typedPosts: Boolean = false,
+    /**
+     * Regions download only on a network Android does not count as metered, unless the user says
+     * "Download now" for one; switched on Offline maps, on until the user turns it off.
+     */
+    val regionsWifiOnly: Boolean = true,
+    /**
+     * New regions are kept in the app's folder on the phone's removable storage instead of its
+     * internal one; chosen on Offline maps, which offers it only on a phone that has such storage.
+     */
+    val regionsOnRemovable: Boolean = false,
 ) {
     companion object {
         /**

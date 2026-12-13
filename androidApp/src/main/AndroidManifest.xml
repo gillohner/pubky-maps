@@ -53,6 +53,11 @@
             android:name=".android.OutboxJobService"
             android:exported="false"
             android:permission="android.permission.BIND_JOB_SERVICE" />
+        <!-- Goes on with region downloads when the phone has the network they wait for, also with the app closed. -->
+        <service
+            android:name=".android.RegionDownloadsJobService"
+            android:exported="false"
+            android:permission="android.permission.BIND_JOB_SERVICE" />
         <!-- Lends the camera app a file to write a photo into, for a photo post. -->
         <provider
             android:name=".android.photos.PhotoFileProvider"
