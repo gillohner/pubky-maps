@@ -15,8 +15,8 @@ import kotlin.concurrent.Volatile
  * directories deep). Packs are written with gzip for the directories and the tiles, the one
  * compression MapLibre's own PMTiles reader takes too (parts stored without compression are read
  * as they are). [gunzip] unpacks both: it is given the gzip bytes and the most bytes they may
- * unpack to, and must throw rather than give more, so a damaged or hostile pack cannot fill the
- * phone's memory.
+ * unpack to ([MAX_DIRECTORY_BYTES], [MAX_TILE_BYTES]), and must throw rather than give more, so a
+ * damaged or hostile pack cannot fill the phone's memory.
  *
  * Every call reads from disk and blocks. Reads may run at the same time from several threads.
  */
@@ -56,15 +56,6 @@ class PmtilesArchive private constructor(
             directory = leaf(offset, length)
         }
         throw PmtilesFormatException("The pack's directories are nested deeper than $MAX_DEPTH")
-    }
-
-    /** The pack's metadata, a JSON object as text (its layers, the map data's date and credits). */
-    fun metadata(): String {
-        if (header.metadataLength == 0L) return "{}"
-        if (header.metadataLength > MAX_DIRECTORY_BYTES) throw PmtilesFormatException("The pack's metadata is too large")
-        val stored = readAt(header.metadataOffset, header.metadataLength.toInt())
-        val gzip = header.internalCompression == PmtilesHeader.COMPRESSION_GZIP
-        return (if (gzip) unpack(stored, MAX_DIRECTORY_BYTES) else stored).decodeToString()
     }
 
     override fun close() = file.close()
@@ -132,9 +123,19 @@ class PmtilesArchive private constructor(
         /** The highest zoom a tile id is defined for. */
         const val MAX_ZOOM = 26
 
-        /** Far above any real directory (a few hundred kB unpacked) or vector tile (a few MB), stored or unpacked. */
-        private const val MAX_DIRECTORY_BYTES = 64 shl 20
-        private const val MAX_TILE_BYTES = 64 shl 20
+        /**
+         * The most a directory may take, stored or unpacked: 2 MB. The largest of Switzerland's and
+         * Baden-Württemberg's packs unpacks to 23 kB. A directory of 2 MB may name at most 512 k
+         * entries (four bytes each at least), which the reader holds in about 14 MB.
+         */
+        internal const val MAX_DIRECTORY_BYTES = 2 shl 20
+
+        /**
+         * The most a tile may take, stored or unpacked: 8 MB. Switzerland's largest tile unpacks to
+         * 530 kB, Baden-Württemberg's to 461 kB. A tile is read and unpacked in memory, so this caps
+         * what one damaged or hostile tile can ask of the phone.
+         */
+        internal const val MAX_TILE_BYTES = 8 shl 20
 
         /** Leaf directories kept unpacked; one holds the tiles around a place at one zoom. */
         private const val LEAF_CACHE_SIZE = 16

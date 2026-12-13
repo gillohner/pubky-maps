@@ -50,6 +50,9 @@ A change is done when all of these pass on its head commit:
   when the app, the core or CI changed, the Synonym-blocked test (`scripts/ci/synonym-blocked.py`);
   and, when the updater or the release changed, the update probe (`scripts/ci/update-probe.py`): two signed release builds, a
   tampered feed and a tampered APK refused, the real update installed from inside the app.
+  When the region packs' reader, its emulator test or a library version changed, the region-pack
+  test (`scripts/ci/emulator-region-pack.sh`): a pack cut from the planet file and drawn in flight
+  mode at zoom 8 to 20, through the app's reader and through MapLibre's, the same map both ways.
   On a branch, every job tests the branch merged with main as the run's `changes` job found it
   (`scripts/ci/merge-main.py`; the "merge main" notice names that commit), and a branch that
   conflicts with main fails. A run says nothing about a main that moved on after it: a branch merges

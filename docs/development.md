@@ -229,8 +229,9 @@ Two tiny styles are served on the runner.
 ### Region pack (`scripts/ci/emulator-region-pack.sh`)
 
 The job `region-pack` draws a region pack without a network. It runs when the packs' reader
-(`offline/regions/`, `LocalMapFiles.kt`, `OfflineMapResources.kt`, `AndroidOfflineMaps.kt`),
-`RegionPackProbe.kt`, `PubkyMapsApplication.kt`, the test's scripts, `gradle/libs.versions.toml`
+(`offline/regions/`, `LocalMapFiles.kt`, `OfflineMapResources.kt`, `AndroidOfflineMaps.kt`,
+`AndroidOfflinePlaces.kt` with the phone's gunzip), `RegionPackProbe.kt`, `PubkyMapsApplication.kt`,
+the test's scripts (with `strict_mode.py`), `gradle/libs.versions.toml`
 (MapLibre's own PMTiles reader comes with maplibre-compose) or `android.yml` changed; on main, when
 the push changed one of them.
 
