@@ -16,71 +16,88 @@ proves, and no screen offers regions.
 
 ## Where the map data comes from
 
-A pack is cut from the planet files VersaTiles publishes at `download.versatiles.org`:
+A region's map is built from that region's own OpenStreetMap extract: the `.osm.pbf` file Geofabrik
+publishes every day for each region of its index (`download.geofabrik.de`). The pipeline downloads
+it once and builds the tiles with [Planetiler](https://github.com/onthegomap/planetiler) (0.11.2) in
+the OpenMapTiles schema (3.16.0), zoom 0 to 14:
 
-| Tile set | What it holds | Zooms | Planet file |
-| --- | --- | --- | --- |
-| `osm-vector` | OpenStreetMap in the Shortbread schema 1.1 | 0 to 14 | 66.6 GB, built 2026-10-27 from OSM data of 2026-10-19 |
-| `landcover-vector` | Land cover (ESA WorldCover 2021 with OSM land use) | 0 to 10 | 4.4 GB |
+- **The map looks as online.** OpenMapTiles is the schema of OpenFreeMap's tiles, which the app's
+  first online style, OpenFreeMap Liberty (and its dark twin), draws. The offline map is the same
+  style on other sources: the same colours, the same places of interest and their ranks.
+- **One extract per region for everything.** The same file is what a region's search file and its
+  routing data are to be built from, so the map, search and routing of a region hold the same day's
+  data and the same OpenStreetMap ids.
+- **Fresh every month.** Geofabrik's extracts are a day old; a monthly build has a month-old map at
+  most.
 
-The VersaTiles Colorful and Colorful Dark styles, which the app has as its second map style, draw
-from both tile sets. The `versatiles` tool (5.17.1) reads a bounding box out of a planet file over
-HTTP range requests: Switzerland's box, 37,118 tiles, took about a minute, and the planet file is
-never downloaded. VersaTiles' terms name this file as the way to fetch large areas. The planet file
-was rebuilt four times in 2026, so a pack is as old as the last rebuild, not a month at most.
+Planetiler adds three inputs that are the same for every region: Natural Earth for the low zooms
+(public domain), OpenStreetMap's water polygons for the sea and the lake centerlines for lake labels.
+The pipeline downloads them once per build and pins them by SHA-256.
+
+The world around the regions (zoom 0 to 6) is cut from VersaTiles' planet file instead (the
+Shortbread schema, 34 MB, and 28 MB of land cover). A Planetiler build of the world needs the
+planet's extract, about 86 GB, and far more memory and disk than a runner has (16 GB and 14 GB).
+
+Measured on 2026-12-13, Planetiler with 4 threads and 2 to 4 GB of memory:
+
+| Region | Extract | Pack | Tiles | Built in | VersaTiles cut (map + land cover) |
+| --- | --- | --- | --- | --- | --- |
+| Liechtenstein | 3.5 MB | 2.3 MB | 143 | 8 s | 4.2 + 0.4 MB |
+| Switzerland | 553 MB | 349 MB | 21,060 | 86 s | 350.6 + 4.3 MB |
 
 Other sources, and why they are not used:
 
-- **OpenFreeMap** (the app's first map style, OpenMapTiles schema): its terms allow offline
-  downloads of at most 3,000 tiles and 50 MB, and it publishes no planet file to cut.
-- **Protomaps' daily planet** (`pmtiles extract` cuts it by polygon in one step): fresher, but in the
-  Protomaps schema. Its styles are none the app draws today, and its points of interest carry only a
-  kind and a name.
-- **Tiles built from Geofabrik's extracts** with our own pipeline: fresh every day and any schema,
-  but hours of build time per run instead of minutes, and a tile at a border would hold one
-  country only.
+- **VersaTiles' planet files** (`download.versatiles.org`; `osm-vector` in the Shortbread schema and
+  `landcover-vector`), cut per region over HTTP range requests in minutes. The pipeline keeps this
+  as its fallback builder. Not the default: Shortbread is another schema than the online map, so the
+  offline map would look different, and its places of interest have no rank; the planet file is
+  rebuilt a few times a year (four times in 2026), and a search file or routing data built from
+  Geofabrik's extract would hold other data than the tiles.
+- **OpenFreeMap** (the online tiles): its terms allow offline downloads of at most 3,000 tiles and
+  50 MB, and it publishes no planet file to cut.
+- **Protomaps' daily planet** (`pmtiles extract` cuts it by polygon in one step): in the Protomaps
+  schema, whose styles the app does not have, and its points of interest carry only a kind and a
+  name.
 
 ## The format of a pack
 
-A region's map is two PMTiles files (version 3), one per tile set, with gzip directories and gzip
-tiles:
+A region's map is one PMTiles file (version 3) with gzip directories and gzip tiles, in which
+Planetiler writes it:
 
-- One file each, read in place: installing is a download and a checksum, deleting is deleting the
-  file.
-- MapLibre's own PMTiles reader takes gzip or no compression and refuses brotli, which the planet
-  file's tiles come in (`versatiles convert --compress gzip` rewrites them). Gzip costs 6 %.
+- One file, read in place: installing is a download and a checksum, deleting is deleting the file.
+  Land cover is part of it (the OpenMapTiles layers `landcover`, `landuse` and `park`).
+- MapLibre's own PMTiles reader takes gzip or no compression and refuses brotli.
 - MBTiles of the same tiles is 4 to 5 % larger and needs SQLite to read.
 
-| Switzerland, bounding box, zoom 0 to 14 | Size |
-| --- | --- |
-| PMTiles, brotli (as in the planet file) | 552.2 MB |
-| PMTiles, gzip | 585.2 MB |
-| MBTiles, gzip | 614.8 MB |
+A pack carries no style, fonts or sprite. The app brings them: OpenFreeMap's Liberty and Dark styles
+with their sources on the phone, their sprite and the three Noto Sans weights they name (Regular,
+Bold, Italic). Liberty also draws a shaded relief at zoom 0 to 6 from OpenFreeMap's raster tiles;
+the offline style leaves it out or the app brings it. The world pack is in the Shortbread schema, so
+the offline style also needs a few layers that draw it below zoom 7.
 
-A pack carries no style, fonts or sprite. The app brings them: the two Colorful styles, their
-sprite (0.36 MB) and the two Noto Sans weights they name. Those fonts are 79 MB as glyph files, of
-which Chinese, Japanese and Korean are 68 MB; without them they are 10.8 MB (4.1 MB compressed).
-
-## How a pack is cut
+## How a pack is built
 
 A pack holds every tile that touches Geofabrik's polygon of the region
-(`download.geofabrik.de/index-v1.json`), whole:
+(`download.geofabrik.de/index-v1.json`), at every zoom:
 
-1. `versatiles convert --bbox` cuts the polygon's bounding box from the planet file.
-2. `pmtiles extract --region` keeps the tiles that touch the polygon, at every zoom.
+1. The region's extract is downloaded from Geofabrik and compared with Geofabrik's MD5 sum.
+2. Planetiler builds the tiles that touch the polygon (`--polygon`), offline, from the extract and
+   the three inputs.
 
-Tiles are never clipped at the border. A tile that two neighbouring packs hold is the same in both,
-so the map has no seam between two downloaded regions and either pack can answer for the tile.
+The polygon holds 40 % fewer tiles than the region's bounding box for Switzerland and 28 % fewer for
+Baden-Württemberg. Switzerland's pack has the same 21,060 tiles with Planetiler as the VersaTiles
+cut by the same polygon.
 
-| Region | Bounding box | Polygon | Tiles (polygon) | Land cover |
-| --- | --- | --- | --- | --- |
-| Switzerland | 585.2 MB | 350.6 MB | 21,060 | 4.3 MB |
-| Baden-Württemberg | 583.9 MB | 420.6 MB | 19,558 | 3.9 MB |
-| Liechtenstein | 5.9 MB | 4.2 MB | 143 | 0.4 MB |
+A tile at the border holds what the region's extract holds. Geofabrik's polygons are a buffer of a
+few kilometres around the border, so at the close zooms a border tile holds both sides; at the low
+zooms a tile reaches past the buffer, and the neighbour's roads and places are missing in it.
+Where two downloaded regions meet, each pack has its own copy of the border tiles, each with its
+own side (see [What is still to build](#what-is-still-to-build)).
 
 There is one pack for each Geofabrik region that has no sub-regions. A country with sub-regions
 (Germany, France, Italy, Spain, Poland, the Netherlands, Norway, Czechia, the United Kingdom) is
-downloaded as its parts.
+downloaded as its parts. The largest extract of such a region in Europe is Sweden's (1.12 GB);
+Planetiler needs about ten times the extract in temporary disk, which a runner has.
 
 ## Sizes for Europe
 
@@ -141,19 +158,22 @@ describes every name and the rules for changing the format
 {
   "format": 1,
   "type": "pubky-maps-regions",
-  "built": "2026-12-13T04:10:00Z",
+  "built": "2026-12-13T21:40:00Z",
   "sources": {
-    "osm-vector": {"release": "2026-10-27", "data": "2026-10-19T00:00:04Z", "schema": "shortbread@1.1"},
-    "landcover-vector": {"release": "2026-11-02", "schema": "versatiles/landcover@1.0"},
+    "tiles": {"schema": "openmaptiles@3.16.0", "tool": "planetiler@0.11.2", "inputs": {"…": "…"}},
     "boundaries": {"release": "2026-12-13"}
   },
   "boundaries": {
     "url": "https://github.com/gillohner/pubky-maps-regions/releases/download/2026-12-13-europe/boundaries-europe.geojson.gz",
-    "size": 412345,
+    "size": 562737,
     "sha256": "…"
   },
   "world": {
     "maxzoom": 6,
+    "sources": {
+      "tiles": {"schema": "shortbread@1.1", "tool": "versatiles@5.17.1", "release": "2026-10-27", "data": "2026-10-19T00:00:04Z"},
+      "landcover": {"schema": "versatiles/landcover@1.0", "tool": "versatiles@5.17.1", "release": "2026-11-02"}
+    },
     "files": {
       "tiles": {"url": "…/world.osm-vector.pmtiles", "size": 34132697, "sha256": "…"},
       "landcover": {"url": "…/world.landcover-vector.pmtiles", "size": 27812534, "sha256": "…"}
@@ -166,13 +186,14 @@ describes every name and the rules for changing the format
       "name": "Switzerland",
       "parent": "europe",
       "bbox": [5.9544, 45.8164, 10.4958, 47.8113],
+      "data": "2026-12-12T21:21:21Z",
+      "extract": {"size": 553340901, "sha256": "…"},
       "files": {
         "tiles": {
-          "url": "https://github.com/gillohner/pubky-maps-regions/releases/download/2026-12-13-europe/switzerland.osm-vector.pmtiles",
-          "size": 350586797,
+          "url": "https://github.com/gillohner/pubky-maps-regions/releases/download/2026-12-13-europe/switzerland.openmaptiles.pmtiles",
+          "size": 348605906,
           "sha256": "…"
         },
-        "landcover": {"url": "…/switzerland.landcover-vector.pmtiles", "size": 4334153, "sha256": "…"},
         "search": {"url": "…/switzerland.search.db", "size": 64000000, "sha256": "…"},
         "routing": {"url": "…/switzerland.routing.tar", "size": 150000000, "sha256": "…"}
       }
@@ -186,13 +207,15 @@ describes every name and the rules for changing the format
   heading for its parts, and its size is the sum of theirs.
 - `bbox` is west, south, east, north. The polygons are in the one `boundaries` file, a GeoJSON
   FeatureCollection with the same ids, so the manifest stays small.
-- Each file has its address, its size in bytes and its SHA-256. `sources` says which planet build
-  and which OSM data date the packs hold, and the schema a style must draw. A kind the pipeline does
-  not build (`search` and `routing` until they exist) is left out of `files`.
-- `world` is the pack of the whole world at zoom 0 to `maxzoom`, with the same kinds of file as a
-  region. It is not a region of the tree: the app downloads it with the first region.
-- A region's files changed when their SHA-256 did. Cutting a region again from the same planet
-  build gives the same bytes, so a new build without new map data changes no downloaded region.
+- Each file has its address, its size in bytes and its SHA-256. `sources` names, for each kind of
+  file, the schema a style must draw and the tool that made it; the app picks the style by the
+  schema. A kind the pipeline does not build (`search` and `routing` until they exist) is left out.
+- `data` is the time of the region's OpenStreetMap data, and `extract` the size and SHA-256 of the
+  extract its files were built from. Regions of one build hold extracts of different days.
+- `world` is the pack of the whole world at zoom 0 to `maxzoom`, with `sources` of its own, as it is
+  in another schema. It is not a region of the tree: the app downloads it with the first region.
+- A region's files changed when their SHA-256 did. A monthly build has new data for every region,
+  so every downloaded region has an update each month.
 
 ## How packs reach the phone
 
@@ -200,8 +223,7 @@ describes every name and the rules for changing the format
   [`gillohner/pubky-maps-regions`](https://github.com/gillohner/pubky-maps-regions) cuts the packs
   and uploads them as release assets, one release per continent and build. A release takes files
   under 2 GiB and up to 1,000 of them, with no limit on its total size or its traffic. A runner has
-  14 GB of disk, so packs are cut and uploaded one after the other. The workflow runs monthly and
-  builds only when VersaTiles has rebuilt its planet files.
+  14 GB of disk, so packs are built and uploaded one after the other. The workflow runs monthly.
 - A build ends as a pre-release with the manifest unsigned (`regions.unsigned.json`). The manifest
   is signed on the machine that holds the feed key, after comparing each file's size and SHA-256
   with what the release reports, and uploaded as `regions.json`; the release is then published.
@@ -229,9 +251,9 @@ describes every name and the rules for changing the format
 Where the switch is, what the map shows while it is on, and the pages that list the regions are in
 [the redesign](redesign.md#offline-mode-and-regions).
 
-The regions are drawn with VersaTiles Colorful, light or dark. Online, the first style of the
-default list is OpenFreeMap Liberty, so the map looks different in Offline mode unless VersaTiles
-Colorful is your first style.
+The regions are drawn with OpenFreeMap Liberty or its dark twin, the first styles of the default
+online lists, on the packs: Offline mode looks as the online map does. A user whose first online
+style is another one sees Liberty in Offline mode.
 
 ## How the map draws the regions
 
@@ -245,7 +267,8 @@ and sprite name only files on the phone, and the app answers its requests itself
 - A tile request is answered from the pack that holds the tile (`PmtilesArchive`: a lookup in the
   pack's directories and one read). A tile no pack holds is empty. Nothing of this style is ever
   fetched from the network.
-- A small pack of the whole world at zoom 0 to 6 (33 MB) gives the map around the regions.
+- A small pack of the whole world at zoom 0 to 6 (34 MB, and 28 MB of land cover) gives the map
+  around the regions.
 - MapLibre keeps what a provider answers in its map cache. Answers from the phone are marked as
   expired and to be checked first, so a pack that was replaced is not hidden by the old one's tiles.
 
@@ -261,7 +284,8 @@ stay sharp, and names, icons and house numbers are placed for the zoom on screen
 The emulator in flight mode, drawing the pack of Liechtenstein (4.2 MB and 0.4 MB of land cover)
 through the app's reader. At zoom 8 the pack has one tile there, so the map ends above and below
 it; the world pack fills that. Map data © OpenStreetMap contributors, land cover © ESA WorldCover
-2021, style and tiles by VersaTiles.
+2021, style and tiles by VersaTiles. The test still cuts its pack with VersaTiles and draws it with
+Colorful; the reader is the same for an OpenMapTiles pack, as it reads only PMTiles and gzip.
 
 Ways not taken:
 
@@ -275,15 +299,19 @@ Ways not taken:
 The pipeline is built: the workflow, the checks per file, the unsigned manifest and the signing
 script are in `gillohner/pubky-maps-regions`, for Europe first. Still to build:
 
-1. **App:** the Colorful styles, sprite and fonts in the app; the region tree with sizes,
+1. **App:** the Liberty and Dark styles pointed at the packs, their sprite and fonts, and the
+   layers for the Shortbread world pack below zoom 7; the border tiles where two downloaded regions
+   meet, either from the pack whose polygon holds the tile's centre (simple, the neighbour's side
+   stays empty at the low zooms) or by merging both packs' tiles layer by layer (complete, more
+   work per tile); the region-pack emulator test on an OpenMapTiles pack; the region tree with sizes,
    download, pause, update on Wi-Fi and delete; the Offline mode switch; the regions' style as
    the last entry of the style list and the only one in Offline mode; tiles from every downloaded
    pack; the manifest's signature check in both flavours (today only the `direct` flavour has the
    Ed25519 check), which also refuses a manifest without its `type` or with an update feed's
    names; the update feed's reader refusing a document that names a `type`; "Download <region>"
    on the map; the squares already downloaded stay.
-2. **Search and place details:** one search file per region, built from Geofabrik's extract of the
-   same region.
-3. **Routing:** routing tiles per region and a router on the phone.
+2. **Search and place details:** one search file per region, built in the same job from the same
+   extract as the region's tiles.
+3. **Routing:** routing tiles per region, from the same extract, and a router on the phone.
 4. **The rest of the world:** the pipeline builds one continent per release; a manifest that lists
    several continents' releases is not built yet.
