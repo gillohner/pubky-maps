@@ -121,6 +121,11 @@ edited on Settings → Experimental and left out of Server lists (`Service.liste
 - Kotlin HTTP goes through Ktor. Requests carry `User-Agent: PubkyMaps/<version>`.
 - The core uses its own HTTP client with its own Mozilla root store, so Kotlin needs no TLS setup.
 - Plain http is allowed only to `localhost` and `127.0.0.1`.
+- MapLibre asks the app's resource provider (`offline/OfflineMapResources.kt`) for the map's styles
+  and, while an offline map downloads, for every request. The provider also answers requests for map
+  files on the phone (`offline/LocalMapFiles.kt`) without the network; region packs are read by
+  `offline/regions/PmtilesArchive.kt`. Today only the debug build has such files, for the
+  [region-pack emulator test](development.md#region-pack-scriptsciemulator-region-packsh).
 
 ## Licence list
 
