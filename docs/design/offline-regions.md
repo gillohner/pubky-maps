@@ -213,7 +213,17 @@ and sprite name only files on the phone, and the app answers its requests itself
 
 The emulator test draws Liechtenstein's pack both ways, through the app's reader and as a
 `pmtiles://file://` source read by MapLibre, in flight mode at zoom 8, 12, 14, 17 and 20. Both draw
-the same map. Above zoom 14 the map draws the zoom 14 tiles larger.
+the same map, pixel for pixel. Above zoom 14 the map draws the zoom 14 tiles larger: the lines
+stay sharp, and names, icons and house numbers are placed for the zoom on screen.
+
+| Zoom 8 | Zoom 12 | Zoom 14 | Zoom 17 | Zoom 20 |
+| --- | --- | --- | --- | --- |
+| ![Zoom 8](offline-regions/pack-z8.png) | ![Zoom 12](offline-regions/pack-z12.png) | ![Zoom 14](offline-regions/pack-z14.png) | ![Zoom 17](offline-regions/pack-z17.png) | ![Zoom 20](offline-regions/pack-z20.png) |
+
+The emulator in flight mode, drawing the pack of Liechtenstein (4.2 MB and 0.4 MB of land cover)
+through the app's reader. At zoom 8 the pack has one tile there, so the map ends above and below
+it; the world pack fills that. Map data © OpenStreetMap contributors, land cover © ESA WorldCover
+2021, style and tiles by VersaTiles.
 
 Ways not taken:
 

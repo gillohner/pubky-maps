@@ -60,10 +60,14 @@ $offline || fail "the phone still has a network in flight mode; see connectivity
 
 # Starts the app with the map style $1 (provider or native) at $2,$3, zoom $4, from an empty map cache.
 open_view() {
+    # The credits of the pack's tiles, which the map shows for the style in use.
+    local credits='[{"label": "VersaTiles", "url": "https://versatiles.org"},
+      {"label": "© OpenStreetMap contributors", "url": "https://www.openstreetmap.org/copyright"},
+      {"label": "© ESA WorldCover 2021", "url": "https://esa-worldcover.org/en/data-access"}]'
     cat > "$out/settings.json" <<JSON
 {"schemaVersion": 1, "servers": {
-  "map_style_light": [{"name": "Region pack ($1)", "url": "https://region-probe.invalid/style/$1.json"}],
-  "map_style_dark": [{"name": "Region pack ($1)", "url": "https://region-probe.invalid/style/$1.json"}]}}
+  "map_style_light": [{"name": "Region pack ($1)", "url": "https://region-probe.invalid/style/$1.json", "attribution": $credits}],
+  "map_style_dark": [{"name": "Region pack ($1)", "url": "https://region-probe.invalid/style/$1.json", "attribution": $credits}]}}
 JSON
     printf '{"version":1,"view":{"lat":%s,"lon":%s,"zoom":%s}}' "$2" "$3" "$4" > "$out/map-view.json"
     adb shell am force-stop "$pkg"
