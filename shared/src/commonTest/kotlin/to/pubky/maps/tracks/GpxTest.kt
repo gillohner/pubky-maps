@@ -14,6 +14,7 @@ import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.Instant
+import kotlin.time.measureTime
 
 class GpxTest {
     /** A GPX 1.1 file as Garmin Connect, Strava and OsmAnd write it. */
@@ -644,8 +645,8 @@ class GpxTest {
             Gpx.waypointText("<p>Hut &amp; lake</p>\n<p>Open <b>May&nbsp;–&nbsp;Oct</b><br/>Take the &lt;b&gt; path</p>"),
         )
         assertEquals("Line one\nLine two\nLine three", Gpx.waypointText("Line one<BR>\nLine two<br class=\"x\">Line three"))
-        // Text in angle brackets that is no HTML tag is kept as it is, and with no tag, so are entities.
-        assertEquals("3 < 5 and 7 > 2 <since 1875> &amp; so on", Gpx.waypointText("3 < 5 and 7 > 2 <since 1875> &amp; so on"))
+        // Text in angle brackets that is no HTML tag is kept as it is.
+        assertEquals("3 < 5 and 7 > 2 <since 1875> & so on", Gpx.waypointText("3 < 5 and 7 > 2 <since 1875> &amp; so on"))
         assertEquals("Map", Gpx.waypointText("""<a href="https://example.org/?a=1&b=2">Map</a><img src="x.jpg" />"""))
         assertNull(Gpx.waypointText("<p> </p><br>"))
         // A paragraph, block or list item starts a line, also when it is never ended; ended ones add no blank line.
@@ -655,6 +656,95 @@ class GpxTest {
         assertEquals("Text\nOne\nTwo", Gpx.waypointText("Text<ul><li>One</li><li class=\"x\">Two</li></ul>"))
         // A tag that only starts with one of their names (`<pre>`) starts no line.
         assertEquals("Nothing here", Gpx.waypointText("Nothing <pre>here"))
+    }
+
+    @Test
+    fun anHtmlDescriptionReadsItsEntities() {
+        // Named entities of Latin-1 and typography, and numeric references, decimal and hex, read as their characters.
+        assertEquals(
+            "Café über 5 € – “Grüezi” … ÿ × ¡",
+            Gpx.waypointText(
+                "<b>Caf&eacute;</b> &uuml;ber 5&nbsp;&euro; &ndash; &ldquo;Gr&#252;ezi&#x201D; &hellip; &yuml; &times; &iexcl;",
+            ),
+        )
+        // Also in a text without tags: an app that escaped its text as HTML wrote no tag.
+        assertEquals("Café du Lac’s 😀", Gpx.waypointText("Caf&#233; du Lac&#146;s &#x1F600;"))
+        // One pass: an escaped entity reads as the entity, written as text.
+        assertEquals("&lt; and <", Gpx.waypointText("&amp;lt; and &LT;"))
+        // XML's five and `&nbsp;` read in any case, a hex reference with either x, and Windows-1252's characters by name.
+        assertEquals("a & b ü ü cœur ‰", Gpx.waypointText("a &AMP; b&NBSP;&#xFC; &#XFC; c&oelig;ur &permil;"))
+        // An unknown name, a control character, a code point beyond Unicode, a sign or no `;` stays as written.
+        assertEquals(
+            "&foo; &#7; &#x110000; &eacute &AUML; &#+65; &#x+41;",
+            Gpx.waypointText("&foo; &#7; &#x110000; &eacute &AUML; &#+65; &#x+41;"),
+        )
+    }
+
+    @Test
+    fun anHtmlDescriptionKeepsItsLinesAndCellsApart() {
+        // Table cells are apart by a space, each row a line.
+        assertEquals(
+            "Mon–Fri 9–17\nSat closed",
+            Gpx.waypointText("<table><tr><td>Mon–Fri</td><td>9–17</td></tr><tr><th>Sat<td>closed</table>"),
+        )
+        // Also with each row and cell on a line of its own.
+        assertEquals(
+            "Mon 9–17\nSat closed",
+            Gpx.waypointText(
+                "<table>\n  <tr>\n    <td>Mon</td>\n    <td>9–17</td>\n  </tr>\n  <tr><td>Sat</td>\n<td>closed</td></tr>\n</table>",
+            ),
+        )
+        // Quotes, lists, sections and rules start and end lines, as paragraphs do.
+        assertEquals(
+            "Intro\nA quote\nAfter\nOne\nTwo\nEnd\nBelow",
+            Gpx.waypointText("Intro<blockquote>A quote</blockquote>After<ol><li>One</li><li>Two</li></ol>End<hr/>Below"),
+        )
+        assertEquals("Head\nBody", Gpx.waypointText("<section><h2>Head</h2><article>Body</article></section>"))
+        assertEquals(
+            "Term\nMeaning\nCaption\nPhoto",
+            Gpx.waypointText("<dl><dt>Term<dd>Meaning</dl><figure><figcaption>Caption</figcaption>Photo</figure>"),
+        )
+        // A word in angle brackets that HTML's text rarely uses is no tag.
+        assertEquals("Meet at <main> gate", Gpx.waypointText("Meet at <main> gate<br>"))
+        // An empty paragraph adds no blank line; two line breaks still do.
+        assertEquals("One\nTwo", Gpx.waypointText("One<p></p>Two"))
+        assertEquals("One\nTwo", Gpx.waypointText("One<p/>Two"))
+        assertEquals("One\n\nTwo", Gpx.waypointText("One<br><br>Two"))
+        // Other tags of HTML's text are dropped.
+        assertEquals("E = mc2, H2O", Gpx.waypointText("E = mc<sup>2</sup>, H<sub>2</sub>O"))
+    }
+
+    @Test
+    fun anHtmlDescriptionWithALongRunOfSpacesReadsInTime() {
+        // A pattern that starts with spaces would take minutes here: each space of the run tried again.
+        val spaces = " ".repeat(200_000)
+        val lines = "\n".repeat(200_000)
+        val took =
+            measureTime {
+                assertEquals("x end", Gpx.waypointText("<b>x</b>${spaces}end"))
+                assertEquals("x\n\nend", Gpx.waypointText("<b>x</b>${lines}end"))
+                // The spaces and line breaks before a cell still go, however many.
+                assertEquals("a b", Gpx.waypointText("<td>a</td>$spaces$lines<td>b</td>"))
+            }
+        assertTrue(took < 5.seconds, "read in $took")
+    }
+
+    @Test
+    fun aDescriptionIsReadUpToItsLimit() {
+        val gpx =
+            "<gpx><wpt lat=\"47.1\" lon=\"8.1\"><name>Hut</name><desc>&lt;b&gt;Start&lt;/b&gt;" +
+                " ".repeat(Gpx.MAX_DESCRIPTION_READ) + "Past the limit</desc></wpt></gpx>"
+        val track = assertNotNull(Gpx.read(gpx))
+        assertEquals("Start", track.waypoints.single().description)
+    }
+
+    @Test
+    fun anEmptyParagraphWrittenAsMarkupAddsNoBlankLine() {
+        val gpx =
+            """
+            <gpx><wpt lat="47.1" lon="8.1"><name>Hut</name><desc>One<p/>Two<p></p>Three<sup>rd</sup></desc></wpt></gpx>
+            """.trimIndent()
+        assertEquals("One\nTwo\nThreerd", assertNotNull(Gpx.read(gpx)).waypoints.single().description)
     }
 
     @Test
