@@ -42,6 +42,31 @@ For the Rust core alone (`cargo test`, bindings, Android libraries), see
 
 Release builds are shrunk with R8 and signed outside Gradle.
 
+### Baseline Profile
+
+The release builds ship a Baseline Profile and a startup profile of the app's start, committed in
+`androidApp/src/directRelease/generated/baselineProfiles/` (`baseline-prof.txt`, `startup-prof.txt`).
+Android compiles the classes and methods they list ahead of time instead of running them interpreted:
+an app store that uses the profile compiles them at install, and on a phone that got the APK from
+GitHub, ProfileInstaller hands the profile to Android at the first start, which compiles it in its
+next background optimisation. R8 puts the startup classes first in the dex files, which helps every
+start. The store bundle reads the same files.
+
+`:baselineprofile` (`BaselineProfileGenerator`) writes them: it starts the release app (not shrunk,
+`nonMinifiedRelease`) cold until the map has drawn its first whole view, which makes the startup
+profile, and then also opens Settings and goes back, which the Baseline Profile adds, each several
+times over. It needs a running emulator or phone, so a build never generates them. To
+renew them after a change to what the start runs, run the `baseline-profile` workflow by hand on a
+branch, download its `baseline-profile` artifact and commit the two files there. With a device
+connected, `./gradlew :androidApp:generateDirectReleaseBaselineProfile` does the same locally.
+
+`./gradlew check` fails when the Baseline Profile or the startup profile of the direct or the store
+release build has no rule for `MainActivity` (`checkReleaseProfiles`): the libraries' rules alone
+would still make a profile. It also compiles the generator; the generator finds the map by "Show my
+location", Settings by its button and "What is stored online", so renaming those needs it changed too.
+Only the `direct` task generates: `generateStoreReleaseBaselineProfile` and `generateBaselineProfile`
+fail, as the generator has no store variant.
+
 ### Compiler warnings
 
 A Kotlin compiler warning in non-test code (a deprecated call, a check that is always true) fails
@@ -264,6 +289,7 @@ and fails on one that blames our code.
 | `advisories.yml` | Changes to the crate graph or `deny.toml`, and every Monday on main | `cargo deny` advisories |
 | `gradle-advisories.yml` | Dependency changes, and every Monday on main | OSV advisories of shipped Maven libraries |
 | `release.yml` | Every push to `main`, `v*` tags, manual runs | Edge, stable and dev releases |
+| `baseline-profile.yml` | Manual runs, and pushes that change `baselineprofile/` or the workflow | Generates the Baseline Profile on the API 35 emulator |
 
 On a branch, every job of `android.yml` tests the branch merged with main as the run's `changes` job
 found it (`scripts/ci/merge-main.py`; the "merge main" notice names that commit). A branch that

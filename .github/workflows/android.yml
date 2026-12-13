@@ -380,7 +380,7 @@ jobs:
           REF: ${{ github.ref }}
           PR_BASE: ${{ github.event.pull_request.base.sha }}
         run: |
-          paths='^(androidApp/(build\.gradle\.kts|proguard-rules\.pro)$|androidApp/src/(direct|store|updateProbe|main)/'
+          paths='^(androidApp/(build\.gradle\.kts|proguard-rules\.pro)$|androidApp/src/(direct|directRelease|store|updateProbe|main)/'
           paths+='|shared/build\.gradle\.kts$|shared/src/commonMain/kotlin/to/pubky/maps/(update/|config/|settings/SettingsScreen\.kt$|App\.kt$)'
           paths+='|scripts/release/|scripts/ci/update-probe\.py$|release/|gradle/|gradle\.properties$|\.github/workflows/(android|release)\.yml$)'
           base=$PR_BASE
