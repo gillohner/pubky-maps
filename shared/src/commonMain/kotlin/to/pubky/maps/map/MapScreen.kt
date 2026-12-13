@@ -462,13 +462,13 @@ fun MapScreen(
                             modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth(),
                             horizontalAlignment = Alignment.CenterHorizontally,
                         ) {
-                            // Beside the place panel, which takes the start side down to the bottom.
+                            // Beside a place or search panel, which takes the start side down to them.
                             BottomControls(
                                 credits = attribution,
                                 onOpenMapData = openMapData,
                                 buttons = buttons,
                                 snackbarHostState = snackbarHostState,
-                                creditsStart = if (pagePanel) SidePanelWidth + MapControlMargin else 0.dp,
+                                creditsStart = if (pagePanel || searchPanel) SidePanelWidth + MapControlMargin else 0.dp,
                                 // The open layers panel shows them over itself, where they are seen and TalkBack reaches them.
                                 snackbars = !layersShown && !mapDataOpen,
                                 myLocationModifier =

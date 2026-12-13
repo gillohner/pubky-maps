@@ -151,7 +151,9 @@ the place of the magnifier, the offline icon and Settings.
 - **Zoom buttons**: one 48 x 96 dp pill over Layers. Off by default; on with Settings → Map →
   **Zoom buttons**, and always while an assistive service is on.
 - **My location**: the map moves to you and then follows each new position, until you move the map
-  or the app moves it elsewhere (a search, a place, a route). While it follows, the icon is filled
+  or the app moves it elsewhere (a search, a place, a route). A finger that moves the map during
+  that first move leaves the map where it put it, and nothing follows. The zoom buttons and the
+  compass keep it following. While it follows, the icon is filled
   and TalkBack says "Following".
 - **Offline icon**: a `cloud_off` icon in the search bar, before Settings, while the phone has no
   connection; the hint says "Search offline". A tap says "No connection. The map shows what this

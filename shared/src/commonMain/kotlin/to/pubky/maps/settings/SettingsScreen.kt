@@ -163,7 +163,11 @@ fun SettingsScreen(
         item {
             ListItem(
                 headlineContent = { Text("Zoom buttons") },
-                supportingContent = { Text("Zoom in and out on the map. Always shown while TalkBack or Switch Access is on.") },
+                supportingContent = {
+                    Text(
+                        "Zoom in and out on the map. Always shown while TalkBack, Switch Access or Voice Access is on.",
+                    )
+                },
                 trailingContent = { Switch(checked = settings.zoomButtons, onCheckedChange = null) },
                 modifier = Modifier.toggleable(value = settings.zoomButtons, role = Role.Switch, onValueChange = onZoomButtonsChange),
             )

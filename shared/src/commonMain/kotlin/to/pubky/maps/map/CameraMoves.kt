@@ -63,21 +63,73 @@ internal val CameraTrip.animation: CameraAnimation
         }
 
 /**
+ * The camera of the live map as [CameraMoves] moves it: a seam, so the rules of following can be
+ * tested without MapLibre. [MapState] is the one the app uses ([asCameraMap]).
+ */
+internal interface CameraMap {
+    /** Where [position] is on the screen, in dp from the map's top start; null while the map cannot say. */
+    fun screenPoint(position: Position): DpOffset?
+
+    val viewSize: DpSize?
+    val zoom: Double
+
+    /** Whether the user's fingers moved the camera last (the move now or the one before). */
+    val movedByGesture: Boolean
+
+    suspend fun animate(
+        update: CameraUpdate,
+        animation: CameraAnimation,
+    )
+
+    suspend fun animateToBounds(
+        bounds: BoundingBox,
+        fit: CameraFit,
+        animation: CameraAnimation,
+    )
+}
+
+internal fun MapState.asCameraMap(): CameraMap =
+    object : CameraMap {
+        override fun screenPoint(position: Position): DpOffset? = screenLocationFromPosition(position)
+
+        override val viewSize: DpSize? get() = viewport?.size
+        override val zoom: Double get() = cameraPosition.zoom
+        override val movedByGesture: Boolean get() = cameraMoveReason == CameraMoveReason.Gesture
+
+        override suspend fun animate(
+            update: CameraUpdate,
+            animation: CameraAnimation,
+        ) = animateCamera(update, animation)
+
+        override suspend fun animateToBounds(
+            bounds: BoundingBox,
+            fit: CameraFit,
+            animation: CameraAnimation,
+        ) = animateCameraToBounds(bounds, fit, animation)
+    }
+
+/**
  * Every move the app makes with the camera, each with its animation ([Motion]): to a place (eased
  * when it is in view, else a fly), to a fit (results, a route, a track, an area), and the small
  * steps (a zoom button, a cluster, keeping a mark in view, north up). Android's "Remove animations"
  * makes each one a jump (the map scales its camera animations by the system's duration scale).
  *
  * My location's move starts [following]: each new fix of the user's position moves the map along
- * ([follow]) until the user moves the map, or the app moves it anywhere else.
+ * ([follow]) until the user moves the map ([onGesture]), or the app moves it anywhere else. A move
+ * the user's fingers cut short ends as if it had arrived (maplibre-compose resumes the move's caller
+ * when the camera stops, with no word on why), so My location's move starts following only when no
+ * gesture came during it.
  */
 @Stable
 class CameraMoves internal constructor(
-    private val map: MapState,
+    private val map: CameraMap,
 ) {
     /** The map follows the user's location (My location shows filled). */
     var following by mutableStateOf(false)
         private set
+
+    /** How many gestures moved the camera, to tell whether one came during a move. */
+    private var gestures = 0
 
     /** To [center] (at [zoom], or the zoom it has), eased or flown by how far it is ([cameraTrip]). */
     suspend fun toPlace(
@@ -85,8 +137,8 @@ class CameraMoves internal constructor(
         zoom: Double? = null,
     ) {
         following = false
-        val trip = cameraTrip(map.screenLocationFromPosition(center), map.viewport?.size)
-        map.animateCamera(CameraUpdate(center = center, zoom = zoom), trip.animation)
+        val trip = cameraTrip(map.screenPoint(center), map.viewSize)
+        map.animate(CameraUpdate(center = center, zoom = zoom), trip.animation)
     }
 
     /** [bounds] fitted into the map with [fit]'s padding. */
@@ -95,34 +147,41 @@ class CameraMoves internal constructor(
         fit: CameraFit,
     ) {
         following = false
-        map.animateCameraToBounds(bounds, fit, Motion.cameraToFit)
+        map.animateToBounds(bounds, fit, Motion.cameraToFit)
     }
 
     /** A small step from where the camera is: a cluster opened, a mark kept in view, the end of guidance. */
     suspend fun step(update: CameraUpdate) {
         following = false
-        map.animateCamera(update, Motion.cameraToPlace)
+        map.animate(update, Motion.cameraToPlace)
     }
 
     /** The zoom one step in or out, by the zoom buttons: around the middle, so the map still follows the user. */
-    suspend fun zoomBy(levels: Double) = map.animateCamera(CameraUpdate(zoom = map.cameraPosition.zoom + levels), Motion.cameraToPlace)
+    suspend fun zoomBy(levels: Double) = map.animate(CameraUpdate(zoom = map.zoom + levels), Motion.cameraToPlace)
 
     /** North up and flat, by the compass: around the middle, so the map still follows the user. */
-    suspend fun northUp() = map.animateCamera(CameraUpdate(bearing = 0.0, pitch = 0.0), Motion.cameraToPlace)
+    suspend fun northUp() = map.animate(CameraUpdate(bearing = 0.0, pitch = 0.0), Motion.cameraToPlace)
 
-    /** My location: to the user's [position] at [zoom], then following it. */
+    /** My location: to the user's [position] at [zoom], then following it, unless the user's fingers took the camera meanwhile. */
     suspend fun toUser(
         position: Position,
         zoom: Double,
     ) {
+        val before = gestures
         toPlace(position, zoom)
-        following = true
+        if (gestures == before && !map.movedByGesture) following = true
     }
 
     /** The user's new [position] while [following]: the map moves along with it. */
     suspend fun follow(position: Position) {
         if (!following) return
-        map.animateCamera(CameraUpdate(center = position), Motion.cameraToPlace)
+        map.animate(CameraUpdate(center = position), Motion.cameraToPlace)
+    }
+
+    /** The user's fingers moved the map: it no longer follows. */
+    fun onGesture() {
+        gestures++
+        following = false
     }
 
     /** Guidance moves the camera itself, along the route: the map no longer follows for My location. */
@@ -134,9 +193,9 @@ class CameraMoves internal constructor(
 /** The camera moves of [map]; a move of the map by the user's fingers ends [CameraMoves.following]. */
 @Composable
 fun rememberCameraMoves(map: MapState): CameraMoves {
-    val moves = remember(map) { CameraMoves(map) }
+    val moves = remember(map) { CameraMoves(map.asCameraMap()) }
     LaunchedEffect(map) {
-        snapshotFlow { map.cameraMoveReason }.collect { if (it == CameraMoveReason.Gesture) moves.stopFollowing() }
+        snapshotFlow { map.cameraMoveReason }.collect { if (it == CameraMoveReason.Gesture) moves.onGesture() }
     }
     return moves
 }
