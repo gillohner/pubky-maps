@@ -97,23 +97,45 @@ polygon, without downloading them, gives each pack's size; the three packs above
   and Germany as one pack would; both have sub-regions.
 - The next largest whole countries are Poland (1.62 GB), Norway (1.60 GB), Italy (1.55 GB) and the
   United Kingdom (1.47 GB). Half of the 218 packs are under 70 MB.
-- The whole world at zoom 0 to 6, for the map around the downloaded regions, is 33 MB (12 MB to
-  zoom 5, 126 MB to zoom 7).
+- The whole world at zoom 0 to 6, for the map around the downloaded regions, is 34 MB (12 MB to
+  zoom 5, 126 MB to zoom 7), and its land cover another 28 MB.
+
+The first build of Europe, on 2026-12-13, confirmed the estimate:
+
+| | Built |
+| --- | --- |
+| Packs | 218 regions, each with its map and its land cover |
+| Total | 26.7 GB: 26.0 GB of map (estimate: 26.1 GB) and 0.6 GB of land cover |
+| Largest file | Sweden's map, 1.18 GB, 55 % of the 2 GiB limit |
+| Median region | 72 MB; the smallest, Ceuta, is 1 MB |
+| Build time | 57 minutes in 16 jobs of 7 to 29 minutes |
 
 ## The manifest
 
 `regions.json` lists every region and its files. It is signed the way the
 [update feed](../features/updates.md) is: the file holds the manifest as a string and an Ed25519
 signature over that string's exact UTF-8 bytes, checked with the key in
-`release/update-feed-key.pub`. The outer names differ from the update feed's, and the manifest
-names its `type`, so neither file can stand in for the other.
+`release/update-feed-key.pub`.
+
+One key signs both files, and the outer names (`manifest`, `feed`) are not part of what is signed,
+so the documents themselves keep the two apart:
+
+- The manifest names its `type`, `pubky-maps-regions`. The app reads a manifest only with this
+  type, and an update feed has none.
+- A manifest never has an update feed's names at its top level (`app`, `channel`, `versionCode`,
+  `versionName`, `minSdk`, `apk`). The update feed's reader ignores names it does not know, so a
+  manifest that carried them could be handed to the app as an update. The pipeline's signing
+  script signs only a document whose top-level names are exactly the manifest's, and a reader of
+  manifests refuses one that has a feed's name.
 
 ```json
 {"manifest": "{\"format\":1,\"type\":\"pubky-maps-regions\", ...}", "signature": "<base64>"}
 ```
 
-The manifest, shortened to one region. The addresses, the dates, the land cover's schema name and
-the search and routing files with their sizes are examples; no search or routing file exists yet:
+The manifest, shortened to one region. The addresses, the dates and the search and routing files
+with their sizes are examples; no search or routing file exists yet. The pipeline's repository
+describes every name and the rules for changing the format
+([The manifest](https://github.com/gillohner/pubky-maps-regions/blob/main/docs/manifest.md)):
 
 ```json
 {
@@ -122,13 +144,20 @@ the search and routing files with their sizes are examples; no search or routing
   "built": "2026-12-13T04:10:00Z",
   "sources": {
     "osm-vector": {"release": "2026-10-27", "data": "2026-10-19T00:00:04Z", "schema": "shortbread@1.1"},
-    "landcover-vector": {"release": "2026-10-27", "schema": "landcover@1"},
+    "landcover-vector": {"release": "2026-11-02", "schema": "versatiles/landcover@1.0"},
     "boundaries": {"release": "2026-12-13"}
   },
   "boundaries": {
     "url": "https://github.com/gillohner/pubky-maps-regions/releases/download/2026-12-13-europe/boundaries-europe.geojson.gz",
     "size": 412345,
     "sha256": "…"
+  },
+  "world": {
+    "maxzoom": 6,
+    "files": {
+      "tiles": {"url": "…/world.osm-vector.pmtiles", "size": 34132697, "sha256": "…"},
+      "landcover": {"url": "…/world.landcover-vector.pmtiles", "size": 27812534, "sha256": "…"}
+    }
   },
   "regions": [
     {"id": "europe", "name": "Europe", "parent": null, "bbox": [-32.68, 29.64, 46.75, 81.47]},
@@ -160,20 +189,26 @@ the search and routing files with their sizes are examples; no search or routing
 - Each file has its address, its size in bytes and its SHA-256. `sources` says which planet build
   and which OSM data date the packs hold, and the schema a style must draw. A kind the pipeline does
   not build (`search` and `routing` until they exist) is left out of `files`.
-- A region's files changed when their SHA-256 did.
+- `world` is the pack of the whole world at zoom 0 to `maxzoom`, with the same kinds of file as a
+  region. It is not a region of the tree: the app downloads it with the first region.
+- A region's files changed when their SHA-256 did. Cutting a region again from the same planet
+  build gives the same bytes, so a new build without new map data changes no downloaded region.
 
 ## How packs reach the phone
 
-- A GitHub Actions workflow in the public repository `gillohner/pubky-maps-regions` cuts the packs
+- A GitHub Actions workflow in the public repository
+  [`gillohner/pubky-maps-regions`](https://github.com/gillohner/pubky-maps-regions) cuts the packs
   and uploads them as release assets, one release per continent and build. A release takes files
   under 2 GiB and up to 1,000 of them, with no limit on its total size or its traffic. A runner has
-  14 GB of disk, so packs are cut and uploaded one after the other.
-- The workflow uploads the manifest unsigned. It is signed on the machine that holds the feed key,
-  after comparing each file's SHA-256 with what the release reports, and uploaded as `regions.json`.
-  The key never goes into that repository's CI. Until a build is signed, the app keeps using the
-  last signed manifest.
+  14 GB of disk, so packs are cut and uploaded one after the other. The workflow runs monthly and
+  builds only when VersaTiles has rebuilt its planet files.
+- A build ends as a pre-release with the manifest unsigned (`regions.unsigned.json`). The manifest
+  is signed on the machine that holds the feed key, after comparing each file's size and SHA-256
+  with what the release reports, and uploaded as `regions.json`; the release is then published.
+  The key never goes into that repository's CI. Until a build is signed and published, the app
+  keeps using the last one that is.
 - The manifest's address is a server list in Settings, as every server of the app. The default is
-  the latest release's `regions.json`. Each file's name (the end of its address) is unique in the
+  the latest published release's `regions.json`. Each file's name (the end of its address) is unique in the
   manifest, so a mirror is a folder with `regions.json` and the files beside it: the app asks a
   mirror for the file by its name and falls back to the address in the manifest. What the server
   sends is never trusted, only the signature and the checksums.
@@ -237,13 +272,18 @@ Ways not taken:
 
 ## What is still to build
 
-1. **Pipeline:** the workflow, the size check per file, the unsigned manifest and the signing
-   script, for Europe first.
-2. **App:** the Colorful styles, sprite and fonts in the app; the region tree with sizes,
+The pipeline is built: the workflow, the checks per file, the unsigned manifest and the signing
+script are in `gillohner/pubky-maps-regions`, for Europe first. Still to build:
+
+1. **App:** the Colorful styles, sprite and fonts in the app; the region tree with sizes,
    download, pause, update on Wi-Fi and delete; the Offline mode switch; the regions' style as
    the last entry of the style list and the only one in Offline mode; tiles from every downloaded
    pack; the manifest's signature check in both flavours (today only the `direct` flavour has the
-   Ed25519 check); "Download <region>" on the map; the squares already downloaded stay.
-3. **Search and place details:** one search file per region, built from Geofabrik's extract of the
+   Ed25519 check), which also refuses a manifest without its `type` or with an update feed's
+   names; the update feed's reader refusing a document that names a `type`; "Download <region>"
+   on the map; the squares already downloaded stay.
+2. **Search and place details:** one search file per region, built from Geofabrik's extract of the
    same region.
-4. **Routing:** routing tiles per region and a router on the phone.
+3. **Routing:** routing tiles per region and a router on the phone.
+4. **The rest of the world:** the pipeline builds one continent per release; a manifest that lists
+   several continents' releases is not built yet.
