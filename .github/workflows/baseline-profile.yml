@@ -8,7 +8,8 @@ name: baseline-profile
 #   Baseline Profile (StartupBenchmark); the medians go to the job summary
 #   (scripts/ci/startup_benchmark.py), the results to the artifact `startup-benchmark`.
 # Run it by hand (Actions > baseline-profile > Run workflow, on any branch) after a change to what the
-# start runs; it also runs on a push that changes baselineprofile/, this workflow or a version.
+# start runs; it also runs on a push that changes baselineprofile/, this workflow, a version or the
+# summary script.
 on:
   workflow_dispatch:
   push:
@@ -17,6 +18,7 @@ on:
       - "baselineprofile/**"
       - ".github/workflows/baseline-profile.yml"
       - "gradle/libs.versions.toml"
+      - "scripts/ci/startup_benchmark.py"
 concurrency:
   group: baseline-profile-${{ github.ref }}
   cancel-in-progress: true
@@ -42,12 +44,12 @@ jobs:
             build: :androidApp:assembleDirectNonMinifiedRelease :baselineprofile:assembleDirectNonMinifiedRelease
             run: ./gradlew :androidApp:generateDirectReleaseBaselineProfile
           # The emulator's timings are what is measured, so Macrobenchmark's refusal of an emulator
-          # is suppressed; the Baseline Profile generator's test is left out by its rule.
+          # is suppressed. The baselineprofile plugin runs only Macrobenchmark rules on this variant,
+          # so the generator's tests are left out.
           - job: measure
             build: :androidApp:assembleDirectBenchmarkRelease :baselineprofile:assembleDirectBenchmarkRelease
             run: >-
               ./gradlew :baselineprofile:connectedDirectBenchmarkReleaseAndroidTest
-              -Pandroid.testInstrumentationRunnerArguments.androidx.benchmark.enabledRules=Macrobenchmark
               -Pandroid.testInstrumentationRunnerArguments.androidx.benchmark.suppressErrors=EMULATOR
     env:
       API_LEVEL: 35

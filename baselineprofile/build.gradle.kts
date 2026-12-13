@@ -1,7 +1,8 @@
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 
-// Generates the app's Baseline Profile: BaselineProfileGenerator starts the release app on a connected
-// emulator and walks its start. Run by .github/workflows/baseline-profile.yml; nothing here ships.
+// Generates the app's Baseline Profile (BaselineProfileGenerator starts the release app on a connected
+// emulator and walks its start) and measures cold starts without and with it (StartupBenchmark).
+// Run by .github/workflows/baseline-profile.yml; nothing here ships.
 plugins {
     alias(libs.plugins.android.test)
     alias(libs.plugins.baselineprofile)

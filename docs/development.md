@@ -76,9 +76,8 @@ profile saves (`scripts/ci/startup_benchmark.py`); the results are the `startup-
 The emulator draws with a software GPU and the tiles come over the network, so these are slower than
 a phone and only comparable with each other; nothing fails on a slow start (the emulator smoke test
 holds the start-time budget). The profile run fails when the APK ships no Baseline Profile. With a
-device connected, `./gradlew :baselineprofile:connectedDirectBenchmarkReleaseAndroidTest
--Pandroid.testInstrumentationRunnerArguments.androidx.benchmark.enabledRules=Macrobenchmark` runs it
-locally (on an emulator also `...suppressErrors=EMULATOR`).
+device connected, `./gradlew :baselineprofile:connectedDirectBenchmarkReleaseAndroidTest` runs it locally (on an
+emulator with `-Pandroid.testInstrumentationRunnerArguments.androidx.benchmark.suppressErrors=EMULATOR`).
 
 ### Compiler warnings
 
@@ -302,7 +301,7 @@ and fails on one that blames our code.
 | `advisories.yml` | Changes to the crate graph or `deny.toml`, and every Monday on main | `cargo deny` advisories |
 | `gradle-advisories.yml` | Dependency changes, and every Monday on main | OSV advisories of shipped Maven libraries |
 | `release.yml` | Every push to `main`, `v*` tags, manual runs | Edge, stable and dev releases |
-| `baseline-profile.yml` | Manual runs, and pushes that change `baselineprofile/`, the workflow or `libs.versions.toml` | Generates the Baseline Profile and measures cold starts on the API 35 emulator |
+| `baseline-profile.yml` | Manual runs, and pushes that change `baselineprofile/`, the workflow, `libs.versions.toml` or `startup_benchmark.py` | Generates the Baseline Profile and measures cold starts on the API 35 emulator |
 
 On a branch, every job of `android.yml` tests the branch merged with main as the run's `changes` job
 found it (`scripts/ci/merge-main.py`; the "merge main" notice names that commit). A branch that
