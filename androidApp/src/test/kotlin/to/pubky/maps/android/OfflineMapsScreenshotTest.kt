@@ -29,12 +29,15 @@ import to.pubky.maps.offline.OfflineMap
 import to.pubky.maps.offline.OfflineMapStatus
 import to.pubky.maps.offline.OfflineMapsScreen
 import to.pubky.maps.offline.OfflineMapsState
+import to.pubky.maps.offline.regions.CatalogState
+import to.pubky.maps.offline.regions.RegionsState
+import to.pubky.maps.offline.regions.RegionsUi
 import to.pubky.maps.search.SearchActions
 import to.pubky.maps.search.SearchState
 
 /**
- * Screenshots of offline maps (phone 412x915 dp, tablet 1280x800 dp, light and dark): the list with
- * an area in each state, the empty list, and the area picker on the map with an area that fits and one
+ * Screenshots of offline maps (phone 412x915 dp, tablet 1280x800 dp, light and dark): the page with
+ * regions and a custom area in each state, the empty page, the page without a list of regions, and the area picker on the map with an area that fits and one
  * that is too large. The map is a flat placeholder: MapLibre cannot draw on the JVM.
  */
 @RunWith(RobolectricTestRunner::class)
@@ -83,9 +86,12 @@ class OfflineMapsScreenshotTest {
             ),
         )
 
+    /** Regions on the phone and on their way, over the custom areas, the list of regions and "Custom area". */
     @Composable
-    private fun List(state: OfflineMapsState = maps) =
-        OfflineMapsScreen(state, onDownloadArea = {}, onResume = {}, onDelete = {}, onBack = {})
+    private fun List(
+        state: OfflineMapsState = maps,
+        regions: RegionsUi = RegionsUi(catalog = RegionFixtures.catalog, phone = RegionFixtures.some),
+    ) = OfflineMapsScreen(state, onDownloadArea = {}, onResume = {}, onDelete = {}, onBack = {}, regions = regions)
 
     @Composable
     private fun MapPlaceholder() {
@@ -133,9 +139,30 @@ class OfflineMapsScreenshotTest {
     @Test
     fun offlineMapsLargeFontPhoneLight() = capture("offline-maps", Device.Phone, dark = false, largeFont = true) { List() }
 
+    private val nothing = RegionsUi(catalog = RegionFixtures.catalog, phone = RegionsState(loaded = true))
+
     @Test
     fun offlineMapsEmptyPhoneLight() =
-        capture("offline-maps-empty", Device.Phone, dark = false) { List(OfflineMapsState.Ready(emptyList())) }
+        capture("offline-maps-empty", Device.Phone, dark = false) { List(OfflineMapsState.Ready(emptyList()), nothing) }
+
+    /** The list of regions could not be fetched yet: the page says why and offers to ask again. */
+    @Test
+    fun offlineMapsNoListPhoneLight() =
+        capture("offline-maps-no-list", Device.Phone, dark = false) {
+            List(
+                OfflineMapsState.Ready(emptyList()),
+                nothing.copy(
+                    catalog = CatalogState(loaded = true, problem = "The list of regions could not be fetched. Check your connection."),
+                ),
+            )
+        }
+
+    /** A phone with removable storage is asked where new regions go. */
+    @Test
+    fun offlineMapsRemovablePhoneLight() =
+        capture("offline-maps-removable", Device.Phone, dark = false) {
+            List(OfflineMapsState.Ready(emptyList()), nothing.copy(onRemovable = false))
+        }
 
     /** An update that stopped half way (paused, or the app was closed) beside a ready area. */
     @Test
@@ -148,6 +175,7 @@ class OfflineMapsScreenshotTest {
                         OfflineMap("a", "Bern", 1, OfflineMapStatus.Ready, 6_300_000),
                     ),
                 ),
+                nothing,
             )
         }
 

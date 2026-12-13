@@ -248,6 +248,11 @@ class OfflineMaps(
         _areaToShow.value = (state.value as? OfflineMapsState.Ready)?.maps?.firstOrNull { it.id == id }?.bounds ?: return
     }
 
+    /** Asks the map to show [bounds]: a downloaded region whose row was tapped. */
+    fun show(bounds: AreaBounds) {
+        _areaToShow.value = bounds
+    }
+
     /** The map moved to [areaToShow] (or began to): it does not move there again. */
     fun areaShown() {
         _areaToShow.value = null

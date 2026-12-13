@@ -66,6 +66,7 @@ class MainActivity : ComponentActivity() {
                 places = app.places,
                 writes = WriteUi(app.writes, AndroidPhotoInput),
                 offline = app.offlineMaps,
+                regions = app.regions,
                 onMapDrawn = ::reportMapDrawn,
                 lastMapView = app.lastMapView,
                 onDarkChange = ::setSystemBars,

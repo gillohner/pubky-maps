@@ -50,7 +50,11 @@ import to.pubky.maps.map.MapRoute
 import to.pubky.maps.map.StartView
 import to.pubky.maps.offline.OfflineMaps
 import to.pubky.maps.offline.OfflineMapsScreen
+import to.pubky.maps.offline.RegionPageScreen
 import to.pubky.maps.offline.offlineMapsSummary
+import to.pubky.maps.offline.regions.RegionActions
+import to.pubky.maps.offline.regions.Regions
+import to.pubky.maps.offline.regions.RegionsUi
 import to.pubky.maps.osm.NoteRoute
 import to.pubky.maps.osm.NoteTarget
 import to.pubky.maps.osm.NotesWaitingRoute
@@ -123,6 +127,12 @@ private data object LicencesDestination
 
 @Serializable
 private data object OfflineMapsDestination
+
+/** The page of the parts of a continent or a country ([id], a region of the list). */
+@Serializable
+private data class RegionPageDestination(
+    val id: String,
+)
 
 @Serializable
 private data object AccountDestination
@@ -208,6 +218,8 @@ fun App(
     places: PlaceServices? = null,
     writes: WriteUi? = null,
     offline: OfflineMaps? = null,
+    /** The regions to download for use without a connection; null where there are none. */
+    regions: Regions? = null,
     /** Called once the map has drawn its first whole view; Android reports it as the start's fully drawn time. */
     onMapDrawn: () -> Unit = {},
     lastMapView: LastMapViewStore? = null,
@@ -247,6 +259,7 @@ fun App(
                 places,
                 writes,
                 offline,
+                regions,
                 onMapDrawn,
                 lastMapView,
                 tracks,
@@ -289,6 +302,25 @@ fun AppTheme(
 
 private fun NavController.open(destination: Any) = navigate(destination) { launchSingleTop = true }
 
+/** What the pages of regions show: the list, the phone's regions and downloads, the network and the user's switches. */
+@Composable
+private fun regionsUi(
+    regions: Regions,
+    settings: AppSettings,
+): RegionsUi {
+    val catalog by regions.catalog.state.collectAsStateWithLifecycle()
+    val phone by regions.downloads.state.collectAsStateWithLifecycle()
+    val network by regions.network.collectAsStateWithLifecycle()
+    val hasRemovable by regions.hasRemovable.collectAsStateWithLifecycle()
+    return RegionsUi(
+        catalog = catalog,
+        phone = phone,
+        network = network,
+        wifiOnly = settings.regionsWifiOnly,
+        onRemovable = if (hasRemovable) settings.regionsOnRemovable else null,
+    )
+}
+
 @Composable
 private fun AppNavigation(
     appInfo: AppInfo,
@@ -303,6 +335,7 @@ private fun AppNavigation(
     places: PlaceServices?,
     writes: WriteUi?,
     offline: OfflineMaps?,
+    regions: Regions?,
     onMapDrawn: () -> Unit,
     lastMapView: LastMapViewStore?,
     tracks: AppTracks?,
@@ -389,6 +422,40 @@ private fun AppNavigation(
             }
         }
     }
+
+    // What a region's rows do, the same on Offline maps and on the pages of its parts.
+    val regionActions =
+        remember(regions, offline) {
+            if (offline == null) return@remember null
+            regions?.let {
+                RegionActions(
+                    onDownload = it::download,
+                    onDownloadAll = it::downloadAllUnder,
+                    onUpdate = it::update,
+                    onUpdateAll = it::updateAll,
+                    onPause = { id -> it.downloads.pause(id) },
+                    onResume = { id -> it.downloads.resume(id) },
+                    onDownloadNow = { id -> it.downloads.downloadNow(id) },
+                    onCancel = { id -> it.downloads.cancel(id) },
+                    onDelete = { id -> it.downloads.delete(id) },
+                    // The map frames the region (MapRoute), as it frames a custom area.
+                    onShow = { id ->
+                        val pack =
+                            it.downloads.state.value
+                                .installed(id)
+                        if (pack != null) {
+                            offline.show(pack.bounds)
+                            search?.controller?.close()
+                            navController.popBackStack(MapDestination, inclusive = false)
+                        }
+                    },
+                    onOpen = { id -> navController.navigate(RegionPageDestination(id)) },
+                    onWifiOnlyChange = { on -> update { settings -> settings.copy(regionsWifiOnly = on) } },
+                    onRemovableChange = { on -> update { settings -> settings.copy(regionsOnRemovable = on) } },
+                    onRetryList = it::refreshNow,
+                )
+            }
+        }
 
     NavHost(navController = navController, startDestination = MapDestination) {
         composable<MapDestination> {
@@ -495,7 +562,15 @@ private fun AppNavigation(
                         ?.state
                         ?.collectAsStateWithLifecycle()
                         ?.value
-                        ?.let(::offlineMapsSummary),
+                        ?.let { areas ->
+                            val onPhone =
+                                regions
+                                    ?.downloads
+                                    ?.state
+                                    ?.collectAsStateWithLifecycle()
+                                    ?.value
+                            offlineMapsSummary(areas, onPhone?.installed?.size)
+                        },
                 onOpenOfflineMaps = { navController.open(OfflineMapsDestination) },
                 notesWaiting =
                     places
@@ -561,9 +636,21 @@ private fun AppNavigation(
             )
         }
         if (offline != null) {
+            if (regions != null && regionActions != null) {
+                composable<RegionPageDestination> { entry ->
+                    RegionPageScreen(
+                        id = entry.toRoute<RegionPageDestination>().id,
+                        regions = regionsUi(regions, settings),
+                        actions = regionActions,
+                        onBack = back,
+                        messages = regions.messages,
+                    )
+                }
+            }
             composable<OfflineMapsDestination> {
                 val state by offline.state.collectAsStateWithLifecycle()
                 val problem by offline.problem.collectAsStateWithLifecycle()
+                if (regions != null) LaunchedEffect(regions) { regions.opened() }
                 OfflineMapsScreen(
                     state = state,
                     onDownloadArea = {
@@ -581,6 +668,9 @@ private fun AppNavigation(
                         search?.controller?.close()
                         navController.popBackStack(MapDestination, inclusive = false)
                     },
+                    regions = regions?.let { regionsUi(it, settings) },
+                    regionActions = regionActions ?: RegionActions(),
+                    messages = regions?.messages ?: emptyFlow(),
                 )
             }
         }
