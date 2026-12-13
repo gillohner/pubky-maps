@@ -56,6 +56,11 @@ import kotlin.time.Instant
  * The client is made by [createClient] on the first request this provider fetches, which MapLibre
  * runs on a background thread: the provider is set up on the main thread at app start, before the
  * map, and a start whose cached style is fresh fetches nothing here.
+ *
+ * A request for one of the map files kept on the phone ([local]) is answered from them and never
+ * reaches the network. MapLibre keeps what a provider answers in its map cache, so each answer is
+ * marked as expired and to be checked again first: the next request for it comes here again, and a
+ * pack replaced by a newer one is not hidden by the cache's copy of the old one's tiles.
  */
 class OfflineMapResources(
     createClient: () -> HttpClient,
@@ -63,6 +68,7 @@ class OfflineMapResources(
     private val clock: Clock = Clock.System,
     private val fetchedNewData: () -> Unit = {},
     private val keepsCopy: suspend (url: String) -> Boolean = { false },
+    private val local: LocalMapFiles? = null,
 ) : MapResourceProvider {
     private val client by lazy(createClient)
     private val downloads = Semaphore(OfflineLimits.PARALLEL_REQUESTS)
@@ -72,7 +78,9 @@ class OfflineMapResources(
     internal fun accepts(
         url: String,
         kind: MapResourceKind,
-    ): Boolean = (url.startsWith("https://") || url.startsWith("http://")) && (kind == MapResourceKind.Style || downloading())
+    ): Boolean =
+        local?.holds(url) == true ||
+            ((url.startsWith("https://") || url.startsWith("http://")) && (kind == MapResourceKind.Style || downloading()))
 
     override suspend fun load(request: MapResourceLoadRequest): MapResourceLoad =
         load(
@@ -100,6 +108,7 @@ class OfflineMapResources(
         priorData: ByteArray? = null,
         range: LongRange? = null,
     ): MapResourceLoad {
+        if (local?.holds(url) == true) return onPhone(local.read(url))
         val fetch = suspend { fetch(url, priorEtag, priorModified, priorData, range) }
         if (!offline) {
             if (priorExpires != null && priorExpires > clock.now()) return MapResourceLoad.NotModified(priorModified, priorExpires)
@@ -125,6 +134,14 @@ class OfflineMapResources(
         }
         return downloads.withPermit { fetch() }.also { if (it is MapResourceLoad.Bytes) fetchedNewData() }
     }
+
+    /** A file kept on the phone, as an answer that MapLibre's map cache never gives in its place. */
+    private fun onPhone(file: LocalMapFile): MapResourceLoad =
+        when (file) {
+            is LocalMapFile.Bytes -> MapResourceLoad.Bytes(file.bytes, mustRevalidate = true, expires = clock.now())
+            LocalMapFile.Empty -> MapResourceLoad.NoContent(expires = clock.now())
+            LocalMapFile.Missing -> MapResourceLoad.Failed(MapResourceError.NotFound, "Not on the phone")
+        }
 
     /** One request, answered as MapLibre's own client would: the body with its cache headers, or why not. */
     private suspend fun fetch(
