@@ -40,7 +40,7 @@ data class RegionPack(
     val built: Long,
     /** The time of the OpenStreetMap data in the files (epoch milliseconds); null when the manifest named none. */
     val mapData: Long? = null,
-    /** The tile schema of the map's tiles (`shortbread@1.1`). */
+    /** The tile schema of the map's tiles (`openmaptiles@3.16.0`, `shortbread@1.1`). */
     val schema: String? = null,
     /** The files are in the app's folder on the phone's removable storage, not in its internal one. */
     val external: Boolean = false,
@@ -93,14 +93,15 @@ fun RegionTree.packOf(
         north = region.bounds.north,
         files = region.files.packFiles(RegionFileKind.entries),
         built = manifest.built.toEpochMilliseconds(),
-        mapData = manifest.mapData?.toEpochMilliseconds(),
+        mapData = (region.mapData ?: manifest.mapData)?.toEpochMilliseconds(),
         schema = manifest.schema,
         external = external,
     )
 
 /**
  * The world pack of [tree]'s manifest, or null when it names none. Only the map: the world's land
- * cover is nearly as large (28 MB beside 34 MB) and only tints the far zooms.
+ * cover is nearly as large (28 MB beside 34 MB) and only tints the far zooms. Its schema is the
+ * world's own, which may differ from the regions'.
  */
 fun RegionTree.worldPack(): RegionPack? {
     val world = manifest.world ?: return null
@@ -113,8 +114,8 @@ fun RegionTree.worldPack(): RegionPack? {
         north = 90.0,
         files = world.files.packFiles(listOf(RegionFileKind.Tiles)),
         built = manifest.built.toEpochMilliseconds(),
-        mapData = manifest.mapData?.toEpochMilliseconds(),
-        schema = manifest.schema,
+        mapData = world.mapData?.toEpochMilliseconds(),
+        schema = world.schema,
     )
 }
 

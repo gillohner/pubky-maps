@@ -57,6 +57,8 @@ data class ManifestRegion(
     val parent: String?,
     val bounds: AreaBounds,
     val files: Map<RegionFileKind, RegionFile> = emptyMap(),
+    /** The time of the OpenStreetMap data in the region's files, when the manifest names it for the region. */
+    val mapData: Instant? = null,
 ) {
     val downloadable: Boolean get() = files.isNotEmpty()
 
@@ -64,19 +66,27 @@ data class ManifestRegion(
     val bytes: Long get() = files.values.sumOf { it.size }
 }
 
-/** The map of the whole world up to [maxZoom], drawn around the downloaded regions. */
+/**
+ * The map of the whole world up to [maxZoom], drawn around the downloaded regions. Its tiles may be
+ * in another [schema] than the regions' (the pipeline cuts the world from another source).
+ */
 data class WorldPack(
     val maxZoom: Int,
     val files: Map<RegionFileKind, RegionFile>,
+    val schema: String? = null,
+    val mapData: Instant? = null,
 )
 
 /** The list of regions as signed: `regions.json` of the region packs' pipeline, format 1. */
 data class RegionManifest(
     /** When the manifest was written. A manifest older than the one kept is not taken. */
     val built: Instant,
-    /** The tile schema of the regions' maps (`shortbread@1.1`), which says which style draws them; null when not named. */
+    /**
+     * The tile schema of the regions' maps (`openmaptiles@3.16.0`, `shortbread@1.1`), which says which
+     * style draws them; null when not named.
+     */
     val schema: String?,
-    /** The time of the OpenStreetMap data in the packs; null when not named. */
+    /** The time of the OpenStreetMap data in the packs, when the manifest names one for all; null when not. */
     val mapData: Instant?,
     /** The regions' polygons, one GeoJSON file; null when the manifest names none. */
     val boundaries: RegionFile?,
@@ -193,14 +203,16 @@ private class ManifestParser(
 
     fun manifest(document: JsonObject): RegionManifest {
         val built = document.string("built")?.let(::instant) ?: throw DamagedManifest()
-        val osm = document.child("sources")?.child("osm-vector")
+        val tiles = tilesSource(document)
         val boundaries = document.child("boundaries")?.let(::file)
         val world =
             document.child("world")?.let { world ->
                 val maxZoom = (world["maxzoom"] as? JsonPrimitive)?.intOrNull?.takeIf { it in 0..PmtilesArchive.MAX_ZOOM }
                 val files = files(world)
                 if (maxZoom == null || RegionFileKind.Tiles !in files) throw DamagedManifest()
-                WorldPack(maxZoom, files)
+                // The world names its own sources; a manifest from before that has the regions' ones.
+                val source = tilesSource(world) ?: tiles
+                WorldPack(maxZoom, files, source?.string("schema"), source?.string("data")?.let(::instant))
             }
         val regions = mutableListOf<ManifestRegion>()
         val ids = mutableSetOf<String>()
@@ -215,8 +227,8 @@ private class ManifestParser(
         if (regions.any { it.downloadable && it.id in parents }) throw DamagedManifest()
         return RegionManifest(
             built = built,
-            schema = osm?.string("schema"),
-            mapData = osm?.string("data")?.let(::instant),
+            schema = tiles?.string("schema"),
+            mapData = tiles?.string("data")?.let(::instant),
             boundaries = boundaries,
             world = world,
             regions = regions,
@@ -238,8 +250,15 @@ private class ManifestParser(
         if (west >= east || south >= north) throw DamagedManifest()
         val files = if (region["files"] == null) emptyMap() else files(region)
         if (region["files"] != null && RegionFileKind.Tiles !in files) throw DamagedManifest()
-        return ManifestRegion(id, name, parent, AreaBounds(west, south, east, north), files)
+        val data = region.string("data")?.let(::instant)
+        return ManifestRegion(id, name, parent, AreaBounds(west, south, east, north), files, data)
     }
+
+    /**
+     * What [holder]'s `sources` says of the map's tiles: `tiles`, by the kind of file it describes, or
+     * `osm-vector`, by the planet file, as the first builds wrote it.
+     */
+    private fun tilesSource(holder: JsonObject): JsonObject? = holder.child("sources")?.let { it.child("tiles") ?: it.child("osm-vector") }
 
     /** The files of [holder]'s `files` by kind; a kind this version does not know is left out. */
     private fun files(holder: JsonObject): Map<RegionFileKind, RegionFile> {

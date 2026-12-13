@@ -114,6 +114,37 @@ class RegionManifestTest {
     }
 
     @Test
+    fun readsAPlanetilerBuildWithSourcesByKindAndADateForEachRegion() {
+        // The shape of the pipeline's OpenMapTiles builds: sources by kind of file, the world its own.
+        val manifest =
+            """{"format":1,"type":"$MANIFEST_TYPE","built":"2026-12-13T21:40:00Z",""" +
+                """"sources":{"tiles":{"schema":"openmaptiles@3.16.0","tool":"planetiler@0.11.2",""" +
+                """"inputs":{"natural-earth":{"files":22}}},""" +
+                """"boundaries":{"release":"2026-12-13"}},""" +
+                """"world":{"maxzoom":6,"sources":{"tiles":{"schema":"shortbread@1.1","data":"2026-10-19T00:00:04Z"}},""" +
+                """"files":{"tiles":${fileJson("world.osm-vector.pmtiles", 34_000)}}},""" +
+                """"regions":[${regionJson("europe", "Europe", null, files = false)},""" +
+                """{"id":"switzerland","name":"Switzerland","parent":"europe","bbox":[5.95,45.81,10.49,47.81],""" +
+                """"data":"2026-12-12T21:21:21Z","extract":{"size":553340901,"sha256":"${sha(7)}"},""" +
+                """"files":{"tiles":${fileJson("switzerland.openmaptiles.pmtiles", 348_605_906, sha(8))}}}]}"""
+        val read = assertIs<ManifestReadResult.Valid>(readTest(signedFile(manifest))).manifest
+        assertEquals("openmaptiles@3.16.0", read.schema)
+        assertNull(read.mapData)
+        assertEquals("shortbread@1.1", read.world?.schema)
+        val switzerland = read.regions.last()
+        assertEquals(Instant.parse("2026-12-12T21:21:21Z"), switzerland.mapData)
+        assertEquals(setOf(RegionFileKind.Tiles), switzerland.files.keys)
+        val tree = RegionTree(read)
+        val pack = tree.packOf(switzerland, external = false)
+        assertEquals("openmaptiles@3.16.0", pack.schema)
+        assertEquals(Instant.parse("2026-12-12T21:21:21Z").toEpochMilliseconds(), pack.mapData)
+        val world = tree.worldPack()!!
+        assertEquals("shortbread@1.1", world.schema)
+        assertEquals(Instant.parse("2026-10-19T00:00:04Z").toEpochMilliseconds(), world.mapData)
+        assertEquals("December 2026", monthOf(pack))
+    }
+
+    @Test
     fun readsAManifestWithoutWorldSourcesOrBoundaries() {
         val bare = """{"format":1,"type":"$MANIFEST_TYPE","built":"2026-12-13T00:00:00Z","regions":[${regionJson(
             "europe",

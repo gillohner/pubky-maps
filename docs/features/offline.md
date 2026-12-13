@@ -65,8 +65,11 @@ region's name ("Download Zürich", "Pause the download of Zürich").
   kept on the phone, so the page works without a connection.
 - The list is taken only when it is signed with the app's key (the update feed's key) and names its
   type; a list older than the one kept is not taken. **Try again** fetches it when it could not be.
-- A region is its map and its land cover, plus, for the first region, the map of the whole world at
-  zoom 0 to 6 (34 MB), which draws around the regions. The world's land cover is not downloaded.
+- A region is the files the list names for it: its map, and its land cover where the list has one.
+  The first region also brings the map of the whole world at zoom 0 to 6 (34 MB), which draws
+  around the regions; the world's land cover is not downloaded.
+- A row's month is that of the region's OpenStreetMap data, which the list names for each region
+  (Geofabrik makes each region's extract on its own day).
 - One region downloads at a time; the others wait their turn.
 - Each file is asked for beside each address of the server list first (a mirror), then at the
   address the list names. A server whose file has another size is passed over.
