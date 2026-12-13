@@ -19,9 +19,7 @@ import org.maplibre.spatialk.geojson.FeatureCollection
 import org.maplibre.spatialk.geojson.Point
 import org.maplibre.spatialk.geojson.Position
 import to.pubky.maps.place.MapPlace
-
-/** The teal of places people referenced on Pubky: apart from search's red pins and the blue location dot. */
-private val PubkyPlaceColor = Color(0xFF00897B)
+import to.pubky.maps.ui.MapColors
 
 /** The map's dots of [places], each with its place's uri (for [placeOfDot]). */
 internal fun placeDotFeatures(places: List<MapPlace>): FeatureCollection<Point, JsonObject> =
@@ -69,7 +67,7 @@ internal fun MapPlacesPins(
         source = source,
         filter = feature.has("point_count"),
         radius = step(feature["point_count"].asNumber(), const(12.dp), 10 to const(16.dp), 50 to const(20.dp)),
-        color = const(PubkyPlaceColor),
+        color = const(MapColors.PubkyPlace),
         opacity = const(0.85f),
         strokeColor = const(Color.White),
         strokeWidth = const(2.dp),
@@ -88,7 +86,7 @@ internal fun MapPlacesPins(
         source = source,
         filter = !feature.has("point_count"),
         radius = const(6.dp),
-        color = const(PubkyPlaceColor),
+        color = const(MapColors.PubkyPlace),
         strokeColor = const(Color.White),
         strokeWidth = const(2.dp),
         hitPadding = 8.dp,

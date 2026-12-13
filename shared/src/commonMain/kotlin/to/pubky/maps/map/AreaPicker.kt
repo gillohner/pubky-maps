@@ -14,7 +14,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -46,7 +45,10 @@ import org.maplibre.compose.util.DpPadding
 import to.pubky.maps.config.AttributionLink
 import to.pubky.maps.offline.OfflineLimits
 import to.pubky.maps.ui.AppIcons
+import to.pubky.maps.ui.Elevation
 import to.pubky.maps.ui.MapSurfaces
+import to.pubky.maps.ui.Space
+import to.pubky.maps.ui.pillShape
 import to.pubky.maps.update.formatStorage
 
 /** The area picker over the map: plain state, so screenshots need no map. */
@@ -96,7 +98,7 @@ private val AREA_FIT_TOP: Dp = 112.dp
 /** Above the map's credits; my location's buttons on the right may cover the area's lowest corner. */
 private val AREA_FIT_BOTTOM: Dp = 56.dp
 
-private val AREA_FIT_SIDE: Dp = 32.dp
+private val AREA_FIT_SIDE: Dp = Space.xxl
 
 /**
  * Under this much free space a download may not fit: the tiles of each of the two styles take at most
@@ -175,17 +177,17 @@ private fun AreaPickerControls(
         // no line is cut; the frame below takes what is left. It looks like that bar.
         Surface(
             modifier = Modifier.widthIn(max = 560.dp).fillMaxWidth().heightIn(min = TopControlSize),
-            shape = RoundedCornerShape(TopControlSize / 2),
+            shape = pillShape(TopControlSize),
             color = MapSurfaces.control,
             border = MapSurfaces.edge,
-            shadowElevation = 3.dp,
+            shadowElevation = Elevation.raised,
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 IconButton(onClick = picker.onCancel) { Icon(AppIcons.Close, contentDescription = "Cancel") }
                 Text(
                     "Move the map to frame the area",
                     style = MaterialTheme.typography.bodyLarge,
-                    modifier = Modifier.weight(1f).padding(end = 16.dp, top = 4.dp, bottom = 4.dp).semantics { heading() },
+                    modifier = Modifier.weight(1f).padding(end = Space.lg, top = Space.xs, bottom = Space.xs).semantics { heading() },
                 )
             }
         }
@@ -193,18 +195,18 @@ private fun AreaPickerControls(
             Modifier
                 .weight(1f)
                 .fillMaxWidth()
-                .padding(vertical = MapControlMargin, horizontal = 12.dp)
-                .border(2.dp, MaterialTheme.colorScheme.primary, RoundedCornerShape(4.dp))
+                .padding(vertical = MapControlMargin, horizontal = Space.md)
+                .border(2.dp, MaterialTheme.colorScheme.primary, MaterialTheme.shapes.extraSmall)
                 .onGloballyPositioned(onFramePlaced),
         )
         Surface(
             modifier = Modifier.widthIn(max = 560.dp).fillMaxWidth(),
-            shape = RoundedCornerShape(16.dp),
-            color = MaterialTheme.colorScheme.surface,
+            shape = MaterialTheme.shapes.large,
+            color = MapSurfaces.control,
             border = MapSurfaces.edge,
-            shadowElevation = 3.dp,
+            shadowElevation = Elevation.raised,
         ) {
-            Column(Modifier.padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 8.dp)) {
+            Column(Modifier.padding(start = Space.lg, end = Space.lg, top = Space.lg, bottom = Space.sm)) {
                 Text("Download this area", style = MaterialTheme.typography.titleMedium)
                 Text(
                     when (picker.fits) {
@@ -214,7 +216,7 @@ private fun AreaPickerControls(
                     },
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(top = 4.dp),
+                    modifier = Modifier.padding(top = Space.xs),
                 )
                 // Not for a too large area, where zooming in comes first. It stays while the area is
                 // measured (the map moving), so the card and the frame keep their size during a pan.
@@ -224,11 +226,11 @@ private fun AreaPickerControls(
                         freeSpaceText(free),
                         style = MaterialTheme.typography.bodyMedium,
                         color = if (lowOnSpace(free)) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(top = 4.dp),
+                        modifier = Modifier.padding(top = Space.xs),
                     )
                 }
                 Row(
-                    Modifier.fillMaxWidth().padding(top = 8.dp),
+                    Modifier.fillMaxWidth().padding(top = Space.sm),
                     horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
                 ) {
                     TextButton(onClick = picker.onCancel) { Text("Cancel") }
@@ -236,6 +238,6 @@ private fun AreaPickerControls(
                 }
             }
         }
-        AttributionBar(links = attribution, modifier = Modifier.align(Alignment.Start).padding(top = 8.dp))
+        AttributionBar(links = attribution, modifier = Modifier.align(Alignment.Start).padding(top = Space.sm))
     }
 }

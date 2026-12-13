@@ -35,12 +35,8 @@ import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.tracks.OpenTrack
 import to.pubky.maps.tracks.Track
 import to.pubky.maps.tracks.profileMarkPoint
-
-/** A track's purple: apart from a route's blue, the red pins and the teal Pubky places. */
-private val TrackColor = Color(0xFF8E24AA)
-
-/** The track's darker edge, so the line stands out on light and dark maps alike. */
-private val TrackCasing = Color(0xFF4A148C)
+import to.pubky.maps.ui.MapColors
+import to.pubky.maps.ui.Space
 
 /** The lines of a track opened from a file: purple with a darker edge, thinner than a route's line. */
 @Composable
@@ -60,7 +56,7 @@ internal fun TrackLine(track: Track) {
     LineLayer(
         id = "track-casing",
         source = source,
-        color = const(TrackCasing),
+        color = const(MapColors.TrackCasing),
         width = const(7.dp),
         cap = const(LineCap.Round),
         join = const(LineJoin.Round),
@@ -68,7 +64,7 @@ internal fun TrackLine(track: Track) {
     LineLayer(
         id = "track",
         source = source,
-        color = const(TrackColor),
+        color = const(MapColors.Track),
         width = const(4.dp),
         cap = const(LineCap.Round),
         join = const(LineJoin.Round),
@@ -88,7 +84,7 @@ internal fun TrackProfileMark(point: GeoPoint) {
         source = source,
         radius = const(7.dp),
         color = const(Color.White),
-        strokeColor = const(TrackColor),
+        strokeColor = const(MapColors.Track),
         strokeWidth = const(4.dp),
     )
 }
@@ -306,7 +302,7 @@ private val TRACK_FIT_BOTTOM: Dp = 304.dp
 /** Between the track's lowest point and my location above its card: the line's width and a waypoint's badge. */
 private val TRACK_FIT_MARGIN: Dp = 24.dp
 
-private val TRACK_FIT_SIDE: Dp = 32.dp
+private val TRACK_FIT_SIDE: Dp = Space.xxl
 
 /** The least height the fit keeps for the track itself, where the map is high enough: about 4 cm. */
 private val TRACK_MIN_ROOM: Dp = 240.dp

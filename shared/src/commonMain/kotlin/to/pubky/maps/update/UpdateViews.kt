@@ -10,7 +10,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.selection.toggleable
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -40,6 +39,7 @@ import androidx.compose.ui.window.DialogProperties
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import to.pubky.maps.ui.AppIcons
+import to.pubky.maps.ui.Space
 
 /**
  * The card at the top of Settings while an update is ready: its version, size and the installed
@@ -56,13 +56,13 @@ fun UpdateReadyCard(
 ) {
     Surface(
         modifier = modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(16.dp),
+        shape = MaterialTheme.shapes.medium,
         color = MaterialTheme.colorScheme.primaryContainer,
     ) {
-        Column(Modifier.padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 8.dp)) {
+        Column(Modifier.padding(start = Space.lg, end = Space.lg, top = Space.lg, bottom = Space.sm)) {
             Row {
                 Icon(AppIcons.SystemUpdate, contentDescription = null)
-                Spacer(Modifier.width(16.dp))
+                Spacer(Modifier.width(Space.lg))
                 // One TalkBack stop for the words, then Install.
                 Column(Modifier.semantics(mergeDescendants = true) {}) {
                     Text(
@@ -78,7 +78,7 @@ fun UpdateReadyCard(
             Button(
                 onClick = onInstall,
                 enabled = !downloading,
-                modifier = Modifier.align(Alignment.End).padding(top = 8.dp),
+                modifier = Modifier.align(Alignment.End).padding(top = Space.sm),
             ) { Text("Install") }
         }
     }
@@ -304,7 +304,7 @@ fun UpdateDialogHost(
 @Composable
 private fun DownloadProgress(dialog: UpdateDialog.Downloading) {
     val total = dialog.update.sizeBytes
-    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    Column(verticalArrangement = Arrangement.spacedBy(Space.md)) {
         Text("Pubky Maps ${dialog.update.versionName}")
         LinearProgressIndicator(
             progress = { (dialog.downloadedBytes.toFloat() / total).coerceIn(0f, 1f) },

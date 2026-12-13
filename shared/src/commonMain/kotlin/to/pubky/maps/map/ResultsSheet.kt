@@ -21,7 +21,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
@@ -51,7 +51,10 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
+import to.pubky.maps.ui.Elevation
+import to.pubky.maps.ui.MapSurfaces
 import to.pubky.maps.ui.SheetFlingVelocity
+import to.pubky.maps.ui.SheetShape
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
@@ -173,9 +176,9 @@ internal fun ResultsSheet(
                 {
                     Surface(
                         modifier = sheetModifier,
-                        shape = RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp),
-                        color = MaterialTheme.colorScheme.surface,
-                        shadowElevation = 3.dp,
+                        shape = SheetShape,
+                        color = MapSurfaces.sheet,
+                        shadowElevation = Elevation.raised,
                     ) {
                         Column {
                             Box(
@@ -202,7 +205,7 @@ internal fun ResultsSheet(
                                         .size(width = 32.dp, height = 4.dp)
                                         .background(
                                             MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f),
-                                            RoundedCornerShape(2.dp),
+                                            CircleShape,
                                         ),
                                 )
                             }

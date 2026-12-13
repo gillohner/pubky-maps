@@ -7,7 +7,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -26,12 +25,13 @@ import kotlinx.datetime.TimeZone
 import kotlinx.datetime.toLocalDateTime
 import to.pubky.maps.place.clock
 import to.pubky.maps.place.dateText
-import to.pubky.maps.routing.RoutingIcons
 import to.pubky.maps.routing.durationText
 import to.pubky.maps.search.formatDistance
 import to.pubky.maps.ui.AppIcons
+import to.pubky.maps.ui.Elevation
 import to.pubky.maps.ui.LabelIcon
 import to.pubky.maps.ui.MapSurfaces
+import to.pubky.maps.ui.Space
 import kotlin.math.roundToInt
 import kotlin.time.Duration
 
@@ -59,12 +59,12 @@ fun TrackCard(
 ) {
     Surface(
         modifier = modifier.widthIn(max = MaxCardWidth).fillMaxWidth(),
-        shape = RoundedCornerShape(16.dp),
-        color = MapSurfaces.card,
+        shape = MaterialTheme.shapes.large,
+        color = MapSurfaces.control,
         border = MapSurfaces.edge,
-        shadowElevation = 3.dp,
+        shadowElevation = Elevation.raised,
     ) {
-        Column(Modifier.padding(start = 16.dp, top = 8.dp, end = 8.dp, bottom = 12.dp)) {
+        Column(Modifier.padding(start = Space.lg, top = Space.sm, end = Space.sm, bottom = Space.md)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
                     text = track.title,
@@ -74,7 +74,7 @@ fun TrackCard(
                     modifier =
                         Modifier
                             .weight(1f)
-                            .padding(top = 8.dp)
+                            .padding(top = Space.sm)
                             .semantics { heading() },
                 )
                 // Beside Close, as the route card's GPX icon sits beside its time: the file as it came, to a
@@ -90,14 +90,14 @@ fun TrackCard(
                 text = trackFacts(track.track),
                 style = MaterialTheme.typography.bodyMedium,
                 // TalkBack reads the arrows as words ("450 m up"), not as "upwards arrow".
-                modifier = Modifier.padding(end = 8.dp).semantics { contentDescription = spoken },
+                modifier = Modifier.padding(end = Space.sm).semantics { contentDescription = spoken },
             )
             // The profile goes under the climb line it shows in detail. OsmAnd's and CoMaps' track
             // pages chart it too.
             shownProfile(track.track)?.let { profile ->
                 ElevationChart(
                     profile,
-                    Modifier.fillMaxWidth().padding(top = 8.dp, end = 8.dp, bottom = 4.dp),
+                    Modifier.fillMaxWidth().padding(top = Space.sm, end = Space.sm, bottom = Space.xs),
                     length = track.track.length,
                     mark = profileMark,
                     onMark = onProfileMark,
@@ -107,14 +107,14 @@ fun TrackCard(
                 text = trackSource(track.track, zone),
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(end = 8.dp),
+                modifier = Modifier.padding(end = Space.sm),
             )
             // Filled, as Directions is on a place's card: the one thing to do with a hike from a file
             // is to get to where it starts.
             if (onDirectionsToStart != null) {
-                Button(onClick = onDirectionsToStart, modifier = Modifier.padding(top = 8.dp)) {
-                    LabelIcon(RoutingIcons.Directions)
-                    Spacer(Modifier.width(8.dp))
+                Button(onClick = onDirectionsToStart, modifier = Modifier.padding(top = Space.sm)) {
+                    LabelIcon(AppIcons.Directions)
+                    Spacer(Modifier.width(Space.sm))
                     Text(DIRECTIONS_TO_START)
                 }
             }

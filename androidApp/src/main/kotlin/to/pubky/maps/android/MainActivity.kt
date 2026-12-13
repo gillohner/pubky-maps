@@ -7,6 +7,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.ui.graphics.toArgb
 import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.Channel
@@ -25,6 +26,8 @@ import to.pubky.maps.android.photos.AndroidPhotoInput
 import to.pubky.maps.android.tracks.shareFile
 import to.pubky.maps.links.AppLinks
 import to.pubky.maps.tracks.AppTracks
+import to.pubky.maps.ui.SystemBarScrimDark
+import to.pubky.maps.ui.SystemBarScrimLight
 import to.pubky.maps.write.WriteUi
 
 class MainActivity : ComponentActivity() {
@@ -83,7 +86,7 @@ class MainActivity : ComponentActivity() {
     private fun setSystemBars(dark: Boolean) {
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.auto(Color.TRANSPARENT, Color.TRANSPARENT) { dark },
-            navigationBarStyle = SystemBarStyle.auto(LIGHT_SCRIM, DARK_SCRIM) { dark },
+            navigationBarStyle = SystemBarStyle.auto(SystemBarScrimLight.toArgb(), SystemBarScrimDark.toArgb()) { dark },
         )
     }
 
@@ -128,7 +131,3 @@ class MainActivity : ComponentActivity() {
 
     private suspend fun readLicences(): String = withContext(Dispatchers.IO) { readLicenceList(resources) }
 }
-
-/** enableEdgeToEdge's scrims behind 3-button navigation (androidx.activity's DefaultLightScrim, DefaultDarkScrim). */
-private val LIGHT_SCRIM = Color.argb(0xe6, 0xff, 0xff, 0xff)
-private val DARK_SCRIM = Color.argb(0x80, 0x1b, 0x1b, 0x1b)

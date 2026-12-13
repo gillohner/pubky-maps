@@ -132,16 +132,23 @@ class GuidanceTest {
         assertEquals(GuidanceText("You have arrived", "Kunsthaus Zürich", GuidanceIcon.Arrived), arrived)
         val off = guidanceText(guiding(routeProgress(route, east(route.points[20], 120.0), previousAlong = along[20])), "Kunsthaus Zürich")
         assertEquals("You're off the route", off.title)
+        assertEquals(GuidanceIcon.OffRoute, off.icon)
         assertTrue(off.routeAgain)
         assertFalse(off.titleIsDistance)
         val offBy120 = guiding(routeProgress(route, east(route.points[20], 120.0), previousAlong = along[20]))
         val finding = guidanceText(offBy120.copy(rerouting = true), "K")
         assertEquals("Finding a new route…", finding.title)
+        assertEquals(GuidanceIcon.OffRoute, finding.icon)
         assertEquals("You're about ${formatDistance(offBy120.progress!!.offBy)} off the route", finding.detail)
         assertFalse(finding.routeAgain)
         val failed = guidanceText(offBy120.copy(noNewRoute = RouteStatus.Unreachable), "K")
         assertEquals(
-            GuidanceText("No new route", "Can't reach the routing server. Check your connection.", GuidanceIcon.Other, routeAgain = true),
+            GuidanceText(
+                "No new route",
+                "Can't reach the routing server. Check your connection.",
+                GuidanceIcon.OffRoute,
+                routeAgain = true,
+            ),
             failed,
         )
         // Back on the route, a new route not found is no longer the banner's news.

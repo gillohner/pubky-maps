@@ -96,9 +96,9 @@ fun KeptBadge(
         Row(Modifier.padding(horizontal = 8.dp, vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
             TextIcon(
                 when (kept) {
-                    Kept.Public -> WriteIcons.Public
-                    Kept.Private -> WriteIcons.Lock
-                    Kept.Phone -> WriteIcons.PhoneOnly
+                    Kept.Public -> AppIcons.Public
+                    Kept.Private -> AppIcons.Lock
+                    Kept.Phone -> AppIcons.PhoneOnly
                 },
                 contentDescription = null,
                 size = 14.sp,

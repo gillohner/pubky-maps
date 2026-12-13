@@ -18,12 +18,7 @@ import org.maplibre.spatialk.geojson.LineString
 import org.maplibre.spatialk.geojson.Point
 import org.maplibre.spatialk.geojson.Position
 import to.pubky.maps.links.GeoPoint
-
-/** The blue of a route, as in Google Maps and OsmAnd: apart from the red pins and the teal Pubky places. */
-private val RouteColor = Color(0xFF1A73E8)
-
-/** The route's darker edge, so the line stands out on light and dark maps alike. */
-private val RouteCasing = Color(0xFF0B4FB3)
+import to.pubky.maps.ui.MapColors
 
 /** The line of a route on the map: a blue line with a darker edge, rounded at its ends and turns. */
 @Composable
@@ -43,7 +38,7 @@ internal fun RouteLine(points: List<GeoPoint>) {
     LineLayer(
         id = "route-casing",
         source = source,
-        color = const(RouteCasing),
+        color = const(MapColors.RouteCasing),
         width = const(9.dp),
         cap = const(LineCap.Round),
         join = const(LineJoin.Round),
@@ -51,7 +46,7 @@ internal fun RouteLine(points: List<GeoPoint>) {
     LineLayer(
         id = "route",
         source = source,
-        color = const(RouteColor),
+        color = const(MapColors.Route),
         width = const(6.dp),
         cap = const(LineCap.Round),
         join = const(LineJoin.Round),
@@ -71,14 +66,11 @@ internal fun RouteStepMark(point: GeoPoint) {
             source = source,
             radius = const(7.dp),
             color = const(Color.White),
-            strokeColor = const(RouteCasing),
+            strokeColor = const(MapColors.RouteCasing),
             strokeWidth = const(3.dp),
         )
     }
 }
-
-/** The grey of a chosen start's ring, as Google Maps marks a start that is not the user's position. */
-private val StartRing = Color(0xFF3C4043)
 
 /**
  * The start the user chose for directions ([to.pubky.maps.routing.Directions.from]): a white dot in a
@@ -94,7 +86,7 @@ internal fun RouteStartMark(point: GeoPoint) {
             source = source,
             radius = const(6.dp),
             color = const(Color.White),
-            strokeColor = const(StartRing),
+            strokeColor = const(MapColors.RouteStartRing),
             strokeWidth = const(3.dp),
         )
     }

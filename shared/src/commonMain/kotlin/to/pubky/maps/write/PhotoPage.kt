@@ -9,7 +9,6 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -23,7 +22,10 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
+import to.pubky.maps.ui.AppIcons
 import to.pubky.maps.ui.LabelIcon
+import to.pubky.maps.ui.MapSurfaces
+import to.pubky.maps.ui.Space
 
 /** Picks or takes a photo for the photo page. On Android: the system photo picker and the camera app. */
 class PhotoInput(
@@ -105,8 +107,8 @@ fun PhotoPage(
                     Modifier
                         .fillMaxWidth()
                         .aspectRatio(4f / 3f)
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(MaterialTheme.colorScheme.surfaceContainerHighest),
+                        .clip(MaterialTheme.shapes.medium)
+                        .background(MapSurfaces.skeleton),
                     contentAlignment = Alignment.Center,
                 ) { CircularProgressIndicator() }
             }
@@ -122,8 +124,8 @@ fun PhotoPage(
                         Modifier
                             .fillMaxWidth()
                             .aspectRatio(photo.width.toFloat().coerceAtLeast(1f) / photo.height.toFloat().coerceAtLeast(1f))
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(MaterialTheme.colorScheme.surfaceContainerHighest),
+                            .clip(MaterialTheme.shapes.medium)
+                            .background(MapSurfaces.skeleton),
                 )
             }
         }
@@ -131,16 +133,16 @@ fun PhotoPage(
         // The buttons wrap: side by side when both fit, else "Take a photo" goes below. Squeezed into
         // the width the first one leaves, its label would break into one syllable per line at a
         // large font.
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(Space.sm), verticalArrangement = Arrangement.spacedBy(Space.sm)) {
             OutlinedButton(onClick = onChoose, enabled = !state.preparing) {
-                LabelIcon(WriteIcons.Gallery)
-                Spacer(Modifier.width(8.dp))
+                LabelIcon(AppIcons.Gallery)
+                Spacer(Modifier.width(Space.sm))
                 Text(if (photo == null) "Choose a photo" else "Choose another")
             }
             if (onTake != null && state.canTake) {
                 OutlinedButton(onClick = onTake, enabled = !state.preparing) {
-                    LabelIcon(WriteIcons.Camera)
-                    Spacer(Modifier.width(8.dp))
+                    LabelIcon(AppIcons.Camera)
+                    Spacer(Modifier.width(Space.sm))
                     Text("Take a photo")
                 }
             }

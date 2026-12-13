@@ -15,7 +15,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -44,8 +44,11 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
+import to.pubky.maps.ui.Elevation
 import to.pubky.maps.ui.MapSurfaces
 import to.pubky.maps.ui.SheetFlingVelocity
+import to.pubky.maps.ui.SheetShape
+import to.pubky.maps.ui.Space
 
 /** The height of the drag handle strip at the top of the sheet. */
 private val HandleHeight = 20.dp
@@ -202,9 +205,9 @@ fun PlaceSheet(
 
     Surface(
         modifier = modifier.fillMaxWidth().height(with(density) { height.toDp() }),
-        shape = RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp),
-        color = MaterialTheme.colorScheme.surface,
-        shadowElevation = 6.dp,
+        shape = SheetShape,
+        color = MapSurfaces.sheet,
+        shadowElevation = Elevation.raised,
     ) {
         Column(Modifier.fillMaxSize()) {
             Column(
@@ -284,7 +287,7 @@ private fun Handle(
         Box(
             Modifier
                 .size(width = 32.dp, height = 4.dp)
-                .clip(RoundedCornerShape(2.dp))
+                .clip(CircleShape)
                 .background(MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f)),
         )
     }
@@ -293,7 +296,7 @@ private fun Handle(
 /**
  * The place page on a wide screen: a panel beside the map, the whole page scrolling. It floats over
  * the map like the search bar above it, so it takes the same edge in dark ([MapSurfaces]), where its
- * shadow does not show and its `surface` is 1.05:1 on OpenFreeMap Dark's land (1.25:1 on VersaTiles').
+ * shadow does not show and its fill is close to the dark styles' land.
  */
 @Composable
 fun PlacePanel(
@@ -304,13 +307,13 @@ fun PlacePanel(
 ) {
     Surface(
         modifier = modifier,
-        shape = RoundedCornerShape(16.dp),
-        color = MaterialTheme.colorScheme.surface,
+        shape = MaterialTheme.shapes.extraLarge,
+        color = MapSurfaces.sheet,
         border = MapSurfaces.edge,
-        shadowElevation = 3.dp,
+        shadowElevation = Elevation.raised,
     ) {
         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
-            PlaceHeader(page, context, actions, modifier = Modifier.padding(top = 8.dp))
+            PlaceHeader(page, context, actions, modifier = Modifier.padding(top = Space.sm))
             PlaceSections(page, context, actions)
         }
     }

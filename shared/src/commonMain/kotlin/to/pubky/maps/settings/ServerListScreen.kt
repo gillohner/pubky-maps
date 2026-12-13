@@ -46,7 +46,9 @@ import to.pubky.maps.config.ServerEntry
 import to.pubky.maps.config.Service
 import to.pubky.maps.config.SynonymHosts
 import to.pubky.maps.ui.AppIcons
+import to.pubky.maps.ui.Elevation
 import to.pubky.maps.ui.LabelIcon
+import to.pubky.maps.ui.Motion
 
 /**
  * One service's servers in the order the app tries them: drag a row (by its handle, or anywhere after
@@ -193,7 +195,7 @@ private fun ServerRow(
 ) {
     val isSynonym = SynonymHosts.isSynonymServer(entry.url)
     var menuOpen by remember { mutableStateOf(false) }
-    val lift by animateDpAsState(if (dragging) 6.dp else 0.dp)
+    val lift by animateDpAsState(if (dragging) Elevation.dragged else Elevation.none, Motion.effects())
     // Move up and Move down stand in for the drag, which TalkBack cannot do; Remove is also in the menu.
     val actions =
         buildList {

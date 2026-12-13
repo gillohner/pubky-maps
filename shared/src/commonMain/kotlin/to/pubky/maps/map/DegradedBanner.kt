@@ -5,7 +5,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -18,8 +17,10 @@ import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.dp
 import to.pubky.maps.status.ServicePart
 import to.pubky.maps.ui.AppIcons
+import to.pubky.maps.ui.Elevation
 import to.pubky.maps.ui.LabelIcon
 import to.pubky.maps.ui.MapSurfaces
+import to.pubky.maps.ui.Space
 
 /**
  * The line over the map naming what is missing; the map stays usable around it. It wraps instead of
@@ -34,11 +35,11 @@ internal fun DegradedBanner(
 ) {
     Surface(
         modifier = modifier,
-        shape = RoundedCornerShape(16.dp),
+        shape = MaterialTheme.shapes.large,
         color = MapSurfaces.notice,
         border = MapSurfaces.edge,
         contentColor = MaterialTheme.colorScheme.onSurface,
-        shadowElevation = 3.dp,
+        shadowElevation = Elevation.raised,
     ) {
         val style = MaterialTheme.typography.bodyMedium
         // One line's height of this text at the user's font size, measured as the text is (the
@@ -55,9 +56,9 @@ internal fun DegradedBanner(
                 }
             }
         Row(
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+            modifier = Modifier.padding(horizontal = Space.md, vertical = Space.sm),
             verticalAlignment = Alignment.Top,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            horizontalArrangement = Arrangement.spacedBy(Space.sm),
         ) {
             Box(Modifier.heightIn(min = lineHeight), contentAlignment = Alignment.Center) { LabelIcon(AppIcons.CloudOff) }
             Text(text = missingLine(missing), style = style)

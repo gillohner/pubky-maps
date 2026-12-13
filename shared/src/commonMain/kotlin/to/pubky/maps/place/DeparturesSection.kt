@@ -10,7 +10,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -31,6 +31,8 @@ import androidx.compose.ui.unit.dp
 import kotlinx.datetime.TimeZone
 import kotlinx.datetime.toLocalDateTime
 import to.pubky.maps.search.normalizeForMatch
+import to.pubky.maps.ui.MapSurfaces
+import to.pubky.maps.ui.Space
 import kotlin.time.Instant
 
 /**
@@ -58,7 +60,7 @@ internal fun DeparturesSection(
             return@Column
         }
         if (placeName == null || normalizeForMatch(placeName) != normalizeForMatch(board.stop)) {
-            SmallText("From ${board.stop}", Modifier.padding(horizontal = 16.dp))
+            SmallText("From ${board.stop}", Modifier.padding(horizontal = Space.lg))
         }
         val nowSeconds = context.nowMillis / 1000
         val departures = shownDepartures(board, nowSeconds)
@@ -66,7 +68,7 @@ internal fun DeparturesSection(
             Text(
                 "No departures soon",
                 style = MaterialTheme.typography.bodyMedium,
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                modifier = Modifier.padding(horizontal = Space.lg, vertical = Space.sm),
             )
         }
         // Every badge as wide as the widest line, so the destinations start in one column.
@@ -78,7 +80,7 @@ internal fun DeparturesSection(
                 (departures.maxOfOrNull { measurer.measure(it.line, badgeStyle, maxLines = 1).size.width } ?: 0).toDp()
             } + BadgePadding * 2
         departures.forEach { DepartureRow(it, nowSeconds, TIMETABLE_ZONE, badgeStyle, badgeWidth) }
-        Column(Modifier.padding(horizontal = 16.dp)) {
+        Column(Modifier.padding(horizontal = Space.lg)) {
             when (state.notUpdated) {
                 NotUpdated.Unreachable -> {
                     SmallText("Not updated: can't reach the timetable")
@@ -111,15 +113,15 @@ private fun DepartureRow(
     Row(
         Modifier
             .heightIn(min = 56.dp)
-            .padding(horizontal = 16.dp, vertical = 6.dp)
+            .padding(horizontal = Space.lg, vertical = 6.dp)
             .clearAndSetSemantics { contentDescription = description },
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        horizontalArrangement = Arrangement.spacedBy(Space.md),
     ) {
         Box(
             Modifier
                 .width(maxOf(badgeWidth, MinBadgeWidth))
-                .background(MaterialTheme.colorScheme.secondaryContainer, RoundedCornerShape(6.dp))
+                .background(MaterialTheme.colorScheme.secondaryContainer, MaterialTheme.shapes.small)
                 .padding(horizontal = BadgePadding, vertical = 2.dp),
             contentAlignment = Alignment.Center,
         ) {
@@ -128,7 +130,7 @@ private fun DepartureRow(
         Column(Modifier.weight(1f)) {
             Text(departure.to, style = MaterialTheme.typography.bodyLarge, maxLines = 2, overflow = TextOverflow.Ellipsis)
             // The time and the platform side by side, the platform under the time when both do not fit.
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(Space.md)) {
                 Text(
                     buildAnnotatedString {
                         append(clockTime(departure.planned, zone))
@@ -156,16 +158,16 @@ private fun DepartureRow(
 /** A departure row's shape while the departures are asked: its badge and two lines, static so the page does not flicker. */
 @Composable
 private fun PlaceholderRow() {
-    val shade = MaterialTheme.colorScheme.surfaceContainerHighest
+    val shade = MapSurfaces.skeleton
     Row(
-        Modifier.heightIn(min = 56.dp).padding(horizontal = 16.dp, vertical = 6.dp),
+        Modifier.heightIn(min = 56.dp).padding(horizontal = Space.lg, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        horizontalArrangement = Arrangement.spacedBy(Space.md),
     ) {
-        Box(Modifier.width(MinBadgeWidth).height(20.dp).background(shade, RoundedCornerShape(6.dp)))
+        Box(Modifier.width(MinBadgeWidth).height(20.dp).background(shade, MaterialTheme.shapes.small))
         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Box(Modifier.width(160.dp).height(14.dp).background(shade, RoundedCornerShape(7.dp)))
-            Box(Modifier.width(96.dp).height(10.dp).background(shade, RoundedCornerShape(5.dp)))
+            Box(Modifier.width(160.dp).height(14.dp).background(shade, CircleShape))
+            Box(Modifier.width(96.dp).height(10.dp).background(shade, CircleShape))
         }
     }
 }

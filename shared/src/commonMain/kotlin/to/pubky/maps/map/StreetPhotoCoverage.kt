@@ -18,12 +18,7 @@ import to.pubky.maps.config.AttributionLink
 import to.pubky.maps.place.PICTURES_LAYER
 import to.pubky.maps.place.SEQUENCES_LAYER
 import to.pubky.maps.place.StreetPhotoTiles
-
-/**
- * Panoramax' own orange, as its viewer draws its photos: apart from the route's blue and the Pubky
- * places' teal, and seen on the light and the dark map alike.
- */
-internal val StreetPhotoColor = Color(0xFFFF6F00)
+import to.pubky.maps.ui.MapColors
 
 /** Lines start at this zoom, as in Panoramax' viewer: below it a country's lines would cover the map. */
 internal const val STREET_PHOTO_LINES_ZOOM = 7f
@@ -62,7 +57,7 @@ private fun StreetPhotoLayers(tiles: StreetPhotoTiles) {
             source = source,
             sourceLayer = SEQUENCES_LAYER,
             minZoom = STREET_PHOTO_LINES_ZOOM,
-            color = const(StreetPhotoColor),
+            color = const(MapColors.StreetPhoto),
             opacity = const(0.8f),
             width = interpolate(linear(), zoom(), 7 to const(1.dp), 12 to const(2.dp), 15 to const(3.dp), 18 to const(4.dp)),
             cap = const(LineCap.Round),
@@ -73,7 +68,7 @@ private fun StreetPhotoLayers(tiles: StreetPhotoTiles) {
             source = source,
             sourceLayer = PICTURES_LAYER,
             minZoom = STREET_PHOTO_POINTS_ZOOM,
-            color = const(StreetPhotoColor),
+            color = const(MapColors.StreetPhoto),
             radius = interpolate(linear(), zoom(), 16 to const(3.dp), 19 to const(6.dp)),
             strokeColor = const(Color.White),
             strokeWidth = const(1.dp),

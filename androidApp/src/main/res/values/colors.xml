@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <color name="window_background">#FFF2EFE9</color>
-    <color name="ic_launcher_background">#FF0B57D0</color>
+    <!-- The Pubky teal, the seed of the app's colour scheme (ui/Theme.kt). -->
+    <color name="ic_launcher_background">#FF00897B</color>
 </resources>

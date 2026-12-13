@@ -25,6 +25,7 @@ import org.maplibre.compose.map.MapState
 import org.maplibre.compose.map.StyleLoadState
 import org.maplibre.compose.sources.VectorSource
 import org.maplibre.compose.sources.getBaseSource
+import to.pubky.maps.ui.MapColors
 
 /**
  * Draws the base map's points of interest from lower zooms ([poiDensityEdits], [shortbreadPoiEdits]) each time a style is in
@@ -72,12 +73,6 @@ private suspend fun MapState.drawPoisSooner() {
     }
 }
 
-/** The names of the points of interest the map adds ([AddedBasePois]): Liberty's grey and blue on a light map, lighter ones on a dark one. */
-private val AddedPoiName = Color(0xFF666666)
-private val AddedPoiNameDark = Color(0xFF9E9E9E)
-private val AddedStationName = Color(0xFF2E5A80)
-private val AddedStationNameDark = Color(0xFF8AB4D8)
-
 /**
  * The base map's points of interest drawn by the map ([addedPoiLayers]) where its style draws none
  * ([PoiBase.addedPois], OpenFreeMap's dark style), in the style's own font ([PoiBase.font]; no
@@ -112,10 +107,10 @@ private fun AddedPoiLayers(
     for (layer in addedPoiLayers) {
         val nameColor =
             when {
-                layer.beside && dark -> AddedStationNameDark
-                layer.beside -> AddedStationName
-                dark -> AddedPoiNameDark
-                else -> AddedPoiName
+                layer.beside && dark -> MapColors.StationNameDark
+                layer.beside -> MapColors.StationNameLight
+                dark -> MapColors.PoiNameDark
+                else -> MapColors.PoiNameLight
             }
         SymbolLayer(
             id = layer.id,
@@ -132,7 +127,7 @@ private fun AddedPoiLayers(
             textSize = const(12.sp),
             textMaxWidth = const(9.em),
             textColor = const(nameColor),
-            textHaloColor = const(if (dark) Color(0xFF0C0C0C) else Color.White),
+            textHaloColor = const(if (dark) MapColors.PoiNameHaloDark else MapColors.NameHaloLight),
             textHaloWidth = const(1.dp),
             textHaloBlur = const(0.5.dp),
             textAnchor = const(if (layer.beside) SymbolAnchor.Left else SymbolAnchor.Top),

@@ -28,7 +28,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SnackbarHost
@@ -94,8 +93,10 @@ import to.pubky.maps.search.recentsFor
 import to.pubky.maps.search.statusLine
 import to.pubky.maps.status.ServicePart
 import to.pubky.maps.ui.AppIcons
+import to.pubky.maps.ui.Elevation
 import to.pubky.maps.ui.MapSurfaces
 import to.pubky.maps.ui.NoteWithAction
+import to.pubky.maps.ui.Space
 import to.pubky.maps.ui.SystemBack
 import to.pubky.maps.ui.rememberSafeLinkOpener
 
@@ -295,7 +296,7 @@ fun MapScreen(
                         .widthIn(max = 480.dp)
                         .onSizeChanged { bannersHeight = with(density) { it.height.toDp() } },
                 horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(Space.sm),
             ) {
                 if (mapUnavailable) {
                     MapUnavailableNotice(onRetry = onRetryMap, modifier = Modifier.underSheet(unavailableCovered) { unavailableTop = it })
@@ -319,7 +320,7 @@ fun MapScreen(
                 placePage.panel(
                     Modifier
                         .align(Alignment.TopStart)
-                        .padding(top = TopControlSize + 8.dp)
+                        .padding(top = TopControlSize + Space.sm)
                         .width(SidePanelWidth)
                         .height(maxHeight - TopControlSize - 8.dp),
                 )
@@ -329,13 +330,13 @@ fun MapScreen(
                     modifier =
                         Modifier
                             .align(Alignment.TopStart)
-                            .padding(top = TopControlSize + 8.dp)
+                            .padding(top = TopControlSize + Space.sm)
                             .width(SidePanelWidth)
                             .heightIn(max = maxHeight - TopControlSize - 8.dp - BottomControlsHeight - MapControlMargin),
-                    shape = RoundedCornerShape(16.dp),
-                    color = MaterialTheme.colorScheme.surface,
+                    shape = MaterialTheme.shapes.extraLarge,
+                    color = MapSurfaces.sheet,
                     border = MapSurfaces.edge,
-                    shadowElevation = 3.dp,
+                    shadowElevation = Elevation.raised,
                 ) {
                     SearchList(
                         search.state,
@@ -391,7 +392,7 @@ fun MapScreen(
                 sheetModifier = reportsSheetTop,
                 rest = resultsSheetRest(search.state, search.recents),
                 above = {
-                    Box(Modifier.padding(horizontal = MapControlMargin).padding(bottom = 8.dp)) {
+                    Box(Modifier.padding(horizontal = MapControlMargin).padding(bottom = Space.sm)) {
                         BottomControls(attribution, onMyLocation, snackbarHostState)
                     }
                 },
@@ -421,7 +422,7 @@ fun MapScreen(
                 onMapBottom = { bottom -> report(DpRect(0.dp, roomTop, screenWidth, bottom)) },
                 controls = {
                     if (!placePage.full) {
-                        Box(Modifier.padding(horizontal = MapControlMargin).padding(bottom = 8.dp)) {
+                        Box(Modifier.padding(horizontal = MapControlMargin).padding(bottom = Space.sm)) {
                             BottomControls(attribution, onMyLocation, snackbarHostState, snackbars = false)
                         }
                     }
@@ -448,7 +449,7 @@ fun MapScreen(
                         .consumeWindowInsets(WindowInsets.safeDrawing.only(WindowInsetsSides.End))
                         .width(SidePanelWidth + MapControlMargin * 2),
                     hint = startSearch.hint,
-                    shadowElevation = 3.dp,
+                    shadowElevation = Elevation.raised,
                 )
             } else {
                 SearchPage(startSearch.search, hint = startSearch.hint)
@@ -595,7 +596,7 @@ private fun BottomControls(
                 size = TopControlSize,
                 tinted = layers.streetPhotos,
                 stateDescription = if (layers.streetPhotos) "Street-level photos on" else null,
-                modifier = Modifier.align(Alignment.End).padding(end = 4.dp, bottom = MapControlMargin),
+                modifier = Modifier.align(Alignment.End).padding(end = Space.xs, bottom = MapControlMargin),
             )
         }
         MapButton(
@@ -606,7 +607,7 @@ private fun BottomControls(
             tinted = true,
             modifier = Modifier.align(Alignment.End).then(myLocationModifier),
         )
-        AttributionBar(links = attribution, modifier = Modifier.padding(top = 8.dp, start = creditsStart))
+        AttributionBar(links = attribution, modifier = Modifier.padding(top = Space.sm, start = creditsStart))
     }
 }
 
@@ -633,7 +634,7 @@ private fun GuidanceOverlay(
     ) {
         val wide = maxWidth >= SidePanelMinWidth
         val width = if (wide) Modifier.width(SidePanelWidth) else Modifier.fillMaxWidth()
-        Column(Modifier.align(Alignment.TopStart).then(width), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Column(Modifier.align(Alignment.TopStart).then(width), verticalArrangement = Arrangement.spacedBy(Space.sm)) {
             GuidanceBanner(guidance)
             if (missing.isNotEmpty()) DegradedBanner(missing)
         }
@@ -643,7 +644,7 @@ private fun GuidanceOverlay(
                 modifier = Modifier.align(Alignment.CenterHorizontally).padding(bottom = MapControlMargin),
             )
             GuidanceBar(guidance.copy(credits = creditsBesideMap(guidance.credits, attribution)), width)
-            AttributionBar(links = attribution, modifier = Modifier.padding(top = 8.dp))
+            AttributionBar(links = attribution, modifier = Modifier.padding(top = Space.sm))
         }
     }
 }
@@ -670,7 +671,7 @@ private fun SearchPage(
     search: MapSearch,
     modifier: Modifier = Modifier.fillMaxSize(),
     hint: String = SEARCH_HINT,
-    shadowElevation: Dp = 0.dp,
+    shadowElevation: Dp = Elevation.none,
 ) {
     Surface(modifier, color = MaterialTheme.colorScheme.surface, shadowElevation = shadowElevation) {
         Column(Modifier.windowInsetsPadding(WindowInsets.safeDrawing)) {
@@ -715,7 +716,7 @@ private fun MapButton(
             color = MapSurfaces.control,
             border = MapSurfaces.edge,
             contentColor = if (tinted) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-            shadowElevation = 3.dp,
+            shadowElevation = Elevation.raised,
         ) {
             Box(contentAlignment = Alignment.Center) {
                 Icon(icon, contentDescription = contentDescription)
@@ -753,7 +754,7 @@ internal fun AttributionBar(
         }
     Surface(
         modifier = modifier,
-        shape = RoundedCornerShape(4.dp),
+        shape = MaterialTheme.shapes.extraSmall,
         color = MaterialTheme.colorScheme.surface.copy(alpha = 0.75f),
     ) {
         Text(
@@ -777,10 +778,10 @@ private fun MapUnavailableNotice(
 ) {
     Surface(
         modifier = modifier,
-        shape = RoundedCornerShape(12.dp),
+        shape = MaterialTheme.shapes.large,
         color = MapSurfaces.notice,
         border = MapSurfaces.edge,
-        shadowElevation = 3.dp,
+        shadowElevation = Elevation.raised,
     ) {
         NoteWithAction(
             note = {
@@ -790,11 +791,11 @@ private fun MapUnavailableNotice(
                 Text(
                     text = "The map could not load. Check your connection.",
                     style = MaterialTheme.typography.bodyMedium,
-                    modifier = Modifier.padding(top = 8.dp, bottom = 8.dp, end = 8.dp),
+                    modifier = Modifier.padding(top = Space.sm, bottom = Space.sm, end = Space.sm),
                 )
             },
             action = { TextButton(onClick = onRetry) { Text("Retry") } },
-            modifier = Modifier.padding(start = 16.dp, end = 8.dp, top = 4.dp, bottom = 4.dp),
+            modifier = Modifier.padding(start = Space.lg, end = Space.sm, top = Space.xs, bottom = Space.xs),
         )
     }
 }

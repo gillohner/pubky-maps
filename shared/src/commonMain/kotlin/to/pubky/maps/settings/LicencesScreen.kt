@@ -2,9 +2,6 @@ package to.pubky.maps.settings
 
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.spring
-import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
@@ -20,7 +17,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyItemScope
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -67,8 +63,10 @@ import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonObject
+import to.pubky.maps.ui.Motion
 import to.pubky.maps.ui.PageColumnBox
 import to.pubky.maps.ui.PageWidth
+import to.pubky.maps.ui.pillShape
 import kotlin.math.max
 
 /** Reads the licence list with [loadLicences] off the main thread, then shows [LicencesScreen]. */
@@ -179,7 +177,7 @@ private fun LazyItemScope.LicenceRow(
         } else {
             colors.rowBackground.takeOrElse { Color.Transparent }
         },
-        animationSpec = tween(durationMillis = 200),
+        animationSpec = Motion.effects(),
         label = "licenceRowBackground",
     )
     Column(Modifier.animateItem().fillMaxWidth().drawBehind { drawRect(background) }) {
@@ -216,7 +214,7 @@ private fun LazyItemScope.LicenceRow(
             }
         }
         // AboutLibraries' own unfolding: no bounce, a little slower than the default.
-        val unfold = spring<IntSize>(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessMediumLow)
+        val unfold = Motion.spatialFast<IntSize>()
         AnimatedVisibility(visible = expanded, enter = expandVertically(unfold), exit = shrinkVertically(unfold)) {
             LicenceLinks(library, style, onLicenceText)
         }
@@ -295,7 +293,7 @@ private fun LicenceBadge(
                         .size.height
                         .toDp()
                 }
-            RoundedCornerShape((oneLine + BADGE_PADDING * 2) / 2)
+            pillShape(oneLine + BADGE_PADDING * 2)
         }
     Box(
         Modifier

@@ -14,7 +14,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -51,9 +50,9 @@ import to.pubky.maps.ui.AppIcons
 import to.pubky.maps.ui.PageBar
 import to.pubky.maps.ui.PageColumnBox
 import to.pubky.maps.ui.PageWidth
+import to.pubky.maps.ui.Space
 import to.pubky.maps.ui.rememberSafeLinkOpener
 import to.pubky.maps.write.ROW_LINES
-import to.pubky.maps.write.WriteIcons
 import to.pubky.maps.write.placeText
 
 // Where people get Pubky Ring: links to open, not servers the app talks to.
@@ -140,9 +139,9 @@ fun AccountScreen(
 @Composable
 private fun Loading() {
     Row(
-        Modifier.padding(horizontal = PageMargin, vertical = 24.dp),
+        Modifier.padding(horizontal = PageMargin, vertical = Space.xl),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(16.dp),
+        horizontalArrangement = Arrangement.spacedBy(Space.lg),
     ) {
         CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 3.dp)
         Text("Signing you in…", style = MaterialTheme.typography.bodyLarge)
@@ -158,8 +157,8 @@ private fun SignedOut(
     Column(
         Modifier
             .fillMaxWidth()
-            .padding(horizontal = PageMargin, vertical = 16.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp),
+            .padding(horizontal = PageMargin, vertical = Space.lg),
+        verticalArrangement = Arrangement.spacedBy(Space.lg),
     ) {
         reason?.let { Text(it, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary) }
         Text("Sign in with Pubky", style = MaterialTheme.typography.headlineSmall)
@@ -192,8 +191,8 @@ private fun SigningIn(
     Column(
         Modifier
             .fillMaxWidth()
-            .padding(horizontal = PageMargin, vertical = 16.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp),
+            .padding(horizontal = PageMargin, vertical = Space.lg),
+        verticalArrangement = Arrangement.spacedBy(Space.lg),
     ) {
         Text("Approve in Pubky Ring", style = MaterialTheme.typography.headlineSmall)
         when {
@@ -237,7 +236,7 @@ private fun SigningIn(
 
 @Composable
 private fun Waiting(text: String) {
-    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.md)) {
         CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
         Text(text, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
@@ -250,13 +249,13 @@ private fun SignInQrCode(
     modifier: Modifier = Modifier,
 ) {
     val painter = rememberQrCodePainter(link)
-    Surface(modifier = modifier, shape = RoundedCornerShape(12.dp), color = Color.White) {
+    Surface(modifier = modifier, shape = MaterialTheme.shapes.medium, color = Color.White) {
         Image(
             painter = painter,
             contentDescription = "QR code of the sign-in link",
             modifier =
                 Modifier
-                    .padding(16.dp)
+                    .padding(Space.lg)
                     .size(240.dp),
         )
     }
@@ -265,9 +264,9 @@ private fun SignInQrCode(
 @Composable
 private fun GetRing() {
     val openLink = rememberSafeLinkOpener()
-    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+    Column(verticalArrangement = Arrangement.spacedBy(Space.xs)) {
         Text("Get Pubky Ring", style = MaterialTheme.typography.titleSmall)
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(Space.sm)) {
             OutlinedButton(onClick = { openLink(RING_PLAY_URL) }) { Text("Google Play") }
             OutlinedButton(onClick = { openLink(RING_APP_STORE_URL) }) { Text("App Store") }
             OutlinedButton(onClick = { openLink(RING_GITHUB_URL) }) { Text("GitHub") }
@@ -321,13 +320,13 @@ private fun SignedIn(
         },
     )
     ConnectionLine(state)
-    HorizontalDivider(Modifier.padding(vertical = 8.dp))
+    HorizontalDivider(Modifier.padding(vertical = Space.sm))
     ItemSection(
         title = "Your tags",
         count = state.cached.tags.size,
         empty = "No tags yet.",
         items = tags,
-        icon = WriteIcons.Tag,
+        icon = AppIcons.Tag,
         onOpen = openPlace,
     )
     ItemSection(
@@ -335,13 +334,13 @@ private fun SignedIn(
         count = state.cached.bookmarks.size,
         empty = "No bookmarks yet.",
         items = saved,
-        icon = WriteIcons.Bookmark,
+        icon = AppIcons.Bookmark,
         onOpen = openPlace,
     )
     OutlinedButton(
         onClick = { confirmSignOut = true },
         enabled = !state.signingOut,
-        modifier = Modifier.padding(horizontal = PageMargin, vertical = 16.dp),
+        modifier = Modifier.padding(horizontal = PageMargin, vertical = Space.lg),
     ) { Text("Sign out") }
     if (confirmSignOut) {
         AlertDialog(
@@ -396,7 +395,7 @@ private fun ConnectionLine(state: AccountState.SignedIn) {
     Row(
         Modifier.padding(horizontal = PageMargin),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        horizontalArrangement = Arrangement.spacedBy(Space.sm),
     ) {
         if (offline) Icon(AppIcons.CloudOff, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
         Text(text, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -430,7 +429,7 @@ private fun ItemSection(
         color = MaterialTheme.colorScheme.primary,
         modifier =
             Modifier
-                .padding(start = PageMargin, end = PageMargin, top = 16.dp, bottom = 4.dp)
+                .padding(start = PageMargin, end = PageMargin, top = Space.lg, bottom = Space.xs)
                 .semantics { heading() },
     )
     if (items.isEmpty()) {
@@ -454,7 +453,7 @@ private fun Paragraph(text: String) {
         text,
         style = MaterialTheme.typography.bodyMedium,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
-        modifier = Modifier.padding(horizontal = PageMargin, vertical = 8.dp),
+        modifier = Modifier.padding(horizontal = PageMargin, vertical = Space.sm),
     )
 }
 

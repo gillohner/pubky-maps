@@ -1032,7 +1032,7 @@ class DirectionsControllerTest {
                 GuidanceText(
                     "No new route",
                     "Can't reach the routing server. Check your connection.",
-                    GuidanceIcon.Other,
+                    GuidanceIcon.OffRoute,
                     routeAgain = true,
                 ),
                 guidanceText(d, "K"),
