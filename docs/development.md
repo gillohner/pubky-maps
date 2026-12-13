@@ -62,8 +62,10 @@ connected, `./gradlew :androidApp:generateDirectReleaseBaselineProfile` does the
 
 `./gradlew check` fails when the Baseline Profile or the startup profile of the direct or the store
 release build has no rule for `MainActivity` (`checkReleaseProfiles`): the libraries' rules alone
-would still make a profile. It also compiles the generator; the generator finds the map by "Show my
-location", Settings by its button and "What is stored online", so renaming those needs it changed too.
+would still make a profile. It also compiles the generator and both benchmarks; the
+generator finds the map by "Show my location", Settings by its button and "What is stored online",
+so renaming those needs it changed too, and a change to what the start runs needs the profile
+renewed.
 Only the `direct` task generates: `generateStoreReleaseBaselineProfile` and `generateBaselineProfile`
 fail, as the generator has no store variant.
 
@@ -79,9 +81,12 @@ The emulator draws with a software GPU and the tiles come over the network, so t
 a phone and only comparable with each other; nothing fails on a slow start (the emulator smoke test
 holds the start-time budget). The profile run fails when the APK ships no Baseline Profile. The trace
 ends the fully drawn time with the window's next frame after the app's report, so the app asks for
-one (`MapDrawnReport.kt`); the map itself draws on its own thread. With a
-device connected, `./gradlew :baselineprofile:connectedDirectBenchmarkReleaseAndroidTest` runs it locally (on an
-emulator with `-Pandroid.testInstrumentationRunnerArguments.androidx.benchmark.suppressErrors=EMULATOR`).
+one (`MapDrawnReport.kt`); the map itself draws on its own thread. With a device or an emulator
+connected, `./gradlew :baselineprofile:connectedDirectBenchmarkReleaseAndroidTest
+-Pandroid.testInstrumentationRunnerArguments.class=to.pubky.maps.baselineprofile.StartupBenchmark`
+runs it locally; the module tells Macrobenchmark to accept an emulator. The workflow runs only this
+class: the frame timing benchmark in the same module needs the fixture servers of
+[Frame timing in CI](#frame-timing-in-ci).
 
 ### Compiler warnings
 
@@ -110,6 +115,7 @@ Every CI run also uploads the debug APK as an artifact (`pubky-maps-debug-apk`).
 | Host tests | `shared/src/androidHostTest` | Android-side code and real calls into the Rust core (they load a build of the core for this machine) |
 | Screenshot tests (Roborazzi) | `androidApp/src/test` | Screens |
 | Emulator tests | `scripts/ci/` | The real map, links, search, place pages, offline maps, sign-in, Synonym blocked, updates |
+| Frame timing | `baselineprofile/` (`FrameTimingBenchmark`), `scripts/ci/frame-timing.sh` | How long the frames of the app's main paths take on the shrunk build |
 | Rust tests | `core/` | The core and `map-links`; see the core READMEs |
 
 Recorded server answers for search and place pages are in `shared/src/commonTest/fixtures/`,
@@ -337,11 +343,79 @@ and fails on one that blames our code.
 - MapLibre making its runtime (its native library's load) on the main thread counts as ours. The app
   makes it in the background as its map screen is created (`startMapRuntime`).
 
+## Frame timing in CI
+
+The `frame-timing` job of `.github/workflows/android.yml` measures how long the app's frames take
+on its main paths, and fails when a path got slower than its gate. It runs when the app, the core,
+CI or the benchmark changed.
+
+### What runs
+
+`FrameTimingBenchmark` (`:baselineprofile`, Macrobenchmark's `FrameTimingMetric`) runs each path 5
+times on the API 35 emulator, with animations on:
+
+| Path | What it does |
+| --- | --- |
+| `mapPan` | 6 swipes over the idle map, then a pinch out and in. The map draws itself on its own thread, so a pan alone gives the app next to no frames; a zoom shows the scale bar |
+| `placeSheet` | Opens a place from its link, drags its sheet to each stop, closes it |
+| `searchOpen` | Opens search, types "kunsthaus", shows the results on the map, drags their sheet, goes back |
+| `routePlan` | Directions to a place, each mode, the steps, Start, 10 s of guidance along a moving GPS, End |
+| `settingsLists` | Settings, a scroll down and up, Offline maps, back twice |
+| `notices` | A search no server answers, shown on the map, so it says "Search is offline"; leaving search takes the notice away; twice |
+
+- **The build** is `benchmarkRelease`, which the `androidx.baselineprofile` plugin makes from the
+  release build: shrunk by R8, not debuggable, profileable, with the committed Baseline Profile
+  compiled in as an app store does at install. It is never published.
+- **The servers** are the emulator tests' fixture servers on the runner, reached through
+  `adb reverse`, so the benchmark asks no public server: the offline test's tiny map styles, the
+  search test's Photon and Pinakes, the place test's Pinakes, Nexus and Valhalla. For `notices`, the
+  search fixtures answer no search that starts with "offline" (`search_fixture_server.py`). The
+  runner moves the emulator's GPS along the fixture route the whole time
+  (`scripts/ci/frame_timing_gps.py`).
+- **The settings.** `run-as` cannot write into a build that is not debuggable. Before each start the
+  benchmark sends one broadcast to `BenchmarkSetupReceiver`, which exists only in the
+  `benchmarkRelease` source set (`androidApp/src/benchmarkRelease/`). It writes the settings file
+  (the server lists) and the map's last view (Zürich) from the broadcast's extras; the benchmark
+  then stops the process, so the start reads them.
+
+`scripts/ci/frame-timing.sh` starts the servers and the GPS, runs
+`./gradlew :baselineprofile:connectedDirectBenchmarkReleaseAndroidTest` for `FrameTimingBenchmark`
+only, and hands the result file to `scripts/ci/frame_timing.py`. The helpers it shares with the
+generator and `StartupBenchmark` are in `baselineprofile/.../StartSteps.kt`.
+
+### The numbers
+
+`frame_timing.py` reads every frame's `frameDurationCpuMs` (the UI and render threads' time for the
+frame) of each iteration, leaves the first iteration out as warm-up, and writes P50, P90, P99, the
+longest frame and the frame count per path into the job summary, beside the path's baseline. The
+result file (`benchmarkData.json`), the fixture servers' request logs and the test report are in the
+artifact `frame-timing-api35`.
+
+- **Baseline.** `scripts/ci/frame-timing-baseline.json` holds, per path, the median P50, P90 and P99
+  of three runs of one commit, and the spread of P90 and of P99 (the highest minus the lowest of the
+  three). To record it again, run the job three times on one commit, download each run's
+  `benchmarkData.json` and run
+  `python3 -I scripts/ci/frame_timing.py --baseline <run 1> <run 2> <run 3>`.
+- **Gate.** A path's P99 is at most 32 ms (two frames of a 60 Hz screen) plus its baseline's P99
+  spread, the spread counting for 4 ms at most. A path whose baseline P99 is already over 32 ms must
+  instead not get worse at P90 and P99 by more than that value's spread, not capped, or 10 % of the
+  baseline if that is larger. On CI's emulator every path is over 32 ms today, with spreads of 8 to
+  208 ms. A path without a baseline is reported, not gated. The longest frame is never gated: the
+  emulator stalls single frames.
+- **Limits.** An emulator's numbers are not a phone's: they compare one change with the last on the
+  same emulator. MapLibre draws the map on its own thread, so the time to draw a camera move, a
+  route line or the pins is not in these numbers; the emulator tests' screenshots cover those.
+
+The paths find the app's controls by their texts and labels ("Search here", "Directions", "Start",
+"Show my location", …), as the emulator tests do: a change that renames or moves one changes its
+path in `FrameTimingBenchmark` in the same pull request. `scripts/ci/frame-timing-check.py` checks
+`frame_timing.py` and the GPS replay on made-up results.
+
 ## CI behaviour
 
 | Workflow | Runs | Checks |
 | --- | --- | --- |
-| `android.yml` | Every branch push and pull requests from forks | Build, `check`, screenshots, emulator tests |
+| `android.yml` | Every branch push and pull requests from forks | Build, `check`, screenshots, emulator tests, frame timing |
 | `core.yml` | Changes to `core/`, `Cargo.*`, the core scripts or the workflow | `cargo fmt`, `clippy`, `cargo test` |
 | `advisories.yml` | Changes to the crate graph or `deny.toml`, and every Monday on main | `cargo deny` advisories |
 | `gradle-advisories.yml` | Dependency changes, and every Monday on main | OSV advisories of shipped Maven libraries |
@@ -355,7 +429,8 @@ only on a run that tested main's current head. Use "Re-run all jobs" otherwise; 
 jobs" keeps the old main.
 
 The `changes` job also picks which jobs a change needs: the Synonym-blocked test runs when the app,
-the core or CI changed, and the update probe when the updater or the release changed.
+the core or CI changed, frame timing then or when `baselineprofile/` changed, and the update probe
+when the updater or the release changed.
 
 ## Releases
 

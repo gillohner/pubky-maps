@@ -3,8 +3,10 @@
 Status: Draft.
 
 This is the spec for the redesign of Pubky Maps. It is built in seven slices, one pull request
-each (two for the first), in the order of [Slices](#slices). Each slice moves the behaviour it
-builds into the matching `docs/features/*.md`; this file then keeps only what is still to build.
+each, in the order of [Slices](#slices). Each slice moves the behaviour it builds into the matching
+`docs/features/*.md`; this file then keeps only what is still to build. The first slice is built:
+the tokens are in [Look and motion](../features/theme.md), the frame timing in
+[Frame timing in CI](../development.md#frame-timing-in-ci).
 
 Paths are under `shared/src/commonMain/kotlin/to/pubky/maps/` unless they start with another folder.
 Sizes are in dp, on a phone in portrait (412 x 915) unless a wide screen is named. A wide screen is
@@ -37,17 +39,13 @@ and the code.
 The idle map is already sparse. The clutter is in the states that add to it:
 
 - **Nothing is animated.** Outside the two sheets, the licence list and a dragged server row, every
-  notice, card, panel and overlay appears in one frame. No camera move sets a duration, and no code
-  reads Android's "Remove animations".
+  notice, card, panel and overlay appears in one frame. No camera move sets a duration, and no
+  screen asks whether Android's "Remove animations" is on.
 - **Two sheet components.** The results sheet (`map/ResultsSheet.kt`, `AnchoredDraggableState`,
-  24 dp handle, 3 dp shadow) and the place sheet (`place/PlaceSheet.kt`, `Animatable`, 20 dp handle,
-  6 dp shadow). The map does not follow either.
-- **A theme of four colours.** `ui/Theme.kt` sets the primary roles to blue; every other role is
-  Material's violet default, so buttons are blue on pink-white sheets. The Pubky teal (`#00897B`) is
-  only a map constant.
-- **Many values for one thing.** 10 corner radii (2 of 53 uses go through `MaterialTheme.shapes`),
-  8 container fills over the map, 8 section-title styles, 5 badge styles, 3 page widths, row text
-  that starts at 5 different x positions, 34 colour literals outside the theme.
+  24 dp handle) and the place sheet (`place/PlaceSheet.kt`, `Animatable`, 20 dp handle). The map
+  does not follow either.
+- **Many values for one thing.** 8 section-title styles, 5 badge styles, 3 page widths, row text
+  that starts at 5 different x positions, and spacings off the grid (2, 6 and 10 dp).
 - **Things said more than once.** Credits twice on the results, directions and guidance screens; two
   Close buttons and two share icons in the directions sheet; a routing failure said twice during
   guidance; an update announced by a dot, a snackbar and a card.
@@ -78,7 +76,7 @@ the update dot as today.
 An assistive service is on when touch exploration is on (TalkBack), or an enabled accessibility
 service can perform gestures (Switch Access, Voice Access:
 `AccessibilityServiceInfo.CAPABILITY_CAN_PERFORM_GESTURES`). A password manager's service does not
-count. One `rememberAssistiveService()` in `ui/` answers it.
+count. `rememberAssistiveService()` in `ui/` answers it (built).
 
 ### When controls fade and hide
 
@@ -159,144 +157,32 @@ announces it when it opens.
 
 ## Tokens
 
-Slice 1b puts these in `ui/Theme.kt` (colours, shapes), `ui/Tokens.kt` (spacing, sizes) and
-`ui/Motion.kt`. After it, UI code holds no colour, radius or duration literal.
+The colour scheme, the containers and shadows, the corner shapes, the spacing steps, the type
+roles, the icon set and the motion tokens are built: [Look and motion](../features/theme.md) lists
+them with their uses, and `ThemeLiteralsTest` keeps colour and corner literals out of the screens.
+What a slice still does with them on the screens it rebuilds:
 
-### Spacing and sizes
-
-| Token | dp | Use |
-| --- | --- | --- |
-| `Space.xs` | 4 | Icon to its label's baseline gap, chip inner gaps |
-| `Space.sm` | 8 | Between a control and the next element, between chips |
-| `Space.md` | 12 | Between stacked map buttons, inside chips |
-| `Space.lg` | 16 | Screen margin, list row padding, inside cards and sheets |
-| `Space.xl` | 24 | Over a section title |
-| `Space.xxl` | 32 | Between groups on an empty or intro page |
-| Touch target | 48 at least | Everything tappable. This includes the credits chip, the sheet handle and the "Add tag" pill, which are under 48 today |
-| Page width | 720; 640 | Full pages on a wide screen; write pages, as today |
-
-Today 88 % of spacing literals are already 4, 8, 12, 16 or 24. The others move up: 2 to 4, 6 to 8,
-10 to 12.
-
-### Corner radii
-
-Material 3's shapes, always through `MaterialTheme.shapes`.
-
-| Shape | dp | Use |
-| --- | --- | --- |
-| `extraSmall` | 4 | The area picker's frame, chart marks |
-| `small` | 8 | Tag pills, badges, chips |
-| `medium` | 12 | Photos and cards inside a sheet or page |
-| `large` | 16 | Cards that float over the map (guidance banner and bar, picker card) |
-| `extraLarge` | 28 | Sheets (top corners), the side panel, dialogs |
-| full | pill | Search bar, round buttons, buttons, the notice chip, the credits chip |
-
-### Type
-
-Material 3's type scale in the system font (Roboto on most phones): no font file in the APK, and
-every script the map shows is covered. No text sets a size or a weight of its own.
-
-| Role | sp | Use |
-| --- | --- | --- |
-| `headlineSmall` | 24 | Guidance's distance ("150 m") |
-| `titleLarge` | 22 | A place's name, a route's time and length, page titles |
-| `titleMedium` | 16 | Section titles inside a sheet or page (today 22 sp SemiBold), card titles, guidance's street |
-| `titleSmall` | 14 | List section titles, in `primary` |
-| `bodyLarge` | 16 | List headlines, the search field, Post text |
-| `bodyMedium` | 14 | Supporting lines, the notice chip, descriptions |
-| `bodySmall` | 12 | Dates, step distances, counters |
-| `labelLarge` | 14 | Buttons, chips |
-| `labelMedium` | 12 | Badges, a row's distance |
-| `labelSmall` | 11 | The credits chip |
-
-### Elevation and containers
-
-| Level | Light | Dark | Use |
-| --- | --- | --- | --- |
-| Page | `surface`, no shadow | `surface` | Full pages |
-| Over the map | `surfaceContainerLowest`, 3 dp shadow | `surfaceContainerHigh`, 1 dp `outlineVariant` edge, no shadow | Search bar, round buttons, floating cards |
-| Sheet and side panel | `surfaceContainerLow`, 3 dp shadow | `surfaceContainerLow`; the side panel has the edge | Every sheet |
-| Inside a sheet | `surfaceContainerHigh`, no shadow | the same | Cards, the step preview. Skeleton bars are `surfaceContainerHighest`, so they show inside a card too |
-| Notice chip | `surfaceContainerHighest`; `errorContainer` when the map cannot load; `primaryContainer` for the download chip | the same, with the edge | [Notices](#notices) |
-| Selected | `secondaryContainer` | the same | Picked chips, rows, mode tabs |
-
-Shadows are 0 or 3 dp; only a row being dragged has 6 dp. The dark edge is the rule of
-[UI and UX decisions](../decisions/ui-ux.md#dark-theme), kept.
-
-### Colour
-
-A full Material 3 scheme from the Pubky teal `#00897B` (hue 185, chroma 42 in HCT). The surfaces are
-neutral greys with a trace of teal (chroma 4), so the map stays the most colourful thing on screen.
-
-| Role | Light | Dark | Use |
-| --- | --- | --- | --- |
-| `primary` / `onPrimary` | `#006B5F` / `#FFFFFF` | `#70D8C8` / `#003731` | Filled buttons, links, section titles, the guidance banner |
-| `primaryContainer` / on | `#BCECE2` / `#00201C` | `#204E47` / `#BCECE2` | The update card, the download chip |
-| `secondary` / `onSecondary` | `#4A635E` / `#FFFFFF` | `#B1CCC6` / `#1C3531` | |
-| `secondaryContainer` / on | `#CCE8E2` / `#06201C` | `#334B47` / `#CCE8E2` | Selected chips, rows and tabs, tonal buttons, badges |
-| `tertiary` / `onTertiary` | `#456179` / `#FFFFFF` | `#ADCAE5` / `#143349` | |
-| `tertiaryContainer` / on | `#CBE6FF` / `#001E31` | `#2D4A60` / `#CBE6FF` | The "Public" badge |
-| `error` / `onError` | `#BA1A1A` / `#FFFFFF` | `#FFB4AB` / `#690005` | Errors, "Closed" |
-| `errorContainer` / on | `#FFDAD6` / `#410002` | `#93000A` / `#FFDAD6` | The "map could not load" notice |
-| `surface` / `onSurface` | `#F7FAF8` / `#191C1B` | `#101413` / `#E0E3E1` | Pages and text. `background` / `onBackground` are the same |
-| `surfaceVariant` / `onSurfaceVariant` | `#DAE5E1` / `#3F4946` | `#3F4946` / `#BEC9C5` | Supporting text, icons |
-| `surfaceDim` / `surfaceBright` | `#D8DBD9` / `#F7FAF8` | `#101413` / `#363A39` | |
-| `surfaceContainerLowest` | `#FFFFFF` | `#0B0F0E` | |
-| `surfaceContainerLow` | `#F2F4F2` | `#191C1B` | |
-| `surfaceContainer` | `#ECEEEC` | `#1D201F` | |
-| `surfaceContainerHigh` | `#E6E9E7` | `#272B2A` | |
-| `surfaceContainerHighest` | `#E0E3E1` | `#323534` | |
-| `outline` / `outlineVariant` | `#6F7976` / `#BEC9C5` | `#899390` / `#3F4946` | Field borders / hairlines and the dark edge |
-| `inverseSurface` / on / `inversePrimary` | `#2D3130` / `#EFF1EF` / `#70D8C8` | `#E0E3E1` / `#2D3130` / `#006B5F` | Snackbars and their action |
-| `surfaceTint`, `scrim` | `primary`, `#000000` | the same | |
-| `success` (the app's own) | `#066026` | `#88D990` | "Open" |
-
-Contrast (WCAG 2.1, computed for these values): `onSurface`, `onSurfaceVariant`, `primary`, `error`
-and `success` are at least 4.5:1 on `surface` and on every `surfaceContainer` role, and every "on"
-colour is at least 4.5:1 on its container, in light and dark. The lowest pairs are 4.97:1 (light
-`primary` on `surfaceContainerHighest`; dark `inversePrimary` on `inverseSurface`). `outline` is at
-least 3:1 on `surface` and every `surfaceContainer` role. This meets AA for text and for the borders
-that mark a control (a text field). The 1 dp dark edge uses `outlineVariant`, under 3:1: it only
-sets a floating control off from a dark map; the control's icon or text is what marks it. White on
-the seed `#00897B` is only 4.32:1, which is why `primary` is the darker `#006B5F`. Slice 1b adds a
-unit test that computes these pairs.
-
-What the map itself draws keeps its colours, in one file (`ui/MapColors.kt`): Pubky places teal
-`#00897B`, pins red `#D93025`, the route blue `#1A73E8`, Bookmarks `#7B1FA2`, tracks `#8E24AA`,
-street-level photos `#FF6F00`. The route stays blue so it reads apart from the teal Pubky places.
-
-### Icons
-
-Material Symbols Rounded (weight 400, optical size 24, unfilled; filled only for "on": a Bookmark
-set, My location following, a layer shown). Rounded, not Outlined, because its round ends match the
-round buttons, pills and 28 dp sheet corners, and it stays readable at the 18 sp label size. The
-icons stay hand-written vectors with no icon library, in one object (`ui/AppIcons.kt`; the four
-objects with 77 vectors and their duplicates merge). One icon has one meaning:
-
-| Icon | Only for |
-| --- | --- |
-| `close` | Close or dismiss. Clearing the search text is `cancel`; ending guidance is a button with the word "End" |
-| `share` | Share. The iOS-style share icon goes; "Share as GPX file" is a menu item |
-| `cloud_off` | Offline. The second offline icon in search goes |
-| `navigation` | Start and Re-centre. The off-route banner uses `wrong_location` |
+- **Spacing.** Every gap and padding comes from `Space`. Today 88 % of spacing literals are already
+  4, 8, 12, 16 or 24; the others move up: 2 to 4, 6 to 8, 10 to 12.
+- **Type.** No text sets a size or a weight of its own. Section titles inside a sheet or page are
+  `titleMedium` (today 22 sp SemiBold).
+- **Touch targets.** Everything tappable is at least `TouchTarget` (48 dp). This includes the
+  credits chip, the sheet handle and the "Add tag" pill, which are under 48 today.
+- **Page width.** Full pages on a wide screen are 720 wide, write pages 640, as today.
+- **Containers.** A notice chip is `surfaceContainerHighest`; `errorContainer` when the map cannot
+  load and `primaryContainer` for the download chip ([Notices](#notices)). The download chip and the
+  update card are `primaryContainer`.
+- **Icons.** A filled icon says "on": My location while the map follows you and a layer shown join
+  the Bookmark and the star. Ending guidance is a button with the word "End", without the cross.
+  "Share as GPX file" becomes a menu item.
 
 ## Motion
 
-Springs have the values of Material 3's standard motion scheme, written out in `ui/Motion.kt`.
-Material 3 1.4.0, which the pinned compose material3 1.9.0 builds on, keeps `MotionScheme` and
-`MaterialTheme.motionScheme` internal; they are public from Material 3 1.5.0, and `ui/Motion.kt`
-can read them once the app is on it.
-
-| Name in this spec | `ui/Motion.kt` | Spring | Feels like |
-| --- | --- | --- | --- |
-| spatial | `Motion.spatial` | damping 0.9, stiffness 700 | about 300 ms |
-| spatial fast | `Motion.spatialFast` | 0.9, 1400 | about 200 ms |
-| spatial slow | `Motion.spatialSlow` | 0.9, 300 | about 450 ms |
-| effects | `Motion.effects` | 1.0, 1600 | about 200 ms |
-| effects fast | `Motion.effectsFast` | 1.0, 3800 | about 100 ms |
-| sheet | `Motion.sheet` | 0.8, 380 | about 400 ms, 1.5 % overshoot |
-
-Spatial springs move and size things; effects springs fade and tint them.
+The springs and the camera animations are tokens in `ui/Motion.kt`
+([Look and motion](../features/theme.md#motion)): `Motion.spatial()` (about 300 ms),
+`spatialFast()` (200 ms), `spatialSlow()` (450 ms), `effects()` (200 ms), `effectsFast()` (100 ms)
+and `sheet()` (400 ms, the one that overshoots). Spatial springs move and size things; effects
+springs fade and tint them. No transition uses them yet; each slice builds its rows of this table.
 
 ### Transitions
 
@@ -306,7 +192,7 @@ Spatial springs move and size things; effects springs fade and tint them.
 | Map alone (tap on the map) | Search bar slides up by its height and fades: spatial. Buttons: effects | `AnimatedVisibility(slideInVertically + fadeIn)` |
 | Compass and scale bar | Fade: effects | maplibre-compose's `DisappearingCompassButton`, `DisappearingScaleBar(visibilityDuration = 1.5.seconds)` |
 | Sheet opens (place preview in) | Hidden → lowest or half: sheet spring. Content fades in over the first 64 dp | `AnchoredDraggableState.animateTo` |
-| Sheet settles after a drag | Sheet spring from the finger's speed | `AnchoredDraggableState.animateTo(stop, Motion.sheet)`, the stop picked by `ui/SheetFling.kt` (`AnchoredDraggableDefaults.flingBehavior` has no speed threshold of its own) |
+| Sheet settles after a drag | Sheet spring from the finger's speed | `AnchoredDraggableState.animateTo(stop, Motion.sheet())`, the stop picked by `ui/SheetFling.kt` (`AnchoredDraggableDefaults.flingBehavior` has no speed threshold of its own) |
 | A result row becomes the place sheet | The row's bounds grow into the sheet's header: spatial slow | `SharedTransitionLayout`, `Modifier.sharedBounds` |
 | A map pin becomes the place sheet | The place's pin grows from nothing to its size in 250 ms while the sheet opens. MapLibre draws the pin, so it cannot share bounds with Compose | `CircleLayer(radiusTransition = …)` |
 | Search opens | The search bar grows into the search page: spatial slow. The 8 category tiles fade and scale from 0.92, 20 ms apart | `SharedTransitionLayout` + `sharedBounds`; `Modifier.animateEnterExit` |
@@ -314,9 +200,9 @@ Spatial springs move and size things; effects springs fade and tint them.
 | Route panel in | The panel slides down from the top and fades in as the search bar fades out: spatial | `AnimatedContent(slideInVertically + fadeIn togetherWith fadeOut)` |
 | Route line draws in | Start to end in 600 ms, standard easing | `LineLayer(gradient = …)` on a source made with `GeoJsonOptions { lineMetrics = true }`, the gradient's stop driven by `Animatable` (a gradient has no transition of its own) |
 | Marker drops or scales in | Result pins fade in and settle 8 dp down into place in 200 ms; the picked result gets a ring that grows in 250 ms. A dropped pin grows in as a place's pin does | `SymbolLayer(iconOpacityTransition, iconTranslateTransition)`; `CircleLayer(radiusTransition)`. An icon's size is a layout property and has no transition, so no pin animates its icon size |
-| Camera to a place in view | 350 ms, easing (0.2, 0, 0, 1) | `mapState.animateCamera(update, CameraAnimation.Ease { duration = 350.milliseconds; easing = CubicBezier(0.2, 0.0, 0.0, 1.0) })` |
-| Camera to a place out of view | Fly: zooms out, moves, zooms in. 600 ms when the place is within three screens, 1200 ms beyond | `CameraAnimation.Fly { duration = … }` |
-| Camera to a fit (results, route, track, area) | 500 ms, the same easing | `animateCameraToBounds(…, CameraAnimation.Ease { … })` |
+| Camera to a place in view | 350 ms, easing (0.2, 0, 0, 1) | `mapState.animateCamera(update, Motion.cameraToPlace)` |
+| Camera to a place out of view | Fly: zooms out, moves, zooms in. 600 ms when the place is within three screens, 1200 ms beyond | `mapState.animateCamera(update, Motion.cameraFly(far))` |
+| Camera to a fit (results, route, track, area) | 500 ms, the same easing | `animateCameraToBounds(…, Motion.cameraToFit)` |
 | Notice chip in and out | In: fade and slide down 8 dp, effects. Out: effects fast. A changed text cross-fades and resizes | `AnimatedVisibility`; `AnimatedContent` with `SizeTransform` |
 | Snackbar | Material's own | `SnackbarHost` |
 | A list item expands (opening hours, steps, a licence) | Height: spatial fast. The chevron turns 180° | `AnimatedVisibility(expandVertically + fadeIn)`; `animateFloatAsState` |
@@ -328,8 +214,10 @@ Spatial springs move and size things; effects springs fade and tint them.
 Only the camera, a sheet, the two shared-bounds transitions and the route line take longer than
 300 ms.
 
-Loading: content with a known shape shows static skeleton bars in `surfaceContainerHighest` and
-cross-fades to the content (the place page's hours, card, Tags, Posts and photos; result rows;
+Loading: content with a known shape shows static skeleton bars in `MapSurfaces.skeleton`
+(`outlineVariant`, at least 1.32:1 on `surface` and every `surfaceContainer` role, so a bar shows
+inside a card too)
+and cross-fades to the content (the place page's hours, card, Tags, Posts and photos; result rows;
 departures). Skeletons do not shimmer. A spinner is only for a wait with no shape (signing in).
 
 `SharedTransitionLayout`, `sharedBounds`, `AnchoredDraggableState`, `animateItem` and `NavHost`'s
@@ -344,9 +232,9 @@ Android's "Remove animations" sets the animator duration scale to 0.
   ends on its first frame, the sheet's settle and the route line included.
 - maplibre-compose follows the same scale for camera animations and layer transitions: the camera
   jumps and pins show at full size.
-- Two rules are the app's own, through one `reducedMotion()` in `ui/Motion.kt` that reads
-  `MotionDurationScale`: controls do not fade when you move the map, and a tap on the map hides
-  nothing. A control that blinks in and out is worse than one that stays.
+- Two rules are the app's own, through `reducedMotion()` in `ui/Motion.kt`, which reads
+  `MotionDurationScale` (built, used by no screen yet): controls do not fade when you move the map,
+  and a tap on the map hides nothing. A control that blinks in and out is worse than one that stays.
 
 A test runs each animated screen with the scale at 0 and checks that one frame later it shows its
 end state; the emulator test does the same for a camera move.
@@ -490,39 +378,26 @@ A region's row is two lines, 72 high, with one control at its end:
 
 ## Slices
 
-Each slice is one pull request; the first is two. It records new reference screenshots for the
-screens it changes (phone and tablet, light and dark, and the largest font), adds tests for the
-behaviour, updates the feature docs and the emulator scripts in `scripts/ci/` that tap or read the
-changed texts, and gives in its description the numbers of its row in [Measuring](#measuring)
-(1a and 1b: every row).
+Each slice is one pull request. It records new reference screenshots for the screens it changes
+(phone and tablet, light and dark, and the largest font), adds tests for the behaviour, updates the
+feature docs, and gives in its description the numbers of its row in [Measuring](#measuring).
+
+A slice that renames or moves a control also changes, in the same pull request, everything that
+finds the app's controls by their texts and labels:
+
+- the emulator tests in `scripts/ci/` that tap or read them;
+- the frame timing paths (`FrameTimingBenchmark` in `baselineprofile/`);
+- the Baseline Profile generator (`BaselineProfileGenerator` in `baselineprofile/`, which finds
+  "Settings", "What is stored online" and "Show my location"). `check` only compiles it: after such
+  a change, and after any change to what the start runs (slices 2 and 6 at least), run the
+  `baseline-profile` workflow on the branch and commit the profile it makes
+  ([Baseline Profile](../development.md#baseline-profile)).
 
 ### 1. Theme tokens
 
-Two pull requests, in this order.
-
-**1a. Frame timing.** Files: the `:baselineprofile` module (`FrameTimingBenchmark`),
-`settings.gradle.kts`, `gradle/libs.versions.toml`, `androidApp/build.gradle.kts` and a
-`benchmarkRelease` source set, `scripts/ci/frame_timing.py`, `.github/workflows/android.yml`,
-`docs/development.md`.
-
-- Adds the harness of [Measuring](#measuring) and runs it on today's UI, unchanged.
-
-Checks: the job is green three times on the same commit; the baseline and spread columns of
-[Measuring](#measuring) are filled in.
-
-**1b. Tokens and icons.** Files: `ui/Theme.kt`, new `ui/Tokens.kt`, `ui/Motion.kt`,
-`ui/MapColors.kt`, `ui/AppIcons.kt` (merges `write/WriteIcons.kt`, `place/PlaceIcons.kt`,
-`routing/RoutingIcons.kt`), every file with a colour, radius or shadow literal.
-
-- Before: four blue roles on Material's violet defaults; 34 colour literals, 10 radii.
-  After: the scheme, shapes and tokens above; Rounded icons; map colours in one file.
-- Before: no motion tokens, nothing reads "Remove animations". After: `ui/Motion.kt` with the
-  springs, the camera animations, `reducedMotion()` and `rememberAssistiveService()`. No transition
-  yet.
-
-Checks: every reference screenshot recorded again and looked at. A unit test computes the contrast
-pairs. A check fails the build on `Color(0x` outside `ui/Theme.kt` and `ui/MapColors.kt`, and on
-`RoundedCornerShape(` outside `ui/`. Every path meets the gate of [Measuring](#measuring).
+Built: the colour scheme, shapes, spacing and elevation tokens, `ui/Motion.kt`, the Rounded icons in
+one object and the map's colours in one file ([Look and motion](../features/theme.md)), and the
+frame timing harness with today's baseline ([Measuring](#measuring)).
 
 ### 2. Map chrome
 
@@ -654,52 +529,41 @@ each missing part in the sheet. Benchmark `notices`.
 
 ## Measuring
 
-Frame timing uses Macrobenchmark (`androidx.benchmark:benchmark-macro-junit4` 1.5.0) in a
-`:baselineprofile` test module, the one that generates the Baseline Profile; slice 1a adds the
-module if it is not on main by then. It runs on CI's emulator (API 35, Pixel 6 profile, software
-GPU), as a `frame-timing` job of `android.yml` for changes to the app.
+Frame timing is measured by the `frame-timing` job of CI: Macrobenchmark runs each path on the
+shrunk build on CI's emulator, against recorded answers.
+[Frame timing in CI](../development.md#frame-timing-in-ci) says how, what the numbers are and how
+they are gated.
 
-Why Macrobenchmark and not JankStats: it measures the minified build people install, not the debug
-build an instrumented JankStats test would run; it records every frame of a run without measuring
-code in the app; and its module is where the Baseline Profile, which removes most first-run jank,
-comes from.
-
-- **Build.** The `benchmarkRelease` build type that the `androidx.baselineprofile` plugin makes
-  (minified, not debuggable). `run-as` cannot push a
-  settings file into it as the emulator tests do for the debug build, so the test starts the app
-  with its settings as an intent extra, which only a `benchmarkRelease` source set reads. The app
-  then runs on the recorded answers of `scripts/ci/*_fixture_server.py`, never on public servers.
-- **Runs.** `FrameTimingBenchmark`, one test per path, `FrameTimingMetric`, 5 iterations. On an
-  emulator this needs `skipBenchmarksOnEmulator = false` in the module's `baselineProfile` block
-  and the runner argument `androidx.benchmark.suppressErrors=EMULATOR`.
-- **Numbers.** `scripts/ci/frame_timing.py` reads the JSON's frame values per iteration
-  (`frameDurationCpuMs`: the UI and render threads' time for a frame), leaves the first iteration
-  out as warm-up, and prints P50, P90, P99, the longest frame and the frame count into the job
-  summary.
-- **Baseline and spread.** Slice 1a runs each path three times on one commit. A path's baseline is
-  the median of the three P90 and P99 values; its spread is the highest minus the lowest.
-- **Gate.** P99 is at most 32 ms plus the path's spread, and the spread counts for 4 ms at most: in
-  steady state no more than one frame in a hundred runs over two 60 Hz frames. The longest frame is
-  reported, not gated, because CI's emulator stalls single frames. Slice 1a does not merge with a
-  path whose P99 spread is over 4 ms: it makes that path's run steadier first (a longer path, more
-  iterations). A path whose baseline is already over 32 ms must not get worse at P90 and P99 by
-  more than its spread (4 ms at most), or 10 % if that is larger, until a slice brings it under.
-  Until slice 1a has recorded baseline and spread, the numbers are reported, not gated.
-- **Limit.** An emulator's numbers are not a phone's. They compare one change with the last on the
-  same emulator.
+- **Baseline and spread.** Each path ran three times on one commit of the UI before the redesign. A
+  path's baseline is the median of the three P50, P90 and P99 values; its spread is the highest
+  minus the lowest of the three, for P90 and for P99.
+- **Gate.** P99 is at most 32 ms plus the path's P99 spread, and the spread counts for 4 ms at most:
+  in steady state no more than one frame in a hundred runs over two 60 Hz frames. The longest frame
+  is reported, not gated, because CI's emulator stalls single frames. A path whose baseline is
+  already over 32 ms must not get worse at P90 and P99 by more than its spread, or 10 % if that is
+  larger, until a slice brings it under. Every path is over 32 ms on CI's emulator today (P50 29 to
+  113 ms: the emulator draws in software), with spreads of tens of milliseconds, so the 32 ms rule
+  and its 4 ms cap apply only once a path gets under it.
+- **A slice's part.** A slice that animates a path keeps it within the gate, extends the path in
+  `FrameTimingBenchmark` when it adds a state to it, and records the baseline again
+  (`scripts/ci/frame-timing-baseline.json` and the table here) when it brings a path under 32 ms.
+  Slice 2 adds `mapAlone`.
 - **What it does not see.** MapLibre renders the map on its own thread, so the time to draw a
   camera move, the route line and the pins is not in these numbers. Their check is the emulator
   tests' screenshots at the start and the end of each move.
 
-| Benchmark | Path | Slice | Baseline P50 / P90 / P99, spread (slice 1a fills these in) |
-| --- | --- | --- | --- |
-| `mapPan` | 6 swipes over the idle map | 2 | |
-| `mapAlone` | 6 taps on the empty map | 2 | new in slice 2 |
-| `placeSheet` | Open a place; drag lowest → half → full → lowest; close | 3 | |
-| `searchOpen` | Tap search, type "cafe", wait for results, drag the sheet, Back | 4 | |
-| `routePlan` | Directions on a place, each mode, the steps, Start, 10 s of a replayed drive, End | 5 | |
-| `settingsLists` | Settings, scroll, Offline maps, Back, Back | 6 | |
-| `notices` | A service goes missing and comes back | 7 | |
+Baseline on CI's emulator (API 35, software GPU), three runs of one commit before the theme changed,
+`frameDurationCpuMs` in ms. Spread is the highest minus the lowest of the three runs.
+
+| Benchmark | Path | Slice | Baseline P50 / P90 / P99 | Spread P90 / P99 |
+| --- | --- | --- | --- | --- |
+| `mapPan` | 6 swipes over the idle map, a pinch out and in | 2 | 99.8 / 157.2 / 198.1 | 13.5 / 24.8 |
+| `mapAlone` | 6 taps on the empty map | 2 | new in slice 2 | |
+| `placeSheet` | Open a place; drag lowest → half → full → lowest; close | 3 | 77.2 / 125.6 / 347.3 | 20.2 / 38.7 |
+| `searchOpen` | Tap search, type "kunsthaus", wait for results, drag the sheet, Back | 4 | 108.9 / 167.3 / 439.8 | 23.0 / 208.2 |
+| `routePlan` | Directions on a place, each mode, the steps, Start, 10 s of a replayed drive, End | 5 | 97.9 / 171.9 / 462.3 | 18.4 / 163.8 |
+| `settingsLists` | Settings, scroll, Offline maps, Back, Back | 6 | 28.9 / 130.0 / 231.2 | 7.6 / 78.8 |
+| `notices` | A search no server answers on the map ("Search is offline"), then leaving search; twice | 7 | 113.5 / 200.5 / 265.4 | 39.3 / 56.1 |
 
 Each slice's description also gives the tap-target counts of [Today, measured](#today-measured) for
 the screens it changes, counted by a test, with the before and after screenshots.
