@@ -1,0 +1,333 @@
+[
+ {
+  "id": "49d6eb1c6a69946a41fe45ccd44c4a72",
+  "uri": "https://www.openstreetmap.org/relation/3768127",
+  "status": "ok",
+  "type": "Museum",
+  "type_path": [
+   "Thing",
+   "Place",
+   "CivicStructure",
+   "Museum"
+  ],
+  "name": "Kunsthaus",
+  "description": "The Kunsthaus Zürich is an art museum in Zurich. It is the biggest art museum in Switzerland by area and houses one of the most important art collections in Switzerland, assembled over time by the Zürcher Kunstgesellschaft, a nonprofit art society. The collection spans from the Middle Ages to contemporary art, with an emphasis on Swiss art.",
+  "image": "https://thumb.wikimedia.org/wikipedia/commons/thumb/8/8a/Kunsthaus_Z%C3%BCrich_2011-08-06_18-44-30_ShiftN2.jpg/960px-Kunsthaus_Z%C3%BCrich_2011-08-06_18-44-30_ShiftN2.jpg",
+  "embed": {
+   "provider": "openstreetmap",
+   "kind": "map",
+   "src": "https://www.openstreetmap.org/export/embed.html?bbox=8.54734%2C47.36957%2C8.54871%2C47.37090&layer=mapnik&marker=47.37022%2C8.54798",
+   "height": null,
+   "aspect": 1.7778,
+   "allow": [],
+   "autoplay_param": null
+  },
+  "site": "OpenStreetMap",
+  "point": {
+   "lat": 47.3702241,
+   "lon": 8.5479797
+  },
+  "start": null,
+  "end": null,
+  "group": null,
+  "also_on": [
+   {
+    "uri": "https://www.britannica.com/topic/Kunsthaus-Zurich",
+    "site": "Britannica",
+    "derived": true,
+    "via": "wikidata",
+    "embed": null
+   },
+   {
+    "uri": "http://www.kunsthaus.ch/",
+    "site": "Official website",
+    "derived": true,
+    "via": "wikidata",
+    "embed": null
+   },
+   {
+    "uri": "https://www.wikidata.org/wiki/Q685038",
+    "site": "Wikidata",
+    "derived": true,
+    "via": "wikidata",
+    "embed": null
+   },
+   {
+    "uri": "https://als.wikipedia.org/wiki/Kunsthaus_Z%C3%BCrich",
+    "site": "Wikipedia (als)",
+    "derived": true,
+    "via": "wikidata",
+    "embed": null
+   },
+   {
+    "uri": "https://arz.wikipedia.org/wiki/%D9%83%D9%88%D9%86%D8%B3%D8%AB%D8%A7%D9%88%D8%B3_%D8%B2%D9%8A%D9%88%D8%B1%D8%AE",
+    "site": "Wikipedia (arz)",
+    "derived": true,
+    "via": "wikidata",
+    "embed": null
+   },
+   {
+    "uri": "https://br.wikipedia.org/wiki/Kunsthaus_Z%C3%BCrich",
+    "site": "Wikipedia (br)",
+    "derived": true,
+    "via": "wikidata",
+    "embed": null
+   },
+   {
+    "uri": "https://ca.wikipedia.org/wiki/Kunsthaus_Z%C3%BCrich",
+    "site": "Wikipedia (ca)",
+    "derived": true,
+    "via": "wikidata",
+    "embed": null
+   },
+   {
+    "uri": "https://cs.wikipedia.org/wiki/D%C5%AFm_um%C4%9Bn%C3%AD_Curych",
+    "site": "Wikipedia (cs)",
+    "derived": true,
+    "via": "wikidata",
+    "embed": null
+   }
+  ],
+  "refs": [
+   "https://www.openstreetmap.org/relation/3768127"
+  ],
+  "collections": 2,
+  "open_in": [],
+  "attribution": "© OpenStreetMap contributors (ODbL)",
+  "credits": [
+   {
+    "field": "image",
+    "provider": "wikimedia_commons",
+    "source_url": "https://commons.wikimedia.org/wiki/File:Kunsthaus_Z%C3%BCrich_2011-08-06_18-44-30_ShiftN2.jpg",
+    "author": "Roland zh",
+    "license": "CC-BY-SA-3.0",
+    "license_url": "https://creativecommons.org/licenses/by-sa/3.0/",
+    "lang": null,
+    "excerpted": false,
+    "modified": false,
+    "subject": null
+   },
+   {
+    "field": "description",
+    "provider": "wikipedia",
+    "source_url": "https://en.wikipedia.org/wiki/Kunsthaus_Z%C3%BCrich",
+    "author": "Wikipedia contributors",
+    "license": "CC-BY-SA-4.0",
+    "license_url": "https://creativecommons.org/licenses/by-sa/4.0/",
+    "lang": "en",
+    "excerpted": true,
+    "modified": false,
+    "subject": null
+   }
+  ]
+ },
+ {
+  "id": "c10fedfa853bcdbdd4b18d8257250518",
+  "uri": "https://www.openstreetmap.org/node/270803095",
+  "status": "ok",
+  "type": "CafeOrCoffeeShop",
+  "type_path": [
+   "Thing",
+   "Organization",
+   "Place",
+   "LocalBusiness",
+   "FoodEstablishment",
+   "CafeOrCoffeeShop"
+  ],
+  "name": "Conditorei schober",
+  "description": null,
+  "image": null,
+  "embed": {
+   "provider": "openstreetmap",
+   "kind": "map",
+   "src": "https://www.openstreetmap.org/export/embed.html?bbox=8.54177%2C47.37082%2C8.54187%2C47.37092&layer=mapnik&marker=47.37087%2C8.54182",
+   "height": null,
+   "aspect": 1.7778,
+   "allow": [],
+   "autoplay_param": null
+  },
+  "site": "OpenStreetMap",
+  "point": {
+   "lat": 47.3708689,
+   "lon": 8.5418241
+  },
+  "start": null,
+  "end": null,
+  "group": null,
+  "also_on": [],
+  "refs": [
+   "https://www.openstreetmap.org/node/270803095",
+   "http://www.openstreetmap.org/node/270803095",
+   "https://openstreetmap.org/node/270803095",
+   "https://www.openstreetmap.org/node/270803095/"
+  ],
+  "collections": 3,
+  "open_in": [],
+  "attribution": "© OpenStreetMap contributors (ODbL)",
+  "credits": []
+ },
+ {
+  "id": "193616ac3e3c0140292e94b705084d22",
+  "uri": "https://www.openstreetmap.org/node/1236383343",
+  "status": "ok",
+  "type": "TrainStation",
+  "type_path": [
+   "Thing",
+   "Place",
+   "CivicStructure",
+   "TrainStation"
+  ],
+  "name": "Zürich Hauptbahnhof",
+  "description": "Zürich Hauptbahnhof, often shortened to Zürich HB or just HB, and known in English as Zurich Main Station, is the largest railway station in Switzerland and one of the busiest in Europe. Located at the northern end of Zurich’s Bahnhofstrasse, the station is a major railway hub, with services to and from across Switzerland and neighbouring countries such as Germany, Italy, Austria and France.",
+  "image": "https://thumb.wikimedia.org/wikipedia/commons/thumb/a/af/Zuerich_Hauptbahnhof-2.jpg/960px-Zuerich_Hauptbahnhof-2.jpg",
+  "embed": {
+   "provider": "openstreetmap",
+   "kind": "map",
+   "src": "https://www.openstreetmap.org/export/embed.html?bbox=8.53436%2C47.37310%2C8.54436%2C47.38310&layer=mapnik&marker=47.37810%2C8.53936",
+   "height": null,
+   "aspect": 1.7778,
+   "allow": [],
+   "autoplay_param": null
+  },
+  "site": "OpenStreetMap",
+  "point": {
+   "lat": 47.3781008,
+   "lon": 8.5393635
+  },
+  "start": null,
+  "end": null,
+  "group": null,
+  "also_on": [
+   {
+    "uri": "https://www.sbb.ch/de/reiseinformationen/bahnhoefe/bahnhof-finden/bahnhof-zuerich-hb.html",
+    "site": "Official website",
+    "derived": true,
+    "via": "wikidata",
+    "embed": null
+   },
+   {
+    "uri": "https://www.wikidata.org/wiki/Q224494",
+    "site": "Wikidata",
+    "derived": true,
+    "via": "wikidata",
+    "embed": null
+   },
+   {
+    "uri": "https://ca.wikipedia.org/wiki/Estaci%C3%B3_Central_de_Z%C3%BAric",
+    "site": "Wikipedia (ca)",
+    "derived": true,
+    "via": "wikidata",
+    "embed": null
+   },
+   {
+    "uri": "https://cs.wikipedia.org/wiki/Z%C3%BCrich_Hauptbahnhof",
+    "site": "Wikipedia (cs)",
+    "derived": true,
+    "via": "wikidata",
+    "embed": null
+   },
+   {
+    "uri": "https://de.wikipedia.org/wiki/Z%C3%BCrich_Hauptbahnhof",
+    "site": "Wikipedia (de)",
+    "derived": true,
+    "via": "wikidata",
+    "embed": null
+   },
+   {
+    "uri": "https://en.wikipedia.org/wiki/Z%C3%BCrich_Hauptbahnhof",
+    "site": "Wikipedia (en)",
+    "derived": true,
+    "via": "wikidata",
+    "embed": null
+   },
+   {
+    "uri": "https://eo.wikipedia.org/wiki/Z%C3%BCrich_HB_(stacidomo)",
+    "site": "Wikipedia (eo)",
+    "derived": true,
+    "via": "wikidata",
+    "embed": null
+   },
+   {
+    "uri": "https://es.wikipedia.org/wiki/Estaci%C3%B3n_central_de_Z%C3%BArich",
+    "site": "Wikipedia (es)",
+    "derived": true,
+    "via": "wikidata",
+    "embed": null
+   }
+  ],
+  "refs": [
+   "https://www.openstreetmap.org/node/1236383343"
+  ],
+  "collections": 2,
+  "open_in": [],
+  "attribution": "© OpenStreetMap contributors (ODbL)",
+  "credits": [
+   {
+    "field": "image",
+    "provider": "wikimedia_commons",
+    "source_url": "https://commons.wikimedia.org/wiki/File:Zuerich_Hauptbahnhof-2.jpg",
+    "author": "Ikiwaner",
+    "license": "CC-BY-SA-3.0",
+    "license_url": "https://creativecommons.org/licenses/by-sa/3.0/",
+    "lang": null,
+    "excerpted": false,
+    "modified": false,
+    "subject": null
+   },
+   {
+    "field": "description",
+    "provider": "wikipedia",
+    "source_url": "https://en.wikipedia.org/wiki/Z%C3%BCrich_Hauptbahnhof",
+    "author": "Wikipedia contributors",
+    "license": "CC-BY-SA-4.0",
+    "license_url": "https://creativecommons.org/licenses/by-sa/4.0/",
+    "lang": "en",
+    "excerpted": true,
+    "modified": false,
+    "subject": null
+   }
+  ]
+ },
+ {
+  "id": "b943e2386f043e7262ed1c2dd34a776f",
+  "uri": "https://www.openstreetmap.org/node/633601362",
+  "status": "ok",
+  "type": "CafeOrCoffeeShop",
+  "type_path": [
+   "Thing",
+   "Organization",
+   "Place",
+   "LocalBusiness",
+   "FoodEstablishment",
+   "CafeOrCoffeeShop"
+  ],
+  "name": "Henrici",
+  "description": null,
+  "image": null,
+  "embed": {
+   "provider": "openstreetmap",
+   "kind": "map",
+   "src": "https://www.openstreetmap.org/export/embed.html?bbox=8.54363%2C47.37263%2C8.54373%2C47.37273&layer=mapnik&marker=47.37268%2C8.54368",
+   "height": null,
+   "aspect": 1.7778,
+   "allow": [],
+   "autoplay_param": null
+  },
+  "site": "OpenStreetMap",
+  "point": {
+   "lat": 47.3726776,
+   "lon": 8.5436817
+  },
+  "start": null,
+  "end": null,
+  "group": null,
+  "also_on": [],
+  "refs": [
+   "https://www.openstreetmap.org/node/633601362"
+  ],
+  "collections": 0,
+  "open_in": [],
+  "attribution": "© OpenStreetMap contributors (ODbL)",
+  "credits": []
+ }
+]

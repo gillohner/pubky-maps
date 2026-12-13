@@ -27,6 +27,7 @@ import to.pubky.maps.place.PlacePerson
 import to.pubky.maps.place.PlacePost
 import to.pubky.maps.place.ResourceView
 import to.pubky.maps.place.parsePinakesCard
+import to.pubky.maps.place.parsePinakesCards
 import to.pubky.maps.search.SourceAnswer
 import to.pubky.maps.write.CardName
 import to.pubky.maps.write.readNames
@@ -751,6 +752,48 @@ class WebPagePlacesTest {
         }
 
     @Test
+    fun theNamesRoundLooksUpTheLinksThatAreNoWebPageTogether() =
+        runTest {
+            val data = CardData()
+            val kunsthaus = "https://www.openstreetmap.org/relation/3768127"
+            // Another spelling of Schober's link, one of its card's refs.
+            val schober = "http://www.openstreetmap.org/node/270803095"
+            val unknown = "https://www.openstreetmap.org/node/2"
+            val noScheme = "www.openstreetmap.org/node/3"
+            val places = PinakesWebPagePlaces(rule = { it.startsWith("https://www.kunsthaus.ch") }, data = { data }, now = { 0L })
+
+            val reads = readNames(listOf(MUSEUM, kunsthaus, schober, unknown, noScheme), places)
+
+            // One lookup for the links Pinakes takes together; the web page is read with its check.
+            assertEquals(listOf(listOf(kunsthaus, schober, unknown)), data.lookedUp)
+            assertEquals("Kunsthaus", reads.names.getValue(kunsthaus).name)
+            assertEquals("Conditorei schober", reads.names.getValue(schober).name)
+            // What the lookup did not settle is read on its own, as before.
+            assertEquals(setOf(MUSEUM, unknown, noScheme), data.asked.toSet())
+            assertEquals("Kunsthaus", reads.names.getValue(MUSEUM).name)
+            assertEquals(CardName(null, null), reads.names.getValue(unknown))
+            assertFalse(reads.down)
+        }
+
+    @Test
+    fun whenTheLookupFindsNoServerEachPlaceIsReadOnItsOwn() =
+        runTest {
+            val data = CardData()
+            val kunsthaus = "https://www.openstreetmap.org/relation/3768127"
+            val lookupDown =
+                object : PlaceData by data {
+                    override suspend fun cards(uris: List<String>): SourceAnswer<List<PlaceCardInfo>> = SourceAnswer.Unreachable
+                }
+            val places = PinakesWebPagePlaces(rule = { false }, data = { lookupDown }, now = { 0L })
+
+            val reads = readNames(listOf(kunsthaus), places)
+
+            assertEquals(listOf(kunsthaus), data.asked)
+            assertEquals(CardName(null, null), reads.names.getValue(kunsthaus))
+            assertFalse(reads.down)
+        }
+
+    @Test
     fun aCardIsHandedOverOnceAndOnlyWithinTheHourOfItsRead() =
         runTest {
             val data = CardData()
@@ -924,6 +967,15 @@ internal class CardData(
 
     /** The most card reads that ran at once. */
     var mostReading = 0
+
+    /** The links of each lookup, which answers with the cards of Zürich's lookup fixture. */
+    val lookedUp = mutableListOf<List<String>>()
+
+    override suspend fun cards(uris: List<String>): SourceAnswer<List<PlaceCardInfo>> {
+        lookedUp += uris
+        if (down) return SourceAnswer.Unreachable
+        return SourceAnswer.Answered(parsePinakesCards(PlaceFixtures.read("pinakes-lookup-zurich.json")), "p")
+    }
 
     override suspend fun card(uris: List<String>): SourceAnswer<PlaceCardInfo?> {
         asked += uris

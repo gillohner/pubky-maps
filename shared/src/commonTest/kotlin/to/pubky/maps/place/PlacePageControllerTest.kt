@@ -55,6 +55,8 @@ internal class FakePlaceData : PlaceData {
     private fun <T> nexus(value: () -> T): SourceAnswer<T> =
         if (nexusDown) SourceAnswer.Unreachable else SourceAnswer.Answered(value(), "n")
 
+    override suspend fun cards(uris: List<String>): SourceAnswer<List<PlaceCardInfo>> = error("the place page reads one card")
+
     override suspend fun card(uris: List<String>): SourceAnswer<PlaceCardInfo?> {
         askedCards += uris
         cardGate?.await()

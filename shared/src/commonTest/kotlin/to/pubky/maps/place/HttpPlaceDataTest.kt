@@ -101,4 +101,60 @@ class HttpPlaceDataTest {
             // Nexus takes author:id; a URI that is no post is not asked for.
             assertEquals("""{"post_ids":["${PlaceFixtures.TESTER}:0035ZRTMYFEZ2"]}""", body)
         }
+
+    @Test
+    fun cardsAreAskedTogetherInOneLookup() =
+        runTest {
+            val asked = ArrayList<Pair<Url, String>>()
+            val client =
+                HttpClient(
+                    MockEngine { request ->
+                        asked += request.url to request.body.toByteArray().decodeToString()
+                        respond(PlaceFixtures.read("pinakes-lookup-zurich.json"), HttpStatusCode.OK, json)
+                    },
+                )
+            val data = HttpPlaceData(client, { listOf("https://pinakes.example.org") }, { emptyList() }, mayBeMapPlace = { true })
+            val museum = "https://www.openstreetmap.org/relation/3768127"
+            val cafe = "https://www.openstreetmap.org/node/270803095"
+
+            val answer = data.cards(listOf(museum, cafe, museum))
+
+            assertIs<SourceAnswer.Answered<List<PlaceCardInfo>>>(answer)
+            assertEquals(4, answer.value.size)
+            val (url, body) = asked.single()
+            assertEquals("/v1/resources/lookup", url.encodedPath)
+            // Each link once.
+            assertEquals("""{"uris":["$museum","$cafe"]}""", body)
+        }
+
+    @Test
+    fun aLookupTheFirstServerRefusesIsAskedOfTheNext() =
+        runTest {
+            val asked = ArrayList<String>()
+            val client =
+                HttpClient(
+                    MockEngine { request ->
+                        asked += request.url.host
+                        if (request.url.host == "old.example.org") {
+                            respond("", HttpStatusCode.NotFound)
+                        } else {
+                            respond(PlaceFixtures.read("pinakes-lookup-zurich.json"), HttpStatusCode.OK, json)
+                        }
+                    },
+                )
+            val data =
+                HttpPlaceData(
+                    client,
+                    { listOf("https://old.example.org", "https://pinakes.example.org") },
+                    { emptyList() },
+                    mayBeMapPlace = { true },
+                )
+
+            val answer = data.cards(listOf("https://www.openstreetmap.org/relation/3768127"))
+
+            // A Pinakes without the lookup route (404) is no answer: an empty list would name nothing.
+            assertIs<SourceAnswer.Answered<List<PlaceCardInfo>>>(answer)
+            assertEquals("https://pinakes.example.org", answer.server)
+            assertEquals(listOf("old.example.org", "pinakes.example.org"), asked)
+        }
 }
