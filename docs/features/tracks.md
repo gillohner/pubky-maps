@@ -125,7 +125,8 @@ a ride a friend sent, a route planned on a website, the places of a trip.
 - A point outside the world's coordinates, or without them, is left out. A part with fewer than two
   points is left out.
 - A file that is not quite valid XML still reads: an element left open (a `<br>` or an `ele` without its
-  end) ends where the element around it ends, and an end tag with nothing of its name open is skipped, so the
+  end) ends where the element around it ends, an end tag in another case than its start (`<trkpt>` closed by
+  `</TRKPT>`) ends it, and an end tag with nothing of its name open in any case is skipped, so the
   points and waypoints after it still show. HTML written as markup in a description, not as text,
   reads as the same HTML would as text.
 - Files up to 10 MB (about 100,000 points). A larger file says "This file is too large to open".
