@@ -163,20 +163,18 @@ class MapSurfacesContrastTest(
     fun everyControlAndNoticeOverTheDarkMapHasAnEdgeThatStandsOutFromItsLand() {
         showDark()
         val screen = compose.onRoot().captureToImage().toPixelMap()
-        val settings = compose.onNodeWithContentDescription("Settings").getUnclippedBoundsInRoot()
         val location = compose.onNodeWithContentDescription("Show my location").getUnclippedBoundsInRoot()
-        val hint = compose.onNodeWithText("Search here", useUnmergedTree = true).getUnclippedBoundsInRoot()
+        val hint = compose.onNodeWithText("Search", useUnmergedTree = true).getUnclippedBoundsInRoot()
         val notice = compose.onNodeWithText(note, useUnmergedTree = true).getUnclippedBoundsInRoot()
         val banner = compose.onNodeWithText(ServicePart.Homeserver.missingText, useUnmergedTree = true).getUnclippedBoundsInRoot()
         val map = screen.at(8.dp, compose.onRoot().getUnclippedBoundsInRoot().middleY())
         assertTrue("the sample of the map is its land ($map)", contrast(map, land) < 1.01f)
         val edges =
             mapOf(
-                // The round buttons from 4 dp inside their left edge, on the icon's line (the icon is
+                // The round button from 4 dp inside its left edge, on the icon's line (the icon is
                 // 24 dp in the middle), leftward to 4 dp outside.
-                "Settings button" to screen.edgeFrom(settings.left + 4.dp, settings.middleY(), -1, 0, 8.dp),
                 "My location button" to screen.edgeFrom(location.left + 4.dp, location.middleY(), -1, 0, 8.dp),
-                // The search bar past its hint, up across its top edge (the bar is 48 dp, the hint in its
+                // The search bar past its hint, up across its top edge (the bar is 56 dp, the hint in its
                 // middle) to the screen's top.
                 "search bar" to screen.edgeFrom(hint.right + 16.dp, hint.middleY(), 0, -1, 40.dp),
                 // The notice from its 16 dp start padding, leftward across its edge.
@@ -226,17 +224,13 @@ class MapSurfacesContrastTest(
     /**
      * The start edge of the panel beside the wide screen's map, on the line of [text]: from 4 dp inside
      * the panel leftward across its edge to 4 dp outside it. The panel's content starts 16 dp in, so
-     * the path holds only its fill, its edge and the map. The panel keeps the margin the Settings
-     * button keeps from the screen's end (both sit in the same safe-area box; the test screen has no
-     * side insets and is left to right).
+     * the path holds only its fill, its edge and the map. The panel starts at the map's 16 dp margin
+     * (the test screen has no side insets and is left to right).
      */
     private fun panelEdgeOnLineOf(text: String): Color {
         val screen = compose.onRoot().captureToImage().toPixelMap()
-        val root = compose.onRoot().getUnclippedBoundsInRoot()
-        val settings = compose.onNodeWithContentDescription("Settings").getUnclippedBoundsInRoot()
         val line = compose.onNodeWithText(text, useUnmergedTree = true).getUnclippedBoundsInRoot()
-        val panelStart = root.right - settings.right
-        return screen.edgeFrom(panelStart + 4.dp, line.middleY(), -1, 0, 8.dp)
+        return screen.edgeFrom(16.dp + 4.dp, line.middleY(), -1, 0, 8.dp)
     }
 
     @Test

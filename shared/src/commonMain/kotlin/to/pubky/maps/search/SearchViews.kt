@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -86,11 +87,14 @@ import to.pubky.maps.ui.Space
 import to.pubky.maps.ui.pillShape
 import to.pubky.maps.ui.rememberSafeLinkOpener
 
-/** Height of the search bar, as Google Maps and CoMaps draw theirs. */
-internal val SearchBarHeight = 48.dp
+/** Height of the search bar on the map. */
+internal val SearchBarHeight = 56.dp
 
 /** The text the bar shows when empty. */
-internal const val SEARCH_HINT = "Search here"
+internal const val SEARCH_HINT = "Search"
+
+/** What the empty bar says without a connection: search looks only at what is on the phone. */
+internal const val SEARCH_OFFLINE_HINT = "Search offline"
 
 /** What the search screens can do; the map route wires these to a [SearchController]. */
 data class SearchActions(
@@ -112,9 +116,11 @@ data class SearchActions(
 )
 
 /**
- * The search bar: a magnifier and "Search here" on the map; while searching, a back arrow and a
- * clear button. Focus follows the mode: typing raises the keyboard, anything else lowers it. [hint]
- * is what the empty bar says and TalkBack calls the field ("Choose start" for the route card's start).
+ * The search bar: a magnifier and "Search" on the map, with [endActions] at its end (the offline
+ * icon and Settings); while searching, a back arrow and a clear button take the place of the
+ * magnifier and of those. Focus follows the mode: typing raises the keyboard, anything else lowers
+ * it. [hint] is what the empty bar says and TalkBack calls the field ("Choose start" for the route
+ * card's start).
  */
 @Composable
 fun SearchBar(
@@ -123,6 +129,7 @@ fun SearchBar(
     modifier: Modifier = Modifier,
     elevated: Boolean = true,
     hint: String = SEARCH_HINT,
+    endActions: (@Composable RowScope.() -> Unit)? = null,
 ) {
     val focusRequester = remember { FocusRequester() }
     val focusManager = LocalFocusManager.current
@@ -152,7 +159,7 @@ fun SearchBar(
             } else {
                 IconButton(onClick = actions.onBack) { Icon(AppIcons.ArrowBack, contentDescription = "Back") }
             }
-            Box(Modifier.weight(1f).padding(start = if (state.mode == SearchMode.Idle) 4.dp else 0.dp)) {
+            Box(Modifier.weight(1f).padding(start = if (state.mode == SearchMode.Idle) Space.xs else 0.dp)) {
                 if (field.text.isEmpty()) {
                     Text(
                         hint,
@@ -183,8 +190,11 @@ fun SearchBar(
             }
             if (field.text.isNotEmpty()) {
                 IconButton(onClick = actions.onClearQuery) { Icon(AppIcons.Cancel, contentDescription = "Clear search") }
+            } else if (state.mode == SearchMode.Idle && endActions != null) {
+                endActions()
+                Spacer(Modifier.width(Space.xs))
             } else {
-                Box(Modifier.size(12.dp))
+                Spacer(Modifier.width(Space.md))
             }
         }
     }

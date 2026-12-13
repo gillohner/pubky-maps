@@ -36,26 +36,18 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
-import androidx.compose.ui.text.LinkAnnotation
-import androidx.compose.ui.text.SpanStyle
-import androidx.compose.ui.text.TextLinkStyles
-import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextDecoration
-import androidx.compose.ui.text.withLink
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import to.pubky.maps.config.AttributionLink
 import to.pubky.maps.search.formatDistance
 import to.pubky.maps.tracks.SharedFile
 import to.pubky.maps.ui.AppIcons
 import to.pubky.maps.ui.LabelIcon
 import to.pubky.maps.ui.Space
-import to.pubky.maps.ui.rememberSafeLinkOpener
 import kotlin.math.roundToInt
 
 /** The directions shown on a place page, and what the user can do with them. */
@@ -75,8 +67,6 @@ data class DirectionsUi(
     val onOpenSettings: (() -> Unit)?,
     /** Opens the phone's location setting, where location is turned on; null where it cannot be opened. */
     val onTurnOnLocation: (() -> Unit)? = null,
-    /** The routing server's credits, shown with a found route. */
-    val credits: List<AttributionLink>,
     /** Starts the directions from the user's position again, instead of the chosen start ([Directions.from]). */
     val onFromYourLocation: () -> Unit,
     /** The found route guides the user ([DirectionsController.startGuidance]); null: the card has no Start. */
@@ -196,8 +186,8 @@ fun routeStatusText(directions: Directions): String? =
 /**
  * The directions on a place page: the modes, then the route's time and length (the map draws its line)
  * and which way it goes beside the button that swaps start and destination, then the button that opens
- * its steps ([RouteStepList]), or what stands in its way; the routing server's credits under a found
- * route. A step tapped in the list shows above the button with the
+ * its steps ([RouteStepList]), or what stands in its way (the routing server's credits are in the
+ * map's Map data panel). A step tapped in the list shows above the button with the
  * way to the previous and the next one ([StepPreview]). Directions from a chosen start
  * ([Directions.from]) have a button that starts them from the user's position again; with
  * [DirectionsUi.onChooseStart] a button opens the search for another start; with
@@ -359,7 +349,6 @@ fun DirectionsCard(
                         }
                         if (chooseStart != null) ChooseStartButton(directions, chooseStart)
                     }
-                    if (found != null) RouteCredits(ui.credits)
                 }
             }
         }
@@ -490,30 +479,6 @@ fun RouteStepList(
             }
         }
     }
-}
-
-/** The routing server's credits, each a link. */
-@Composable
-internal fun RouteCredits(credits: List<AttributionLink>) {
-    if (credits.isEmpty()) return
-    val openLink = rememberSafeLinkOpener()
-    val styles =
-        TextLinkStyles(
-            style = SpanStyle(color = MaterialTheme.colorScheme.onSurfaceVariant, textDecoration = TextDecoration.Underline),
-        )
-    val text =
-        buildAnnotatedString {
-            credits.forEachIndexed { i, link ->
-                if (i > 0) append(" · ")
-                withLink(LinkAnnotation.Url(link.url, styles) { openLink(link.url) }) { append(link.lineLabel) }
-            }
-        }
-    Text(
-        text,
-        style = MaterialTheme.typography.labelSmall,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-        modifier = Modifier.padding(top = 6.dp),
-    )
 }
 
 /**

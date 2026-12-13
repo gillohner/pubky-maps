@@ -64,7 +64,6 @@ class LabelIconLargeFontTest {
                             onSwap = {},
                             onRetry = {},
                             onOpenSettings = null,
-                            credits = emptyList(),
                             onFromYourLocation = {},
                             onStart = {},
                         ),

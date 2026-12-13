@@ -82,7 +82,6 @@ class RouteCardStatusButtonTest {
                                 onRetry = { retried++ },
                                 onOpenSettings = { settingsOpened++ },
                                 onTurnOnLocation = if (canTurnOn) ({ turnedOn++ }) else null,
-                                credits = emptyList(),
                                 onFromYourLocation = {},
                             ),
                     ),

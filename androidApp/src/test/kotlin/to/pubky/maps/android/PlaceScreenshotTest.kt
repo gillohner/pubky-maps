@@ -391,7 +391,6 @@ class PlaceScreenshotTest {
                 onRetry = {},
                 onOpenSettings = {},
                 onTurnOnLocation = {},
-                credits = routeCredits(ServerDefaults.lists, null),
                 onFromYourLocation = {},
                 onStart = {},
                 onChooseStart = {},

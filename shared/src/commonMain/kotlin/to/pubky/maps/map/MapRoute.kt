@@ -1,12 +1,8 @@
 package to.pubky.maps.map
 
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.asPaddingValues
-import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.safeDrawing
-import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
@@ -27,7 +23,6 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.onPlaced
@@ -73,7 +68,6 @@ import org.maplibre.compose.map.MapState
 import org.maplibre.compose.map.MaplibreMap
 import org.maplibre.compose.map.StyleLoadState
 import org.maplibre.compose.map.rememberMapState
-import org.maplibre.compose.overlay.DisappearingCompassButton
 import org.maplibre.compose.overlay.DisappearingScaleBar
 import org.maplibre.compose.style.BaseStyle
 import org.maplibre.compose.util.DpPadding
@@ -81,17 +75,18 @@ import org.maplibre.spatialk.geojson.BoundingBox
 import org.maplibre.spatialk.geojson.Point
 import org.maplibre.spatialk.geojson.Position
 import org.maplibre.spatialk.units.extensions.inMeters
+import to.pubky.maps.config.AttributionLink
 import to.pubky.maps.config.ServerEntry
 import to.pubky.maps.config.ServerLists
 import to.pubky.maps.config.Service
 import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.links.LinkProvider
 import to.pubky.maps.links.LinkedPlaceState
+import to.pubky.maps.net.rememberConnected
 import to.pubky.maps.offline.AreaBounds
 import to.pubky.maps.offline.OfflineMaps
 import to.pubky.maps.offline.fitsInOneDownload
 import to.pubky.maps.osm.NoteTarget
-import to.pubky.maps.place.GeoBox
 import to.pubky.maps.place.OpenInApps
 import to.pubky.maps.place.OpeningLinkCard
 import to.pubky.maps.place.PlaceCard
@@ -138,6 +133,7 @@ import to.pubky.maps.tracks.TrackCard
 import to.pubky.maps.typed.TypedPlaceUi
 import to.pubky.maps.typed.TypedServices
 import to.pubky.maps.typed.typedPlaceUi
+import to.pubky.maps.ui.Motion
 import to.pubky.maps.ui.SystemBack
 import to.pubky.maps.ui.isAppDark
 import to.pubky.maps.ui.rememberSafeLinkOpener
@@ -155,6 +151,7 @@ import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.pow
 import kotlin.time.Clock
+import kotlin.time.Duration.Companion.seconds
 
 /** Where the map opens on a first start (no view stored yet): the whole world. */
 private val WorldCamera = CameraPosition(center = Position(longitude = 0.0, latitude = 30.0), zoom = 1.0)
@@ -164,6 +161,18 @@ private const val MY_LOCATION_ZOOM = 15.0
 
 /** The zoom a place from a link is shown at when its link has none (a street, its buildings). */
 private const val PLACE_ZOOM = 16.0
+
+/** The scale bar stays this long after the zoom stopped changing. */
+private val SCALE_BAR_SHOWN = 1.5.seconds
+
+/** What a tap on the offline icon says. */
+internal const val NO_CONNECTION_TEXT = "No connection. The map shows what this phone has kept."
+
+/** The sources of [state]'s results, for Map data: the offline maps' map credits when they answered, else search's. */
+private fun searchCredits(
+    servers: ServerLists,
+    state: SearchState,
+): List<AttributionLink> = if (state.offlineMaps == SourceState.Answered) servers.mapAttribution() else servers.searchAttribution()
 
 /** The zoom a tapped route step is shown at: its crossing and the streets' names, as Google Maps shows a step. */
 private const val STEP_ZOOM = 17.0
@@ -231,6 +240,8 @@ fun MapRoute(
     onShareTrack: (() -> Unit)? = null,
     /** One-off notes about files that showed no track ("no track in this file"). */
     trackMessages: Flow<String> = emptyFlow(),
+    /** Settings → Zoom buttons: the map shows zoom in and out (they show anyway while an assistive service is on). */
+    zoomButtons: Boolean = false,
 ) {
     val dark = isAppDark
     val sources = mapStylesShown(servers)
@@ -404,6 +415,19 @@ fun MapRoute(
             }
         }
 
+    val moves = rememberCameraMoves(mapState)
+    // The controls over the map fade while the user's fingers move it, and the compass shows while it is turned or tilted.
+    val chrome = rememberMapChromeState()
+    LaunchedEffect(mapState) {
+        snapshotFlow { mapState.isCameraMoving && mapState.cameraMoveReason == CameraMoveReason.Gesture }.collect {
+            chrome.gestureMoving =
+                it
+        }
+    }
+    LaunchedEffect(mapState) {
+        snapshotFlow { mapState.cameraPosition.let { it.bearing != 0.0 || it.pitch != 0.0 } }.collect { chrome.turned = it }
+    }
+
     TrackPubkyPois(poiTiles, mapState, pubkyPlaces, places?.styleIcons)
     DensePois(mapState)
 
@@ -440,7 +464,7 @@ fun MapRoute(
     }
 
     val snackbarHostState = remember { SnackbarHostState() }
-    val myLocation = rememberMyLocationAction(locationState, mapState, snackbarHostState)
+    val myLocation = rememberMyLocationAction(locationState, mapState, moves, snackbarHostState)
 
     val place = linkedPlace.place
     LaunchedEffect(linkMessages) { linkMessages.collect { snackbarHostState.showOnly(it) } }
@@ -452,7 +476,7 @@ fun MapRoute(
     LaunchedEffect(clusterTarget) {
         val target = clusterTarget ?: return@LaunchedEffect
         clusterTarget = null
-        mapState.animateCamera(CameraUpdate(center = target, zoom = mapState.cameraPosition.zoom + 2))
+        moves.step(CameraUpdate(center = target, zoom = mapState.cameraPosition.zoom + 2))
     }
     // The Pubky places layer asks Pinakes when the camera rests.
     // Held while the page of typed coordinates or a dropped pin is open and the user has not moved the map (see layerMayAsk).
@@ -479,7 +503,7 @@ fun MapRoute(
 
     val mapSearch =
         if (search != null && searchState != null) {
-            rememberMapSearch(search, searchState, recents, mapState, locationState, onClosePlace, onOpenSaved)
+            rememberMapSearch(search, searchState, recents, mapState, moves, locationState, onClosePlace, onOpenSaved)
                 .copy(
                     // Places from the offline maps are the map's own data: its credits name them.
                     credits =
@@ -556,7 +580,7 @@ fun MapRoute(
             return@LaunchedEffect
         }
         directions.routeFitted(route)
-        mapState.animateCameraToBounds(
+        moves.toFit(
             BoundingBox(
                 west = route.points.minOf { it.lon },
                 south = route.points.minOf { it.lat },
@@ -577,7 +601,7 @@ fun MapRoute(
         val now = directions.directions.value
         if (now?.request != open.request || now.endsToFit != ends) return@LaunchedEffect
         directions.endsFitted()
-        mapState.animateCameraToBounds(endsBounds(ends), CameraFit(fitPadding = routeFitPadding(room, mapState.viewport?.size)))
+        moves.toFit(endsBounds(ends), CameraFit(fitPadding = routeFitPadding(room, mapState.viewport?.size)))
     }
     // A step tapped in the route's list: the map moves it into the middle of the map its page leaves
     // in view once the sheet has made room (PlaceSheet lowers it from the top), once per tap
@@ -589,7 +613,7 @@ fun MapRoute(
         val tap = open.stepTapToMoveTo ?: return@LaunchedEffect
         val step = open.markedStep ?: return@LaunchedEffect
         directions.mapMovedToStep(tap)
-        mapState.moveToStep(step.at, pageRoomsOf(open.placeUri))
+        mapState.moveToStep(moves, step.at, pageRoomsOf(open.placeUri))
     }
     val startDirections = directions?.let { rememberStartDirections(it, locationState) }
     val settingsLauncher = rememberSystemSettingsLauncher()
@@ -641,7 +665,6 @@ fun MapRoute(
                     } else {
                         null
                     },
-                credits = routeCredits(servers, foundRoute?.server),
                 onFromYourLocation = {
                     directions.leaveStart()
                     startDirections.again(directionsState)
@@ -677,7 +700,7 @@ fun MapRoute(
         if (linkedPlace.placedAt == centredAt) return@LaunchedEffect
         centredAt = linkedPlace.placedAt
         val point = place?.point ?: return@LaunchedEffect
-        mapState.moveToPlace(point, place.zoom ?: PLACE_ZOOM, rooms = roomsOf(place.uri).takeIf { shown?.place?.uri == place.uri })
+        mapState.moveToPlace(moves, point, place.zoom ?: PLACE_ZOOM, rooms = roomsOf(place.uri).takeIf { shown?.place?.uri == place.uri })
     }
     // A picked search result: the map moves to it, the same way, once per pick (SearchState.pickToMoveTo):
     // going back to its card or coming back from Settings keeps where the user has moved the map since.
@@ -689,7 +712,16 @@ fun MapRoute(
         val picked = selected?.place ?: return@LaunchedEffect
         try {
             val point = picked.point ?: return@LaunchedEffect
-            mapState.moveToPlace(point, picked.zoom ?: PLACE_ZOOM, rooms = roomsOf(picked.uri).takeIf { shown?.place?.uri == picked.uri })
+            mapState.moveToPlace(
+                moves,
+                point,
+                picked.zoom ?: PLACE_ZOOM,
+                rooms =
+                    roomsOf(picked.uri).takeIf {
+                        shown?.place?.uri ==
+                            picked.uri
+                    },
+            )
         } finally {
             search.controller.mapMoved(pick)
         }
@@ -715,7 +747,7 @@ fun MapRoute(
             pageDone = pages.state.map { page -> page?.place?.uri == place.uri && page.loading.isEmpty() },
             userMoved =
                 snapshotFlow { sheetMoved || (mapState.isCameraMoving && mapState.cameraMoveReason == CameraMoveReason.Gesture) },
-            map = mapState.keepInViewMap(),
+            map = mapState.keepInViewMap(moves),
             kept = { keptInView },
             onKept = { keptInView = it },
         )
@@ -759,7 +791,7 @@ fun MapRoute(
                 pageTitle ?: shown?.place?.title ?: "the place",
                 locationState,
                 mapState,
-                credits = routeCredits(servers, foundRoute?.server),
+                moves,
                 voice = voiceGuidance,
                 onVoiceChange = onVoiceGuidanceChange,
             )
@@ -777,7 +809,7 @@ fun MapRoute(
                 mapState = mapState,
                 userLocation = locationState.lastLocation?.position?.let { GeoPoint(it.latitude, it.longitude) },
                 // Places from the offline maps are the map's own data, as for the map's search.
-                creditsFor = { if (it.offlineMaps == SourceState.Answered) servers.mapAttribution() else servers.searchAttribution() },
+                creditsFor = { searchCredits(servers, it) },
             )
         } else {
             null
@@ -816,7 +848,7 @@ fun MapRoute(
                 } else {
                     areaFitPadding(size)
                 }
-            mapState.animateCameraToBounds(
+            moves.toFit(
                 BoundingBox(west = area.west, south = area.south, east = area.east, north = area.north),
                 CameraFit(fitPadding = padding),
             )
@@ -860,7 +892,7 @@ fun MapRoute(
         // Counted as fitted already: a rotation in these frames leaves the map where it is, as a pick's
         // move cut short does.
         val cover = trackCardCover(opened.openedAt, snapshotFlow { CardLaidOut(trackCardPlacedFor, cardCover) })
-        mapState.animateCameraToBounds(trackBounds(opened.track), CameraFit(fitPadding = trackFitPadding(mapState.viewport?.size, cover)))
+        moves.toFit(trackBounds(opened.track), CameraFit(fitPadding = trackFitPadding(mapState.viewport?.size, cover)))
     }
     // A place or an area the user opens while the fit waits takes the map instead (fittedAtAfterOpening):
     // it would end guidance, and the waiting fit would then close it again. Each open, show or close of a
@@ -887,11 +919,13 @@ fun MapRoute(
     LaunchedEffect(trackCardShown) { trackMark = keptTrackMark(trackMark, trackCardShown) }
     // A mark the profile moves out of the map left in view pans the map to it, as OsmAnd's track chart does.
     LaunchedEffect(mapState) {
-        keepTrackMarkInView(snapshotFlow { trackMarkPoint(openTrack, trackMark) }, mapState.keepInViewMap()) { cardCover }
+        keepTrackMarkInView(snapshotFlow { trackMarkPoint(openTrack, trackMark) }, mapState.keepInViewMap(moves)) { cardCover }
     }
 
+    val mapCredits = (fallback.current ?: sources.first()).attribution + listOfNotNull(photoTiles?.let { streetPhotoCredit(it) })
+    val connected = rememberConnected()
     MapScreen(
-        attribution = (fallback.current ?: sources.first()).attribution + listOfNotNull(photoTiles?.let { streetPhotoCredit(it) }),
+        attribution = mapCredits,
         mapUnavailable = fallback.allFailed,
         onRetryMap = { fallbackIndex = fallback.retry().index },
         onMyLocation = myLocation,
@@ -907,6 +941,33 @@ fun MapRoute(
         onCardCover = { cardCover = it },
         guidance = guidance,
         startSearch = startSearch,
+        chrome = chrome,
+        mapData =
+            MapDataUi(
+                map = mapCredits,
+                search = searchState?.takeIf { it.mode == SearchMode.Results }?.let { searchCredits(servers, it) }.orEmpty(),
+                routing = if (foundRoute != null) routeCredits(servers, foundRoute.server) else emptyList(),
+            ),
+        controls =
+            MapControlsUi(
+                connected = connected,
+                onOfflineIcon = { scope.launch { snackbarHostState.showOnly(NO_CONNECTION_TEXT) } },
+                zoomButtons = zoomButtons,
+                onZoomIn = { scope.launch { moves.zoomBy(1.0) } },
+                onZoomOut = { scope.launch { moves.zoomBy(-1.0) } },
+                following = moves.following,
+                bearing = { mapState.cameraPosition.bearing.toFloat() },
+                onNorthUp = { scope.launch { moves.step(CameraUpdate(bearing = 0.0, pitch = 0.0)) } },
+                scaleBar = {
+                    DisappearingScaleBar(
+                        metersPerDp = { mapState.viewport?.metersPerDpAtCenter ?: 0.0 },
+                        zoom = { mapState.cameraPosition.zoom },
+                        visibilityDuration = SCALE_BAR_SHOWN,
+                        enterTransition = fadeIn(Motion.effects()),
+                        exitTransition = fadeOut(Motion.effects()),
+                    )
+                },
+            ),
         layers =
             photoLayer?.let { layer ->
                 MapLayersUi(
@@ -983,7 +1044,11 @@ fun MapRoute(
                                     if (places != null && !guiding) {
                                         // Read now: the highlights the map is about to draw count as drawn.
                                         val highlighted = poiTiles.split(pubkyPlaces).highlights
-                                        scope.launch { mapState.tappedAt(event.screenOffset, highlighted)?.let(::openTapped) }
+                                        scope.launch {
+                                            // A tap where there is no place takes the controls away (or brings them back).
+                                            val place = mapState.tappedAt(event.screenOffset, highlighted)
+                                            if (place != null) openTapped(place) else chrome.onEmptyMapTap()
+                                        }
                                     }
                                     ClickResult.Pass
                                 }
@@ -1002,31 +1067,7 @@ fun MapRoute(
                         }
                     }
                 },
-        ) {
-            // Under the search bar, or under the area picker's bar while it is open. No parent consumes
-            // insets, so this inset is the one safeDrawingPadding applies below and the picker's bar
-            // is placed under.
-            val controlsTop = mapTopControlsPadding(areaPicker?.frame, WindowInsets.safeDrawing.asPaddingValues().calculateTopPadding())
-            Box(
-                Modifier
-                    .fillMaxSize()
-                    .safeDrawingPadding()
-                    .padding(MapControlMargin),
-            ) {
-                DisappearingScaleBar(
-                    metersPerDp = { mapState.viewport?.metersPerDpAtCenter ?: 0.0 },
-                    zoom = { mapState.cameraPosition.zoom },
-                    modifier = Modifier.align(Alignment.TopStart).padding(top = controlsTop),
-                )
-                DisappearingCompassButton(
-                    modifier =
-                        Modifier
-                            .align(Alignment.TopEnd)
-                            .padding(top = controlsTop),
-                    size = TopControlSize,
-                )
-            }
-        }
+        )
     }
 }
 
@@ -1149,6 +1190,7 @@ private fun rememberMapSearch(
     state: SearchState,
     recents: List<RecentSearch>,
     mapState: MapState,
+    moves: CameraMoves,
     locationState: LocationState,
     onCloseLinkedPlace: () -> Unit,
     onOpenSaved: (() -> Unit)?,
@@ -1173,7 +1215,7 @@ private fun rememberMapSearch(
         // A lone result gets a small box around it, so it too lands clear of the sheet or the panel (the
         // fit padding is for this move only; camera padding would stay for every later move).
         val margin = if (near.size == 1) LONE_RESULT_MARGIN_DEGREES else 0.0
-        mapState.animateCameraToBounds(
+        moves.toFit(
             BoundingBox(
                 west = near.minOf { it.lon } - margin,
                 south = near.minOf { it.lat } - margin,
@@ -1657,6 +1699,7 @@ private suspend fun SnackbarHostState.showOnly(
 private fun rememberMyLocationAction(
     locationState: LocationState,
     mapState: MapState,
+    moves: CameraMoves,
     snackbarHostState: SnackbarHostState,
 ): () -> Unit {
     val scope = rememberCoroutineScope()
@@ -1665,8 +1708,7 @@ private fun rememberMyLocationAction(
 
     fun moveTo(location: LocationMeasurement) {
         scope.launch {
-            val zoom = max(mapState.cameraPosition.zoom, MY_LOCATION_ZOOM)
-            mapState.animateCamera(CameraUpdate(center = location.position, zoom = zoom))
+            moves.toUser(location.position, max(mapState.cameraPosition.zoom, MY_LOCATION_ZOOM))
         }
     }
 
@@ -1726,6 +1768,12 @@ private fun rememberMyLocationAction(
         snapshotFlow { mapState.cameraMoveReason }
             .collect { if (it == CameraMoveReason.Gesture) centerOnNextFix = false }
     }
+    // While the map follows the user, each new fix moves it along (a newer fix cuts the move short).
+    LaunchedEffect(locationState, moves) {
+        snapshotFlow { locationState.lastLocation?.position?.takeIf { moves.following } }
+            .filterNotNull()
+            .collectLatest { moves.follow(it) }
+    }
 
     return {
         val step =
@@ -1778,6 +1826,7 @@ private fun rememberMyLocationAction(
  * moved the map meanwhile has put it where the user wants it: then the map stays.
  */
 private suspend fun MapState.moveToPlace(
+    moves: CameraMoves,
     point: GeoPoint,
     zoom: Double,
     rooms: Flow<DpRect?>?,
@@ -1786,7 +1835,7 @@ private suspend fun MapState.moveToPlace(
     val room = rooms?.let { openedRoom(it) }
     if (cameraPosition != before && cameraMoveReason == CameraMoveReason.Gesture) return
     val centre = centreShowing(point, room, viewport?.size, zoom, cameraPosition.bearing)
-    animateCamera(CameraUpdate(center = Position(longitude = centre.lon, latitude = centre.lat), zoom = zoom))
+    moves.toPlace(Position(longitude = centre.lon, latitude = centre.lat), zoom)
 }
 
 /**
@@ -1795,6 +1844,7 @@ private suspend fun MapState.moveToPlace(
  * the map meanwhile has put it where the user wants it: then the map stays.
  */
 private suspend fun MapState.moveToStep(
+    moves: CameraMoves,
     point: GeoPoint,
     rooms: Flow<PageRoom?>,
 ) {
@@ -1802,11 +1852,11 @@ private suspend fun MapState.moveToStep(
     val room = routeRoom(rooms)
     if (cameraPosition != before && cameraMoveReason == CameraMoveReason.Gesture) return
     val centre = centreShowing(point, room, viewport?.size, STEP_ZOOM, cameraPosition.bearing)
-    animateCamera(CameraUpdate(center = Position(longitude = centre.lon, latitude = centre.lat), zoom = STEP_ZOOM))
+    moves.toPlace(Position(longitude = centre.lon, latitude = centre.lat), STEP_ZOOM)
 }
 
-/** The camera of [this] map for [keepTappedInView] and [keepTrackMarkInView]. */
-private fun MapState.keepInViewMap(): KeepInViewMap =
+/** The camera of [this] map for [keepTappedInView] and [keepTrackMarkInView], moved by [moves]. */
+private fun MapState.keepInViewMap(moves: CameraMoves): KeepInViewMap =
     object : KeepInViewMap {
         override val size: DpSize? get() = viewport?.size
         override val moving: Flow<Boolean> = snapshotFlow { isCameraMoving }
@@ -1817,7 +1867,7 @@ private fun MapState.keepInViewMap(): KeepInViewMap =
 
         override suspend fun centreOn(centre: DpOffset) {
             val target = positionFromScreenLocation(centre) ?: return
-            animateCamera(CameraUpdate(center = target))
+            moves.step(CameraUpdate(center = target))
         }
     }
 

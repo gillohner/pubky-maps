@@ -1,5 +1,14 @@
 package to.pubky.maps.map
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -29,6 +38,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -39,6 +49,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.Stable
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -51,6 +62,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.LayoutCoordinates
@@ -61,13 +74,9 @@ import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
-import androidx.compose.ui.text.LinkAnnotation
-import androidx.compose.ui.text.SpanStyle
-import androidx.compose.ui.text.TextLinkStyles
-import androidx.compose.ui.text.buildAnnotatedString
-import androidx.compose.ui.text.withLink
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.DpRect
 import androidx.compose.ui.unit.LayoutDirection
@@ -78,11 +87,12 @@ import to.pubky.maps.place.PlaceClock
 import to.pubky.maps.routing.GuidanceBanner
 import to.pubky.maps.routing.GuidanceBar
 import to.pubky.maps.routing.GuidanceUi
-import to.pubky.maps.routing.creditsBesideMap
 import to.pubky.maps.search.RecentSearch
 import to.pubky.maps.search.SEARCH_HINT
+import to.pubky.maps.search.SEARCH_OFFLINE_HINT
 import to.pubky.maps.search.SearchActions
 import to.pubky.maps.search.SearchBar
+import to.pubky.maps.search.SearchBarHeight
 import to.pubky.maps.search.SearchDivider
 import to.pubky.maps.search.SearchList
 import to.pubky.maps.search.SearchMode
@@ -95,16 +105,23 @@ import to.pubky.maps.status.ServicePart
 import to.pubky.maps.ui.AppIcons
 import to.pubky.maps.ui.Elevation
 import to.pubky.maps.ui.MapSurfaces
+import to.pubky.maps.ui.Motion
 import to.pubky.maps.ui.NoteWithAction
 import to.pubky.maps.ui.Space
 import to.pubky.maps.ui.SystemBack
-import to.pubky.maps.ui.rememberSafeLinkOpener
+import to.pubky.maps.ui.TouchTarget
+import to.pubky.maps.ui.pillShape
+import to.pubky.maps.ui.reducedMotion
+import to.pubky.maps.ui.rememberAssistiveService
 
 /** Space between the screen's safe area and the map controls. */
-internal val MapControlMargin = 12.dp
+internal val MapControlMargin = Space.lg
 
-/** Size of the round buttons at the top end of the map (settings, compass). */
-internal val TopControlSize = 48.dp
+/** Size of the round buttons on the map, and of the area picker's bar. */
+internal val TopControlSize = TouchTarget
+
+/** Between the round buttons, and between the controls riding on a sheet and its top edge. */
+internal val MapButtonGap = Space.md
 
 /** From this width on, search shows beside the map in a side panel (tablets, phones in landscape). */
 internal val SidePanelMinWidth = 600.dp
@@ -112,8 +129,29 @@ internal val SidePanelMinWidth = 600.dp
 /** Width of the search bar and its panel beside the map. */
 internal val SidePanelWidth = 400.dp
 
-/** My location over a line of credits: the panel beside the map ends above them. */
-private val BottomControlsHeight = 96.dp
+/** The line of the credits chip and My location: the panel beside the map ends above it. */
+private val BottomControlsHeight = TouchTarget
+
+/**
+ * The round buttons and the map's tools beside the search bar, as the live map has them: plain
+ * state, so screenshots need no map. [connected] false shows the offline icon in the bar and the
+ * hint "Search offline" ([to.pubky.maps.net.rememberConnected]); [onOfflineIcon] is its tap.
+ * [zoomButtons] is Settings' switch (they show anyway while an assistive service is on). [following]:
+ * the map follows the user's location (My location filled). [bearing] is the map's turn in degrees,
+ * read only where the compass draws it. [scaleBar] is the map's scale bar, shown while the zoom
+ * changes; null where there is no map (screenshots).
+ */
+data class MapControlsUi(
+    val connected: Boolean = true,
+    val onOfflineIcon: () -> Unit = {},
+    val zoomButtons: Boolean = false,
+    val onZoomIn: () -> Unit = {},
+    val onZoomOut: () -> Unit = {},
+    val following: Boolean = false,
+    val bearing: () -> Float = { 0f },
+    val onNorthUp: () -> Unit = {},
+    val scaleBar: (@Composable () -> Unit)? = null,
+)
 
 /**
  * The place page in the map screen: [sheet] at the bottom of a phone (given its largest height and the
@@ -189,6 +227,11 @@ fun MapScreen(
     layers: MapLayersUi? = null,
     /** The search for the start of the place page's directions, open over the page; null while closed. */
     startSearch: StartSearch? = null,
+    /** The credits of what the map shows, for the Map data panel; null: the map style's [attribution] alone. */
+    mapData: MapDataUi? = null,
+    controls: MapControlsUi = MapControlsUi(),
+    /** Whether the user moves the map and whether it is alone on the screen, shared with the live map. */
+    chrome: MapChromeState = rememberMapChromeState(),
     map: @Composable () -> Unit,
 ) {
     // Kept on rotation, as Google Maps keeps its Layers sheet open; closed when guidance, the area
@@ -196,8 +239,16 @@ fun MapScreen(
     // the search, a link opening a place), so it does not come back over the map after them and the
     // map's messages have one host.
     var layersOpen by rememberSaveable { mutableStateOf(false) }
+    // The Map data panel, opened from the credits chip: over everything, the area picker and guidance too.
+    var mapDataOpen by rememberSaveable { mutableStateOf(false) }
     val mapTaken = guidance != null || areaPicker != null
     LaunchedEffect(mapTaken) { if (mapTaken) layersOpen = false }
+    val rules = chromeRules(rememberAssistiveService(), reducedMotion(), guidance = guidance != null)
+    val faded = rememberFaded(chrome, rules)
+    val shown = chromeShown(chrome.mapAlone, faded, chrome.turned)
+    val zoomShown = zoomButtonsShown(controls.zoomButtons, rememberAssistiveService())
+    val dataUi = mapData ?: MapDataUi(attribution)
+    val openMapData = { mapDataOpen = true }
     // The screen as laid out, to measure from its bottom edge how high the place card covers the map.
     val screen = remember { Placed() }
     BoxWithConstraints(modifier.fillMaxSize().onPlaced { screen.coordinates = it }) {
@@ -208,6 +259,14 @@ fun MapScreen(
         val pagePanel = placePage != null && wide
         val screenHeight = maxHeight
         val report by rememberUpdatedState(onUncoveredMap)
+        // A tap on the empty map takes the controls away only while nothing is open on it; anything
+        // that opens brings them back, as Back does.
+        val tapMayHide =
+            rules.tapHides && mode == SearchMode.Idle && placeCard == null && placePage == null && !mapTaken &&
+                startSearch == null && !layersOpen && !mapDataOpen
+        SideEffect { chrome.tapMayHide = tapMayHide }
+        LaunchedEffect(tapMayHide) { if (!tapMayHide) chrome.showControls() }
+        SystemBack(enabled = chrome.mapAlone) { chrome.showControls() }
         // The map unavailable notice and the degraded banner under the bar cover the map: the room
         // starts under them (they are 0 dp tall when none shows).
         var bannersHeight by remember { mutableStateOf(0.dp) }
@@ -241,240 +300,320 @@ fun MapScreen(
         val cardShown = placeCard != null && !sheetShown && !pageSheet && areaPicker == null && guidance == null
         if (!cardShown) SideEffect { reportCover(null) }
         map()
+        val buttons =
+            MapButtons(
+                shown = shown,
+                controls = controls,
+                zoomShown = zoomShown,
+                onMyLocation = onMyLocation,
+                layers = layers,
+                onOpenLayers = { layersOpen = true },
+            )
         if (areaPicker != null) {
-            AreaPickerOverlay(areaPicker, attribution)
-            return@BoxWithConstraints
-        }
-        if (guidance != null) {
+            AreaPickerOverlay(areaPicker, attribution, onOpenMapData = openMapData)
+        } else if (guidance != null) {
             SideEffect { report(null) }
-            GuidanceOverlay(guidance, attribution, missing, snackbarHostState)
-            return@BoxWithConstraints
-        }
-        StatusBarScrim()
-        val searchPage = search != null && !wide && mode == SearchMode.Editing
-        val sheetTakesMap = sheetShown || pageSheet || searchPage
-        LaunchedEffect(sheetTakesMap) { if (sheetTakesMap) layersOpen = false }
-        val layersShown = layers != null && layersOpen && !sheetTakesMap
-        BoxWithConstraints(
-            Modifier
-                .fillMaxSize()
-                // Under the open layers panel the controls are out of TalkBack's reach, as under a modal sheet.
-                .then(if (layersShown) Modifier.clearAndSetSemantics {} else Modifier)
-                .windowInsetsPadding(WindowInsets.safeDrawing)
-                .padding(MapControlMargin),
-        ) {
-            Row(Modifier.align(Alignment.TopStart).fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                // The bar takes the width a phone has; on a wide screen it keeps the panel's width. While
-                // a phone types on the search page, that page has the only search field.
-                if (search != null && !wide) {
-                    if (mode != SearchMode.Editing) {
-                        SearchBar(state = search.state, actions = search.actions, modifier = Modifier.weight(1f))
-                    } else {
-                        Spacer(Modifier.weight(1f))
-                    }
-                    Spacer(Modifier.width(MapControlMargin))
-                } else {
-                    if (search != null) SearchBar(state = search.state, actions = search.actions, modifier = Modifier.width(SidePanelWidth))
-                    Spacer(Modifier.weight(1f))
-                }
-                MapButton(
-                    icon = AppIcons.Settings,
-                    contentDescription = if (updateReady) "Settings, update ready" else "Settings",
-                    onClick = onOpenSettings,
-                    size = TopControlSize,
-                    badge = updateReady,
-                )
-            }
-            val searchPanel = search != null && wide && (mode == SearchMode.Editing || mode == SearchMode.Results)
-            val panelShown = searchPanel || pagePanel
-            Column(
-                modifier =
-                    Modifier
-                        .align(if (panelShown) Alignment.TopEnd else Alignment.TopCenter)
-                        .padding(top = TopControlSize + MapControlMargin)
-                        .padding(start = if (panelShown) SidePanelWidth + MapControlMargin else 0.dp)
-                        .widthIn(max = 480.dp)
-                        .onSizeChanged { bannersHeight = with(density) { it.height.toDp() } },
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(Space.sm),
+            GuidanceOverlay(guidance, attribution, missing, snackbarHostState, onOpenMapData = openMapData)
+        } else {
+            StatusBarScrim()
+            val searchPage = search != null && !wide && mode == SearchMode.Editing
+            val sheetTakesMap = sheetShown || pageSheet || searchPage
+            LaunchedEffect(sheetTakesMap) { if (sheetTakesMap) layersOpen = false }
+            val layersShown = layers != null && layersOpen && !sheetTakesMap
+            BoxWithConstraints(
+                Modifier
+                    .fillMaxSize()
+                    // Under an open panel the controls are out of TalkBack's reach, as under a modal sheet.
+                    .then(if (layersShown || mapDataOpen) Modifier.clearAndSetSemantics {} else Modifier)
+                    .windowInsetsPadding(WindowInsets.safeDrawing)
+                    .padding(MapControlMargin),
             ) {
-                if (mapUnavailable) {
-                    MapUnavailableNotice(onRetry = onRetryMap, modifier = Modifier.underSheet(unavailableCovered) { unavailableTop = it })
-                }
-                if (missing.isNotEmpty()) DegradedBanner(missing, Modifier.underSheet(bannerCovered) { bannerTop = it })
-            }
-            // Under the bar and the notices, in the middle of the map left in view (beside a wide
-            // screen's panel); not over a place's card or page, which are about one place.
-            if (search != null && search.state.canSearchThisArea && placeCard == null && placePage == null) {
-                SearchThisAreaButton(
-                    onClick = search.actions.onSearchThisArea,
+                // The bar takes the width a phone has; on a wide screen it keeps the panel's width. While
+                // a phone types on the search page, that page has the only search field. A tap on the
+                // empty map slides it up and away (the map alone).
+                AnimatedVisibility(
+                    visible = shown.bar,
                     modifier =
                         Modifier
-                            .align(Alignment.TopCenter)
-                            .padding(start = if (searchPanel) SidePanelWidth + MapControlMargin else 0.dp)
-                            .padding(top = TopControlSize + MapControlMargin + if (bannersHeight > 0.dp) bannersHeight + 8.dp else 0.dp)
-                            .underSheet(pillCovered) { pillTop = it },
-                )
-            }
-            if (pagePanel) {
-                placePage.panel(
-                    Modifier
-                        .align(Alignment.TopStart)
-                        .padding(top = TopControlSize + Space.sm)
-                        .width(SidePanelWidth)
-                        .height(maxHeight - TopControlSize - 8.dp),
-                )
-            } else if (searchPanel) {
-                // Floats over the map like the bar above it: the same edge in dark (MapSurfaces).
-                Surface(
+                            .align(
+                                Alignment.TopStart,
+                            ).then(if (wide) Modifier.width(SidePanelWidth) else Modifier.fillMaxWidth()),
+                    enter = slideInVertically(Motion.spatial()) { -it } + fadeIn(Motion.effects()),
+                    exit = slideOutVertically(Motion.spatial()) { -it } + fadeOut(Motion.effects()),
+                ) {
+                    if (search == null) {
+                        Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.TopEnd) {
+                            MapButton(
+                                icon = AppIcons.Settings,
+                                contentDescription = settingsLabel(updateReady),
+                                onClick = onOpenSettings,
+                                badge = updateReady,
+                            )
+                        }
+                    } else if (!wide && mode == SearchMode.Editing) {
+                        Spacer(Modifier.height(SearchBarHeight))
+                    } else {
+                        SearchBar(
+                            state = search.state,
+                            actions = search.actions,
+                            hint = if (controls.connected) SEARCH_HINT else SEARCH_OFFLINE_HINT,
+                            endActions = {
+                                if (!controls.connected) {
+                                    IconButton(onClick = controls.onOfflineIcon) {
+                                        Icon(AppIcons.CloudOff, contentDescription = "No connection")
+                                    }
+                                }
+                                SettingsInBar(updateReady, onOpenSettings)
+                            },
+                        )
+                    }
+                }
+                val searchPanel = search != null && wide && (mode == SearchMode.Editing || mode == SearchMode.Results)
+                val panelShown = searchPanel || pagePanel
+                Column(
                     modifier =
+                        Modifier
+                            .align(if (panelShown) Alignment.TopEnd else Alignment.TopCenter)
+                            .padding(top = SearchBarHeight + Space.sm)
+                            .padding(start = if (panelShown) SidePanelWidth + MapControlMargin else 0.dp)
+                            .widthIn(max = 480.dp)
+                            .onSizeChanged { bannersHeight = with(density) { it.height.toDp() } },
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(Space.sm),
+                ) {
+                    if (mapUnavailable) {
+                        FadingControl(shown.urgentNotice) {
+                            MapUnavailableNotice(
+                                onRetry = onRetryMap,
+                                modifier =
+                                    Modifier.underSheet(unavailableCovered) {
+                                        unavailableTop =
+                                            it
+                                    },
+                            )
+                        }
+                    }
+                    if (missing.isNotEmpty()) {
+                        FadingControl(shown.notice) { DegradedBanner(missing, Modifier.underSheet(bannerCovered) { bannerTop = it }) }
+                    }
+                }
+                // Under the bar and the notices, in the middle of the map left in view (beside a wide
+                // screen's panel); not over a place's card or page, which are about one place.
+                if (search != null && search.state.canSearchThisArea && placeCard == null && placePage == null) {
+                    SearchThisAreaButton(
+                        onClick = search.actions.onSearchThisArea,
+                        modifier =
+                            Modifier
+                                .align(Alignment.TopCenter)
+                                .padding(start = if (searchPanel) SidePanelWidth + MapControlMargin else 0.dp)
+                                .padding(top = SearchBarHeight + Space.sm + if (bannersHeight > 0.dp) bannersHeight + Space.sm else 0.dp)
+                                .underSheet(pillCovered) { pillTop = it },
+                    )
+                }
+                if (pagePanel) {
+                    placePage.panel(
                         Modifier
                             .align(Alignment.TopStart)
-                            .padding(top = TopControlSize + Space.sm)
+                            .padding(top = SearchBarHeight + Space.sm)
                             .width(SidePanelWidth)
-                            .heightIn(max = maxHeight - TopControlSize - 8.dp - BottomControlsHeight - MapControlMargin),
-                    shape = MaterialTheme.shapes.extraLarge,
-                    color = MapSurfaces.sheet,
-                    border = MapSurfaces.edge,
-                    shadowElevation = Elevation.raised,
-                ) {
+                            .height(maxHeight - SearchBarHeight - Space.sm),
+                    )
+                } else if (searchPanel) {
+                    // Floats over the map like the bar above it: the same edge in dark (MapSurfaces). The
+                    // credits chip beside it names the results' sources in Map data.
+                    Surface(
+                        modifier =
+                            Modifier
+                                .align(Alignment.TopStart)
+                                .padding(top = SearchBarHeight + Space.sm)
+                                .width(SidePanelWidth)
+                                .heightIn(max = maxHeight - SearchBarHeight - Space.sm - BottomControlsHeight - MapControlMargin),
+                        shape = MaterialTheme.shapes.extraLarge,
+                        color = MapSurfaces.sheet,
+                        border = MapSurfaces.edge,
+                        shadowElevation = Elevation.raised,
+                    ) {
+                        SearchList(
+                            search.state,
+                            search.recents,
+                            search.userLocation,
+                            search.actions,
+                            contentPadding = PaddingValues(vertical = Space.sm),
+                            now = search.now,
+                        )
+                    }
+                }
+                // Bottom up: the place card, then the credits and the round buttons above it, then
+                // snackbars. With the results sheet they ride on its top edge instead.
+                if (!sheetShown && !pageSheet) {
+                    Column(
+                        modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth(),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
+                        // Beside the place panel, which takes the start side down to the bottom.
+                        BottomControls(
+                            credits = attribution,
+                            onOpenMapData = openMapData,
+                            buttons = buttons,
+                            snackbarHostState = snackbarHostState,
+                            creditsStart = if (pagePanel) SidePanelWidth + MapControlMargin else 0.dp,
+                            // The open layers panel shows them over itself, where they are seen and TalkBack reaches them.
+                            snackbars = !layersShown && !mapDataOpen,
+                            myLocationModifier =
+                                if (placeCard != null) {
+                                    Modifier.onGloballyPositioned { button ->
+                                        val map = screen.coordinates?.takeIf { it.isAttached } ?: return@onGloballyPositioned
+                                        val top = map.localPositionOf(button, Offset.Zero).y
+                                        reportCover(with(density) { (map.size.height - top).toDp() })
+                                    }
+                                } else {
+                                    Modifier
+                                },
+                        )
+                        if (placeCard != null) {
+                            Box(Modifier.padding(top = MapButtonGap)) { placeCard() }
+                        }
+                    }
+                }
+            }
+            if (sheetShown) {
+                val insets = WindowInsets.safeDrawing.asPaddingValues()
+                val ride = remember { RideFade() }
+                ResultsSheet(
+                    height = screenHeight,
+                    topSpace = insets.calculateTopPadding() + MapControlMargin + SearchBarHeight + Space.sm,
+                    bottomInset = insets.calculateBottomPadding(),
+                    sheetModifier = reportsSheetTop,
+                    rest = resultsSheetRest(search.state, search.recents),
+                    ride = ride,
+                    above = {
+                        Box(Modifier.padding(horizontal = MapControlMargin).padding(bottom = MapButtonGap)) {
+                            BottomControls(attribution, openMapData, buttons, snackbarHostState, ride = ride)
+                        }
+                    },
+                ) { list, onFirstRowEnd ->
                     SearchList(
                         search.state,
                         search.recents,
                         search.userLocation,
                         search.actions,
-                        contentPadding = PaddingValues(vertical = 8.dp),
-                        credits = search.credits,
+                        contentPadding = PaddingValues(bottom = Space.sm),
                         now = search.now,
+                        onFirstRowEnd = onFirstRowEnd,
+                        listState = list,
                     )
                 }
             }
-            // Bottom up: the place card, then the credits and my location above it, then snackbars. With
-            // the results sheet they ride on its top edge instead.
-            if (!sheetShown && !pageSheet) {
-                Column(
-                    modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth(),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                ) {
-                    // Beside the place panel, which takes the start side down to the bottom.
-                    BottomControls(
-                        attribution,
-                        onMyLocation,
-                        snackbarHostState,
-                        creditsStart = if (pagePanel) SidePanelWidth + MapControlMargin else 0.dp,
-                        // The open layers panel shows them over itself, where they are seen and TalkBack reaches them.
-                        snackbars = !layersShown,
-                        layers = layers,
-                        onOpenLayers = { layersOpen = true },
-                        myLocationModifier =
-                            if (placeCard != null) {
-                                Modifier.onGloballyPositioned { button ->
-                                    val map = screen.coordinates?.takeIf { it.isAttached } ?: return@onGloballyPositioned
-                                    val top = map.localPositionOf(button, Offset.Zero).y
-                                    reportCover(with(density) { (map.size.height - top).toDp() })
-                                }
-                            } else {
-                                Modifier
-                            },
-                    )
-                    if (placeCard != null) {
-                        Box(Modifier.padding(top = MapControlMargin)) { placeCard() }
-                    }
-                }
-            }
-        }
-        if (sheetShown) {
-            val insets = WindowInsets.safeDrawing.asPaddingValues()
-            ResultsSheet(
-                height = screenHeight,
-                topSpace = insets.calculateTopPadding() + MapControlMargin + TopControlSize + 8.dp,
-                bottomInset = insets.calculateBottomPadding(),
-                sheetModifier = reportsSheetTop,
-                rest = resultsSheetRest(search.state, search.recents),
-                above = {
-                    Box(Modifier.padding(horizontal = MapControlMargin).padding(bottom = Space.sm)) {
-                        BottomControls(attribution, onMyLocation, snackbarHostState)
-                    }
-                },
-            ) { list, onFirstRowEnd ->
-                SearchList(
-                    search.state,
-                    search.recents,
-                    search.userLocation,
-                    search.actions,
-                    contentPadding = PaddingValues(bottom = 8.dp),
-                    credits = search.credits,
-                    now = search.now,
-                    onFirstRowEnd = onFirstRowEnd,
-                    listState = list,
-                )
-            }
-        }
-        if (pageSheet) {
-            // The place sheet at the bottom edge, the credits and my location riding on it (hidden while
-            // the sheet takes the whole screen), up to under the search bar.
-            val insets = WindowInsets.safeDrawing.asPaddingValues()
-            val underBar = insets.calculateTopPadding() + MapControlMargin + TopControlSize + 8.dp
-            val screenWidth = maxWidth
-            PlaceSheetWithControls(
-                topSpace = underBar,
-                bottomSpace = insets.calculateBottomPadding() + 8.dp,
-                onMapBottom = { bottom -> report(DpRect(0.dp, roomTop, screenWidth, bottom)) },
-                controls = {
-                    if (!placePage.full) {
-                        Box(Modifier.padding(horizontal = MapControlMargin).padding(bottom = Space.sm)) {
-                            BottomControls(attribution, onMyLocation, snackbarHostState, snackbars = false)
+            if (pageSheet) {
+                // The place sheet at the bottom edge, the credits and the buttons riding on it (gone while
+                // the sheet takes the whole screen), up to under the search bar.
+                val insets = WindowInsets.safeDrawing.asPaddingValues()
+                val underBar = insets.calculateTopPadding() + MapControlMargin + SearchBarHeight + Space.sm
+                val screenWidth = maxWidth
+                val ride = remember { RideFade() }
+                PlaceSheetWithControls(
+                    topSpace = underBar,
+                    bottomSpace = insets.calculateBottomPadding() + Space.sm,
+                    onMapBottom = { bottom -> report(DpRect(0.dp, roomTop, screenWidth, bottom)) },
+                    ride = ride,
+                    controls = {
+                        if (!placePage.full) {
+                            Box(Modifier.padding(horizontal = MapControlMargin).padding(bottom = MapButtonGap)) {
+                                BottomControls(attribution, openMapData, buttons, snackbarHostState, snackbars = false, ride = ride)
+                            }
                         }
-                    }
-                },
-                sheet = { Box(reportsSheetTop) { placePage.sheet(screenHeight - underBar, insets.calculateBottomPadding()) } },
-                // The sheet's own host, always laid out: a write's Undo or its failure shows at every stop.
-                snackbars = { SnackbarHost(snackbarHostState, Modifier.padding(horizontal = MapControlMargin)) },
-                modifier = Modifier.fillMaxSize(),
-            )
-        }
-        if (search != null && searchPage) {
-            SearchPage(search)
-        }
-        // Over the place page, as Google Maps' start field opens its own search: the whole screen on a
-        // phone, the place panel's side of a wide screen, the route still on the map beside it.
-        if (startSearch != null) {
-            if (wide) {
-                SearchPage(
-                    startSearch.search,
-                    Modifier
-                        .fillMaxHeight()
-                        .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Start))
-                        // Far from the screen's end edge: a navigation bar or cutout there pads nothing.
-                        .consumeWindowInsets(WindowInsets.safeDrawing.only(WindowInsetsSides.End))
-                        .width(SidePanelWidth + MapControlMargin * 2),
-                    hint = startSearch.hint,
-                    shadowElevation = Elevation.raised,
+                    },
+                    sheet = { Box(reportsSheetTop) { placePage.sheet(screenHeight - underBar, insets.calculateBottomPadding()) } },
+                    // The sheet's own host, always laid out: a write's Undo or its failure shows at every stop.
+                    snackbars = { SnackbarHost(snackbarHostState, Modifier.padding(horizontal = MapControlMargin)) },
+                    modifier = Modifier.fillMaxSize(),
                 )
-            } else {
-                SearchPage(startSearch.search, hint = startSearch.hint)
+            }
+            if (search != null && searchPage) {
+                SearchPage(search)
+            }
+            // Over the place page, as Google Maps' start field opens its own search: the whole screen on a
+            // phone, the place panel's side of a wide screen, the route still on the map beside it.
+            if (startSearch != null) {
+                if (wide) {
+                    SearchPage(
+                        startSearch.search,
+                        Modifier
+                            .fillMaxHeight()
+                            .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Start))
+                            // Far from the screen's end edge: a navigation bar or cutout there pads nothing.
+                            .consumeWindowInsets(WindowInsets.safeDrawing.only(WindowInsetsSides.End))
+                            .width(SidePanelWidth + MapControlMargin * 2),
+                        hint = startSearch.hint,
+                        shadowElevation = Elevation.raised,
+                    )
+                } else {
+                    SearchPage(startSearch.search, hint = startSearch.hint)
+                }
+            }
+            // Over everything else, as a modal sheet; opened from the Layers button, which shows where my
+            // location does not ride on a sheet (the map alone, with a place card, beside a tablet's panel).
+            if (layers != null) {
+                if (layersShown) SystemBack { layersOpen = false }
+                MapLayersPanel(
+                    visible = layersShown,
+                    ui = layers,
+                    onClose = { layersOpen = false },
+                    snackbars = { PanelSnackbars(snackbarHostState) },
+                )
             }
         }
-        // Over everything else, as a modal sheet; opened from the Layers button, which shows where my
-        // location does not ride on a sheet (the map alone, with a place card, beside a tablet's panel).
-        if (layers != null && layersShown) {
-            SystemBack { layersOpen = false }
-            MapLayersPanel(
-                layers,
-                onClose = { layersOpen = false },
-                snackbars = {
-                    SnackbarHost(
-                        snackbarHostState,
-                        // Clear of a side navigation bar or cutout, as BottomControls' host is; the panel pads the bottom.
-                        Modifier
-                            .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))
-                            .padding(horizontal = MapControlMargin)
-                            .padding(bottom = MapControlMargin),
-                    )
-                },
-            )
-        }
+        if (mapDataOpen) SystemBack { mapDataOpen = false }
+        MapDataPanel(
+            visible = mapDataOpen,
+            ui = dataUi,
+            onClose = { mapDataOpen = false },
+            snackbars = { PanelSnackbars(snackbarHostState) },
+        )
     }
+}
+
+/** The map's snackbars over an open panel: clear of a side navigation bar or cutout, as BottomControls' host is; the panel pads the bottom. */
+@Composable
+private fun PanelSnackbars(snackbarHostState: SnackbarHostState) {
+    SnackbarHost(
+        snackbarHostState,
+        Modifier
+            .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))
+            .padding(horizontal = MapControlMargin)
+            .padding(bottom = MapControlMargin),
+    )
+}
+
+private fun settingsLabel(updateReady: Boolean) = if (updateReady) "Settings, update ready" else "Settings"
+
+/** Settings at the bar's end, with the update dot while [updateReady]. */
+@Composable
+private fun SettingsInBar(
+    updateReady: Boolean,
+    onOpenSettings: () -> Unit,
+) {
+    Box {
+        IconButton(onClick = onOpenSettings) {
+            Icon(AppIcons.Settings, contentDescription = settingsLabel(updateReady), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        if (updateReady) UpdateDot(Modifier.align(Alignment.TopEnd).padding(top = Space.sm, end = Space.sm))
+    }
+}
+
+/**
+ * The 10 dp update dot, ringed in the control's colour so it stands out on any map; Material's 6 dp
+ * badge dot was hard to see. The words say it to TalkBack.
+ */
+@Composable
+private fun UpdateDot(modifier: Modifier = Modifier) {
+    Box(
+        modifier
+            .size(14.dp)
+            .border(2.dp, MapSurfaces.control, CircleShape)
+            .padding(2.dp)
+            .background(MaterialTheme.colorScheme.error, CircleShape),
+    )
 }
 
 /** Tells [onTop] where this element's top edge is in the root's pixels; out of TalkBack's reach while [covered] by a sheet. */
@@ -493,8 +632,8 @@ internal fun uncoveredMapTop(
     safeTop: Dp,
     bannersHeight: Dp,
 ): Dp {
-    val underBar = safeTop + MapControlMargin + TopControlSize + 8.dp
-    return if (bannersHeight > 0.dp) underBar + MapControlMargin + bannersHeight else underBar
+    val underBar = safeTop + MapControlMargin + SearchBarHeight + Space.sm
+    return if (bannersHeight > 0.dp) underBar + bannersHeight + Space.sm else underBar
 }
 
 /**
@@ -521,12 +660,13 @@ private fun panelUncoveredMap(
 }
 
 /**
- * The place sheet at the bottom with [controls] (credits, my location) riding on its top edge. As
- * with search's results sheet, the controls are left out (not drawn, not touchable) whenever they
- * would reach into [topSpace] under the search bar: at the full stop, and while the sheet is dragged
- * or animates that far. [snackbars] are always shown: above the controls while they ride on the
- * sheet, else at the bottom of the screen over the sheet, [bottomSpace] above the edge. Each time it
- * places them, [onMapBottom] is told where the map above them ends: the controls' top, else the sheet's.
+ * The place sheet at the bottom with [controls] (credits, the round buttons) riding on its top edge.
+ * As with search's results sheet, the controls fade out over the [RideFadeSpan] before their top
+ * would reach into [topSpace] under the search bar, and are left out (not drawn, not touchable)
+ * from there up: at the full stop, and while the sheet is dragged or animates that far ([ride] is
+ * told how far they are faded). [snackbars] are always shown: above the controls while they ride on
+ * the sheet, else at the bottom of the screen over the sheet, [bottomSpace] above the edge. Each time
+ * it places them, [onMapBottom] is told where the map above them ends: the controls' top, else the sheet's.
  */
 @Composable
 internal fun PlaceSheetWithControls(
@@ -537,6 +677,7 @@ internal fun PlaceSheetWithControls(
     snackbars: @Composable () -> Unit,
     modifier: Modifier = Modifier,
     onMapBottom: (Dp) -> Unit = {},
+    ride: RideFade? = null,
 ) {
     Layout(contents = listOf(controls, sheet, snackbars), modifier = modifier) {
         (controlsMeasurables, sheetMeasurables, snackbarMeasurables),
@@ -550,8 +691,10 @@ internal fun PlaceSheetWithControls(
             val top = topSpace.roundToPx()
             val sheetTop = constraints.maxHeight - placedSheet.height
             placedSheet.place(0, sheetTop)
-            val shownControls = placedControls?.takeIf { sheetTop - it.height >= top }
-            shownControls?.place(0, sheetTop - shownControls.height)
+            val alpha = placedControls?.let { rideAlpha(sheetTop - it.height, top, RideFadeSpan.roundToPx()) } ?: 0f
+            ride?.alpha = alpha
+            val shownControls = placedControls?.takeIf { alpha > 0f }
+            shownControls?.placeWithLayer(0, sheetTop - shownControls.height) { this.alpha = alpha }
             onMapBottom((sheetTop - (shownControls?.height ?: 0)).toDp())
             if (placedSnackbar != null) {
                 val aboveControls = shownControls?.let { sheetTop - it.height - placedSnackbar.height }?.takeIf { it >= top }
@@ -562,61 +705,107 @@ internal fun PlaceSheetWithControls(
     }
 }
 
+/** The round buttons as the screen shows them now: what [shown] leaves, with the live map's [controls]. */
+internal class MapButtons(
+    val shown: ChromeShown,
+    val controls: MapControlsUi,
+    val zoomShown: Boolean,
+    val onMyLocation: () -> Unit,
+    val layers: MapLayersUi?,
+    val onOpenLayers: () -> Unit,
+)
+
 /**
- * My location at the end, and under it the data credits in the bottom start corner, on a line of
- * their own so they never run under the button; snackbars above both. With [layers], the Layers
- * button sits above my location: the top end under the search bar is where a phone's notices take
- * the whole width and the compass shows up, and the map's other round button is down here.
+ * The map's bottom line: the credits chip in the bottom start corner, with the scale bar over it,
+ * and the column of round buttons at the end, from the top the compass (while the map is turned),
+ * the zoom buttons, Layers and My location, [MapButtonGap] apart; snackbars above both. Riding on a
+ * sheet, [ride] says how far they are faded: under half they take no tap.
  */
 @Composable
 private fun BottomControls(
-    attribution: List<AttributionLink>,
-    onMyLocation: () -> Unit,
+    credits: List<AttributionLink>,
+    onOpenMapData: () -> Unit,
+    buttons: MapButtons,
     snackbarHostState: SnackbarHostState,
     creditsStart: Dp = 0.dp,
-    /** False where the screen shows its snackbars elsewhere (the place sheet and the layers panel have their own host). */
+    /** False where the screen shows its snackbars elsewhere (the place sheet and the panels have their own host). */
     snackbars: Boolean = true,
-    layers: MapLayersUi? = null,
-    onOpenLayers: () -> Unit = {},
     myLocationModifier: Modifier = Modifier,
+    ride: RideFade? = null,
 ) {
-    Column(Modifier.fillMaxWidth()) {
+    val riding by remember(ride) { derivedStateOf { ride == null || ride.alpha >= 0.5f } }
+    val shown = buttons.shown
+    Column(Modifier.fillMaxWidth().then(if (riding) Modifier else Modifier.clearAndSetSemantics {})) {
         if (snackbars) {
             SnackbarHost(
                 hostState = snackbarHostState,
-                modifier = Modifier.align(Alignment.CenterHorizontally).padding(bottom = MapControlMargin),
+                modifier = Modifier.align(Alignment.CenterHorizontally).padding(bottom = MapButtonGap),
             )
         }
-        if (layers != null) {
-            // Tinted while a layer is on, as the voice switch is while it speaks.
-            MapButton(
-                icon = AppIcons.Layers,
-                contentDescription = "Map layers",
-                onClick = onOpenLayers,
-                size = TopControlSize,
-                tinted = layers.streetPhotos,
-                stateDescription = if (layers.streetPhotos) "Street-level photos on" else null,
-                modifier = Modifier.align(Alignment.End).padding(end = Space.xs, bottom = MapControlMargin),
-            )
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Bottom) {
+            Column(Modifier.weight(1f).padding(start = creditsStart)) {
+                if (shown.bar) buttons.controls.scaleBar?.let { scaleBar -> Box(Modifier.padding(bottom = Space.sm)) { scaleBar() } }
+                CreditsChip(credits, onClick = onOpenMapData, enabled = riding)
+            }
+            Spacer(Modifier.width(MapButtonGap))
+            Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(MapButtonGap)) {
+                AnimatedVisibility(shown.compass, enter = fadeIn(Motion.effects()), exit = fadeOut(Motion.effects())) {
+                    Compass(buttons.controls.bearing, buttons.controls.onNorthUp, enabled = riding)
+                }
+                if (buttons.zoomShown) {
+                    FadingControl(shown.buttons) { ZoomButtons(buttons.controls.onZoomIn, buttons.controls.onZoomOut, enabled = riding) }
+                }
+                buttons.layers?.let { layers ->
+                    FadingControl(shown.buttons) {
+                        // Tinted while a layer is on, as the voice switch is while it speaks.
+                        MapButton(
+                            icon = AppIcons.Layers,
+                            contentDescription = "Map layers",
+                            onClick = buttons.onOpenLayers,
+                            tinted = layers.streetPhotos,
+                            stateDescription = if (layers.streetPhotos) "Street-level photos on" else null,
+                            enabled = riding,
+                        )
+                    }
+                }
+                FadingControl(shown.buttons, myLocationModifier) {
+                    val following = buttons.controls.following
+                    MapButton(
+                        icon = if (following) AppIcons.MyLocationFollowing else AppIcons.MyLocation,
+                        contentDescription = "Show my location",
+                        onClick = buttons.onMyLocation,
+                        tinted = true,
+                        stateDescription = if (following) "Following" else null,
+                        enabled = riding,
+                    )
+                }
+            }
         }
-        MapButton(
-            icon = AppIcons.MyLocation,
-            contentDescription = "Show my location",
-            onClick = onMyLocation,
-            size = 56.dp,
-            tinted = true,
-            modifier = Modifier.align(Alignment.End).then(myLocationModifier),
-        )
-        AttributionBar(links = attribution, modifier = Modifier.padding(top = Space.sm, start = creditsStart))
     }
 }
+
+/** How far the controls riding on a sheet are faded, by a [RideFadeSpan] over the search bar: 1 is shown, 0 gone. */
+@Stable
+internal class RideFade {
+    var alpha by mutableFloatStateOf(1f)
+}
+
+/** Over this span before their top would reach under the search bar, the controls riding on a sheet fade out. */
+internal val RideFadeSpan = 64.dp
+
+/** The alpha of controls whose top is at [controlsTop], [span] or more under [limit] wholly shown, at it gone (pixels). */
+internal fun rideAlpha(
+    controlsTop: Int,
+    limit: Int,
+    span: Int,
+): Float = if (span <= 0) (if (controlsTop >= limit) 1f else 0f) else ((controlsTop - limit).toFloat() / span).coerceIn(0f, 1f)
 
 /**
  * The map while a route guides the user, as Google Maps' and CoMaps' navigation: the next step's
  * banner on top (the missing parts of the app named under it), the time left and End at the bottom
- * over the map's credits, the bar given only the routing credits those lack ([creditsBesideMap]); no
- * search bar or place page. On a wide screen both keep a panel's width at the start, as the place
- * panel, so the map ahead of the user stays in view.
+ * over the credits chip; no search bar or place page. Nothing fades while the user looks around. On
+ * a wide screen both keep a panel's width at the start, as the place panel, so the map ahead of the
+ * user stays in view.
  */
 @Composable
 private fun GuidanceOverlay(
@@ -624,6 +813,7 @@ private fun GuidanceOverlay(
     attribution: List<AttributionLink>,
     missing: Set<ServicePart>,
     snackbarHostState: SnackbarHostState,
+    onOpenMapData: () -> Unit,
 ) {
     StatusBarScrim()
     BoxWithConstraints(
@@ -641,10 +831,10 @@ private fun GuidanceOverlay(
         Column(Modifier.align(Alignment.BottomStart).fillMaxWidth()) {
             SnackbarHost(
                 hostState = snackbarHostState,
-                modifier = Modifier.align(Alignment.CenterHorizontally).padding(bottom = MapControlMargin),
+                modifier = Modifier.align(Alignment.CenterHorizontally).padding(bottom = MapButtonGap),
             )
-            GuidanceBar(guidance.copy(credits = creditsBesideMap(guidance.credits, attribution)), width)
-            AttributionBar(links = attribution, modifier = Modifier.padding(top = Space.sm))
+            GuidanceBar(guidance, width)
+            CreditsChip(attribution, onClick = onOpenMapData)
         }
     }
 }
@@ -696,21 +886,26 @@ private fun SearchPage(
     }
 }
 
+/**
+ * A round button over the map, 48 dp, its icon in `primary` when [tinted]. While not [enabled] (faded
+ * on a sheet that rises) it takes no tap.
+ */
 @Composable
 private fun MapButton(
     icon: ImageVector,
     contentDescription: String,
     onClick: () -> Unit,
-    size: Dp,
     modifier: Modifier = Modifier,
     tinted: Boolean = false,
     badge: Boolean = false,
     /** What TalkBack says of the button's state after its name; null for none. */
     stateDescription: String? = null,
+    enabled: Boolean = true,
 ) {
-    Box(modifier.size(size)) {
+    Box(modifier.size(TopControlSize)) {
         Surface(
             onClick = onClick,
+            enabled = enabled,
             modifier = Modifier.fillMaxSize().semantics { stateDescription?.let { this.stateDescription = it } },
             shape = CircleShape,
             color = MapSurfaces.control,
@@ -719,49 +914,87 @@ private fun MapButton(
             shadowElevation = Elevation.raised,
         ) {
             Box(contentAlignment = Alignment.Center) {
-                Icon(icon, contentDescription = contentDescription)
+                // A changed icon (My location following) cross-fades and grows in from 0.8.
+                AnimatedContent(
+                    icon,
+                    transitionSpec = {
+                        (scaleIn(Motion.spatialFast(), initialScale = 0.8f) + fadeIn(Motion.spatialFast())) togetherWith
+                            fadeOut(Motion.spatialFast())
+                    },
+                    label = "icon",
+                ) { shownIcon -> Icon(shownIcon, contentDescription = contentDescription) }
             }
         }
-        if (badge) {
-            // A 10 dp dot on the button's corner, ringed in the button's colour so it stands out on any map;
-            // Material's 6 dp badge dot was hard to see on the 48 dp button. The words say it to TalkBack.
-            Box(
-                Modifier
-                    .align(Alignment.TopEnd)
-                    .size(14.dp)
-                    .border(2.dp, MapSurfaces.control, CircleShape)
-                    .padding(2.dp)
-                    .background(MaterialTheme.colorScheme.error, CircleShape),
+        if (badge) UpdateDot(Modifier.align(Alignment.TopEnd))
+    }
+}
+
+/**
+ * The compass: a needle that points north on a round button, while the map is turned or tilted; a
+ * tap turns the map north up and flat. [bearing] is read only where the needle is drawn, so a turn
+ * of the map redraws the needle and recomposes nothing.
+ */
+@Composable
+private fun Compass(
+    bearing: () -> Float,
+    onNorthUp: () -> Unit,
+    enabled: Boolean = true,
+) {
+    val north = MaterialTheme.colorScheme.error
+    val south = MaterialTheme.colorScheme.onSurfaceVariant
+    Surface(
+        onClick = onNorthUp,
+        enabled = enabled,
+        modifier = Modifier.size(TopControlSize).semantics { contentDescription = "Compass, turn north up" },
+        shape = CircleShape,
+        color = MapSurfaces.control,
+        border = MapSurfaces.edge,
+        shadowElevation = Elevation.raised,
+    ) {
+        Canvas(Modifier.padding(Space.md).fillMaxSize().graphicsLayer { rotationZ = -bearing() }) {
+            val mid = size.width / 2
+            val half = size.width / 5
+            drawPath(
+                Path().apply {
+                    moveTo(mid, 0f)
+                    lineTo(mid + half, size.height / 2)
+                    lineTo(mid - half, size.height / 2)
+                    close()
+                },
+                north,
+            )
+            drawPath(
+                Path().apply {
+                    moveTo(mid, size.height)
+                    lineTo(mid + half, size.height / 2)
+                    lineTo(mid - half, size.height / 2)
+                    close()
+                },
+                south,
             )
         }
     }
 }
 
-/** The credits for the map's data and tiles, always visible, each a link to its source. */
+/** Zoom in over zoom out, one 48 x 96 pill, as Settings → Zoom buttons and an assistive service show them. */
 @Composable
-internal fun AttributionBar(
-    links: List<AttributionLink>,
-    modifier: Modifier = Modifier,
+private fun ZoomButtons(
+    onZoomIn: () -> Unit,
+    onZoomOut: () -> Unit,
+    enabled: Boolean = true,
 ) {
-    val openLink = rememberSafeLinkOpener()
-    val linkStyles = TextLinkStyles(style = SpanStyle(color = MaterialTheme.colorScheme.onSurface))
-    val text =
-        buildAnnotatedString {
-            links.forEachIndexed { i, link ->
-                if (i > 0) append("  ")
-                withLink(LinkAnnotation.Url(link.url, linkStyles) { openLink(link.url) }) { append(link.lineLabel) }
-            }
-        }
     Surface(
-        modifier = modifier,
-        shape = MaterialTheme.shapes.extraSmall,
-        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.75f),
+        modifier = Modifier.width(TopControlSize),
+        shape = pillShape(TopControlSize),
+        color = MapSurfaces.control,
+        border = MapSurfaces.edge,
+        contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+        shadowElevation = Elevation.raised,
     ) {
-        Text(
-            text = text,
-            style = MaterialTheme.typography.labelSmall,
-            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
-        )
+        Column {
+            IconButton(onClick = onZoomIn, enabled = enabled) { Icon(AppIcons.Add, contentDescription = "Zoom in") }
+            IconButton(onClick = onZoomOut, enabled = enabled) { Icon(AppIcons.Remove, contentDescription = "Zoom out") }
+        }
     }
 }
 

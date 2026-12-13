@@ -6,12 +6,15 @@ points of interest and the places people referenced on Pubky, and switch on extr
 ## What you can do
 
 - See an online OpenStreetMap map in light or dark: as the phone, or as picked in Settings →
-  Display → Theme (see [Settings](settings-and-servers.md#display)).
-- Show your location with the my-location button. The app asks for the permission only then.
-- See a compass while the map is turned.
+  Map → Theme (see [Settings](settings-and-servers.md#map)).
+- Show your location with **My location**, and let the map follow you. The app asks for the
+  permission only then.
+- Turn the map north up with the compass, which shows while the map is turned or tilted.
 - Tap a point of interest or a Pubky place to open its [place page](places.md).
 - Long-press anywhere to drop a pin (see [Place pages](places.md#dropped-pins)).
+- Tap the empty map to see the map alone; tap again or press Back for the controls.
 - Open the **Layers** panel to switch on street-level photo coverage.
+- Tap the credits to see every source of what the map shows in **Map data**.
 
 ## Opening view
 
@@ -126,29 +129,114 @@ way or a relation. Another dot at the tap that is still a dot wins over it. A do
 the area's places (read again after a pan), or a badge or pin no longer in its list (a removed
 bookmark), opens nothing by itself; the tap goes on as above.
 
+## Controls
+
+The idle map has 5 tap targets and 2 texts:
+
+| Control | Where | What it does |
+| --- | --- | --- |
+| Search bar | Top, 16 dp from the edges and the status bar; 56 dp high | Opens search ([Search](search.md)). Its hint is "Search" |
+| Settings | At the search bar's end | Opens Settings. A red dot while an update is ready |
+| Layers | Bottom end, over My location | Opens the [Layers](#layers) panel |
+| My location | Bottom end, 16 dp from the edges | Moves the map to you and follows you |
+| Credits | Bottom start, 16 dp from the edges | Opens [Map data](#credits-and-map-data) |
+
+The round buttons are 48 dp, on one vertical axis, 12 dp apart. From the top: the compass, the zoom
+buttons, Layers, My location. While the search field has focus or holds text, Back and clear take
+the place of the magnifier, the offline icon and Settings.
+
+- **Compass**: shows while the map is turned or tilted. Its needle points north; a tap turns the map
+  north up and flat.
+- **Scale bar**: at the bottom start, 8 dp over the credits, while the zoom changes and 1.5 s after.
+- **Zoom buttons**: one 48 x 96 dp pill over Layers. Off by default; on with Settings → Map →
+  **Zoom buttons**, and always while an assistive service is on.
+- **My location**: the map moves to you and then follows each new position, until you move the map
+  or the app moves it elsewhere (a search, a place, a route). While it follows, the icon is filled
+  and TalkBack says "Following".
+- **Offline icon**: a `cloud_off` icon in the search bar, before Settings, while the phone has no
+  connection; the hint says "Search offline". A tap says "No connection. The map shows what this
+  phone has kept." in a snackbar.
+
+An assistive service is on when touch exploration is on (TalkBack), or an enabled accessibility
+service can perform gestures (Switch Access, Voice Access). A password manager's service does not
+count.
+
+The phone has no connection when Android has no default network, or its default network cannot
+reach the internet (it lacks `NET_CAPABILITY_INTERNET`). A network Android has not validated (behind
+a captive portal) counts as a connection; a server that does not answer is a missing service.
+
+### When the controls fade and hide
+
+| When | What happens |
+| --- | --- |
+| You move the map with your fingers for 250 ms or longer (a pan, zoom or turn) | Layers, My location, the zoom buttons and the notices under the search bar fade out. They fade back 400 ms after the map rests. The search bar, the credits and the compass stay. A move the app makes (a search's results, My location) fades nothing |
+| You tap the map where there is no place, with nothing open on it | The search bar slides up and away, and the buttons and notices fade: the map, the credits and "The map could not load" stay. Another tap on the map or Back brings the controls back. Anything that opens over the map brings them back too |
+| A results or place sheet is at its lowest or half height | The buttons and the credits ride on the sheet's top edge, 12 dp over it |
+| The sheet rises over half | They fade over the 64 dp before their top would reach under the search bar, and are left out from there up |
+| Guidance | The banner takes the search bar's place; nothing fades while you move the map |
+| Area picker | Only the picker's bar and card, and the credits under the card |
+| An assistive service is on, or Android's animations are removed | Nothing fades on a move and a tap on the map hides nothing |
+
+A faded control takes no tap from under half its opacity and TalkBack does not reach it. Fully
+faded, it is not drawn, so a touch there moves the map.
+
+### Motion
+
+The controls fade with the effects springs of [Look and motion](theme.md#motion) (out quickly, in
+with `Motion.effects()`), the search bar slides with `Motion.spatial()`, and a changed icon (My
+location starting to follow) cross-fades and grows from 80 %. The Layers and Map data panels slide
+up from the bottom edge while their shade fades in.
+
+Every move the app makes with the camera has its animation (`map/CameraMoves.kt`):
+
+| Move | Animation |
+| --- | --- |
+| To a place in view (its point is on the map) | `Motion.cameraToPlace`: eased, 350 ms |
+| To a place out of view, within three map widths or heights of the middle | `Motion.cameraFly(far = false)`: zooms out, moves, zooms in, 600 ms |
+| To a place further away | `Motion.cameraFly(far = true)`: 1200 ms |
+| To a fit: results, a route, a track, an area | `Motion.cameraToFit`: eased, 500 ms |
+| A step from where the camera is: a zoom button, a cluster, a mark kept in view, north up, following you or the route | `Motion.cameraToPlace` |
+
+With Android's animations removed every camera move is a jump, and the controls and panels show their
+end state on their first frame.
+
 ## Layers
 
-The **Layers** button sits above my location wherever my location does not ride on a results or
+The **Layers** button sits above My location wherever My location does not ride on a results or
 place sheet: on the map alone, with a place card, or beside a tablet's panel. It opens a panel at
 the bottom with one switch, **Street-level photos**. See
 [Street-level photos](street-level-photos.md#map-layer).
 
-## Credits and the status line
+## Credits and Map data
 
-The map always shows the credits of the style it draws (see
-[Data sources](../data-sources.md)). When a service is missing because every server of its list
-failed, the map names it in a line at the top (see
-[Settings and servers](settings-and-servers.md#when-a-service-is-missing)). The line wraps instead
-of cutting a part off, so with several parts missing or at a large font every part stays readable.
-A phone's results or place sheet raised over that line and "The map could not load" covers them;
-TalkBack then skips them too, and reads them again once the sheet is lowered. A short place page
-ends below them even at its top, so TalkBack still reads them there.
+The map always shows the copyright credits of the style it draws, from its server-list entry, as one
+chip: "© OpenMapTiles © OpenStreetMap" on the default style ("contributors" is left out), every
+credit when the style has no copyright line. TalkBack reads it as "Map data" with its credits. A tap
+opens **Map data**, a panel at the bottom with every credit of what the map shows, each a link: the
+map's style in full, search's sources while results are on the map, the routing server's while a
+route is on it, and last **Report a map error**. See [Data sources](../data-sources.md).
+
+The results, the route card and guidance show no credits of their own. A search page that covers
+the whole map names its results' sources under them.
+
+## The status line
+
+When a service is missing because every server of its list failed, the map names it in a line at
+the top (see [Settings and servers](settings-and-servers.md#when-a-service-is-missing)). The line
+wraps instead of cutting a part off, so with several parts missing or at a large font every part
+stays readable. A phone's results or place sheet raised over that line and "The map could not load"
+covers them; TalkBack then skips them too, and reads them again once the sheet is lowered. A short
+place page ends below them even at its top, so TalkBack still reads them there.
 
 ## Code
 
 Paths are under `shared/src/commonMain/kotlin/to/pubky/maps/`.
 
 - `map/MapScreen.kt`, `map/MapRoute.kt`: the map screen and its live map.
+- `map/MapChrome.kt`: which controls show when (fades, the map alone, the zoom buttons).
+- `map/CameraMoves.kt`: every camera move with its animation, and following your location.
+- `map/MapData.kt`: the credits chip and the Map data panel.
+- `net/Connection.kt`: whether the phone has a connection.
 - `map/LastMapView.kt`: the stored view.
 - `map/MapPoiDensity.kt`, `map/PoiDensity.kt`: point-of-interest zooms per style.
 - `map/MapPlacesLayer.kt`, `map/MapPubkyPois.kt`, `map/StyleIcons.kt`: Pubky places and highlights.

@@ -12,7 +12,8 @@ opens in, the theme, offline maps, and information about the app.
 | What is stored online | Choose where Bookmarks, Collections and photo locations go | [Privacy](privacy.md#what-is-stored-online) |
 | Privacy → Clear search history | Delete recent searches | [Search](search.md#recent-searches) |
 | Open in other apps | Choose which apps the Open in menu lists | [Open in other apps](#open-in-other-apps) |
-| Display → Theme | Same as the phone, Light or Dark | [Display](#display) |
+| Map → Theme | Same as the phone, Light or Dark | [Map](#map) |
+| Map → Zoom buttons | Zoom in and out buttons on the map, off by default | [Map](#map) |
 | Offline maps | Download and manage regions and custom areas | [Offline maps](offline.md) |
 | Notes waiting | Map notes not sent yet (shown only while some wait) | [Report a map problem](map-notes.md#notes-waiting-in-settings) |
 | About | Version, updates, licence, source code, open-source licences | [About](#about) |
@@ -97,7 +98,10 @@ when they do not fit on one, and a wrapped line never starts with the dot.
 A switch per app a place can be opened in from the place page's **Open in** menu.
 `links/OpenIn.kt` builds the list.
 
-## Display
+## Map
+
+**Zoom buttons**: zoom in and out buttons over Layers on the map. Off by default; they show anyway
+while TalkBack, Switch Access or Voice Access is on (see [Map](map.md#controls)).
 
 **Theme**: Same as the phone (the default), Light or Dark. It sets the app, its map style and the
 system bars' icons, as Google Maps, CoMaps and OsmAnd let a dark phone keep a light map in daylight.

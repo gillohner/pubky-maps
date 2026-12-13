@@ -8,10 +8,12 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.RadioButton
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -74,6 +76,7 @@ fun SettingsScreen(
     notesWaiting: String? = null,
     onOpenNotesWaiting: () -> Unit = {},
     onOpenExperimental: () -> Unit = {},
+    onZoomButtonsChange: (Boolean) -> Unit = {},
 ) {
     val openLink = rememberSafeLinkOpener()
     var confirmClear by remember { mutableStateOf(false) }
@@ -149,12 +152,20 @@ fun SettingsScreen(
         }
         // No Local rules group: no feature has a rule a country sets yet, and a switch that changes
         // nothing is not shown.
-        item { SectionHeader("Display") }
+        item { SectionHeader("Map") }
         item {
             ListItem(
                 headlineContent = { Text("Theme") },
                 supportingContent = { Text(settings.theme.title) },
                 modifier = Modifier.clickable(onClickLabel = "Change") { choosingTheme = true },
+            )
+        }
+        item {
+            ListItem(
+                headlineContent = { Text("Zoom buttons") },
+                supportingContent = { Text("Zoom in and out on the map. Always shown while TalkBack or Switch Access is on.") },
+                trailingContent = { Switch(checked = settings.zoomButtons, onCheckedChange = null) },
+                modifier = Modifier.toggleable(value = settings.zoomButtons, role = Role.Switch, onValueChange = onZoomButtonsChange),
             )
         }
         item { SectionHeader("About") }

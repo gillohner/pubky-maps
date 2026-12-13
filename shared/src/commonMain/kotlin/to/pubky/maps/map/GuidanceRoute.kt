@@ -25,7 +25,6 @@ import org.maplibre.compose.map.MapState
 import org.maplibre.compose.util.DpPadding
 import org.maplibre.spatialk.geojson.Position
 import org.maplibre.spatialk.units.extensions.inMeters
-import to.pubky.maps.config.AttributionLink
 import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.routing.Directions
 import to.pubky.maps.routing.DirectionsController
@@ -33,6 +32,7 @@ import to.pubky.maps.routing.GuidanceUi
 import to.pubky.maps.routing.KeepScreenOn
 import to.pubky.maps.routing.rememberSpeaker
 import to.pubky.maps.routing.speakGuidance
+import to.pubky.maps.ui.Motion
 import to.pubky.maps.ui.SystemBack
 import kotlin.time.Clock
 import kotlin.time.Duration.Companion.seconds
@@ -64,7 +64,7 @@ internal fun rememberGuidance(
     placeName: String,
     locationState: LocationState,
     mapState: MapState,
-    credits: List<AttributionLink>,
+    moves: CameraMoves,
     voice: Boolean = true,
     onVoiceChange: (Boolean) -> Unit = {},
 ): GuidanceUi? {
@@ -83,12 +83,13 @@ internal fun rememberGuidance(
         if (guiding) {
             following = true
             guided = true
+            moves.stopFollowing()
         } else if (guided) {
             guided = false
             // The room ahead at once: an animation cut short (a gesture, a place a link opened) would
             // leave some of it, and it would move every later fit and centring off the map's middle.
             mapState.setCameraPosition(mapState.cameraPosition.copy(padding = DpPadding()))
-            mapState.animateCamera(CameraUpdate(bearing = 0.0))
+            moves.step(CameraUpdate(bearing = 0.0))
         }
     }
     if (guiding) {
@@ -114,6 +115,7 @@ internal fun rememberGuidance(
             .distinctUntilChanged()
             .collectLatest { (at, ahead) ->
                 val height = mapState.viewport?.size?.height
+                // Each fix eases the map along, as a move to a place in view.
                 mapState.animateCamera(
                     CameraUpdate(
                         center = Position(longitude = at.lon, latitude = at.lat),
@@ -125,6 +127,7 @@ internal fun rememberGuidance(
                                     height?.times(GUIDANCE_ROOM_AHEAD) ?: mapState.cameraPosition.padding.calculateTopPadding(),
                             ),
                     ),
+                    Motion.cameraToPlace,
                 )
             }
     }
@@ -146,7 +149,6 @@ internal fun rememberGuidance(
         onRecenter = { following = true },
         onRouteAgain = { locationState.lastLocation?.let { directions.routeAgainFrom(it.point) } },
         onEnd = directions::endGuidance,
-        credits = credits,
         voice = voice.takeIf { speaker != null },
         onVoiceChange = onVoiceChange,
     )

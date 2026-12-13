@@ -83,10 +83,10 @@ class MapUnavailableNoticeTest {
         val noteBounds = bounds(note)
         val retry = bounds("Retry")
         assertTrue("Retry (top ${retry.top}) is under the note (bottom ${noteBounds.bottom})", retry.top >= noteBounds.bottom)
-        // The notice ends 12 dp before the screen's edge and its padding is 8 dp there, so the button
-        // (its whole touch target, not its label) ends 20 dp before the screen's edge.
+        // The notice ends 16 dp before the screen's edge and its padding is 8 dp there, so the button
+        // (its whole touch target, not its label) ends 24 dp before the screen's edge.
         val button = compose.onNode(hasText("Retry") and hasClickAction()).getUnclippedBoundsInRoot()
-        val buttonEnd = compose.onRoot().getUnclippedBoundsInRoot().right - 20.dp
+        val buttonEnd = compose.onRoot().getUnclippedBoundsInRoot().right - 24.dp
         assertTrue("Retry ends at the notice's end (${button.right} vs $buttonEnd)", abs((buttonEnd - button.right).value) <= 1f)
     }
 

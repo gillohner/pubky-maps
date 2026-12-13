@@ -130,7 +130,6 @@ class StartHereTest {
                 onSwap = {},
                 onRetry = {},
                 onOpenSettings = null,
-                credits = emptyList(),
                 onFromYourLocation = { back += 1 },
             ),
         )
@@ -156,7 +155,6 @@ class StartHereTest {
                 onSwap = {},
                 onRetry = {},
                 onOpenSettings = null,
-                credits = emptyList(),
                 onFromYourLocation = { back += 1 },
             ),
         )
@@ -185,7 +183,6 @@ class StartHereTest {
                 onSwap = {},
                 onRetry = {},
                 onOpenSettings = null,
-                credits = emptyList(),
                 onFromYourLocation = {},
             ),
         )
@@ -208,7 +205,6 @@ class StartHereTest {
             onSwap = {},
             onRetry = {},
             onOpenSettings = null,
-            credits = emptyList(),
             onFromYourLocation = {},
             onChooseStart = onChooseStart,
         ),

@@ -317,8 +317,8 @@ check_alive "theme switches during an update check"
 # Without any server, search answers from the places in the area's tiles (by the bakery's word:
 # the fixture's town labels are places too, and could fill the list for "fixture").
 open_at "$zurich"
-xy=$(wait_for "Search here" 30) || fail "no search bar without a connection"
-tap_to "$xy" "Search here" "Back" 10 > /dev/null || fail "the search bar did not open (no Back)"
+xy=$(wait_for "Search" 30) || fail "no search bar without a connection"
+tap_to "$xy" "Search" "Back" 10 > /dev/null || fail "the search bar did not open (no Back)"
 # The field takes the keyboard a moment after the tap; earlier keys are lost.
 sleep 1
 adb shell input text bakery

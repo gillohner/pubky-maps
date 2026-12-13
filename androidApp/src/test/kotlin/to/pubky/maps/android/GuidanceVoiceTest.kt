@@ -157,7 +157,6 @@ class GuidanceVoiceTest {
         onRecenter = {},
         onRouteAgain = {},
         onEnd = {},
-        credits = emptyList(),
         voice = voice,
         onVoiceChange = onVoiceChange,
     )

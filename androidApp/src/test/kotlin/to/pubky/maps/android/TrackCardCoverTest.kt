@@ -100,7 +100,8 @@ class TrackCardCoverTest {
         compose.waitForIdle()
         val large = checkNotNull(cover)
         assertEquals(915f - myLocationTop().value, large.value, 1f)
-        assertTrue("cover $usual at 100 %, $large at 200 %", large > usual + 60.dp)
+        // The card's lines and the credits chip grow; the chip shares its line with My location.
+        assertTrue("cover $usual at 100 %, $large at 200 %", large > usual + 40.dp)
     }
 
     @Test

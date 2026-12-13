@@ -86,13 +86,13 @@ Material 3's shapes, always through `MaterialTheme.shapes`.
 
 | Shape | dp | Use |
 | --- | --- | --- |
-| `extraSmall` | 4 | The area picker's frame, chart marks, the credits line |
+| `extraSmall` | 4 | The area picker's frame, chart marks |
 | `small` | 8 | Tag pills, badges, chips, photo tiles |
 | `medium` | 12 | Photos and cards inside a sheet or page |
 | `large` | 16 | Cards that float over the map, the notices |
 | `extraLarge` | 28 | Sheets (`SheetShape`, top corners), the side panel, dialogs |
 | `CircleShape` | pill | Round buttons, buttons, a sheet's handle, skeleton bars |
-| `pillShape(height)` | pill | The search bar and other bars that may wrap: the radius of one line, also on two |
+| `pillShape(height)` | pill | The search bar, the credits chip, the zoom buttons and other bars that may wrap: the radius of one line, also on two |
 
 ## Spacing and sizes
 
@@ -149,10 +149,10 @@ own. The springs have the values of Material 3's standard motion scheme, written
 1.4.0, which the pinned compose material3 1.9.0 builds on, keeps `MaterialTheme.motionScheme`
 internal. Spatial springs move and size things; effects springs fade and tint them.
 
-Today the licence list (a row unfolding) and a server row lifted for a drag use them. The two
-sheets still settle with Compose's default spring, and no screen calls the camera animations,
-`reducedMotion()` or `rememberAssistiveService()` yet: the [redesign](../design/redesign.md) builds
-its transitions on them.
+The licence list (a row unfolding), a server row lifted for a drag and the map's controls use them:
+every camera move, the fades and the map alone, the Layers and Map data panels (see
+[Map](map.md#motion)). The two sheets still settle with Compose's default spring: the
+[redesign](../design/redesign.md) builds their transitions on them.
 
 | Token | Spring | Feels like |
 | --- | --- | --- |

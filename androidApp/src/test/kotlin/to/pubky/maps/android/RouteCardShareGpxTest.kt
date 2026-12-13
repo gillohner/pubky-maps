@@ -81,7 +81,6 @@ class RouteCardShareGpxTest {
                                 onSwap = {},
                                 onRetry = {},
                                 onOpenSettings = null,
-                                credits = emptyList(),
                                 onFromYourLocation = {},
                                 onShareGpx = if (canShare) ({ shared += it }) else null,
                             ),

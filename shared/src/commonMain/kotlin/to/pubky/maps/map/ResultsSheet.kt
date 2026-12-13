@@ -112,6 +112,8 @@ internal fun ResultsSheet(
     rest: SheetHeight?,
     modifier: Modifier = Modifier,
     sheetModifier: Modifier = Modifier,
+    /** Told how far [above] is faded as the sheet nears the search bar ([RideFadeSpan]). */
+    ride: RideFade? = null,
     content: @Composable (list: LazyListState, onFirstRowEnd: (Int) -> Unit) -> Unit,
 ) {
     val density = LocalDensity.current
@@ -224,8 +226,11 @@ internal fun ResultsSheet(
         val aboveSheet = aboveMeasurables.firstOrNull()?.measure(constraints.copy(minHeight = 0, minWidth = 0))
         val topLimit = topSpace.roundToPx()
         layout(constraints.maxWidth, constraints.maxHeight) {
-            // Left unplaced (so neither drawn nor touchable) when it would reach under the search bar.
-            if (aboveSheet != null && offset - aboveSheet.height >= topLimit) aboveSheet.place(0, offset - aboveSheet.height)
+            // Fading over the last RideFadeSpan before it would reach under the search bar, and left
+            // unplaced (so neither drawn nor touchable) from there.
+            val alpha = aboveSheet?.let { rideAlpha(offset - it.height, topLimit, RideFadeSpan.roundToPx()) } ?: 0f
+            ride?.alpha = alpha
+            if (aboveSheet != null && alpha > 0f) aboveSheet.placeWithLayer(0, offset - aboveSheet.height) { this.alpha = alpha }
             sheet.place(0, offset)
         }
     }

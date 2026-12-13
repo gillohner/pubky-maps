@@ -169,6 +169,8 @@ data class AppSettings(
      * internal one; chosen on Offline maps, which offers it only on a phone that has such storage.
      */
     val regionsOnRemovable: Boolean = false,
+    /** The map shows zoom in and out buttons (Settings → Zoom buttons); off until the user turns them on. */
+    val zoomButtons: Boolean = false,
 ) {
     companion object {
         /**

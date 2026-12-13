@@ -113,7 +113,6 @@ class RouteCardLargeFontTest {
                                         onSwap = {},
                                         onRetry = {},
                                         onOpenSettings = null,
-                                        credits = emptyList(),
                                         onFromYourLocation = {},
                                         onShareGpx = if (shareShown) ({}) else null,
                                     ),
