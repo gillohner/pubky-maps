@@ -67,6 +67,19 @@ location", Settings by its button and "What is stored online", so renaming those
 Only the `direct` task generates: `generateStoreReleaseBaselineProfile` and `generateBaselineProfile`
 fail, as the generator has no store variant.
 
+The same workflow measures what a cold start takes on the API 35 emulator (`StartupBenchmark`, its
+`measure` job): ten cold starts of the shrunk release app (`benchmarkRelease`, signed with the debug
+key) without a compiled profile, as the first starts after an install from GitHub, and ten with the
+Baseline Profile compiled, each until the map has drawn its first whole view. Its job summary gives
+the median time to the first frame and to the map drawn, the fastest and slowest start, and what the
+profile saves (`scripts/ci/startup_benchmark.py`); the results are the `startup-benchmark` artifact.
+The emulator draws with a software GPU and the tiles come over the network, so these are slower than
+a phone and only comparable with each other; nothing fails on a slow start (the emulator smoke test
+holds the start-time budget). The profile run fails when the APK ships no Baseline Profile. With a
+device connected, `./gradlew :baselineprofile:connectedDirectBenchmarkReleaseAndroidTest
+-Pandroid.testInstrumentationRunnerArguments.androidx.benchmark.enabledRules=Macrobenchmark` runs it
+locally (on an emulator also `...suppressErrors=EMULATOR`).
+
 ### Compiler warnings
 
 A Kotlin compiler warning in non-test code (a deprecated call, a check that is always true) fails
@@ -289,7 +302,7 @@ and fails on one that blames our code.
 | `advisories.yml` | Changes to the crate graph or `deny.toml`, and every Monday on main | `cargo deny` advisories |
 | `gradle-advisories.yml` | Dependency changes, and every Monday on main | OSV advisories of shipped Maven libraries |
 | `release.yml` | Every push to `main`, `v*` tags, manual runs | Edge, stable and dev releases |
-| `baseline-profile.yml` | Manual runs, and pushes that change `baselineprofile/` or the workflow | Generates the Baseline Profile on the API 35 emulator |
+| `baseline-profile.yml` | Manual runs, and pushes that change `baselineprofile/`, the workflow or `libs.versions.toml` | Generates the Baseline Profile and measures cold starts on the API 35 emulator |
 
 On a branch, every job of `android.yml` tests the branch merged with main as the run's `changes` job
 found it (`scripts/ci/merge-main.py`; the "merge main" notice names that commit). A branch that

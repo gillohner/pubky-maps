@@ -1,10 +1,14 @@
 name: baseline-profile
-# Generates the app's Baseline Profile and startup profile (baselineprofile/, BaselineProfileGenerator)
-# on the API 35 emulator: the release app, not shrunk, started cold until the map has drawn, then
-# Settings opened and closed. The two files go to the artifact `baseline-profile`; they are committed
-# to androidApp/src/directRelease/generated/baselineProfiles/ by hand, as a build never generates
-# them. Run it by hand (Actions > baseline-profile > Run workflow, on any branch) after a change to
-# what the start runs; it also runs on a push that changes the generator, this workflow or a version.
+# Two jobs on the API 35 emulator, each on its own emulator:
+# - generate: the app's Baseline Profile and startup profile (baselineprofile/, BaselineProfileGenerator):
+#   the release app, not shrunk, started cold until the map has drawn, then Settings opened and closed.
+#   The two files go to the artifact `baseline-profile`; they are committed to
+#   androidApp/src/directRelease/generated/baselineProfiles/ by hand, as a build never generates them.
+# - measure: cold starts of the shrunk release app (benchmarkRelease) without and with the committed
+#   Baseline Profile (StartupBenchmark); the medians go to the job summary
+#   (scripts/ci/startup_benchmark.py), the results to the artifact `startup-benchmark`.
+# Run it by hand (Actions > baseline-profile > Run workflow, on any branch) after a change to what the
+# start runs; it also runs on a push that changes baselineprofile/, this workflow or a version.
 on:
   workflow_dispatch:
   push:
@@ -26,9 +30,25 @@ env:
     -Dorg.gradle.internal.repository.max.retries=6
     -Dorg.gradle.internal.repository.initial.backoff=2000
 jobs:
-  generate:
+  emulator:
+    name: ${{ matrix.job }}
     runs-on: ubuntu-24.04
     timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - job: generate
+            build: :androidApp:assembleDirectNonMinifiedRelease :baselineprofile:assembleDirectNonMinifiedRelease
+            run: ./gradlew :androidApp:generateDirectReleaseBaselineProfile
+          # The emulator's timings are what is measured, so Macrobenchmark's refusal of an emulator
+          # is suppressed; the Baseline Profile generator's test is left out by its rule.
+          - job: measure
+            build: :androidApp:assembleDirectBenchmarkRelease :baselineprofile:assembleDirectBenchmarkRelease
+            run: >-
+              ./gradlew :baselineprofile:connectedDirectBenchmarkReleaseAndroidTest
+              -Pandroid.testInstrumentationRunnerArguments.androidx.benchmark.enabledRules=Macrobenchmark
+              -Pandroid.testInstrumentationRunnerArguments.androidx.benchmark.suppressErrors=EMULATOR
     env:
       API_LEVEL: 35
       TARGET: google_apis
@@ -57,12 +77,15 @@ jobs:
             gradle-android-build-
             gradle-
       - uses: gradle/actions/wrapper-validation@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
-      # The app and the generator, built before the emulator starts. Maven Central answers GitHub's
+      # The app and the tests, built before the emulator starts. Maven Central answers GitHub's
       # runners with 429 at times (run 47227904189), so the build is tried again after a pause.
       - name: build
+        env:
+          TASKS: ${{ matrix.build }}
         run: |
           for i in 1 2 3; do
-            ./gradlew :androidApp:assembleDirectNonMinifiedRelease :baselineprofile:assembleDirectNonMinifiedRelease && break
+            # shellcheck disable=SC2086 # TASKS is a list of Gradle tasks.
+            ./gradlew $TASKS && break
             [ "$i" = 3 ] && exit 1
             sleep 60
           done
@@ -97,7 +120,7 @@ jobs:
           emulator-options: ${{ env.EMULATOR_OPTIONS }}
           disable-animations: false
           script: echo "AVD snapshot created"
-      - name: generate the profiles
+      - name: ${{ matrix.job }} on the emulator
         uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
         with:
           api-level: ${{ env.API_LEVEL }}
@@ -108,8 +131,22 @@ jobs:
           ram-size: 4096M
           emulator-options: -no-snapshot-save ${{ env.EMULATOR_OPTIONS }}
           disable-animations: true
-          script: ./gradlew :androidApp:generateDirectReleaseBaselineProfile
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+          script: ${{ matrix.run }}
+      - name: startup times
+        if: matrix.job == 'measure'
+        run: |
+          python3 -I scripts/ci/startup_benchmark.py baselineprofile/build/outputs/connected_android_test_additional_output > startup.md
+          cat startup.md
+          { echo "### Cold start on the CI emulator (API 35, software GPU)"; echo; cat startup.md; } >> "$GITHUB_STEP_SUMMARY"
+      - if: matrix.job == 'measure'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: startup-benchmark
+          path: baselineprofile/build/outputs/connected_android_test_additional_output/
+          if-no-files-found: error
+          retention-days: 14
+      - if: matrix.job == 'generate'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: baseline-profile
           path: androidApp/src/directRelease/generated/baselineProfiles/
@@ -118,7 +155,7 @@ jobs:
       - if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: baseline-profile-reports
+          name: ${{ matrix.job }}-reports
           path: |
             baselineprofile/build/outputs/
             baselineprofile/build/reports/
