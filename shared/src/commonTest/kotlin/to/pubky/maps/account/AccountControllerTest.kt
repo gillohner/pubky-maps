@@ -1211,9 +1211,98 @@ class AccountControllerTest {
             val account = controller { throw Error("libpubky_maps_core.so not found") }
             account.start()
             runCurrent()
+            // Nothing stored: the start needs no core, so it does not try one.
+            assertEquals(AccountState.SignedOut(), account.state.value)
+
+            // Opening the Account page tries it, before Sign in can be tapped.
+            account.prepareSignIn()
+            runCurrent()
 
             val state = assertIs<AccountState.Unavailable>(account.state.value)
             assertTrue(state.reason.contains("not available"))
+            assertNull(account.signIn())
+        }
+
+    @Test
+    fun aCoreThatCannotLoadMakesAStoredSignInUnavailableAtStart() =
+        runTest {
+            secrets.values[SecretStore.SESSION] = "grant-secret"
+            val account = controller { throw Error("libpubky_maps_core.so not found") }
+            account.start()
+            runCurrent()
+
+            assertIs<AccountState.Unavailable>(account.state.value)
+        }
+
+    @Test
+    fun aStartWithNothingStoredBuildsNoCoreUntilTheAccountPageOrASignInNeedsIt() =
+        runTest {
+            var built = 0
+            val account = controller(createCore = { core.also { built++ } })
+            account.start()
+            account.onForeground()
+            account.onNetworkAvailable()
+            runCurrent()
+            assertEquals(AccountState.SignedOut(), account.state.value)
+            assertEquals(0, built, "a user who never signs in runs no core (no DHT node)")
+
+            account.prepareSignIn()
+            runCurrent()
+            assertEquals(1, built)
+            assertEquals(AccountState.SignedOut(), account.state.value)
+
+            // The page opened again and the sign-in reuse the one core.
+            account.prepareSignIn()
+            val link = signIn(account)
+            assertEquals(1, built)
+            assertEquals(AccountState.SigningIn(link), account.state.value)
+        }
+
+    @Test
+    fun aSignInTapBuildsTheCoreWhenThePageDidNot() =
+        runTest {
+            var built = 0
+            val account = controller(createCore = { core.also { built++ } })
+            account.start()
+            account.onForeground()
+            runCurrent()
+
+            val link = signIn(account)
+            approve()
+            runCurrent()
+
+            assertEquals(1, built)
+            assertEquals(core.link(1).url, link)
+            assertEquals(USER, assertIs<AccountState.SignedIn>(account.state.value).user.publicKey)
+        }
+
+    @Test
+    fun aSignInLeftRunningBuildsTheCoreAtStart() =
+        runTest {
+            secrets.values[SecretStore.PENDING_SIGN_IN] = "state4"
+            var built = 0
+            val account = controller(createCore = { core.also { built++ } })
+            account.start()
+            runCurrent()
+
+            assertEquals(1, built)
+            assertEquals(AccountState.SigningIn(core.link(4).url), account.state.value)
+        }
+
+    @Test
+    fun aPrepareWhileSignedInBuildsNothingMore() =
+        runTest {
+            secrets.values[SecretStore.SESSION] = "grant-secret"
+            core.restore = { AccountSession(USER, "homeserver") }
+            var built = 0
+            val account = controller(createCore = { core.also { built++ } })
+            account.start()
+            runCurrent()
+            account.prepareSignIn()
+            runCurrent()
+
+            assertEquals(1, built)
+            assertIs<AccountState.SignedIn>(account.state.value)
         }
 
     @Test

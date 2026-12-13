@@ -40,6 +40,11 @@ The core (`core/`) does the Pubky work: sign-in with Pubky Ring, the homeserver,
 objects (Tags, Posts, photos, Collections, Bookmarks). Map links are read and built by
 `core/map-links`, exposed through the core.
 
+The process builds one core (`SharedCore`: its runtime, HTTP client and Mainline DHT node) on its
+first use: a stored session or a running sign-in at start, the Account page, a map link, a call to
+the homeserver, or typed posts. A start with nothing stored builds none. Place spelling and the spec
+builders are library functions that need no core.
+
 Gradle builds it:
 
 - `:shared:generateCoreBindings` builds the core for this machine and generates its Kotlin bindings

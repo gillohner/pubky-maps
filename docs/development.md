@@ -196,6 +196,9 @@ fails a tap that does not. The update probe's taps are plain.
   map drawn (Android dropped the report) or not (MapLibre never went idle with a style in place).
   Only the line of the start's own process counts (its pid in ActivityManager's latest "Start proc"
   line): the map made again on the way back from Settings logs the line too, which Android ignores.
+- Signed out, the first start built no Rust core: once its map drew, the app's threads
+  (`adb shell ps -T`) hold neither the core's runtime (`pubky-maps-core`) nor its Mainline DHT node
+  (`scripts/ci/core_threads.py`, checked by `scripts/ci/core-threads-check.py`).
 - A tap that opens a page goes through `tap_to` (`scripts/ci/emulator-lib.sh`): when a read after
   the tap dismissed another app's "isn't responding" dialog and the page still did not open, the row
   or button is tapped again, as the tap may have fallen on the dialog. `scripts/ci/emulator-lib-check.py`

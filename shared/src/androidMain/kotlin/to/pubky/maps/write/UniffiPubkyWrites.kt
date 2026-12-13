@@ -24,23 +24,27 @@ import to.pubky.maps.core.buildTypedPost
 import to.pubky.maps.core.normalizePlaceUri
 import to.pubky.maps.core.buildList as coreBuildList
 
-/** [PubkyWrites] on the Rust core's UniFFI bindings: every object comes from the core's spec builders. */
+/**
+ * [PubkyWrites] on the Rust core's UniFFI bindings: every object comes from the core's spec builders.
+ * The builders and [normalize] need no core; [core] is asked for only by a call to the homeserver,
+ * so a user who never signs in makes the app build no core (no DHT node).
+ */
 class UniffiPubkyWrites(
-    private val core: PubkyMapsCore,
+    private val core: suspend () -> PubkyMapsCore,
 ) : PubkyWrites {
     override suspend fun tag(
         place: String,
         label: String,
     ): CachedTag =
         mapped {
-            val built = core.tagPlace(place, label)
+            val built = core().tagPlace(place, label)
             parseTag(built.path, built.json.encodeToByteArray()) ?: throw CoreFailure.Other("the core built an unreadable tag")
         }
 
     override suspend fun untag(
         place: String,
         label: String,
-    ) = mapped { core.untagPlace(place, label) }
+    ) = mapped { core().untagPlace(place, label) }
 
     override fun buildPost(
         author: String,
@@ -78,19 +82,22 @@ class UniffiPubkyWrites(
     override suspend fun putTypedPost(
         path: String,
         json: String,
-    ) = mapped { core.putTypedPost(path, json) }
+    ) = mapped { core().putTypedPost(path, json) }
 
-    override suspend fun deleteTypedPost(uri: String) = mapped { core.deleteTypedPost(uri) }
+    override suspend fun deleteTypedPost(uri: String) = mapped { core().deleteTypedPost(uri) }
 
     override suspend fun put(
         path: String,
         json: String,
-    ) = mapped { core.put(path, json.encodeToByteArray()) }
+    ) = mapped { core().put(path, json.encodeToByteArray()) }
 
     override suspend fun putFile(
         path: String,
         bytes: ByteArray,
-    ) = mapped { if (!core.exists(path)) core.put(path, bytes) }
+    ) = mapped {
+        val core = core()
+        if (!core.exists(path)) core.put(path, bytes)
+    }
 
     override suspend fun editList(
         listUri: String,
@@ -99,7 +106,7 @@ class UniffiPubkyWrites(
     ): OwnList {
         val (private, id) = listAddress(listUri) ?: throw CoreFailure.Other("not a collection: $listUri")
         val edit = if (remove) CollectionEdit.Remove(place) else CollectionEdit.Add(place, null)
-        return mapped { core.editCollection(id, edit, private).toOwnList() }
+        return mapped { core().editCollection(id, edit, private).toOwnList() }
     }
 
     override suspend fun lists(
@@ -107,7 +114,7 @@ class UniffiPubkyWrites(
         skip: List<String>,
     ): ListScan =
         mapped {
-            val scan = core.listCollections(private, skip)
+            val scan = core().listCollections(private, skip)
             ListScan(
                 lists = scan.collections.map { it.toOwnList() },
                 otherPostIds = scan.otherPostIds,
@@ -117,11 +124,11 @@ class UniffiPubkyWrites(
 
     override suspend fun save(place: String): CachedBookmark =
         mapped {
-            val built = core.bookmarkPlace(place)
+            val built = core().bookmarkPlace(place)
             CachedBookmark(path = built.path, place = normalize(place))
         }
 
-    override suspend fun unsave(place: String) = mapped { core.removeBookmark(place) }
+    override suspend fun unsave(place: String) = mapped { core().removeBookmark(place) }
 
     override fun normalize(place: String): String =
         try {

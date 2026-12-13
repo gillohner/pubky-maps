@@ -37,7 +37,10 @@ fun androidWriteController(
     val phoneDriver =
         AndroidSqliteDriver(PhoneDataDatabase.Schema, context, File(context.noBackupFilesDir, "phone-data.db").path)
     return WriteController(
-        writes = { UniffiPubkyWrites(core.get()) },
+        // The core is built for the first call to the homeserver, not here: the controller builds its
+        // writes at start, as places are compared as the core spells them, which only loads the native
+        // library (an Error when it cannot, and the app goes on without writes).
+        writes = { UniffiPubkyWrites(core::get).also { it.normalize(LIBRARY_PROBE) } },
         store = SqlWriteStore(accountDriver),
         phone = SqlPhoneStore(phoneDriver),
         files = DirectoryOutboxFiles(File(context.noBackupFilesDir, "outbox-photos")),
@@ -78,3 +81,6 @@ class DirectoryOutboxFiles(
         dir.listFiles()?.filterNot { it.path in keep }?.forEach { it.delete() }
     }
 }
+
+/** A place [UniffiPubkyWrites.normalize] spells, which loads the core's native library. */
+private const val LIBRARY_PROBE = "geo:0,0"

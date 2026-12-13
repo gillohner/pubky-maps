@@ -270,7 +270,8 @@ class WriteController(
             mutablePublicTagsExplained.value = io { phone.flag(PUBLIC_TAGS_EXPLAINED) }
             publish()
         }
-        // The core spells places for comparing them; it is built once, beside the queue.
+        // The core's library spells places for comparing them; the writes are built once, beside the
+        // queue (on Android without building the core, which waits for the first call to the homeserver).
         scope.launch {
             // A native library that does not load is an Error; the app goes on without writes.
             val built = attempt { coreWrites() }.getOrNull()
@@ -721,8 +722,10 @@ class WriteController(
         }
 
     /**
-     * The core's writes, built on first use on [io]: loading the native library and building the core
-     * must never run on the main thread (the controller's scope is the main thread on Android).
+     * The core's writes, built on first use on [io]: loading the native library must never run on the
+     * main thread (the controller's scope is the main thread on Android). On Android they build the
+     * core at their first call to the homeserver, off the main thread too (`PubkyMapsCore.create`
+     * builds it on the core's own threads).
      */
     private suspend fun coreWrites(): PubkyWrites = core ?: withContext(io) { writes() }.also { core = it }
 

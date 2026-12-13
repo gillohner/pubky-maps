@@ -94,6 +94,11 @@ done
 rm -f "$out/map-next.png"
 check_start_time first "$first_start_budget_ms"
 
+# Signed out, the start built no Rust core: a user who never signs in runs no DHT node (core_threads.py).
+pid=$(adb shell pidof "$pkg" | tr -d '\r') || fail "the app was not running for the core-thread check"
+adb shell ps -T -p "$pid" > "$out/threads-signed-out.txt" || true
+python3 -I "$here/core_threads.py" "$out/threads-signed-out.txt" || fail "the signed-out start built the Rust core; see threads-signed-out.txt"
+
 open_settings() {
     local xy
     xy=$(wait_for "Settings" 10) || fail "no Settings button"

@@ -284,8 +284,9 @@ class AccountController(
     }
 
     /**
-     * Reads what this phone stored: restores the session or continues a running sign-in. [prepare]
-     * runs first, on the same queue, so everything enqueued after start sees its result.
+     * Reads what this phone stored: restores the session or continues a running sign-in, which build
+     * the core; with neither stored, the account is signed out and no core is built. [prepare] runs
+     * first, on the same queue, so everything enqueued after start sees its result.
      */
     fun start(prepare: suspend () -> Unit = {}) =
         enqueue {
@@ -333,6 +334,16 @@ class AccountController(
             waitJob = null
             retryJob?.cancel()
             retryJob = null
+        }
+
+    /**
+     * The Account page opened: while signed out, build the core now, so a tap on Sign in does not wait
+     * for it (its DHT bootstrap looks up host names), and a core that cannot be built shows sign-in as
+     * unavailable before the user taps.
+     */
+    fun prepareSignIn() =
+        enqueue {
+            if (state.value is AccountState.SignedOut) builtCore()
         }
 
     /** Starts a sign-in and returns its link, to open in Pubky Ring; null when it cannot start now. */
@@ -494,7 +505,13 @@ class AccountController(
         restoreJob = null
     }
 
-    private suspend fun startNow() {
+    /**
+     * The core, built on its first use: with nothing stored, a start builds none, so a user who never
+     * signs in runs no DHT node (see [prepareSignIn]). Null, with sign-in [AccountState.Unavailable],
+     * when it cannot be built.
+     */
+    private suspend fun builtCore(): PubkyCore? {
+        core?.let { return it }
         val created =
             try {
                 createCore()
@@ -505,11 +522,21 @@ class AccountController(
                 @Suppress("TooGenericExceptionCaught") e: Throwable,
             ) {
                 mutableState.value = AccountState.Unavailable("Sign-in is not available on this phone: ${e.message ?: e::class.simpleName}")
-                return
+                return null
             }
         core = created
+        return created
+    }
+
+    private suspend fun startNow() {
         val secret = secrets.read(SecretStore.SESSION)
         val pending = secrets.read(SecretStore.PENDING_SIGN_IN)
+        if (secret == null && pending == null) {
+            io { cache.clear() }
+            mutableState.value = AccountState.SignedOut()
+            return
+        }
+        val created = builtCore() ?: return
         if (secret != null) {
             // A sign-in can only start while signed out; a leftover one is stale.
             if (pending != null) secrets.delete(SecretStore.PENDING_SIGN_IN)
@@ -536,7 +563,6 @@ class AccountController(
     }
 
     private suspend fun startSignIn(): String? {
-        val core = core ?: return null
         when (val state = state.value) {
             is AccountState.SigningIn -> {
                 return state.link
@@ -548,6 +574,7 @@ class AccountController(
 
             else -> {}
         }
+        val core = builtCore() ?: return null
         // A session left from a sign-in whose result came too late is being revoked: wait for that,
         // so the new sign-in cannot pick it up.
         revokeJob?.join()

@@ -24,15 +24,13 @@ class RealCoreTypedPostsTest {
     private fun json(text: String) = Json.parseToJsonElement(text).jsonObject
 
     private val writes =
-        UniffiPubkyWrites(
-            runBlocking {
-                val config = defaultCoreConfig()
-                config.dhtEnabled = false
-                config.pkarrRelays = listOf("http://127.0.0.1:9")
-                config.authRelayUrls = listOf("http://127.0.0.1:9/inbox")
-                PubkyMapsCore.create(config)
-            },
-        )
+        runBlocking {
+            val config = defaultCoreConfig()
+            config.dhtEnabled = false
+            config.pkarrRelays = listOf("http://127.0.0.1:9")
+            config.authRelayUrls = listOf("http://127.0.0.1:9/inbox")
+            PubkyMapsCore.create(config)
+        }.let { core -> UniffiPubkyWrites { core } }
 
     @Test
     fun everyKindIsAMapsPostAboutThePlace() {

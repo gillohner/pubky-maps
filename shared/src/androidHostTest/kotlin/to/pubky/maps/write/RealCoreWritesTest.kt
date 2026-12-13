@@ -33,6 +33,24 @@ private val JPEG = byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 0xFF.toByte(), 0xE0
 class RealCoreWritesTest {
     private fun json(text: String) = Json.parseToJsonElement(text).jsonObject
 
+    @Test
+    fun spellingAndBuildingNeedNoCore() {
+        // The writes are made at every start: what they do there must not build the core (its DHT node).
+        val writes = UniffiPubkyWrites { error("the core was built") }
+
+        assertEquals("https://www.openstreetmap.org/node/270803095", writes.normalize("https://osm.org/node/270803095"))
+        assertTrue(writes.buildPost(AUTHOR, PLACE, "Nice").json.isNotEmpty())
+        assertTrue(writes.buildList(AUTHOR, "Coffee", null, listOf(PLACE), private = false).json.isNotEmpty())
+        assertTrue(
+            writes
+                .buildPhoto(AUTHOR, PLACE, JPEG, "image/jpeg", "The bar", null)
+                .post.json
+                .isNotEmpty(),
+        )
+        // A call to the homeserver asks for it.
+        assertEquals("the core was built", assertFailsWith<IllegalStateException> { runBlocking { writes.unsave(PLACE) } }.message)
+    }
+
     private fun core(): PubkyMapsCore =
         runBlocking {
             val config = defaultCoreConfig()
@@ -99,7 +117,7 @@ class RealCoreWritesTest {
 
     @Test
     fun aListsDescriptionGoesInItsPostAndIsReadBack() {
-        val writes = UniffiPubkyWrites(core())
+        val writes = core().let { core -> UniffiPubkyWrites { core } }
         val list = writes.buildList(AUTHOR, "Coffee", "Where to sit with a book", listOf("https://osm.org/node/270803095"), private = false)
 
         val content = json(json(list.json)["content"]!!.jsonPrimitive.content)
@@ -110,7 +128,7 @@ class RealCoreWritesTest {
 
     @Test
     fun aListTrimmedWithTheSpecsWhitespaceIsOneTheCoreTakes() {
-        val writes = UniffiPubkyWrites(core())
+        val writes = core().let { core -> UniffiPubkyWrites { core } }
         for (c in SPEC_WHITESPACE) {
             val code = c.code.toString(16)
             val list = writes.buildList(AUTHOR, listName("${c}Coffee$c")!!, listDescription("${c}Where$c"), listOf(PLACE), private = false)
@@ -129,7 +147,7 @@ class RealCoreWritesTest {
 
     @Test
     fun tagsPostsAndPhotosTrimmedWithTheSpecsWhitespaceAreOnesTheCoreTakes() {
-        val writes = UniffiPubkyWrites(core())
+        val writes = core().let { core -> UniffiPubkyWrites { core } }
         for (c in SPEC_WHITESPACE) {
             val code = "U+" + c.code.toString(16)
             val label = (tagLabel("${c}Good${c}coffee$c") as LabelResult.Valid).label
@@ -184,7 +202,7 @@ class RealCoreWritesTest {
     @Test
     fun writesWithoutASessionAskForTheSignIn() =
         runBlocking {
-            val writes = UniffiPubkyWrites(core())
+            val writes = core().let { core -> UniffiPubkyWrites { core } }
 
             assertFailsWith<CoreFailure.Auth> { writes.tag(PLACE, "cafe") }
             assertFailsWith<CoreFailure.Auth> { writes.save(PLACE) }
