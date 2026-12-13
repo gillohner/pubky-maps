@@ -98,14 +98,17 @@ class CameraMoves internal constructor(
         map.animateCameraToBounds(bounds, fit, Motion.cameraToFit)
     }
 
-    /** A small step from where the camera is: a zoom button, a cluster opened, a mark kept in view, north up. */
+    /** A small step from where the camera is: a cluster opened, a mark kept in view, the end of guidance. */
     suspend fun step(update: CameraUpdate) {
         following = false
         map.animateCamera(update, Motion.cameraToPlace)
     }
 
-    /** The zoom one step in or out, by the zoom buttons. */
-    suspend fun zoomBy(levels: Double) = step(CameraUpdate(zoom = map.cameraPosition.zoom + levels))
+    /** The zoom one step in or out, by the zoom buttons: around the middle, so the map still follows the user. */
+    suspend fun zoomBy(levels: Double) = map.animateCamera(CameraUpdate(zoom = map.cameraPosition.zoom + levels), Motion.cameraToPlace)
+
+    /** North up and flat, by the compass: around the middle, so the map still follows the user. */
+    suspend fun northUp() = map.animateCamera(CameraUpdate(bearing = 0.0, pitch = 0.0), Motion.cameraToPlace)
 
     /** My location: to the user's [position] at [zoom], then following it. */
     suspend fun toUser(

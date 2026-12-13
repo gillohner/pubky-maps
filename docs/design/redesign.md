@@ -68,7 +68,7 @@ the zoom buttons and the camera moves ([Map](../features/map.md#controls)). What
 "Without a connection" is one state everywhere (the offline icon, the notices, the download chip):
 Android has no default network, or its default network lacks `NET_CAPABILITY_INTERNET`; a network
 Android has not validated counts as a connection. `rememberConnected()` in `net/Connection.kt`
-(built in slice 2) gives it; the region downloads read the same default-network callback.
+(built in slice 2) gives it; the notices, the download chip and the region downloads read it too.
 
 ### Landscape and tablets
 

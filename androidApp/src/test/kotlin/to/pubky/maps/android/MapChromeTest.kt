@@ -4,6 +4,7 @@ import android.content.Context
 import android.view.accessibility.AccessibilityManager
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
@@ -15,19 +16,25 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.MotionDurationScale
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.click
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.isEnabled
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.test.performTouchInput
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.espresso.Espresso
 import com.github.takahirom.roborazzi.ExperimentalRoborazziApi
@@ -70,6 +77,7 @@ class MapChromeTest {
     private var myLocationTaps = 0
     private var zoomTaps = mutableListOf<String>()
     private var offlineTaps = 0
+    private var mapTaps = 0
 
     private fun show() {
         compose.setContent {
@@ -89,7 +97,7 @@ class MapChromeTest {
                     snackbarHostState = SnackbarHostState(),
                     controls = controls,
                     chrome = chrome,
-                ) { Box(Modifier.fillMaxSize().background(Color.Gray)) }
+                ) { Box(Modifier.fillMaxSize().background(Color.Gray).pointerInput(Unit) { detectTapGestures { mapTaps++ } }) }
             }
         }
         compose.waitForIdle()
@@ -177,6 +185,21 @@ class MapChromeTest {
         assertTrue("Show my location" !in tapTargets())
         compose.mainClock.advanceTimeBy(600)
         assertTrue(tapTargets().contains("Show my location"))
+    }
+
+    @Test
+    fun aFadedButtonTakesNoTouchAndTheTouchReachesTheMap() {
+        show()
+        val myLocation = compose.onNodeWithContentDescription("Show my location").getUnclippedBoundsInRoot()
+        compose.mainClock.autoAdvance = false
+        compose.runOnIdle { chrome.gestureMoving = true }
+        compose.mainClock.advanceTimeBy(1_000)
+        compose.onRoot().performTouchInput {
+            click(Offset(((myLocation.left + myLocation.right) / 2).toPx(), ((myLocation.top + myLocation.bottom) / 2).toPx()))
+        }
+        compose.mainClock.advanceTimeBy(500)
+        assertEquals("the faded button took the tap", 0, myLocationTaps)
+        assertEquals("the map under it got the tap", 1, mapTaps)
     }
 
     @Test

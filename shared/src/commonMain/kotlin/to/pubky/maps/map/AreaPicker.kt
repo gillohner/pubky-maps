@@ -225,6 +225,6 @@ private fun AreaPickerControls(
                 }
             }
         }
-        CreditsChip(attribution, onClick = onOpenMapData, modifier = Modifier.align(Alignment.Start))
+        CreditsChip(attribution, onClick = onOpenMapData, modifier = Modifier.align(Alignment.Start).padding(top = Space.sm))
     }
 }

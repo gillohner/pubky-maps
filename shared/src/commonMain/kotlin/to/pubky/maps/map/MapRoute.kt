@@ -957,7 +957,7 @@ fun MapRoute(
                 onZoomOut = { scope.launch { moves.zoomBy(-1.0) } },
                 following = moves.following,
                 bearing = { mapState.cameraPosition.bearing.toFloat() },
-                onNorthUp = { scope.launch { moves.step(CameraUpdate(bearing = 0.0, pitch = 0.0)) } },
+                onNorthUp = { scope.launch { moves.northUp() } },
                 scaleBar = {
                     DisappearingScaleBar(
                         metersPerDp = { mapState.viewport?.metersPerDpAtCenter ?: 0.0 },

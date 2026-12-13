@@ -1,7 +1,6 @@
 package to.pubky.maps.map
 
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.foundation.layout.Box
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
@@ -13,6 +12,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.PointerInputScope
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.delay
@@ -156,23 +159,37 @@ internal fun rememberFaded(
 
 /**
  * A control that fades in and out with [shown]: out quickly (effects fast), in with the effects
- * spring, through the layer's alpha only (no layout, no recomposition per frame). Under half its
- * alpha it takes no tap and TalkBack does not reach it: [content] is told whether it is
- * [interactive], and draws itself without its click while it is not.
+ * spring, through the layer's alpha (no recomposition per frame). Under half its alpha it takes no
+ * tap and TalkBack does not reach it; fully faded it is not placed at all, so it is neither drawn
+ * nor in the way of a finger on the map, while it keeps its room (the controls around it stay put).
  */
 @Composable
 internal fun FadingControl(
     shown: Boolean,
     modifier: Modifier = Modifier,
-    content: @Composable (interactive: Boolean) -> Unit,
+    content: @Composable () -> Unit,
 ) {
     val alpha = animateFloatAsState(if (shown) 1f else 0f, if (shown) Motion.effects() else Motion.effectsFast(), label = "control")
     val interactive by remember { derivedStateOf { alpha.value >= 0.5f } }
-    Box(
-        modifier
-            .graphicsLayer { this.alpha = alpha.value }
-            .then(if (interactive) Modifier else Modifier.clearAndSetSemantics {}),
-    ) {
-        content(interactive)
+    val drawn by remember { derivedStateOf { alpha.value > 0f } }
+    Layout(
+        content = content,
+        modifier =
+            modifier
+                .graphicsLayer { this.alpha = alpha.value }
+                .then(if (interactive) Modifier else Modifier.clearAndSetSemantics {})
+                .then(if (drawn && !interactive) Modifier.pointerInput(Unit) { swallowTouches() } else Modifier),
+    ) { measurables, constraints ->
+        val placeables = measurables.map { it.measure(constraints) }
+        layout(placeables.maxOfOrNull { it.width } ?: 0, placeables.maxOfOrNull { it.height } ?: 0) {
+            if (drawn) placeables.forEach { it.place(0, 0) }
+        }
+    }
+}
+
+/** Takes every touch before the control under it sees one: it is on its way out. */
+private suspend fun PointerInputScope.swallowTouches() {
+    awaitPointerEventScope {
+        while (true) awaitPointerEvent(PointerEventPass.Initial).changes.forEach { it.consume() }
     }
 }

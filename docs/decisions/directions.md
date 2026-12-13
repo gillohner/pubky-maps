@@ -5,7 +5,7 @@ Format and how to add one: [README](README.md).
 ## Directions
 
 - 2026-11-26 **Routing starts with online directions on the place page, before offline region packs.** Signed region packs need a pack-building server, and directions were the largest gap to Google Maps, CoMaps and OsmAnd.
-- 2026-11-26 **The Valhalla list starts with FOSSGIS' public server alone; its terms are met by 1 s between requests per server, the app's User-Agent, credits and a fix-the-map link under each route, and an editable list.** It is the only public keyless Valhalla for apps.
+- 2026-12-13 **The Valhalla list starts with FOSSGIS' public server alone; its terms are met by 1 s between requests per server, the app's User-Agent, an editable list, and the credit and "Report a map error" in Map data, which the credits chip on the map opens while the route shows.** It is the only public keyless Valhalla for apps; the chip is on screen with every route, one tap from the credit and the report link, as the copyright credits stay visible on the chip itself. (Replaces: credits and a fix-the-map link under each route, 2026-11-26.)
 - 2026-11-26 **Directions show as a card on the place page and a line on the map, not a separate screen.** There was no turn-by-turn or start editing yet; a screen of its own would come with navigation.
 - 2026-11-26 **The first mode is car, then the one picked last while the app runs.** Car is Google Maps' and CoMaps' default, and people who walk pick Walk once.
 - 2026-11-26 **A Valhalla 400 with an error code (too far, no road near, not connected) hands over to the next server and is the answer only when none finds a route; a 400 without one is a failing server.** Servers differ in limits and regions.
@@ -45,9 +45,8 @@ Format and how to add one: [README](README.md).
 - 2026-11-28 **A new route is asked by itself after two positions in a row off the route; the old route guides until it comes, and stays when none comes.** Google Maps and OsmAnd reroute without a tap, and one jumped fix is not a wrong turn. (Replaces: a new route only on Find a new route.)
 - 2026-11-28 **Automatic reroutes are at most one every 10 s, and only after you moved 50 m from where the last was asked; Find a new route asks at once.** FOSSGIS allows one request a second, and Valhalla starts on the nearest road, so a user in a park would get the same route again and again.
 - 2026-11-28 **Back on the old route, a pending new route is cancelled; Back or End while it runs hands it to the route card.** A route from a point you already left would put you off it again.
-- 2026-11-28 **While guiding, map taps open no place, but a place opened by a link ends guidance; the routing credits stand under the guidance bar.** The guidance screen has no place page, and FOSSGIS' terms ask for the report link while its route shows.
+- 2026-12-13 **While guiding, map taps open no place, but a place opened by a link ends guidance; the credits chip stays under the guidance bar and opens Map data with the routing credit and "Report a map error".** The guidance screen has no place page, and FOSSGIS' terms ask for the report link while its route shows. (Replaces: the routing credits under the guidance bar, 2026-11-28.)
 - 2026-11-28 **Guidance's Back is composed after the place page's, and ending guidance clears the camera padding at once.** It must get the system back also after recreation, and a cut-short animation would leave padding.
-- 2026-12-01 **The guidance bar leaves out credits the map's line right under it already shows.** OpenStreetMap was named twice, and FOSSGIS' terms ask for the credit on screen, not twice. The route card keeps all its credits, as the sheet covers the map's line.
 
 ## Voice
 
