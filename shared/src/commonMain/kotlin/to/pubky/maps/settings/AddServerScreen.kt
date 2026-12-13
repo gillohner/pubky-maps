@@ -1,5 +1,7 @@
 package to.pubky.maps.settings
 
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.text.KeyboardActions
@@ -7,21 +9,32 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Button
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
 import to.pubky.maps.config.AppSettings
+import to.pubky.maps.config.ServerCheck
+import to.pubky.maps.config.ServerChecker
 import to.pubky.maps.config.Service
 
 /**
  * Adds a server at the end of [service]'s list: its address and an optional name. An address that
  * is refused says why under the field; an accepted one is stored and [onDone] goes back to the list.
+ * With a [check] (Pinakes), the address is first asked whether it is that service: one that answers
+ * otherwise is refused, and one that does not answer can be added anyway, as the phone may be offline.
  * A page of its own rather than a dialog, so the keyboard and large fonts never squeeze the fields.
  */
 @Composable
@@ -30,33 +43,80 @@ fun AddServerScreen(
     settings: AppSettings,
     onUpdate: ((AppSettings) -> AppSettings) -> Unit,
     onDone: () -> Unit,
+    check: ServerChecker? = null,
 ) {
     var url by rememberSaveable { mutableStateOf("https://") }
     var name by rememberSaveable { mutableStateOf("") }
     var error by rememberSaveable { mutableStateOf<String?>(null) }
-    val submit: () -> Unit = {
+    // The address did not answer its check: it may still be added, by the user's choice.
+    var mayAddAnyway by rememberSaveable { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+    var checking by remember { mutableStateOf<Job?>(null) }
+    val add: () -> Unit = {
+        val (address, label) = url to name
+        onUpdate { current ->
+            (current.withServerAdded(service, address, label) as? AppSettings.AddServerResult.Added)?.settings ?: current
+        }
+        onDone()
+    }
+    val submit: () -> Unit = submit@{
+        if (checking != null) return@submit
         when (val result = settings.withServerAdded(service, url, name)) {
             is AppSettings.AddServerResult.Refused -> {
                 error = result.reason
             }
 
             is AppSettings.AddServerResult.Added -> {
-                val (address, label) = url to name
-                onUpdate { current ->
-                    (current.withServerAdded(service, address, label) as? AppSettings.AddServerResult.Added)?.settings ?: current
+                if (check == null) {
+                    add()
+                    return@submit
                 }
-                onDone()
+                val address =
+                    result.settings.servers[service]
+                        .last()
+                        .url
+                // Started once [checking] holds it: a check that answers at once must still clear it.
+                val job =
+                    scope.launch(start = CoroutineStart.LAZY) {
+                        val answer = check.check(address)
+                        checking = null
+                        when (answer) {
+                            ServerCheck.Accepted -> {
+                                add()
+                            }
+
+                            is ServerCheck.Refused -> {
+                                error = answer.reason
+                            }
+
+                            is ServerCheck.Unreachable -> {
+                                error = answer.reason
+                                mayAddAnyway = true
+                            }
+                        }
+                    }
+                checking = job
+                job.start()
             }
         }
     }
+    val edited: () -> Unit = {
+        checking?.cancel()
+        checking = null
+        error = null
+        mayAddAnyway = false
+    }
     SettingsPage(title = "Add server", onBack = onDone) {
-        item { PageIntro("Added at the end of ${service.title}. Move it to the top to use it first.") }
+        item {
+            val checked = if (check != null) " Pubky Maps first asks the address whether it is a ${check.kind} server." else ""
+            PageIntro("Added at the end of ${service.title}. Move it to the top to use it first.$checked")
+        }
         item {
             OutlinedTextField(
                 value = url,
                 onValueChange = {
                     url = it
-                    error = null
+                    edited()
                 },
                 label = { Text("Address") },
                 isError = error != null,
@@ -79,7 +139,16 @@ fun AddServerScreen(
             )
         }
         item {
-            Button(onClick = submit, modifier = Modifier.padding(16.dp)) { Text("Add") }
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.padding(16.dp),
+            ) {
+                // While the address is asked, the button says so instead of a spinner: the check takes
+                // at most the search timeouts, and a second tap would only ask again.
+                Button(onClick = submit, enabled = checking == null) { Text(if (checking != null) "Checking…" else "Add") }
+                if (mayAddAnyway) TextButton(onClick = add) { Text("Add anyway") }
+            }
         }
     }
 }

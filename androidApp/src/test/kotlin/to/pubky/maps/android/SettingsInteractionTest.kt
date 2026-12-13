@@ -10,6 +10,8 @@ import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isSelectable
@@ -24,6 +26,7 @@ import androidx.compose.ui.test.performTouchInput
 import com.github.takahirom.roborazzi.ExperimentalRoborazziApi
 import com.github.takahirom.roborazzi.RoborazziOptions
 import com.github.takahirom.roborazzi.captureScreenRoboImage
+import kotlinx.coroutines.CompletableDeferred
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
@@ -33,6 +36,8 @@ import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import to.pubky.maps.config.AppSettings
 import to.pubky.maps.config.DataKind
+import to.pubky.maps.config.ServerCheck
+import to.pubky.maps.config.ServerChecker
 import to.pubky.maps.config.Service
 import to.pubky.maps.config.StorageChoice
 import to.pubky.maps.settings.AddServerScreen
@@ -86,13 +91,17 @@ class SettingsInteractionTest {
 
     // Add a server: a refused address shows why, under the field.
 
-    private fun openAddServerAndType(address: String) {
+    private fun openAddServerAndType(
+        address: String,
+        service: Service = Service.Photon,
+        check: ServerChecker? = null,
+    ) {
         show { onUpdate ->
             var adding by remember { mutableStateOf(false) }
             if (adding) {
-                AddServerScreen(Service.Photon, settings, onUpdate, onDone = { adding = false })
+                AddServerScreen(service, settings, onUpdate, onDone = { adding = false }, check = check)
             } else {
-                ServerListScreen(Service.Photon, settings, onUpdate, onAddServer = { adding = true }, onBack = {})
+                ServerListScreen(service, settings, onUpdate, onAddServer = { adding = true }, onBack = {})
             }
         }
         compose.onNodeWithText("Add server").performClick()
@@ -130,6 +139,103 @@ class SettingsInteractionTest {
         assertEquals("https://photon.example.org", settings.servers[Service.Photon].last().url)
         compose.onNodeWithText("Reset to defaults").assertExists()
     }
+
+    // Add a Pinakes server: the address is asked whether it is a Pinakes first.
+
+    private val pinakes = "https://pinakes.example.org"
+    private val checked = ArrayList<String>()
+
+    private fun answering(answer: ServerCheck) =
+        ServerChecker("Pinakes") { url ->
+            checked += url
+            answer
+        }
+
+    @Test
+    @Config(qualifiers = "$PHONE-notnight-mdpi")
+    fun aPinakesThatAnswersAsOneIsAddedAfterItsCheck() {
+        openAddServerAndType("$pinakes/", Service.Pinakes, answering(ServerCheck.Accepted))
+
+        assertEquals(listOf(pinakes), checked)
+        assertEquals(pinakes, settings.servers[Service.Pinakes].last().url)
+        compose.onNodeWithText("Reset to defaults").assertExists()
+    }
+
+    @Test
+    @Config(qualifiers = "$PHONE-notnight-mdpi")
+    fun aPinakesThatAnswersOtherwiseIsRefusedWithItsReason() {
+        val reason = "This address does not answer as a Pinakes server."
+        openAddServerAndType("https://photon.komoot.io", Service.Pinakes, answering(ServerCheck.Refused(reason)))
+
+        compose.onNodeWithText(reason).assertExists()
+        compose.onNodeWithText("Add anyway").assertDoesNotExist()
+        assertEquals(AppSettings().servers[Service.Pinakes], settings.servers[Service.Pinakes])
+    }
+
+    @Test
+    @Config(qualifiers = "$PHONE-notnight-mdpi")
+    fun whileTheAddressIsCheckedTheButtonSaysSoAndAnEditStopsTheCheck() {
+        val answer = CompletableDeferred<ServerCheck>()
+        openAddServerAndType(pinakes, Service.Pinakes, ServerChecker("Pinakes") { answer.await() })
+
+        compose.onNodeWithText("Checking…").assertIsNotEnabled()
+        compose.onNode(hasSetTextAction() and hasText(pinakes)).performTextReplacement("$pinakes/other")
+        answer.complete(ServerCheck.Accepted)
+        compose.waitForIdle()
+
+        // The answer for the old address adds nothing; the page waits for a new tap.
+        compose.onNodeWithText("Add").assertIsEnabled()
+        assertEquals(AppSettings().servers[Service.Pinakes], settings.servers[Service.Pinakes])
+    }
+
+    private fun addUnreachablePinakes(name: String? = null) {
+        openAddServerAndType(
+            pinakes,
+            Service.Pinakes,
+            answering(ServerCheck.Unreachable("No answer from this address. Check it, or add it anyway.")),
+        )
+        compose.onNodeWithText("No answer from this address. Check it, or add it anyway.").assertExists()
+        compose.onNodeWithText("Add").assertIsEnabled()
+        if (name != null) capture(name, textCursor = true)
+    }
+
+    @Test
+    @Config(qualifiers = "$PHONE-notnight-mdpi")
+    fun aPinakesThatDoesNotAnswerCanBeAddedAnyway() {
+        addUnreachablePinakes()
+        assertEquals(AppSettings().servers[Service.Pinakes], settings.servers[Service.Pinakes])
+
+        compose.onNodeWithText("Add anyway").performClick()
+
+        assertEquals(pinakes, settings.servers[Service.Pinakes].last().url)
+        compose.onNodeWithText("Reset to defaults").assertExists()
+    }
+
+    @Test
+    @Config(qualifiers = "$PHONE-notnight-mdpi")
+    fun anEditedAddressIsCheckedAgainBeforeItCanBeAddedAnyway() {
+        addUnreachablePinakes()
+
+        compose.onNode(hasSetTextAction() and hasText(pinakes)).performTextReplacement("$pinakes/other")
+
+        compose.onNodeWithText("Add anyway").assertDoesNotExist()
+    }
+
+    @Test
+    @Config(qualifiers = "$PHONE-notnight-mdpi")
+    fun addPinakesUnreachablePhoneLight() = addUnreachablePinakes("add-server-unreachable-phone-light")
+
+    @Test
+    @Config(qualifiers = "$PHONE-night-mdpi")
+    fun addPinakesUnreachablePhoneDark() = addUnreachablePinakes("add-server-unreachable-phone-dark")
+
+    @Test
+    @Config(qualifiers = "$TABLET-notnight-mdpi")
+    fun addPinakesUnreachableTabletLight() = addUnreachablePinakes("add-server-unreachable-tablet-light")
+
+    @Test
+    @Config(qualifiers = "$TABLET-night-mdpi")
+    fun addPinakesUnreachableTabletDark() = addUnreachablePinakes("add-server-unreachable-tablet-dark")
 
     // Reorder a server list: drag a row by its handle or after a long press; TalkBack moves it by actions.
 

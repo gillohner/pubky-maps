@@ -41,7 +41,19 @@ Every service has an ordered list of servers:
 - Pkarr relays
 - sign-in relay
 
-You can add, remove, reorder and reset them. Servers run by Synonym are marked: on Server lists a
+You can add, remove, reorder and reset them. A server you add to the Places (Pinakes) list is
+asked for its `/v1/info` first, with the search timeouts (5 s to connect, 8 s in all), while the
+button says "Checking…":
+
+- it is added when it answers as a Pinakes whose cards are in the shape the app reads (`api_shape` 2);
+- it is refused, with the reason under the address, when it answers as something else (an error
+  page, another service, a page that is not Pinakes' info) or as a Pinakes in another card shape
+  ("This Pinakes (version 0.1.0) answers in card shape 1. Pubky Maps reads shape 2.");
+- when it does not answer (no connection, a timeout, a server error, "too many requests"), the page
+  says so and offers **Add anyway** beside Add, as the phone may be offline or the server down for a
+  while. Changing the address stops a running check and hides Add anyway.
+
+Servers of the other lists are added as typed. Servers run by Synonym are marked: on Server lists a
 service that uses one has a Synonym badge at the end of its title's line (under the title when both
 do not fit on one line), and on a list page the server has the badge under its address.
 
@@ -138,8 +150,11 @@ Paths are under `shared/src/commonMain/kotlin/to/pubky/maps/`.
   `settings/AddServerScreen.kt`, `settings/StoredOnlineScreen.kt`, `settings/OpenInAppsScreen.kt`,
   `settings/ExperimentalScreen.kt`.
 - `config/ServerDefaults.kt`, `config/ServerUrl.kt`, `config/SynonymHosts.kt`.
+- `config/ServerCheck.kt` (asking an address before it is added), `search/PinakesInfo.kt` (Pinakes'
+  `/v1/info`).
 - `status/ServiceHealth.kt`.
 
 ## Decisions
 
-[Privacy and servers](../decisions/privacy-and-servers.md), [UI and UX](../decisions/ui-ux.md)
+[Privacy and servers](../decisions/privacy-and-servers.md), [UI and UX](../decisions/ui-ux.md),
+[Places](../decisions/places.md) (checking a Pinakes server before it is added)

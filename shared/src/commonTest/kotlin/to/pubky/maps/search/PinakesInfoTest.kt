@@ -1,0 +1,114 @@
+package to.pubky.maps.search
+
+import io.ktor.client.HttpClient
+import io.ktor.client.engine.mock.MockEngine
+import io.ktor.client.engine.mock.MockRequestHandleScope
+import io.ktor.client.engine.mock.respond
+import io.ktor.client.engine.mock.respondError
+import io.ktor.client.request.HttpResponseData
+import io.ktor.http.HttpHeaders
+import io.ktor.http.HttpStatusCode
+import io.ktor.http.headersOf
+import kotlinx.coroutines.test.runTest
+import to.pubky.maps.config.ServerCheck
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
+import kotlin.test.assertIs
+import kotlin.test.assertTrue
+
+class PinakesInfoTest {
+    private val json = headersOf(HttpHeaders.ContentType, "application/json")
+    private val requests = ArrayList<String>()
+
+    /** A client whose every request is answered by [answer]. */
+    private fun client(answer: suspend MockRequestHandleScope.() -> HttpResponseData) =
+        HttpClient(
+            MockEngine { request ->
+                requests += "${request.method.value} ${request.url} ${request.headers[HttpHeaders.Accept]}"
+                answer()
+            },
+        )
+
+    private fun infoWith(shape: Int) =
+        Fixtures.read("info.pinakes.json").replace("\"api_shape\": 2", "\"api_shape\": $shape").also {
+            check(it.contains("\"api_shape\": $shape"))
+        }
+
+    @Test
+    fun theRecordedInfoOfTheDevelopmentServerIsRead() {
+        val info = parsePinakesInfo(Fixtures.read("info.pinakes.json"))
+
+        assertEquals("0.2.0", info.version)
+        assertEquals(PINAKES_API_SHAPE, info.apiShape)
+        assertTrue("osm" in info.resolves && "geo" in info.resolves && "event" in info.resolves)
+    }
+
+    @Test
+    fun anAnswerWithoutAVersionOrACardShapeIsNoInfo() {
+        assertFailsWith<IllegalArgumentException> { parsePinakesInfo("""{"api_shape":2}""") }
+        assertFailsWith<IllegalArgumentException> { parsePinakesInfo("""{"version":"0.2.0"}""") }
+        assertFailsWith<IllegalArgumentException> { parsePinakesInfo("""{"version":" ","api_shape":2}""") }
+        assertFailsWith<IllegalArgumentException> { parsePinakesInfo("<html>Photon</html>") }
+    }
+
+    @Test
+    fun theInfoIsAskedUnderTheServersOwnPath() {
+        assertEquals("https://pinakes.test/v1/info", pinakesInfoUrl("https://pinakes.test"))
+        assertEquals("https://pinakes.test/v1/info", pinakesInfoUrl("https://pinakes.test/"))
+        assertEquals("https://example.org/pinakes/v1/info", pinakesInfoUrl("https://example.org/pinakes"))
+    }
+
+    @Test
+    fun aPinakesInTheShapeTheAppReadsIsAccepted() =
+        runTest {
+            val check =
+                checkPinakesServer(client { respond(Fixtures.read("info.pinakes.json"), HttpStatusCode.OK, json) }, "https://pinakes.test")
+
+            assertEquals(ServerCheck.Accepted, check)
+            assertEquals(listOf("GET https://pinakes.test/v1/info application/json"), requests)
+        }
+
+    @Test
+    fun aPinakesInAnotherCardShapeIsRefusedWithItsVersionAndShape() =
+        runTest {
+            for (shape in listOf(1, 3)) {
+                val check = checkPinakesServer(client { respond(infoWith(shape), HttpStatusCode.OK, json) }, "https://pinakes.test")
+
+                assertEquals(
+                    ServerCheck.Refused("This Pinakes (version 0.2.0) answers in card shape $shape. Pubky Maps reads shape 2."),
+                    check,
+                )
+            }
+        }
+
+    @Test
+    fun anAddressThatAnswersAsSomethingElseIsRefused() =
+        runTest {
+            val notPinakes = ServerCheck.Refused("This address does not answer as a Pinakes server.")
+            // Photon's or a web site's 404, a web page, JSON of another service.
+            assertEquals(notPinakes, checkPinakesServer(client { respondError(HttpStatusCode.NotFound) }, "https://photon.test"))
+            assertEquals(notPinakes, checkPinakesServer(client { respond("<html>Hello</html>", HttpStatusCode.OK) }, "https://web.test"))
+            assertEquals(
+                notPinakes,
+                checkPinakesServer(client { respond("""{"features":[]}""", HttpStatusCode.OK, json) }, "https://photon.test"),
+            )
+            assertEquals(notPinakes, checkPinakesServer(client { respondError(HttpStatusCode.Forbidden) }, "https://closed.test"))
+        }
+
+    @Test
+    fun anAddressThatDoesNotAnswerIsUnreachableAndMayBeAddedAnyway() =
+        runTest {
+            val noAnswer = checkPinakesServer(client { throw okio.IOException("connection refused") }, "https://down.test")
+            assertEquals(ServerCheck.Unreachable("No answer from this address. Check it, or add it anyway."), noAnswer)
+
+            for (status in listOf(HttpStatusCode.ServiceUnavailable, HttpStatusCode.TooManyRequests, HttpStatusCode.RequestTimeout)) {
+                val check = checkPinakesServer(client { respondError(status) }, "https://busy.test")
+                val unreachable = assertIs<ServerCheck.Unreachable>(check)
+                assertEquals(
+                    "This server answered with an error (HTTP ${status.value}). Try again later, or add it anyway.",
+                    unreachable.reason,
+                )
+            }
+        }
+}
