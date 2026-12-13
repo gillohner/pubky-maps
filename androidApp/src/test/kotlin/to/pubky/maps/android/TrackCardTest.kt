@@ -44,7 +44,7 @@ import kotlin.time.Duration.Companion.hours
 import kotlin.time.Instant
 
 /**
- * The track card's Directions to start: a tap routes to the start; no button without an action for
+ * The track card's Directions to start and Share: a tap calls each; no button without an action for
  * it. Its climb is read in words by TalkBack, and its elevation profile as its lowest and highest
  * height; a flat track has none. A touch or a drag on the profile marks a point along the track, and
  * TalkBack moves the mark as a slider's. A recorded track's card says when it started.
@@ -69,6 +69,24 @@ class TrackCardTest {
         compose.onNodeWithText("Directions to start").performClick()
         compose.waitForIdle()
         assertEquals(1, taps)
+    }
+
+    @Test
+    fun shareCallsItsActionAndIsNamedForWhatTheFileHolds() {
+        var taps = 0
+        var shown by mutableStateOf(hike)
+        compose.setContent { PubkyMapsTheme { TrackCard(shown, onClose = {}, onShare = { taps++ }) } }
+        compose.onNodeWithContentDescription("Share track as GPX file").performClick()
+        compose.waitForIdle()
+        assertEquals(1, taps)
+        shown = hike.copy(track = Track(null, emptyList(), waypoints = listOf(Waypoint("Uto Kulm", GeoPoint(47.3497, 8.4914)))))
+        compose.onNodeWithContentDescription("Share waypoints as GPX file").assertExists()
+    }
+
+    @Test
+    fun noShareWithoutAnActionForIt() {
+        compose.setContent { PubkyMapsTheme { TrackCard(hike, onClose = {}) } }
+        compose.onAllNodesWithContentDescription("Share track as GPX file").assertCountEquals(0)
     }
 
     @Test

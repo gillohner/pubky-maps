@@ -99,6 +99,18 @@ class TrackFiles(
     // Keeps the writes and deletes of the kept file in the order they were asked.
     private val keeping = Mutex()
 
+    /** The [OpenTrack.openedAt] of the track whose file the phone keeps; null when it keeps none written in this run or read back. */
+    private var keptFor: Long? = null
+
+    /** The file being read to share; a second tap while it is read opens no second share sheet. */
+    private var sharing: Job? = null
+
+    /**
+     * Whether the card offers Share: the file of a track shown is kept on the phone, as it came. A
+     * copy whose write failed is found out only when shared ([share] then says so).
+     */
+    val canShare: Boolean get() = kept != null
+
     /**
      * Shows the track kept on the phone from an earlier run, with its card but without moving the map,
      * unless a file was opened or the track closed in the meantime. A file opened meanwhile that shows
@@ -134,7 +146,7 @@ class TrackFiles(
                                 opened = maxOf(opened + 1, clock.now().toEpochMilliseconds())
                                 keptTrack = null
                                 _state.value = OpenTrack(track, titleOf(track, file.name), opened)
-                                keep(file)
+                                keep(file, opened)
                                 null
                             }
                         }
@@ -161,7 +173,41 @@ class TrackFiles(
         keptTrack = null
         _state.update { null }
         val store = kept ?: return
-        scope.launch { keeping.withLock { ignoringFailure { store.forget() } } }
+        scope.launch {
+            keeping.withLock {
+                keptFor = null
+                ignoringFailure { store.forget() }
+            }
+        }
+    }
+
+    /**
+     * Hands the file of the track shown to [to] (the system share sheet) as it came, all of it (also
+     * what the map does not read: times, extensions, more than [Gpx.MAX_WAYPOINTS] waypoints), named
+     * after the card's title. Read from the copy kept on the phone, after the writes asked before it;
+     * when that copy is not the track shown (its write failed) or cannot be read, says so; a track
+     * closed or replaced meanwhile is not shared. A call while the copy is being read does nothing;
+     * [to] writes the file for the share sheet on its own, as for a route's GPX.
+     */
+    fun share(to: (SharedFile) -> Unit) {
+        val store = kept ?: return
+        val shown = _state.value ?: return
+        if (sharing?.isActive == true) return
+        sharing =
+            scope.launch {
+                val text =
+                    keeping.withLock {
+                        if (keptFor == shown.openedAt) ignoringFailure { store.read() }?.text else null
+                    }
+                // Closed or another file opened while it was read: that one was not asked for.
+                // By its opening: comparing the tracks would walk all their points.
+                if (_state.value?.openedAt != shown.openedAt) return@launch
+                if (text == null) {
+                    _messages.trySend(NOT_SHARED)
+                } else {
+                    to(SharedFile(gpxFileName(shown.title, fallback = "Track"), GPX_MIME_TYPE, text))
+                }
+            }
     }
 
     /**
@@ -169,13 +215,25 @@ class TrackFiles(
      * this run. Not part of the opening's job: a newer file cancels that, and must not take the write
      * of the one shown with it. The lock keeps writes and deletes in the order asked.
      */
-    private fun keep(file: TrackFile.Read) {
+    private fun keep(
+        file: TrackFile.Read,
+        openedAt: Long,
+    ) {
         val store = kept ?: return
-        scope.launch { keeping.withLock { ignoringFailure { store.keep(file) } } }
+        scope.launch {
+            keeping.withLock {
+                // Whatever the phone held before is gone or half replaced once a write is tried.
+                keptFor = null
+                if (ignoringFailure { store.keep(file) } != null) keptFor = openedAt
+            }
+        }
     }
 
     private suspend fun readKept(store: KeptTrackStore): OpenTrack? {
-        val file = keeping.withLock { ignoringFailure { store.read() } } ?: return null
+        val file =
+            keeping.withLock {
+                ignoringFailure { store.read() }?.also { if (keptFor == null) keptFor = OpenTrack.KEPT }
+            } ?: return null
         val track = withContext(parsing) { Gpx.read(file.text) } ?: return null
         return OpenTrack(track, titleOf(track, file.name), OpenTrack.KEPT)
     }
@@ -207,6 +265,7 @@ class TrackFiles(
         const val NO_TRACK = "This file has no track or waypoint Pubky Maps can show."
         const val TOO_LARGE = "This file is too large to open (over 10 MB)."
         const val UNREADABLE = "This file could not be read."
+        const val NOT_SHARED = "This track could not be shared: the phone could not keep its file."
 
         /** The track's own name, else the file's name without its `.gpx`, else "Track", or "Waypoints" for a file of only those. */
         internal fun titleOf(

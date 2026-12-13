@@ -12,6 +12,7 @@ import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.map.trackFit
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNotEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
@@ -31,12 +32,16 @@ class TrackFilesTest {
         reader: TrackReader,
     ) = TrackFiles(reader, backgroundScope, parsing = StandardTestDispatcher(testScheduler), kept = kept, clock = clock)
 
-    /** The phone's kept file, in memory; [reading] and [writing] hold a read or a write back until completed. */
+    /**
+     * The phone's kept file, in memory; [reading] and [writing] hold a read or a write back until
+     * completed. [failingWrites]: a write fails and leaves the file before, as a full disk does.
+     */
     private class FakeKept(
         var file: TrackFile.Read? = null,
-        val reading: CompletableDeferred<Unit> = CompletableDeferred(Unit),
+        var reading: CompletableDeferred<Unit> = CompletableDeferred(Unit),
         val failing: Boolean = false,
         val writing: CompletableDeferred<Unit> = CompletableDeferred(Unit),
+        val failingWrites: Boolean = false,
     ) : KeptTrackStore {
         override suspend fun read(): TrackFile.Read? {
             reading.await()
@@ -46,7 +51,7 @@ class TrackFilesTest {
 
         override suspend fun keep(file: TrackFile.Read) {
             writing.await()
-            if (failing) throw IllegalStateException("disk full")
+            if (failing || failingWrites) throw IllegalStateException("disk full")
             this.file = file
         }
 
@@ -372,5 +377,120 @@ class TrackFilesTest {
             writing.complete(Unit)
             runCurrent()
             assertNull(kept.file)
+        }
+
+    @Test
+    fun theTrackShownIsSharedAsItsFileCameNamedAfterItsCard() =
+        runTest(StandardTestDispatcher()) {
+            val files = files(FakeKept()) { TrackFile.Read("download (3).gpx", gpx) }
+            assertTrue(files.canShare)
+            files.open("content://a")
+            runCurrent()
+            val shared = mutableListOf<SharedFile>()
+            files.share { shared += it }
+            runCurrent()
+            assertEquals(listOf(SharedFile("Ride.gpx", GPX_MIME_TYPE, gpx)), shared)
+        }
+
+    @Test
+    fun theTrackKeptFromTheLastRunIsShared() =
+        runTest(StandardTestDispatcher()) {
+            val files = files(FakeKept(TrackFile.Read("ride.gpx", unnamed))) { error("no file opened in this run") }
+            files.showKept()
+            runCurrent()
+            val shared = mutableListOf<SharedFile>()
+            files.share { shared += it }
+            runCurrent()
+            assertEquals(listOf(SharedFile("ride.gpx", GPX_MIME_TYPE, unnamed)), shared)
+        }
+
+    @Test
+    fun aTrackWhoseFileThePhoneCouldNotKeepSaysItCannotBeShared() =
+        runTest(StandardTestDispatcher()) {
+            // The phone still holds the track of the last run: that one must not go out for this one.
+            val kept = FakeKept(TrackFile.Read("old.gpx", unnamed), failingWrites = true)
+            val files = files(kept) { TrackFile.Read("ride.gpx", gpx) }
+            files.showKept()
+            files.open("content://a")
+            runCurrent()
+            assertEquals("Ride", files.state.value?.title)
+            val message = async { files.messages.first() }
+            val shared = mutableListOf<SharedFile>()
+            files.share { shared += it }
+            runCurrent()
+            assertEquals(TrackFiles.NOT_SHARED, message.await())
+            assertEquals(emptyList(), shared)
+        }
+
+    @Test
+    fun aShareRightAfterTheOpeningWaitsForTheFileToBeKept() =
+        runTest(StandardTestDispatcher()) {
+            val writing = CompletableDeferred<Unit>()
+            val kept = FakeKept(TrackFile.Read("old.gpx", unnamed), writing = writing)
+            val files = files(kept) { TrackFile.Read("ride.gpx", gpx) }
+            files.open("content://a")
+            runCurrent()
+            val shared = mutableListOf<SharedFile>()
+            files.share { shared += it }
+            runCurrent()
+            assertEquals(emptyList(), shared)
+            writing.complete(Unit)
+            runCurrent()
+            assertEquals(listOf(SharedFile("Ride.gpx", GPX_MIME_TYPE, gpx)), shared)
+        }
+
+    @Test
+    fun aSecondTapWhileTheFileIsReadSharesItOnce() =
+        runTest(StandardTestDispatcher()) {
+            val kept = FakeKept()
+            val files = files(kept) { TrackFile.Read("ride.gpx", gpx) }
+            files.open("content://a")
+            runCurrent()
+            kept.reading = CompletableDeferred()
+            val shared = mutableListOf<SharedFile>()
+            files.share { shared += it }
+            runCurrent()
+            files.share { shared += it }
+            kept.reading.complete(Unit)
+            runCurrent()
+            assertEquals(1, shared.size)
+            // Once handed over, a tap shares it again.
+            files.share { shared += it }
+            runCurrent()
+            assertEquals(2, shared.size)
+        }
+
+    @Test
+    fun aTrackClosedWhileItsFileIsReadIsNotShared() =
+        runTest(StandardTestDispatcher()) {
+            val kept = FakeKept()
+            val files = files(kept) { TrackFile.Read("ride.gpx", gpx) }
+            files.open("content://a")
+            runCurrent()
+            kept.reading = CompletableDeferred()
+            val message = async { files.messages.first() }
+            val shared = mutableListOf<SharedFile>()
+            files.share { shared += it }
+            runCurrent()
+            files.close()
+            kept.reading.complete(Unit)
+            runCurrent()
+            assertEquals(emptyList(), shared)
+            // Nor does it say it could not be shared: the user closed it.
+            assertTrue(message.isActive)
+            message.cancel()
+        }
+
+    @Test
+    fun withoutAKeptFileNothingIsShared() =
+        runTest(StandardTestDispatcher()) {
+            val files = files { TrackFile.Read("ride.gpx", gpx) }
+            assertFalse(files.canShare)
+            files.open("content://a")
+            runCurrent()
+            val shared = mutableListOf<SharedFile>()
+            files.share { shared += it }
+            runCurrent()
+            assertEquals(emptyList(), shared)
         }
 }

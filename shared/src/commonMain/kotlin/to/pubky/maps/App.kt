@@ -463,6 +463,10 @@ private fun AppNavigation(
                 onStreetPhotosLayerChange = { on -> update { it.copy(streetPhotosLayer = on) } },
                 track = openTrack,
                 onCloseTrack = { tracks?.files?.close() },
+                onShareTrack =
+                    tracks?.files?.takeIf { it.canShare }?.let { files ->
+                        links?.shareFile?.let { share -> { files.share(share) } }
+                    },
                 trackMessages = tracks?.files?.messages ?: emptyFlow(),
             )
         }
