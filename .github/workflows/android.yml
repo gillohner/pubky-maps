@@ -21,6 +21,9 @@ name: android
 # Each of these tests on the debug APK fails when StrictMode caught our code reading disk on the
 # main thread or leaking a resource (scripts/ci/strict_mode.py); network on the main thread crashes
 # the app.
+# When the region packs' reader, its test or the MapLibre version changed, region-pack cuts a pack
+# of Liechtenstein from VersaTiles' planet file and has the emulator draw it without a network at
+# zoom 8, 12, 14, 17 and 20, read by the app and by MapLibre (scripts/ci/emulator-region-pack.sh).
 # When the updater or the release changed (and on every push to main), update-apks builds two signed
 # release APKs N and N+1 with a throwaway key and checks that the .aab has no updater, and
 # update-probe has the emulator update N to N+1 from inside the app and refuse tampered ones
@@ -114,6 +117,7 @@ jobs:
           python3 -I scripts/ci/app-log-check.py
           python3 -I scripts/ci/tile-failures-check.py
           python3 -I scripts/ci/png-spots-check.py
+          python3 -I scripts/ci/region-pack-check.py
           python3 -I scripts/ci/screenshot-references-check.py
           python3 -I scripts/ci/synonym-blocked-check.py
           python3 -I scripts/ci/gradle-advisories-check.py
@@ -357,9 +361,93 @@ jobs:
           if-no-files-found: ignore
           retention-days: 14
 
+  # A region pack drawn without a network (scripts/ci/emulator-region-pack.sh): the test cuts the pack
+  # itself, so it needs download.versatiles.org, download.geofabrik.de, tiles.versatiles.org (the
+  # style and its sprite) and three GitHub release downloads pinned by SHA-256.
+  region-pack:
+    needs: [build, changes]
+    if: needs.changes.outputs.regions == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      API_LEVEL: 35
+      TARGET: google_apis
+      PROFILE: pixel_6
+      EMULATOR_OPTIONS: -no-window -gpu swiftshader_indirect -no-boot-anim -camera-back none -no-audio
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # The branch merged with main as the changes job found it (scripts/ci/merge-main.py).
+      - name: merge main
+        env:
+          MAIN: ${{ needs.changes.outputs.main }}
+        run: python3 -I scripts/ci/merge-main.py "$MAIN"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: pubky-maps-debug-apk
+          path: apk
+      - name: enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - id: month
+        run: echo "month=$(date -u +%Y-%m)" >> "$GITHUB_OUTPUT"
+      # The AVD and its boot snapshot, made once and reused by later runs.
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: avd-cache
+        with:
+          path: |
+            ~/.android/avd/*
+            ~/.android/adb*
+          # The month in the key renews the snapshot as the runner's emulator and image move on.
+          key: avd-${{ env.API_LEVEL }}-${{ env.TARGET }}-${{ env.PROFILE }}-x86_64-${{ steps.month.outputs.month }}
+      # The emulator action's downloads, tried again when one breaks (scripts/ci/emulator_sdk.py).
+      - name: Android SDK packages of the emulator
+        run: python3 -I scripts/ci/emulator_sdk.py "$API_LEVEL" "$TARGET" x86_64
+      - name: create the AVD and its snapshot
+        if: steps.avd-cache.outputs.cache-hit != 'true'
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
+        with:
+          api-level: ${{ env.API_LEVEL }}
+          target: ${{ env.TARGET }}
+          arch: x86_64
+          profile: ${{ env.PROFILE }}
+          force-avd-creation: false
+          ram-size: 4096M
+          emulator-options: ${{ env.EMULATOR_OPTIONS }}
+          disable-animations: false
+          script: echo "AVD snapshot created"
+      - name: region pack without a network
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
+        with:
+          api-level: ${{ env.API_LEVEL }}
+          target: ${{ env.TARGET }}
+          arch: x86_64
+          profile: ${{ env.PROFILE }}
+          force-avd-creation: false
+          ram-size: 4096M
+          emulator-options: -no-snapshot-save ${{ env.EMULATOR_OPTIONS }}
+          disable-animations: true
+          script: bash scripts/ci/emulator-region-pack.sh apk/androidApp-direct-debug.apk /tmp/region-pack
+      # The screenshots, the UI dumps, the tiles the app read and the pack's facts; not the pack or
+      # the tools the test downloaded.
+      - if: always()
+        run: rm -rf /tmp/region-pack/work /tmp/region-pack/region-probe /tmp/region-pack/region-probe.tar
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: region-pack-api${{ env.API_LEVEL }}
+          path: /tmp/region-pack/
+          if-no-files-found: ignore
+          retention-days: 14
+
   # Whether the updater or the release changed against main (a pull request: against its base), so
   # the probe also runs on later pushes of a branch whose earlier pushes changed the updater; whether
-  # the app changed (synonym-blocked); and main's commit that the other jobs merge into a branch.
+  # the app changed (synonym-blocked); whether the region packs' reader, its test or a library
+  # version changed (region-pack; on main: in the pushed commit); and main's commit that the other
+  # jobs merge into a branch.
   changes:
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository
     runs-on: ubuntu-24.04
@@ -367,6 +455,7 @@ jobs:
     outputs:
       update: ${{ steps.pick.outputs.update }}
       app: ${{ steps.pick.outputs.app }}
+      regions: ${{ steps.pick.outputs.regions }}
       main: ${{ steps.pick.outputs.main }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -390,6 +479,12 @@ jobs:
           # The app, the core or CI: what the Synonym-blocked test covers.
           app_paths='^(androidApp/|shared/|core/|Cargo\.(toml|lock)$|scripts/(ci/|build-android\.sh$|gen-kotlin-bindings\.sh$)'
           app_paths+='|gradle/|gradle\.properties$|[^/]*\.gradle\.kts$|\.github/(workflows/android\.yml$|actions/))'
+          # The region packs' reader and its probe, their emulator test, and the libraries' versions
+          # (MapLibre's own PMTiles reader comes with maplibre-compose).
+          region_paths='^(shared/src/[A-Za-z]+/kotlin/to/pubky/maps/offline/(regions/|LocalMapFiles\.kt$|OfflineMapResources\.kt$)'
+          region_paths+='|androidApp/src/debug/kotlin/to/pubky/maps/android/RegionPackProbe\.kt$'
+          region_paths+='|scripts/ci/(region_pack\.py|emulator-region-pack\.sh|png_same\.py|png_stats\.py|emulator-lib\.sh)$'
+          region_paths+='|gradle/libs\.versions\.toml$|\.github/workflows/android\.yml$)'
           if [ "$EVENT" = workflow_dispatch ] || [ "$REF" = refs/heads/main ] || [ -z "$base" ]; then
             update=true
             app=true
@@ -398,8 +493,24 @@ jobs:
             if grep -Eq "$paths" <<< "$files"; then update=true; else update=false; fi
             if grep -Eq "$app_paths" <<< "$files"; then app=true; else app=false; fi
           fi
+          # The region-pack test downloads from servers of others, so main runs it for a commit that
+          # changed its paths, not for every push.
+          if [ "$EVENT" = workflow_dispatch ]; then
+            regions=true
+          else
+            region_base=$base
+            if [ -z "$region_base" ]; then region_base=$(git rev-parse --verify -q "$GITHUB_SHA^" || true); fi
+            if [ -z "$region_base" ]; then
+              regions=true
+            elif git diff --name-only "$region_base" "$GITHUB_SHA" | grep -Eq "$region_paths"; then
+              regions=true
+            else
+              regions=false
+            fi
+          fi
           echo "update=$update" | tee -a "$GITHUB_OUTPUT"
           echo "app=$app" | tee -a "$GITHUB_OUTPUT"
+          echo "regions=$regions" | tee -a "$GITHUB_OUTPUT"
           # Main's commit as this job finds it, which every other job merges into its checkout of a
           # branch; none for main itself, tags and pull requests (GitHub checks out their merge).
           main=
