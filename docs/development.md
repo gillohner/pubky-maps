@@ -229,10 +229,10 @@ Two tiny styles are served on the runner.
 ### Region pack (`scripts/ci/emulator-region-pack.sh`)
 
 The job `region-pack` draws a region pack without a network. It runs when the packs' reader
-(`offline/regions/`, `LocalMapFiles.kt`, `OfflineMapResources.kt`), the debug build's
-`RegionPackProbe.kt`, the test's scripts, `gradle/libs.versions.toml` (MapLibre's own PMTiles reader
-comes with maplibre-compose) or `android.yml` changed; on main, when the pushed commit changed one of
-them.
+(`offline/regions/`, `LocalMapFiles.kt`, `OfflineMapResources.kt`, `AndroidOfflineMaps.kt`),
+`RegionPackProbe.kt`, `PubkyMapsApplication.kt`, the test's scripts, `gradle/libs.versions.toml`
+(MapLibre's own PMTiles reader comes with maplibre-compose) or `android.yml` changed; on main, when
+the push changed one of them.
 
 1. `scripts/ci/region_pack.py` cuts a pack of Liechtenstein as the pipeline will cut every pack: the
    polygon from Geofabrik's index, its bounding box out of VersaTiles' planet files over range
@@ -251,6 +251,7 @@ them.
      tile.
 4. Each view must draw (many colours, no single one over nearly all of the map) with no "could not
    load" notice, and both variants must agree on 90 % of the map's pixels (`scripts/ci/png_same.py`).
+   StrictMode's reports are read after each view, as each start clears the log.
 
 The screenshots are `<variant>-z<zoom>.png` in the artifact `region-pack-api35`, with
 `region-probe.json` (the pack's sizes and tile counts). `scripts/ci/region-pack-check.py` (build job)

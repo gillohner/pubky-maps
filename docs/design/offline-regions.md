@@ -3,9 +3,11 @@
 Status: Draft.
 
 You download a whole region (a country, or a part of a large one) and then have its map at every
-zoom, search, place details and Pubky places without a connection. This page says where the map
-data of a region comes from, how it is packed, how large the packs are, how the app finds and
-checks them, and what is still to build. The numbers were measured on 2026-12-13.
+zoom, search, place details and Pubky places without a connection. The online map stays the normal
+map; the downloaded regions are what the app uses in Offline mode and when it has no connection.
+This page says where the map data of a region comes from, how it is packed, how large the packs
+are, how the app finds and checks them, when the map draws them, and what is still to build. The
+numbers were measured on 2026-12-13.
 
 Today the app downloads a framed square from the map style's own server, at most 3,000 tiles
 ([Offline maps](../features/offline.md)). Nothing on this page has changed that yet: the app can
@@ -91,12 +93,12 @@ polygon, without downloading them, gives each pack's size; the three packs above
 | Regions without sub-regions | 218 | 26.1 GB | Sweden, 1.19 GB |
 | Whole countries | 49 | 24.9 GB | France, 3.20 GB; Germany, 3.13 GB |
 
-- No region without sub-regions exceeds 2 GB, the limit for one file of a GitHub release. France
+- No region without sub-regions exceeds 2 GiB, the limit for one file of a GitHub release. France
   and Germany as one pack would; both have sub-regions.
 - The next largest whole countries are Poland (1.62 GB), Norway (1.60 GB), Italy (1.55 GB) and the
   United Kingdom (1.47 GB). Half of the 218 packs are under 70 MB.
-- The whole world at zoom 0 to 6, for the map around the downloaded regions, is 33 MB (126 MB to
-  zoom 7).
+- The whole world at zoom 0 to 6, for the map around the downloaded regions, is 33 MB (12 MB to
+  zoom 5, 126 MB to zoom 7).
 
 ## The manifest
 
@@ -110,8 +112,8 @@ names its `type`, so neither file can stand in for the other.
 {"manifest": "{\"format\":1,\"type\":\"pubky-maps-regions\", ...}", "signature": "<base64>"}
 ```
 
-The manifest, shortened to one region (the addresses, dates and the land cover's schema name are
-examples):
+The manifest, shortened to one region. The addresses, the dates, the land cover's schema name and
+the search and routing files with their sizes are examples; no search or routing file exists yet:
 
 ```json
 {
@@ -142,8 +144,8 @@ examples):
           "sha256": "…"
         },
         "landcover": {"url": "…/switzerland.landcover-vector.pmtiles", "size": 4334153, "sha256": "…"},
-        "search": {"url": "…/switzerland.search.db", "size": 0, "sha256": "…"},
-        "routing": {"url": "…/switzerland.routing.tar", "size": 0, "sha256": "…"}
+        "search": {"url": "…/switzerland.search.db", "size": 64000000, "sha256": "…"},
+        "routing": {"url": "…/switzerland.routing.tar", "size": 150000000, "sha256": "…"}
       }
     }
   ]
@@ -157,7 +159,7 @@ examples):
   FeatureCollection with the same ids, so the manifest stays small.
 - Each file has its address, its size in bytes and its SHA-256. `sources` says which planet build
   and which OSM data date the packs hold, and the schema a style must draw. A kind the pipeline does
-  not build yet (`search`, `routing`) is left out.
+  not build (`search` and `routing` until they exist) is left out of `files`.
 - A region's files changed when their SHA-256 did.
 
 ## How packs reach the phone
@@ -178,18 +180,34 @@ examples):
 - The app downloads a file, checks its size and SHA-256, and moves it into place. It never unpacks
   or copies the tiles.
 
-## How the map draws a pack
+## Online first, Offline mode
 
-A MapLibre style source is one tile set at one address. The map has to draw several regions at
-once, and online tiles where no region is downloaded, with one style. So the app answers the map's
-requests itself:
+- **Online, the map is as today.** It draws the first map style of your list that loads, with tiles
+  from that style's server. Downloaded regions change nothing about it.
+- **Offline mode** is a switch. While it is on, the app uses only what is on the phone: the map
+  draws the downloaded regions and sends no map, search or routing request.
+- **Without a connection** the map draws the downloaded regions by itself, as the last entry of the
+  style list: the styles before it fail, or are skipped when Android reports no network.
+- "Download <region>" shows on the map only in Offline mode or without a connection, where the map
+  has no region for the place in view.
+
+The regions are drawn with VersaTiles Colorful, light or dark. Online, the first style of the
+default list is OpenFreeMap Liberty, so the map looks different in Offline mode unless VersaTiles
+Colorful is your first style.
+
+## How the map draws the regions
+
+A MapLibre style source is one tile set at one address, and the map has to draw several regions
+at once with one style. So the regions have a style of their own, in the app, whose sources, fonts
+and sprite name only files on the phone, and the app answers its requests itself:
 
 - The app's resource provider (`OfflineMapResources`) already loads the map's styles. It also
-  takes the requests for map files on the phone (`LocalMapFiles`): the style, its fonts and sprite,
-  and the tiles.
+  takes the requests for map files on the phone (`LocalMapFiles`): the regions' style, its fonts
+  and sprite, and the tiles.
 - A tile request is answered from the pack that holds the tile (`PmtilesArchive`: a lookup in the
-  pack's directories and one read). A tile no pack holds goes to the online tile server, or is
-  empty without a connection.
+  pack's directories and one read). A tile no pack holds is empty. Nothing of this style is ever
+  fetched from the network.
+- A small pack of the whole world at zoom 0 to 6 (33 MB) gives the map around the regions.
 - MapLibre keeps what a provider answers in its map cache. Answers from the phone are marked as
   expired and to be checked first, so a pack that was replaced is not hidden by the old one's tiles.
 
@@ -202,16 +220,17 @@ Ways not taken:
 | Way | Why not |
 | --- | --- |
 | The pack as a `pmtiles://` source of the style | One file per source: a second region would need every layer of the style again. |
-| Packs as MapLibre offline databases, merged into the app's (`mergeDatabase`) | Every tile is copied once more at install, the packs must name one tile server's addresses, and a region cannot live on other storage. |
+| Packs as MapLibre offline databases, merged into the app's (`mergeDatabase`) | Every tile is copied once more at install, the packs must name one tile server's addresses and so fit one online style only, and a region cannot live on other storage. |
 
 ## What is still to build
 
 1. **Pipeline:** the workflow, the size check per file, the unsigned manifest and the signing
    script, for Europe first.
-2. **App:** the styles, sprite and fonts in the app; the region tree with sizes, download, pause,
-   update on Wi-Fi and delete; tiles from every downloaded pack and online elsewhere; the
-   manifest's signature check in both flavours (today only the `direct` flavour has the Ed25519
-   check); "Download <region>" on the map; the squares already downloaded stay.
+2. **App:** the Colorful styles, sprite and fonts in the app; the region tree with sizes,
+   download, pause, update on Wi-Fi and delete; the Offline mode switch; the regions' style as
+   the last entry of the style list and the only one in Offline mode; tiles from every downloaded
+   pack; the manifest's signature check in both flavours (today only the `direct` flavour has the
+   Ed25519 check); "Download <region>" on the map; the squares already downloaded stay.
 3. **Search and place details:** one search file per region, built from Geofabrik's extract of the
    same region.
 4. **Routing:** routing tiles per region and a router on the phone.
