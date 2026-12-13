@@ -116,6 +116,8 @@ for variant in provider native; do
         dump=$(dump_ui "$view") || exit 1
         if grep -q "The map could not load" "$dump"; then fail "the style of the pack failed to load ($view)"; fi
         check_alive "$view"
+        # Each start clears the log, so each view is checked on its own.
+        check_strict_mode "$view"
         pack_tiles "$view"
         if [ "$variant" = provider ]; then
             # The OpenStreetMap tiles of the view's zoom, 14 at most; a zoom above 14 would be a tile no pack has.
@@ -131,7 +133,6 @@ for variant in provider native; do
         fi
     done
 done
-check_strict_mode "region pack"
 
 # Both ways draw the same map: the share of the map's pixels that are the same in the two screenshots.
 for zoom in 8 12 14 17 20; do

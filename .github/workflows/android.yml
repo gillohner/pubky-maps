@@ -468,6 +468,7 @@ jobs:
           EVENT: ${{ github.event_name }}
           REF: ${{ github.ref }}
           PR_BASE: ${{ github.event.pull_request.base.sha }}
+          BEFORE: ${{ github.event.before }}
         run: |
           paths='^(androidApp/(build\.gradle\.kts|proguard-rules\.pro)$|androidApp/src/(direct|directRelease|store|updateProbe|main)/'
           paths+='|shared/build\.gradle\.kts$|shared/src/commonMain/kotlin/to/pubky/maps/(update/|config/|settings/SettingsScreen\.kt$|App\.kt$)'
@@ -481,8 +482,8 @@ jobs:
           app_paths+='|gradle/|gradle\.properties$|[^/]*\.gradle\.kts$|\.github/(workflows/android\.yml$|actions/))'
           # The region packs' reader and its probe, their emulator test, and the libraries' versions
           # (MapLibre's own PMTiles reader comes with maplibre-compose).
-          region_paths='^(shared/src/[A-Za-z]+/kotlin/to/pubky/maps/offline/(regions/|LocalMapFiles\.kt$|OfflineMapResources\.kt$)'
-          region_paths+='|androidApp/src/debug/kotlin/to/pubky/maps/android/RegionPackProbe\.kt$'
+          region_paths='^(shared/src/[A-Za-z]+/kotlin/to/pubky/maps/offline/(regions/|LocalMapFiles\.kt$|OfflineMapResources\.kt$|AndroidOfflineMaps\.kt$)'
+          region_paths+='|androidApp/src/[A-Za-z]+/kotlin/to/pubky/maps/android/(RegionPackProbe[A-Za-z]*\.kt|PubkyMapsApplication\.kt)$'
           region_paths+='|scripts/ci/(region_pack\.py|emulator-region-pack\.sh|png_same\.py|png_stats\.py|emulator-lib\.sh)$'
           region_paths+='|gradle/libs\.versions\.toml$|\.github/workflows/android\.yml$)'
           if [ "$EVENT" = workflow_dispatch ] || [ "$REF" = refs/heads/main ] || [ -z "$base" ]; then
@@ -493,19 +494,19 @@ jobs:
             if grep -Eq "$paths" <<< "$files"; then update=true; else update=false; fi
             if grep -Eq "$app_paths" <<< "$files"; then app=true; else app=false; fi
           fi
-          # The region-pack test downloads from servers of others, so main runs it for a commit that
-          # changed its paths, not for every push.
+          # The region-pack test downloads from servers of others, so main runs it for a push that
+          # changed its paths (from the commit main was at before the push), not for every push.
           if [ "$EVENT" = workflow_dispatch ]; then
             regions=true
           else
             region_base=$base
+            if [ -z "$region_base" ] && git cat-file -e "$BEFORE^{commit}" 2> /dev/null; then region_base=$BEFORE; fi
             if [ -z "$region_base" ]; then region_base=$(git rev-parse --verify -q "$GITHUB_SHA^" || true); fi
             if [ -z "$region_base" ]; then
               regions=true
-            elif git diff --name-only "$region_base" "$GITHUB_SHA" | grep -Eq "$region_paths"; then
-              regions=true
             else
-              regions=false
+              region_files=$(git diff --name-only "$region_base" "$GITHUB_SHA")
+              if grep -Eq "$region_paths" <<< "$region_files"; then regions=true; else regions=false; fi
             fi
           fi
           echo "update=$update" | tee -a "$GITHUB_OUTPUT"

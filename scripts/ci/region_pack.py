@@ -22,7 +22,7 @@ zoom 0-10). The folder gets the style in two variants:
   addresses, all read by MapLibre itself.
 
 Fonts: the two Noto Sans weights the style names, without the ranges from U+3000 on (CJK and Hangul
-are 88 % of the 78 MB and no label of the test needs them).
+are 86 % of the 79 MB and no label of the test needs them).
 
 Every download is public and needs no key; the tools and the fonts are pinned by SHA-256.
 
