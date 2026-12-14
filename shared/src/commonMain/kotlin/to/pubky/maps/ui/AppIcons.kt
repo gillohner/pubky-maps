@@ -270,6 +270,35 @@ object AppIcons {
         )
     }
 
+    /** An arrow down onto a line: download. */
+    val Download: ImageVector by lazy {
+        icon(
+            "Download",
+            "M480-337q-8 0-15-2.5t-13-8.5L308-492q-12-12-11.5-28t11.5-28q12-12 28.5-12.5T365-549l75 75v-286q0-17 11.5-28.5T480-800" +
+                "q17 0 28.5 11.5T520-760v286l75-75q12-12 28.5-11.5T652-548q11 12 11.5 28T652-492L508-348q-6 6-13 8.5t-15 2.5ZM240-160" +
+                "q-33 0-56.5-23.5T160-240v-80q0-17 11.5-28.5T200-360q17 0 28.5 11.5T240-320v80h480v-80q0-17 11.5-28.5T760-360" +
+                "q17 0 28.5 11.5T800-320v80q0 33-23.5 56.5T720-160H240Z",
+        )
+    }
+
+    val Pause: ImageVector by lazy {
+        icon(
+            "Pause",
+            "M600-200q-33 0-56.5-23.5T520-280v-400q0-33 23.5-56.5T600-760h80q33 0 56.5 23.5T760-680v400q0 33-23.5 56.5T680-200h-80Z" +
+                "m-320 0q-33 0-56.5-23.5T200-280v-400q0-33 23.5-56.5T280-760h80q33 0 56.5 23.5T440-680v400q0 33-23.5 56.5T360-200h-80Z" +
+                "m320-80h80v-400h-80v400Zm-320 0h80v-400h-80v400Zm0-400v400-400Zm320 0v400-400Z",
+        )
+    }
+
+    /** Goes on with what was paused. */
+    val Resume: ImageVector by lazy {
+        icon(
+            "Resume",
+            "M320-273v-414q0-17 12-28.5t28-11.5q5 0 10.5 1.5T381-721l326 207q9 6 13.5 15t4.5 19q0 10-4.5 19T707-446L381-239" +
+                "q-5 3-10.5 4.5T360-233q-16 0-28-11.5T320-273Zm80-207Zm0 134 210-134-210-134v268Z",
+        )
+    }
+
     /** Share, and nothing else: a file handed to another app is [ExportFile]. */
     val Share: ImageVector by lazy {
         icon(
@@ -790,18 +819,6 @@ object AppIcons {
 
     /** Material Symbols draw on a 960 grid whose y runs from -960 to 0. */
     private const val GRID = 960f
-
-    /** Material "file_download": an arrow down onto a line. */
-    val Download: ImageVector = icon("Download", "M5 20h14v-2H5v2zM19 9h-4V3H9v6H5l7 7 7-7z")
-
-    val Pause: ImageVector = icon("Pause", "M6 19h4V5H6v14zm8-14v14h4V5h-4z")
-
-    /** Material "play_arrow": goes on with what was paused. */
-    val Resume: ImageVector = icon("PlayArrow", "M8 5v14l11-7z")
-
-    /** A row that opens a page of its parts. */
-    val ChevronRight: ImageVector =
-        icon("ChevronRight", "M10 6L8.59 7.41 13.17 12l-4.58 4.59L10 18l6-6z", autoMirror = true)
 
     private fun icon(
         name: String,
