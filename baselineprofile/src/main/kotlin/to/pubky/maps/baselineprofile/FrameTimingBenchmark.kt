@@ -99,7 +99,7 @@ class FrameTimingBenchmark {
             waitForLabel("Steps", "End did not show the route again")
         }
 
-    /** Settings scrolled, Offline maps opened, back to the map. */
+    /** Settings scrolled, Offline maps opened (its region list cannot be fetched: [CLOSED_PORT]), back to the map. */
     @Test
     fun settingsLists() =
         measure(Servers.PLACES) {
@@ -109,7 +109,7 @@ class FrameTimingBenchmark {
             swipeList(up = true)
             swipeList(up = false)
             tapLabel("Offline maps", "no Offline maps row in Settings")
-            waitForLabel("Download an area", "Offline maps did not open")
+            waitForLabel("Custom area", "Offline maps did not open")
             device.pressBack()
             waitForLabel("What is stored online", "Back did not return to Settings")
             device.pressBack()
@@ -265,6 +265,8 @@ class FrameTimingBenchmark {
                     "valhalla" to "$PLACE_PORT",
                     "panoramax" to "$PLACE_PORT",
                     "departures" to "$PLACE_PORT",
+                    // Nothing listens there: the region list cannot be fetched, at once and every time.
+                    "regions" to "$CLOSED_PORT/regions.json",
                 ).joinToString { (list, address) -> """"$list": [{"name": "Fixtures", "url": "http://127.0.0.1:$address"}]""" } +
                 "}}"
     }
@@ -277,6 +279,12 @@ class FrameTimingBenchmark {
         const val MAP_PORT = 18493
         const val SEARCH_PORT = 18490
         const val PLACE_PORT = 18492
+
+        /**
+         * A port nothing on the runner listens on, for the region list: a list must be signed with the
+         * release key, so no fixture can stand in for it, and Offline maps shows "could not be fetched".
+         */
+        const val CLOSED_PORT = 18495
 
         /** Zürich's old town, close enough for the map's Pubky places (zoom 12 and closer). */
         const val MAP_VIEW = """{"version": 1, "view": {"lat": 47.3745, "lon": 8.5410, "zoom": 14.0}}"""

@@ -368,7 +368,10 @@ times on the API 35 emulator, with animations on:
   compiled in as an app store does at install. It is never published.
 - **The servers** are the emulator tests' fixture servers on the runner, reached through
   `adb reverse`, so the benchmark asks no public server: the offline test's tiny map styles, the
-  search test's Photon and Pinakes, the place test's Pinakes, Nexus and Valhalla. For `notices`, the
+  search test's Photon and Pinakes, the place test's Pinakes, Nexus and Valhalla. The region list
+  points at a local port nothing listens on, so Offline maps in `settingsLists` shows that the list
+  could not be fetched: a list must be signed with the release key, so no fixture can stand in for
+  it. For `notices`, the
   search fixtures answer no search that starts with "offline" (`search_fixture_server.py`). The
   runner moves the emulator's GPS along the fixture route the whole time
   (`scripts/ci/frame_timing_gps.py`).
