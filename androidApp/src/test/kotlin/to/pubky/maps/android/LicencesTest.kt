@@ -75,7 +75,7 @@ class LicencesTest {
         assertEquals(
             "MIT",
             libraries
-                .getValue("crates.io:pubky@0.18.0")
+                .getValue("crates.io:pubky@0.20.0")
                 .licenses
                 .single()
                 .name,
