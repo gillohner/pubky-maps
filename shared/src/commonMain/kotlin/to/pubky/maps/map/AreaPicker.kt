@@ -66,21 +66,6 @@ data class AreaPickerUi(
 )
 
 /**
- * How far the map's top controls (scale bar, compass) start below the top of their box, which lies
- * [MapControlMargin] inside the safe area ([safeTop] being its top inset): under the search bar's place.
- * While the picker is open they start no higher than its [pickerFrame] (in dp from the map's top),
- * because a large font makes the picker's bar taller than the search bar and it would cover them (and
- * take the compass's taps). At the normal font the frame starts where they do.
- */
-fun mapTopControlsPadding(
-    pickerFrame: DpRect?,
-    safeTop: Dp,
-): Dp {
-    val underSearchBar = TopControlSize + MapControlMargin
-    return maxOf(underSearchBar, (pickerFrame?.top ?: 0.dp) - safeTop - MapControlMargin)
-}
-
-/**
  * The margins inside which the map frames an offline map's area shown from Offline maps: under the
  * search bar and the line of missing parts, above the map's credits, and clear of the screen's sides.
  * On a map too small for them, they shrink to leave the area at least half of it each way.
@@ -126,6 +111,7 @@ internal fun freeSpaceText(freeBytes: Long): String =
 internal fun AreaPickerOverlay(
     picker: AreaPickerUi,
     attribution: List<AttributionLink>,
+    onOpenMapData: () -> Unit,
 ) {
     var frame by remember { mutableStateOf<Rect?>(null) }
     val density = LocalDensity.current
@@ -153,7 +139,7 @@ internal fun AreaPickerOverlay(
             val inside = frame ?: return@Canvas
             clipRect(inside.left, inside.top, inside.right, inside.bottom, ClipOp.Difference) { drawRect(shade) }
         }
-        AreaPickerControls(picker, attribution) {
+        AreaPickerControls(picker, attribution, onOpenMapData) {
             placed[1] = it
             measure()
         }
@@ -164,6 +150,7 @@ internal fun AreaPickerOverlay(
 private fun AreaPickerControls(
     picker: AreaPickerUi,
     attribution: List<AttributionLink>,
+    onOpenMapData: () -> Unit,
     onFramePlaced: (LayoutCoordinates) -> Unit,
 ) {
     Column(
@@ -238,6 +225,6 @@ private fun AreaPickerControls(
                 }
             }
         }
-        AttributionBar(links = attribution, modifier = Modifier.align(Alignment.Start).padding(top = Space.sm))
+        CreditsChip(attribution, onClick = onOpenMapData, modifier = Modifier.align(Alignment.Start).padding(top = Space.sm))
     }
 }

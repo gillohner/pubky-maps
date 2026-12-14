@@ -535,6 +535,7 @@ private fun AppNavigation(
                         links?.shareFile?.let { share -> { files.share(share) } }
                     },
                 trackMessages = tracks?.files?.messages ?: emptyFlow(),
+                zoomButtons = settings.zoomButtons,
             )
         }
         composable<SettingsDestination> {
@@ -585,6 +586,7 @@ private fun AppNavigation(
                         ?.let(::notesWaitingSummary),
                 onOpenNotesWaiting = { navController.open(NotesWaitingDestination) },
                 onOpenExperimental = { navController.open(ExperimentalDestination) },
+                onZoomButtonsChange = { on -> update { it.copy(zoomButtons = on) } },
             )
         }
         composable<ExperimentalDestination> {

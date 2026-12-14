@@ -56,7 +56,8 @@ referenced on Pubky). Without a connection it answers from your
   The line turns as the minute it names begins: at 18:00 the row says closed. As on the place
   page, a row is judged at the place's own time, not the phone's
   ([Places](places.md#what-the-page-shows)).
-- Photon is credited under the results and in Settings → Map data.
+- Photon is credited in the map's Map data panel while results are on the map, under the results
+  on a search page that covers the map, and in Settings → Map data.
 
 ### This area and Everywhere
 
@@ -254,7 +255,7 @@ So a place near a boundary can be named after the neighbour.
 - A result shows its district and town where an address goes, and so does its page until its
   Pinakes card gives the street address.
 - The list says the places are from the offline maps and that street addresses need a connection.
-  The map's credits stand under them.
+  The map's credits stand under them on a search page; on the map, Map data names them.
 
 ### District and town on place pages
 

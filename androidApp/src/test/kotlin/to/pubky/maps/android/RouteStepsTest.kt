@@ -118,7 +118,6 @@ class RouteStepsTest {
                                 onSwap = onSwap,
                                 onRetry = {},
                                 onOpenSettings = null,
-                                credits = emptyList(),
                                 onFromYourLocation = {},
                             ),
                     ),

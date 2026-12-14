@@ -369,7 +369,8 @@ times on the API 35 emulator, with animations on:
 
 | Path | What it does |
 | --- | --- |
-| `mapPan` | 6 swipes over the idle map, then a pinch out and in. The map draws itself on its own thread, so a pan alone gives the app next to no frames; a zoom shows the scale bar |
+| `mapPan` | 6 swipes over the idle map, then a pinch out and in. The map draws itself on its own thread, so a pan alone gives the app next to no frames; a zoom shows the scale bar, and the round buttons fade out and back |
+| `mapAlone` | 6 taps on the empty map: the search bar slides up and the buttons fade, and back |
 | `placeSheet` | Opens a place from its link, drags its sheet to each stop, closes it |
 | `searchOpen` | Opens search, types "kunsthaus", shows the results on the map, drags their sheet, goes back |
 | `routePlan` | Directions to a place, each mode, the steps, Start, 10 s of guidance along a moving GPS, End |
@@ -425,7 +426,7 @@ artifact `frame-timing-api35`.
   same emulator. MapLibre draws the map on its own thread, so the time to draw a camera move, a
   route line or the pins is not in these numbers; the emulator tests' screenshots cover those.
 
-The paths find the app's controls by their texts and labels ("Search here", "Directions", "Start",
+The paths find the app's controls by their texts and labels ("Search", "Directions", "Start",
 "Show my location", …), as the emulator tests do: a change that renames or moves one changes its
 path in `FrameTimingBenchmark` in the same pull request. `scripts/ci/frame-timing-check.py` checks
 `frame_timing.py` and the GPS replay on made-up results.

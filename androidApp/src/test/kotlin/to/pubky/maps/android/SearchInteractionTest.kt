@@ -101,8 +101,8 @@ class SearchInteractionTest {
     }
 
     @Test
-    fun atFullHeightNothingHiddenCoversSettingsOrTheSearchBar() {
-        var settingsOpened = 0
+    fun atFullHeightNothingHiddenCoversTheSearchBar() {
+        var backs = 0
         var locationAsked = 0
         var editing = 0
         compose.setContent {
@@ -116,7 +116,7 @@ class SearchInteractionTest {
                     mapUnavailable = false,
                     onRetryMap = {},
                     onMyLocation = { locationAsked++ },
-                    onOpenSettings = { settingsOpened++ },
+                    onOpenSettings = {},
                     search =
                         MapSearch(
                             SearchState(
@@ -129,7 +129,7 @@ class SearchInteractionTest {
                             ),
                             recents = emptyList(),
                             userLocation = null,
-                            actions = SearchActions(onStartEditing = { editing++ }),
+                            actions = SearchActions(onStartEditing = { editing++ }, onBack = { backs++ }),
                         ),
                 ) { Box(Modifier.fillMaxSize()) }
             }
@@ -140,11 +140,12 @@ class SearchInteractionTest {
         compose.onNodeWithContentDescription("Results list, full").assertExists()
         // The controls that ride on the sheet are gone: not drawn, not touchable, not read out.
         compose.onNodeWithContentDescription("Show my location").assertDoesNotExist()
-        compose.onNodeWithText("OpenFreeMap", substring = true).assertDoesNotExist()
-        // Settings and the search bar get their taps, also on their edges next to the sheet.
-        compose.onNodeWithContentDescription("Settings").performTouchInput { click(Offset(centerX, top + 2f)) }
-        compose.onNodeWithContentDescription("Settings").performTouchInput { click(Offset(centerX, bottom - 2f)) }
-        assertEquals(2, settingsOpened)
+        compose.onNodeWithText("OpenMapTiles", substring = true).assertDoesNotExist()
+        // The search bar's Back (Settings' place while the bar holds a search) and the field get
+        // their taps, also on their edges next to the sheet.
+        compose.onNodeWithContentDescription("Back").performTouchInput { click(Offset(centerX, top + 2f)) }
+        compose.onNodeWithContentDescription("Back").performTouchInput { click(Offset(centerX, bottom - 2f)) }
+        assertEquals(2, backs)
         assertEquals(0, locationAsked)
         compose.onNode(hasSetTextAction()).performTouchInput { click(Offset(centerX, bottom - 2f)) }
         compose.waitForIdle()

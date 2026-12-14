@@ -22,8 +22,8 @@ and routes from there to the place.
 - Mode: car at first, then the mode picked last.
 - Routes come from the Valhalla server list: FOSSGIS' public server by default, at most one request
   a second, the next server taking over when one fails.
-- The page shows the route's time and length, the server's credits and a link to report a map
-  error.
+- The page shows the route's time and length. The server's credits and a link to report a map
+  error are in the map's Map data panel while the route is on the map.
 - The map draws the line and fits it into the part the page leaves in view.
 
 ### Steps
@@ -122,8 +122,8 @@ does. It is not offered on a route from a chosen start or back to you.
 - A banner on top with the next turn's icon, how far it is ("150 m", "Now" under 10 m) and
   Valhalla's sentence for it.
 - A bar at the bottom with the time and the way left, when you get there, and **End**.
-- The routing server's credit and **Report a map error**, over the map's credits. OpenStreetMap's
-  credit is named once, in the map's line.
+- The map's credits chip under the bar; its **Map data** names the routing server and **Report a
+  map error**.
 - At a larger font size the turn's icon grows with the distance beside it (60 dp instead of 40 dp
   at 200 %), and the icons of **Re-centre** and **End** grow with their words, as the route card's
   travel modes', **Start**'s and **Steps**' do. The voice button stays the size of the map's other

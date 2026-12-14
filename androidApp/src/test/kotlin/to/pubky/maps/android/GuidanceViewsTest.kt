@@ -1,7 +1,7 @@
 package to.pubky.maps.android
 
 import androidx.compose.ui.test.junit4.createComposeRule
-import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import kotlinx.datetime.LocalDate
@@ -39,7 +39,7 @@ import to.pubky.maps.ui.PubkyMapsTheme
 /**
  * Start on a found route's card (only for a route from the user's position to the place), and what
  * the guidance banner and bar do: End, Find a new route off the route, Re-centre once the user moved
- * the map, the routing server's credits (over the map, only those its credit line lacks).
+ * the map; over the map the credits are the map's chip, whose Map data names routing too.
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(qualifiers = "w412dp-h915dp")
@@ -83,7 +83,6 @@ class GuidanceViewsTest {
                                 onSwap = {},
                                 onRetry = {},
                                 onOpenSettings = {},
-                                credits = emptyList(),
                                 onFromYourLocation = {},
                                 onStart = onStart,
                             ),
@@ -147,7 +146,6 @@ class GuidanceViewsTest {
                         onRecenter = { recentred++ },
                         onRouteAgain = { again++ },
                         onEnd = { ended++ },
-                        credits = routeCredits(ServerDefaults.lists, found.server),
                     )
                 if (overMap) {
                     MapScreen(
@@ -186,17 +184,18 @@ class GuidanceViewsTest {
     }
 
     @Test
-    fun theBarCreditsTheRoutingServerAndNamesReportAMapError() {
+    fun theBarNamesNoCredits() {
         guiding(onTheWay, following = true)
-        compose.onNodeWithText("Routing: Valhalla by FOSSGIS · ©\u00A0OpenStreetMap contributors · Report a map error").assertExists()
+        compose.onNodeWithText("Routing", substring = true).assertDoesNotExist()
+        compose.onNodeWithText("Report a map error").assertDoesNotExist()
     }
 
     @Test
-    fun overTheMapTheBarLeavesOpenStreetMapsCreditToTheMapsLineUnderIt() {
+    fun overTheMapTheCreditsChipUnderTheBarOpensMapData() {
         guiding(onTheWay, following = true, overMap = true)
-        compose.onNodeWithText("Routing: Valhalla by FOSSGIS · Report a map error").assertExists()
-        compose.onNodeWithText("OpenFreeMap  ©\u00A0OpenMapTiles  ©\u00A0OpenStreetMap contributors").assertExists()
-        assertEquals(1, compose.onAllNodesWithText("OpenStreetMap contributors", substring = true).fetchSemanticsNodes().size)
+        compose.onNodeWithText("©\u00A0OpenMapTiles ©\u00A0OpenStreetMap").assertExists()
+        compose.onNodeWithContentDescription("Map data", substring = true).performClick()
+        compose.onNodeWithText("Report a map error").assertExists()
     }
 
     @Test
@@ -216,7 +215,6 @@ class GuidanceViewsTest {
         compose.onNodeWithText("You're about 120 m off the route").assertExists()
         compose.onNodeWithText("Find a new route").assertDoesNotExist()
         compose.onNodeWithText("3 min · 900 m").assertExists()
-        compose.onNodeWithText("Routing: Valhalla by FOSSGIS · ©\u00A0OpenStreetMap contributors · Report a map error").assertExists()
     }
 
     @Test

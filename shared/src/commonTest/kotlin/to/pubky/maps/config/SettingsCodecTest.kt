@@ -71,6 +71,14 @@ class SettingsCodecTest {
     }
 
     @Test
+    fun zoomButtonsAreOffUntilTheUserTurnsThemOnAndTheFileIsAsBeforeWhileOff() {
+        assertFalse(codec.decode("{}").zoomButtons)
+        assertFalse("zoomButtons" in codec.encode(AppSettings()), "off: no new member in the file")
+        assertTrue("\"zoomButtons\": true" in codec.encode(AppSettings(zoomButtons = true)))
+        assertTrue(codec.decode("""{"schemaVersion": $SETTINGS_SCHEMA_VERSION, "zoomButtons": true}""").zoomButtons)
+    }
+
+    @Test
     fun typedPostsAreOffUntilTheUserTurnsThemOnAndTheFileIsAsBeforeWhileOff() {
         assertFalse(codec.decode("{}").typedPosts)
         assertFalse("typedPosts" in codec.encode(AppSettings()), "off: no new member in the file")

@@ -167,7 +167,7 @@ class UncoveredMapTest {
         val myLocation = bounds("Show my location")
         assertTrue("the room starts at ${room.left}, the panel ends after ${close.right}", room.left >= close.right)
         // The panel's edge: the margin and its width.
-        assertEquals(412f, room.left.value, 0f)
+        assertEquals(416f, room.left.value, 0f)
         assertTrue("the room ends at ${room.bottom}, my location starts at ${myLocation.top}", room.bottom <= myLocation.top)
         assertTrue("the room starts at ${room.top}, under the bar at ${bounds("Settings").bottom}", room.top >= bounds("Settings").bottom)
         assertEquals(1280f, room.right.value, 0f)
@@ -180,7 +180,7 @@ class UncoveredMapTest {
         val room = checkNotNull(reported)
         val close = bounds("Close")
         assertTrue("the room ends at ${room.right}, the panel starts before ${close.left}", room.right <= close.left)
-        assertEquals(1280f - 412f, room.right.value, 0f)
+        assertEquals(1280f - 416f, room.right.value, 0f)
         assertEquals(0f, room.left.value, 0f)
     }
 

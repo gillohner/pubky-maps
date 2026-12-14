@@ -142,7 +142,6 @@ class PlaceSheetStepsTest {
                                     onSwap = {},
                                     onRetry = {},
                                     onOpenSettings = null,
-                                    credits = emptyList(),
                                     onFromYourLocation = {},
                                 ),
                         ),

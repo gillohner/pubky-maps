@@ -124,7 +124,6 @@ class GuidanceScreenshotTest {
         onRecenter = {},
         onRouteAgain = {},
         onEnd = {},
-        credits = routeCredits(ServerDefaults.lists, (status as? RouteStatus.Found)?.server),
         voice = voice,
     )
 

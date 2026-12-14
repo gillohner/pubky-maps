@@ -4,9 +4,10 @@ Status: Draft.
 
 This is the spec for the redesign of Pubky Maps. It is built in seven slices, one pull request
 each, in the order of [Slices](#slices). Each slice moves the behaviour it builds into the matching
-`docs/features/*.md`; this file then keeps only what is still to build. The first slice is built:
-the tokens are in [Look and motion](../features/theme.md), the frame timing in
-[Frame timing in CI](../development.md#frame-timing-in-ci).
+`docs/features/*.md`; this file then keeps only what is still to build. The first two slices are
+built: the tokens are in [Look and motion](../features/theme.md), the frame timing in
+[Frame timing in CI](../development.md#frame-timing-in-ci), and the map's controls, their fades,
+the map alone, the credits chip and the camera moves in [Map](../features/map.md#controls).
 
 Paths are under `shared/src/commonMain/kotlin/to/pubky/maps/` unless they start with another folder.
 Sizes are in dp, on a phone in portrait (412 x 915) unless a wide screen is named. A wide screen is
@@ -55,43 +56,19 @@ The idle map is already sparse. The clutter is in the states that add to it:
 
 ## Map chrome
 
-### Controls on the idle map
+Built: the controls on the idle map, when they fade and hide, the credits chip and **Map data**,
+the zoom buttons and the camera moves ([Map](../features/map.md#controls)). What later slices add:
 
-| Control | Place | Size and look | Shows |
-| --- | --- | --- | --- |
-| Search bar | Top, 16 from the edges and the status bar | 56 high, full width, pill. Search icon, hint "Search", Settings icon button (48) at its end. While the field has focus or holds text, Back and clear take the place of the search icon, the offline icon and Settings | Always |
-| Offline icon | In the search bar, before Settings | 48 target, `cloud_off` | Only in Offline mode or without a connection ([Offline](#offline-mode-and-regions)) |
-| Layers | Bottom end, over My location, 12 apart | 48 round. Opens the Layers sheet: a switch per layer, and the **Offline mode** switch | Always |
-| My location | Bottom end, 16 from the edges | 48 round, icon in `primary`; filled icon while the map follows you | Always |
-| Credits | Bottom start, 16 from the edges | One chip with the copyright credits of the map style on screen, from its server-list entry ("© OpenMapTiles © OpenStreetMap" on the default style), `labelSmall`, one 48 high touch target. A tap opens **Map data**, a sheet with every credit of what is on screen in full, as links (the map's provider, search, routing), and **Report a map error** | Always |
-| Compass | Bottom end, at the top of the buttons' column | 48 round | Only while the map is turned or tilted |
-| Scale bar | Bottom start, 8 over the credits | Text and bar, not tappable | While the zoom changes and 1.5 s after |
-| Zoom in, zoom out | Bottom end, over Layers | One 48 x 96 pill | Off by default. On with Settings → Map → **Zoom buttons**, and always while an assistive service is on (see below) |
-| Notice | Top centre, 8 under the search bar, at most 480 wide | One chip ([Notices](#notices)) | Only when there is one |
+| When | What happens | Slice |
+| --- | --- | --- |
+| Route planning | The route panel takes the search bar's place; the buttons stay | 5 |
+| Guidance | Bottom end: voice, and **Re-centre** only after you moved the map. No Layers and no compass. On a wide screen the banner and the bar are as wide as the side panel, at the start | 5 |
+| A notice | The one chip of [Notices](#notices) fades with the buttons while you move the map; a priority 1 chip stays in the map alone (built for "The map could not load") | 7 |
 
-Every round button is 48, on one vertical axis, 12 apart: from the top the compass, the zoom
-buttons, Layers, My location. The 56 dp My location and the 4 dp shift of Layers go. Settings shows
-the update dot as today.
-
-An assistive service is on when touch exploration is on (TalkBack), or an enabled accessibility
-service can perform gestures (Switch Access, Voice Access:
-`AccessibilityServiceInfo.CAPABILITY_CAN_PERFORM_GESTURES`). A password manager's service does not
-count. `rememberAssistiveService()` in `ui/` answers it (built).
-
-### When controls fade and hide
-
-| When | What happens |
-| --- | --- |
-| You move the map (a pan, zoom or turn by gesture that lasts 250 ms) | Layers, My location, the zoom buttons and the notice fade out. They fade in 400 ms after the map rests. The search bar, the credits and the compass stay. A move the app makes (a search result, My location) fades nothing |
-| You tap the map where there is no place, with nothing open | The search bar slides up and the buttons fade: only the map and the credits are left. Another tap or Back brings them back |
-| A sheet is at its lowest or half height | The whole column of round buttons and the credits ride on the sheet's top edge, 12 over it |
-| A sheet rises over half | They fade over the 64 dp before the top of their column would reach the search bar (in route planning, the route panel), and are gone from there up (today's rule, with a fade) |
-| Route planning | The route panel takes the search bar's place; the buttons stay |
-| Guidance | The banner takes the search bar's place. Bottom end: voice, and **Re-centre** only after you moved the map. No Layers, no compass, and nothing fades while you move the map. On a wide screen the banner and the bar are as wide as the side panel, at the start |
-| Area picker | Only the picker's bar and card, as today |
-| An assistive service is on, or animations are removed | Nothing fades on a move and a tap hides nothing |
-
-A faded control takes no tap (alpha under 0.5).
+"Without a connection" is one state everywhere (the offline icon, the notices, the download chip):
+Android has no default network, or its default network lacks `NET_CAPABILITY_INTERNET`; a network
+Android has not validated counts as a connection. `rememberConnected()` in `net/Connection.kt`
+(built in slice 2) gives it; the notices, the download chip and the region downloads read it too.
 
 ### Landscape and tablets
 
@@ -182,15 +159,15 @@ The springs and the camera animations are tokens in `ui/Motion.kt`
 ([Look and motion](../features/theme.md#motion)): `Motion.spatial()` (about 300 ms),
 `spatialFast()` (200 ms), `spatialSlow()` (450 ms), `effects()` (200 ms), `effectsFast()` (100 ms)
 and `sheet()` (400 ms, the one that overshoots). Spatial springs move and size things; effects
-springs fade and tint them. No transition uses them yet; each slice builds its rows of this table.
+springs fade and tint them. Each slice builds its rows of this table. Built in slice 2 (see
+[Map](../features/map.md#motion)): the buttons' fade while you move the map, the map alone, the
+compass (the app's own round button, so it stands in the buttons' column) and the scale bar, the
+three camera moves, My location's icon, and the Layers panel's slide.
 
 ### Transitions
 
 | Transition | Motion | Compose API |
 | --- | --- | --- |
-| Buttons fade when you move the map | Out: effects fast. In: effects, 400 ms after the map rests | `animateFloatAsState` into `Modifier.graphicsLayer { alpha }` (no layout, no recomposition). A move is yours while `mapState.isCameraMoving` and `cameraMoveReason` is `CameraMoveReason.Gesture` |
-| Map alone (tap on the map) | Search bar slides up by its height and fades: spatial. Buttons: effects | `AnimatedVisibility(slideInVertically + fadeIn)` |
-| Compass and scale bar | Fade: effects | maplibre-compose's `DisappearingCompassButton`, `DisappearingScaleBar(visibilityDuration = 1.5.seconds)` |
 | Sheet opens (place preview in) | Hidden → lowest or half: sheet spring. Content fades in over the first 64 dp | `AnchoredDraggableState.animateTo` |
 | Sheet settles after a drag | Sheet spring from the finger's speed | `AnchoredDraggableState.animateTo(stop, Motion.sheet())`, the stop picked by `ui/SheetFling.kt` (`AnchoredDraggableDefaults.flingBehavior` has no speed threshold of its own) |
 | A result row becomes the place sheet | The row's bounds grow into the sheet's header: spatial slow | `SharedTransitionLayout`, `Modifier.sharedBounds` |
@@ -200,9 +177,6 @@ springs fade and tint them. No transition uses them yet; each slice builds its r
 | Route panel in | The panel slides down from the top and fades in as the search bar fades out: spatial | `AnimatedContent(slideInVertically + fadeIn togetherWith fadeOut)` |
 | Route line draws in | Start to end in 600 ms, standard easing | `LineLayer(gradient = …)` on a source made with `GeoJsonOptions { lineMetrics = true }`, the gradient's stop driven by `Animatable` (a gradient has no transition of its own) |
 | Marker drops or scales in | Result pins fade in and settle 8 dp down into place in 200 ms; the picked result gets a ring that grows in 250 ms. A dropped pin grows in as a place's pin does | `SymbolLayer(iconOpacityTransition, iconTranslateTransition)`; `CircleLayer(radiusTransition)`. An icon's size is a layout property and has no transition, so no pin animates its icon size |
-| Camera to a place in view | 350 ms, easing (0.2, 0, 0, 1) | `mapState.animateCamera(update, Motion.cameraToPlace)` |
-| Camera to a place out of view | Fly: zooms out, moves, zooms in. 600 ms when the place is within three screens, 1200 ms beyond | `mapState.animateCamera(update, Motion.cameraFly(far))` |
-| Camera to a fit (results, route, track, area) | 500 ms, the same easing | `animateCameraToBounds(…, Motion.cameraToFit)` |
 | Notice chip in and out | In: fade and slide down 8 dp, effects. Out: effects fast. A changed text cross-fades and resizes | `AnimatedVisibility`; `AnimatedContent` with `SizeTransform` |
 | Snackbar | Material's own | `SnackbarHost` |
 | A list item expands (opening hours, steps, a licence) | Height: spatial fast. The chevron turns 180° | `AnimatedVisibility(expandVertically + fadeIn)`; `animateFloatAsState` |
@@ -233,8 +207,9 @@ Android's "Remove animations" sets the animator duration scale to 0.
 - maplibre-compose follows the same scale for camera animations and layer transitions: the camera
   jumps and pins show at full size.
 - Two rules are the app's own, through `reducedMotion()` in `ui/Motion.kt`, which reads
-  `MotionDurationScale` (built, used by no screen yet): controls do not fade when you move the map,
-  and a tap on the map hides nothing. A control that blinks in and out is worse than one that stays.
+  `MotionDurationScale` (built and used by the map's controls): controls do not fade when you move
+  the map, and a tap on the map hides nothing. A control that blinks in and out is worse than one
+  that stays.
 
 A test runs each animated screen with the scale at 0 and checks that one frame later it shows its
 end state; the emulator test does the same for a camera move.
@@ -267,6 +242,8 @@ Rules:
 
 - A chip waits while one of a higher priority shows, and shows when that one leaves. The exception:
   "Search this area" is an action, so it shows under a priority 1 notice, 8 apart, as today.
+- A priority 1 chip stays in the map alone, with its action: the tap on the empty map takes every
+  other chip away with the buttons.
 - The two priority 1 notices never meet. A blank map always says why: when the download chip does
   not apply (no list of regions on the phone, the map is further out than zoom 7, or the chip was
   dismissed), "No map of this area on this phone" shows. It cannot be dismissed and leaves when the
@@ -401,26 +378,14 @@ frame timing harness with today's baseline ([Measuring](#measuring)).
 
 ### 2. Map chrome
 
-Files: `map/MapScreen.kt`, `map/MapRoute.kt`, `search/SearchViews.kt` (the bar), `map/MapLayers.kt`,
-new `map/MapChrome.kt` (what shows when), `map/CameraMoves.kt` (every camera move with its
-animation) and `map/MapData.kt` (the credits sheet; slice 3 moves it onto `MapSheet`),
-`settings/SettingsScreen.kt` and
-`config/SettingsCodec.kt` (Zoom buttons).
-
-- Before: search bar and Settings as two shapes; 48 and 56 dp buttons; a credits line of three
-  links. After: [Controls on the idle map](#controls-on-the-idle-map).
-- Before: nothing fades, 12 camera moves with the library's default. After: the fade and hide
-  rules, the compass and scale bar in their new places, the three camera animations.
-- Before: three credit links on the map, and credits again in the results, the route card and
-  guidance. After: the credits chip and **Map data**.
-- The offline icon shows for "no connection", with the hint "Search offline"; a tap says so in a
-  snackbar. The region downloads add Offline mode and the icon's sheet.
-- The Layers panel slides in and its scrim fades (`AnimatedVisibility`); slice 3 moves it onto
-  `MapSheet`.
-
-Checks: the idle count is 5 tap targets and 2 texts (a test counts the clickable nodes of the idle
-screen). Unit tests for `MapChrome`'s rules, with TalkBack and with animations removed. Benchmarks
-`mapPan` and `mapAlone`.
+Built ([Map](../features/map.md#controls)): Settings in the 56 dp search bar, the 48 dp round
+buttons on one axis, the credits chip and **Map data**, the fades and the map alone, the compass and
+scale bar, the zoom buttons with Settings → Map → **Zoom buttons**, the three camera moves and My
+location following you, the offline icon without a connection, and the Layers panel's slide. The
+idle map has 5 tap targets and 2 texts of 36 characters (`MapChromeTest`). Two details changed while
+building it, each with its decision line: the compass is the app's own button, not maplibre-compose's
+(it must stand in the buttons' column), and My location follows you, so its filled icon has a state
+to say.
 
 ### 3. Place sheet
 
@@ -560,7 +525,7 @@ Baseline on CI's emulator (API 35, software GPU), three runs of one commit befor
 | Benchmark | Path | Slice | Baseline P50 / P90 / P99 | Spread P90 / P99 |
 | --- | --- | --- | --- | --- |
 | `mapPan` | 6 swipes over the idle map, a pinch out and in | 2 | 99.8 / 157.2 / 198.1 | 13.5 / 24.8 |
-| `mapAlone` | 6 taps on the empty map | 2 | new in slice 2 | |
+| `mapAlone` | 6 taps on the empty map | 2 | new in slice 2: no path before it (a tap on the empty map did nothing) | |
 | `placeSheet` | Open a place; drag lowest → half → full → lowest; close | 3 | 77.2 / 125.6 / 347.3 | 20.2 / 38.7 |
 | `searchOpen` | Tap search, type "kunsthaus", wait for results, drag the sheet, Back | 4 | 108.9 / 167.3 / 439.8 | 23.0 / 208.2 |
 | `routePlan` | Directions on a place, each mode, the steps, Start, 10 s of a replayed drive, End | 5 | 97.9 / 171.9 / 462.3 | 18.4 / 163.8 |

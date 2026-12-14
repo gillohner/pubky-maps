@@ -149,7 +149,7 @@ class MapLayersTest {
         for (control in listOf("Settings", "Map layers", "Show my location")) {
             compose.onNodeWithContentDescription(control).assertDoesNotExist()
         }
-        compose.onNodeWithText("Search here").assertDoesNotExist()
+        compose.onNodeWithText("Search").assertDoesNotExist()
         compose.onNodeWithContentDescription("Close").performClick()
         compose.onNodeWithContentDescription("Show my location").assertIsDisplayed()
     }

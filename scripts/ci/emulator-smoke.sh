@@ -231,22 +231,50 @@ sleep 3
 screenshot map-after-back
 check_alive "back to the map"
 
-# "photos" when the credits under the map name Panoramax (a server named its tiles and the map draws
-# them), "outage" when the map's line says no Panoramax server answered, in dump $1; else fails.
-street_photos_shown() {
+# "outage" when the map's line says no Panoramax server answered, in dump $1; else fails.
+street_photos_outage() {
     python3 -I - "$1" <<'PY'
 import sys, xml.etree.ElementTree as ET
 try:
     texts = [node.get("text") or "" for node in ET.parse(sys.argv[1]).getroot().iter("node")]
 except ET.ParseError:
     sys.exit(1)
-if any("Can't reach street-level photos" in text for text in texts):
-    print("outage")
-elif any("OpenStreetMap" in text and "Panoramax" in text for text in texts):
-    print("photos")
-else:
+if not any("Can't reach street-level photos" in text for text in texts):
     sys.exit(1)
 PY
+}
+# The centre of the map's credits chip (TalkBack's "Map data: …") in dump $1.
+credits_chip() {
+    python3 -I - "$1" <<'PY'
+import re, sys, xml.etree.ElementTree as ET
+try:
+    root = ET.parse(sys.argv[1]).getroot()
+except ET.ParseError:
+    sys.exit(1)
+for node in root.iter("node"):
+    if (node.get("content-desc") or "").startswith("Map data"):
+        x1, y1, x2, y2 = map(int, re.findall(r"\d+", node.get("bounds")))
+        print((x1 + x2) // 2, (y1 + y2) // 2)
+        sys.exit(0)
+sys.exit(1)
+PY
+}
+# "photos" when Map data (opened from the credits chip) names Panoramax, "outage" when the map's line
+# says no Panoramax server answered; returns 1 while neither shows yet. Leaves Map data closed again.
+# It runs in a command substitution, so it does not fail itself: it returns 2 when Back did not close
+# Map data, and the caller fails with that; a screen it could not read ends only this try (exit 1).
+street_photos_shown() {
+    local dump xy
+    dump=$(dump_ui street-photos) || exit 1
+    if street_photos_outage "$dump"; then echo outage; return 0; fi
+    xy=$(credits_chip "$dump") || return 1
+    adb shell input tap $xy  # not tap_to: the chip is found by the start of its label, which names the style's credits; the loop around this tries again
+    wait_for "Report a map error" 10 > /dev/null || return 1
+    dump=$(dump_ui map-data) || exit 1
+    adb shell input keyevent KEYCODE_BACK
+    wait_for "Show my location" 10 > /dev/null || return 2
+    grep -q "Panoramax" "$dump" || return 1
+    echo photos
 }
 # Taps Map layers, then the street-level photos switch, expects it at $1 afterwards, and closes the
 # panel with Back.
@@ -282,12 +310,14 @@ adb shell input tap $xy  # not tap_to: it closes the page
 switch_street_photos true
 shown=""
 for _ in $(seq 1 15); do
-    dump=$(dump_ui street-photos) || exit 1
-    shown=$(street_photos_shown "$dump") && break
+    rc=0
+    shown=$(street_photos_shown) || rc=$?
+    ((rc == 0)) && break
+    ((rc == 2)) && fail "Back did not close Map data"
     sleep 2
 done
 case "$shown" in
-    photos) echo "street-level photos: Panoramax credited" ;;
+    photos) echo "street-level photos: Panoramax credited in Map data" ;;
     outage) echo "::warning::no Panoramax server answered; the map named it in its line" ;;
     *) fail "neither the Panoramax credit nor the outage line after turning street-level photos on" ;;
 esac

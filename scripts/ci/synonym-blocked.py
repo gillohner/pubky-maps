@@ -178,8 +178,18 @@ def main():
     dev.check_alive("map screen")
 
     dev.wait_for_map("map")
+    # The credits chip names the style's copyright holders; its Map data panel names every credit in full.
+    chip = dev.wait_for("Map data", 15, exact=False)
+    if chip is None:
+        dev.fail("no credits chip on the map")
+    dev.tap_node(chip)
+    if dev.wait_for("Report a map error", 15) is None:
+        dev.fail("the credits chip did not open Map data")
     texts = dev.texts(dev.dump("map-credits"))
     credits = " ".join(texts)
+    dev.back()
+    if dev.wait_for("Show my location", 15) is None:
+        dev.fail("Back did not close Map data")
     if case == "openfreemap":
         if "VersaTiles" not in credits or "OpenFreeMap" in credits:
             dev.fail(f"with OpenFreeMap blocked the map should draw from VersaTiles; credits shown: {credits!r}")

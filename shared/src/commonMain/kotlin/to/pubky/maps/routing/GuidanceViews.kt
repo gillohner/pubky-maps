@@ -33,7 +33,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
-import to.pubky.maps.config.AttributionLink
 import to.pubky.maps.search.formatDistance
 import to.pubky.maps.ui.AppIcons
 import to.pubky.maps.ui.Elevation
@@ -55,12 +54,6 @@ data class GuidanceUi(
     /** Asks for a new route from the user's position at once: off the route, also after a new route was not found. */
     val onRouteAgain: () -> Unit,
     val onEnd: () -> Unit,
-    /**
-     * The routing server's credits and the link to report a map error, as under the route on its card;
-     * all shown by [GuidanceBar]. Over the map, the guidance overlay hands it only those the map's
-     * credit line under it lacks ([creditsBesideMap]).
-     */
-    val credits: List<AttributionLink>,
     /** Whether guidance speaks ([VoicePrompts]); null where the phone cannot speak, which shows no voice button. */
     val voice: Boolean? = null,
     /** Switches the voice on or off. */
@@ -213,7 +206,7 @@ fun GuidanceBanner(
 
 /**
  * The bar under the map while a route guides the user: the time and the way left and when they get
- * there, End, the routing server's credits under them while its route is on the map; over it at the
+ * there, and End (the routing server's credits are in the map's Map data panel); over it at the
  * end, Re-centre once they moved the map away from where they are, and the voice's switch where the
  * phone can speak (a round button with a speaker, as Google Maps' sound button beside the map).
  * Re-centre's and End's icons grow with their words ([LabelIcon]), as every labelled button's do, so
@@ -269,24 +262,10 @@ fun GuidanceBar(
                         Text("End")
                     }
                 }
-                if (ui.directions.status is RouteStatus.Found) RouteCredits(ui.credits)
             }
         }
     }
 }
-
-/**
- * The route's [credits] that the map's own credit line ([mapCredits]) does not show already (the
- * same name and address). Guidance draws that line right under its bar, so OpenStreetMap's credit, which both
- * name, shows once and the bar keeps the routing server and Report a map error (FOSSGIS' terms ask
- * for the OSM credit and that link on screen, not for the credit twice). Google Maps' and CoMaps'
- * navigation show no credits on their bars; the route card keeps them all, as a place sheet at its
- * top stop covers the map's line.
- */
-fun creditsBesideMap(
-    credits: List<AttributionLink>,
-    mapCredits: List<AttributionLink>,
-): List<AttributionLink> = credits.filterNot { it in mapCredits }
 
 /** Guidance's voice on or off: TalkBack reads it as the switch "Voice guidance", on or off. */
 @Composable

@@ -82,8 +82,8 @@ if grep -q "Error" <<< "$started"; then fail "the app did not start: $started"; 
 wait_for "Show my location" 60 > /dev/null || fail "the map screen did not appear"
 
 # Typing: one request per source once the typing pauses, with the app's User-Agent.
-xy=$(wait_for "Search here" 10) || fail "no search bar"
-tap_to "$xy" "Search here" "Back" 10 > /dev/null || fail "the search bar did not open (no Back)"
+xy=$(wait_for "Search" 10) || fail "no search bar"
+tap_to "$xy" "Search" "Back" 10 > /dev/null || fail "the search bar did not open (no Back)"
 sleep 1
 adb shell input text kunsthaus
 wait_for "Museum · Heimplatz 1, 8001 Zürich" 30 > /dev/null || fail "no merged Kunsthaus result (Photon's address)"
@@ -121,14 +121,14 @@ wait_for "Museum · Heimplatz 1, 8001 Zürich" 10 > /dev/null || fail "back from
 adb shell input keyevent KEYCODE_BACK
 sleep 1
 dump=$(dump_ui after-back) || exit 1
-centre_of "$dump" "Search here" > /dev/null || fail "back from the results did not empty the bar"
+centre_of "$dump" "Search" > /dev/null || fail "back from the results did not empty the bar"
 if centre_of "$dump" "Museum · Heimplatz 1, 8001 Zürich" > /dev/null; then fail "the results stayed after back"; fi
 
 # Coordinates: no request, not even for their first half ("47.", "47.37,") when adb pauses between keys
 # longer than the search's typing pause, and a card titled with the point.
 lines_before=$(wc -l < "$log")
-xy=$(wait_for "Search here" 10) || fail "no search bar after back"
-tap_to "$xy" "Search here" "Back" 10 > /dev/null || fail "the search bar did not open (no Back)"
+xy=$(wait_for "Search" 10) || fail "no search bar after back"
+tap_to "$xy" "Search" "Back" 10 > /dev/null || fail "the search bar did not open (no Back)"
 sleep 1
 adb shell input text "47.37,8.54"
 adb shell input keyevent KEYCODE_ENTER
@@ -150,8 +150,8 @@ adb shell input keyevent KEYCODE_BACK
 sleep 1
 
 # Recent searches: the picked place and the coordinates, newest first.
-xy=$(wait_for "Search here" 10) || fail "no search bar for recents"
-tap_to "$xy" "Search here" "Back" 10 > /dev/null || fail "the search bar did not open (no Back)"
+xy=$(wait_for "Search" 10) || fail "no search bar for recents"
+tap_to "$xy" "Search" "Back" 10 > /dev/null || fail "the search bar did not open (no Back)"
 wait_for "Recent searches" 10 > /dev/null || fail "no recent searches for an empty bar"
 wait_for "Kunsthaus" 5 > /dev/null || fail "the picked place is not a recent search"
 wait_for "47.37,8.54" 5 > /dev/null || fail "the coordinates are not a recent search"
@@ -164,8 +164,8 @@ sleep 1
 # This area: the map still shows the typed point at zoom 16. Kunsthaus (the fixtures' answer to both
 # requests) is 600 m east of it, outside the view, so its rows come under "Elsewhere".
 lines_before=$(wc -l < "$log")
-xy=$(wait_for "Search here" 10) || fail "no search bar for the area search"
-tap_to "$xy" "Search here" "Back" 10 > /dev/null || fail "the search bar did not open (no Back)"
+xy=$(wait_for "Search" 10) || fail "no search bar for the area search"
+tap_to "$xy" "Search" "Back" 10 > /dev/null || fail "the search bar did not open (no Back)"
 sleep 1
 adb shell input text kunsthaus
 adb shell input keyevent KEYCODE_ENTER
@@ -231,21 +231,21 @@ if centre_of "$dump" "Search this area" > /dev/null; then fail "Search this area
 centre_of "$dump" "Kunsthaus" > /dev/null || fail "the results are gone after Search this area"
 # Search hid the keyboard: one back leaves the results.
 adb shell input keyevent KEYCODE_BACK
-wait_for "Search here" 10 > /dev/null || fail "back from the area search did not empty the bar"
+wait_for "Search" 10 > /dev/null || fail "back from the area search did not empty the bar"
 
 # A category: "cafe" marks every café of the base map's tiles in view (the fixtures answer it with no
 # result, so only the tiles' cafés can be on the map) and lists them (rows "Café": the tiles give no
 # address), and a mark's tap opens that café's card; Back returns to the category's results, and a
 # row of a mark opens its café too. The
 # view: Zürich's old town at zoom 16 (typed coordinates), where the tiles hold dozens of cafés.
-xy=$(wait_for "Search here" 10) || fail "no search bar for the category search"
-tap_to "$xy" "Search here" "Back" 10 > /dev/null || fail "the search bar did not open (no Back)"
+xy=$(wait_for "Search" 10) || fail "no search bar for the category search"
+tap_to "$xy" "Search" "Back" 10 > /dev/null || fail "the search bar did not open (no Back)"
 sleep 1
 adb shell input text "47.3717,8.5435"
 adb shell input keyevent KEYCODE_ENTER
 wait_for "Coordinates" 15 > /dev/null || fail "the old town's coordinates did not open a card"
 adb shell input keyevent KEYCODE_BACK
-xy=$(wait_for "Search here" 10) || fail "no search bar after the old town's coordinates"
+xy=$(wait_for "Search" 10) || fail "no search bar after the old town's coordinates"
 # The tiles of the view drawn, for the red the map itself has. The marks are search's red #d93025,
 # which the emulator's map draws as #c32b21 (90 %: run 46554763539, every mark's fill).
 sleep 5
@@ -256,7 +256,7 @@ screenshot search-category-before
 spots() { python3 -I "$here/png_spots.py" "$out/$1.png" 0.03 0.14 0.82 0.5 '#c32b21' 120; }
 spots search-category-before > "$out/spots-before.txt" || fail "png_spots could not read search-category-before.png"
 before=$(head -1 "$out/spots-before.txt")
-tap_to "$xy" "Search here" "Back" 10 > /dev/null || fail "the search bar did not open (no Back)"
+tap_to "$xy" "Search" "Back" 10 > /dev/null || fail "the search bar did not open (no Back)"
 sleep 1
 adb shell input text cafe
 adb shell input keyevent KEYCODE_ENTER
@@ -319,24 +319,24 @@ check_alive "category row card"
 adb shell input keyevent KEYCODE_BACK
 category_rows > /dev/null || fail "back from the café's row did not return to the category's rows"
 adb shell input keyevent KEYCODE_BACK
-wait_for "Search here" 10 > /dev/null || fail "back from the category search did not empty the bar"
+wait_for "Search" 10 > /dev/null || fail "back from the category search did not empty the bar"
 
 # Crowded marks give way to each other: "restaurants" over the old town at zoom 14, where one tile
 # holds 532 named restaurants, marks some (the better known) and no two marks touch (each spot is of
 # one mark's size; drawn overlapping, they made a red carpet of merged spots).
-xy=$(wait_for "Search here" 10) || fail "no search bar for the crowded category search"
-tap_to "$xy" "Search here" "Back" 10 > /dev/null || fail "the search bar did not open (no Back)"
+xy=$(wait_for "Search" 10) || fail "no search bar for the crowded category search"
+tap_to "$xy" "Search" "Back" 10 > /dev/null || fail "the search bar did not open (no Back)"
 sleep 1
 adb shell input text "'geo:47.3717,8.5435?z=14'"
 adb shell input keyevent KEYCODE_ENTER
 wait_for "Coordinates" 15 > /dev/null || fail "the old town's geo: link did not open a card"
 adb shell input keyevent KEYCODE_BACK
-xy=$(wait_for "Search here" 10) || fail "no search bar after the old town's geo: link"
+xy=$(wait_for "Search" 10) || fail "no search bar after the old town's geo: link"
 sleep 5
 screenshot search-crowded-before
 spots search-crowded-before > "$out/spots-crowded-before.txt" || fail "png_spots could not read search-crowded-before.png"
 before=$(head -1 "$out/spots-crowded-before.txt")
-tap_to "$xy" "Search here" "Back" 10 > /dev/null || fail "the search bar did not open (no Back)"
+tap_to "$xy" "Search" "Back" 10 > /dev/null || fail "the search bar did not open (no Back)"
 sleep 1
 adb shell input text restaurants
 adb shell input keyevent KEYCODE_ENTER
@@ -364,7 +364,7 @@ echo "crowded marks: largest spot $largest, median $median red pixels"
 [ "$largest" -le 1300 ] || fail "restaurant marks overlap at zoom 14: a spot of $largest red pixels (search-crowded.png)"
 [ "$median" -ge 650 ] || fail "restaurant marks cover each other at zoom 14: the median spot is $median red pixels (search-crowded.png)"
 adb shell input keyevent KEYCODE_BACK
-wait_for "Search here" 10 > /dev/null || fail "back from the crowded category search did not empty the bar"
+wait_for "Search" 10 > /dev/null || fail "back from the crowded category search did not empty the bar"
 check_alive "end"
 
 adb logcat -d > "$out/logcat.txt"

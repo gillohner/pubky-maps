@@ -23,8 +23,10 @@ import androidx.compose.ui.test.isDisplayed
 import androidx.compose.ui.test.isPopup
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.longClick
+import androidx.compose.ui.test.onLast
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTouchInput
 import com.github.takahirom.roborazzi.ExperimentalRoborazziApi
 import com.github.takahirom.roborazzi.captureScreenRoboImage
@@ -340,11 +342,12 @@ class PlaceIconActionsTest {
         // The buttons under More are measured but not placed: TalkBack does not see them either.
         inTheRow.forEach { label -> assertEquals(label, listOf(true), visibleToTalkBack(label)) }
         underMore.forEach { label -> assertEquals(label, listOf(false), visibleToTalkBack(label)) }
-        // The Collections section's own button, not one in the row.
-        assertEquals(1, labelledShown("Add to collection"))
         compose.onNode(hasText("More") and hasClickAction()).assertIsDisplayed().assertTouchTargetAtLeast48Dp()
         compose.onNode(hasContentDescription("More")).assertDoesNotExist()
         captureScreenRoboImage("screenshots/$screenshot.png")
+        // The Collections section's own button, further down the panel (none in the row above).
+        compose.onAllNodes(hasText("Add to collection") and hasClickAction()).onLast().performScrollTo()
+        assertEquals(1, labelledShown("Add to collection"))
     }
 
     @Test

@@ -85,7 +85,6 @@ class GuidanceLargeFontTest {
                             onRecenter = {},
                             onRouteAgain = {},
                             onEnd = {},
-                            credits = emptyList(),
                         )
                     Column {
                         GuidanceBanner(ui)

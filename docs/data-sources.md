@@ -24,7 +24,7 @@ The app uses only public sources that need no key. Each one is credited where it
 
 - The map always shows the credits of the style it draws.
 - Settings → Map data lists every source of the map and of search.
-- A route shows its own credits under it.
+- A route's credits (the routing server and "Report a map error") are in the map's Map data panel while it shows.
 - A credit's "©" stays on the line of the name it goes with when a line wraps.
 
 The server defaults, with each server's credit, are in
