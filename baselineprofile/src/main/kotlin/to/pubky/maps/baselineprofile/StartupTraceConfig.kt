@@ -7,13 +7,14 @@ import androidx.benchmark.perfetto.PerfettoConfig
  * The trace [StartupBenchmark] records each start in: Macrobenchmark 1.5's own config on API 35
  * (as its traces store it), without its `track_event` data source.
  *
- * `track_event` is served by app processes, and Android freezes an app that waits in the
- * background. On the CI emulator one of them misses the stop of a trace; the next trace then waits
- * 30 s for it to start, `perfetto` gives up (exit code 2) and its tracing process ends 2 s into the
- * app's start, so that trace holds no "fully drawn" and Macrobenchmark leaves the start out: 6 or 7
- * of 10 starts were read (baseline-profile run 49216654752). Every other source here comes from a
- * system service, and StartupTimingMetric reads only atrace, the process list and SurfaceFlinger's
- * frame timeline.
+ * `track_event` is served by app processes. With it, a trace on the CI emulator missed a stop
+ * acknowledgement every other start (most likely from an app Android had frozen in the background);
+ * the next trace then waited 30 s for a source to start, `perfetto` gave up (exit code 2) and its
+ * tracing process ended 2 s into the app's start, so that trace held no "fully drawn" and
+ * Macrobenchmark left the start out: 6 or 7 of 10 starts were read (baseline-profile run
+ * 49216654752), all 10 without it (run 49222717384). Every other source here comes from a system
+ * service, and StartupTimingMetric reads only atrace, the process list and SurfaceFlinger's frame
+ * timeline.
  */
 @OptIn(ExperimentalPerfettoCaptureApi::class)
 internal val startupTraceConfig =
