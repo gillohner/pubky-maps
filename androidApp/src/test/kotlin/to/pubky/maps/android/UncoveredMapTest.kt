@@ -41,9 +41,9 @@ import to.pubky.maps.place.PlacePanel
 import to.pubky.maps.place.PlaceRef
 import to.pubky.maps.place.PlaceSheet
 import to.pubky.maps.place.PlaceSource
-import to.pubky.maps.place.SheetStop
 import to.pubky.maps.status.ServicePart
 import to.pubky.maps.ui.PubkyMapsTheme
+import to.pubky.maps.ui.SheetStop
 
 /**
  * While a place page shows, the map screen reports the map it leaves in view, so a tapped place it
@@ -116,12 +116,9 @@ class UncoveredMapTest {
                             if (shown) {
                                 PlacePageSlot(
                                     full = sheetFull,
-                                    sheet = {
-                                        maxHeight,
-                                        inset,
-                                        ->
-                                        val stop = if (sheetFull) SheetStop.Full else SheetStop.Peek
-                                        PlaceSheet(page, context, actions, stop, {}, maxHeight, bottomInset = inset)
+                                    sheet = { frame ->
+                                        val stop = if (sheetFull) SheetStop.Full else SheetStop.Lowest
+                                        PlaceSheet(page, context, actions, stop, {}, frame)
                                     },
                                     panel = { modifier -> PlacePanel(page, context, actions, modifier) },
                                 )
@@ -269,7 +266,7 @@ class UncoveredMapTest {
                     placePage =
                         PlacePageSlot(
                             full = false,
-                            sheet = { maxHeight, inset ->
+                            sheet = { frame ->
                                 PlaceSheet(
                                     if (tag ==
                                         "first"
@@ -282,8 +279,7 @@ class UncoveredMapTest {
                                     actions,
                                     SheetStop.Half,
                                     {},
-                                    maxHeight,
-                                    bottomInset = inset,
+                                    frame,
                                 )
                             },
                             panel = { modifier -> PlacePanel(page, context, actions, modifier) },

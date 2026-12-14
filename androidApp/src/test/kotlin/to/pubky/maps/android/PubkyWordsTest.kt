@@ -9,6 +9,7 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
@@ -74,15 +75,15 @@ class PubkyWordsTest {
     fun thePlacePageBookmarksAndAddsToACollection() {
         var own by mutableStateOf(OwnPlace.None.copy(lists = listOf(coffee), allLists = setOf(coffee.uri)))
         compose.setContent { PubkyMapsTheme(darkTheme = false) { PlacePanel(page, context, actions(own)) } }
-        compose.onNode(hasText("Bookmark") and hasClickAction()).assertExists()
-        // In the action row and beside the Collections section's title.
-        compose.onAllNodesWithText("Add to collection").assertCountEquals(2)
+        compose.onNode(hasContentDescription("Bookmark") and hasClickAction()).assertExists()
+        // Beside the Collections section's title (the action row has it under More).
+        compose.onAllNodesWithText("Add to collection").assertCountEquals(1)
         compose.onNodeWithText("In 1 collection").assertExists()
         compose.onNodeWithText("Your collection · 1 place", substring = true).assertExists()
         assertNoOldWords()
 
         own = own.copy(saved = listOf(SavedEntry(osm, Kept.Private, "Conditorei Schober")))
-        compose.onNode(hasText("Bookmarked") and hasClickAction()).assertExists()
+        compose.onNode(hasContentDescription("Bookmarked") and hasClickAction()).assertExists()
         assertNoOldWords()
     }
 

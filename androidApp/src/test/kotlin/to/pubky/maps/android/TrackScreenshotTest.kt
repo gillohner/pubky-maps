@@ -71,7 +71,7 @@ class TrackScreenshotTest {
     private fun Shown(
         track: OpenTrack,
         mark: Double? = null,
-    ) = PlaceholderMap {
+    ) = PlaceholderMap(card = {
         TrackCard(
             track,
             onClose = {},
@@ -82,7 +82,7 @@ class TrackScreenshotTest {
             // Fixed, so the start reads the same on every machine.
             zone = TimeZone.of("Europe/Zurich"),
         )
-    }
+    })
 
     /**
      * The climb from the station (408 m) along the Sihl, then steeply up through the forest to Uto

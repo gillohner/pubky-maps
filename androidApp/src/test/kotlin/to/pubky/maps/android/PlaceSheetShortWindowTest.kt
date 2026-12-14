@@ -2,6 +2,7 @@ package to.pubky.maps.android
 
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.height
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -42,8 +43,10 @@ import to.pubky.maps.place.PlacePageState
 import to.pubky.maps.place.PlaceRef
 import to.pubky.maps.place.PlaceSheet
 import to.pubky.maps.place.PlaceSource
-import to.pubky.maps.place.SheetStop
 import to.pubky.maps.ui.PubkyMapsTheme
+import to.pubky.maps.ui.SHEET_HANDLE
+import to.pubky.maps.ui.SheetFrame
+import to.pubky.maps.ui.SheetStop
 
 /**
  * The phone place sheet in a short window (split screen) at twice the font size, where the header
@@ -138,8 +141,8 @@ class PlaceSheetShortWindowTest {
                             actions,
                             shownStop,
                             { stopAsked = it },
-                            maxHeight = maxHeight,
-                            modifier = Modifier.align(Alignment.BottomCenter),
+                            frame = SheetFrame(topSpace = 0.dp, bottomInset = 0.dp),
+                            modifier = Modifier.align(Alignment.BottomCenter).height(maxHeight),
                         )
                     }
                 }
@@ -159,9 +162,9 @@ class PlaceSheetShortWindowTest {
     fun inAShortWindowTheLowestHeightShowsTheHeaderAfterThePageWasScrolled() {
         show(SheetStop.Full, maxHeight = ShortWindow, fontScale = 2f)
         compose.onNodeWithText(coordinates).performScrollTo()
-        shownStop = SheetStop.Peek
+        shownStop = SheetStop.Lowest
         compose.waitForIdle()
-        val handleBottom = compose.onNodeWithContentDescription("Show more of the place").getUnclippedBoundsInRoot().bottom
+        val handleBottom = compose.onNodeWithContentDescription(SHEET_HANDLE).getUnclippedBoundsInRoot().bottom
         val title = compose.onNodeWithText("Kunsthaus")
         val shown = title.getBoundsInRoot()
         val whole = title.getUnclippedBoundsInRoot()
@@ -171,8 +174,8 @@ class PlaceSheetShortWindowTest {
 
     @Test
     fun inAShortWindowATapOnTheHandleAtTheLowestHeightOpensTheTop() {
-        show(SheetStop.Peek, maxHeight = ShortWindow, fontScale = 2f)
-        compose.onNodeWithContentDescription("Show more of the place").performClick()
+        show(SheetStop.Lowest, maxHeight = ShortWindow, fontScale = 2f)
+        compose.onNodeWithContentDescription(SHEET_HANDLE).performClick()
         assertEquals(SheetStop.Full, stopAsked)
     }
 

@@ -33,16 +33,19 @@ import to.pubky.maps.place.PlacePageActions
 import to.pubky.maps.place.PlacePageContext
 import to.pubky.maps.place.PlacePageState
 import to.pubky.maps.place.PlacePanel
+import to.pubky.maps.place.PlacePost
 import to.pubky.maps.place.PlaceRef
 import to.pubky.maps.place.PlaceSocial
 import to.pubky.maps.place.PlaceSource
 import to.pubky.maps.place.PlaceWriteActions
 import to.pubky.maps.ui.PubkyMapsTheme
+import to.pubky.maps.write.Kept
+import to.pubky.maps.write.OwnList
 import to.pubky.maps.write.OwnPlace
 
 /**
  * A place page section's title keeps its action (Add to collection, Write a post) on its line while
- * it fits there on one line; at 200 % font a title too long for that ("Collections" beside "Add to
+ * it fits there on one line; at 200 % font a title too long for that ("In 1 collection" beside "Add to
  * collection") stays whole and the action goes under it, its icon in line with the title's start.
  */
 @RunWith(RobolectricTestRunner::class)
@@ -63,6 +66,11 @@ class SectionTitleLargeFontTest {
                     source = PlaceSource.Map,
                 ),
             social = PlaceSocial(emptyList(), emptyList(), 0, 0),
+            // A post and a collection, so both sections show with their add buttons beside their titles.
+            posts =
+                listOf(
+                    PlacePost("pubky://anna/pub/social/v1/posts/1", "anna", "short", "Best hot chocolate.", 1_795_000_000_000, emptyList()),
+                ),
             loading = emptySet(),
         )
 
@@ -85,7 +93,19 @@ class SectionTitleLargeFontTest {
             onLoadMorePosts = {},
             writes =
                 PlaceWriteActions(
-                    own = OwnPlace.None,
+                    own =
+                        OwnPlace.None.copy(
+                            lists =
+                                listOf(
+                                    OwnList(
+                                        "phone:1",
+                                        Kept.Phone,
+                                        "Coffee in Zürich",
+                                        listOf("https://www.openstreetmap.org/node/270803095"),
+                                    ),
+                                ),
+                            allLists = setOf("phone:1"),
+                        ),
                     viewer = "8pinxsr5ctu1ou5ruzomw4fiz4fe1jybsr6o9dnb8jxcc7bpc3wo",
                     onToggleSave = {},
                     onTag = {},
@@ -122,8 +142,8 @@ class SectionTitleLargeFontTest {
     @Test
     fun atLargeFontTheActionGoesUnderAWholeTitle() {
         show(fontScale = 2f)
-        assertEquals("the title is on one line, no word broken", 1, lines("Collections"))
-        val title = bounds("Collections")
+        assertEquals("the title is on one line, no word broken", 1, lines("In 1 collection"))
+        val title = bounds("In 1 collection")
         val action = bounds("Add to collection")
         assertTrue("the action is under the title (title ${title.bottom}, action ${action.top})", action.top >= title.bottom)
         // The button's icon (18 sp, drawn 30 dp at 200 %, then 8 dp) starts where the title's text does.
@@ -133,8 +153,8 @@ class SectionTitleLargeFontTest {
     @Test
     fun atNormalFontTheActionStaysBesideTheTitle() {
         show(fontScale = 1f)
-        assertEquals(1, lines("Collections"))
-        val title = bounds("Collections")
+        assertEquals(1, lines("In 1 collection"))
+        val title = bounds("In 1 collection")
         val action = bounds("Add to collection")
         assertTrue("the action is on the title's line", action.top < title.bottom && action.bottom > title.top)
         assertTrue("the action is after the title", action.left > title.right)

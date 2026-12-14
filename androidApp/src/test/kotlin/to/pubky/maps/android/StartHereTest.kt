@@ -90,6 +90,8 @@ class StartHereTest {
         var chosen by mutableStateOf(false)
         page(RouteStartChoice(chosen = false, onToggle = { chosen = !chosen }))
         compose.onNodeWithText("Directions to other places start here.").assertDoesNotExist()
+        // Under More, with the place's other actions.
+        compose.onNodeWithContentDescription("More").performClick()
         compose.onNodeWithText("Start here").performClick()
         assertEquals(true, chosen)
     }
@@ -99,6 +101,7 @@ class StartHereTest {
         var taps = 0
         page(RouteStartChoice(chosen = true, onToggle = { taps += 1 }))
         compose.onNodeWithText("Directions to other places start here.").assertExists()
+        compose.onNodeWithContentDescription("More").performClick()
         compose.onNodeWithText("Starting here").performClick()
         assertEquals(1, taps)
     }
@@ -106,6 +109,8 @@ class StartHereTest {
     @Test
     fun noStartHereWithoutRouting() {
         page(routeStart = null)
+        // Nothing else to offer: no More either.
+        compose.onNodeWithContentDescription("More").assertDoesNotExist()
         compose.onNodeWithText("Start here").assertDoesNotExist()
     }
 

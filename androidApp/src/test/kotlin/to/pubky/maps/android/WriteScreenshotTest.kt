@@ -45,7 +45,7 @@ import to.pubky.maps.place.PlaceSocial
 import to.pubky.maps.place.PlaceSource
 import to.pubky.maps.place.PlaceTag
 import to.pubky.maps.place.PlaceWriteActions
-import to.pubky.maps.place.SheetStop
+import to.pubky.maps.ui.SheetStop
 import to.pubky.maps.write.Kept
 import to.pubky.maps.write.ListChoice
 import to.pubky.maps.write.ListPage
@@ -228,7 +228,7 @@ class WriteScreenshotTest {
             placePage =
                 PlacePageSlot(
                     full = stop == SheetStop.Full,
-                    sheet = { maxHeight, inset -> PlaceSheet(page, context, actions, stop, {}, maxHeight, bottomInset = inset) },
+                    sheet = { frame -> PlaceSheet(page, context, actions, stop, {}, frame) },
                     panel = { modifier -> PlacePanel(page, context, actions, modifier) },
                 ),
         ) {

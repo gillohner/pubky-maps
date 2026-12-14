@@ -2,6 +2,7 @@ package to.pubky.maps.android
 
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.height
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -38,8 +39,9 @@ import to.pubky.maps.place.PlacePost
 import to.pubky.maps.place.PlaceRef
 import to.pubky.maps.place.PlaceSheet
 import to.pubky.maps.place.PlaceSource
-import to.pubky.maps.place.SheetStop
 import to.pubky.maps.ui.PubkyMapsTheme
+import to.pubky.maps.ui.SheetFrame
+import to.pubky.maps.ui.SheetStop
 
 /**
  * At half a place page that is still loading its card takes half the room, as the page it becomes
@@ -131,8 +133,9 @@ class PlaceSheetLoadingTest {
                         actions,
                         stop,
                         {},
-                        maxHeight = MaxHeight,
-                        modifier = Modifier.align(Alignment.BottomCenter).testTag("sheet"),
+                        frame = SheetFrame(topSpace = 0.dp, bottomInset = 0.dp),
+                        modifier = Modifier.align(Alignment.BottomCenter).height(MaxHeight),
+                        sheetModifier = Modifier.testTag("sheet"),
                     )
                 }
             }
@@ -176,7 +179,8 @@ class PlaceSheetLoadingTest {
 
     @Test
     fun aPageWhoseCardFailedIsAsTallAsItsContent() {
-        showAtHalf(loading.copy(loading = loading.loading - PlacePart.Card, failed = setOf(PlacePart.Card)))
+        // Every other part has answered with nothing: no grey bars hold room for them.
+        showAtHalf(loading.copy(loading = emptySet(), failed = setOf(PlacePart.Card)))
         assertTrue("the sheet is ${sheetHeight()} tall", sheetHeight() < MaxHeight / 2 - 50.dp)
     }
 
@@ -184,14 +188,15 @@ class PlaceSheetLoadingTest {
     fun aShortPageWithItsCardAlreadyInIsAsTallAsItsContentWhileTheRestLoads() {
         // A cached page: its card is shown while the network is asked again.
         showAtHalf(short.copy(card = card, loading = setOf(PlacePart.Card, PlacePart.Social)))
-        assertTrue("the sheet is ${sheetHeight()} tall", sheetHeight() < MaxHeight / 2 - 50.dp)
+        // The grey bars of the Tags still loading are part of its content.
+        assertTrue("the sheet is ${sheetHeight()} tall", sheetHeight() < MaxHeight / 2)
     }
 
     @Test
     fun theLowestStopKeepsItsHeightWhenTheCardBringsAnAddress() {
         // A place tapped on the map has no address until its card brings one; meanwhile the line under
         // the category holds its coordinates, so the header has the line the address then takes.
-        showAt(loading, SheetStop.Peek)
+        showAt(loading, SheetStop.Lowest)
         val before = sheetHeight()
         shown = short.copy(card = card.copy(address = "Napfgasse 4, 8001 Zürich"))
         compose.waitForIdle()
@@ -205,7 +210,7 @@ class PlaceSheetLoadingTest {
         // ("Open · Closes 18:00") is held while it loads, so the actions do not move up when they come.
         val node = OsmId(OsmType.Node, 1)
         val tapped = loading.copy(place = place.copy(osm = node))
-        showAt(tapped, SheetStop.Peek)
+        showAt(tapped, SheetStop.Lowest)
         val before = sheetHeight()
         val hours = mapOf("opening_hours" to "Mo-Su 08:00-18:00")
         shown = short.copy(place = tapped.place, card = card.copy(address = "Napfgasse 4, 8001 Zürich", facts = hours))

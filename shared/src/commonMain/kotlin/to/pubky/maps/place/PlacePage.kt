@@ -1,5 +1,10 @@
 package to.pubky.maps.place
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -65,9 +70,12 @@ import androidx.compose.ui.semantics.onLongClick
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
@@ -87,6 +95,9 @@ import to.pubky.maps.routing.RouteStepList
 import to.pubky.maps.ui.AppIcons
 import to.pubky.maps.ui.LabelIcon
 import to.pubky.maps.ui.MapSurfaces
+import to.pubky.maps.ui.Motion
+import to.pubky.maps.ui.SkeletonBar
+import to.pubky.maps.ui.SkeletonBlock
 import to.pubky.maps.ui.Space
 import to.pubky.maps.ui.TextIcon
 import to.pubky.maps.ui.TouchTarget
@@ -182,9 +193,10 @@ data class PlacePageContext(
 )
 
 /**
- * The top of the place page: what it is and the actions. On a phone it is the part of the sheet that
- * shows at its lowest stop. With [iconActions] (the phone's sheet) the actions are one row of icon
- * buttons, else labelled buttons (the panel beside the map on a wide screen).
+ * The top of the place page: its name, one line ("Café · 790 m · Open · Closes 18:00") and the
+ * actions ([PlaceActionBar]). On a phone it is what the sheet shows at its lowest stop: Directions
+ * and Bookmark there, Share and More once the sheet is [expanded] above it; the panel beside the map
+ * shows all of them and Close ([onClose]). The route card of open directions goes under the actions.
  */
 @Composable
 fun PlaceHeader(
@@ -192,9 +204,10 @@ fun PlaceHeader(
     context: PlacePageContext,
     actions: PlacePageActions,
     modifier: Modifier = Modifier,
-    iconActions: Boolean = false,
+    expanded: Boolean = true,
+    onClose: (() -> Unit)? = null,
 ) {
-    Column(modifier.padding(start = Space.lg, end = Space.sm, bottom = Space.md)) {
+    Column(modifier.padding(start = Space.lg, end = if (onClose != null) Space.xs else Space.lg, bottom = Space.md)) {
         Row(verticalAlignment = Alignment.Top) {
             Text(
                 text = page.title,
@@ -204,41 +217,51 @@ fun PlaceHeader(
                 modifier =
                     Modifier
                         .weight(1f)
-                        .padding(top = Space.sm)
+                        .padding(top = if (onClose != null) Space.sm else 0.dp)
                         .semantics { heading() },
             )
-            IconButton(onClick = actions.onClose) { Icon(AppIcons.Close, contentDescription = "Close") }
+            if (onClose != null) IconButton(onClick = onClose) { Icon(AppIcons.Close, contentDescription = "Close") }
         }
-        Column(Modifier.padding(end = Space.sm), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            val facts = listOfNotNull(page.categoryText(), context.distance)
-            if (facts.isNotEmpty()) Text(facts.joinToString(" · "), style = MaterialTheme.typography.bodyMedium)
-            page.detailText(context.provider)?.let { DetailLine(it, page.streetAddress) }
-            val hours =
-                page.osm
-                    ?.openingHours
-                    ?.let(OpeningSchedule::parse)
-                    ?.let { openingLine(it.status(context.now), context.now) }
-            when {
-                hours != null -> OpeningText(hours)
-                page.holdsHoursLine -> HoursLineLoading()
-            }
-            OfflineNote(page, context)
-        }
-        val row = placeActions(actions)
-        if (iconActions) {
-            IconActionRow(row, Modifier.padding(top = Space.md))
-        } else {
-            LabelledActionRow(row, Modifier.padding(top = Space.md))
-        }
-        if (actions.routeStart?.chosen == true) {
-            Text(
-                "Directions to other places start here.",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(top = Space.sm, end = Space.sm),
-            )
-        }
+        PlaceLine(page, context, Modifier.padding(top = Space.xs, end = if (onClose != null) Space.md else 0.dp))
+        PlaceActionBar(placeActionBar(actions), expanded = expanded, modifier = Modifier.padding(top = Space.md))
         actions.directions?.let { DirectionsCard(it, page.title, Modifier.padding(top = Space.md, end = Space.sm)) }
+    }
+}
+
+/**
+ * The one line under the name: what the place is, how far it is, and whether it is open now, in the
+ * theme's green when open and its error red when closed. While the card of an OpenStreetMap place
+ * loads, a grey bar holds the hours' place, so the line does not grow when they come.
+ */
+@Composable
+private fun PlaceLine(
+    page: PlacePageState,
+    context: PlacePageContext,
+    modifier: Modifier = Modifier,
+) {
+    val facts = listOfNotNull(page.categoryText(), context.distance).joinToString(" · ")
+    val hours =
+        page.osm
+            ?.openingHours
+            ?.let(OpeningSchedule::parse)
+            ?.let { openingLine(it.status(context.now), context.now) }
+    val loading = hours == null && page.holdsHoursLine
+    if (facts.isEmpty() && hours == null && !loading) return
+    val style = MaterialTheme.typography.bodyMedium
+    val hoursColor = if (hours?.open == true) successColor else MaterialTheme.colorScheme.error
+    val text =
+        buildAnnotatedString {
+            append(facts)
+            if (hours != null) {
+                if (facts.isNotEmpty()) append(" · ")
+                withStyle(SpanStyle(color = hoursColor)) { append(hours.text) }
+            } else if (loading && facts.isNotEmpty()) {
+                append(" ·")
+            }
+        }
+    Row(modifier, verticalAlignment = Alignment.CenterVertically) {
+        if (text.isNotEmpty()) Text(text, style = style, modifier = Modifier.weight(1f, fill = false))
+        if (loading) HoursLineLoading(Modifier.padding(start = if (text.isNotEmpty()) Space.sm else 0.dp))
     }
 }
 
@@ -259,16 +282,10 @@ internal fun OpeningText(line: OpeningLine) {
  * One line: hours that wrap at a large font in a narrow panel still add their second line.
  */
 @Composable
-private fun HoursLineLoading() {
-    Box(Modifier.clearAndSetSemantics {}, contentAlignment = Alignment.CenterStart) {
+private fun HoursLineLoading(modifier: Modifier = Modifier) {
+    Box(modifier.clearAndSetSemantics {}, contentAlignment = Alignment.CenterStart) {
         Text(" ", style = MaterialTheme.typography.bodyMedium)
-        Box(
-            Modifier
-                .width(128.dp)
-                .height(14.dp)
-                .clip(CircleShape)
-                .background(MapSurfaces.skeleton),
-        )
+        SkeletonBar(Modifier.width(96.dp))
     }
 }
 
@@ -285,17 +302,11 @@ private fun OfflineNote(
             PlacePart.Card in page.failed && PlacePart.Social in page.failed -> "Offline: Pubky details could not load."
             else -> "Some Pubky details could not load."
         }
-    Row(Modifier.padding(top = Space.xs), verticalAlignment = Alignment.CenterVertically) {
-        TextIcon(
-            AppIcons.CloudOff,
-            contentDescription = null,
-            size = 16.sp,
-            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        Spacer(Modifier.width(6.dp))
-        Text(text, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-    }
+    NoteWithIcon(AppIcons.CloudOff, text)
 }
+
+/** What TalkBack says of the clock on a post or collection that waits to be sent. */
+internal const val NOT_SENT_YET = "Not sent yet"
 
 /** Draws a remote image (see [LocalRemoteImage]). */
 typealias RemoteImageContent = @Composable (
@@ -349,14 +360,15 @@ private fun RemoteImage(
     }
 }
 
-/** Section titles: clearly stronger than the text under them. */
-private val SectionTitleWeight = FontWeight.SemiBold
-
 /**
- * The sections under the header, each shown only when it has something, each from its own source:
- * the steps of the route the user opened, a stop's departures, the card's photo and text (else the
- * text of the file the place came from), OSM details, Pubky tags, photos, posts, lists, "Also on",
- * street-level photos and the data credits (with the card text's credit).
+ * The page under the header: where the place is (its address, its district and town, where a link
+ * came from), the offline note, then the sections, each shown only when it has something and each
+ * from its own source: the steps of the route the user opened, a stop's departures, the card's photo
+ * and text (else the text of the file the place came from), OSM details, Pubky Tags, Photos, Posts and
+ * Collections, "Also on", street-level photos and the data credits (with the card text's credit).
+ * A part that still loads shows grey bars of its shape, which cross-fade to it. Signed in, the Pubky
+ * sections that have nothing give way to one **Add** row; what waits to be sent has a clock, which a
+ * line at the top explains once.
  */
 @Composable
 fun PlaceSections(
@@ -366,26 +378,6 @@ fun PlaceSections(
     modifier: Modifier = Modifier,
 ) {
     Column(modifier) {
-        val directions = actions.directions
-        val steps = directions?.directions?.shownSteps.orEmpty()
-        if (directions != null && steps.isNotEmpty()) {
-            SectionTitle("Steps")
-            RouteStepList(directions.directions, directions.onStep)
-        }
-        val card = page.card
-        // What a stop's page is opened for, as Google Maps has it first.
-        actions.departures?.let { DeparturesSection(it, card?.name ?: page.place.name, context, actions.onOpenLink) }
-        if (page.cardLoading) LoadingBlock()
-        card?.image?.let { image -> CardImage(image, card.credit("image"), actions) }
-        // A place has a card's text, else its file's (a GPX waypoint's description).
-        (card?.description ?: page.place.description)?.let { Description(it) }
-        val osm = page.osm
-        // The details come with the card: with no card shown yet, a section of coordinates alone would
-        // grow and then jump when the card's rows arrive above them. A card from the cache is the page as it will
-        // stay, so its coordinates show at once: waiting for the fresh card would push every section
-        // under Details down by a row when it comes.
-        val coordinates = page.coordinatesText?.takeUnless { page.cardLoading }
-        if (osm != null || coordinates != null) DetailsSection(osm, coordinates, context, actions)
         val writes = actions.writes
         val viewer = writes?.viewer ?: page.viewer
         val tags = mergeOwnTags(page.tags, writes?.own?.labels, viewer)
@@ -397,7 +389,6 @@ fun PlaceSections(
                 .filter { it.pending }
                 .map { it.label }
                 .toSet()
-        if (tags.isNotEmpty() || writes != null) TagsSection(tags, page.people, viewer, pendingTags, writes)
         val ownRows =
             if (writes != null &&
                 viewer != null
@@ -406,37 +397,201 @@ fun PlaceSections(
             } else {
                 emptyList()
             }
-        val photos = (ownRows.flatMap { it.images } + page.photos).distinctBy { it.url }
-        if (photos.isNotEmpty() || writes != null) PhotosSection(photos, actions)
-        val posts = ownRows.filter { it.images.isEmpty() || it.content.isNotEmpty() } + page.posts
-        if (posts.isNotEmpty() || writes != null) {
-            SectionTitle(
-                "Posts",
-                action = writes?.let { w -> { SectionAction(AppIcons.Post, "Write a post", w.onPost) } },
-                actionInset = SectionActionInset,
-            )
-            posts.forEach { post -> PostRow(post, page.people[post.author], context) }
-            if (page.morePosts) MorePostsRow(page.loadingMorePosts, actions.onLoadMorePosts)
+        val ownLists = writes?.own?.lists.orEmpty()
+        val waiting = pendingTags.isNotEmpty() || ownRows.any { it.pending } || ownLists.any { it.pending }
+        PlaceIntro(page, context, actions, waiting = waiting)
+        val directions = actions.directions
+        val steps = directions?.directions?.shownSteps.orEmpty()
+        if (directions != null && steps.isNotEmpty()) {
+            SectionTitle("Steps")
+            RouteStepList(directions.directions, directions.onStep)
         }
+        val card = page.card
+        // What a stop's page is opened for, as Google Maps has it first.
+        actions.departures?.let { DeparturesSection(it, card?.name ?: page.place.name, context, actions.onOpenLink) }
+        Loading(page.cardLoading, skeleton = { SkeletonBlock(listOf(1f, 0.8f, 0.6f)) }) {
+            Column {
+                card?.image?.let { image -> CardImage(image, card.credit("image"), actions) }
+                // A place has a card's text, else its file's (a GPX waypoint's description).
+                (card?.description ?: page.place.description)?.let { Description(it) }
+                val osm = page.osm
+                // The details come with the card: with no card shown yet, a section of coordinates alone would
+                // grow and then jump when the card's rows arrive above them. A card from the cache is the page as it will
+                // stay, so its coordinates show at once: waiting for the fresh card would push every section
+                // under Details down by a row when it comes.
+                val coordinates = page.coordinatesText
+                if (osm != null || coordinates != null) DetailsSection(osm, coordinates, context, actions)
+            }
+        }
+        val addable = mutableListOf<AddKind>()
+        Loading(PlacePart.Social in page.loading && tags.isEmpty(), skeleton = { SectionSkeleton() }) {
+            if (tags.isNotEmpty()) {
+                TagsSection(tags, page.people, viewer, pendingTags, writes)
+            }
+        }
+        if (tags.isEmpty()) addable += AddKind.Tag
+        val photos = (ownRows.flatMap { it.images } + page.photos).distinctBy { it.url }
+        val posts = ownRows.filter { it.images.isEmpty() || it.content.isNotEmpty() } + page.posts
+        val postsLoading = PlacePart.Posts in page.loading && photos.isEmpty() && posts.isEmpty()
+        Loading(postsLoading, skeleton = { SectionSkeleton() }) {
+            Column {
+                if (photos.isNotEmpty()) PhotosSection(photos, actions)
+                if (posts.isNotEmpty()) {
+                    SectionTitle(
+                        "Posts",
+                        action = writes?.let { w -> { SectionAction(AppIcons.Post, "Write a post", w.onPost) } },
+                        actionInset = SectionActionInset,
+                    )
+                    posts.forEach { post -> PostRow(post, page.people[post.author], context) }
+                    if (page.morePosts) MorePostsRow(page.loadingMorePosts, actions.onLoadMorePosts)
+                }
+            }
+        }
+        if (photos.isEmpty()) addable += AddKind.Photo
+        if (posts.isEmpty()) addable += AddKind.Post
         // Typed posts (experimental): both are null while their switch is off.
         if (writes?.onTypedPost != null || actions.typed != null) TypedPostsSection(writes, actions.typed, context)
-        val ownLists = writes?.own?.lists.orEmpty()
         // The user's own lists are known from their homeserver: one that no longer holds the place is left out.
         val lists = page.lists.filterNot { it.uri in writes?.own?.allLists.orEmpty() && ownLists.none { own -> own.uri == it.uri } }
-        if (lists.isNotEmpty() || ownLists.isNotEmpty() ||
-            writes != null
-        ) {
-            ListsSection(lists, page.listCount, ownLists, page.people, writes)
+        val listed = lists.isNotEmpty() || ownLists.isNotEmpty() || page.listCount > 0
+        Loading(PlacePart.Lists in page.loading && !listed, skeleton = { SectionSkeleton() }) {
+            if (listed) ListsSection(lists, page.listCount, ownLists, page.people, writes)
         }
-        // With writes, each empty section says so beside its add button.
+        if (!listed) addable += AddKind.Collection
+        // Each Pubky section with nothing in it gives way to one row of what can be added, once every
+        // part has answered: a row shown while one still loads would lose a button when it comes.
+        val pubkyLoading = page.loading.any { it != PlacePart.Card }
+        if (writes != null && !pubkyLoading && addable.isNotEmpty()) AddRow(addable, writes)
         if (page.nothingOnPubky && writes == null) NothingOnPubky()
-        val alsoOn = card?.let { alsoOnShown(it.alsoOn, page.place.uri, context.language, hasWebsite = osm?.website != null) }.orEmpty()
+        val alsoOn =
+            card
+                ?.let {
+                    alsoOnShown(
+                        it.alsoOn,
+                        page.place.uri,
+                        context.language,
+                        hasWebsite = page.osm?.website != null,
+                    )
+                }.orEmpty()
         if (alsoOn.isNotEmpty()) AlsoOnSection(alsoOn, actions)
         // From outside Pubky, as "Also on": after the Pubky sections, before the map problem button.
         if (actions.streetPhotos.isNotEmpty()) StreetPhotosSection(actions.streetPhotos, actions.onOpenStreetPhoto, actions.onOpenLink)
         // After the card, as the coordinates: under a loading page it would drop down as the sections come.
         if (!page.cardLoading) actions.onReportProblem?.let { ReportProblemButton(it) }
         DataCredits(page, actions)
+    }
+}
+
+/**
+ * Under the header: the place's address (else its district and town, else while the card loads its
+ * coordinates, and where a link came from), the offline note, "Directions to other places start
+ * here." while the place is the chosen start, and, while something of the user's waits to be sent,
+ * the one line that says what the clock on it means.
+ */
+@Composable
+private fun PlaceIntro(
+    page: PlacePageState,
+    context: PlacePageContext,
+    actions: PlacePageActions,
+    waiting: Boolean,
+) {
+    val detail = page.detailText(context.provider)
+    val start = actions.routeStart?.chosen == true
+    if (detail == null && !page.offline && !start && !waiting) return
+    Column(Modifier.padding(horizontal = Space.lg).padding(bottom = Space.sm), verticalArrangement = Arrangement.spacedBy(Space.xs)) {
+        detail?.let { DetailLine(it, page.streetAddress) }
+        OfflineNote(page, context)
+        if (start) SmallText("Directions to other places start here.")
+        if (waiting) {
+            val writes = actions.writes
+            NoteWithIcon(AppIcons.Schedule, pendingText(writes?.waiting == true, writes?.busy == true))
+        }
+    }
+}
+
+/** A small line with its icon: the offline note, the clock's meaning. */
+@Composable
+private fun NoteWithIcon(
+    icon: ImageVector,
+    text: String,
+) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        TextIcon(icon, contentDescription = null, size = 16.sp, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+        Spacer(Modifier.width(Space.sm))
+        SmallText(text)
+    }
+}
+
+/**
+ * [content] once it has loaded, else [skeleton] in its place; the two cross-fade, and the page under
+ * them moves with the spatial spring as the height changes.
+ */
+@Composable
+private fun Loading(
+    loading: Boolean,
+    skeleton: @Composable () -> Unit,
+    content: @Composable () -> Unit,
+) {
+    AnimatedContent(
+        targetState = loading,
+        transitionSpec = {
+            (fadeIn(Motion.effects()) togetherWith fadeOut(Motion.effectsFast()))
+                .using(SizeTransform(clip = false) { _, _ -> Motion.spatial() })
+        },
+        label = "loading",
+    ) { isLoading -> if (isLoading) skeleton() else content() }
+}
+
+/** Grey bars for a Pubky section still loading: a title and two lines. */
+@Composable
+private fun SectionSkeleton() {
+    Column(Modifier.padding(top = Space.md)) {
+        SkeletonBlock(listOf(0.4f, 1f, 0.7f))
+    }
+}
+
+/** What the Add row offers in place of a Pubky section that has nothing. */
+internal enum class AddKind(
+    val label: String,
+) {
+    Tag("Tag"),
+    Photo("Photo"),
+    Post("Post"),
+    Collection("Collection"),
+}
+
+/**
+ * One row in place of the empty Tags, Photos, Posts and Collections sections: "Add" and a button for
+ * each, as Google Maps' "Add photos" and "Write a review" sit together under a place with none.
+ */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun AddRow(
+    kinds: List<AddKind>,
+    writes: PlaceWriteActions,
+) {
+    Column {
+        SectionTitle("Add")
+        FlowRow(Modifier.padding(horizontal = Space.lg), horizontalArrangement = Arrangement.spacedBy(Space.sm)) {
+            kinds.forEach { kind ->
+                val (icon, onClick) =
+                    when (kind) {
+                        AddKind.Tag -> AppIcons.Tag to writes.onTag
+                        AddKind.Photo -> AppIcons.AddPhoto to writes.onPhoto
+                        AddKind.Post -> AppIcons.Post to writes.onPost
+                        AddKind.Collection -> AppIcons.AddToList to writes.onAddToList
+                    }
+                OutlinedButton(
+                    onClick = onClick,
+                    contentPadding = ButtonDefaults.ButtonWithIconContentPadding,
+                    modifier = Modifier.heightIn(min = TouchTarget),
+                ) {
+                    LabelIcon(icon)
+                    Spacer(Modifier.width(Space.sm))
+                    Text(kind.label)
+                }
+            }
+        }
     }
 }
 
@@ -453,7 +608,6 @@ internal fun SectionTitle(
     actionInset: Dp = 0.dp,
 ) {
     Column {
-        HorizontalDivider(Modifier.padding(top = Space.sm), color = MaterialTheme.colorScheme.outlineVariant)
         if (action == null) {
             SectionTitleText(text, Modifier.fillMaxWidth())
             return@Column
@@ -499,11 +653,10 @@ private fun SectionTitleText(
 ) {
     Text(
         text,
-        style = MaterialTheme.typography.titleLarge,
-        fontWeight = SectionTitleWeight,
+        style = MaterialTheme.typography.titleMedium,
         modifier =
             modifier
-                .padding(start = SectionTitleStart, end = Space.lg, top = Space.lg, bottom = Space.sm)
+                .padding(start = SectionTitleStart, end = Space.lg, top = Space.xl, bottom = Space.sm)
                 .semantics { heading() },
     )
 }
@@ -533,20 +686,16 @@ internal fun SectionAction(
     }
 }
 
-/** Placeholder lines while the card loads; static, so the page does not flicker. */
+/** The clock on what waits to be sent; the line at the page's top says what it means. */
 @Composable
-private fun LoadingBlock() {
-    Column(Modifier.padding(Space.lg), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        listOf(1f, 0.8f, 0.6f).forEach { share ->
-            Box(
-                Modifier
-                    .fillMaxWidth(share)
-                    .height(14.dp)
-                    .clip(CircleShape)
-                    .background(MapSurfaces.skeleton),
-            )
-        }
-    }
+private fun WaitingMark(modifier: Modifier = Modifier) {
+    TextIcon(
+        AppIcons.Schedule,
+        contentDescription = NOT_SENT_YET,
+        size = 16.sp,
+        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = modifier,
+    )
 }
 
 /** Small text that must stay readable: 12 sp, the theme's secondary text colour (WCAG AA on its surfaces). */
@@ -992,13 +1141,6 @@ private fun TagsSection(
                     }
                 }
             }
-            if (tags.isEmpty()) SmallText("Nobody tagged it yet.", Modifier.padding(horizontal = Space.lg))
-            if (pending.isNotEmpty()) {
-                SmallText(
-                    "Tags with a clock: ${pendingText(writes.waiting, writes.busy).replaceFirstChar { it.lowercase() }}",
-                    Modifier.padding(start = Space.lg, end = Space.lg, top = Space.xs),
-                )
-            }
         }
         val line = taggersLine(tags, people, viewer)
         if (line != null) {
@@ -1150,12 +1292,17 @@ private fun PostRow(
         Spacer(Modifier.width(Space.md))
         Column(Modifier.weight(1f)) {
             val then = Instant.fromEpochMilliseconds(post.indexedAt).toLocalDateTime(context.timeZone)
-            val age = if (post.pending) "not sent yet" else ageText(context.nowMillis, post.indexedAt, then.date)
-            Text(
-                "${personName(post.author, author)} · $age",
-                style = MaterialTheme.typography.labelLarge,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
+            // A post not sent yet has the clock that the page's top explains, where its age would be.
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                val name = personName(post.author, author)
+                Text(
+                    if (post.pending) name else "$name · ${ageText(context.nowMillis, post.indexedAt, then.date)}",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.weight(1f, fill = false),
+                )
+                if (post.pending) WaitingMark(Modifier.padding(start = Space.sm))
+            }
             if (post.content.isNotEmpty()) {
                 Text(post.content, style = MaterialTheme.typography.bodyLarge, maxLines = 8, overflow = TextOverflow.Ellipsis)
             }
@@ -1217,11 +1364,13 @@ private fun ListsSection(
             Column(Modifier.fillMaxWidth().padding(horizontal = Space.lg, vertical = Space.sm)) {
                 Text(list.name, style = MaterialTheme.typography.bodyLarge)
                 KeptLine(list.kept) {
-                    SmallText(placeListLine("Your collection", list.items.size) + if (list.pending) " · not sent yet" else "")
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        SmallText(placeListLine("Your collection", list.items.size), Modifier.weight(1f, fill = false))
+                        if (list.pending) WaitingMark(Modifier.padding(start = Space.sm))
+                    }
                 }
             }
         }
-        if (count == 0) SmallText("Not in any collection yet.", Modifier.padding(horizontal = Space.lg, vertical = Space.xs))
         others.forEach { list ->
             Column(Modifier.fillMaxWidth().padding(horizontal = Space.lg, vertical = Space.sm)) {
                 Text(list.name ?: "A collection", style = MaterialTheme.typography.bodyLarge)

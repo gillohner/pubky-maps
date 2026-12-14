@@ -2,6 +2,7 @@ package to.pubky.maps.android
 
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.height
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -37,7 +38,6 @@ import to.pubky.maps.place.PlacePageState
 import to.pubky.maps.place.PlaceRef
 import to.pubky.maps.place.PlaceSheet
 import to.pubky.maps.place.PlaceSource
-import to.pubky.maps.place.SheetStop
 import to.pubky.maps.routing.Directions
 import to.pubky.maps.routing.DirectionsUi
 import to.pubky.maps.routing.Route
@@ -46,6 +46,8 @@ import to.pubky.maps.routing.RouteStep
 import to.pubky.maps.routing.TravelMode
 import to.pubky.maps.routing.Turn
 import to.pubky.maps.ui.PubkyMapsTheme
+import to.pubky.maps.ui.SheetFrame
+import to.pubky.maps.ui.SheetStop
 
 /**
  * The route's steps open in the phone sheet's page, under its header: the lowest stop keeps the height
@@ -102,7 +104,7 @@ class PlaceSheetStepsTest {
     private var stepsShown by mutableStateOf(false)
     private var shownStep by mutableStateOf<Int?>(null)
     private val stepsTapped = ArrayList<Int>()
-    private var stop by mutableStateOf(SheetStop.Peek)
+    private var stop by mutableStateOf(SheetStop.Lowest)
     private val stopsAsked = ArrayList<SheetStop>()
 
     /** The sheet at [stop]; it moves to a stop it asks for only when [follow]. */
@@ -150,8 +152,9 @@ class PlaceSheetStepsTest {
                             stopsAsked += it
                             if (follow) stop = it
                         },
-                        maxHeight = 860.dp,
-                        modifier = Modifier.align(Alignment.BottomCenter).testTag("sheet"),
+                        frame = SheetFrame(topSpace = 0.dp, bottomInset = 0.dp),
+                        modifier = Modifier.align(Alignment.BottomCenter).height(860.dp),
+                        sheetModifier = Modifier.testTag("sheet"),
                     )
                 }
             }
@@ -168,7 +171,7 @@ class PlaceSheetStepsTest {
         compose.onNodeWithText("Steps").performClick()
         compose.waitForIdle()
         compose.onNodeWithText("Hide steps").assertIsDisplayed()
-        assertEquals(SheetStop.Peek, stop)
+        assertEquals(SheetStop.Lowest, stop)
         assertEquals(peek, sheetHeight())
         assertEquals(listOf(SheetStop.Full), stopsAsked)
     }
@@ -188,7 +191,7 @@ class PlaceSheetStepsTest {
         compose.waitForIdle()
         assertEquals(listOf(SheetStop.Full), stopsAsked)
         // Lowered again, the sheet is back at the header's height with the steps still open.
-        stop = SheetStop.Peek
+        stop = SheetStop.Lowest
         compose.waitForIdle()
         assertEquals(peek, sheetHeight())
         compose.onNodeWithText("Hide steps").assertIsDisplayed()
@@ -205,7 +208,7 @@ class PlaceSheetStepsTest {
         compose.waitForIdle()
         assertEquals(listOf(3), stepsTapped)
         // The map shows the step over the lowest stop, the route card shows it, a little taller.
-        assertEquals(SheetStop.Peek, stop)
+        assertEquals(SheetStop.Lowest, stop)
         compose.onNodeWithText("Step 4 of 7 · 330 m").assertIsDisplayed()
         assertTrue(sheetHeight() > peek)
         // The next step from the card moves the map and leaves the sheet where it is.
@@ -213,6 +216,6 @@ class PlaceSheetStepsTest {
         compose.waitForIdle()
         assertEquals(listOf(3, 4), stepsTapped)
         compose.onNodeWithText("Step 5 of 7 · 210 m").assertIsDisplayed()
-        assertEquals(listOf(SheetStop.Full, SheetStop.Peek), stopsAsked)
+        assertEquals(listOf(SheetStop.Full, SheetStop.Lowest), stopsAsked)
     }
 }

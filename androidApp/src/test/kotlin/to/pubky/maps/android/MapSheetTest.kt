@@ -1,0 +1,243 @@
+package to.pubky.maps.android
+
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.material3.Text
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshots.Snapshot
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.MotionDurationScale
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeDown
+import androidx.compose.ui.unit.dp
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import to.pubky.maps.ui.MapSheet
+import to.pubky.maps.ui.PubkyMapsTheme
+import to.pubky.maps.ui.SHEET_HANDLE
+import to.pubky.maps.ui.SheetHeights
+import to.pubky.maps.ui.SheetStop
+
+/**
+ * The one sheet over the map ([MapSheet]): what TalkBack hears of its handle and can do with it, a
+ * close by a drag down from the lowest stop or by Back (the sheet slides out, then the owner is told),
+ * and a sheet that stays when it cannot be closed. The room is 800 dp, the page 1200 dp: lowest 148
+ * (the handle and a 100 dp header), half 400, full 800.
+ */
+@RunWith(RobolectricTestRunner::class)
+@Config(qualifiers = "w412dp-h915dp-notnight-mdpi")
+class MapSheetTest {
+    @get:Rule
+    val compose = createComposeRule()
+
+    private var stop by mutableStateOf(SheetStop.Lowest)
+    private var closed = 0
+    private val asked = mutableListOf<SheetStop>()
+
+    private fun show(closable: Boolean = true) {
+        compose.setContent {
+            PubkyMapsTheme {
+                Box(Modifier.fillMaxSize()) {
+                    MapSheet(
+                        stop = stop,
+                        onStopChange = {
+                            asked += it
+                            stop = it
+                        },
+                        paneTitle = "Kunsthaus",
+                        topSpace = 115.dp,
+                        bottomInset = 0.dp,
+                        heights = SheetHeights.Three,
+                        onClosed = if (closable) ({ closed++ }) else null,
+                        sheetModifier = Modifier.testTag("sheet"),
+                        header = { Box(Modifier.fillMaxWidth().height(100.dp)) { Text("Kunsthaus") } },
+                        body = { Column { Box(Modifier.fillMaxWidth().height(1200.dp)) } },
+                    )
+                }
+            }
+        }
+        compose.waitForIdle()
+    }
+
+    private fun sheetHeight() = compose.onNodeWithTag("sheet").getUnclippedBoundsInRoot().let { it.bottom - it.top }
+
+    /** A new stop from the owner, seen by the next frame though the clock is stopped. */
+    private fun ask(to: SheetStop) =
+        compose.runOnUiThread {
+            stop = to
+            Snapshot.sendApplyNotifications()
+        }
+
+    private fun handleAction(label: String) {
+        val node = compose.onNodeWithContentDescription(SHEET_HANDLE).fetchSemanticsNode()
+        compose.runOnIdle { node.config[SemanticsActions.CustomActions].single { it.label == label }.action() }
+        compose.waitForIdle()
+    }
+
+    private fun actionsOfTheHandle(): List<String> =
+        compose
+            .onNodeWithContentDescription(SHEET_HANDLE)
+            .fetchSemanticsNode()
+            .config[SemanticsActions.CustomActions]
+            .map { it.label }
+
+    @Test
+    fun theSheetIsAPaneWithTheTitleAndTheHandleSaysItsState() {
+        show()
+        compose.onNodeWithTag("sheet").assert(SemanticsMatcher.expectValue(SemanticsProperties.PaneTitle, "Kunsthaus"))
+        compose
+            .onNodeWithContentDescription(
+                SHEET_HANDLE,
+            ).assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Collapsed"))
+        assertEquals(listOf("Expand", "Close"), actionsOfTheHandle())
+        assertEquals(148f, sheetHeight().value, 1f)
+    }
+
+    @Test
+    fun theHandlesActionsExpandAndCollapseOneStopAtATimeAndClose() {
+        show()
+        handleAction("Expand")
+        assertEquals(SheetStop.Half, stop)
+        assertEquals(400f, sheetHeight().value, 1f)
+        compose
+            .onNodeWithContentDescription(
+                SHEET_HANDLE,
+            ).assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Half open"))
+        assertEquals(listOf("Expand", "Collapse", "Close"), actionsOfTheHandle())
+        handleAction("Expand")
+        assertEquals(SheetStop.Full, stop)
+        assertEquals(800f, sheetHeight().value, 1f)
+        compose
+            .onNodeWithContentDescription(
+                SHEET_HANDLE,
+            ).assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Open"))
+        assertEquals(listOf("Collapse", "Close"), actionsOfTheHandle())
+        handleAction("Collapse")
+        handleAction("Collapse")
+        assertEquals(SheetStop.Lowest, stop)
+        assertEquals(0, closed)
+        handleAction("Close")
+        assertEquals(SheetStop.Hidden, stop)
+        assertEquals(1, closed)
+    }
+
+    @Test
+    fun aDragDownFromTheLowestStopClosesTheSheet() {
+        show()
+        // 200 dp down, past the bottom edge (1 px is 1 dp at mdpi).
+        compose.onNodeWithContentDescription(SHEET_HANDLE).performTouchInput { swipeDown(centerY, centerY + 200f, durationMillis = 300) }
+        compose.waitForIdle()
+        assertEquals(listOf(SheetStop.Hidden), asked)
+        assertEquals(1, closed)
+        assertEquals(0f, sheetHeight().value, 1f)
+    }
+
+    @Test
+    fun aSheetThatCannotCloseStaysAtItsLowestStop() {
+        show(closable = false)
+        compose.onNodeWithContentDescription(SHEET_HANDLE).performTouchInput { swipeDown(centerY, centerY + 200f, durationMillis = 300) }
+        compose.waitForIdle()
+        assertEquals(listOf(SheetStop.Lowest), asked)
+        assertEquals(148f, sheetHeight().value, 1f)
+        assertEquals(listOf("Expand"), actionsOfTheHandle())
+    }
+
+    @Test
+    fun backSlidesTheSheetOutAndThenTellsTheOwner() {
+        show()
+        compose.mainClock.autoAdvance = false
+        // Back sets the stop to Hidden; the sheet slides down with the sheet spring before it is closed.
+        ask(SheetStop.Hidden)
+        compose.mainClock.advanceTimeBy(120)
+        assertEquals(0, closed)
+        assertTrue("the sheet is on its way down: ${sheetHeight()}", sheetHeight().value in 1f..147f)
+        compose.mainClock.autoAdvance = true
+        compose.waitForIdle()
+        assertEquals(1, closed)
+    }
+}
+
+/**
+ * With Android's "Remove animations" (duration scale 0) a sheet shows its end state as soon as the
+ * change is composed: the move ends on its first frame, at its stop, at a new stop, and gone after Back.
+ */
+@RunWith(RobolectricTestRunner::class)
+@Config(qualifiers = "w412dp-h915dp-notnight-mdpi")
+class MapSheetWithoutAnimationsTest {
+    private class Scale(
+        override val scaleFactor: Float,
+    ) : MotionDurationScale
+
+    @get:Rule
+    val compose = createComposeRule(effectContext = Scale(0f))
+
+    private var stop by mutableStateOf(SheetStop.Lowest)
+    private var closed = 0
+
+    private fun sheetHeight() = compose.onNodeWithTag("sheet").getUnclippedBoundsInRoot().let { it.bottom - it.top }
+
+    /** A new stop from the owner, seen by the next frame though the clock is stopped. */
+    private fun ask(to: SheetStop) =
+        compose.runOnUiThread {
+            stop = to
+            Snapshot.sendApplyNotifications()
+        }
+
+    /**
+     * The frames a change takes to show without animations: one to compose it, one for the sheet's
+     * move (which ends on its first frame), one to lay out where it ended.
+     */
+    private fun threeFrames() = repeat(3) { compose.mainClock.advanceTimeByFrame() }
+
+    @Test
+    fun theSheetJumpsToEachStopAndOut() {
+        compose.mainClock.autoAdvance = false
+        compose.setContent {
+            PubkyMapsTheme {
+                Box(Modifier.fillMaxSize()) {
+                    MapSheet(
+                        stop = stop,
+                        onStopChange = { stop = it },
+                        paneTitle = "Kunsthaus",
+                        topSpace = 115.dp,
+                        bottomInset = 0.dp,
+                        onClosed = { closed++ },
+                        sheetModifier = Modifier.testTag("sheet"),
+                        header = { Box(Modifier.fillMaxWidth().height(100.dp)) },
+                        body = { Box(Modifier.fillMaxWidth().height(1200.dp)) },
+                    )
+                }
+            }
+        }
+        // The first frames compose and measure the header; then the opening ends on its first frame.
+        repeat(3) { compose.mainClock.advanceTimeByFrame() }
+        assertEquals(148f, sheetHeight().value, 1f)
+        ask(SheetStop.Full)
+        threeFrames()
+        assertEquals(800f, sheetHeight().value, 1f)
+        ask(SheetStop.Hidden)
+        threeFrames()
+        assertEquals(0f, sheetHeight().value, 1f)
+        compose.mainClock.advanceTimeByFrame()
+        assertEquals(1, closed)
+    }
+}

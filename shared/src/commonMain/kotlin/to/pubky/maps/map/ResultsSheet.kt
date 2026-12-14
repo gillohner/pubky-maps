@@ -53,8 +53,11 @@ import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
 import to.pubky.maps.ui.Elevation
 import to.pubky.maps.ui.MapSurfaces
+import to.pubky.maps.ui.RideFade
+import to.pubky.maps.ui.RideFadeSpan
 import to.pubky.maps.ui.SheetFlingVelocity
 import to.pubky.maps.ui.SheetShape
+import to.pubky.maps.ui.rideAlpha
 import kotlin.math.abs
 import kotlin.math.roundToInt
 

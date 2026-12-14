@@ -132,7 +132,7 @@ class SearchThisAreaTest {
     fun notOverAPlacePage() {
         show(
             results.copy(mapMovedSinceAsked = true),
-            page = PlacePageSlot(full = false, sheet = { _, _ -> Text("Café Yucca's page") }, panel = { Text("Café Yucca's page") }),
+            page = PlacePageSlot(full = false, sheet = { _ -> Text("Café Yucca's page") }, panel = { Text("Café Yucca's page") }),
         )
         compose.onNodeWithText("Café Yucca's page").assertExists()
         compose.onNodeWithText("Search this area").assertDoesNotExist()

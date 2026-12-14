@@ -125,12 +125,15 @@ class PlaceDetailsWhileLoadingTest {
 
     @Test
     fun withNoCardYetTheCoordinatesWaitForItAndShowOnceItHasAnswered() {
+        // While the card loads, the line under the header has them; Details waits for the card.
         show(PlacePageState(place = place, loading = setOf(PlacePart.Card)))
-        assertEquals(false, coordinatesShown())
+        assertEquals(true, coordinatesShown())
+        compose.onNodeWithText("Details").assertDoesNotExist()
 
         // Pinakes has no card for the place: the Details section shows the coordinates alone.
         shown = PlacePageState(place = place, loading = emptySet())
         compose.waitForIdle()
+        compose.onNodeWithText("Details").assertExists()
         assertEquals(true, coordinatesShown())
     }
 
