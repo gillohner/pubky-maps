@@ -110,6 +110,20 @@ wait_for "coffee" 5 > /dev/null || fail "the coffee tag is missing"
 sleep 3
 screenshot place-half
 check_alive "place page"
+# The map stays where it is when the sheet settles at another stop: the app moves the camera only to
+# show a place, never because a sheet came to rest (redesign review, Low 5). Dragged from half down
+# to the lowest stop, the map above where half's top and the controls riding on it were is the same.
+xy=$(wait_for "Drag handle" 5) || fail "no handle on the place sheet"
+read -r hx hy <<< "$xy"
+adb shell input swipe "$hx" "$hy" "$hx" $((hy + 600)) 1200  # not tap_to: a slow drag, no tap
+sleep 3
+wait_gone "More" 5 || fail "a slow drag from half did not lower the sheet to its lowest stop"
+screenshot place-lowest
+same=$(python3 -I "$here/png_same.py" "$out/place-half.png" "$out/place-lowest.png" 0.05 0.12 0.95 0.4) ||
+    fail "png_same could not compare place-half.png and place-lowest.png"
+echo "the map above the sheet is $same the same after it settled lower"
+python3 -I -c "import sys; sys.exit(float(sys.argv[1]) < 0.9)" "$same" ||
+    fail "the map moved when the sheet settled at its lowest stop ($same of it the same)"
 
 xy=$(wait_for "Directions" 10) || fail "no Directions on the place page"
 adb shell input tap $xy  # not tap_to: a second tap would ask for the route again, and place_routes.py counts them

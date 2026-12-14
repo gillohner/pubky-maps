@@ -229,7 +229,11 @@ and in the list, a badge and a row each opening their place, crowded badges givi
 ### Place page (`scripts/ci/emulator-place.sh`)
 
 Against recorded Pinakes and Nexus answers and a fixture Valhalla: the place page, directions,
-steps, the swap, a dropped pin, Start here, and guidance with rerouting as the GPS moves.
+steps, the swap, a dropped pin, Start here, and guidance with rerouting as the GPS moves. The place
+sheet is found by its handle ("Drag handle"); its stop is told by what it shows, as uiautomator
+does not read a state description: More only over the lowest stop, my location riding on it only
+under the top. A slow drag from half to the lowest stop leaves the map above the sheet where it was
+(`png_same.py` on the two screenshots, at least 90 % alike).
 
 ### Pubky places (`scripts/ci/emulator-pubky-pois.sh`)
 

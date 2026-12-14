@@ -8,35 +8,36 @@ a ride a friend sent, a route planned on a website, the places of a trip.
 - Open a `.gpx` file from a file manager, a browser's downloads or a messenger, and pick Pubky Maps.
 - Share a GPX file to Pubky Maps from another app's Share menu.
 - See the track's name, its length, when a recorded track started and how long it took, how far it
-  climbs and descends and its elevation profile in its card; tap **X** (TalkBack: "Close track", "Close waypoints" for a file of waypoints only) or
-  Back to close it.
+  climbs and descends and its elevation profile in its sheet; drag the sheet down or press Back to
+  close it (beside the map on a wide screen: **X**, which TalkBack calls "Close track", "Close
+  waypoints" for a file of waypoints only).
 - Touch or drag along the elevation profile (with TalkBack: swipe up or down on it) to see where
   that point of the track is on the map, how far along it is and how high. The map follows the
   point when it leaves the view.
 - Tap a waypoint to open its page: its name and description from the file, its coordinates,
   Directions, Bookmark. A waypoint that is an OpenStreetMap place (each place of a Collection shared
   from Pubky Maps) opens that place's page, with its details, Tags and Posts.
-- Tap **Directions to start** on the track's card to get a route to where the track begins.
-- Tap the file icon beside **X** on the track's card (TalkBack: "Share track as GPX file", "Share
+- Tap **Directions to start** on the track's sheet to get a route to where the track begins.
+- Tap the file icon beside **Directions to start** (TalkBack: "Share track as GPX file", "Share
   waypoints as GPX file") to send the file on: to a friend, or to an app that leads you along it
   (OsmAnd, Komoot, a watch's app).
 
 ## How a track opens
 
 - The map comes forward from any page. Once the file has a track or a waypoint, search and the open
-  place close and the map fits the whole track and its waypoints above its card, once per file opened. Coming back from Settings keeps where you moved the
+  place close and the map fits the whole track and its waypoints above its sheet, once per file opened. Coming back from Settings keeps where you moved the
   map; the same file opened again fits it again. A file opened after the phone stopped the app in
   the background is fitted too, also when the app comes back on another page.
 - A file opened during navigation, or while you pick an area for offline maps, waits: navigation
   keeps running and the map keeps following you (or the area you frame). Once you end navigation or
-  close the area picker, the place you were going to closes, the track's card shows and the map fits
+  close the area picker, the place you were going to closes, the track's sheet shows and the map fits
   the track. A link, a Bookmarks place or an area from Offline maps you open in the meantime ends
-  navigation as usual and stays open; the track's card shows once you close it, and the map does not
+  navigation as usual and stays open; the track's sheet shows once you close it, and the map does not
   move to the track.
-- The fit leaves out the card as tall as it is (a long name on two lines, a large font) with my
-  location and the credits over it. On a low screen (a phone on its side, a small phone at a large
-  font) the track keeps at least 240 dp of the map, or half of it on a map lower than 480 dp, and the
-  card may cover its lower end.
+- The fit leaves out the sheet as tall as it is where it rests (a long name on two lines, a large
+  font) with my location and the credits over it. On a small phone at a large font the track keeps
+  at least 240 dp of the map, or half of it on a map lower than 480 dp, and the sheet may cover its
+  lower end. On a wide screen the track is in the side panel and the fit leaves the panel's side.
 - The track is a purple line with a darker edge, under a route's blue line and under every pin. Its
   parts (each recorded segment, each route of the file) are drawn apart; the gaps between them are
   no length.
@@ -64,48 +65,49 @@ a ride a friend sent, a route planned on a website, the places of a trip.
 - **Directions to start** opens the first point of the file's first track or route as a page of its
   own (the track's name, "Track start" where a place's kind goes, asked of no server, as a waypoint's)
   and asks for a route there from your location or the start you chose, as Directions on that page
-  would. Closing the page brings the track's card back. A file of waypoints only has no such button.
-- The card shows the track's name, its length ("Track · 12 km", "in 3 parts" when it has more than
+  would. Closing the page brings the track's sheet back. A file of waypoints only has no such button.
+- The sheet shows at its lowest stop the track's name and one line: its length ("Track · 12 km", "in 3 parts" when it has more than
   one), how long it took when the file has its times ("3 h 20 min"; TalkBack says "3 hours 20
   minutes"), how far it goes up and down when the file has its heights ("↑ 450 m ↓ 430 m"; TalkBack says
   "450 m up, 430 m down"), its waypoints ("· 4 waypoints"; "4 waypoints" alone for a file of waypoints only;
   "1000 of 1234 waypoints shown" for a file of more than the map shows) and "From a
-  GPX file". When the card says how long a track took, the start goes in front of that last line
+  GPX file" under the profile at half. When the sheet says how long a track took, the start goes in front of that last line
   ("29 Nov 2026, 09:12 · From a GPX file"): the first time of its first part, in the phone's time
   zone. The name is the file's own (`metadata/name`), else its first track's or route's, else
   the file's name without `.gpx`, else "Track" ("Waypoints" for a file of waypoints only).
-- Under the climb, the elevation profile: how high the track is from its start (left) to its end
+- At half (the sheet's other stop, half the screen or as high as its content), under the climb, the
+  elevation profile: how high the track is from its start (left) to its end
   (right), a purple line filled below, between its lowest height (bottom line) and its highest (top
   line), both named at its right ("869 m", "408 m"). TalkBack reads it as "Elevation profile, lowest
-  408 m, highest 869 m". It shows when the card names a climb and the track has a length; the parts are drawn one after the
+  408 m, highest 869 m". It shows when the sheet names a climb and the track has a length; the parts are drawn one after the
   other, as the gaps between them are no length.
 - A touch on the profile marks that point: a line across the chart with a dot on the profile, how
   far along the track it is and how high at the chart's top, on the side away from the mark ("2.4 km ·
   729 m"), and a white dot ringed in purple on the track's line on the map. A drag runs the mark
   along the track; a finger past either end of the chart marks that end. The mark stays when the
-  finger lifts or the phone turns, and goes with the card: a place, a search or directions opened over the track, Close
+  finger lifts or the phone turns, and goes with the sheet: a place, a search or directions opened over the track, Close
   or another file. TalkBack reads it after the chart's heights: "At 2.4 km, 729 m". The distance
   counts no gaps between the track's parts, as its length.
-- When the mark leaves the map in view (under the search bar, under the card or off the screen, on
+- When the mark leaves the map in view (under the search bar, under the sheet or off the screen, on
   a map zoomed into the track), the map pans, its zoom kept, so the mark is in the middle of the map
-  above the card again, and again each time a longer drag takes it out. While the map moves (a
+  above the sheet again, and again each time a longer drag takes it out. While the map moves (a
   track's fit, a fling) the mark waits for it to stop. A finger on the map stops the pan where it
   is; the mark's next move out of view pans again. A mark the phone kept over a turn does not move
   the map, and panning the map away from the mark leaves it there until the mark moves.
 - With TalkBack, the profile is a slider: swipe up or down on it to move the mark a twentieth of the
   track forward or back; before the first mark it reads "No point marked", and the first swipe up
   marks a twentieth along.
-- A place you tap, a search or directions show over the track; the track's card comes back when they
+- A place you tap, a search or directions show over the track; the track's sheet comes back when they
   close. The line stays until you close the track or open another file.
 - The track stays on the phone until you close it or open another file: after the app was closed
-  (by you or by the phone) it shows again with its card, and the map stays where you left it. A file
+  (by you or by the phone) it shows again with its sheet, and the map stays where you left it. A file
   opened as the app starts shows instead; one that shows nothing leaves the kept track. The track is
   never sent anywhere unless you share it, and is not in an Android backup.
 
 ## How a track is shared
 
 - Share hands over the GPX file as it came, all of it: also what the map does not show (times,
-  extensions, waypoints past the first 1,000). It is named after the card's title (`Uetliberg.gpx`;
+  extensions, waypoints past the first 1,000). It is named after the sheet's title (`Uetliberg.gpx`;
   characters file systems refuse become "-") and goes through the phone's share sheet, as a route's
   GPX does.
 - The file is read as UTF-8, as nearly every GPX is written, and shared as UTF-8: in a file of another
@@ -120,7 +122,7 @@ a ride a friend sent, a route planned on a website, the places of a trip.
 
 - The points of tracks (`trk`, `trkseg`, `trkpt`) and routes (`rte`, `rtept`) of GPX 1.0 and 1.1,
   and the file's waypoints (`wpt`) with their names and descriptions, the first 1,000 of them (the
-  card counts the rest), and
+  sheet counts the rest), and
   the first of a waypoint's links (GPX 1.1 `link href`, GPX 1.0 `url`) that is an OpenStreetMap
   place's address. Waypoints' heights and times, symbols, other links and extensions are not read.
 - The climb comes from the points' heights (`ele`, the first of each point, between -500 and
@@ -157,8 +159,8 @@ a ride a friend sent, a route planned on a website, the places of a trip.
 ## Code
 
 - `shared/src/commonMain/kotlin/to/pubky/maps/tracks/`: `Gpx.kt` (the reader), `TrackFiles.kt` (the
-  track shown, its messages), `KeptTrack.kt` (the track kept on the phone), `TrackCard.kt`,
-  `ElevationChart.kt` (the card's elevation profile), `ProfileMark.kt` (the point a touch on it marks).
+  track shown, its messages), `KeptTrack.kt` (the track kept on the phone), `TrackCard.kt` (its sheet and panel),
+  `ElevationChart.kt` (the sheet's elevation profile), `ProfileMark.kt` (the point a touch on it marks).
 - `shared/src/commonMain/kotlin/to/pubky/maps/map/TrackLine.kt`: the line on the map, its fit and the
   profile's mark on it, kept in view;
   `TrackWaypoints.kt`: the waypoints' badges, the page a tap opens and the track's start.

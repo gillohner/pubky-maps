@@ -18,8 +18,47 @@ on Pubky. It opens from search, from the map, and from links of other apps.
 
 ## Layout
 
-On a phone the page is a sheet over the map with three heights: header only, half the screen, or
-the whole screen. On a wide screen it is a panel beside the map.
+On a phone the page is a sheet over the map (`ui/MapSheet.kt`, the one sheet of the map) with three
+stops:
+
+| Stop | What shows |
+| --- | --- |
+| Lowest | The handle, the name (two lines at most), one line ("Café · 790 m · Open · Closes 18:00", the hours in green when open and red when closed), and **Directions** (filled, with its word) and Bookmark. About 160 dp over the navigation bar |
+| Half | Half the room under the search bar: Share and **More** join the actions, then the page |
+| Full | Its top under the search bar, or the end of a shorter page: the whole page scrolls |
+
+- A place tapped on the map opens at the lowest stop, a search result or a link's place at half.
+  The sheet rises from the bottom edge with the sheet spring (`Motion.sheet()`, about 400 ms, the
+  one spring that overshoots, about 1.5 %); the place's pin on the map grows from nothing to its
+  size in 250 ms meanwhile.
+- The handle, the header and the page drag it. Let go, it goes to the nearest stop, or after a
+  flick of 400 dp/s or faster to the next stop in the flick's direction, never past it; the spring
+  starts at the finger's speed. A tap on the handle steps lowest → half → full → half. The page
+  drags it before it scrolls: up until the sheet is at its top, down once the page is at its start.
+- Dragged down from the lowest stop, the sheet slides off and the place closes. Back does the same.
+  A phone's sheet has no Close button.
+- A stop whose height changes (the hours come, the route arrives) is moved to, not jumped to. A
+  stop less than 24 dp under the next is left out, and the top stop is never higher than the page.
+  While the card loads, the top stop is the whole room, so half does not move when it comes.
+- The page's content fades in over the sheet's first 64 dp.
+- Opening a route's steps raises the sheet to its top; a step tapped there lowers it to its lowest
+  stop, where the route card shows the step.
+- My location and the credits ride on the sheet's top edge (see [Map](map.md#when-the-controls-fade-and-hide)).
+
+Without a signed-in account there is no Bookmark: the lowest stop has Directions alone, and a place
+with neither Directions nor Bookmark has Share there.
+
+On a wide screen (600 dp or wider) the page is one side panel at the start of the map, 360 dp wide
+under 840 dp and 400 dp from there, with the corner of a sheet. Its header (the name, Close, the line
+and every action) stays at its top while the page under it scrolls; the panel is as high as the page,
+at most down to 16 dp over the bottom edge.
+
+With TalkBack the sheet is a pane titled with the place's name. Its handle is "Drag handle" and says
+the sheet's state ("Collapsed", "Half open" or "Open"); its actions are Expand, Collapse and Close.
+A link still being read opens the same sheet at its lowest stop with grey bars where the name, the
+line and the actions come: the pane is "Opening the link…" and the bars say "Loading…" once.
+
+With Android's animations removed the sheet stands at each stop on the frame after it is asked for.
 
 ### Keeping the place in view
 
@@ -28,20 +67,24 @@ the whole screen. On a wide screen it is a panel beside the map.
   while the page loads, once its growing header covers it. It does not move after you moved the map
   or the sheet.
 - A search result or a link's place goes there in one move as its page opens.
+- The map left in view is measured from where the sheet rests (the stop it goes to), and changes
+  when the sheet settles, not on each frame of a drag. A sheet that settles at another stop moves
+  nothing on the map: the camera moves only to show a place.
 
 ## What the page shows
 
-1. The name, what the place is, the distance and the address (else its district and town), and for a
-   link the app it came from ("From a Google Maps link"). A point's coordinates are not repeated
-   there: they are listed once, under Details, where a tap copies them. While the Pinakes card
-   loads (Details waits for it), that line shows the coordinates of a place with no address yet
-   (unless its name is them); once the card is in, or has failed, they move to Details and the
-   card's address, if it has one, takes their place. Under it, whether the place is open now
-   ("Open · Closes 18:00"); while the card of an OpenStreetMap place loads, a grey bar holds that
-   line, so the actions do not move up when the hours come. A card with no hours takes the bar
+1. The name, and one line: what the place is, the distance, and whether it is open now ("Open ·
+   Closes 18:00"). While the card of an OpenStreetMap place loads, a grey bar holds the hours'
+   place on that line, so it does not grow when they come. A card with no hours takes the bar
    away. Places that have no hours hold no bar: a stop, a town or district, a street, an address,
-   a building, or a natural feature (a peak, a pass, a lake, a river, a forest).
-2. The actions (see below).
+   a building, or a natural feature (a peak, a pass, a lake, a river, a forest). A point's
+   coordinates are listed once, under Details, where a tap copies them. While the Pinakes card
+   loads (Details waits for it), the line under the actions shows the coordinates of a place with
+   no address yet (unless its name is them); once the card is in, or has failed, they move to
+   Details and the card's address, if it has one, takes their place.
+2. The actions (see below), then the address (else its district and town, and for a link the app
+   it came from; a long press copies the address), the offline note, and "Directions to other
+   places start here." while the place is the chosen start.
 3. At a public transport stop, its next [departures](departures.md).
 4. The Pinakes card's photo and text, with their credits. An OpenStreetMap place nobody on Pubky
    has referenced yet has no card in Pinakes: the page then asks Pinakes to read its OpenStreetMap
@@ -70,7 +113,15 @@ the whole screen. On a wide screen it is a panel beside the map.
 10. [Street-level photos](street-level-photos.md), after "Also on".
 11. **Report a map problem**, at the end.
 
-Each part loads on its own and is hidden while it has nothing.
+Each part loads on its own. While it loads, static grey bars of its shape stand in its place (the
+card's photo, text and details; the Tags; the Photos and Posts; the Collections), and they
+cross-fade to it when it comes; a part that comes with nothing leaves. Section titles are
+`titleMedium`, without dividers.
+
+Signed in, the Tags, Photos, Posts and Collections that have nothing give way to one **Add** row
+once every part has answered: a button for each (Tag, Photo, Post, Collection). What waits to be
+sent (a Tag, a Post, a collection) has a clock; one line under the actions says what the clock
+means ("Waiting for a connection"), and TalkBack reads the clock as "Not sent yet".
 
 With TalkBack, a tap on the opening hours says "Show the week" or "Hide the week" and the row says
 "Expanded" or "Collapsed". The phone, website and email rows say "Call", "Open the website" and
@@ -81,13 +132,15 @@ licence", or "Open the source" when it has no licence page.
 ### Actions
 
 The page has Directions, Start here, Share and Open in. Open in lists the apps switched on in
-Settings, installed ones first. For writes, Bookmark comes between Directions and Start here, and
-Tag, Post and Add to collection come after Start here.
+Settings, installed ones first. For writes, Bookmark comes after Directions, and Tag, Post and Add
+to collection after Start here.
 
-| Screen | How the actions show |
-| --- | --- |
-| Phone | One row of icon buttons (Directions filled). Each says its words on a long press and to TalkBack. The ones that do not fit go under More. |
-| Wide screen, beside the map | Labelled buttons on at most two lines. The rest go under a labelled More. |
+One line of actions, on a phone and beside the map alike: **Directions** as a filled button with
+its word, Bookmark as an icon (filled while the place is bookmarked; the change cross-fades), then
+Share and More. More holds every other action by its words: Start here, Tag, Post, Add to
+collection, and "Open in" each app. On a phone Share and More fade in once the sheet is over its
+lowest stop, so the lowest stop has three tap targets: the handle, Directions and Bookmark. Each
+icon says its words on a long press and to TalkBack.
 
 ## The page offline
 
@@ -132,11 +185,14 @@ by `scripts/place/record-fixtures.py`).
 Paths are under `shared/src/commonMain/kotlin/to/pubky/maps/`.
 
 - `place/PlacePageController.kt`, `place/PlacePage.kt`, `place/PlaceSheet.kt`: loading and layout.
+- `ui/MapSheet.kt`, `ui/SheetStops.kt`: the sheet, its stops and its rules; `ui/SidePanel.kt`: the
+  panel beside the map; `ui/Skeleton.kt`: the grey bars.
 - `place/PlaceActionRow.kt`: the actions.
 - `place/PlaceCache.kt`: the kept copy.
 - `place/OpeningHours.kt`, `place/OsmDetails.kt`: details and opening hours.
 - `place/PlaceClock.kt`: the time at a place, for its opening hours.
-- `map/KeepInView.kt`, `map/ShowPlace.kt`, `map/DroppedPin.kt`: moving the map, dropped pins.
+- `map/KeepInView.kt`, `map/ShowPlace.kt`, `map/DroppedPin.kt`, `map/PlacePin.kt`: moving the map,
+  dropped pins, the open place's pin.
 
 ## Decisions
 

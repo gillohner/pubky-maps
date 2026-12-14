@@ -4,10 +4,11 @@ Status: Draft.
 
 This is the spec for the redesign of Pubky Maps. It is built in seven slices, one pull request
 each, in the order of [Slices](#slices). Each slice moves the behaviour it builds into the matching
-`docs/features/*.md`; this file then keeps only what is still to build. The first two slices are
+`docs/features/*.md`; this file then keeps only what is still to build. The first three slices are
 built: the tokens are in [Look and motion](../features/theme.md), the frame timing in
-[Frame timing in CI](../development.md#frame-timing-in-ci), and the map's controls, their fades,
-the map alone, the credits chip and the camera moves in [Map](../features/map.md#controls).
+[Frame timing in CI](../development.md#frame-timing-in-ci), the map's controls, their fades,
+the map alone, the credits chip and the camera moves in [Map](../features/map.md#controls), and the
+one sheet with the place page on it in [Place pages](../features/places.md#layout).
 
 Paths are under `shared/src/commonMain/kotlin/to/pubky/maps/` unless they start with another folder.
 Sizes are in dp, on a phone in portrait (412 x 915) unless a wide screen is named. A wide screen is
@@ -87,7 +88,9 @@ bottom sheets at most 640 wide, centred, on every screen.
 ## Bottom sheets
 
 One component, `ui/MapSheet.kt`, for every sheet on a phone: results, place, route, track, layers,
-Map data and the offline sheet.
+Map data and the offline sheet. Built in slice 3, with the place, track, Layers and Map data sheets
+on it ([Place pages](../features/places.md#layout)); the results sheet moves onto it in slice 4 and
+the route sheet comes with slice 5. What follows is what they take from it.
 
 ### Heights
 
@@ -120,17 +123,23 @@ Map data and the offline sheet.
 
 ### The map under a sheet
 
-- `MaplibreMap`'s `viewportInsets` follow the sheet up to half height, and the side panel's width,
-  so "the middle of the map" is the middle of what you see. Above half they stay at half.
-- The insets change when the sheet settles, not on each frame of a drag.
+- The map left in view is measured from where the sheet rests (the stop it goes to), beside the
+  side panel on a wide screen, and the app's camera moves (a place, a fit, a step) put "the middle
+  of the map" in its middle. Built in slice 3 without `MaplibreMap`'s `viewportInsets`: maplibre-compose
+  0.20 applies new insets as a jump that keeps the camera's centre, so the map would shift by half the
+  change at each settle (see the decision in [UI and UX](../decisions/ui-ux.md#sheets-and-pages)).
+- The room changes when the sheet settles, not on each frame of a drag, and a sheet that settles
+  moves nothing on the map; an emulator check compares the map above the sheet before and after.
 - A place opened from the map is moved only when the sheet would cover it; a search result or a
   link's place goes to the middle of the map left in view (as today).
 
 ### A sheet with TalkBack
 
-The handle says its state ("Collapsed", "Half open", "Open") and has the actions Expand, Collapse
-and Close. A sheet is a pane with the place's name or "Search results" as its title, so TalkBack
-announces it when it opens.
+The handle ("Drag handle") says its state ("Collapsed", "Half open", "Open") and has the actions
+Expand, Collapse and Close. A sheet is a pane with the place's name or "Search results" as its
+title, so TalkBack announces it when it opens. While something loads, its grey bars say "Loading…"
+once, on their container; a sheet whose title is not known yet (a link being read) is titled by
+what it does ("Opening the link…").
 
 ## Tokens
 
@@ -162,7 +171,9 @@ and `sheet()` (400 ms, the one that overshoots). Spatial springs move and size t
 springs fade and tint them. Each slice builds its rows of this table. Built in slice 2 (see
 [Map](../features/map.md#motion)): the buttons' fade while you move the map, the map alone, the
 compass (the app's own round button, so it stands in the buttons' column) and the scale bar, the
-three camera moves, My location's icon, and the Layers panel's slide.
+three camera moves, My location's icon, and the Layers panel's slide. Built in slice 3 (see
+[Place pages](../features/places.md#layout)): the sheet opening and settling, a map pin becoming the
+place sheet, Bookmark's icon changing in place, and the loading parts' cross-fade.
 
 ### Transitions
 
@@ -391,26 +402,16 @@ to say.
 
 ### 3. Place sheet
 
-Files: new `ui/MapSheet.kt`, `place/PlaceSheet.kt`, `place/PlaceSheetState.kt`,
-`place/PlacePage.kt`, `place/PlaceActionRow.kt`, `place/PlaceCard.kt` (the place card goes: one
-design for a place; "Opening the link…" becomes the sheet's skeleton), `tracks/TrackCard.kt` and
-`map/MapLayers.kt` and `map/MapData.kt` (onto `MapSheet`), `map/KeepInView.kt`, `map/ShowPlace.kt`,
-`map/PlacePin.kt`, `map/DroppedPin.kt`.
-
-- Before: 10 tap targets at the lowest height; the sheet appears in one frame; drag does not close
-  it. After: [Heights](#heights) and [Drag, fling and spring](#drag-fling-and-spring).
-- Before: up to 10 section titles at 22 sp with dividers; empty Tags, Photos, Posts and Collections
-  sections always shown when signed in. After: `titleMedium` titles, no dividers, and one
-  **Add** row in place of the empty sections.
-- Before: parts pop in and push the page down. After: skeletons for every part that loads.
-- Before: sync state told four ways. After: one clock icon on what waits, explained once.
-- The map follows the sheet through `viewportInsets`; the pin scales in.
-- Wide screens: the side panel becomes one container (new `ui/SidePanel.kt`, 360 or 400 wide)
-  with the place page's header kept at its top. Slice 4 moves search and results into it, slice 5
-  route planning.
-
-Checks: unit tests for the stops, the fling rule and close-by-drag. A test for the handle's
-TalkBack actions. Benchmark `placeSheet`. Tap targets at the lowest height: 3.
+Built ([Place pages](../features/places.md#layout)): `ui/MapSheet.kt` on `AnchoredDraggableState`
+with its stops, spring, fling rule, close by a drag and the handle's TalkBack actions; the place
+sheet's lowest stop with 3 tap targets (handle, Directions, Bookmark; 10 before, counted by
+`PlaceIconActionsTest`), Share and More over it; `titleMedium` section titles without dividers, one
+**Add** row, grey bars for every part that loads, one clock; the place card gone, a link read in
+the same sheet with grey bars; the track, Layers and Map data on the sheet; one side panel
+(`ui/SidePanel.kt`, 360 or 400 wide) with the header at its top; the pin growing in. Two details
+changed while building it, each with its decision line: the map's camera takes no `viewportInsets`
+(see [The map under a sheet](#the-map-under-a-sheet)), and a signed-out place has Directions alone
+at the lowest stop.
 
 ### 4. Search
 
@@ -528,7 +529,7 @@ Baseline on CI's emulator (API 35, software GPU), three runs of one commit befor
 | --- | --- | --- | --- | --- |
 | `mapPan` | 6 swipes over the idle map, a pinch out and in | 2 | 99.8 / 157.2 / 198.1 | 13.5 / 24.8 |
 | `mapAlone` | 6 taps on the empty map | 2 | new in slice 2: no path before it (a tap on the empty map did nothing) | |
-| `placeSheet` | Open a place; drag lowest → half → full → lowest; close | 3 | 77.2 / 125.6 / 347.3 | 20.2 / 38.7 |
+| `placeSheet` | Open a place at half; drag to lowest, half, full, half, lowest; drag down to close | 3 | 77.2 / 125.6 / 347.3 | 20.2 / 38.7 |
 | `searchOpen` | Tap search, type "kunsthaus", wait for results, drag the sheet, Back | 4 | 108.9 / 167.3 / 439.8 | 23.0 / 208.2 |
 | `routePlan` | Directions on a place, each mode, the steps, Start, 10 s of a replayed drive, End | 5 | 97.9 / 171.9 / 462.3 | 18.4 / 163.8 |
 | `settingsLists` | Settings, scroll, Offline maps, Back, Back | 6 | 28.9 / 130.0 / 231.2 | 7.6 / 78.8 |
