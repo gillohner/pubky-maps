@@ -78,9 +78,7 @@ profile saves and how many of the ten starts were read from their traces
 (`scripts/ci/startup_benchmark.py`); the results are the `startup-benchmark` artifact, the test's
 logcat the `measure-reports` artifact. The job fails when Macrobenchmark left a start out (its trace
 holds no fully drawn), after writing the summary. Each start is traced in `StartupTraceConfig.kt`:
-Macrobenchmark's own config without its `track_event` source, which app processes serve; with it, a
-trace on the emulator waited 30 s for a source to start every other start, `perfetto` gave up and
-the trace ended before the map had drawn.
+Macrobenchmark's own config without its `track_event` source, which app processes serve.
 The emulator draws with a software GPU and the tiles come over the network, so these are slower than
 a phone and only comparable with each other; nothing fails on a slow start (the emulator smoke test
 holds the start-time budget). The profile run fails when the APK ships no Baseline Profile. The trace

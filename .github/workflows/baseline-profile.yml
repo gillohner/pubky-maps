@@ -139,6 +139,7 @@ jobs:
           script: ${{ matrix.run }}
       # The table goes to the summary also when the step fails because a start was left out.
       - name: startup times
+        id: startup
         if: matrix.job == 'measure'
         run: |
           status=0
@@ -146,7 +147,7 @@ jobs:
           cat startup.md
           { echo "### Cold start on the CI emulator (API 35, software GPU)"; echo; cat startup.md; } >> "$GITHUB_STEP_SUMMARY"
           exit "$status"
-      - if: ${{ !cancelled() && matrix.job == 'measure' }}
+      - if: ${{ !cancelled() && steps.startup.outcome != 'skipped' && matrix.job == 'measure' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: startup-benchmark
