@@ -14,7 +14,7 @@ use url::Url;
 
 use crate::auth::{
     AuthRequest, FlowSpec, LoadedFlow, capabilities, client_id, flow_expired, load_flow, new_nonce,
-    now_secs, save_flow, x_callback,
+    now_secs, save_flow,
 };
 use crate::config::icann_client;
 use crate::core::{SignedIn, lock, signed_in};
@@ -361,19 +361,14 @@ impl SignIns {
             PubkyGrantAuthFlow::builder(&capabilities(typed_posts)?, spec.kind()?, client_id()?)
                 .relay(relay.clone())
                 .client(self.client.clone())
-                .x_callback(x_callback(&nonce))
+                .x_callback(spec.x_callback(&nonce))
                 .start()?;
         let state = flow
             .save_local()
             .ok_or_else(|| CoreError::internal("sign-in flow has no exportable key"))?;
         let saved = save_flow(state, &nonce, spec, relay_index, now_secs(), typed_posts)?;
         let loaded = load_flow(&saved)?;
-        let request = AuthRequest::new(
-            flow.authorization_url().to_string(),
-            nonce,
-            spec.flow_type(),
-            saved,
-        );
+        let request = AuthRequest::new(flow.authorization_url().to_string(), nonce, spec, saved);
         Ok(Arc::new(Flow::new(chain, flow, request, &loaded)))
     }
 
@@ -417,7 +412,7 @@ impl SignIns {
         let request = AuthRequest::new(
             loaded.flow.authorization_url.clone(),
             loaded.nonce.clone(),
-            loaded.spec.flow_type(),
+            &loaded.spec,
             Arc::clone(&state),
         );
         if lock(&self.finished).is_some() {
@@ -873,6 +868,87 @@ mod tests {
             Ok(Step::Switched { next }) => assert!(Arc::ptr_eq(&next, &switched)),
             _ => panic!("a stale poll learns about the switch"),
         }
+    }
+
+    /// The query keys of a sign-in link, each with its value decoded once.
+    fn link_params(link: &str) -> Vec<(String, String)> {
+        Url::parse(link)
+            .unwrap()
+            .query_pairs()
+            .map(|(k, v)| (k.into_owned(), v.into_owned()))
+            .collect()
+    }
+
+    #[test]
+    fn a_passport_sign_in_has_no_return_links_on_every_relay() {
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        let sign_ins = offline_sign_ins(
+            &runtime,
+            &[
+                "https://relay.example/inbox",
+                "https://relay2.example/inbox",
+            ],
+        );
+        let _context = runtime.enter();
+        let ring = sign_ins.start(FlowSpec::SignIn, false).unwrap();
+        assert!(!ring.for_passport());
+        let ring_keys: Vec<String> = link_params(&ring.authorization_url())
+            .into_iter()
+            .map(|(k, _)| k)
+            .collect();
+        assert!(
+            ring_keys.contains(&"x-success".to_string()),
+            "{ring_keys:?}"
+        );
+
+        let passport = sign_ins.start(FlowSpec::PassportSignIn, false).unwrap();
+        assert!(passport.for_passport());
+        assert_eq!(passport.flow_type(), crate::auth::AuthFlowType::SignIn);
+        let link = passport.authorization_url();
+        assert!(link.starts_with("pubkyauth://signin_grant?"), "{link}");
+        let params = link_params(&link);
+        let keys: Vec<&str> = params.iter().map(|(k, _)| k.as_str()).collect();
+        // Passport refuses return links that are not HTTPS, and any parameter it does not know.
+        for refused in ["x-success", "x-error", "x-cancel", "callback"] {
+            assert!(!keys.contains(&refused), "{refused} in {keys:?}");
+        }
+        let known = [
+            "relay", "secret", "caps", "x-source", "cid", "cpk", "af", "epk", "spk",
+        ];
+        assert!(keys.iter().all(|k| known.contains(k)), "{keys:?}");
+        for needed in ["relay", "secret", "caps", "cid", "cpk"] {
+            assert!(keys.contains(&needed), "{needed} missing in {keys:?}");
+        }
+        assert_eq!(value_of(&link, "x-source"), "Pubky Maps");
+        assert_eq!(value_of(&link, "cid"), crate::auth::CLIENT_ID);
+        assert!(value_of(&link, "relay").starts_with("https://relay.example/inbox"));
+
+        // Moved to the next relay, it is still Passport's, with a new link of the same kind.
+        let old = lock(&sign_ins.pending).clone().unwrap();
+        let worn = sign_ins
+            .restart(&old, RELAY_FAILURES_BEFORE_SWITCH - 1, false)
+            .unwrap();
+        let switched = match runtime.block_on(sign_ins.relay_failed(&worn, false)) {
+            Ok(Step::Switched { next }) => next,
+            _ => panic!("the fourth failure moves to the next relay"),
+        };
+        assert!(switched.request.for_passport());
+        let moved = switched.request.authorization_url();
+        assert!(!moved.contains("x-success"), "{moved}");
+        assert!(value_of(&moved, "relay").starts_with("https://relay2.example/inbox"));
+
+        // Picked up again after a process kill, it is still Passport's.
+        let state = switched.request.pending_state();
+        sign_ins.cancel();
+        assert!(sign_ins.resume(state).unwrap().for_passport());
+    }
+
+    fn value_of(link: &str, key: &str) -> String {
+        link_params(link)
+            .into_iter()
+            .find(|(k, _)| k == key)
+            .map(|(_, v)| v)
+            .unwrap()
     }
 
     #[test]

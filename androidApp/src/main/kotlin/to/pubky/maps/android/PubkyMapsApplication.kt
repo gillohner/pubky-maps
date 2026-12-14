@@ -21,6 +21,7 @@ import to.pubky.maps.account.SharedCore
 import to.pubky.maps.account.androidWebPagePlaces
 import to.pubky.maps.account.coreServersForTheRun
 import to.pubky.maps.account.createPubkyMapsCore
+import to.pubky.maps.account.passportOrigin
 import to.pubky.maps.android.crypto.Ed25519Verifier
 import to.pubky.maps.android.tracks.AndroidTrackReader
 import to.pubky.maps.android.update.startUpdater
@@ -250,10 +251,18 @@ class PubkyMapsApplication : Application() {
         val cacheDriver = accountCacheDriver(this)
         val webPages = androidWebPagePlaces(SqlNotPlacePages(cacheDriver)) { places.data }
         account =
-            startAccount(this, scope, serviceHealth, core, cacheDriver, webPages) {
+            startAccount(
+                context = this,
+                scope = scope,
+                health = serviceHealth,
+                core = core,
+                driver = cacheDriver,
+                webPages = webPages,
                 // Not read yet: off, so the sign-in asks for what it asked for before typed posts.
-                settingsRepository.settings.value?.typedPosts == true
-            }
+                typedPosts = { settingsRepository.settings.value?.typedPosts == true },
+                // Read at each tap; settings are read long before anyone reaches the Account page.
+                passportOrigin = { passportOrigin(settingsRepository.settings.value) },
+            )
         writes =
             androidWriteController(
                 context = this,

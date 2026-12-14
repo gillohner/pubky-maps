@@ -70,9 +70,10 @@ private const val LISTED_ITEMS = 50
 private val PageMargin = 16.dp
 
 /**
- * The account page: sign in with Pubky Ring, wait for its approval (Ring on this phone, or a QR code
- * for Ring on another one), and once signed in the user and what this phone has of their data.
- * [ringOnThisPhone] says whether an app here handles Ring's `pubkyauth://` links.
+ * The account page: sign in with Pubky Ring or Pubky Passport, wait for the approval (Ring on this
+ * phone, a QR code for Ring on another one, or Passport in a browser tab), and once signed in the user
+ * and what this phone has of their data. [ringOnThisPhone] says whether an app here handles Ring's
+ * `pubkyauth://` links; [browserMissing] that no browser took Passport's page.
  */
 @Composable
 fun AccountScreen(
@@ -93,6 +94,11 @@ fun AccountScreen(
      * the rows are then not tappable.
      */
     onOpenPlace: ((place: String) -> Unit)? = null,
+    /** Starts a sign-in that Pubky Passport approves, and opens Passport. */
+    onSignInWithPassport: () -> Unit = {},
+    /** Opens Passport's page again for the running sign-in's link. */
+    onOpenPassport: (String) -> Unit = {},
+    browserMissing: Boolean = false,
 ) {
     Scaffold(
         topBar = {
@@ -125,11 +131,29 @@ fun AccountScreen(
                     .padding(columnPadding),
             ) {
                 when (state) {
-                    AccountState.Loading -> Loading()
-                    is AccountState.SignedOut -> SignedOut(state, onSignIn, reason)
-                    is AccountState.SigningIn -> SigningIn(state, ringOnThisPhone, onOpenRing, onCancelSignIn)
-                    is AccountState.SignedIn -> SignedIn(state, onSignOut, placeLabel, onOpenPlace)
-                    is AccountState.Unavailable -> Paragraph(state.reason)
+                    AccountState.Loading -> {
+                        Loading()
+                    }
+
+                    is AccountState.SignedOut -> {
+                        SignedOut(state, onSignIn, onSignInWithPassport, reason)
+                    }
+
+                    is AccountState.SigningIn -> {
+                        if (state.signer == Signer.PubkyPassport) {
+                            SigningInWithPassport(state, browserMissing, onOpenPassport, onCancelSignIn)
+                        } else {
+                            SigningIn(state, ringOnThisPhone, onOpenRing, onCancelSignIn)
+                        }
+                    }
+
+                    is AccountState.SignedIn -> {
+                        SignedIn(state, onSignOut, placeLabel, onOpenPlace)
+                    }
+
+                    is AccountState.Unavailable -> {
+                        Paragraph(state.reason)
+                    }
                 }
             }
         }
@@ -152,6 +176,7 @@ private fun Loading() {
 private fun SignedOut(
     state: AccountState.SignedOut,
     onSignIn: () -> Unit,
+    onSignInWithPassport: () -> Unit,
     reason: String?,
 ) {
     Column(
@@ -163,8 +188,8 @@ private fun SignedOut(
         reason?.let { Text(it, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary) }
         Text("Sign in with Pubky", style = MaterialTheme.typography.headlineSmall)
         Text(
-            "Sign in to tag and bookmark places with your Pubky identity. Pubky Ring holds your keys and " +
-                "approves the sign-in; Pubky Maps never sees them.",
+            "Sign in to tag and bookmark places with your Pubky identity. Pubky Ring or Pubky Passport holds " +
+                "your keys and approves the sign-in; Pubky Maps never sees them.",
             style = MaterialTheme.typography.bodyLarge,
         )
         state.notice?.let {
@@ -176,6 +201,47 @@ private fun SignedOut(
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
+        // Shown whether Ring is on this phone or not: Passport needs only a browser.
+        OutlinedButton(onClick = onSignInWithPassport) { Text("Sign in with Pubky Passport") }
+        Text(
+            "Sign in with Google, no app needed.",
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+}
+
+/**
+ * A sign-in that Pubky Passport approves in a browser tab. Passport has no way back into the app (it
+ * takes only HTTPS return links), so the page says to come back, and the approval arrives through the
+ * relay while the page is in front.
+ */
+@Composable
+private fun SigningInWithPassport(
+    state: AccountState.SigningIn,
+    browserMissing: Boolean,
+    onOpenPassport: (String) -> Unit,
+    onCancel: () -> Unit,
+) {
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .padding(horizontal = PageMargin, vertical = Space.lg),
+        verticalArrangement = Arrangement.spacedBy(Space.lg),
+    ) {
+        Text("Approve in Pubky Passport", style = MaterialTheme.typography.headlineSmall)
+        Text(
+            when {
+                browserMissing -> "No browser on this phone opened Pubky Passport. Install or turn on a browser, then try again."
+                state.relayChanged -> "The sign-in moved to another relay. Open Pubky Passport again to approve it."
+                else -> "Approve the sign-in in Pubky Passport, then come back to Pubky Maps."
+            },
+            style = MaterialTheme.typography.bodyLarge,
+            color = if (browserMissing) MaterialTheme.colorScheme.error else Color.Unspecified,
+        )
+        Button(onClick = { onOpenPassport(state.link) }) { Text("Open Pubky Passport") }
+        Waiting("Waiting for your approval…")
+        OutlinedButton(onClick = onCancel) { Text("Cancel") }
     }
 }
 
@@ -476,7 +542,7 @@ fun AccountSettingsRow(
             }
 
             is AccountState.SigningIn -> {
-                "Signing in…" to "Waiting for Pubky Ring"
+                "Signing in…" to if (state.signer == Signer.PubkyPassport) "Waiting for Pubky Passport" else "Waiting for Pubky Ring"
             }
 
             AccountState.Loading -> {

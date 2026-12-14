@@ -39,6 +39,9 @@ Typed posts (experimental) come from the namespaced-posts fork of the specs, a s
   while the flow runs, so `resumeSignIn(state)` can pick it up after the process was killed.
   `cancelSignIn()` stops it. If an approval was already being exchanged, its result is
   handed out by the next `awaitSignIn`/`pollSignIn`, or revoked by the next `startSignIn`.
+  `startPassportSignIn(typedPosts)` starts a sign-in that Pubky Passport approves: its link has
+  no return links (`forPassport()` is true); open
+  `<passport>/authorize#d=<authorizationUrl(), URL-encoded once>` and await it the same way.
 - Session: `SignedIn.secret` is a `SecretValue`. Store `secret.expose()` in Keystore-backed
   storage and restore with `restoreSession(SecretValue(stored))`. If `currentSession()` is set
   but the app has no stored secret (its coroutine was cancelled just as the result arrived),

@@ -7,11 +7,14 @@ package to.pubky.maps.account
  */
 interface PubkyCore {
     /**
-     * Starts a Pubky Ring sign-in and returns its link. A running sign-in is replaced. With [typedPosts]
-     * (Settings > Experimental's switch is on) it also asks for the typed posts' folder; without it, it
-     * asks for exactly the set it asked for before typed posts existed.
+     * Starts a sign-in that [signer] approves and returns its link. A running sign-in is replaced. With
+     * [typedPosts] (Settings > Experimental's switch is on) it also asks for the typed posts' folder;
+     * without it, it asks for exactly the set it asked for before typed posts existed.
      */
-    fun startSignIn(typedPosts: Boolean): SignInLink
+    fun startSignIn(
+        typedPosts: Boolean,
+        signer: Signer = Signer.PubkyRing,
+    ): SignInLink
 
     /** Continues a sign-in after the process was killed, from [SignInLink.pendingState]. */
     fun resumeSignIn(pendingState: String): SignInLink
@@ -66,14 +69,28 @@ interface PubkyCore {
     fun mayBeMapPlace(target: String): Boolean
 }
 
+/** What approves a sign-in. */
+enum class Signer {
+    /** The Pubky Ring app, here (an intent) or on another device (a QR code); it sends the user back. */
+    PubkyRing,
+
+    /**
+     * Pubky Passport, the web signer, in a browser tab. Its link has no return links (Passport takes only
+     * HTTPS ones), so the user comes back by hand and the approval arrives through the relay as Ring's does.
+     */
+    PubkyPassport,
+}
+
 /**
- * A running sign-in. [url] is the `pubkyauth://` link for Ring and the QR code; it and
- * [pendingState] hold secrets of the flow, so neither is ever logged ([toString] hides them).
+ * A running sign-in. [url] is the `pubkyauth://` link for Ring and the QR code (Passport gets it inside
+ * its page's address); it and [pendingState] hold secrets of the flow, so neither is ever logged
+ * ([toString] hides them). [signer] is what approves it.
  */
 class SignInLink(
     val url: String,
     val nonce: String,
     val pendingState: String,
+    val signer: Signer = Signer.PubkyRing,
 ) {
     override fun toString(): String = "SignInLink(<redacted>)"
 }

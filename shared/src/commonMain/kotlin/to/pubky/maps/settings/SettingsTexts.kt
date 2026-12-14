@@ -23,6 +23,7 @@ internal val Service.title: String
             Service.Departures -> "Departures"
             Service.PkarrRelay -> "Finding homeservers"
             Service.AuthRelay -> "Sign-in relay"
+            Service.Passport -> "Pubky Passport"
             Service.ExperimentalNexus -> "Experimental Nexus"
         }
 
@@ -84,7 +85,12 @@ internal val Service.description: String
             }
 
             Service.AuthRelay -> {
-                "Carries your sign-in from Pubky Ring to this app."
+                "Carries your sign-in from Pubky Ring or Pubky Passport to this app."
+            }
+
+            Service.Passport -> {
+                "Opens in your browser to approve a sign-in without Pubky Ring. The first one opens; " +
+                    "each keeps its own identities."
             }
 
             Service.ExperimentalNexus -> {

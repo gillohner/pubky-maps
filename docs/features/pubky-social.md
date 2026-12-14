@@ -1,13 +1,14 @@
 # Pubky social
 
-Signed in with [Pubky Ring](https://github.com/pubky/pubky-ring), you can Bookmark, Tag and Post
+Signed in with [Pubky Ring](https://github.com/pubky/pubky-ring) or
+[Pubky Passport](https://passport.pubky.app), you can Bookmark, Tag and Post
 about places, add photos, and keep Collections of places. Everything is written to your own
 homeserver, except what you choose to keep on the phone only. Writes work offline and are sent
 later.
 
 ## What you can do
 
-- Sign in with Pubky Ring in Settings → Account, and sign out.
+- Sign in with Pubky Ring or Pubky Passport in Settings → Account, and sign out.
 - See your Profile name, Tags and Bookmarks on the Account page, also offline.
 - On a place page: Bookmark, Tag, Post, Add photo, Add to collection.
 - Open the **Bookmarks** screen from the search page: your Bookmarked places and your Collections.
@@ -19,6 +20,25 @@ later.
 
 The app opens Ring's `pubkyauth://` link, or shows it as a QR code when Ring is on another device.
 Ring sends you back with `pubkymaps://auth/…`.
+
+**Sign in with Pubky Passport** is under the Ring button, with or without Ring on the phone ("Sign in
+with Google, no app needed."). It opens Passport's page in a Custom Tab of the browser:
+`<Passport address>/authorize#d=<the link, URL-encoded once>`, the first address of the Pubky
+Passport server list. Passport keeps your identity in that browser's storage. You approve there,
+then come back to Pubky Maps; the page says "Approve in Pubky Passport" with **Open Pubky
+Passport** (opens the page again) and Cancel, and the approval arrives through the sign-in relay
+while the app is on the screen, as Ring's does.
+
+- Passport's link has no return links: Passport takes only HTTPS ones, so after approving it shows
+  its own "Authorization complete" and you go back to the app yourself.
+- When the sign-in moves to another relay, the page says to open Passport again (the link changed).
+- When no browser opens the page, the page says so.
+- Passport takes only an HTTPS sign-in relay without a port; with another one at the top of the
+  sign-in relay list, Passport refuses the request on its page.
+- "Sign in again" for [typed posts](typed-posts.md) starts a Pubky Ring sign-in; after a Passport
+  sign-in, Cancel on that page and tap Sign in with Pubky Passport.
+- Passport approves sign-ins only; it cannot create a Pubky identity on a homeserver through the app
+  (that happens in Passport, with Google).
 
 - Sign-in uses the Pkarr relay and sign-in relay server lists, from the next start after a change.
 - The app builds its Pubky client (with its Mainline DHT node) the first time something needs it: a
@@ -331,6 +351,8 @@ Paths are under `shared/src/commonMain/kotlin/to/pubky/maps/` unless they start 
 
 - `account/AccountController.kt`, `account/AccountLoader.kt`, `account/AccountScreen.kt`: sign-in,
   refresh and the Account page.
+- `account/PubkyPassport.kt`: Passport's page address for a sign-in link and the browser tab that
+  opens it (`PubkyPassport.android.kt`: a Custom Tab).
 - `account/WebPagePlaces.kt`, `account/AccountPlaces.kt`: web-page checks and naming places.
 - `write/WriteController.kt`, `write/PubkyWrites.kt`: writes and the outbox.
 - `write/TagPage.kt`, `write/PostPage.kt`, `write/PhotoPage.kt`, `write/ListPage.kt`: write pages.

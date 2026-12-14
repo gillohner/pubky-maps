@@ -62,17 +62,18 @@ sealed interface AccountState {
     ) : AccountState
 
     /**
-     * A sign-in waits for Pubky Ring. [link] is the `pubkyauth://` link (for Ring on this phone and
-     * the QR code); it holds a secret of the flow, so it is shown but never logged. [returned] once
-     * Ring sent the user back. [relayChanged] when the link changed because a relay failed (Ring on
-     * this phone must open the new one).
+     * A sign-in waits for [signer]'s approval. [link] is the `pubkyauth://` link (for Ring on this phone
+     * and the QR code, inside Passport's page address); it holds a secret of the flow, so it is shown but
+     * never logged. [returned] once Ring sent the user back (Passport never does). [relayChanged] when the
+     * link changed because a relay failed (the signer must open the new one).
      */
     data class SigningIn(
         val link: String,
         val returned: Boolean = false,
         val relayChanged: Boolean = false,
+        val signer: Signer = Signer.PubkyRing,
     ) : AccountState {
-        override fun toString(): String = "SigningIn(link=<redacted>, returned=$returned, relayChanged=$relayChanged)"
+        override fun toString(): String = "SigningIn(link=<redacted>, returned=$returned, relayChanged=$relayChanged, signer=$signer)"
     }
 
     /** Signed in. [cached] is what this phone has of the user's data; [refreshing] while it is read again. */
@@ -346,12 +347,16 @@ class AccountController(
             if (state.value is AccountState.SignedOut) builtCore()
         }
 
-    /** Starts a sign-in and returns its link, to open in Pubky Ring; null when it cannot start now. */
-    suspend fun signIn(): String? {
+    /**
+     * Starts a sign-in that [signer] approves and returns its link, to open in Pubky Ring or Pubky
+     * Passport; null when it cannot start now. While a sign-in for the same signer runs, its link; null while
+     * another signer's runs.
+     */
+    suspend fun signIn(signer: Signer = Signer.PubkyRing): String? {
         val result = CompletableDeferred<String?>()
         enqueue {
             try {
-                result.complete(startSignIn())
+                result.complete(startSignIn(signer))
             } finally {
                 result.complete(null)
             }
@@ -562,10 +567,11 @@ class AccountController(
         }
     }
 
-    private suspend fun startSignIn(): String? {
+    private suspend fun startSignIn(signer: Signer = Signer.PubkyRing): String? {
         when (val state = state.value) {
+            // Its own link, never one another signer could not take (Passport refuses Ring's).
             is AccountState.SigningIn -> {
-                return state.link
+                return state.link.takeIf { state.signer == signer }
             }
 
             !is AccountState.SignedOut -> {
@@ -580,7 +586,7 @@ class AccountController(
         revokeJob?.join()
         val started =
             try {
-                core.startSignIn(typedPosts())
+                core.startSignIn(typedPosts(), signer)
             } catch (e: CoreFailure) {
                 mutableState.value = AccountState.SignedOut(notice = "The sign-in could not start: ${e.reason}")
                 return null
@@ -595,7 +601,7 @@ class AccountController(
     ) {
         secrets.write(SecretStore.PENDING_SIGN_IN, started.pendingState)
         link = started
-        mutableState.value = AccountState.SigningIn(link = started.url, relayChanged = relayChanged)
+        mutableState.value = AccountState.SigningIn(link = started.url, relayChanged = relayChanged, signer = started.signer)
         waitForRing()
     }
 
