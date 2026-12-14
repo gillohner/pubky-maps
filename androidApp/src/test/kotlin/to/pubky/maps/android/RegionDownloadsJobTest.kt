@@ -1,5 +1,6 @@
 package to.pubky.maps.android
 
+import android.app.Application
 import android.app.job.JobInfo
 import android.app.job.JobScheduler
 import android.content.Context
@@ -19,6 +20,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowLooper
 import to.pubky.maps.offline.regions.DownloadPhase
 import to.pubky.maps.offline.regions.RegionDownload
@@ -31,6 +33,9 @@ import kotlin.time.Duration.Companion.milliseconds
  * the network they need, and gone when none waits.
  */
 @RunWith(RobolectricTestRunner::class)
+// A plain application: the app's own (PubkyMapsApplication) follows its own downloads from onCreate,
+// on another thread, and would schedule or cancel the same job while a test looks at it.
+@Config(application = Application::class)
 class RegionDownloadsJobTest {
     private val context = ApplicationProvider.getApplicationContext<Context>()
     private val jobs = context.getSystemService(JobScheduler::class.java)
