@@ -116,9 +116,9 @@ internal fun MapState.asCameraMap(): CameraMap =
  *
  * My location's move starts [following]: each new fix of the user's position moves the map along
  * ([follow]) until the user moves the map ([onGesture]), or the app moves it anywhere else. A move
- * the user's fingers cut short ends as if it had arrived (maplibre-compose resumes the move's caller
- * when the camera stops, with no word on why), so My location's move starts following only when no
- * gesture came during it.
+ * that a gesture or a newer move cut short ends as if it had arrived (maplibre-compose resumes the
+ * move's caller when the camera stops, with no word on why), so My location's move starts following
+ * only when nothing else took the camera during it.
  */
 @Stable
 class CameraMoves internal constructor(
@@ -128,8 +128,12 @@ class CameraMoves internal constructor(
     var following by mutableStateOf(false)
         private set
 
-    /** How many gestures moved the camera, to tell whether one came during a move. */
-    private var gestures = 0
+    /**
+     * How many moves took the camera away from where My location's move goes: gestures, and the
+     * app's moves to a place, a fit or a step, and guidance taking it. Not the zoom buttons, the
+     * compass or a follow move, which keep the map on the user.
+     */
+    private var takeovers = 0
 
     /** To [center] (at [zoom], or the zoom it has), eased or flown by how far it is ([cameraTrip]). */
     suspend fun toPlace(
@@ -137,6 +141,14 @@ class CameraMoves internal constructor(
         zoom: Double? = null,
     ) {
         following = false
+        takeovers++
+        moveTo(center, zoom)
+    }
+
+    private suspend fun moveTo(
+        center: Position,
+        zoom: Double?,
+    ) {
         val trip = cameraTrip(map.screenPoint(center), map.viewSize)
         map.animate(CameraUpdate(center = center, zoom = zoom), trip.animation)
     }
@@ -147,12 +159,14 @@ class CameraMoves internal constructor(
         fit: CameraFit,
     ) {
         following = false
+        takeovers++
         map.animateToBounds(bounds, fit, Motion.cameraToFit)
     }
 
     /** A small step from where the camera is: a cluster opened, a mark kept in view, the end of guidance. */
     suspend fun step(update: CameraUpdate) {
         following = false
+        takeovers++
         map.animate(update, Motion.cameraToPlace)
     }
 
@@ -162,14 +176,15 @@ class CameraMoves internal constructor(
     /** North up and flat, by the compass: around the middle, so the map still follows the user. */
     suspend fun northUp() = map.animate(CameraUpdate(bearing = 0.0, pitch = 0.0), Motion.cameraToPlace)
 
-    /** My location: to the user's [position] at [zoom], then following it, unless the user's fingers took the camera meanwhile. */
+    /** My location: to the user's [position] at [zoom], then following it, unless a gesture or another move took the camera meanwhile. */
     suspend fun toUser(
         position: Position,
         zoom: Double,
     ) {
-        val before = gestures
-        toPlace(position, zoom)
-        if (gestures == before && !map.movedByGesture) following = true
+        following = false
+        val mine = ++takeovers
+        moveTo(position, zoom)
+        if (takeovers == mine && !map.movedByGesture) following = true
     }
 
     /** The user's new [position] while [following]: the map moves along with it. */
@@ -180,12 +195,13 @@ class CameraMoves internal constructor(
 
     /** The user's fingers moved the map: it no longer follows. */
     fun onGesture() {
-        gestures++
+        takeovers++
         following = false
     }
 
     /** Guidance moves the camera itself, along the route: the map no longer follows for My location. */
     fun stopFollowing() {
+        takeovers++
         following = false
     }
 }

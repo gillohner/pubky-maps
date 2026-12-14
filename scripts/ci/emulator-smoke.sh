@@ -260,7 +260,9 @@ sys.exit(1)
 PY
 }
 # "photos" when Map data (opened from the credits chip) names Panoramax, "outage" when the map's line
-# says no Panoramax server answered; else fails. Leaves Map data closed again.
+# says no Panoramax server answered; returns 1 while neither shows yet. Leaves Map data closed again.
+# It runs in a command substitution, so it does not fail itself: it returns 2 when Back did not close
+# Map data, and the caller fails with that; a screen it could not read ends only this try (exit 1).
 street_photos_shown() {
     local dump xy
     dump=$(dump_ui street-photos) || exit 1
@@ -270,7 +272,7 @@ street_photos_shown() {
     wait_for "Report a map error" 10 > /dev/null || return 1
     dump=$(dump_ui map-data) || exit 1
     adb shell input keyevent KEYCODE_BACK
-    wait_for "Show my location" 10 > /dev/null || fail "Back did not close Map data"
+    wait_for "Show my location" 10 > /dev/null || return 2
     grep -q "Panoramax" "$dump" || return 1
     echo photos
 }
@@ -308,7 +310,10 @@ adb shell input tap $xy  # not tap_to: it closes the page
 switch_street_photos true
 shown=""
 for _ in $(seq 1 15); do
-    shown=$(street_photos_shown) && break
+    rc=0
+    shown=$(street_photos_shown) || rc=$?
+    ((rc == 0)) && break
+    ((rc == 2)) && fail "Back did not close Map data"
     sleep 2
 done
 case "$shown" in

@@ -33,8 +33,10 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.espresso.Espresso
 import com.github.takahirom.roborazzi.ExperimentalRoborazziApi
@@ -52,9 +54,11 @@ import org.robolectric.annotation.GraphicsMode
 import to.pubky.maps.config.ServerDefaults
 import to.pubky.maps.map.MapChromeState
 import to.pubky.maps.map.MapControlsUi
+import to.pubky.maps.map.MapDataUi
 import to.pubky.maps.map.MapLayersUi
 import to.pubky.maps.map.MapScreen
 import to.pubky.maps.map.MapSearch
+import to.pubky.maps.map.routeCredits
 import to.pubky.maps.search.SearchActions
 import to.pubky.maps.search.SearchState
 import to.pubky.maps.ui.PubkyMapsTheme
@@ -477,5 +481,48 @@ class MapChromeScreenshotTest {
     fun mapDataLargeFont() {
         RuntimeEnvironment.setFontScale(2f)
         mapData("map-data-large-font-phone-light")
+    }
+}
+
+/** Map data on a short window at the largest font: its rows scroll, so the last one, Report a map error, can be reached. */
+@RunWith(RobolectricTestRunner::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@Config(sdk = [36], qualifiers = "w800dp-h360dp-land-notnight-mdpi")
+class MapDataShortWindowTest {
+    @get:Rule
+    val compose = createAndroidComposeRule<ComponentActivity>()
+
+    @Test
+    fun atTheLargestFontInLandscapeReportAMapErrorCanBeReached() {
+        RuntimeEnvironment.setFontScale(2f)
+        val map =
+            ServerDefaults.lists
+                .mapStyles(darkTheme = false)
+                .first()
+                .attribution
+        compose.setContent {
+            PubkyMapsTheme {
+                MapScreen(
+                    attribution = map,
+                    mapUnavailable = false,
+                    onRetryMap = {},
+                    onMyLocation = {},
+                    onOpenSettings = {},
+                    search = MapSearch(SearchState(), recents = emptyList(), userLocation = null, actions = SearchActions()),
+                    mapData =
+                        MapDataUi(
+                            map = map,
+                            search = listOf(ServerDefaults.photon),
+                            routing = routeCredits(ServerDefaults.lists, null),
+                        ),
+                ) { Box(Modifier.fillMaxSize().background(Color.Gray)) }
+            }
+        }
+        compose.onNodeWithContentDescription("Map data", substring = true).performClick()
+        compose.waitForIdle()
+        val panelTop = compose.onNodeWithText("Map data").getUnclippedBoundsInRoot().top
+        assertTrue("the panel's title stays on the screen ($panelTop)", panelTop >= 0.dp)
+        compose.onNodeWithText("Report a map error").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("Routing: Valhalla by FOSSGIS").performScrollTo().assertIsDisplayed()
     }
 }

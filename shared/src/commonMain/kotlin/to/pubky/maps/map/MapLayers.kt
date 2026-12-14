@@ -17,10 +17,13 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.ListItem
@@ -81,7 +84,9 @@ internal fun MapLayersPanel(
  * A panel at the bottom of the map over a shaded map, with [title] and Close: the Layers and the Map
  * data panels. It slides up from the bottom edge while the shade fades in (and back), as [visible]
  * says; a tap on the shade, Close or Back closes it. Its width stops at Material's 640 dp for a
- * bottom sheet, so on a tablet it stays a panel in the middle and the map shows on both sides.
+ * bottom sheet, so on a tablet it stays a panel in the middle and the map shows on both sides. It
+ * reaches at most under the status bar; its rows scroll under the title when they do not fit (a phone
+ * in landscape, the largest font).
  * TalkBack announces it by its title, as a pane.
  */
 @Composable
@@ -106,7 +111,9 @@ internal fun MapPanel(
         }
         AnimatedVisibility(
             visible,
-            modifier = Modifier.align(Alignment.BottomCenter),
+            // Never higher than under the status bar: a short window (a phone in landscape, the largest
+            // font) scrolls the rows instead.
+            modifier = Modifier.align(Alignment.BottomCenter).windowInsetsPadding(WindowInsets.statusBars).padding(top = Space.sm),
             enter = slideInVertically(Motion.spatial()) { it } + fadeIn(Motion.effects()),
             exit = slideOutVertically(Motion.spatial()) { it } + fadeOut(Motion.effectsFast()),
         ) {
@@ -115,6 +122,7 @@ internal fun MapPanel(
                 Surface(
                     modifier =
                         Modifier
+                            .weight(1f, fill = false)
                             .widthIn(max = 640.dp)
                             .fillMaxWidth()
                             .semantics { paneTitle = title },
@@ -134,7 +142,7 @@ internal fun MapPanel(
                             )
                             IconButton(onClick = onClose) { Icon(AppIcons.Close, contentDescription = "Close") }
                         }
-                        content()
+                        Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())) { content() }
                     }
                 }
             }

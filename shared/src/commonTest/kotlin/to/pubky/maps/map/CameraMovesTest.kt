@@ -92,6 +92,52 @@ class CameraMovesTest {
             assertFalse(moves.following)
         }
 
+    /** My location's move waits; [other] takes the camera meanwhile; the first move then arrives. */
+    private fun anotherMoveDuringMyLocationsMove(other: suspend CameraMoves.() -> Unit) =
+        runTest {
+            val map = FakeMap().apply { arrive = CompletableDeferred() }
+            val moves = CameraMoves(map)
+            val first = launch { moves.toUser(here, 15.0) }
+            runCurrent()
+            val second = launch { moves.other() }
+            runCurrent()
+            map.arrive?.complete(Unit)
+            first.join()
+            second.join()
+            assertFalse(moves.following, "the newer move keeps the map where it went")
+            val before = map.animations.size
+            moves.follow(here)
+            assertEquals(before, map.animations.size, "no fix pulls the map back")
+        }
+
+    @Test
+    fun aSearchResultOrAPlaceDuringMyLocationsMoveKeepsItFromFollowing() = anotherMoveDuringMyLocationsMove { toPlace(here, 16.0) }
+
+    @Test
+    fun aFitDuringMyLocationsMoveKeepsItFromFollowing() =
+        anotherMoveDuringMyLocationsMove { toFit(BoundingBox(west = 8.5, south = 47.3, east = 8.6, north = 47.4), CameraFit()) }
+
+    @Test
+    fun aClusterOpenedDuringMyLocationsMoveKeepsItFromFollowing() = anotherMoveDuringMyLocationsMove { step(CameraUpdate(zoom = 16.0)) }
+
+    @Test
+    fun guidanceStartedDuringMyLocationsMoveKeepsItFromFollowing() = anotherMoveDuringMyLocationsMove { stopFollowing() }
+
+    @Test
+    fun theZoomButtonsDuringMyLocationsMoveLetItFollow() =
+        runTest {
+            val map = FakeMap().apply { arrive = CompletableDeferred() }
+            val moves = CameraMoves(map)
+            val first = launch { moves.toUser(here, 15.0) }
+            runCurrent()
+            val second = launch { moves.zoomBy(1.0) }
+            runCurrent()
+            map.arrive?.complete(Unit)
+            first.join()
+            second.join()
+            assertTrue(moves.following, "a zoom around the middle stays on the user")
+        }
+
     @Test
     fun aGestureOrAnotherMoveEndsFollowingButTheZoomButtonsAndNorthUpDoNot() =
         runTest {

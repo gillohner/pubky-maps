@@ -151,8 +151,8 @@ the place of the magnifier, the offline icon and Settings.
 - **Zoom buttons**: one 48 x 96 dp pill over Layers. Off by default; on with Settings → Map →
   **Zoom buttons**, and always while an assistive service is on.
 - **My location**: the map moves to you and then follows each new position, until you move the map
-  or the app moves it elsewhere (a search, a place, a route). A finger that moves the map during
-  that first move leaves the map where it put it, and nothing follows. The zoom buttons and the
+  or the app moves it elsewhere (a search, a place, a route). A finger, or another move of the
+  app, that comes during that first move leaves the map where it went, and nothing follows. The zoom buttons and the
   compass keep it following. While it follows, the icon is filled
   and TalkBack says "Following".
 - **Offline icon**: a `cloud_off` icon in the search bar, before Settings, while the phone has no
@@ -216,7 +216,9 @@ chip: "© OpenMapTiles © OpenStreetMap" on the default style ("contributors" is
 credit when the style has no copyright line. TalkBack reads it as "Map data" with its credits. A tap
 opens **Map data**, a panel at the bottom with every credit of what the map shows, each a link: the
 map's style in full, search's sources while results are on the map, the routing server's while a
-route is on it, and last **Report a map error**. See [Data sources](../data-sources.md).
+route is on it, and last **Report a map error**. The panel reaches at most under the status bar;
+on a short screen (a phone in landscape, the largest font) its rows scroll under its title. See
+[Data sources](../data-sources.md).
 
 The results, the route card and guidance show no credits of their own. A search page that covers
 the whole map names its results' sources under them.
