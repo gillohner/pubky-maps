@@ -21,6 +21,7 @@ import to.pubky.maps.account.SharedCore
 import to.pubky.maps.account.androidWebPagePlaces
 import to.pubky.maps.account.coreServersForTheRun
 import to.pubky.maps.account.createPubkyMapsCore
+import to.pubky.maps.account.passportOrigin
 import to.pubky.maps.android.crypto.Ed25519Verifier
 import to.pubky.maps.android.tracks.AndroidTrackReader
 import to.pubky.maps.android.update.startUpdater
@@ -28,8 +29,6 @@ import to.pubky.maps.cache.SqlNotPlacePages
 import to.pubky.maps.config.InMemoryServerConfigRepository
 import to.pubky.maps.config.RUN_SETTINGS_WAIT
 import to.pubky.maps.config.ServerConfigRepository
-import to.pubky.maps.config.ServerDefaults
-import to.pubky.maps.config.Service
 import to.pubky.maps.config.SettingsRepository
 import to.pubky.maps.config.androidSettingsRepository
 import to.pubky.maps.links.CoreMapLinks
@@ -261,9 +260,8 @@ class PubkyMapsApplication : Application() {
                 webPages = webPages,
                 // Not read yet: off, so the sign-in asks for what it asked for before typed posts.
                 typedPosts = { settingsRepository.settings.value?.typedPosts == true },
-                passportOrigin = {
-                    (settingsRepository.settings.value?.servers ?: ServerDefaults.lists)[Service.Passport].first().url
-                },
+                // Read at each tap; settings are read long before anyone reaches the Account page.
+                passportOrigin = { passportOrigin(settingsRepository.settings.value) },
             )
         writes =
             androidWriteController(

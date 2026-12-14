@@ -1,5 +1,8 @@
 package to.pubky.maps.account
 
+import to.pubky.maps.config.AppSettings
+import to.pubky.maps.config.AppSettings.AddServerResult
+import to.pubky.maps.config.Service
 import kotlin.test.Test
 import kotlin.test.assertEquals
 
@@ -33,5 +36,14 @@ class PubkyPassportTest {
         assertEquals("AZaz09-_.!~*'()", encodeUriComponent("AZaz09-_.!~*'()"))
         assertEquals("%20%2B%26%3D%23%3F%2F%25", encodeUriComponent(" +&=#?/%"))
         assertEquals("%C3%BC%E2%82%AC", encodeUriComponent("ü€"))
+    }
+
+    @Test
+    fun passportOpensOnTheFirstAddressOfTheUsersList() {
+        assertEquals("https://passport.pubky.app", passportOrigin(null), "settings not read yet: the built-in list")
+        val added = AppSettings().withServerAdded(Service.Passport, "https://passport.staging.pubky.app") as AddServerResult.Added
+        assertEquals("https://passport.pubky.app", passportOrigin(added.settings))
+        val moved = added.settings.withServerMoved(Service.Passport, "https://passport.staging.pubky.app", -1)
+        assertEquals("https://passport.staging.pubky.app", passportOrigin(moved))
     }
 }

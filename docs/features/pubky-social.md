@@ -33,6 +33,10 @@ while the app is on the screen, as Ring's does.
   its own "Authorization complete" and you go back to the app yourself.
 - When the sign-in moves to another relay, the page says to open Passport again (the link changed).
 - When no browser opens the page, the page says so.
+- Passport takes only an HTTPS sign-in relay without a port; with another one at the top of the
+  sign-in relay list, Passport refuses the request on its page.
+- "Sign in again" for [typed posts](typed-posts.md) starts a Pubky Ring sign-in; after a Passport
+  sign-in, Cancel on that page and tap Sign in with Pubky Passport.
 - Passport approves sign-ins only; it cannot create a Pubky identity on a homeserver through the app
   (that happens in Passport, with Google).
 

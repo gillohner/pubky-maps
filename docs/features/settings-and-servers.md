@@ -82,7 +82,7 @@ The update feeds are a server list too (`ServerDefaults.updateFeeds`), but they 
 build and not part of your settings (see [Updates](updates.md)).
 
 The Experimental Nexus list (for [typed posts](typed-posts.md#servers)) is on Settings →
-Experimental, not under Server lists, and not counted in Server lists' "4 of 12 lists use Synonym
+Experimental, not under Server lists, and not counted in Server lists' "5 of 14 lists use Synonym
 servers". It is asked only while typed posts are on.
 
 The defaults live in `shared/src/commonMain/kotlin/to/pubky/maps/config/ServerDefaults.kt`. The

@@ -14,6 +14,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import to.pubky.maps.config.AppSettings
 import to.pubky.maps.config.ServerDefaults
 import to.pubky.maps.config.Service
 import to.pubky.maps.status.ServiceHealth
@@ -28,6 +29,12 @@ interface PubkyRing {
 }
 
 /**
+ * The address Pubky Passport opens on: the first of the Pubky Passport list of [settings], the built-in
+ * list's while they are not read yet (null).
+ */
+fun passportOrigin(settings: AppSettings?): String = (settings?.servers ?: ServerDefaults.lists)[Service.Passport].first().url
+
+/**
  * What the app's screens need of the account. [passportOrigin] is the first address of the Pubky
  * Passport server list, read when Passport opens.
  */
@@ -35,7 +42,7 @@ class AccountUi(
     val controller: AccountController,
     val ring: PubkyRing,
     val health: ServiceHealth,
-    val passportOrigin: () -> String = { ServerDefaults.lists[Service.Passport].first().url },
+    val passportOrigin: () -> String = { passportOrigin(null) },
 ) {
     private val show = MutableStateFlow(false)
 

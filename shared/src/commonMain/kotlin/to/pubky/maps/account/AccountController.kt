@@ -349,7 +349,8 @@ class AccountController(
 
     /**
      * Starts a sign-in that [signer] approves and returns its link, to open in Pubky Ring or Pubky
-     * Passport; null when it cannot start now. While a sign-in runs, its own link (whichever signer).
+     * Passport; null when it cannot start now. While a sign-in for the same signer runs, its link; null while
+     * another signer's runs.
      */
     suspend fun signIn(signer: Signer = Signer.PubkyRing): String? {
         val result = CompletableDeferred<String?>()
