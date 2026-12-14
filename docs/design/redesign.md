@@ -232,7 +232,7 @@ with one exception below; the chip never lists parts.
 | Priority | Notice | Text | A tap |
 | --- | --- | --- | --- |
 | 1 | The map cannot load, with a connection and Offline mode off | "The map could not load" | Retry |
-| 1 | The phone holds no map of this view, in Offline mode or without a connection, and the download chip does not apply | "No map of this area on this phone" | Without a connection: tries again, as Retry does. In Offline mode: opens Offline maps |
+| 1 | The phone holds no map of this view, in Offline mode or without a connection, and the download chip does not apply | "No map of this area on this phone" | Opens Offline maps (without a connection too: the map comes back by itself with the connection) |
 | 2 | The region of this view is not on the phone, in Offline mode or without a connection | "Download Zürich · 180 MB" | Downloads ([Offline](#offline-mode-and-regions)) |
 | 3 | Results are open and you moved the map | "Search this area" | Searches |
 | 4 | A service is missing | One part: its text. More than one: "Some services can't be reached" | Opens a sheet that lists each part with its text and **Try again** |

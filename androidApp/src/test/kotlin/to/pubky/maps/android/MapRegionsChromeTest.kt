@@ -5,6 +5,9 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.SemanticsActions
@@ -52,6 +55,9 @@ class MapRegionsChromeTest {
     private val chrome = MapChromeState()
     private var offlineTaps = 0
 
+    /** Offline mode as the settings hold it: the switches in the sheet and in Layers change it. */
+    private var mode by mutableStateOf(false)
+
     private val download = RegionNotice.Download("zurich", "Zürich", 180_000_000)
     private val chip = "Download Zürich · 180\u00A0MB"
 
@@ -60,6 +66,7 @@ class MapRegionsChromeTest {
         offlineMode: Boolean = false,
         connected: Boolean = false,
     ) {
+        mode = offlineMode
         compose.setContent {
             PubkyMapsTheme {
                 MapScreen(
@@ -69,11 +76,15 @@ class MapRegionsChromeTest {
                     onMyLocation = {},
                     onOpenSettings = {},
                     search = MapSearch(SearchState(), recents = emptyList(), userLocation = null, actions = SearchActions()),
-                    layers = MapLayersUi(streetPhotos = false, onStreetPhotosChange = {}, offlineMode = offlineMode),
+                    layers =
+                        MapLayersUi(streetPhotos = false, onStreetPhotosChange = {}, offlineMode = mode, onOfflineModeChange = {
+                            mode =
+                                it
+                        }),
                     snackbarHostState = SnackbarHostState(),
                     controls = MapControlsUi(connected = connected, onOfflineIcon = { offlineTaps++ }),
                     chrome = chrome,
-                    regions = MapRegionsUi(offlineMode = offlineMode, notice = notice),
+                    regions = MapRegionsUi(offlineMode = mode, notice = notice, onOfflineModeChange = { mode = it }),
                 ) { Box(Modifier.fillMaxSize().background(Color.Gray)) }
             }
         }
@@ -106,6 +117,25 @@ class MapRegionsChromeTest {
         compose.onNodeWithText("Search offline").assertIsDisplayed()
         compose.onNodeWithContentDescription("Offline mode is on").performClick()
         compose.onNodeWithText("Offline mode is on").assertIsDisplayed()
+    }
+
+    @Test
+    fun turningOfflineModeOffWhileOnlineClosesTheSheetAndNeverSaysNoConnection() {
+        show(download, offlineMode = true, connected = true)
+        compose.onNodeWithContentDescription("Offline mode is on").performClick()
+        compose.onNodeWithText("Offline mode is on").assertIsDisplayed()
+        compose.onNodeWithText("Offline mode").performClick()
+        compose.waitForIdle()
+        assertEquals(false, mode)
+        val texts =
+            compose
+                .onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsProperties.Text), useUnmergedTree = true)
+                .fetchSemanticsNodes()
+                .flatMap { node -> node.config[SemanticsProperties.Text].map { it.text } }
+        val panes = compose.onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsProperties.PaneTitle)).fetchSemanticsNodes()
+        assertTrue("the sheet went with the icon: $texts", texts.none { "No connection" in it || it == "Offline mode is on" })
+        assertTrue("no pane is left: ${panes.map { it.config[SemanticsProperties.PaneTitle] }}", panes.isEmpty())
+        compose.onNodeWithText("Search").assertIsDisplayed()
     }
 
     @Test

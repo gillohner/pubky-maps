@@ -85,8 +85,6 @@ import to.pubky.maps.links.LinkedPlaceState
 import to.pubky.maps.net.rememberConnected
 import to.pubky.maps.offline.AreaBounds
 import to.pubky.maps.offline.OfflineMaps
-import to.pubky.maps.offline.OfflineMapsState
-import to.pubky.maps.offline.complete
 import to.pubky.maps.offline.fitsInOneDownload
 import to.pubky.maps.offline.holds
 import to.pubky.maps.offline.regions.RegionActions
@@ -99,6 +97,7 @@ import to.pubky.maps.offline.regions.RegionsUi
 import to.pubky.maps.offline.regions.regionNotice
 import to.pubky.maps.offline.regions.regionsStyle
 import to.pubky.maps.offline.regions.rememberRegionQuestions
+import to.pubky.maps.offline.wholeAreaBounds
 import to.pubky.maps.osm.NoteTarget
 import to.pubky.maps.place.OpenInApps
 import to.pubky.maps.place.OpeningLinkCard
@@ -277,13 +276,7 @@ fun MapRoute(
     val hasRegions = phone != null && (phone.installed.isNotEmpty() || phone.world != null)
     // The custom areas on the phone whose map is whole: their map is the online style's kept copy, from
     // MapLibre's database. An area still downloading, paused or stopped would draw with holes.
-    val areas =
-        (
-            offline
-                ?.state
-                ?.collectAsStateWithLifecycle()
-                ?.value as? OfflineMapsState.Ready
-        )?.maps.orEmpty().filter { it.complete }.mapNotNull { it.bounds }
+    val areas = wholeAreaBounds(offline?.state?.collectAsStateWithLifecycle()?.value)
     // Where the camera rests (longitude, latitude, zoom): the start view until the map has moved.
     var rest by remember { mutableStateOf(startView?.let { Triple(it.lon, it.lat, it.zoom) }) }
     val areaInView = rest?.let { (lon, lat) -> areas.any { area -> area.holds(lon, lat) } } == true
@@ -1945,12 +1938,13 @@ private fun MapState.keepInViewMap(moves: CameraMoves): KeepInViewMap =
     }
 
 /**
- * The styles the map tries, in order: where a custom area holds the map's resting centre
- * ([areaInView]), the online list and then the regions' style, in Offline mode and without a
- * connection too; else the online list ([online]) as it is; in Offline mode only the downloaded
- * regions' style ([regions]); with regions on the phone, that style also as the list's
- * last entry, and first while the phone has no connection (an online style's cached copy would
- * otherwise draw, with no tiles, instead of falling back).
+ * The styles the map tries, in order: where a whole custom area holds the map's resting centre
+ * ([areaInView]) and Offline mode is on or regions are on the phone ([hasRegions]), the online list
+ * and then the regions' style, with or without a connection; else the online list ([online]) as it
+ * is; in Offline mode only the downloaded regions' style ([regions]); with regions on the phone,
+ * that style also as the list's last entry, and first while the phone has no connection (an online
+ * style's cached copy would otherwise draw, with no tiles, instead of falling back). Online with
+ * Offline mode off and no regions, the list is [online], over an area too.
  */
 fun mapStyleList(
     online: List<ServerEntry>,

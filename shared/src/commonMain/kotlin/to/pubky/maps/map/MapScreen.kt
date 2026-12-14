@@ -257,6 +257,9 @@ fun MapScreen(
     // the bar and the hint "Search offline"; no list of missing parts.
     val offline = !controls.connected || regions?.offlineMode == true
     val searchHint = if (offline) SEARCH_OFFLINE_HINT else SEARCH_HINT
+    // The sheet says why the map is offline: once it is not (Offline mode turned off while online,
+    // or the connection back), the sheet goes with the icon that opened it.
+    LaunchedEffect(offline) { if (!offline) offlineOpen = false }
     val rules = chromeRules(rememberAssistiveService(), reducedMotion(), guidance = guidance != null)
     val faded = rememberFaded(chrome, rules)
     val shown = chromeShown(chrome.mapAlone, faded, chrome.turned)

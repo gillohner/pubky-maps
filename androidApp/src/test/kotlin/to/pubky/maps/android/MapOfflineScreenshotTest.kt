@@ -223,6 +223,26 @@ class MapOfflineScreenshotTest {
         assertEquals(listOf("mode false", "offline maps", "tap"), calls)
     }
 
+    /** The Layers panel, open, with the Offline mode row first (where the regions are). */
+    private fun layersPanel(name: String) {
+        compose.setContent { PubkyMapsTheme { Map(null, offlineMode = false) } }
+        compose.onNodeWithContentDescription("Map layers", substring = true).performClick()
+        compose.onNodeWithText("Offline mode").assertExists()
+        captureScreenRoboImage("screenshots/$name.png")
+    }
+
+    @Test
+    @Config(qualifiers = PHONE_DARK)
+    fun layersPanelPhoneDark() = layersPanel("map-layers-offline-mode-phone-dark")
+
+    @Test
+    @Config(qualifiers = TABLET_LIGHT)
+    fun layersPanelTabletLight() = layersPanel("map-layers-offline-mode-tablet-light")
+
+    @Test
+    @Config(qualifiers = TABLET_DARK)
+    fun layersPanelTabletDark() = layersPanel("map-layers-offline-mode-tablet-dark")
+
     @Test
     @Config(qualifiers = PHONE_LIGHT)
     fun theLayersSheetHasTheSwitch() {

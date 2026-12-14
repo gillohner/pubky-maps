@@ -146,21 +146,23 @@ class RegionNoticeTest {
             )
         val ready = area(to.pubky.maps.offline.OfflineMapStatus.Ready)
         assertEquals(listOf(false, false, false, true, true), listOf(paused, downloading, tooLarge, updating, ready).map { it.complete })
-        // A paused area leaves the city's chip in place; a ready one draws the map there.
-        val counted = listOf(paused, ready).filter { it.complete }.mapNotNull { it.bounds }
+
+        // What the map counts (MapRoute reads wholeAreaBounds): a paused area leaves the city's chip
+        // in place; a ready one draws the map there.
+        fun counted(vararg maps: to.pubky.maps.offline.OfflineMap) =
+            to.pubky.maps.offline
+                .wholeAreaBounds(
+                    to.pubky.maps.offline.OfflineMapsState
+                        .Ready(maps.toList()),
+                )
+        assertEquals(RegionNotice.Download("city", "City", 550_000), notice(5.0, 5.0, areas = counted(paused, downloading, tooLarge)))
+        assertNull(notice(5.0, 5.0, areas = counted(paused, ready)))
+        assertNull(notice(5.0, 5.0, areas = counted(updating)))
         assertEquals(
-            RegionNotice.Download("city", "City", 550_000),
-            notice(
-                5.0,
-                5.0,
-                areas =
-                    listOf(paused)
-                        .filter {
-                            it.complete
-                        }.mapNotNull { it.bounds },
-            ),
+            emptyList(),
+            to.pubky.maps.offline
+                .wholeAreaBounds(null),
         )
-        assertNull(notice(5.0, 5.0, areas = counted))
     }
 
     @Test

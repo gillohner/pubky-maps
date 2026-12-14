@@ -60,6 +60,17 @@ val OfflineMap.complete: Boolean
             OfflineMapStatus.TooLarge -> false
         }
 
+/**
+ * Where the custom areas whose map is whole ([complete]) are: those that take the map and silence
+ * the region notice. None while [state] is not read yet.
+ */
+fun wholeAreaBounds(state: OfflineMapsState?): List<AreaBounds> =
+    (state as? OfflineMapsState.Ready)
+        ?.maps
+        .orEmpty()
+        .filter { it.complete }
+        .mapNotNull { it.bounds }
+
 sealed interface OfflineMapStatus {
     /**
      * [retrying] names the last failure while the download tries again (no connection, a server
