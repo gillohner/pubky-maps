@@ -14,7 +14,7 @@ crate-type = ["cdylib", "staticlib", "lib"]
 [dependencies]
 map-links = { path = "map-links" }
 pubky = { version = "0.18.0", features = ["json"] }
-pubky-social-specs = "=1.0.0-rc.2"
+pubky-social-specs = { version = "=1.0.0", default-features = false }
 # Experimental typed posts (`/pub/maps/v1/posts/`), only behind the app's Settings switch: the
 # namespaced-posts fork of the specs, renamed so every other object stays on the released crate.
 pubky-social-specs-maps = { package = "pubky-social-specs", git = "https://github.com/gillohner/pubky-app-specs", rev = "2e11090a740d979f97dd6b5f391c5f84c6c32a06", default-features = false, features = ["namespaced-posts"] }

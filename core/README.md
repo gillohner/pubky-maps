@@ -4,9 +4,9 @@ The Rust core of Pubky Maps. It signs the user in with Pubky Ring, reads and wri
 homeserver, and builds the social objects the app writes about places: tags, reviews, photos,
 lists and saved places. Kotlin calls it through UniFFI (package `to.pubky.maps.core`).
 
-It bundles the `pubky` SDK (0.18), `pubky-social-specs` (1.0.0-rc.2) and the workspace's
-`map-links` crate. Object ids, paths and validation come from the specs crate. Typed posts
-(experimental) come from the namespaced-posts fork of the specs, a second crate renamed
+It bundles the `pubky` SDK (0.18), `pubky-social-specs` (1.0.0, without its own `pubky` client) and
+the workspace's `map-links` crate. Object ids, paths and validation come from the specs crate.
+Typed posts (experimental) come from the namespaced-posts fork of the specs, a second crate renamed
 `pubky-social-specs-maps` and pinned by commit; nothing else uses it.
 
 ## API in short
@@ -140,13 +140,15 @@ No TLS setup is needed in Kotlin, because the core uses its own Mozilla root sto
 
 ## Advisories
 
-`cargo deny check --deny advisory-not-detected advisories` (`cargo install cargo-deny`; CI:
+`cargo deny check --deny advisory-not-detected advisories bans` (`cargo install cargo-deny`; CI:
 `.github/workflows/advisories.yml`, when the crate graph or `deny.toml` changes and every Monday)
 checks the crates the app ships against the RustSec advisories: the core for both Android ABIs,
 without dev dependencies (the test homeserver and relay) and without `uniffi-bindgen`. A
-vulnerable, unsound or yanked crate fails it, and so does an unmaintained crate the core depends
-on itself. The ignores in `deny.toml` each name the crate that pins the advisory and why it cannot
-happen in the app; one that matches nothing any more fails the check, so it is dropped once its
-cause is gone. They all come with `pubky 0.10`, which `pubky-social-specs` 1.0.0-rc.2 depends on
-beside the core's `pubky 0.18` (lru 0.16 through mainline 7 and pkarr 7, heapless 0.7 through
-postcard). The ABIs are those `scripts/build-android.sh` builds; a new one goes into `deny.toml` too.
+vulnerable, unsound or yanked crate fails it, and so does an unmaintained crate the core depends on
+itself. An ignore in `deny.toml` names the crate that pins the advisory and why it cannot happen in
+the app; one that matches nothing any more fails the check, so it is dropped once its cause is gone
+(there is none today). The same run fails when that graph holds a second version of `pubky`,
+`pubky-common`, `pkarr` or `mainline`: a dependency that brings its own Pubky client (as
+`pubky-social-specs` does with its default `sdk` feature, turned off in `core/Cargo.toml`) would
+ship a second SDK and DHT node. The ABIs are those `scripts/build-android.sh` builds; a new one
+goes into `deny.toml` too.
