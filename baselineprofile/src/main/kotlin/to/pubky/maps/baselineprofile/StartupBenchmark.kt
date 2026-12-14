@@ -1,10 +1,13 @@
 package to.pubky.maps.baselineprofile
 
+import androidx.benchmark.ExperimentalBenchmarkConfigApi
+import androidx.benchmark.ExperimentalConfig
 import androidx.benchmark.macro.BaselineProfileMode
 import androidx.benchmark.macro.CompilationMode
 import androidx.benchmark.macro.StartupMode
 import androidx.benchmark.macro.StartupTimingMetric
 import androidx.benchmark.macro.junit4.MacrobenchmarkRule
+import androidx.benchmark.perfetto.ExperimentalPerfettoCaptureApi
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import org.junit.Rule
 import org.junit.Test
@@ -23,7 +26,8 @@ import org.junit.runner.RunWith
  * Run on the CI emulator by `.github/workflows/baseline-profile.yml`
  * (`./gradlew :baselineprofile:connectedDirectBenchmarkReleaseAndroidTest`), on the `benchmarkRelease`
  * build: shrunk as the release, signed with the debug key. The tiles come over the network, so the
- * fully drawn time also holds the servers' answers.
+ * fully drawn time also holds the servers' answers. Each start is traced in [startupTraceConfig],
+ * so every start is read.
  */
 @RunWith(AndroidJUnit4::class)
 class StartupBenchmark {
@@ -36,6 +40,8 @@ class StartupBenchmark {
     @Test
     fun startWithBaselineProfile() = start(CompilationMode.Partial(BaselineProfileMode.Require))
 
+    // Macrobenchmark marks a trace config of the test's own as experimental.
+    @OptIn(ExperimentalBenchmarkConfigApi::class, ExperimentalPerfettoCaptureApi::class)
     private fun start(compilation: CompilationMode) =
         rule.measureRepeated(
             packageName = PACKAGE,
@@ -43,6 +49,7 @@ class StartupBenchmark {
             compilationMode = compilation,
             startupMode = StartupMode.COLD,
             iterations = ITERATIONS,
+            experimentalConfig = ExperimentalConfig(perfettoConfig = startupTraceConfig),
             setupBlock = {
                 pressHome()
                 clearLog()

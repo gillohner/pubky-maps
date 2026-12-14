@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
 """Sums up the startup benchmark (baselineprofile/, StartupBenchmark) as a Markdown table: for each
 start, the median time to the first frame and until the map has drawn (fully drawn), with the
-fastest and slowest of its runs, and what the Baseline Profile saves on each median.
-Fails when no results are found, or a start lacks one of the two times.
+fastest and slowest of its runs, what the Baseline Profile saves on each median, and how many of
+the starts asked for were read. Fails when no results are found, a start lacks one of the two
+times, or Macrobenchmark left out a start (its trace held no "fully drawn"; the table is written
+first): the medians would then come from fewer starts than the test asks for.
 CI: baseline-profile.yml, measure job (into the job summary).
 
 Usage: startup_benchmark.py <dir of the connected test's additional output>
@@ -61,18 +63,36 @@ def table(found):
                 saved = base[metric]["median"] - m["median"]
                 cell += f", {'saves' if saved >= 0 else 'adds'} {ms(abs(saved))}"
             cells.append(cell)
-        runs = len(metrics[METRICS[0][0]].get("runs", []))
-        lines.append(f"| {label}, {runs} runs | " + " | ".join(cells) + " |")
+        lines.append(f"| {label}, {read(found[name])} of {found[name].get('repeatIterations', '?')} starts | " + " | ".join(cells) + " |")
     return "\n".join(lines) + "\n"
+
+
+def read(bench):
+    """How many starts have both times: Macrobenchmark leaves out a start a metric is missing in."""
+    return min(len(bench["metrics"][metric].get("runs", [])) for metric, _ in METRICS)
+
+
+def left_out(found):
+    """'<test>: <read> of <asked> starts read' for each start that read fewer than it asked for."""
+    short = []
+    for name, _ in STARTS:
+        asked = found[name].get("repeatIterations")
+        if asked is not None and read(found[name]) < asked:
+            short.append(f"{name}: {read(found[name])} of {asked} starts read")
+    return short
 
 
 def main(argv):
     if len(argv) != 2:
         sys.exit(__doc__)
     try:
-        print(table(results(argv[1])), end="")
+        found = results(argv[1])
     except Missing as e:
         sys.exit(f"startup benchmark: {e}")
+    print(table(found), end="")
+    short = left_out(found)
+    if short:
+        sys.exit("startup benchmark: Macrobenchmark left out starts (their traces hold no fully drawn): " + "; ".join(short))
 
 
 if __name__ == "__main__":
