@@ -97,21 +97,22 @@ with tempfile.TemporaryDirectory() as tmp:
         expect(code == want, f"P99 {p99} against 32 ms + 4 ms: exit {code}\n{out}")
         expect(("::error::frame timing: mapPan: P99" in out) == (want == 1), f"P99 {p99}: {out}")
 
-    # A baseline already over 32 ms: P90 and P99 may be worse by its spread or 10 %, not more.
+    # A baseline already over 32 ms: P90 may be worse by its spread or 30 %, whichever is larger;
+    # P99 is not gated.
     over = {"p50": 20.0, "p90": 40.0, "p99": 60.0, "spread_p90": 2.0, "spread_p99": 3.0}
     over_file = write("over.json", {"paths": {"placeSheet": over}})
-    for p90, p99, want in ((43.9, 65.9, 0), (44.5, 60.0, 1), (40.0, 66.5, 1)):
+    for p90, p99, want in ((51.9, 60.0, 0), (52.5, 60.0, 1), (40.0, 600.0, 0)):
         runs = [[9.0] * 10, [10.0] * 80 + [p90] * 15 + [p99] * 5]
         code, out = run(write("runs.json", result(placeSheet=runs)), over_file)
         expect(code == want, f"baseline over the limit, P90 {p90} P99 {p99}: exit {code}\n{out}")
 
-    # Over the limit the spread is not capped: 150 ms of spread lets P99 grow by 150 ms, not 4 ms.
-    noisy = {"p50": 100.0, "p90": 160.0, "p99": 400.0, "spread_p90": 20.0, "spread_p99": 150.0}
+    # A spread larger than 30 % counts in full: 100 ms of P90 spread on a 160 ms baseline.
+    noisy = {"p50": 100.0, "p90": 160.0, "p99": 400.0, "spread_p90": 100.0, "spread_p99": 150.0}
     noisy_file = write("noisy.json", {"paths": {"searchOpen": noisy}})
-    for p99, want in ((549.0, 0), (551.0, 1)):
-        runs = [[9.0] * 10, [100.0] * 80 + [150.0] * 15 + [p99] * 5]
+    for p90, want in ((259.0, 0), (261.0, 1)):
+        runs = [[9.0] * 10, [100.0] * 80 + [p90] * 15 + [300.0] * 5]
         code, out = run(write("runs.json", result(searchOpen=runs)), noisy_file)
-        expect(code == want, f"noisy baseline, P99 {p99}: exit {code}\n{out}")
+        expect(code == want, f"noisy baseline, P90 {p90}: exit {code}\n{out}")
 
     # A path of the baseline that did not run, a path without frames, a file that is no result.
     code, out = run(write("other.json", result(searchOpen=fast)), baseline)

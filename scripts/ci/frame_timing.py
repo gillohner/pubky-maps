@@ -7,9 +7,10 @@ Markdown table (the job summary), with each path's baseline beside it.
 
 A path with a baseline (scripts/ci/frame-timing-baseline.json) is gated:
 - its P99 is at most 32 ms plus its baseline's P99 spread, the spread counting for 4 ms at most;
-- when its baseline P99 is already over 32 ms, its P90 and P99 instead must not be worse than the
-  baseline's by more than that value's spread (not capped: on CI's emulator such a path's spread is
-  tens of milliseconds), or 10 % of the baseline if that is larger.
+- when its baseline P99 is already over 32 ms, its P90 instead must not be worse than the
+  baseline's by more than the P90 spread, or 30 % of the baseline if that is larger; its P99 is
+  reported, not gated. On CI's emulator one commit's runs differ by a quarter between runners
+  (every path at once, P50 too), and P99 by up to half.
 A path without a baseline is reported, not gated. The longest frame is never gated: CI's emulator
 stalls single frames.
 
@@ -31,8 +32,8 @@ METRIC = "frameDurationCpuMs"
 LIMIT_MS = 32.0
 # How much of a path's run-to-run spread the gate allows for, while the path is under the limit.
 MAX_SPREAD_MS = 4.0
-# For a path whose baseline is over the limit: the share of the baseline it may get worse by.
-SLOW_SHARE = 0.10
+# For a path whose baseline is over the limit: the share of the baseline its P90 may get worse by.
+SLOW_SHARE = 0.30
 
 
 class BadResult(Exception):
@@ -105,10 +106,9 @@ def gate(now, base):
         if now["p99"] > LIMIT_MS + allowed:
             return f"P99 {now['p99']:.1f} ms is over {LIMIT_MS:.0f} ms + {allowed:.1f} ms"
         return None
-    for key in ("p90", "p99"):
-        margin = max(base[f"spread_{key}"], base[key] * SLOW_SHARE)
-        if now[key] > base[key] + margin:
-            return f"{key.upper()} {now[key]:.1f} ms is worse than the baseline {base[key]:.1f} ms by more than {margin:.1f} ms"
+    margin = max(base["spread_p90"], base["p90"] * SLOW_SHARE)
+    if now["p90"] > base["p90"] + margin:
+        return f"P90 {now['p90']:.1f} ms is worse than the baseline {base['p90']:.1f} ms by more than {margin:.1f} ms"
     return None
 
 
