@@ -28,6 +28,17 @@ fun parsePinakesCard(json: String): PlaceCardInfo = SearchJson.decodeFromString(
 fun parsePinakesCards(json: String): List<PlaceCardInfo> =
     SearchJson.decodeFromString(ListSerializer(PinakesCardRead.serializer()), json).map { it.info() }
 
+/**
+ * Reads the card Pinakes made of a link it did not know (`POST /v1/resolve`); null unless it could
+ * read the link (status `ok`): one still `pending` after Pinakes' few seconds has nothing in it yet,
+ * and one `missing`, `unreachable` or in `error` never will.
+ */
+fun parseResolvedCard(json: String): PlaceCardInfo? =
+    SearchJson
+        .decodeFromString(PinakesCardRead.serializer(), json)
+        .takeIf { it.status == "ok" }
+        ?.info()
+
 private fun PinakesCardRead.info(): PlaceCardInfo {
     val card = this
     return PlaceCardInfo(
@@ -280,6 +291,8 @@ private data class PinakesCardRead(
     val category: String? = null,
     val address: Map<String, JsonElement>? = null,
     val facts: Map<String, JsonElement>? = null,
+    /** `ok`, `pending`, `missing`, `unreachable` or `error`: how far Pinakes got reading the link. */
+    val status: String? = null,
 )
 
 @Serializable

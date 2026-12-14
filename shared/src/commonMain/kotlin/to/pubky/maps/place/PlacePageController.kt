@@ -107,7 +107,9 @@ data class PlacePageState(
 /**
  * Loads place pages: one at a time, the newest [open] replacing any page still loading. Each part
  * loads on its own and never waits for a part that does not need it: the card from Pinakes, then
- * tags and posts from Nexus for every link of the card, and the lists holding it. What was shown is
+ * tags and posts from Nexus for every link of the card, and the lists holding it. A place whose links
+ * Pinakes does not know yet gets the card Pinakes makes of its OpenStreetMap element when asked to
+ * read it ([PlaceData.resolve]), under the card's grey lines meanwhile. What was shown is
  * saved in [cache] and shown first the next time, so a place reopens offline. When Nexus does not
  * answer, the tags kept for the offline areas ([kept]) are shown if they are newer than the cache's,
  * so a place of a downloaded area shows its tags offline also when its page was never opened. A
@@ -271,18 +273,37 @@ class PlacePageController(
         }
         val answer = data.card(listOfNotNull(place.uri, place.osm?.url))
         val card = if (answer is SourceAnswer.Answered) answer.value else cached?.card
+        // Only an OpenStreetMap element is read on demand: it is public, says nothing of the user, and
+        // Pinakes makes a place card of it. A link the user had (a web page, a map link) is not given to Pinakes to fetch.
+        val resolveLink = place.osm?.url?.takeIf { answer is SourceAnswer.Answered && answer.value == null }
         val kept = if (card.osmDetails() == null && !keptFirst) keptDetailsOf(place) else null
+        // The card's grey lines stay while Pinakes reads the place.
+        val cardDone = setOfNotNull(PlacePart.Card.takeIf { resolveLink == null })
         update(place) {
             when (answer) {
-                is SourceAnswer.Answered -> it.copy(card = answer.value, loading = it.loading - PlacePart.Card)
+                is SourceAnswer.Answered -> it.copy(card = answer.value, loading = it.loading - cardDone)
                 SourceAnswer.Unreachable -> it.copy(loading = it.loading - PlacePart.Card, failed = it.failed + PlacePart.Card)
             }.copy(keptDetails = kept ?: it.keptDetails)
         }
         coroutineScope {
+            // Its tags and lists need no card: a link nobody referenced has none, and the place's own links are asked.
+            if (resolveLink != null) launch { loadResolved(place, resolveLink) }
             launch { loadSocial(place, card, viewer) }
             launch { loadLists(place, card, viewer) }
         }
         save(place)
+    }
+
+    /**
+     * The card Pinakes makes of [link] when asked to read it. None when it could not or did not answer:
+     * Pinakes answered the card read, so the page does not say Pubky details could not load.
+     */
+    private suspend fun loadResolved(
+        place: PlaceRef,
+        link: String,
+    ) {
+        val card = (data.resolve(link) as? SourceAnswer.Answered)?.value
+        update(place) { it.copy(card = card ?: it.card, loading = it.loading - PlacePart.Card) }
     }
 
     /** Tags and counts of every link of the place, then its posts and photos, then the people in them. */

@@ -1,0 +1,66 @@
+{
+ "id": "aa7d0c07817b684dbc8f4ae1b980c3ac",
+ "uri": "https://www.openstreetmap.org/node/10297992469",
+ "status": "ok",
+ "type": "CafeOrCoffeeShop",
+ "type_path": [
+  "Thing",
+  "Organization",
+  "Place",
+  "LocalBusiness",
+  "FoodEstablishment",
+  "CafeOrCoffeeShop"
+ ],
+ "name": "Café 8",
+ "description": null,
+ "image": null,
+ "embed": {
+  "provider": "openstreetmap",
+  "kind": "map",
+  "src": "https://www.openstreetmap.org/export/embed.html?bbox=7.98799%2C47.17042%2C7.98809%2C47.17052&layer=mapnik&marker=47.17047%2C7.98804",
+  "height": null,
+  "aspect": 1.7778,
+  "allow": [],
+  "autoplay_param": null
+ },
+ "site": "OpenStreetMap",
+ "point": {
+  "lat": 47.1704669,
+  "lon": 7.9880366
+ },
+ "start": null,
+ "end": null,
+ "group": null,
+ "also_on": [],
+ "refs": [],
+ "collections": 0,
+ "open_in": [],
+ "attribution": "© OpenStreetMap contributors (ODbL)",
+ "credits": [],
+ "category": "amenity/cafe",
+ "address": {
+  "city": "Schötz",
+  "country_code": "ch",
+  "postcode": "6247",
+  "street": "Ohmstalerstrasse"
+ },
+ "bbox": [
+  7.9879866,
+  47.1704169,
+  7.9880866,
+  47.1705169
+ ],
+ "tz": null,
+ "all_day": null,
+ "event_status": null,
+ "attendance": null,
+ "venue": null,
+ "organizer": null,
+ "from": null,
+ "facts": null,
+ "related": [],
+ "related_total": null,
+ "keys": [],
+ "aliases": [],
+ "updated_at": "2026-12-14T00:42:10.592570Z"
+}
