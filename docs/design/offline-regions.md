@@ -38,12 +38,15 @@ The world around the regions (zoom 0 to 6) is cut from VersaTiles' planet file i
 Shortbread schema, 34 MB, and 28 MB of land cover). A Planetiler build of the world needs the
 planet's extract, about 86 GB, and far more memory and disk than a runner has (16 GB and 14 GB).
 
-Measured on 2026-12-13, Planetiler with 4 threads and 2 to 4 GB of memory:
+Measured on 2026-12-13 on GitHub's runners (4 cores, 16 GB of memory):
 
-| Region | Extract | Pack | Tiles | Built in | VersaTiles cut (map + land cover) |
+| Region | Extract (downloaded in) | Pack | Tiles | Planetiler | VersaTiles cut (map + land cover) |
 | --- | --- | --- | --- | --- | --- |
-| Liechtenstein | 3.5 MB | 2.3 MB | 143 | 8 s | 4.2 + 0.4 MB |
-| Switzerland | 553 MB | 349 MB | 21,060 | 86 s | 350.6 + 4.3 MB |
+| Liechtenstein | 3.5 MB (9 s) | 2.4 MB | 143 | 8 s | 4.2 + 0.4 MB |
+| Switzerland | 553 MB (833 s) | 349 MB | 21,060 | 188 s | 350.6 + 4.3 MB |
+| Sweden, the largest extract | 1,123 MB (1,488 s) | 1,701 MB | 612,588 | 456 s | 1,178.7 + 41.4 MB |
+
+Geofabrik serves an extract at about 0.7 MB/s to a runner, so downloading is most of a build.
 
 Other sources, and why they are not used:
 
@@ -97,35 +100,32 @@ own side (see [What is still to build](#what-is-still-to-build)).
 There is one pack for each Geofabrik region that has no sub-regions. A country with sub-regions
 (Germany, France, Italy, Spain, Poland, the Netherlands, Norway, Czechia, the United Kingdom) is
 downloaded as its parts. The largest extract of such a region in Europe is Sweden's (1.12 GB);
-Planetiler needs about ten times the extract in temporary disk, which a runner has.
+Planetiler needed 3.9 GB of memory and 6.9 GB of temporary files for it, which a runner has.
 
 ## Sizes for Europe
 
-The planet file's index gives the stored size of every tile. Summing the tiles that touch each
-polygon, without downloading them, gives each pack's size; the three packs above came out within
-1 % of it. For Geofabrik's Europe:
+Before any build, VersaTiles' planet index gave each pack's size without downloading the tiles (the
+sum of the stored tiles that touch each polygon; three cut packs came out within 1 % of it): 218
+regions of 26.1 GB, the largest Sweden at 1.19 GB, while France (3.20 GB) and Germany (3.13 GB) as one
+pack would exceed 2 GiB, the limit for one file of a GitHub release; both have sub-regions. The
+whole world at zoom 0 to 6, for the map around the downloaded regions, is 34 MB (12 MB to zoom 5,
+126 MB to zoom 7), and its land cover another 28 MB.
 
-| | Packs | Total | Largest |
-| --- | --- | --- | --- |
-| Regions without sub-regions | 218 | 26.1 GB | Sweden, 1.19 GB |
-| Whole countries | 49 | 24.9 GB | France, 3.20 GB; Germany, 3.13 GB |
+The first builds of Europe, on 2026-12-13:
 
-- No region without sub-regions exceeds 2 GiB, the limit for one file of a GitHub release. France
-  and Germany as one pack would; both have sub-regions.
-- The next largest whole countries are Poland (1.62 GB), Norway (1.60 GB), Italy (1.55 GB) and the
-  United Kingdom (1.47 GB). Half of the 218 packs are under 70 MB.
-- The whole world at zoom 0 to 6, for the map around the downloaded regions, is 34 MB (12 MB to
-  zoom 5, 126 MB to zoom 7), and its land cover another 28 MB.
+| | Planetiler (the default) | VersaTiles cut |
+| --- | --- | --- |
+| Packs | 218 regions, one file each | 218 regions, map and land cover |
+| Total | 27.9 GB, from 33.0 GB of extracts | 26.7 GB (estimate: 26.1 GB of map) |
+| Largest file | Sweden, 1.70 GB, 79 % of the 2 GiB limit | Sweden's map, 1.18 GB |
+| Over 1 GiB | Sweden, Ukraine (1.19 GB) | Sweden |
+| Median region | 66 MB; the smallest, Monaco, 0.4 MB | 72 MB |
+| Largest countries as their parts | France 3.58 GB, Germany 3.26 GB | France 3.51 GB, Germany 3.56 GB |
+| Jobs | 1 to 89 minutes, mostly downloading extracts | 1 to 29 minutes, 57 minutes in all |
 
-The first build of Europe, on 2026-12-13, confirmed the estimate:
-
-| | Built |
-| --- | --- |
-| Packs | 218 regions, each with its map and its land cover |
-| Total | 26.7 GB: 26.0 GB of map (estimate: 26.1 GB) and 0.6 GB of land cover |
-| Largest file | Sweden's map, 1.18 GB, 55 % of the 2 GiB limit |
-| Median region | 72 MB; the smallest, Ceuta, is 1 MB |
-| Build time | 57 minutes in 16 jobs of 7 to 29 minutes |
+With Planetiler, a region of many lakes and forests grows most: Sweden's pack is 1.5 times its
+extract, Switzerland's 0.6 times. A region over 2 GiB fails its build loudly; Europe's largest is at
+79 %.
 
 ## The manifest
 
