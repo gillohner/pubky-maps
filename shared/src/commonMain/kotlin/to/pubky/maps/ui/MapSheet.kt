@@ -228,9 +228,14 @@ fun MapSheet(
         }
         // A stop the sheet rests at or goes to that the page has since left out (it got shorter): to the
         // stop that stands for it now.
-        val resolvedTarget = stops.resolve(state.targetValue)
-        LaunchedEffect(resolvedTarget, state.targetValue) {
-            if (resolvedTarget != state.targetValue && !dragging) state.animateTo(resolvedTarget, Motion.sheet())
+        // Only for the target it was keyed on: another move may have started meanwhile (a new place in the
+        // sheet of a link being read), and a stale stop of the old stops must not undo it.
+        val shownTarget = state.targetValue
+        val resolvedTarget = stops.resolve(shownTarget)
+        LaunchedEffect(resolvedTarget, shownTarget) {
+            if (resolvedTarget != shownTarget && state.targetValue == shownTarget && !dragging) {
+                state.animateTo(resolvedTarget, Motion.sheet())
+            }
         }
         // Off the screen after a close: the owner takes the sheet away.
         LaunchedEffect(state) {

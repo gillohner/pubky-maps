@@ -1,11 +1,17 @@
 package to.pubky.maps.android
 
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onNodeWithContentDescription
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -19,6 +25,7 @@ import to.pubky.maps.place.PlaceRef
 import to.pubky.maps.place.PlaceSource
 import to.pubky.maps.ui.LOADING
 import to.pubky.maps.ui.PubkyMapsTheme
+import to.pubky.maps.ui.SHEET_HANDLE
 import to.pubky.maps.ui.SheetStop
 
 /**
@@ -65,5 +72,56 @@ class PlaceLoadingTalkBackTest {
         compose.setContent { PubkyMapsTheme { PlaceholderMap(placePage = placeSlot(PlacePageState(place), stop = SheetStop.Full)) } }
         compose.waitForIdle()
         compose.onAllNodesWithContentDescription(LOADING).assertCountEquals(1)
+    }
+
+    @Test
+    fun theLinksSheetBecomesThePlacesSheetAtHalf() {
+        val place = PlaceRef("osm:node/1", "Kunsthaus", GeoPoint(47.3702, 8.5486), null, PlaceSource.Pinakes)
+        var page by mutableStateOf<PlacePageState?>(null)
+        compose.setContent {
+            PubkyMapsTheme {
+                PlaceholderMap(placePage = placeSlot(page, stop = if (page == null) SheetStop.Lowest else SheetStop.Half))
+            }
+        }
+        compose.waitForIdle()
+        page = PlacePageState(place)
+        compose.waitForIdle()
+        assertAtHalf()
+    }
+
+    @Test
+    fun aPlaceThatComesWhileTheLinksSheetStillOpensGoesToHalf() {
+        val place = PlaceRef("osm:node/1", "Kunsthaus", GeoPoint(47.3702, 8.5486), null, PlaceSource.Pinakes)
+        var round by mutableStateOf(0)
+        var page by mutableStateOf<PlacePageState?>(null)
+        compose.mainClock.autoAdvance = false
+        compose.setContent {
+            PubkyMapsTheme {
+                // A new sheet each round: the link is read again.
+                key(round) { PlaceholderMap(placePage = placeSlot(page, stop = if (page == null) SheetStop.Lowest else SheetStop.Half)) }
+            }
+        }
+        for (frames in listOf(0, 1, 2, 3, 5, 8, 12, 20)) {
+            compose.runOnUiThread {
+                page = null
+                round++
+                androidx.compose.runtime.snapshots.Snapshot
+                    .sendApplyNotifications()
+            }
+            repeat(frames + 1) { compose.mainClock.advanceTimeByFrame() }
+            compose.runOnUiThread {
+                page = PlacePageState(place)
+                androidx.compose.runtime.snapshots.Snapshot
+                    .sendApplyNotifications()
+            }
+            compose.mainClock.advanceTimeBy(3_000)
+            assertAtHalf("the place came $frames frames after the link")
+        }
+    }
+
+    private fun assertAtHalf(case: String = "") {
+        val handle = compose.onNodeWithContentDescription(SHEET_HANDLE).getUnclippedBoundsInRoot()
+        // Half of the room under the search bar (915 dp, the bar's 88 dp over it): the sheet's top at about 501 dp.
+        assertTrue("$case: the handle is at ${handle.top}", handle.top.value in 450f..550f)
     }
 }
