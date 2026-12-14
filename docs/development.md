@@ -398,10 +398,11 @@ artifact `frame-timing-api35`.
   `python3 -I scripts/ci/frame_timing.py --baseline <run 1> <run 2> <run 3>`.
 - **Gate.** A path's P99 is at most 32 ms (two frames of a 60 Hz screen) plus its baseline's P99
   spread, the spread counting for 4 ms at most. A path whose baseline P99 is already over 32 ms must
-  instead not get worse at P90 and P99 by more than that value's spread, not capped, or 10 % of the
-  baseline if that is larger. On CI's emulator every path is over 32 ms today, with spreads of 8 to
-  208 ms. A path without a baseline is reported, not gated. The longest frame is never gated: the
-  emulator stalls single frames.
+  instead not get worse at P90 by more than its P90 spread, or 30 % of the baseline if that is
+  larger; its P99 is reported, not gated. On CI's emulator every path is over 32 ms today, and runs
+  of one commit on different runners differ by about a quarter (every path at once, P50 too) and
+  at P99 by up to half. A path without a baseline is reported, not gated. The longest frame is never
+  gated: the emulator stalls single frames.
 - **Limits.** An emulator's numbers are not a phone's: they compare one change with the last on the
   same emulator. MapLibre draws the map on its own thread, so the time to draw a camera move, a
   route line or the pins is not in these numbers; the emulator tests' screenshots cover those.

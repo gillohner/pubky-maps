@@ -540,10 +540,11 @@ they are gated.
 - **Gate.** P99 is at most 32 ms plus the path's P99 spread, and the spread counts for 4 ms at most:
   in steady state no more than one frame in a hundred runs over two 60 Hz frames. The longest frame
   is reported, not gated, because CI's emulator stalls single frames. A path whose baseline is
-  already over 32 ms must not get worse at P90 and P99 by more than its spread, or 10 % if that is
-  larger, until a slice brings it under. Every path is over 32 ms on CI's emulator today (P50 29 to
-  113 ms: the emulator draws in software), with spreads of tens of milliseconds, so the 32 ms rule
-  and its 4 ms cap apply only once a path gets under it.
+  already over 32 ms must not get worse at P90 by more than its P90 spread, or 30 % if that is
+  larger, until a slice brings it under; its P99 is reported. Every path is over 32 ms on CI's
+  emulator today (P50 29 to 113 ms: the emulator draws in software), and runs of one commit on
+  different runners differ by about a quarter, so the 32 ms rule and its 4 ms cap apply only once a
+  path gets under it.
 - **A slice's part.** A slice that animates a path keeps it within the gate, extends the path in
   `FrameTimingBenchmark` when it adds a state to it, and records the baseline again
   (`scripts/ci/frame-timing-baseline.json` and the table here) when it brings a path under 32 ms.
