@@ -21,6 +21,9 @@ The app opens Ring's `pubkyauth://` link, or shows it as a QR code when Ring is 
 Ring sends you back with `pubkymaps://auth/…`.
 
 - Sign-in uses the Pkarr relay and sign-in relay server lists, from the next start after a change.
+- The app builds its Pubky client (with its Mainline DHT node) the first time something needs it: a
+  stored sign-in, the Account page, a link to a place or [typed posts](typed-posts.md). Then it runs
+  until the app closes. A phone that never needs it sends nothing to the DHT.
 - With [typed posts](typed-posts.md) switched on, the sign-in also asks for their folder
   (`/pub/maps/v1/posts/`); off, it asks for exactly the folders it always did.
 - A running sign-in and the session are stored encrypted with an Android Keystore key, never in a

@@ -24,8 +24,9 @@ private const val SECRETS_KEY_ALIAS = "pubky-maps-secrets"
 /**
  * The account of this process: secrets (session, running sign-in) encrypted with a Keystore key,
  * the cache of the user's data in SQLite, both in the no-backup folder (they never leave the
- * phone in a backup), and the process's shared Rust [core], built off the main thread when
- * [AccountController.start] runs, with the cache in [driver] ([accountCacheDriver]). A refresh
+ * phone in a backup), and the process's shared Rust [core], built off the main thread when the
+ * account first needs it (a stored session or running sign-in at start, the Account page, a sign-in),
+ * with the cache in [driver] ([accountCacheDriver]). A refresh
  * leaves out the bookmarks and tags of web pages that [webPages] says are not places.
  */
 internal fun startAccount(

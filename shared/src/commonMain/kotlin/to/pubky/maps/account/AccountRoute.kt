@@ -1,6 +1,7 @@
 package to.pubky.maps.account
 
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -63,6 +64,8 @@ fun AccountRoute(
     onOpenPlace: ((place: String) -> Unit)? = null,
 ) {
     val state by account.controller.state.collectAsStateWithLifecycle()
+    // A start with no stored sign-in builds no core; the page builds it before Sign in is tapped.
+    LaunchedEffect(account.controller) { account.controller.prepareSignIn() }
     val scope = rememberCoroutineScope()
     var ringOnThisPhone by remember { mutableStateOf(account.ring.isInstalled()) }
     // The user may have installed Ring while away.
