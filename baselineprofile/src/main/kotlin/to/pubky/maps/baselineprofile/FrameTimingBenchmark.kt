@@ -1,0 +1,336 @@
+package to.pubky.maps.baselineprofile
+
+import android.util.Base64
+import androidx.benchmark.macro.BaselineProfileMode
+import androidx.benchmark.macro.CompilationMode
+import androidx.benchmark.macro.FrameTimingMetric
+import androidx.benchmark.macro.MacrobenchmarkScope
+import androidx.benchmark.macro.junit4.MacrobenchmarkRule
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.uiautomator.By
+import androidx.test.uiautomator.BySelector
+import androidx.test.uiautomator.Until
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import java.util.regex.Pattern
+
+/**
+ * Frame timing of the app's main paths, one test per path, on the shrunk build people install
+ * (`benchmarkRelease`: the release build, profileable). Each test starts the app [ITERATIONS] times
+ * and records every frame of the path with [FrameTimingMetric]; `scripts/ci/frame_timing.py` turns
+ * the result file into P50, P90, P99 and the longest frame per path and compares them with the
+ * recorded baseline.
+ *
+ * Run on a connected emulator by `scripts/ci/frame-timing.sh` (the `frame-timing` job of
+ * `.github/workflows/android.yml`), which serves the app's servers on the runner and moves the
+ * emulator's GPS: the app never asks a public server. A build that is not debuggable takes no files
+ * through `run-as`, so each start is prepared by a broadcast to `BenchmarkSetupReceiver`
+ * (`androidApp/src/benchmarkRelease/`), which writes the settings and the map's last view.
+ *
+ * The paths find the app's controls by their texts and labels, as the emulator tests do: a change
+ * that renames or moves one changes its path here too.
+ */
+@RunWith(AndroidJUnit4::class)
+class FrameTimingBenchmark {
+    @get:Rule
+    val rule = MacrobenchmarkRule()
+
+    /**
+     * Swipes over the idle map, each way and back, then a pinch out and in: the map draws itself on
+     * its own thread, so a pan alone gives the app next to no frames, while a zoom shows the scale bar.
+     */
+    @Test
+    fun mapPan() =
+        measure(Servers.PLACES) {
+            repeat(PAN_SWIPES / 2) {
+                swipeMap(towardsStart = true)
+                swipeMap(towardsStart = false)
+            }
+            val map = waitFor(By.pkg(PACKAGE).depth(0), "the app has no window")
+            map.pinchClose(PINCH_SHARE, PINCH_SPEED)
+            settle(SWIPE_SETTLE_MS)
+            map.pinchOpen(PINCH_SHARE, PINCH_SPEED)
+            settle(ZOOM_SETTLE_MS)
+        }
+
+    /** A place opened from its link, its sheet dragged to each stop, then closed. */
+    @Test
+    fun placeSheet() =
+        measure(Servers.PLACES) {
+            openPlaceLink()
+            // The sheet opens at half: down to the lowest stop, up to half and to the top, back down.
+            for (up in listOf(false, true, true, false, false)) dragSheet(PLACE_HANDLE, up)
+            tapLabel("Close", "no Close on the place sheet")
+            waitFor(MY_LOCATION, "Close did not return to the map")
+        }
+
+    /** Search opened, a word typed, its results shown on the map, their sheet dragged, back. */
+    @Test
+    fun searchOpen() =
+        measure(Servers.SEARCH) {
+            search(SEARCH_WORD)
+            waitForLabel(SEARCH_RESULT, "no result for $SEARCH_WORD", LONG_WAIT_MS)
+            device.pressEnter()
+            waitFor(RESULTS_HANDLE, "Search did not show the results on the map")
+            for (up in listOf(true, false)) dragSheet(RESULTS_HANDLE, up)
+            backToTheMap()
+        }
+
+    /** Directions to a place by each mode, the steps, then guidance along the moving GPS and its end. */
+    @Test
+    fun routePlan() =
+        measure(Servers.PLACES, location = true) {
+            openPlaceLink()
+            tapLabel("Directions", "no Directions on the place sheet")
+            waitForLabel(ROUTE_SUMMARY, "no route after Directions", LONG_WAIT_MS)
+            for (mode in listOf("Walk", "Bike", "Car")) {
+                tapLabel(mode, "no $mode mode in the directions")
+                settle(MODE_SETTLE_MS)
+            }
+            tapLabel("Steps", "no Steps under the route", LONG_WAIT_MS)
+            waitForLabel(FIRST_STEP, "the route's steps did not open")
+            tapLabel("Hide steps", "no Hide steps")
+            tapLabel("Start", "no Start on the route")
+            waitForLabel("End", "the guidance did not start", LONG_WAIT_MS)
+            // scripts/ci/frame-timing.sh moves the GPS along the route meanwhile.
+            settle(GUIDANCE_MS)
+            tapLabel("End", "the guidance ended by itself")
+            waitForLabel("Steps", "End did not show the route again")
+        }
+
+    /** Settings scrolled, Offline maps opened (its region list cannot be fetched: [CLOSED_PORT]), back to the map. */
+    @Test
+    fun settingsLists() =
+        measure(Servers.PLACES) {
+            // "Settings" or "Settings, update ready".
+            waitFor(By.descStartsWith("Settings"), "no Settings button").click()
+            waitForLabel("What is stored online", "Settings did not open")
+            swipeList(up = true)
+            swipeList(up = false)
+            tapLabel("Offline maps", "no Offline maps row in Settings")
+            waitForLabel("Custom area", "Offline maps did not open")
+            device.pressBack()
+            waitForLabel("What is stored online", "Back did not return to Settings")
+            device.pressBack()
+            waitFor(MY_LOCATION, "Back did not return to the map")
+        }
+
+    /**
+     * The map names a missing service and takes the notice away again, twice. The fixture servers of
+     * this path answer no search whose text starts with "offline", so that search, shown on the map,
+     * leaves the app without search ("Search is offline"); leaving search takes the notice away, as
+     * the app does (`SearchController.close`).
+     */
+    @Test
+    fun notices() =
+        measure(Servers.SEARCH) {
+            repeat(NOTICE_ROUNDS) {
+                search(UNANSWERED_WORD)
+                settle(SEARCH_SETTLE_MS)
+                device.pressEnter()
+                waitFor(NOTICE, "the map does not say \"$NOTICE_TEXT\" after a search no server answered", LONG_WAIT_MS)
+                settle(SWIPE_SETTLE_MS)
+                backToTheMap()
+                check(device.wait(Until.gone(NOTICE), WAIT_MS)) { "\"$NOTICE_TEXT\" stayed after leaving search" }
+            }
+        }
+
+    /**
+     * Measures [path] from the idle map, drawn at Zürich with the server lists [servers]; with
+     * [location], the app may read the GPS.
+     */
+    private fun measure(
+        servers: Servers,
+        location: Boolean = false,
+        path: MacrobenchmarkScope.() -> Unit,
+    ) = rule.measureRepeated(
+        packageName = PACKAGE,
+        metrics = listOf(FrameTimingMetric()),
+        // The profile the release build ships, compiled as an app store does at install.
+        compilationMode = CompilationMode.Partial(BaselineProfileMode.UseIfAvailable),
+        iterations = ITERATIONS,
+        setupBlock = {
+            prepare(servers, location)
+            startUntilMapDrawn()
+            waitFor(MY_LOCATION, "the map screen did not appear", LONG_WAIT_MS)
+            settle(START_SETTLE_MS)
+        },
+        measureBlock = path,
+    )
+
+    /** The settings and the map view of the next start, written by the app's own receiver (URL-safe Base64). */
+    private fun MacrobenchmarkScope.prepare(
+        servers: Servers,
+        location: Boolean,
+    ) {
+        pressHome()
+        val sent =
+            device.executeShellCommand(
+                "am broadcast --include-stopped-packages -n $PACKAGE/.android.BenchmarkSetupReceiver" +
+                    " --es settings ${base64(servers.settings)} --es mapView ${base64(MAP_VIEW)}",
+            )
+        check("result=1" in sent) { "the app did not take the benchmark's settings: $sent" }
+        // The broadcast started the process; the path's start must read the new files.
+        killProcess()
+        for (permission in LOCATION_PERMISSIONS) {
+            device.executeShellCommand("pm ${if (location) "grant" else "revoke"} $PACKAGE $permission")
+        }
+    }
+
+    /** The Conditorei Schober's page, from its openstreetmap.org link (the place fixtures' place). */
+    private fun MacrobenchmarkScope.openPlaceLink() {
+        device.executeShellCommand("am start -a android.intent.action.VIEW -d $PLACE_LINK -p $PACKAGE")
+        waitForLabel(PLACE_NAME, "no place sheet for the link", LONG_WAIT_MS)
+        waitFor(PLACE_HANDLE, "the place sheet has no handle")
+    }
+
+    /** One swipe across the middle of the map, three fifths of its width. */
+    private fun MacrobenchmarkScope.swipeMap(towardsStart: Boolean) {
+        val y = device.displayHeight / 2
+        val from = device.displayWidth * (if (towardsStart) 4 else 1) / 5
+        val to = device.displayWidth * (if (towardsStart) 1 else 4) / 5
+        device.swipe(from, y, to, y, SWIPE_STEPS)
+        settle(SWIPE_SETTLE_MS)
+    }
+
+    /** One swipe over a list page. */
+    private fun MacrobenchmarkScope.swipeList(up: Boolean) {
+        val x = device.displayWidth / 2
+        val from = device.displayHeight * (if (up) 3 else 1) / 4
+        val to = device.displayHeight * (if (up) 1 else 3) / 4
+        device.swipe(x, from, x, to, SWIPE_STEPS)
+        settle(SWIPE_SETTLE_MS)
+    }
+
+    /** Drags the sheet by its [handle] a third of the screen [up] or down: one stop. */
+    private fun MacrobenchmarkScope.dragSheet(
+        handle: BySelector,
+        up: Boolean,
+    ) {
+        val at = waitFor(handle, "the sheet has no handle").visibleCenter
+        val by = device.displayHeight / 3
+        val to = (at.y + if (up) -by else by).coerceIn(device.displayHeight / 10, device.displayHeight * 19 / 20)
+        device.swipe(at.x, at.y, at.x, to, SWIPE_STEPS)
+        settle(SWIPE_SETTLE_MS)
+    }
+
+    /** Opens search from the map and types [word]. */
+    private fun MacrobenchmarkScope.search(word: String) {
+        tapLabel(SEARCH_HINT, "no search bar")
+        waitForLabel("Back", "the search page did not open")
+        device.executeShellCommand("input text $word")
+    }
+
+    /**
+     * Back until the idle map shows again: My location and no Back arrow in the search bar. One press
+     * from results on the map, more from a list no server filled.
+     */
+    private fun MacrobenchmarkScope.backToTheMap() {
+        repeat(BACK_PRESSES) {
+            device.pressBack()
+            val deadline = System.currentTimeMillis() + BACK_WAIT_MS
+            while (System.currentTimeMillis() < deadline) {
+                if (device.hasObject(MY_LOCATION) && !device.hasObject(By.desc("Back"))) return
+                Thread.sleep(BACK_POLL_MS)
+            }
+        }
+        error("Back did not return to the idle map")
+    }
+
+    private fun settle(ms: Long) = Thread.sleep(ms)
+
+    private fun base64(text: String): String = Base64.encodeToString(text.toByteArray(), Base64.NO_WRAP or Base64.URL_SAFE)
+
+    /** The server lists of a path: every list the paths use points at a fixture server on the runner. */
+    private enum class Servers(
+        pinakes: Int,
+    ) {
+        /** Pinakes with the place fixtures: the Pubky places of Zürich and the Conditorei Schober's card. */
+        PLACES(PLACE_PORT),
+
+        /** Pinakes with the search fixtures: the recorded answers for a typed word, none for "offline…". */
+        SEARCH(SEARCH_PORT),
+        ;
+
+        val settings: String =
+            """{"schemaVersion": 1, "servers": {""" +
+                listOf(
+                    "map_style_light" to "$MAP_PORT/light.json",
+                    "map_style_dark" to "$MAP_PORT/dark.json",
+                    "overpass" to "$MAP_PORT/overpass",
+                    "photon" to "$SEARCH_PORT",
+                    "pinakes" to "$pinakes",
+                    "nexus" to "$PLACE_PORT",
+                    "valhalla" to "$PLACE_PORT",
+                    "panoramax" to "$PLACE_PORT",
+                    "departures" to "$PLACE_PORT",
+                    // Nothing listens there: the region list cannot be fetched, at once and every time.
+                    "regions" to "$CLOSED_PORT/regions.json",
+                ).joinToString { (list, address) -> """"$list": [{"name": "Fixtures", "url": "http://127.0.0.1:$address"}]""" } +
+                "}}"
+    }
+
+    private companion object {
+        /** The first is left out as warm-up (`scripts/ci/frame_timing.py`). */
+        const val ITERATIONS = 5
+
+        // The fixture servers of scripts/ci/frame-timing.sh, reached through `adb reverse`.
+        const val MAP_PORT = 18493
+        const val SEARCH_PORT = 18490
+        const val PLACE_PORT = 18492
+
+        /**
+         * A port nothing on the runner listens on, for the region list: a list must be signed with the
+         * release key, so no fixture can stand in for it, and Offline maps shows "could not be fetched".
+         */
+        const val CLOSED_PORT = 18495
+
+        /** Zürich's old town, close enough for the map's Pubky places (zoom 12 and closer). */
+        const val MAP_VIEW = """{"version": 1, "view": {"lat": 47.3745, "lon": 8.5410, "zoom": 14.0}}"""
+
+        const val PLACE_LINK = "https://www.openstreetmap.org/node/270803095"
+        const val PLACE_NAME = "Conditorei schober"
+        const val SEARCH_WORD = "kunsthaus"
+        const val SEARCH_RESULT = "Museum · Heimplatz 1, 8001 Zürich"
+        const val ROUTE_SUMMARY = "5 min · 1.4 km"
+        const val FIRST_STEP = "Turn right onto Museumstrasse."
+
+        /** A search the fixture servers do not answer (scripts/ci/search_fixture_server.py). */
+        const val UNANSWERED_WORD = "offline"
+
+        /** ServicePart.Search's line in the map's status line. */
+        const val NOTICE_TEXT = "Search is offline"
+        val NOTICE: BySelector = By.textContains(NOTICE_TEXT)
+
+        const val SEARCH_HINT = "Search here"
+
+        val MY_LOCATION: BySelector = By.desc("Show my location")
+        val PLACE_HANDLE: BySelector = By.desc(Pattern.compile("Show (more|less) of the place"))
+        val RESULTS_HANDLE: BySelector = By.descStartsWith("Results list")
+
+        val LOCATION_PERMISSIONS =
+            listOf("android.permission.ACCESS_FINE_LOCATION", "android.permission.ACCESS_COARSE_LOCATION")
+
+        const val PAN_SWIPES = 6
+        const val NOTICE_ROUNDS = 2
+
+        /** How far the fingers of a pinch travel, of the way to the middle, and how fast (px/s). */
+        const val PINCH_SHARE = 0.5f
+        const val PINCH_SPEED = 1500
+        const val BACK_PRESSES = 3
+
+        /** 5 ms a step: a swipe of a fifth of a second, fast enough to be a fling. */
+        const val SWIPE_STEPS = 40
+
+        const val LONG_WAIT_MS = 40_000L
+        const val START_SETTLE_MS = 2_000L
+        const val SWIPE_SETTLE_MS = 1_200L
+        const val MODE_SETTLE_MS = 2_500L
+        const val GUIDANCE_MS = 10_000L
+        const val ZOOM_SETTLE_MS = 2_500L
+        const val SEARCH_SETTLE_MS = 3_000L
+        const val BACK_WAIT_MS = 3_000L
+        const val BACK_POLL_MS = 250L
+    }
+}

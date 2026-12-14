@@ -8,7 +8,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
@@ -25,8 +24,10 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import to.pubky.maps.links.LinkProvider
 import to.pubky.maps.ui.AppIcons
+import to.pubky.maps.ui.Elevation
 import to.pubky.maps.ui.LabelIcon
 import to.pubky.maps.ui.MapSurfaces
+import to.pubky.maps.ui.Space
 
 /** The widest the place card gets; on a tablet it stays a card instead of a banner. */
 private val MaxCardWidth = 560.dp
@@ -47,12 +48,12 @@ fun PlaceCard(
 ) {
     Surface(
         modifier = modifier.widthIn(max = MaxCardWidth).fillMaxWidth(),
-        shape = RoundedCornerShape(16.dp),
-        color = MapSurfaces.card,
+        shape = MaterialTheme.shapes.large,
+        color = MapSurfaces.control,
         border = MapSurfaces.edge,
-        shadowElevation = 3.dp,
+        shadowElevation = Elevation.raised,
     ) {
-        Column(Modifier.padding(start = 16.dp, top = 8.dp, end = 8.dp, bottom = 12.dp)) {
+        Column(Modifier.padding(start = Space.lg, top = Space.sm, end = Space.sm, bottom = Space.md)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
                     text = place.title,
@@ -62,7 +63,7 @@ fun PlaceCard(
                     modifier =
                         Modifier
                             .weight(1f)
-                            .padding(top = 8.dp)
+                            .padding(top = Space.sm)
                             .semantics { heading() },
                 )
                 IconButton(onClick = onClose) { Icon(AppIcons.Close, contentDescription = "Close") }
@@ -72,7 +73,7 @@ fun PlaceCard(
                 Text(
                     text = facts.joinToString(" · "),
                     style = MaterialTheme.typography.bodyMedium,
-                    modifier = Modifier.padding(end = 8.dp),
+                    modifier = Modifier.padding(end = Space.sm),
                 )
             }
             val details = listOfNotNull(place.detailLine(), provider?.let { "From ${it.withArticle} link" })
@@ -81,7 +82,7 @@ fun PlaceCard(
                     text = details.joinToString(" · "),
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(end = 8.dp),
+                    modifier = Modifier.padding(end = Space.sm),
                 )
             }
             place.offlineNote?.let { note ->
@@ -89,7 +90,7 @@ fun PlaceCard(
                     text = note,
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(top = 4.dp, end = 8.dp),
+                    modifier = Modifier.padding(top = Space.xs, end = Space.sm),
                 )
             }
             if (place.point == null && !place.shortLinkUnfollowed) {
@@ -97,14 +98,14 @@ fun PlaceCard(
                     text = "This link names no point on the map.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(top = 4.dp, end = 8.dp),
+                    modifier = Modifier.padding(top = Space.xs, end = Space.sm),
                 )
             }
             if (onShare != null) {
-                Spacer(Modifier.size(12.dp))
+                Spacer(Modifier.size(Space.md))
                 FilledTonalButton(onClick = onShare) {
                     LabelIcon(AppIcons.Share)
-                    Spacer(Modifier.size(8.dp))
+                    Spacer(Modifier.size(Space.sm))
                     Text("Share")
                 }
             }
@@ -117,15 +118,15 @@ fun PlaceCard(
 fun OpeningLinkCard(modifier: Modifier = Modifier) {
     Surface(
         modifier = modifier.widthIn(max = MaxCardWidth).fillMaxWidth(),
-        shape = RoundedCornerShape(16.dp),
-        color = MapSurfaces.card,
+        shape = MaterialTheme.shapes.large,
+        color = MapSurfaces.control,
         border = MapSurfaces.edge,
-        shadowElevation = 3.dp,
+        shadowElevation = Elevation.raised,
     ) {
         Row(
-            modifier = Modifier.padding(16.dp),
+            modifier = Modifier.padding(Space.lg),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(16.dp),
+            horizontalArrangement = Arrangement.spacedBy(Space.lg),
         ) {
             CircularProgressIndicator(modifier = Modifier.size(24.dp), strokeWidth = 3.dp)
             Text("Opening the link…", style = MaterialTheme.typography.bodyLarge)

@@ -287,7 +287,7 @@ private fun BookmarksOverview(
             ListItem(
                 headlineContent = { Text(BOOKMARKED_PLACES, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                 supportingContent = { Text(if (empty) NO_BOOKMARKS_ROW else bookmarksFacts(state.places)) },
-                leadingContent = { Icon(WriteIcons.Bookmark, contentDescription = null) },
+                leadingContent = { Icon(AppIcons.Bookmark, contentDescription = null) },
                 // Read as one by TalkBack either way: a clickable row merges its texts, an empty one is told to.
                 modifier =
                     if (empty) {
@@ -312,7 +312,7 @@ private fun BookmarksOverview(
                         CollectionFacts(list)
                     }
                 },
-                leadingContent = { Icon(WriteIcons.SavedList, contentDescription = null) },
+                leadingContent = { Icon(AppIcons.SavedList, contentDescription = null) },
                 modifier = Modifier.clickable(onClickLabel = "Open collection") { onOpenList(list.uri) },
             )
         }
@@ -435,7 +435,7 @@ private fun PlaceRow(
                 if (row.pending) KeptLine(row.kept) { Text("Not sent yet") } else KeptBadge(row.kept)
             }
         },
-        leadingContent = { Icon(WriteIcons.Bookmark, contentDescription = null, tint = MaterialTheme.colorScheme.primary) },
+        leadingContent = { Icon(AppIcons.Bookmark, contentDescription = null, tint = MaterialTheme.colorScheme.primary) },
         modifier = Modifier.clickable { onOpen(row.place, row.name) },
     )
 }

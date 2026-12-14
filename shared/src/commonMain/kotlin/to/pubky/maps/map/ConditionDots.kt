@@ -21,15 +21,10 @@ import to.pubky.maps.typed.TypedServices
 import to.pubky.maps.typed.conditionDots
 import to.pubky.maps.typed.mergeTypedPosts
 import to.pubky.maps.typed.sentViews
+import to.pubky.maps.ui.MapColors
 import to.pubky.maps.write.ConditionIs
 import to.pubky.maps.write.WriteController
 import kotlin.time.Clock
-
-/** OK: green, as a working tap or toilet; white rings keep both readable on light and dark maps. */
-private val ConditionOkColor = Color(0xFF188038)
-
-/** Closed, dirty, broken or dry: red, as a warning. */
-private val ConditionProblemColor = Color(0xFFD93025)
 
 /** The key a dot's feature carries: its place and subject (a place can have a dot per subject). */
 private fun ConditionDot.key(): String = "$place|${about.name}"
@@ -56,8 +51,8 @@ internal fun ConditionDots(
 ) {
     val ok = remember(dots) { dots.filter { it.state == ConditionIs.Ok } }
     val problems = remember(dots) { dots.filter { it.state != ConditionIs.Ok } }
-    ConditionLayer("typed-conditions-ok", ok, ConditionOkColor, onSelect)
-    ConditionLayer("typed-conditions-problem", problems, ConditionProblemColor, onSelect)
+    ConditionLayer("typed-conditions-ok", ok, MapColors.ConditionOk, onSelect)
+    ConditionLayer("typed-conditions-problem", problems, MapColors.ConditionProblem, onSelect)
 }
 
 @Composable

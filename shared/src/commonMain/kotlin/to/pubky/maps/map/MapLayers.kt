@@ -15,7 +15,6 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.ListItem
@@ -37,7 +36,10 @@ import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import to.pubky.maps.ui.AppIcons
-import to.pubky.maps.write.WriteIcons
+import to.pubky.maps.ui.Elevation
+import to.pubky.maps.ui.MapColors
+import to.pubky.maps.ui.SheetShape
+import to.pubky.maps.ui.Space
 
 /** The layers the map can draw over its base map, as the user switched them: plain state, for screenshots. */
 data class MapLayersUi(
@@ -91,13 +93,13 @@ private fun MapLayersSheet(
                 .widthIn(max = 640.dp)
                 .fillMaxWidth()
                 .semantics { paneTitle = "Map layers" },
-        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+        shape = SheetShape,
         color = MaterialTheme.colorScheme.surfaceContainerLow,
-        shadowElevation = 3.dp,
+        shadowElevation = Elevation.raised,
     ) {
-        Column(Modifier.windowInsetsPadding(WindowInsets.navigationBars).padding(bottom = 16.dp)) {
+        Column(Modifier.windowInsetsPadding(WindowInsets.navigationBars).padding(bottom = Space.lg)) {
             Row(
-                Modifier.padding(start = 24.dp, end = 12.dp, top = 12.dp),
+                Modifier.padding(start = Space.xl, end = Space.md, top = Space.md),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
@@ -119,10 +121,10 @@ private fun StreetPhotosLayerRow(ui: MapLayersUi) {
     ListItem(
         leadingContent = {
             Box(
-                Modifier.size(40.dp).background(StreetPhotoColor, CircleShape),
+                Modifier.size(40.dp).background(MapColors.StreetPhoto, CircleShape),
                 contentAlignment = Alignment.Center,
             ) {
-                Icon(WriteIcons.Camera, contentDescription = null, tint = Color.White, modifier = Modifier.size(22.dp))
+                Icon(AppIcons.Camera, contentDescription = null, tint = Color.White, modifier = Modifier.size(22.dp))
             }
         },
         headlineContent = { Text("Street-level photos") },
@@ -133,7 +135,7 @@ private fun StreetPhotosLayerRow(ui: MapLayersUi) {
         colors = ListItemDefaults.colors(containerColor = Color.Transparent),
         modifier =
             Modifier
-                .padding(horizontal = 8.dp)
+                .padding(horizontal = Space.sm)
                 .toggleable(value = ui.streetPhotos, role = Role.Switch, onValueChange = ui.onStreetPhotosChange),
     )
     if (unreachable) {

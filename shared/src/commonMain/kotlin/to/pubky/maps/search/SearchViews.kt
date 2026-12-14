@@ -19,7 +19,6 @@ import androidx.compose.foundation.lazy.LazyListLayoutInfo
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -48,6 +47,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.CustomAccessibilityAction
@@ -79,10 +79,12 @@ import to.pubky.maps.place.PlaceClock
 import to.pubky.maps.place.PlaceSource
 import to.pubky.maps.place.openingLine
 import to.pubky.maps.ui.AppIcons
+import to.pubky.maps.ui.Elevation
 import to.pubky.maps.ui.LabelIcon
 import to.pubky.maps.ui.MapSurfaces
+import to.pubky.maps.ui.Space
+import to.pubky.maps.ui.pillShape
 import to.pubky.maps.ui.rememberSafeLinkOpener
-import to.pubky.maps.write.WriteIcons
 
 /** Height of the search bar, as Google Maps and CoMaps draw theirs. */
 internal val SearchBarHeight = 48.dp
@@ -134,17 +136,17 @@ fun SearchBar(
     }
     Surface(
         modifier = modifier.heightIn(min = SearchBarHeight).fillMaxWidth(),
-        shape = RoundedCornerShape(SearchBarHeight / 2),
+        shape = pillShape(SearchBarHeight),
         color = if (elevated) MapSurfaces.control else MaterialTheme.colorScheme.surfaceContainerHigh,
         border = if (elevated) MapSurfaces.edge else null,
-        shadowElevation = if (elevated) 3.dp else 0.dp,
+        shadowElevation = if (elevated) Elevation.raised else Elevation.none,
     ) {
         Row(Modifier.heightIn(min = SearchBarHeight), verticalAlignment = Alignment.CenterVertically) {
             if (state.mode == SearchMode.Idle) {
                 Icon(
                     AppIcons.Search,
                     contentDescription = null,
-                    modifier = Modifier.padding(start = 16.dp, end = 4.dp),
+                    modifier = Modifier.padding(start = Space.lg, end = Space.xs),
                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             } else {
@@ -180,7 +182,7 @@ fun SearchBar(
                 )
             }
             if (field.text.isNotEmpty()) {
-                IconButton(onClick = actions.onClearQuery) { Icon(AppIcons.Close, contentDescription = "Clear search") }
+                IconButton(onClick = actions.onClearQuery) { Icon(AppIcons.Cancel, contentDescription = "Clear search") }
             } else {
                 Box(Modifier.size(12.dp))
             }
@@ -219,7 +221,7 @@ fun SearchList(
     }
     LazyColumn(modifier = modifier, state = listState, contentPadding = contentPadding) {
         if (state.searching) {
-            item(key = "progress") { LinearProgressIndicator(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)) }
+            item(key = "progress") { LinearProgressIndicator(Modifier.fillMaxWidth().padding(horizontal = Space.lg, vertical = Space.xs)) }
         }
         // Over the status line, so the chips stay where they are when a line comes or goes.
         if (shownRecents == null && state.offersScope) item(key = "scope") { ScopeChips(state.listedScope, actions.onScopeChange) }
@@ -231,7 +233,14 @@ fun SearchList(
                     ListItem(
                         headlineContent = { Text("Bookmarks") },
                         supportingContent = { Text("Your bookmarks and collections") },
-                        leadingContent = { Icon(WriteIcons.Bookmark, contentDescription = null, tint = MaterialTheme.colorScheme.primary) },
+                        leadingContent = {
+                            Icon(
+                                AppIcons.BookmarkBorder,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                            )
+                        },
+                        colors = ListItemDefaults.colors(containerColor = Color.Transparent),
                         modifier = Modifier.clickable(onClick = openSaved),
                     )
                 }
@@ -323,8 +332,8 @@ private fun ScopeChips(
     onScopeChange: (SearchScope) -> Unit,
 ) {
     FlowRow(
-        Modifier.fillMaxWidth().padding(horizontal = 16.dp),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        Modifier.fillMaxWidth().padding(horizontal = Space.lg),
+        horizontalArrangement = Arrangement.spacedBy(Space.sm),
     ) {
         for ((chip, label) in listOf(SearchScope.ThisArea to THIS_AREA, SearchScope.Everywhere to EVERYWHERE)) {
             val picked = scope == chip
@@ -345,7 +354,7 @@ private fun ListTitle(text: String) {
         text,
         style = MaterialTheme.typography.titleSmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
-        modifier = Modifier.padding(start = 16.dp, top = 12.dp, bottom = 4.dp).semantics { heading() },
+        modifier = Modifier.padding(start = Space.lg, top = Space.md, bottom = Space.xs).semantics { heading() },
     )
 }
 
@@ -383,7 +392,7 @@ private fun CreditsLine(credits: List<AttributionLink>) {
         text = text,
         style = MaterialTheme.typography.labelSmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
+        modifier = Modifier.fillMaxWidth().padding(horizontal = Space.lg, vertical = Space.md),
     )
 }
 
@@ -479,11 +488,11 @@ private fun StatusLine(
     offline: Boolean,
 ) {
     Row(
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
+        modifier = Modifier.fillMaxWidth().padding(horizontal = Space.lg, vertical = Space.md),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        horizontalArrangement = Arrangement.spacedBy(Space.md),
     ) {
-        if (offline) Icon(AppIcons.SearchOffline, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+        if (offline) Icon(AppIcons.CloudOff, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
         Text(text, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
@@ -536,7 +545,7 @@ private fun ResultRow(
         },
         colors =
             ListItemDefaults.colors(
-                containerColor = if (selected) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surface,
+                containerColor = if (selected) MaterialTheme.colorScheme.secondaryContainer else Color.Transparent,
             ),
         modifier = Modifier.clickable(onClick = onClick),
     )
@@ -580,7 +589,7 @@ private fun RecentRow(
             // The row the menu is for stays marked while the menu is open.
             colors =
                 ListItemDefaults.colors(
-                    containerColor = if (menuOpen) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surface,
+                    containerColor = if (menuOpen) MaterialTheme.colorScheme.secondaryContainer else Color.Transparent,
                 ),
             modifier =
                 Modifier
@@ -656,18 +665,18 @@ fun SearchThisAreaButton(
         onClick = onClick,
         // TalkBack says "Search this area, button": a clickable Surface names no role of its own.
         modifier = modifier.semantics { role = Role.Button },
-        shape = RoundedCornerShape(SearchThisAreaHeight / 2),
+        shape = pillShape(SearchThisAreaHeight),
         color = MapSurfaces.control,
         contentColor = MaterialTheme.colorScheme.primary,
         border = MapSurfaces.edge,
-        shadowElevation = 3.dp,
+        shadowElevation = Elevation.raised,
     ) {
         Row(
-            Modifier.heightIn(min = SearchThisAreaHeight).padding(start = 12.dp, end = 16.dp),
+            Modifier.heightIn(min = SearchThisAreaHeight).padding(start = Space.md, end = Space.lg),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             LabelIcon(AppIcons.Search)
-            Spacer(Modifier.width(8.dp))
+            Spacer(Modifier.width(Space.sm))
             Text(SEARCH_THIS_AREA, style = MaterialTheme.typography.labelLarge)
         }
     }

@@ -1,0 +1,195 @@
+# Look and motion
+
+Pubky Maps has one look: the Pubky teal on calm grey surfaces, in light and dark, with rounded
+icons. Every screen takes its colours, corners, spacing, shadows and motion from the tokens on this
+page, so a screen never sets a colour or a radius of its own. The theme follows the phone, or
+Settings → Theme ([Settings and servers](settings-and-servers.md)).
+
+Paths are under `shared/src/commonMain/kotlin/to/pubky/maps/`. The screens that are still to be
+rebuilt on these tokens are listed in the [redesign](../design/redesign.md).
+
+## Colour
+
+A full Material 3 scheme from the Pubky teal `#00897B` (hue 185, chroma 42 in HCT), in
+`ui/Theme.kt`. The surfaces are neutral greys with a trace of teal (chroma 4), so the map stays the
+most colourful thing on screen.
+
+| Role | Light | Dark | Use |
+| --- | --- | --- | --- |
+| `primary` / `onPrimary` | `#006B5F` / `#FFFFFF` | `#70D8C8` / `#003731` | Filled buttons, links, section titles, the guidance banner |
+| `primaryContainer` / on | `#BCECE2` / `#00201C` | `#204E47` / `#BCECE2` | The update card |
+| `secondary` / `onSecondary` | `#4A635E` / `#FFFFFF` | `#B1CCC6` / `#1C3531` | |
+| `secondaryContainer` / on | `#CCE8E2` / `#06201C` | `#334B47` / `#CCE8E2` | Selected chips, rows and tabs, tonal buttons, badges |
+| `tertiary` / `onTertiary` | `#456179` / `#FFFFFF` | `#ADCAE5` / `#143349` | |
+| `tertiaryContainer` / on | `#CBE6FF` / `#001E31` | `#2D4A60` / `#CBE6FF` | The "Public" badge |
+| `error` / `onError` | `#BA1A1A` / `#FFFFFF` | `#FFB4AB` / `#690005` | Errors, "Closed" |
+| `errorContainer` / on | `#FFDAD6` / `#410002` | `#93000A` / `#FFDAD6` | |
+| `surface` / `onSurface` | `#F7FAF8` / `#191C1B` | `#101413` / `#E0E3E1` | Pages and text. `background` / `onBackground` are the same |
+| `surfaceVariant` / `onSurfaceVariant` | `#DAE5E1` / `#3F4946` | `#3F4946` / `#BEC9C5` | Supporting text, icons |
+| `surfaceDim` / `surfaceBright` | `#D8DBD9` / `#F7FAF8` | `#101413` / `#363A39` | |
+| `surfaceContainerLowest` | `#FFFFFF` | `#0B0F0E` | |
+| `surfaceContainerLow` | `#F2F4F2` | `#191C1B` | |
+| `surfaceContainer` | `#ECEEEC` | `#1D201F` | |
+| `surfaceContainerHigh` | `#E6E9E7` | `#272B2A` | |
+| `surfaceContainerHighest` | `#E0E3E1` | `#323534` | |
+| `outline` / `outlineVariant` | `#6F7976` / `#BEC9C5` | `#899390` / `#3F4946` | Field borders / hairlines, the dark edge, skeleton bars |
+| `inverseSurface` / on / `inversePrimary` | `#2D3130` / `#EFF1EF` / `#70D8C8` | `#E0E3E1` / `#2D3130` / `#006B5F` | Snackbars and their action |
+| `surfaceTint`, `scrim` | `primary`, `#000000` | the same | |
+| `successColor` (the app's own) | `#066026` | `#88D990` | "Open" |
+
+Contrast (WCAG 2.1): `onSurface`, `onSurfaceVariant`, `primary`, `error` and `successColor` are at
+least 4.5:1 on `surface` and on every `surfaceContainer` role, and every "on" colour is at least
+4.5:1 on its container, in light and dark. The lowest pairs are 4.97:1 (light `primary` on
+`surfaceContainerHighest`; dark `inversePrimary` on `inverseSurface`). `outline` is at least 3:1 on
+`surface` and every `surfaceContainer` role. This meets AA for text and for the borders that mark a
+control. White on the seed `#00897B` is only 4.32:1, which is why `primary` is the darker `#006B5F`.
+`ThemeContrastTest` computes these pairs.
+
+### What the map draws
+
+What the map itself draws keeps colours of its own, in one file (`ui/MapColors.kt`): a pin must
+read on any map style, and the same thing has the same colour everywhere.
+
+| Colour | For |
+| --- | --- |
+| Teal `#00897B` | Pubky places (their names `#00695C` light, `#4DB6AC` dark) |
+| Red `#D93025` | A place's pin, search's result pins, the marks of a kind of place, a problem |
+| Blue `#1A73E8` | The route (edge `#0B4FB3`). Blue, so it reads apart from the teal Pubky places |
+| Purple `#7B1FA2` | Bookmarks |
+| Purple `#8E24AA` | A track and its waypoints (edge `#4A148C`) |
+| Orange `#FF6F00` | Where street-level photos were taken |
+| Green `#188038` | A place in working order |
+
+## Containers and shadows
+
+| Level | Light | Dark | Use |
+| --- | --- | --- | --- |
+| Page | `surface`, no shadow | `surface` | Full pages |
+| Over the map (`MapSurfaces.control`) | `surfaceContainerLowest`, 3 dp shadow | `surfaceContainerHigh`, 1 dp `outlineVariant` edge | The search bar, round buttons, floating cards (a place's card, the guidance bar, the area picker's card, a track's card) |
+| Sheet and side panel (`MapSurfaces.sheet`) | `surfaceContainerLow`, 3 dp shadow | `surfaceContainerLow`; the side panel has the edge | The place and results sheets, the search and place panels of a wide screen |
+| Notice (`MapSurfaces.notice`) | `surfaceContainerHighest` | the same, with the edge | The lines that say what is missing |
+| Skeleton (`MapSurfaces.skeleton`) | `outlineVariant` | the same | The bars that stand in for what still loads |
+| Selected | `secondaryContainer` | the same | Picked chips, rows, mode tabs |
+
+- Shadows are `Elevation.none` (0 dp) or `Elevation.raised` (3 dp); only a row being dragged has
+  6 dp.
+- In dark, a shadow does not show on the map and the dark styles' lands differ, so what floats over
+  the map has a 1 dp `outlineVariant` edge instead. It is under 3:1: it only sets a floating control
+  off from a dark map; the control's icon or text is what marks it.
+- A skeleton bar is `outlineVariant`, at least 1.32:1 on `surface` and on every `surfaceContainer`
+  role in both themes (1.39:1 light and 1.54:1 dark on a card, `surfaceContainerHigh`); bars are
+  drawn on those only. It is a placeholder, not a control, so it needs to be seen, not to reach 3:1.
+
+## Corners
+
+Material 3's shapes, always through `MaterialTheme.shapes`.
+
+| Shape | dp | Use |
+| --- | --- | --- |
+| `extraSmall` | 4 | The area picker's frame, chart marks, the credits line |
+| `small` | 8 | Tag pills, badges, chips, photo tiles |
+| `medium` | 12 | Photos and cards inside a sheet or page |
+| `large` | 16 | Cards that float over the map, the notices |
+| `extraLarge` | 28 | Sheets (`SheetShape`, top corners), the side panel, dialogs |
+| `CircleShape` | pill | Round buttons, buttons, a sheet's handle, skeleton bars |
+| `pillShape(height)` | pill | The search bar and other bars that may wrap: the radius of one line, also on two |
+
+## Spacing and sizes
+
+`ui/Tokens.kt`.
+
+| Token | dp | Use |
+| --- | --- | --- |
+| `Space.xs` | 4 | An icon to its label, a chip's inner gaps |
+| `Space.sm` | 8 | A control to the next element, between chips |
+| `Space.md` | 12 | Between stacked map buttons, inside chips |
+| `Space.lg` | 16 | The screen's margin, a list row's padding, inside cards and sheets |
+| `Space.xl` | 24 | Over a section title |
+| `Space.xxl` | 32 | Between groups on an empty or intro page |
+| `TouchTarget` | 48 | The smallest side of anything tappable |
+
+## Type
+
+Material 3's type scale in the system font (Roboto on most phones): no font file in the APK, and
+every script the map shows is covered.
+
+| Role | sp | Use |
+| --- | --- | --- |
+| `headlineSmall` | 24 | Guidance's distance ("150 m") |
+| `titleLarge` | 22 | A place's name, a route's time and length, page titles |
+| `titleMedium` | 16 | Card titles, guidance's street |
+| `titleSmall` | 14 | List section titles, in `primary` |
+| `bodyLarge` | 16 | List headlines, the search field, Post text |
+| `bodyMedium` | 14 | Supporting lines, notices, descriptions |
+| `bodySmall` | 12 | Dates, step distances, counters |
+| `labelLarge` | 14 | Buttons, chips |
+| `labelMedium` | 12 | Badges, a row's distance |
+| `labelSmall` | 11 | The credits |
+
+## Icons
+
+Material Symbols Rounded (weight 400, optical size 24), each written out as its path in one object
+(`ui/AppIcons.kt`), so the app ships no icon library. Icons are unfilled; a filled one says "on" (a
+Bookmark set, a star given). One icon has one meaning:
+
+| Icon | Only for |
+| --- | --- |
+| `close` | Close, dismiss or remove (a tag's chip, a recent search). Clearing the search text is `cancel` |
+| `share` | Share. A file handed to another app (a route, the Bookmarked places or a track as a GPX file) is `file_export` |
+| `cloud_off` | Offline: no connection, or something that waits for one |
+| `navigation` | Start and Re-centre. Off the route, the guidance banner shows `wrong_location` |
+| `schedule` | Opening hours, and what waits to be sent |
+
+The glyphs on the map's pins are their own set (`search/KindIcons.kt`).
+
+## Motion
+
+`ui/Motion.kt` holds the springs and the camera animations, so a screen sets no duration of its
+own. The springs have the values of Material 3's standard motion scheme, written out: Material 3
+1.4.0, which the pinned compose material3 1.9.0 builds on, keeps `MaterialTheme.motionScheme`
+internal. Spatial springs move and size things; effects springs fade and tint them.
+
+Today the licence list (a row unfolding) and a server row lifted for a drag use them. The two
+sheets still settle with Compose's default spring, and no screen calls the camera animations,
+`reducedMotion()` or `rememberAssistiveService()` yet: the [redesign](../design/redesign.md) builds
+its transitions on them.
+
+| Token | Spring | Feels like |
+| --- | --- | --- |
+| `Motion.spatial()` | damping 0.9, stiffness 700 | about 300 ms |
+| `Motion.spatialFast()` | 0.9, 1400 | about 200 ms |
+| `Motion.spatialSlow()` | 0.9, 300 | about 450 ms |
+| `Motion.effects()` | 1.0, 1600 | about 200 ms |
+| `Motion.effectsFast()` | 1.0, 3800 | about 100 ms |
+| `Motion.sheet()` | 0.8, 380 | about 400 ms, 1.5 % overshoot |
+
+| Token | Camera move |
+| --- | --- |
+| `Motion.cameraToPlace` | To a place in view: 350 ms, easing (0.2, 0, 0, 1) |
+| `Motion.cameraToFit` | To a fit (results, a route, a track, an area): 500 ms, the same easing |
+| `Motion.cameraFly(far)` | To a place out of view: it zooms out, moves and zooms in, 600 ms within three screens, 1200 ms beyond |
+
+Two checks tell a screen when not to move things by itself:
+
+- `reducedMotion()` is true while Android's "Remove animations" is on (the animator duration scale
+  is 0, which Compose hands down as `MotionDurationScale`). Compose ends its own animations on their
+  first frame then; the check is for what the app decides itself.
+- `rememberAssistiveService()` is true while touch exploration is on (TalkBack) or an enabled
+  accessibility service can perform gestures (Switch Access, Voice Access). A service that only
+  reads the screen, as a password manager's, does not count. It follows the change as it happens
+  (from Android 13 also a service switched on beside another), and reads again whenever the screen
+  comes back.
+
+## Checks
+
+- `ThemeContrastTest`: the contrast pairs above.
+- `ThemeLiteralsTest`: no colour literal (`Color(0x…)`, `Color.argb(…)`, `Color.rgb(…)`,
+  `Color.parseColor(…)`) outside `ui/Theme.kt` and
+  `ui/MapColors.kt`, and no `RoundedCornerShape(…)` outside `ui/Theme.kt`, in the app's own Kotlin.
+- `AppIconsTest`: which icons are mirrored where the phone reads from the right.
+- `MotionTokensTest`, `MotionTest`: the springs and camera animations, `reducedMotion()` and
+  `rememberAssistiveService()`.
+
+## Decisions
+
+[UI and UX](../decisions/ui-ux.md#redesign)

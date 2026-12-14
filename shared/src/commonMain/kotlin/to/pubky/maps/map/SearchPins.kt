@@ -29,9 +29,7 @@ import org.maplibre.spatialk.geojson.Point
 import org.maplibre.spatialk.geojson.Position
 import to.pubky.maps.search.SearchResult
 import to.pubky.maps.search.pinIcon
-
-/** The red of search pins, as the link pin and Google Maps' and CoMaps' result pins. */
-private val ResultPinColor = Color(0xFFD93025)
+import to.pubky.maps.ui.MapColors
 
 /** Size of a pin on the map; the picked one is drawn [SELECTED_SCALE] times as large. */
 private val PinSize = DpSize(24.dp, 30.dp)
@@ -101,7 +99,7 @@ internal fun SearchPins(
     val kinds = remember(results) { results.map { it.kind }.distinct() }
     for (kind in kinds) {
         key(kind) {
-            val painter = rememberVectorPainter(remember(kind) { pinIcon(kind, ResultPinColor) })
+            val painter = rememberVectorPainter(remember(kind) { pinIcon(kind, MapColors.Pin) })
             SymbolLayer(
                 id = "search-results-${kind.name.lowercase()}",
                 source = source,
@@ -118,7 +116,7 @@ internal fun SearchPins(
     val pickedKind = selected?.kind
     if (pickedKind != null && selected.place.point != null) {
         key(pickedKind) {
-            val painter = rememberVectorPainter(remember(pickedKind) { pinIcon(pickedKind, ResultPinColor) })
+            val painter = rememberVectorPainter(remember(pickedKind) { pinIcon(pickedKind, MapColors.Pin) })
             SymbolLayer(
                 id = "search-selected",
                 source = source,

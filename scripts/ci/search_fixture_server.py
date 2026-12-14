@@ -2,7 +2,9 @@
 """Serves recorded Photon and Pinakes answers on 127.0.0.1 for the emulator search test, so the
 test needs no public network. A query from the fixture set (queries.json) gets its recorded answer,
 any other query an empty one; other routes (the place page's card reads) a 404, as for a link
-Pinakes does not know. Every request is logged as one JSON line (path, q, uri, bbox, User-Agent).
+Pinakes does not know. A query that starts with "offline" gets a 503 from both, as when neither can
+be reached (the frame timing benchmark's notices path, scripts/ci/frame-timing.sh).
+Every request is logged as one JSON line (path, q, uri, bbox, User-Agent).
 
 Usage: search_fixture_server.py <port> <fixture dir> <request log>
 """
@@ -40,6 +42,9 @@ class Handler(BaseHTTPRequestHandler):
             log.write(json.dumps(line) + "\n")
         if url.path not in FILES:
             self.send_error(404)
+            return
+        if q is not None and fold(q).startswith("offline"):
+            self.send_error(503)
             return
         slug = SLUGS.get(fold(unicodedata.normalize("NFC", q))) if q is not None else None
         if slug:

@@ -130,7 +130,7 @@ fun TagPage(
                             onClick = { onRemove(tag.label) },
                             label = { Text(tag.label) },
                             leadingIcon =
-                                if (tag.pending) ({ LabelIcon(WriteIcons.Pending) }) else null,
+                                if (tag.pending) ({ LabelIcon(AppIcons.Schedule) }) else null,
                             trailingIcon = { LabelIcon(AppIcons.Close) },
                             modifier =
                                 Modifier.semantics {
@@ -174,7 +174,7 @@ private fun PendingLegend(
                 // The chip's own clock (a label icon, 18 sp): the legend shows the mark it explains, so the
                 // two read as the same sign at every font size.
                 CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.onSurfaceVariant) {
-                    LabelIcon(WriteIcons.Pending)
+                    LabelIcon(AppIcons.Schedule)
                 }
                 Spacer(Modifier.width(8.dp))
                 NoteText(if (waiting) "${pendingText(true, busy)}: sent when it can be." else "Sending…")

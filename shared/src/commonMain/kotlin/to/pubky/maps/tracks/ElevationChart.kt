@@ -14,7 +14,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -36,12 +35,11 @@ import androidx.compose.ui.semantics.progressBarRangeInfo
 import androidx.compose.ui.semantics.setProgress
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.dp
+import to.pubky.maps.ui.MapColors
+import to.pubky.maps.ui.MapSurfaces
+import to.pubky.maps.ui.Space
 import to.pubky.maps.ui.isAppDark
 import kotlin.math.roundToInt
-
-/** The profile's line: the track's purple on a light card, a light purple that reads on a dark one. */
-private val ProfileLight = Color(0xFF8E24AA)
-private val ProfileDark = Color(0xFFCE93D8)
 
 /**
  * How high a track is along its length: its [profile] as a filled line from its start (left) to its
@@ -62,9 +60,9 @@ internal fun ElevationChart(
     mark: Double? = null,
     onMark: ((Double) -> Unit)? = null,
 ) {
-    val line = if (isAppDark) ProfileDark else ProfileLight
+    val line = if (isAppDark) MapColors.TrackProfileDark else MapColors.Track
     val edge = MaterialTheme.colorScheme.outlineVariant
-    val card = MaterialTheme.colorScheme.surface
+    val card = MapSurfaces.control
     val spoken = profileDescription(profile)
     val markAt = mark?.coerceIn(0.0, 1.0)
     val markHeight = markAt?.let { heightAt(profile.heights, it) }
@@ -149,14 +147,14 @@ internal fun ElevationChart(
                     modifier =
                         Modifier
                             .align(if (markAt < 0.5) Alignment.TopEnd else Alignment.TopStart)
-                            .padding(horizontal = 4.dp, vertical = 2.dp)
-                            .background(card.copy(alpha = 0.85f), RoundedCornerShape(4.dp))
-                            .padding(horizontal = 4.dp),
+                            .padding(horizontal = Space.xs, vertical = 2.dp)
+                            .background(card.copy(alpha = 0.85f), MaterialTheme.shapes.extraSmall)
+                            .padding(horizontal = Space.xs),
                 )
             }
         }
         Column(
-            modifier = Modifier.fillMaxHeight().padding(start = 8.dp),
+            modifier = Modifier.fillMaxHeight().padding(start = Space.sm),
             verticalArrangement = Arrangement.SpaceBetween,
         ) {
             Text(

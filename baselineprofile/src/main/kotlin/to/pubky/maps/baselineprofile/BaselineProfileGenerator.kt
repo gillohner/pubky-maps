@@ -1,6 +1,5 @@
 package to.pubky.maps.baselineprofile
 
-import androidx.benchmark.macro.MacrobenchmarkScope
 import androidx.benchmark.macro.junit4.BaselineProfileRule
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.uiautomator.By
@@ -44,11 +43,4 @@ class BaselineProfileGenerator {
             device.pressBack()
             waitFor(By.desc("Show my location"), "back from Settings did not return to the map")
         }
-
-    private fun MacrobenchmarkScope.startUntilMapDrawn() {
-        pressHome()
-        clearLog()
-        startActivityAndWait()
-        waitForMapDrawn()
-    }
 }

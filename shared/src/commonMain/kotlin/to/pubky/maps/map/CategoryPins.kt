@@ -38,10 +38,8 @@ import to.pubky.maps.search.SearchState
 import to.pubky.maps.search.badgeIcon
 import to.pubky.maps.search.categoryOnMap
 import to.pubky.maps.search.osmIdFromUrl
+import to.pubky.maps.ui.MapColors
 import to.pubky.maps.write.SavedEntry
-
-/** Search's red ([SearchPins]), on the smaller marks of the other places of a category. */
-private val CategoryPinColor = Color(0xFFD93025)
 
 /** The id of the layers of [CategoryPins] start with it (one per source of points of interest). */
 internal const val CATEGORY_LAYER_PREFIX = "search-category-"
@@ -157,7 +155,7 @@ internal fun CategoryPins(
     pinned: List<Long>,
     onSelect: (SearchResult) -> Unit,
 ) {
-    val painter = rememberVectorPainter(remember(category.kind) { badgeIcon(category.kind, CategoryPinColor) })
+    val painter = rememberVectorPainter(remember(category.kind) { badgeIcon(category.kind, MapColors.Pin) })
     for ((index, poiSource) in base.sources.withIndex()) {
         key(poiSource) {
             val filter = remember(category, poiSource.sourceLayer, pinned) { categoryFilterOf(category, poiSource.sourceLayer, pinned) }

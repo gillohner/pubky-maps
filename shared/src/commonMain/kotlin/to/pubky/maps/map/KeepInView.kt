@@ -4,7 +4,6 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.DpRect
 import androidx.compose.ui.unit.DpSize
-import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
@@ -15,13 +14,14 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.transformLatest
 import kotlinx.coroutines.launch
 import to.pubky.maps.links.GeoPoint
+import to.pubky.maps.ui.Space
 import kotlin.math.abs
 
 /**
  * How close to the edge of the uncovered map a place still counts as in view: its pin (a 24 dp dot)
  * and a finger's width around it, so it is not left under the edge of the sheet or the credits.
  */
-internal val KeepInViewMargin = 32.dp
+internal val KeepInViewMargin = Space.xxl
 
 /** How long the uncovered map must keep its size before a place is moved into it (the sheet has opened). */
 internal const val ROOM_SETTLE_MS = 250L

@@ -5,7 +5,7 @@ import to.pubky.maps.ui.AppIcons
 import kotlin.test.Test
 import kotlin.test.assertSame
 
-class RoutingIconsTest {
+class StepIconsTest {
     private fun directions(
         reversed: Boolean,
         from: RouteStart? = null,
@@ -32,8 +32,8 @@ class RoutingIconsTest {
     @Test
     fun theOtherStepsKeepTheirTurnsIconWhicheverWayTheRouteGoes() {
         for (reversed in listOf(false, true)) {
-            assertSame(RoutingIcons.TripOrigin, directions(reversed).stepIcon(Turn.Depart))
-            assertSame(RoutingIcons.TurnLeft, directions(reversed).stepIcon(Turn.Left))
+            assertSame(AppIcons.TripOrigin, directions(reversed).stepIcon(Turn.Depart))
+            assertSame(AppIcons.TurnLeft, directions(reversed).stepIcon(Turn.Left))
         }
     }
 }

@@ -10,7 +10,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
@@ -37,8 +36,10 @@ import androidx.compose.ui.unit.dp
 import to.pubky.maps.config.AttributionLink
 import to.pubky.maps.search.formatDistance
 import to.pubky.maps.ui.AppIcons
+import to.pubky.maps.ui.Elevation
 import to.pubky.maps.ui.LabelIcon
 import to.pubky.maps.ui.MapSurfaces
+import to.pubky.maps.ui.Space
 
 /** A route guiding the user ([Directions.guiding]), and what they can do while it does. */
 data class GuidanceUi(
@@ -87,6 +88,10 @@ sealed interface GuidanceIcon {
 
     data object Arrived : GuidanceIcon
 
+    /** Off the route, whatever is done about it. */
+    data object OffRoute : GuidanceIcon
+
+    /** Nothing to turn at: the user's place on the route is not known yet. */
     data object Other : GuidanceIcon
 }
 
@@ -106,15 +111,20 @@ fun guidanceText(
     val noNewRoute = directions.noNewRoute
     return when {
         progress.offRoute && directions.rerouting -> {
-            GuidanceText("Finding a new route…", "You're about ${formatDistance(progress.offBy)} off the route", GuidanceIcon.Other)
+            GuidanceText("Finding a new route…", "You're about ${formatDistance(progress.offBy)} off the route", GuidanceIcon.OffRoute)
         }
 
         progress.offRoute && noNewRoute != null -> {
-            GuidanceText("No new route", routeStatusText(directions.copy(status = noNewRoute)), GuidanceIcon.Other, routeAgain = true)
+            GuidanceText("No new route", routeStatusText(directions.copy(status = noNewRoute)), GuidanceIcon.OffRoute, routeAgain = true)
         }
 
         progress.offRoute -> {
-            GuidanceText("You're off the route", "About ${formatDistance(progress.offBy)} from it", GuidanceIcon.Other, routeAgain = true)
+            GuidanceText(
+                "You're off the route",
+                "About ${formatDistance(progress.offBy)} from it",
+                GuidanceIcon.OffRoute,
+                routeAgain = true,
+            )
         }
 
         progress.arrived -> {
@@ -156,12 +166,12 @@ fun GuidanceBanner(
     val colors = MaterialTheme.colorScheme
     Surface(
         modifier = modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(16.dp),
+        shape = MaterialTheme.shapes.large,
         color = colors.primary,
         contentColor = colors.onPrimary,
-        shadowElevation = 3.dp,
+        shadowElevation = Elevation.raised,
     ) {
-        Column(Modifier.padding(16.dp)) {
+        Column(Modifier.padding(Space.lg)) {
             val titleStyle = MaterialTheme.typography.headlineSmall
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Icon(
@@ -169,7 +179,7 @@ fun GuidanceBanner(
                     contentDescription = null,
                     modifier = Modifier.size(TURN_ICON_SIZE.grownLike(titleStyle.fontSize)),
                 )
-                Spacer(Modifier.width(16.dp))
+                Spacer(Modifier.width(Space.lg))
                 Column(Modifier.weight(1f)) {
                     Text(
                         text.title,
@@ -193,7 +203,7 @@ fun GuidanceBanner(
             if (text.routeAgain) {
                 Button(
                     onClick = ui.onRouteAgain,
-                    modifier = Modifier.padding(top = 12.dp),
+                    modifier = Modifier.padding(top = Space.md),
                     colors = ButtonDefaults.buttonColors(containerColor = colors.onPrimary, contentColor = colors.primary),
                 ) { Text("Find a new route") }
             }
@@ -215,13 +225,13 @@ fun GuidanceBar(
     ui: GuidanceUi,
     modifier: Modifier = Modifier,
 ) {
-    Column(modifier.fillMaxWidth(), horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    Column(modifier.fillMaxWidth(), horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(Space.sm)) {
         if (!ui.following || ui.voice != null) {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Row(horizontalArrangement = Arrangement.spacedBy(Space.sm), verticalAlignment = Alignment.CenterVertically) {
                 if (!ui.following) {
                     Button(onClick = ui.onRecenter) {
-                        LabelIcon(RoutingIcons.Navigation)
-                        Spacer(Modifier.width(8.dp))
+                        LabelIcon(AppIcons.Navigation)
+                        Spacer(Modifier.width(Space.sm))
                         Text("Re-centre")
                     }
                 }
@@ -230,12 +240,12 @@ fun GuidanceBar(
         }
         Surface(
             modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(16.dp),
-            color = MaterialTheme.colorScheme.surface,
+            shape = MaterialTheme.shapes.large,
+            color = MapSurfaces.control,
             border = MapSurfaces.edge,
-            shadowElevation = 3.dp,
+            shadowElevation = Elevation.raised,
         ) {
-            Column(Modifier.padding(start = 16.dp, end = 12.dp, top = 12.dp, bottom = 12.dp)) {
+            Column(Modifier.padding(start = Space.lg, end = Space.md, top = Space.md, bottom = Space.md)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
                         val left = guidanceLeftText(ui.directions)
@@ -252,10 +262,10 @@ fun GuidanceBar(
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
-                    Spacer(Modifier.width(12.dp))
+                    Spacer(Modifier.width(Space.md))
                     OutlinedButton(onClick = ui.onEnd) {
                         LabelIcon(AppIcons.Close)
-                        Spacer(Modifier.width(8.dp))
+                        Spacer(Modifier.width(Space.sm))
                         Text("End")
                     }
                 }
@@ -296,10 +306,10 @@ private fun VoiceSwitch(
         color = MapSurfaces.control,
         border = MapSurfaces.edge,
         contentColor = if (on) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-        shadowElevation = 3.dp,
+        shadowElevation = Elevation.raised,
     ) {
         Box(contentAlignment = Alignment.Center) {
-            Icon(if (on) RoutingIcons.VolumeUp else RoutingIcons.VolumeOff, contentDescription = null)
+            Icon(if (on) AppIcons.VolumeUp else AppIcons.VolumeOff, contentDescription = null)
         }
     }
 }
@@ -321,5 +331,6 @@ private fun GuidanceIcon.vector(directions: Directions): ImageVector =
     when (this) {
         is GuidanceIcon.Step -> directions.stepIcon(turn)
         GuidanceIcon.Arrived -> AppIcons.Place
-        GuidanceIcon.Other -> RoutingIcons.Navigation
+        GuidanceIcon.OffRoute -> AppIcons.WrongLocation
+        GuidanceIcon.Other -> AppIcons.Navigation
     }

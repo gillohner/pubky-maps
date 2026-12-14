@@ -38,6 +38,7 @@ import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.links.OsmType
 import to.pubky.maps.search.osmIdFromUrl
 import to.pubky.maps.settings.TypedPostsGrant
+import to.pubky.maps.ui.AppIcons
 import kotlin.math.abs
 import kotlin.math.sign
 import kotlin.math.truncate
@@ -267,7 +268,7 @@ private fun ReviewFields(
                         },
                 ) {
                     Icon(
-                        if (filled) WriteIcons.Star else WriteIcons.StarBorder,
+                        if (filled) AppIcons.Star else AppIcons.StarBorder,
                         contentDescription = null,
                         tint = if (filled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                     )

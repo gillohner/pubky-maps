@@ -337,6 +337,12 @@ androidComponents {
         if (variant.name == "storeRelease") {
             variant.sources.baselineProfiles?.addStaticSourceDirectory("src/directRelease/generated/baselineProfiles")
         }
+        // The frame timing build's receiver (src/benchmarkRelease/, BenchmarkSetupReceiver). The Baseline
+        // Profile plugin makes this build type and points its manifest at src/release/, so the
+        // manifest that declares the receiver is added here.
+        if (variant.buildType == "benchmarkRelease") {
+            variant.sources.manifests.addStaticManifestFile("src/benchmarkRelease/AndroidManifest.xml")
+        }
     }
     beforeVariants { variant ->
         // Store builds are only ever release bundles, and the unit and screenshot tests run once,

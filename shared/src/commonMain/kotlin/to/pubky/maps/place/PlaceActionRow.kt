@@ -40,10 +40,8 @@ import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import to.pubky.maps.routing.RoutingIcons
 import to.pubky.maps.ui.AppIcons
 import to.pubky.maps.ui.LabelIcon
-import to.pubky.maps.write.WriteIcons
 
 /**
  * How a labelled place page action stands out: the main one filled, the place's own one (Bookmark, or
@@ -100,7 +98,7 @@ internal fun iconActionsShown(
  */
 internal fun placeActions(actions: PlacePageActions): List<PlaceAction> =
     buildList {
-        actions.onDirections?.let { add(PlaceAction(RoutingIcons.Directions, "Directions", ActionLook.Filled, it)) }
+        actions.onDirections?.let { add(PlaceAction(AppIcons.Directions, "Directions", ActionLook.Filled, it)) }
         val writes = actions.writes
         // Bookmark right after Directions, before Start here, as CoMaps (Bookmark, Route from, Route to)
         // and OsmAnd (Favourite first) have it: a place is bookmarked far more often than routed from, so
@@ -109,7 +107,7 @@ internal fun placeActions(actions: PlacePageActions): List<PlaceAction> =
             val saved = writes.own.isSaved
             add(
                 PlaceAction(
-                    if (saved) WriteIcons.Bookmark else WriteIcons.BookmarkBorder,
+                    if (saved) AppIcons.Bookmark else AppIcons.BookmarkBorder,
                     if (saved) "Bookmarked" else "Bookmark",
                     ActionLook.Tonal,
                     writes.onToggleSave,
@@ -121,15 +119,15 @@ internal fun placeActions(actions: PlacePageActions): List<PlaceAction> =
         // next start from this one (a hotel, a station) instead of the user's position.
         actions.routeStart?.let { start ->
             if (start.chosen) {
-                add(PlaceAction(RoutingIcons.TripOrigin, "Starting here", ActionLook.Tonal, start.onToggle, on = true))
+                add(PlaceAction(AppIcons.TripOrigin, "Starting here", ActionLook.Tonal, start.onToggle, on = true))
             } else {
-                add(PlaceAction(RoutingIcons.TripOrigin, "Start here", ActionLook.Outlined, start.onToggle))
+                add(PlaceAction(AppIcons.TripOrigin, "Start here", ActionLook.Outlined, start.onToggle))
             }
         }
         if (writes != null) {
-            add(PlaceAction(WriteIcons.Tag, "Tag", ActionLook.Outlined, writes.onTag))
-            add(PlaceAction(WriteIcons.Post, "Post", ActionLook.Outlined, writes.onPost))
-            add(PlaceAction(WriteIcons.AddToList, "Add to collection", ActionLook.Outlined, writes.onAddToList))
+            add(PlaceAction(AppIcons.Tag, "Tag", ActionLook.Outlined, writes.onTag))
+            add(PlaceAction(AppIcons.Post, "Post", ActionLook.Outlined, writes.onPost))
+            add(PlaceAction(AppIcons.AddToList, "Add to collection", ActionLook.Outlined, writes.onAddToList))
         }
         // Without writes Share is the place's own action, so it takes the tonal look Bookmark has.
         actions.onShare?.let {
@@ -141,7 +139,7 @@ internal fun placeActions(actions: PlacePageActions): List<PlaceAction> =
                     val name = if (app.inBrowser) "${app.title} (web)" else app.title
                     ActionChoice(name, "Open in $name") { actions.onOpenIn(app) }
                 }
-            add(PlaceAction(PlaceIcons.OpenInNew, "Open in", ActionLook.Outlined, choices = choices))
+            add(PlaceAction(AppIcons.OpenInNew, "Open in", ActionLook.Outlined, choices = choices))
         }
     }
 

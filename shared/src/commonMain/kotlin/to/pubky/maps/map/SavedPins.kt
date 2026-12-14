@@ -24,14 +24,9 @@ import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.place.PlaceRef
 import to.pubky.maps.place.PlaceSource
 import to.pubky.maps.search.osmIdFromUrl
+import to.pubky.maps.ui.MapColors
 import to.pubky.maps.write.SavedEntry
 import to.pubky.maps.write.geoLinkPoint
-
-/**
- * The purple of the user's saved places: apart from search's and the opened place's red, the teal
- * of Pubky places and the blue location dot; the white bookmark on it has 8:1 contrast.
- */
-private val SavedPlaceColor = Color(0xFF7B1FA2)
 
 private val SavedPinSize = DpSize(22.dp, 22.dp)
 
@@ -129,7 +124,7 @@ private fun savedPinIcon(): ImageVector =
         .Builder(name = "SavedPin", defaultWidth = 22.dp, defaultHeight = 22.dp, viewportWidth = 24f, viewportHeight = 24f)
         .addPath(
             PathParser().parsePathString(CIRCLE).toNodes(),
-            fill = SolidColor(SavedPlaceColor),
+            fill = SolidColor(MapColors.Bookmark),
             stroke = SolidColor(Color.White),
             strokeLineWidth = 2f,
         ).addGroup(

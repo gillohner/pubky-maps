@@ -17,7 +17,7 @@ a ride a friend sent, a route planned on a website, the places of a trip.
   Directions, Bookmark. A waypoint that is an OpenStreetMap place (each place of a Collection shared
   from Pubky Maps) opens that place's page, with its details, Tags and Posts.
 - Tap **Directions to start** on the track's card to get a route to where the track begins.
-- Tap the Share icon beside **X** on the track's card (TalkBack: "Share track as GPX file", "Share
+- Tap the file icon beside **X** on the track's card (TalkBack: "Share track as GPX file", "Share
   waypoints as GPX file") to send the file on: to a friend, or to an app that leads you along it
   (OsmAnd, Komoot, a watch's app).
 

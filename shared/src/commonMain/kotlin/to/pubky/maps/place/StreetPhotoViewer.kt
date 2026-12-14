@@ -25,7 +25,6 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -66,6 +65,8 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.ui.AppIcons
 import to.pubky.maps.ui.LabelIcon
+import to.pubky.maps.ui.MapColors
+import to.pubky.maps.ui.Space
 import to.pubky.maps.ui.rememberSafeLinkOpener
 import kotlin.math.roundToInt
 
@@ -117,7 +118,7 @@ fun StreetPhotoViewer(
         BoxWithConstraints(Modifier.fillMaxSize().padding(padding)) {
             val stage =
                 @Composable { modifier: Modifier ->
-                    Box(modifier.background(Stage), contentAlignment = Alignment.Center) {
+                    Box(modifier.background(MapColors.PhotoStage), contentAlignment = Alignment.Center) {
                         when {
                             photo != null && photo.panorama -> Panorama(photo, place)
                             photo != null -> FlatPhoto(photo)
@@ -243,7 +244,7 @@ private fun StageText(
     text: String,
     onRetry: (() -> Unit)? = null,
 ) {
-    Column(Modifier.padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+    Column(Modifier.padding(Space.xl), horizontalAlignment = Alignment.CenterHorizontally) {
         Text(text, color = Color.White, textAlign = TextAlign.Center, style = MaterialTheme.typography.bodyLarge)
         if (onRetry != null) {
             TextButton(onClick = onRetry) { Text("Try again", color = Color.White) }
@@ -261,8 +262,8 @@ private fun PhotoDetails(
     onOpenLink: (String) -> Unit,
     modifier: Modifier,
 ) {
-    Column(modifier.verticalScroll(rememberScrollState()).padding(top = 12.dp, bottom = 8.dp)) {
-        Column(Modifier.padding(horizontal = 16.dp)) {
+    Column(modifier.verticalScroll(rememberScrollState()).padding(top = Space.md, bottom = Space.sm)) {
+        Column(Modifier.padding(horizontal = Space.lg)) {
             photo.author?.let { Text(it, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis) }
             val about = listOfNotNull(photo.taken, if (photo.panorama) "360° photo, drag to look around" else null)
             if (about.isNotEmpty()) SmallText(about.joinToString(" · "))
@@ -272,8 +273,8 @@ private fun PhotoDetails(
                 onOpenLink,
             )
             OutlinedButton(onClick = { onOpenLink(photo.viewerUrl) }) {
-                LabelIcon(PlaceIcons.OpenInNew)
-                Spacer(Modifier.size(8.dp))
+                LabelIcon(AppIcons.OpenInNew)
+                Spacer(Modifier.size(Space.sm))
                 Text("Open in Panoramax")
             }
         }
@@ -288,10 +289,10 @@ private fun PhotoDetails(
                 }
             }
             LazyRow(
-                Modifier.padding(top = 12.dp),
+                Modifier.padding(top = Space.md),
                 state = row,
                 contentPadding = PaddingValues(horizontal = 16.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                horizontalArrangement = Arrangement.spacedBy(Space.sm),
             ) {
                 itemsIndexed(photos, key = { _, it -> it.id }) { i, other ->
                     PhotoChoice(other, i, photos.size, chosen = i == index, onClick = { onSelect(other.id) })
@@ -310,7 +311,7 @@ private fun PhotoChoice(
     chosen: Boolean,
     onClick: () -> Unit,
 ) {
-    val shape = RoundedCornerShape(6.dp)
+    val shape = MaterialTheme.shapes.small
     val outline =
         if (chosen) BorderStroke(3.dp, MaterialTheme.colorScheme.primary) else BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
     val description = "Photo ${index + 1} of $count, ${streetPhotoDescription(photo).replaceFirstChar { it.lowercase() }}"
@@ -358,9 +359,6 @@ fun StreetPhotoRoute(
 /** Below this height, on a phone on its side, the details go beside the photo. */
 private val SIDE_BY_SIDE_BELOW = 480.dp
 private val SIDE_DETAILS_WIDTH = 300.dp
-
-/** Photos are seen best on dark, in either theme. */
-private val Stage = Color(0xFF111111)
 
 private val CHOICE_WIDTH = 72.dp
 private val CHOICE_HEIGHT = 54.dp

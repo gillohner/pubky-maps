@@ -11,7 +11,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
@@ -55,6 +54,7 @@ import to.pubky.maps.search.formatDistance
 import to.pubky.maps.tracks.SharedFile
 import to.pubky.maps.ui.AppIcons
 import to.pubky.maps.ui.LabelIcon
+import to.pubky.maps.ui.Space
 import to.pubky.maps.ui.rememberSafeLinkOpener
 import kotlin.math.roundToInt
 
@@ -212,14 +212,14 @@ fun DirectionsCard(
     val directions = ui.directions
     Surface(
         modifier = modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(12.dp),
+        shape = MaterialTheme.shapes.medium,
         color = MaterialTheme.colorScheme.surfaceContainerHigh,
     ) {
-        Column(Modifier.padding(start = 12.dp, top = 4.dp, bottom = 12.dp)) {
+        Column(Modifier.padding(start = Space.md, top = Space.xs, bottom = Space.md)) {
             // The modes wrap rather than scroll: at a large font a row that scrolls would cut the last
             // mode ("Wa"), one the user could not tell was there.
             Row(verticalAlignment = Alignment.Top) {
-                FlowRow(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FlowRow(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(Space.sm)) {
                     for (mode in TravelMode.entries) {
                         FilterChip(
                             selected = mode == directions.mode,
@@ -284,7 +284,7 @@ fun DirectionsCard(
                                 (if (directions.reversed) "To " else "From ") + directions.originName
                         },
                 ) {
-                    Icon(RoutingIcons.SwapVert, contentDescription = "Swap start and destination")
+                    Icon(AppIcons.SwapVert, contentDescription = "Swap start and destination")
                 }
             }
             // Under the status, not beside it: the swap button centres on the status line alone. Moved
@@ -330,7 +330,7 @@ fun DirectionsCard(
             }
             if (routeRow) {
                 // Outside the live region above: opening the steps is not read out as a new route.
-                Column(Modifier.padding(end = 12.dp)) {
+                Column(Modifier.padding(end = Space.md)) {
                     val marked = directions.shownStep
                     val step = directions.markedStep
                     if (found != null && marked != null && step != null) {
@@ -341,9 +341,9 @@ fun DirectionsCard(
                         // First, as Google Maps' Start: the route from the user's position guides them there.
                         val start = ui.onStart
                         if (found != null && start != null && directions.canGuide) {
-                            Button(onClick = start, modifier = Modifier.padding(start = 12.dp, end = 4.dp)) {
-                                LabelIcon(RoutingIcons.Navigation)
-                                Spacer(Modifier.width(8.dp))
+                            Button(onClick = start, modifier = Modifier.padding(start = Space.md, end = Space.xs)) {
+                                LabelIcon(AppIcons.Navigation)
+                                Spacer(Modifier.width(Space.sm))
                                 Text("Start")
                             }
                         }
@@ -353,7 +353,7 @@ fun DirectionsCard(
                         if (directions.from != null) {
                             TextButton(onClick = ui.onFromYourLocation) {
                                 LabelIcon(AppIcons.MyLocation)
-                                Spacer(Modifier.width(8.dp))
+                                Spacer(Modifier.width(Space.sm))
                                 Text(if (directions.reversed) "To your location" else "From your location")
                             }
                         }
@@ -377,7 +377,7 @@ private fun ChooseStartButton(
 ) {
     TextButton(onClick = onClick) {
         LabelIcon(AppIcons.Search)
-        Spacer(Modifier.width(8.dp))
+        Spacer(Modifier.width(Space.sm))
         Text(chooseStartText(directions))
     }
 }
@@ -399,8 +399,8 @@ private fun StepsButton(
         modifier = Modifier.semantics { stateDescription = if (shown) "Expanded" else "Collapsed" },
     ) {
         Text(if (shown) "Hide steps" else "Steps")
-        Spacer(Modifier.width(4.dp))
-        LabelIcon(if (shown) RoutingIcons.ExpandLess else RoutingIcons.ExpandMore)
+        Spacer(Modifier.width(Space.xs))
+        LabelIcon(if (shown) AppIcons.ExpandLess else AppIcons.ExpandMore)
     }
 }
 
@@ -419,15 +419,15 @@ private fun StepPreview(
     onStep: (Int) -> Unit,
 ) {
     Surface(
-        modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
-        shape = RoundedCornerShape(8.dp),
+        modifier = Modifier.fillMaxWidth().padding(top = Space.sm),
+        shape = MaterialTheme.shapes.small,
         color = MaterialTheme.colorScheme.secondaryContainer,
     ) {
-        Row(Modifier.padding(start = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.padding(start = Space.md), verticalAlignment = Alignment.CenterVertically) {
             Icon(icon, contentDescription = null)
-            Spacer(Modifier.width(12.dp))
+            Spacer(Modifier.width(Space.md))
             Column(
-                Modifier.weight(1f).padding(vertical = 8.dp).semantics(mergeDescendants = true) {
+                Modifier.weight(1f).padding(vertical = Space.sm).semantics(mergeDescendants = true) {
                     liveRegion = LiveRegionMode.Polite
                 },
             ) {
@@ -435,10 +435,10 @@ private fun StepPreview(
                 Text(stepPositionText(index, count, step.meters), style = MaterialTheme.typography.bodySmall)
             }
             IconButton(onClick = { onStep(index - 1) }, enabled = index > 0) {
-                Icon(RoutingIcons.ChevronLeft, contentDescription = "Previous step")
+                Icon(AppIcons.ChevronLeft, contentDescription = "Previous step")
             }
             IconButton(onClick = { onStep(index + 1) }, enabled = index < count - 1) {
-                Icon(RoutingIcons.ChevronRight, contentDescription = "Next step")
+                Icon(AppIcons.ChevronRight, contentDescription = "Next step")
             }
         }
     }
@@ -459,7 +459,7 @@ fun RouteStepList(
     Column(modifier) {
         val shown = directions.shownStep
         directions.shownSteps.forEachIndexed { i, step ->
-            if (i > 0) HorizontalDivider(Modifier.padding(start = 56.dp, end = 16.dp), color = MaterialTheme.colorScheme.outlineVariant)
+            if (i > 0) HorizontalDivider(Modifier.padding(start = 56.dp, end = Space.lg), color = MaterialTheme.colorScheme.outlineVariant)
             val tapped = i == shown
             Row(
                 Modifier
@@ -467,7 +467,7 @@ fun RouteStepList(
                     .background(if (tapped) MaterialTheme.colorScheme.secondaryContainer else Color.Transparent)
                     .clickable(onClickLabel = "Show on map") { onStep(i) }
                     .semantics(mergeDescendants = true) { selected = tapped }
-                    .padding(horizontal = 16.dp, vertical = 10.dp),
+                    .padding(horizontal = Space.lg, vertical = 10.dp),
                 verticalAlignment = Alignment.Top,
             ) {
                 Icon(
@@ -475,7 +475,7 @@ fun RouteStepList(
                     contentDescription = null,
                     tint = if (tapped) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-                Spacer(Modifier.width(16.dp))
+                Spacer(Modifier.width(Space.lg))
                 Column(Modifier.weight(1f)) {
                     Text(step.instruction, style = MaterialTheme.typography.bodyMedium)
                     // Below 5 m the distance would read "0 m".

@@ -70,16 +70,9 @@ import org.maplibre.compose.style.BaseStyle
 import to.pubky.maps.place.MapPlace
 import to.pubky.maps.search.badgeIcon
 import to.pubky.maps.search.ringIcon
+import to.pubky.maps.ui.MapColors
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
-
-/** The teal of Pubky places (as their dots); its lighter shade names them on a dark map. */
-private val PubkyPoiColor = Color(0xFF00897B)
-private val PubkyPoiNameLight = Color(0xFF00695C)
-private val PubkyPoiNameDark = Color(0xFF4DB6AC)
-
-/** The inside of a ring around the style's own icon on a dark map (white on a light one). */
-private val PubkyPoiRingDark = Color(0xFF263238)
 
 private val PubkyPoiSize = DpSize(24.dp, 24.dp)
 
@@ -404,8 +397,8 @@ private fun HighlightLayers(
             val prefix = "pubky-pois-${band.name}-$index"
             if (source != null) {
                 if (icon != null) {
-                    val ringFill = if (dark) PubkyPoiRingDark else Color.White
-                    val ring = rememberVectorPainter(remember(ringFill) { ringIcon(ringFill, PubkyPoiColor) })
+                    val ringFill = if (dark) MapColors.PubkyPlaceRingDark else Color.White
+                    val ring = rememberVectorPainter(remember(ringFill) { ringIcon(ringFill, MapColors.PubkyPlace) })
                     // Under the icon; it takes no room, the icon above it takes the ring's.
                     SymbolLayer(
                         id = "$prefix-ring",
@@ -438,7 +431,7 @@ private fun HighlightLayers(
                 for ((kind, ofKind) in byKind) {
                     key(kind) {
                         val ids = ofKind.flatMap { it.tileIds }
-                        val painter = rememberVectorPainter(remember(kind) { badgeIcon(kind, PubkyPoiColor) })
+                        val painter = rememberVectorPainter(remember(kind) { badgeIcon(kind, MapColors.PubkyPlace) })
                         PubkyPoiLayer(
                             id = "$prefix-${kind.name.lowercase()}",
                             source = source,
@@ -510,7 +503,7 @@ private fun PubkyPoiLayer(
         iconImage = iconImage,
         iconSize = const(iconSize),
         // An SDF icon of the style (a bare glyph) in the Pubky teal; other icons keep their colours.
-        iconColor = const(PubkyPoiColor),
+        iconColor = const(MapColors.PubkyPlace),
         iconPadding = padding(iconPadding, iconPadding, iconPadding, iconPadding),
         // A highlighted place has no dot (pubkyPois.dots), so its badge is always drawn, also over
         // another Pubky badge it would collide with; it still takes its room from the labels drawn
@@ -522,8 +515,8 @@ private fun PubkyPoiLayer(
         // Asked of the glyph server only for a name to draw.
         textFont = const(font ?: listOf("Noto Sans Regular")),
         textSize = const(13.sp),
-        textColor = const(if (dark) PubkyPoiNameDark else PubkyPoiNameLight),
-        textHaloColor = const(if (dark) Color(0xFF121212) else Color.White),
+        textColor = const(if (dark) MapColors.PubkyPlaceNameDark else MapColors.PubkyPlaceNameLight),
+        textHaloColor = const(if (dark) MapColors.NameHaloDark else MapColors.NameHaloLight),
         textHaloWidth = const(1.5.dp),
         textAnchor = const(SymbolAnchor.Top),
         textOffset = textOffset(0.em, 1.1.em),

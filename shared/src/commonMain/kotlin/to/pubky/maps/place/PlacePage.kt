@@ -25,7 +25,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -87,14 +86,17 @@ import to.pubky.maps.routing.DirectionsUi
 import to.pubky.maps.routing.RouteStepList
 import to.pubky.maps.ui.AppIcons
 import to.pubky.maps.ui.LabelIcon
+import to.pubky.maps.ui.MapSurfaces
+import to.pubky.maps.ui.Space
 import to.pubky.maps.ui.TextIcon
+import to.pubky.maps.ui.TouchTarget
+import to.pubky.maps.ui.successColor
 import to.pubky.maps.write.Kept
 import to.pubky.maps.write.KeptBadge
 import to.pubky.maps.write.KeptLine
 import to.pubky.maps.write.OwnList
 import to.pubky.maps.write.OwnPlace
 import to.pubky.maps.write.PublicTagDialog
-import to.pubky.maps.write.WriteIcons
 import to.pubky.maps.write.mergeOwnTags
 import to.pubky.maps.write.ownPostRows
 import to.pubky.maps.write.pendingText
@@ -179,11 +181,6 @@ data class PlacePageContext(
     val provider: LinkProvider? = null,
 )
 
-private val Green = Color(0xFF188038)
-private val GreenDark = Color(0xFF81C995)
-private val Red = Color(0xFFD93025)
-private val RedDark = Color(0xFFF28B82)
-
 /**
  * The top of the place page: what it is and the actions. On a phone it is the part of the sheet that
  * shows at its lowest stop. With [iconActions] (the phone's sheet) the actions are one row of icon
@@ -197,7 +194,7 @@ fun PlaceHeader(
     modifier: Modifier = Modifier,
     iconActions: Boolean = false,
 ) {
-    Column(modifier.padding(start = 16.dp, end = 8.dp, bottom = 12.dp)) {
+    Column(modifier.padding(start = Space.lg, end = Space.sm, bottom = Space.md)) {
         Row(verticalAlignment = Alignment.Top) {
             Text(
                 text = page.title,
@@ -207,12 +204,12 @@ fun PlaceHeader(
                 modifier =
                     Modifier
                         .weight(1f)
-                        .padding(top = 8.dp)
+                        .padding(top = Space.sm)
                         .semantics { heading() },
             )
             IconButton(onClick = actions.onClose) { Icon(AppIcons.Close, contentDescription = "Close") }
         }
-        Column(Modifier.padding(end = 8.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Column(Modifier.padding(end = Space.sm), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             val facts = listOfNotNull(page.categoryText(), context.distance)
             if (facts.isNotEmpty()) Text(facts.joinToString(" · "), style = MaterialTheme.typography.bodyMedium)
             page.detailText(context.provider)?.let { DetailLine(it, page.streetAddress) }
@@ -229,33 +226,29 @@ fun PlaceHeader(
         }
         val row = placeActions(actions)
         if (iconActions) {
-            IconActionRow(row, Modifier.padding(top = 12.dp))
+            IconActionRow(row, Modifier.padding(top = Space.md))
         } else {
-            LabelledActionRow(row, Modifier.padding(top = 12.dp))
+            LabelledActionRow(row, Modifier.padding(top = Space.md))
         }
         if (actions.routeStart?.chosen == true) {
             Text(
                 "Directions to other places start here.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(top = 8.dp, end = 8.dp),
+                modifier = Modifier.padding(top = Space.sm, end = Space.sm),
             )
         }
-        actions.directions?.let { DirectionsCard(it, page.title, Modifier.padding(top = 12.dp, end = 8.dp)) }
+        actions.directions?.let { DirectionsCard(it, page.title, Modifier.padding(top = Space.md, end = Space.sm)) }
     }
 }
 
-/** Whether the place is open now and when that changes, green when open and red when closed, as Google Maps shows it. */
+/**
+ * Whether the place is open now and when that changes: the theme's green when open ([successColor])
+ * and its error red when closed, as Google Maps shows it.
+ */
 @Composable
 internal fun OpeningText(line: OpeningLine) {
-    val dark = MaterialTheme.colorScheme.surface.luminanceIsDark()
-    val color =
-        when {
-            line.open && dark -> GreenDark
-            line.open -> Green
-            dark -> RedDark
-            else -> Red
-        }
+    val color = if (line.open) successColor else MaterialTheme.colorScheme.error
     Text(line.text, style = MaterialTheme.typography.bodyMedium, color = color, fontWeight = FontWeight.Medium)
 }
 
@@ -273,13 +266,11 @@ private fun HoursLineLoading() {
             Modifier
                 .width(128.dp)
                 .height(14.dp)
-                .clip(RoundedCornerShape(7.dp))
-                .background(MaterialTheme.colorScheme.surfaceContainerHighest),
+                .clip(CircleShape)
+                .background(MapSurfaces.skeleton),
         )
     }
 }
-
-private fun Color.luminanceIsDark(): Boolean = (0.299f * red + 0.587f * green + 0.114f * blue) < 0.5f
 
 @Composable
 private fun OfflineNote(
@@ -294,7 +285,7 @@ private fun OfflineNote(
             PlacePart.Card in page.failed && PlacePart.Social in page.failed -> "Offline: Pubky details could not load."
             else -> "Some Pubky details could not load."
         }
-    Row(Modifier.padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+    Row(Modifier.padding(top = Space.xs), verticalAlignment = Alignment.CenterVertically) {
         TextIcon(
             AppIcons.CloudOff,
             contentDescription = null,
@@ -325,7 +316,7 @@ typealias RemoteImageContent = @Composable (
 val LocalRemoteImage =
     staticCompositionLocalOf<RemoteImageContent> {
         { url, contentDescription, modifier, placeholder, contentScale, onError ->
-            val grey = if (placeholder) ColorPainter(MaterialTheme.colorScheme.surfaceContainerHighest) else null
+            val grey = if (placeholder) ColorPainter(MapSurfaces.skeleton) else null
             AsyncImage(
                 model = url,
                 contentDescription = contentDescription,
@@ -421,7 +412,7 @@ fun PlaceSections(
         if (posts.isNotEmpty() || writes != null) {
             SectionTitle(
                 "Posts",
-                action = writes?.let { w -> { SectionAction(WriteIcons.Post, "Write a post", w.onPost) } },
+                action = writes?.let { w -> { SectionAction(AppIcons.Post, "Write a post", w.onPost) } },
                 actionInset = SectionActionInset,
             )
             posts.forEach { post -> PostRow(post, page.people[post.author], context) }
@@ -462,7 +453,7 @@ internal fun SectionTitle(
     actionInset: Dp = 0.dp,
 ) {
     Column {
-        HorizontalDivider(Modifier.padding(top = 8.dp), color = MaterialTheme.colorScheme.outlineVariant)
+        HorizontalDivider(Modifier.padding(top = Space.sm), color = MaterialTheme.colorScheme.outlineVariant)
         if (action == null) {
             SectionTitleText(text, Modifier.fillMaxWidth())
             return@Column
@@ -512,7 +503,7 @@ private fun SectionTitleText(
         fontWeight = SectionTitleWeight,
         modifier =
             modifier
-                .padding(start = SectionTitleStart, end = 16.dp, top = 16.dp, bottom = 8.dp)
+                .padding(start = SectionTitleStart, end = Space.lg, top = Space.lg, bottom = Space.sm)
                 .semantics { heading() },
     )
 }
@@ -535,9 +526,9 @@ internal fun SectionAction(
     text: String,
     onClick: () -> Unit,
 ) {
-    TextButton(onClick = onClick, modifier = Modifier.heightIn(min = 48.dp)) {
+    TextButton(onClick = onClick, modifier = Modifier.heightIn(min = TouchTarget)) {
         LabelIcon(icon)
-        Spacer(Modifier.width(8.dp))
+        Spacer(Modifier.width(Space.sm))
         Text(text)
     }
 }
@@ -545,14 +536,14 @@ internal fun SectionAction(
 /** Placeholder lines while the card loads; static, so the page does not flicker. */
 @Composable
 private fun LoadingBlock() {
-    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    Column(Modifier.padding(Space.lg), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         listOf(1f, 0.8f, 0.6f).forEach { share ->
             Box(
                 Modifier
                     .fillMaxWidth(share)
                     .height(14.dp)
-                    .clip(RoundedCornerShape(7.dp))
-                    .background(MaterialTheme.colorScheme.surfaceContainerHighest),
+                    .clip(CircleShape)
+                    .background(MapSurfaces.skeleton),
             )
         }
     }
@@ -579,10 +570,10 @@ private fun CardImage(
         contentDescription = "Photo of the place",
         modifier =
             Modifier
-                .padding(horizontal = 16.dp, vertical = 8.dp)
+                .padding(horizontal = Space.lg, vertical = Space.sm)
                 .fillMaxWidth()
                 .aspectRatio(16f / 9f)
-                .clip(RoundedCornerShape(12.dp)),
+                .clip(MaterialTheme.shapes.medium),
     ) {
         credit?.let {
             Text(
@@ -599,7 +590,7 @@ private fun CardImage(
                         .then(
                             it.link?.let { link -> Modifier.clickable(onClickLabel = it.linkLabel) { actions.onOpenLink(link) } }
                                 ?: Modifier,
-                        ).padding(horizontal = 8.dp, vertical = 4.dp),
+                        ).padding(horizontal = Space.sm, vertical = Space.xs),
             )
         }
     }
@@ -607,7 +598,7 @@ private fun CardImage(
 
 @Composable
 private fun Description(text: String) {
-    Text(text, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
+    Text(text, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.padding(horizontal = Space.lg, vertical = Space.sm))
 }
 
 /** OpenStreetMap's details of the place, then its coordinates (last, as CoMaps and OsmAnd list them). */
@@ -634,21 +625,21 @@ private fun OsmDetailRows(
     Column {
         osm.openingHours?.let { HoursRow(it, context) }
         osm.phone?.let { phone ->
-            DetailRow(PlaceIcons.Phone, phone, "Call") { actions.onOpenLink("tel:" + phone.filter { it.isDigit() || it == '+' }) }
+            DetailRow(AppIcons.Phone, phone, "Call") { actions.onOpenLink("tel:" + phone.filter { it.isDigit() || it == '+' }) }
         }
         osm.website?.let { site ->
             DetailRow(
-                PlaceIcons.Website,
+                AppIcons.Website,
                 site.removePrefix("https://").removePrefix("http://").trimEnd('/'),
                 "Open the website",
             ) { actions.onOpenLink(site) }
         }
-        osm.email?.let { mail -> DetailRow(PlaceIcons.Mail, mail, "Write an email") { actions.onOpenLink("mailto:$mail") } }
-        osm.wheelchair?.let { DetailRow(PlaceIcons.Accessible, it.text) }
-        if (osm.cuisine.isNotEmpty()) DetailRow(PlaceIcons.Restaurant, osm.cuisine.joinToString(", "))
-        osm.level?.let { DetailRow(PlaceIcons.Floor, it) }
-        osm.operator?.let { DetailRow(PlaceIcons.Business, "Run by $it") }
-        if (osm.bitcoin.isNotEmpty()) DetailRow(PlaceIcons.Bolt, "Accepts " + osm.bitcoin.joinToString(", "))
+        osm.email?.let { mail -> DetailRow(AppIcons.Mail, mail, "Write an email") { actions.onOpenLink("mailto:$mail") } }
+        osm.wheelchair?.let { DetailRow(AppIcons.Accessible, it.text) }
+        if (osm.cuisine.isNotEmpty()) DetailRow(AppIcons.Restaurant, osm.cuisine.joinToString(", "))
+        osm.level?.let { DetailRow(AppIcons.Floor, it) }
+        osm.operator?.let { DetailRow(AppIcons.Business, "Run by $it") }
+        if (osm.bitcoin.isNotEmpty()) DetailRow(AppIcons.Bolt, "Accepts " + osm.bitcoin.joinToString(", "))
     }
 }
 
@@ -664,13 +655,13 @@ private fun DetailRow(
         modifier =
             Modifier
                 .fillMaxWidth()
-                .heightIn(min = 48.dp)
+                .heightIn(min = TouchTarget)
                 .then(if (onClick != null) Modifier.clickable(onClickLabel = clickLabel, onClick = onClick) else Modifier)
-                .padding(horizontal = 16.dp, vertical = 10.dp),
+                .padding(horizontal = Space.lg, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
-        Spacer(Modifier.width(16.dp))
+        Spacer(Modifier.width(Space.lg))
         Text(
             text,
             style = MaterialTheme.typography.bodyLarge,
@@ -691,21 +682,21 @@ private fun CoordinatesRow(coordinates: String) {
         modifier =
             Modifier
                 .fillMaxWidth()
-                .heightIn(min = 48.dp)
+                .heightIn(min = TouchTarget)
                 .clickable(onClickLabel = "Copy coordinates") {
                     copy(coordinates)
                     mark.copied()
-                }.padding(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 10.dp),
+                }.padding(start = Space.lg, end = Space.lg, top = 10.dp, bottom = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Icon(AppIcons.Place, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
-        Spacer(Modifier.width(16.dp))
+        Spacer(Modifier.width(Space.lg))
         Text(coordinates, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
-        Spacer(Modifier.width(8.dp))
+        Spacer(Modifier.width(Space.sm))
         if (mark.shown) {
             CopiedText("Copied")
         } else {
-            Icon(PlaceIcons.ContentCopy, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+            Icon(AppIcons.ContentCopy, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
 }
@@ -830,11 +821,11 @@ private fun HoursRow(
                 } else {
                     Modifier
                 },
-            ).padding(horizontal = 16.dp, vertical = 12.dp),
+            ).padding(horizontal = Space.lg, vertical = Space.md),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Icon(PlaceIcons.Schedule, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
-            Spacer(Modifier.width(16.dp))
+            Icon(AppIcons.Schedule, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+            Spacer(Modifier.width(Space.lg))
             val today = week?.first()
             Text(
                 text = if (today != null) "Today: ${today.hours}" else text,
@@ -842,11 +833,11 @@ private fun HoursRow(
                 modifier = Modifier.weight(1f),
             )
             if (week != null) {
-                Icon(if (expanded) PlaceIcons.ExpandLess else PlaceIcons.ExpandMore, contentDescription = null)
+                Icon(if (expanded) AppIcons.ExpandLess else AppIcons.ExpandMore, contentDescription = null)
             }
         }
         if (week != null && expanded) {
-            Column(Modifier.padding(start = 40.dp, top = 8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Column(Modifier.padding(start = 40.dp, top = Space.sm), verticalArrangement = Arrangement.spacedBy(Space.xs)) {
                 week.forEach { row ->
                     val weight = if (row.today) FontWeight.Bold else FontWeight.Normal
                     Row {
@@ -856,7 +847,7 @@ private fun HoursRow(
                 }
             }
         }
-        if (schedule?.mentionsHolidays == true) SmallText("Hours may differ on holidays.", Modifier.padding(start = 40.dp, top = 4.dp))
+        if (schedule?.mentionsHolidays == true) SmallText("Hours may differ on holidays.", Modifier.padding(start = 40.dp, top = Space.xs))
     }
 }
 
@@ -926,8 +917,8 @@ private fun TagsSection(
         // Tags are the one write a single tap sends: the section says they are public.
         SectionTitle("Tags on Pubky", action = writes?.let { { KeptBadge(Kept.Public) } })
         FlowRow(
-            modifier = Modifier.padding(horizontal = 16.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier.padding(horizontal = Space.lg),
+            horizontalArrangement = Arrangement.spacedBy(Space.sm),
         ) {
             tags.forEach { tag ->
                 // 48 dp tall like a touch target: s2c makes the chips toggle the user's own tag.
@@ -940,7 +931,7 @@ private fun TagsSection(
                     }
                 Box(
                     Modifier
-                        .heightIn(min = 48.dp)
+                        .heightIn(min = TouchTarget)
                         .then(
                             if (toggle != null) {
                                 Modifier.clickable(
@@ -956,7 +947,7 @@ private fun TagsSection(
                 ) {
                     val colors = MaterialTheme.colorScheme
                     Surface(
-                        shape = RoundedCornerShape(8.dp),
+                        shape = MaterialTheme.shapes.small,
                         color = if (tag.mine) colors.primaryContainer else colors.surfaceContainerHigh,
                         contentColor = if (tag.mine) colors.onPrimaryContainer else colors.onSurface,
                     ) {
@@ -969,7 +960,7 @@ private fun TagsSection(
                         ) {
                             if (waiting) {
                                 LabelIcon(
-                                    WriteIcons.Pending,
+                                    AppIcons.Schedule,
                                     contentDescription = pendingText(writes?.waiting == true, writes?.busy == true),
                                 )
                                 Spacer(Modifier.width(ChipIconGap))
@@ -983,16 +974,16 @@ private fun TagsSection(
             }
         }
         if (writes != null) {
-            Box(Modifier.heightIn(min = 48.dp).padding(start = 16.dp), contentAlignment = Alignment.CenterStart) {
+            Box(Modifier.heightIn(min = TouchTarget).padding(start = Space.lg), contentAlignment = Alignment.CenterStart) {
                 Surface(
-                    shape = RoundedCornerShape(8.dp),
-                    color = MaterialTheme.colorScheme.surface,
+                    shape = MaterialTheme.shapes.small,
+                    color = MapSurfaces.sheet,
                     contentColor = MaterialTheme.colorScheme.primary,
                     border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
-                    modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable(role = Role.Button, onClick = writes.onTag),
+                    modifier = Modifier.clip(MaterialTheme.shapes.small).clickable(role = Role.Button, onClick = writes.onTag),
                 ) {
                     Row(
-                        Modifier.heightIn(min = 36.dp).padding(start = ChipIconStart, end = 12.dp),
+                        Modifier.heightIn(min = 36.dp).padding(start = ChipIconStart, end = Space.md),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         LabelIcon(AppIcons.Add)
@@ -1001,28 +992,31 @@ private fun TagsSection(
                     }
                 }
             }
-            if (tags.isEmpty()) SmallText("Nobody tagged it yet.", Modifier.padding(horizontal = 16.dp))
+            if (tags.isEmpty()) SmallText("Nobody tagged it yet.", Modifier.padding(horizontal = Space.lg))
             if (pending.isNotEmpty()) {
                 SmallText(
                     "Tags with a clock: ${pendingText(writes.waiting, writes.busy).replaceFirstChar { it.lowercase() }}",
-                    Modifier.padding(start = 16.dp, end = 16.dp, top = 4.dp),
+                    Modifier.padding(start = Space.lg, end = Space.lg, top = Space.xs),
                 )
             }
         }
         val line = taggersLine(tags, people, viewer)
         if (line != null) {
-            Row(Modifier.padding(start = 16.dp, end = 16.dp, top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.padding(start = Space.lg, end = Space.lg, top = Space.sm), verticalAlignment = Alignment.CenterVertically) {
                 line.shown.forEach { id ->
                     Avatar(people[id])
-                    Spacer(Modifier.width(4.dp))
+                    Spacer(Modifier.width(Space.xs))
                 }
-                Spacer(Modifier.width(4.dp))
+                Spacer(Modifier.width(Space.xs))
                 Text(line.text, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
         val mine = tags.filter { it.mine }
         if (mine.isNotEmpty()) {
-            SmallText("You tagged it ${mine.joinToString(", ") { it.label }}.", Modifier.padding(start = 16.dp, end = 16.dp, top = 8.dp))
+            SmallText(
+                "You tagged it ${mine.joinToString(", ") { it.label }}.",
+                Modifier.padding(start = Space.lg, end = Space.lg, top = Space.sm),
+            )
         }
     }
 }
@@ -1087,17 +1081,17 @@ private fun PhotosSection(
     if (shown.isEmpty() && actions.writes == null) return
     Column {
         SectionTitle("Photos")
-        LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(Space.sm)) {
             actions.writes?.let { writes ->
                 item(key = "add-photo") {
                     Surface(
-                        shape = RoundedCornerShape(8.dp),
+                        shape = MaterialTheme.shapes.small,
                         color = MaterialTheme.colorScheme.surfaceContainerHigh,
                         contentColor = MaterialTheme.colorScheme.primary,
                         modifier =
                             Modifier
                                 .size(120.dp)
-                                .clip(RoundedCornerShape(8.dp))
+                                .clip(MaterialTheme.shapes.small)
                                 .clickable(role = Role.Button, onClick = writes.onPhoto),
                     ) {
                         Column(
@@ -1105,15 +1099,15 @@ private fun PhotosSection(
                             horizontalAlignment = Alignment.CenterHorizontally,
                             verticalArrangement = Arrangement.Center,
                         ) {
-                            Icon(WriteIcons.AddPhoto, contentDescription = null)
-                            Spacer(Modifier.height(8.dp))
+                            Icon(AppIcons.AddPhoto, contentDescription = null)
+                            Spacer(Modifier.height(Space.sm))
                             // At a large font the label wraps: centred it stays under the icon, and the
                             // padding keeps its lines off the tile's rounded edges.
                             Text(
                                 "Add photo",
                                 style = MaterialTheme.typography.labelLarge,
                                 textAlign = TextAlign.Center,
-                                modifier = Modifier.padding(horizontal = 8.dp),
+                                modifier = Modifier.padding(horizontal = Space.sm),
                             )
                         }
                     }
@@ -1126,7 +1120,7 @@ private fun PhotosSection(
                     modifier =
                         Modifier
                             .size(120.dp)
-                            .clip(RoundedCornerShape(8.dp))
+                            .clip(MaterialTheme.shapes.small)
                             // A photo not sent yet is a file on this phone: nothing to open.
                             .then(
                                 if (!photo.url.startsWith("file://")) {
@@ -1151,9 +1145,9 @@ private fun PostRow(
     author: PlacePerson?,
     context: PlacePageContext,
 ) {
-    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
+    Row(Modifier.fillMaxWidth().padding(horizontal = Space.lg, vertical = Space.sm)) {
         Avatar(author, size = 40)
-        Spacer(Modifier.width(12.dp))
+        Spacer(Modifier.width(Space.md))
         Column(Modifier.weight(1f)) {
             val then = Instant.fromEpochMilliseconds(post.indexedAt).toLocalDateTime(context.timeZone)
             val age = if (post.pending) "not sent yet" else ageText(context.nowMillis, post.indexedAt, then.date)
@@ -1178,9 +1172,9 @@ private fun MorePostsRow(
     Row(
         Modifier
             .fillMaxWidth()
-            .heightIn(min = 48.dp)
+            .heightIn(min = TouchTarget)
             .clickable(enabled = !loading, role = Role.Button, onClick = onClick)
-            .padding(horizontal = 16.dp),
+            .padding(horizontal = Space.lg),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(
@@ -1189,7 +1183,7 @@ private fun MorePostsRow(
             color = MaterialTheme.colorScheme.primary,
             modifier = Modifier.weight(1f),
         )
-        if (!loading) Icon(PlaceIcons.ExpandMore, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+        if (!loading) Icon(AppIcons.ExpandMore, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
     }
 }
 
@@ -1216,27 +1210,27 @@ private fun ListsSection(
                 1 -> "In 1 collection"
                 else -> "In $count collections"
             },
-            action = writes?.let { w -> { SectionAction(WriteIcons.AddToList, "Add to collection", w.onAddToList) } },
+            action = writes?.let { w -> { SectionAction(AppIcons.AddToList, "Add to collection", w.onAddToList) } },
             actionInset = SectionActionInset,
         )
         ownLists.forEach { list ->
-            Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
+            Column(Modifier.fillMaxWidth().padding(horizontal = Space.lg, vertical = Space.sm)) {
                 Text(list.name, style = MaterialTheme.typography.bodyLarge)
                 KeptLine(list.kept) {
                     SmallText(placeListLine("Your collection", list.items.size) + if (list.pending) " · not sent yet" else "")
                 }
             }
         }
-        if (count == 0) SmallText("Not in any collection yet.", Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
+        if (count == 0) SmallText("Not in any collection yet.", Modifier.padding(horizontal = Space.lg, vertical = Space.xs))
         others.forEach { list ->
-            Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
+            Column(Modifier.fillMaxWidth().padding(horizontal = Space.lg, vertical = Space.sm)) {
                 Text(list.name ?: "A collection", style = MaterialTheme.typography.bodyLarge)
                 val by = if (list.mine) "Your collection" else "By ${personName(list.author, people[list.author])}"
                 SmallText(placeListLine(by, list.itemCount))
             }
         }
         if (count > others.size + ownLists.size) {
-            SmallText("Showing ${others.size + ownLists.size} of $count.", Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
+            SmallText("Showing ${others.size + ownLists.size} of $count.", Modifier.padding(horizontal = Space.lg, vertical = Space.xs))
         }
     }
 }
@@ -1250,14 +1244,14 @@ private fun AlsoOnSection(
     Column {
         SectionTitle("Also on")
         FlowRow(
-            modifier = Modifier.padding(horizontal = 16.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier.padding(horizontal = Space.lg),
+            horizontalArrangement = Arrangement.spacedBy(Space.sm),
         ) {
             links.forEach { link ->
                 OutlinedButton(
                     onClick = { actions.onOpenLink(link.uri) },
                     contentPadding = PaddingValues(horizontal = 16.dp),
-                    modifier = Modifier.heightIn(min = 48.dp),
+                    modifier = Modifier.heightIn(min = TouchTarget),
                 ) {
                     Text(link.site)
                 }
@@ -1272,10 +1266,10 @@ private fun ReportProblemButton(onClick: () -> Unit) {
     OutlinedButton(
         onClick = onClick,
         contentPadding = PaddingValues(start = 12.dp, end = 16.dp),
-        modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 24.dp).heightIn(min = 48.dp),
+        modifier = Modifier.padding(start = Space.lg, end = Space.lg, top = Space.xl).heightIn(min = TouchTarget),
     ) {
         LabelIcon(AppIcons.Flag)
-        Spacer(Modifier.width(8.dp))
+        Spacer(Modifier.width(Space.sm))
         Text("Report a map problem")
     }
 }
@@ -1286,7 +1280,7 @@ private fun NothingOnPubky() {
         "Nobody on Pubky has tagged or written about this place yet.",
         style = MaterialTheme.typography.bodyMedium,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
-        modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+        modifier = Modifier.padding(horizontal = Space.lg, vertical = Space.md),
     )
 }
 
@@ -1307,7 +1301,10 @@ private fun DataCredits(
             "Tags and posts: Pubky (Nexus)".takeIf { page.tags.isNotEmpty() || page.posts.isNotEmpty() || page.photos.isNotEmpty() },
         )
     if (lines.isEmpty() && textCredit == null) return
-    Column(Modifier.padding(start = 16.dp, end = 16.dp, top = 24.dp, bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+    Column(
+        Modifier.padding(start = Space.lg, end = Space.lg, top = Space.xl, bottom = Space.lg),
+        verticalArrangement = Arrangement.spacedBy(Space.xs),
+    ) {
         textCredit?.let { credit ->
             SmallText(
                 creditText("Text", credit),

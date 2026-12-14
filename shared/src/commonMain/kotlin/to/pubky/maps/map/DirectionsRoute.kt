@@ -35,6 +35,7 @@ import to.pubky.maps.routing.DirectionsController
 import to.pubky.maps.routing.NoLocationReason
 import to.pubky.maps.routing.RouteStart
 import to.pubky.maps.routing.RouteStatus
+import to.pubky.maps.ui.Space
 
 /**
  * What Directions on a place page does: directions to the place from the user's position (from the
@@ -214,7 +215,7 @@ fun routeCredits(
 }
 
 /** Room around a fitted route, past the map's edges of [room]; less in a room under 4 x as tall or wide. */
-private val ROUTE_MARGIN = 32.dp
+private val ROUTE_MARGIN = Space.xxl
 
 /** The least map, across and down, that a route is fitted into: less is no map in view. */
 private val ROUTE_MIN_ROOM = 24.dp

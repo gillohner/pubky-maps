@@ -11,9 +11,7 @@ import org.maplibre.compose.sources.rememberGeoJsonSource
 import org.maplibre.spatialk.geojson.Point
 import org.maplibre.spatialk.geojson.Position
 import to.pubky.maps.links.GeoPoint
-
-/** The red of the pin on an opened place (Google Maps' and CoMaps' place pins are red too). */
-private val PinColor = Color(0xFFD93025)
+import to.pubky.maps.ui.MapColors
 
 /** A pin on the place a link opened. */
 @Composable
@@ -24,7 +22,7 @@ internal fun PlacePin(point: GeoPoint) {
             id = "linked-place",
             source = source,
             radius = const(9.dp),
-            color = const(PinColor),
+            color = const(MapColors.Pin),
             strokeColor = const(Color.White),
             strokeWidth = const(3.dp),
         )

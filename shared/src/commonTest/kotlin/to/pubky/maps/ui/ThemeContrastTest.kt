@@ -1,0 +1,147 @@
+package to.pubky.maps.ui
+
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.material3.ColorScheme
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.unit.dp
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertTrue
+
+/**
+ * The colour scheme's contrast, computed as WCAG 2.1 does: every text colour is at least 4.5:1 (AA)
+ * on each surface it is used on, the border that marks a control at least 3:1, and a skeleton bar
+ * can be seen on every surface, in light and dark.
+ */
+class ThemeContrastTest {
+    private data class Theme(
+        val name: String,
+        val scheme: ColorScheme,
+        val success: Color,
+        val dark: Boolean,
+    )
+
+    private val themes =
+        listOf(
+            Theme("light", LightColors, SuccessLight, dark = false),
+            Theme("dark", DarkColors, SuccessDark, dark = true),
+        )
+
+    private fun contrast(
+        a: Color,
+        b: Color,
+    ): Double {
+        val (light, dark) = listOf(a.luminance().toDouble(), b.luminance().toDouble()).sortedDescending()
+        return (light + 0.05) / (dark + 0.05)
+    }
+
+    /** Pages, and every container a text can sit on. */
+    private fun ColorScheme.surfaces(): Map<String, Color> =
+        mapOf(
+            "surface" to surface,
+            "background" to background,
+            "surfaceContainerLowest" to surfaceContainerLowest,
+            "surfaceContainerLow" to surfaceContainerLow,
+            "surfaceContainer" to surfaceContainer,
+            "surfaceContainerHigh" to surfaceContainerHigh,
+            "surfaceContainerHighest" to surfaceContainerHighest,
+        )
+
+    /** (name, text, what it is on) of every text pair: the text roles on each surface, each "on" colour on its container. */
+    private fun Theme.textPairs(): List<Triple<String, Color, Color>> {
+        val s = scheme
+        val onSurfaces =
+            listOf(
+                "onSurface" to s.onSurface,
+                "onSurfaceVariant" to s.onSurfaceVariant,
+                "primary" to s.primary,
+                "error" to s.error,
+                "success" to success,
+            ).flatMap { (text, colour) -> s.surfaces().map { (surface, fill) -> Triple("$text on $surface", colour, fill) } }
+        val onContainers =
+            listOf(
+                Triple("onPrimary on primary", s.onPrimary, s.primary),
+                Triple("onPrimaryContainer on primaryContainer", s.onPrimaryContainer, s.primaryContainer),
+                Triple("onSecondary on secondary", s.onSecondary, s.secondary),
+                Triple("onSecondaryContainer on secondaryContainer", s.onSecondaryContainer, s.secondaryContainer),
+                Triple("onTertiary on tertiary", s.onTertiary, s.tertiary),
+                Triple("onTertiaryContainer on tertiaryContainer", s.onTertiaryContainer, s.tertiaryContainer),
+                Triple("onError on error", s.onError, s.error),
+                Triple("onErrorContainer on errorContainer", s.onErrorContainer, s.errorContainer),
+                Triple("onBackground on background", s.onBackground, s.background),
+                Triple("onSurfaceVariant on surfaceVariant", s.onSurfaceVariant, s.surfaceVariant),
+                Triple("inverseOnSurface on inverseSurface", s.inverseOnSurface, s.inverseSurface),
+                Triple("inversePrimary on inverseSurface", s.inversePrimary, s.inverseSurface),
+            )
+        return onSurfaces + onContainers
+    }
+
+    @Test
+    fun everyTextPairMeetsAa() {
+        for (theme in themes) {
+            val low = theme.textPairs().filter { (_, text, fill) -> contrast(text, fill) < 4.5 }
+            assertTrue(low.isEmpty(), "${theme.name}: under 4.5:1: " + low.joinToString { "${it.first} ${contrast(it.second, it.third)}" })
+        }
+    }
+
+    @Test
+    fun theLowestTextPairsAreTheOnesTheDesignNames() {
+        val lowest = themes.associate { theme -> theme.name to theme.textPairs().minBy { (_, text, fill) -> contrast(text, fill) } }
+        assertEquals("primary on surfaceContainerHighest", lowest.getValue("light").first)
+        assertEquals("inversePrimary on inverseSurface", lowest.getValue("dark").first)
+        for ((_, pair) in lowest) assertEquals(4.97, contrast(pair.second, pair.third), 0.005)
+    }
+
+    @Test
+    fun aBorderThatMarksAControlIsAtLeastThreeToOne() {
+        for (theme in themes) {
+            for ((surface, fill) in theme.scheme.surfaces()) {
+                val ratio = contrast(theme.scheme.outline, fill)
+                assertTrue(ratio >= 3.0, "${theme.name}: outline on $surface is $ratio")
+            }
+        }
+    }
+
+    @Test
+    fun whiteOnThePubkyTealItselfIsUnderAaSoPrimaryIsDarker() {
+        assertEquals(4.32, contrast(Color.White, MapColors.PubkyPlace), 0.005)
+        assertTrue(contrast(LightColors.onPrimary, LightColors.primary) >= 4.5)
+    }
+
+    /**
+     * What a skeleton bar is drawn on: a page, a sheet, a card inside one, a floating control
+     * (`surface` and the `surfaceContainer` roles; on `surfaceVariant` or a tinted container it would
+     * not show, and none is drawn there).
+     */
+    @Test
+    fun aSkeletonBarShowsOnEverySurface() {
+        val ratios =
+            themes.flatMap { theme ->
+                val skeleton = mapSurfaceStyle(theme.scheme, theme.dark).skeleton
+                theme.scheme.surfaces().map { (surface, fill) -> "${theme.name} $surface" to contrast(skeleton, fill) }
+            }
+        val (where, lowest) = ratios.minBy { it.second }
+        assertEquals("light surfaceContainerHighest", where)
+        assertEquals(1.32, lowest, 0.005)
+        // On a card (surfaceContainerHigh), where the fill before could not be seen (1.06:1).
+        assertEquals(1.39, contrast(LightColors.outlineVariant, LightColors.surfaceContainerHigh), 0.005)
+        assertEquals(1.54, contrast(DarkColors.outlineVariant, DarkColors.surfaceContainerHigh), 0.005)
+        assertEquals(1.06, contrast(LightColors.surfaceContainerHighest, LightColors.surfaceContainerHigh), 0.005)
+    }
+
+    @Test
+    fun theContainersOverTheMapFollowTheElevationTable() {
+        val light = mapSurfaceStyle(LightColors, dark = false)
+        assertEquals(LightColors.surfaceContainerLowest, light.control)
+        assertEquals(LightColors.surfaceContainerHighest, light.notice)
+        assertEquals(LightColors.surfaceContainerLow, light.sheet)
+        assertEquals(null, light.edge)
+        val dark = mapSurfaceStyle(DarkColors, dark = true)
+        assertEquals(DarkColors.surfaceContainerHigh, dark.control)
+        assertEquals(DarkColors.surfaceContainerHighest, dark.notice)
+        assertEquals(DarkColors.surfaceContainerLow, dark.sheet)
+        // A shadow does not show on a dark map: a 1 dp edge in outlineVariant instead.
+        assertEquals(BorderStroke(1.dp, DarkColors.outlineVariant), dark.edge)
+    }
+}

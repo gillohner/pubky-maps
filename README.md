@@ -80,7 +80,8 @@ Read [AGENTS.md](AGENTS.md) before you change anything: it has the gates every c
   [Map notes](docs/features/map-notes.md), [Map links](docs/features/map-links.md),
   [Tracks](docs/features/tracks.md),
   [Settings and servers](docs/features/settings-and-servers.md),
-  [Privacy](docs/features/privacy.md), [Updates](docs/features/updates.md)
+  [Privacy](docs/features/privacy.md), [Updates](docs/features/updates.md),
+  [Look and motion](docs/features/theme.md)
 - [Architecture](docs/architecture.md): modules, the Rust core, data on the phone, servers.
 - [Development](docs/development.md): build, run, tests, CI and releases.
 - [Decisions](docs/decisions/README.md): what was decided and why, by topic.

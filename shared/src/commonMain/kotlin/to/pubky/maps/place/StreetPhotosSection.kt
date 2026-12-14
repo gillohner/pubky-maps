@@ -13,7 +13,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -30,6 +29,7 @@ import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import to.pubky.maps.ui.Space
 
 /**
  * Street-level photos that show the place, nearest first, as Google Maps shows Street View beside a
@@ -48,13 +48,13 @@ internal fun StreetPhotosSection(
     if (shown.isEmpty()) return
     Column {
         SectionTitle("Street-level photos")
-        LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(Space.sm)) {
             items(shown, key = { it.id }) { photo ->
                 StreetPhotoTile(photo, onOpen = { onOpenPhoto(photo) }, onFailed = { failed += photo.id })
             }
         }
         val licences = shown.mapNotNull { photo -> photo.licence?.let { it to photo.licenceUrl } }.distinctBy { it.first }
-        Column(Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) {
+        Column(Modifier.padding(horizontal = Space.lg, vertical = Space.xs)) {
             if (licences.isEmpty()) LicenceLine("Photos: Panoramax", null, onOpenLink)
             licences.forEach { (licence, url) -> LicenceLine("Photos: Panoramax, ${licenceName(licence)}", url, onOpenLink) }
         }
@@ -90,7 +90,7 @@ private fun StreetPhotoTile(
     Column(
         Modifier
             .width(TILE_WIDTH)
-            .clip(RoundedCornerShape(8.dp))
+            .clip(MaterialTheme.shapes.small)
             .clickable(onClick = onOpen)
             .clearAndSetSemantics {
                 contentDescription = description
@@ -105,12 +105,12 @@ private fun StreetPhotoTile(
         LocalRemoteImage.current(
             photo.thumbnailUrl,
             null,
-            Modifier.size(TILE_WIDTH, TILE_HEIGHT).clip(RoundedCornerShape(8.dp)),
+            Modifier.size(TILE_WIDTH, TILE_HEIGHT).clip(MaterialTheme.shapes.small),
             true,
             ContentScale.Crop,
             onFailed,
         )
-        Spacer(Modifier.size(4.dp))
+        Spacer(Modifier.size(Space.xs))
         photo.author?.let { Text(it, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis) }
         photo.taken?.let { SmallText(it) }
     }

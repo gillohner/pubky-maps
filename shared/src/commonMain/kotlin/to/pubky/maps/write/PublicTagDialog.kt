@@ -9,6 +9,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.unit.dp
+import to.pubky.maps.ui.AppIcons
 
 /**
  * Before the first one-tap tag on this phone: tags are public and each tap is sent at once. Shown
@@ -22,7 +23,7 @@ fun PublicTagDialog(
 ) {
     AlertDialog(
         onDismissRequest = onDismiss,
-        icon = { Icon(WriteIcons.Public, contentDescription = null) },
+        icon = { Icon(AppIcons.Public, contentDescription = null) },
         title = { Text("Tags are public") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {

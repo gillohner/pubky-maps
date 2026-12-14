@@ -36,16 +36,10 @@ import to.pubky.maps.place.PlaceSource
 import to.pubky.maps.place.formatCoordinate
 import to.pubky.maps.tracks.OpenTrack
 import to.pubky.maps.tracks.Waypoint
+import to.pubky.maps.ui.MapColors
 
 /** What the page of a GPX file's waypoint says the place is, where a place's kind goes. */
 const val WAYPOINT = "Waypoint"
-
-/** The track's purple ([TrackLine]), so a waypoint reads as part of its file. */
-private val WaypointColor = Color(0xFF8E24AA)
-
-/** A waypoint's name: the track's purple, darker on a light map and lighter on a dark one (both above 4.5:1 on their halo). */
-private val WaypointNameLight = Color(0xFF6A1B9A)
-private val WaypointNameDark = Color(0xFFE1BEE7)
 
 private val WaypointPinSize = DpSize(20.dp, 20.dp)
 
@@ -171,8 +165,8 @@ internal fun TrackWaypoints(
         // Asked of the glyph server only for a name to draw.
         textFont = const(font ?: listOf("Noto Sans Regular")),
         textSize = const(13.sp),
-        textColor = const(if (dark) WaypointNameDark else WaypointNameLight),
-        textHaloColor = const(if (dark) Color(0xFF121212) else Color.White),
+        textColor = const(if (dark) MapColors.TrackNameDark else MapColors.TrackNameLight),
+        textHaloColor = const(if (dark) MapColors.NameHaloDark else MapColors.NameHaloLight),
         textHaloWidth = const(1.5.dp),
         textAnchor = const(SymbolAnchor.Top),
         textOffset = textOffset(0.em, 1.0.em),
@@ -194,7 +188,7 @@ private fun waypointPinIcon(): ImageVector =
         .Builder(name = "WaypointPin", defaultWidth = 20.dp, defaultHeight = 20.dp, viewportWidth = 24f, viewportHeight = 24f)
         .addPath(
             PathParser().parsePathString(CIRCLE).toNodes(),
-            fill = SolidColor(WaypointColor),
+            fill = SolidColor(MapColors.Track),
             stroke = SolidColor(Color.White),
             strokeLineWidth = 2f,
         ).addGroup(
