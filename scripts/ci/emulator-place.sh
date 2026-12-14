@@ -114,9 +114,23 @@ check_alive "place page"
 xy=$(wait_for "Directions" 10) || fail "no Directions on the place page"
 adb shell input tap $xy  # not tap_to: a second tap would ask for the route again, and place_routes.py counts them
 wait_for "5 min · 1.4 km" 40 > /dev/null || fail "no route time and length after Directions"
-# A server the user added carries no credits of its own: OpenStreetMap's, and where to report errors
-# ("©" and its name joined by a no-break space, so a wrapped line keeps them together).
-wait_for "©"$'\xc2\xa0'"OpenStreetMap contributors · Report a map error" 5 > /dev/null || fail "no routing credits under the route"
+# A server the user added carries no credits of its own: OpenStreetMap's, and where to report errors.
+# Map data names them while the route shows; it opens from the credits chip riding on the sheet,
+# found by the start of its label (which names the map style's credits).
+dump=$(dump_ui route-credits) || exit 1
+xy=$(python3 -I -c '
+import re, sys, xml.etree.ElementTree as ET
+for node in ET.parse(sys.argv[1]).getroot().iter("node"):
+    if (node.get("content-desc") or "").startswith("Map data"):
+        x1, y1, x2, y2 = map(int, re.findall(r"\d+", node.get("bounds")))
+        print((x1 + x2) // 2, (y1 + y2) // 2)
+        sys.exit(0)
+sys.exit(1)' "$dump") || fail "no credits chip over the route's sheet"
+adb shell input tap $xy  # not tap_to: the chip has no fixed label to tap again by
+wait_for "Report a map error" 10 > /dev/null || fail "no routing credits in Map data: no Report a map error"
+wait_for "© OpenStreetMap contributors" 5 > /dev/null || fail "no routing credits in Map data: no OpenStreetMap credit"
+adb shell input keyevent KEYCODE_BACK
+wait_for "5 min · 1.4 km" 10 > /dev/null || fail "Back from Map data did not return to the route"
 sleep 3
 screenshot place-directions
 check_alive "directions"
