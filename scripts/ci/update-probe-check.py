@@ -14,6 +14,7 @@ Usage: update-probe-check.py
 import contextlib
 import importlib.util
 import io
+import re
 import subprocess
 import sys
 import tempfile
@@ -66,6 +67,7 @@ class Fake:
 
     def __init__(self, screens):
         self.screens, self.at, self.dumps, self.taps, self.sleeps, self.shots = screens, -1, 0, [], [], []
+        self.swipes, self.on_tap = [], lambda: None
 
     def sh(self, *args, timeout=30):
         if args[:2] == ("uiautomator", "dump"):
@@ -78,6 +80,9 @@ class Fake:
             return self.screens[self.at] or "cat: /sdcard/ui.xml: No such file or directory"
         if args[:3] == ("shell", "input", "tap"):
             self.taps.append(args[3:])
+            self.on_tap()
+        if args[:3] == ("shell", "input", "swipe"):
+            self.swipes.append("down" if int(args[4]) < int(args[6]) else "up")
         return ""
 
 
@@ -99,9 +104,11 @@ probe = load()
 real_sleep = time.sleep
 
 
-def run(screens, read=lambda: probe.ui_nodes()):
+def run(screens, read=lambda: probe.ui_nodes(), on_tap=None):
     """Calls read against screens; returns (its result or the error it raised, the fake)."""
     fake = Fake(screens)
+    if on_tap:
+        fake.on_tap = lambda: on_tap(fake)
     probe.sh, probe.adb, probe.log = fake.sh, fake.adb, lambda msg: None
     probe.shot = fake.shots.append
     time.sleep = fake.sleeps.append
@@ -191,6 +198,145 @@ for screens, reads, want, waits, what in [
 got, fake = run([QUIET_MAP, MAP], lambda: probe.update_offered("Settings, update ready", 1))
 expect(got is False and fake.dumps == 1, f"update_offered with one read: {got!r} after {fake.dumps} dumps")
 
+# Settings as the app lays it out: the list fills the screen behind the top bar (whose Back button ends
+# at y 275), and "Check for updates" is a row 190 px tall centred at y.
+def settings(y, also=()):
+    return hierarchy(node("", "to.pubky.maps", "[0,0][1080,2400]"),
+                     node("", "to.pubky.maps", "[0,0][1080,2400]").replace('scrollable="false"', 'scrollable="true"'),
+                     node("Check for updates", "to.pubky.maps", f"[0,{y - 95}][1080,{y + 95}]"),
+                     node("", "to.pubky.maps", "[21,149][189,275]", desc="Back"),
+                     node("Settings", "to.pubky.maps", "[221,160][500,265]"), *also)
+
+
+def scroll(screens):
+    return run(screens, lambda: probe.scroll_to(probe.has("Check for updates"), "Check for updates"))
+
+
+# The row half under the top bar (main 489a79e run 49191617983: a swipe flung the list past it and the
+# tap at y 290 did nothing): the list is scrolled back and the row taken once it stands still.
+hit, fake = scroll([settings(290), settings(890), settings(890)])
+expect(isinstance(hit, str) and probe.center(hit) == (540, 890) and fake.swipes == ["down"],
+       f"a row under the top bar: {hit if not isinstance(hit, str) else probe.center(hit)}, swipes {fake.swipes}")
+# A read while the list still moves is read again, not tapped: the row is taken where two reads agree.
+hit, fake = scroll([settings(1500), settings(1100), settings(1100)])
+expect(isinstance(hit, str) and probe.center(hit)[1] == 1100 and (fake.swipes, fake.dumps) == ([], 3),
+       f"a moving list: {fake.dumps} reads, swipes {fake.swipes}, row at {probe.center(hit) if isinstance(hit, str) else hit}")
+# Below the fold, then well inside: one swipe up.
+hit, fake = scroll([settings(2200), settings(1300), settings(1300)])
+expect(isinstance(hit, str) and probe.center(hit)[1] == 1300 and fake.swipes == ["up"],
+       f"a row below the fold: swipes {fake.swipes}")
+# Not on screen yet: swipes up until it shows.
+hit, fake = scroll([hierarchy(node("", "to.pubky.maps", "[0,0][1080,2400]")), settings(1000), settings(1000)])
+expect(isinstance(hit, str) and fake.swipes == ["up"], f"a row not on screen: swipes {fake.swipes}")
+# A row a swipe does not move is at the list's end: taken where it is.
+hit, fake = scroll([settings(2250), settings(2250)])
+expect(isinstance(hit, str) and probe.center(hit)[1] == 2250 and fake.swipes == ["up"] and fake.dumps == 2,
+       f"a row at the list's end: {fake.dumps} reads, swipes {fake.swipes}")
+# The row's top edge just under the bar is under it; just below the bar, well inside.
+for y, want in [(250, -1), (360, -1), (371, 0)]:
+    nodes = re.findall(r"<node [^>]*>", settings(y))
+    expect(probe.side_of(nodes[2], nodes) == want, f"a row centred at {y}: side {probe.side_of(nodes[2], nodes)}, not {want}")
+# A page with no Back button: rows are tapped from the screen's top.
+expect(probe.list_span([node("", "x", "[0,0][1080,2400]")]) == (0, 2400), "a page without a top bar")
+# A row under the bar that a swipe does not move is not taken where it is (the swipe may have been lost).
+hit, fake = scroll([settings(290), settings(290), settings(290), settings(800), settings(800)])
+expect(isinstance(hit, str) and probe.center(hit)[1] == 800 and fake.swipes == ["down"] * 3,
+       f"a row under the bar a swipe did not move: swipes {fake.swipes}")
+
+# Check for updates: the tap must make the app ask the feed; a tap that missed is made once more.
+OFFER = node("Update available", "to.pubky.maps", "[42,900][1038,1000]")
+
+
+def feed_asked(fake):
+    probe.served.append({"path": "/update-edge.json"})
+
+
+def check(screens, on_tap):
+    probe.served.clear()
+    return run(screens, lambda: probe.check_for_updates(probe.has("Update available"), "the update offer again"), on_tap)
+
+
+# The feed asked, its answer slow to show: the tap worked and is not made again.
+hit, fake = check([settings(1000)] * 6 + [settings(1000, [OFFER])], feed_asked)
+expect(isinstance(hit, str) and len(fake.taps) == 1, f"a tap that asks the feed: {len(fake.taps)} taps, got {hit!r}")
+taps_seen = []
+
+
+def second_tap_asks(fake):
+    taps_seen.append(1)
+    if len(taps_seen) == 2:
+        feed_asked(fake)
+
+
+hit, fake = check([settings(1000)] * 4 + [settings(1000, [OFFER])], second_tap_asks)
+expect(isinstance(hit, str) and len(fake.taps) == 2, f"a tap that missed: {len(fake.taps)} taps, got {hit!r}")
+# The feed asked late, after the 45 s wait but while the row is found again: no second tap (it could
+# land on the offer the late answer opens).
+real_ui_nodes, reads = probe.ui_nodes, []
+
+
+def ui_nodes_late():
+    reads.append(1)
+    if len(reads) == 3:  # the first read of the second attempt
+        probe.served.append({"path": "/update-edge.json"})
+    return real_ui_nodes()
+
+
+probe.served.clear()
+probe.ui_nodes = ui_nodes_late
+try:
+    hit, fake = run([settings(1000)] * 4 + [settings(1000, [OFFER])],
+                    lambda: probe.check_for_updates(probe.has("Update available"), "the update offer again"))
+finally:
+    probe.ui_nodes = real_ui_nodes
+expect(isinstance(hit, str) and len(fake.taps) == 1, f"a late feed request: {len(fake.taps)} taps, got {hit!r}")
+err, fake = check([settings(1000)], lambda fake: None)
+expect(isinstance(err, probe.Missing) and "tapped twice, no feed request" in str(err) and "the update offer again" in str(err)
+       and len(fake.taps) == 2 and fake.shots == ["missing-the-update-offer-again"],
+       f"two taps that missed: {err!r}, {len(fake.taps)} taps, shots {fake.shots}")
+
+
+class Clock:
+    """time as settle() reads it: sleeps move the clock."""
+
+    def __init__(self):
+        self.now = 0.0
+
+    def time(self):
+        return self.now
+
+    def sleep(self, s):
+        self.now += s
+
+    def strftime(self, fmt):
+        return "00:00:00"
+
+
+def settle(answers):
+    """settle() with the shell answering from `answers` (a command's first word -> output, or a
+    callable of the clock); returns (seconds it took, what it logged)."""
+    clock, logged = Clock(), []
+    real = probe.time, probe.sh, probe.adb, probe.log
+    probe.time, probe.log = clock, logged.append
+    probe.adb = lambda *a, **k: ""
+    probe.sh = lambda *a, **k: (lambda v: v(clock) if callable(v) else v)(answers[a[0]])
+    try:
+        probe.settle()
+    finally:
+        probe.time, probe.sh, probe.adb, probe.log = real
+    return clock.now, logged
+
+
+# The API 35 emulator's answers once booted: settled after system_server kept its pid 30 s.
+BOOTED = {"getprop": "1\n", "pidof": "550\n", "pm": "package:/system/framework/framework-res.apk\n"}
+took, logged = settle(BOOTED)
+expect(took <= 33 and logged == [], f"a booted emulator: settled after {took} s, logged {logged}")
+took, logged = settle({**BOOTED, "pidof": lambda c: "550\n" if c.now < 15 else "1207\n"})
+expect(45 <= took <= 51 and logged == [], f"system_server restarting at 15 s: settled after {took} s")
+took, logged = settle({**BOOTED, "pm": "cmd: Can't find service: package\n"})
+expect(took >= 600 and len(logged) == 1 and "package service answers: False" in logged[0],
+       f"no package service: gave up after {took} s, logged {logged}")
+
 # A failed probe prints the app's last log lines into the job log: a re-run deletes the artifacts.
 APP_LINE = "12-03 01:00:01.000  5881  5881 I PubkyMapsUpdates: updates: install: refused: BadHash"
 LOGCAT = ("12-03 01:00:00.000   550   550 I ActivityManager: Start proc 5881:to.pubky.maps/u0a209 for next-top-activity\n"
@@ -239,4 +385,6 @@ for f in failures:
     print(f"FAIL {f}")
 if failures:
     sys.exit(1)
-print("ok: update-probe.py reads past another app's ANR dialog and fails on its own; a failure prints the app's last lines")
+print("ok: update-probe.py reads past another app's ANR dialog and fails on its own, taps rows that stand still"
+      " well inside the list, taps Check for updates again when no feed request came, settles on a booted"
+      " emulator; a failure prints the app's last lines")
