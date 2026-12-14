@@ -153,7 +153,7 @@ The open-source licence list is generated at build time:
   dependency changes and every Monday). An advisory fails the check unless
   `gradle/advisory-ignores.toml` ignores it with a reason. An ignore that matches nothing any more
   fails too, and so does OSV not answering.
-- **Rust crates:** `cargo deny` against RustSec. See
+- **Rust crates:** `cargo deny` against RustSec, and one version of the Pubky SDK in the core. See
   [core/README.md](../core/README.md#advisories).
 
 ## Decisions

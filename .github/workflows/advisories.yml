@@ -1,8 +1,9 @@
 name: advisories
-# RustSec advisories of the crates the Rust core ships in the app (`cargo deny check advisories`,
+# RustSec advisories of the crates the Rust core ships in the app (`cargo deny check advisories bans`,
 # config in deny.toml): a vulnerable or unsound crate in the core's Android graph fails, and so does an
-# ignore in deny.toml that no longer matches anything. Runs when the crate graph or the config changes,
-# and every Monday on main, as new advisories come without a change here.
+# ignore in deny.toml that no longer matches anything, or a second Pubky SDK in that graph. Runs when
+# the crate graph or the config changes, and every Monday on main, as new advisories come without a
+# change here.
 on:
   push:
     paths:
@@ -47,5 +48,5 @@ jobs:
       - uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83 # v2.90.11
         with:
           tool: cargo-deny@0.22.1
-      - name: cargo deny check advisories
-        run: cargo deny --locked check --deny advisory-not-detected advisories
+      - name: cargo deny check advisories bans
+        run: cargo deny --locked check --deny advisory-not-detected advisories bans

@@ -340,7 +340,7 @@ and fails on one that blames our code.
 | --- | --- | --- |
 | `android.yml` | Every branch push and pull requests from forks | Build, `check`, screenshots, emulator tests |
 | `core.yml` | Changes to `core/`, `Cargo.*`, the core scripts or the workflow | `cargo fmt`, `clippy`, `cargo test` |
-| `advisories.yml` | Changes to the crate graph or `deny.toml`, and every Monday on main | `cargo deny` advisories |
+| `advisories.yml` | Changes to the crate graph or `deny.toml`, and every Monday on main | `cargo deny` advisories, and one Pubky SDK in the app |
 | `gradle-advisories.yml` | Dependency changes, and every Monday on main | OSV advisories of shipped Maven libraries |
 | `release.yml` | Every push to `main`, `v*` tags, manual runs | Edge, stable and dev releases |
 | `baseline-profile.yml` | Manual runs, and pushes that change `baselineprofile/`, the workflow, `libs.versions.toml` or `startup_benchmark.py` | Generates the Baseline Profile and measures cold starts on the API 35 emulator |

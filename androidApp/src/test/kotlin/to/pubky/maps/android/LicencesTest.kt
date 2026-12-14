@@ -68,9 +68,10 @@ class LicencesTest {
         val repeated = list.groupBy { it.uniqueId }.filterValues { it.size > 1 }.keys
         assertTrue("ids listed more than once: $repeated", repeated.isEmpty())
         assertTrue("MapLibre is still listed", "org.maplibre.compose:maplibre-compose" in libraries)
-        // A crate linked in two versions is listed once per version.
-        val pubky = list.filter { it.name == "pubky" }
-        assertTrue(pubky.size >= 2)
+        // A crate linked in two versions is listed once per version (rand: the core's 0.9 and
+        // pubky-common's 0.10).
+        val rand = list.filter { it.name == "rand" }
+        assertTrue("rand listed ${rand.size} times", rand.size >= 2)
         assertEquals(
             "MIT",
             libraries
