@@ -121,7 +121,7 @@ wait_for "Museum · Heimplatz 1, 8001 Zürich" 10 > /dev/null || fail "back from
 adb shell input keyevent KEYCODE_BACK
 sleep 1
 dump=$(dump_ui after-back) || exit 1
-grep -q 'text="Search"' "$dump" || fail "back from the results did not empty the bar"
+centre_of "$dump" "Search" > /dev/null || fail "back from the results did not empty the bar"
 if centre_of "$dump" "Museum · Heimplatz 1, 8001 Zürich" > /dev/null; then fail "the results stayed after back"; fi
 
 # Coordinates: no request, not even for their first half ("47.", "47.37,") when adb pauses between keys

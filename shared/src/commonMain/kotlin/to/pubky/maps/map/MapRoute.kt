@@ -1067,7 +1067,10 @@ fun MapRoute(
                         }
                     }
                 },
-        )
+        ) {
+            // No overlay of the library's own: its default draws MapLibre's logo and an attribution line,
+            // where the app shows its credits chip; the scale bar and the compass are in MapScreen.
+        }
     }
 }
 
