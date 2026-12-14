@@ -572,6 +572,7 @@ private fun AddRow(
 ) {
     Column {
         SectionTitle("Add")
+        // Buttons 40 dp high in their 48 dp touch targets: lines that wrap are 8 dp apart.
         FlowRow(Modifier.padding(horizontal = Space.lg), horizontalArrangement = Arrangement.spacedBy(Space.sm)) {
             kinds.forEach { kind ->
                 val (icon, onClick) =
@@ -581,11 +582,7 @@ private fun AddRow(
                         AddKind.Post -> AppIcons.Post to writes.onPost
                         AddKind.Collection -> AppIcons.AddToList to writes.onAddToList
                     }
-                OutlinedButton(
-                    onClick = onClick,
-                    contentPadding = ButtonDefaults.ButtonWithIconContentPadding,
-                    modifier = Modifier.heightIn(min = TouchTarget),
-                ) {
+                OutlinedButton(onClick = onClick, contentPadding = ButtonDefaults.ButtonWithIconContentPadding) {
                     LabelIcon(icon)
                     Spacer(Modifier.width(Space.sm))
                     Text(kind.label)

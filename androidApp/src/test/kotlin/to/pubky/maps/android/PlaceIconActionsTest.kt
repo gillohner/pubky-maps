@@ -310,7 +310,7 @@ class PlaceIconActionsTest {
     fun aSmallPhoneKeepsOneRow() {
         show(SheetStop.Half)
         iconButton("More").assertIsDisplayed()
-        captureScreenRoboImage("screenshots/place-actions-more-smallphone-dark.png")
+        captureScreenRoboImage("screenshots/place-actions-half-smallphone-dark.png")
     }
 
     private fun panel(screenshot: String) {

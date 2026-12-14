@@ -11,6 +11,7 @@ import to.pubky.maps.place.PlacePageContext
 import to.pubky.maps.place.PlacePageState
 import to.pubky.maps.place.PlacePanel
 import to.pubky.maps.place.PlaceSheet
+import to.pubky.maps.place.RouteStartChoice
 import to.pubky.maps.tracks.OpenTrack
 import to.pubky.maps.tracks.TrackPanel
 import to.pubky.maps.tracks.TrackSheet
@@ -29,15 +30,24 @@ internal fun fixedPlaceContext(
     provider = provider,
 )
 
-/** Actions that do nothing, with Share: a place page as a signed-out phone shows it without routing. */
-internal val shareOnlyActions =
-    PlacePageActions(onClose = {}, onShare = {}, openIn = emptyList(), onOpenIn = {}, onOpenLink = {}, onLoadMorePosts = {})
+/** Actions that do nothing: a place page as a signed-out phone shows it, with Directions, Start here and Share. */
+internal val signedOutActions =
+    PlacePageActions(
+        onClose = {},
+        onShare = {},
+        openIn = emptyList(),
+        onOpenIn = {},
+        onOpenLink = {},
+        onLoadMorePosts = {},
+        onDirections = {},
+        routeStart = RouteStartChoice(chosen = false, onToggle = {}),
+    )
 
 /** The place page of [page] (null: a link still being read) as the map screen shows it, the sheet at [stop]. */
 internal fun placeSlot(
     page: PlacePageState?,
     context: PlacePageContext = fixedPlaceContext(),
-    actions: PlacePageActions = shareOnlyActions,
+    actions: PlacePageActions = signedOutActions,
     stop: SheetStop = SheetStop.Half,
 ) = PlacePageSlot(
     full = stop == SheetStop.Full,

@@ -324,7 +324,9 @@ fun MapSheet(
                             )
                         }
                     },
-                    { if (above != null && restStop != SheetStop.Full) above() },
+                    // Composed at every stop: a short page's top stop can be low, and what rides on it fades
+                    // by where the sheet's top is, not by the stop's name.
+                    { above?.invoke() },
                     {
                         Surface(
                             modifier = sheetModifier.semantics { this.paneTitle = paneTitle },
@@ -359,7 +361,8 @@ fun MapSheet(
                                                 // The scroll viewport's minimum height is not the page's: measure the page itself.
                                                 .wrapContentHeight(Alignment.Top)
                                                 .onSizeChanged { bodyPx = if (headerScrolls) it.height - headerPx else it.height }
-                                                .padding(bottom = bottomInset),
+                                                // The page's end keeps a margin over the navigation bar.
+                                                .padding(bottom = bottomInset + Space.lg),
                                         ) {
                                             if (headerScrolls) Box(Modifier.onSizeChanged { headerPx = it.height }) { header() }
                                             body?.invoke()

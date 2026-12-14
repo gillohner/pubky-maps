@@ -3,6 +3,7 @@ package to.pubky.maps.ui
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
@@ -45,7 +46,15 @@ fun SidePanel(
     ) {
         Column {
             header()
-            Column(Modifier.fillMaxWidth().weight(1f, fill = false).verticalScroll(rememberScrollState()), content = content)
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .weight(1f, fill = false)
+                    .verticalScroll(rememberScrollState())
+                    // The page's last line keeps the margin a sheet's has over the navigation bar.
+                    .padding(bottom = Space.lg),
+                content = content,
+            )
         }
     }
 }
