@@ -303,6 +303,30 @@ class LinkedPlacesTest {
         }
 
     @Test
+    fun aLinkIsReadOnlyWithThePinakesServersTheAppCanRead() =
+        runTest(StandardTestDispatcher()) {
+            val links = FakeMapLinks { openedLink(source = it, pinakesUnreachable = true) }
+            val reported = mutableListOf<Boolean>()
+            val places =
+                LinkedPlaces(
+                    links,
+                    backgroundScope,
+                    readablePinakes = { list -> list - "https://newer.test" },
+                ) { reported += it }
+            places.open("geo:1,1", listOf("https://newer.test", "https://pinakes.example"))
+            runCurrent()
+            assertEquals(listOf("geo:1,1" to listOf("https://pinakes.example")), links.asked)
+            assertEquals(listOf(false), reported)
+
+            // Every server of the list in another card shape: Pinakes is not asked, so nothing is said
+            // about it.
+            places.open("geo:2,2", listOf("https://newer.test"))
+            runCurrent()
+            assertEquals(listOf("geo:2,2" to emptyList<String>()), links.asked.drop(1))
+            assertEquals(listOf(false), reported)
+        }
+
+    @Test
     fun aPlaceFromPinakesIsNotOfflineEvenWhenTheShortLinkFailed() =
         runTest(StandardTestDispatcher()) {
             val links = FakeMapLinks { openedLink(source = it, fromPinakes = true, shortLinkUnfollowed = true) }

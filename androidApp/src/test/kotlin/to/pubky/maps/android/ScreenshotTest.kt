@@ -38,8 +38,10 @@ import to.pubky.maps.config.StorageChoice
 import to.pubky.maps.map.MapLayersUi
 import to.pubky.maps.map.MapScreen
 import to.pubky.maps.map.MapSearch
+import to.pubky.maps.search.PinakesInfo
 import to.pubky.maps.search.SearchActions
 import to.pubky.maps.search.SearchState
+import to.pubky.maps.search.pinakesServerNotes
 import to.pubky.maps.settings.LicencesScreen
 import to.pubky.maps.settings.OpenInAppsScreen
 import to.pubky.maps.settings.ServerListScreen
@@ -305,6 +307,24 @@ class ScreenshotTest {
     private fun ServerList(service: Service = Service.MapStyleLight) =
         ServerListScreen(service = service, settings = edited, onUpdate = {}, onAddServer = {}, onBack = {})
 
+    /** The Pinakes list with a server the app leaves out, as its `/v1/info` said another card shape. */
+    @Composable
+    private fun PinakesNotUsed() {
+        val newer = "https://pinakes.example.org"
+        val settings =
+            (AppSettings().withServerAdded(Service.Pinakes, newer, "Newer Pinakes") as AppSettings.AddServerResult.Added)
+                .settings
+                .withServerMovedTo(Service.Pinakes, newer, 0)
+        ServerListScreen(
+            service = Service.Pinakes,
+            settings = settings,
+            onUpdate = {},
+            onAddServer = {},
+            onBack = {},
+            notes = pinakesServerNotes(mapOf(newer to PinakesInfo(version = "0.3.0", apiShape = 3))),
+        )
+    }
+
     @Composable
     private fun StoredOnline() = StoredOnlineScreen(settings = edited, onUpdate = {}, onBack = {})
 
@@ -438,6 +458,12 @@ class ScreenshotTest {
 
     @Test
     fun serverListSynonymPhoneLight() = capture("server-list-synonym", Device.Phone, dark = false) { ServerList(Service.PkarrRelay) }
+
+    @Test
+    fun serverListPinakesNotUsedPhoneLight() = capture("server-list-pinakes-not-used", Device.Phone, dark = false) { PinakesNotUsed() }
+
+    @Test
+    fun serverListPinakesNotUsedPhoneDark() = capture("server-list-pinakes-not-used", Device.Phone, dark = true) { PinakesNotUsed() }
 
     @Test
     fun storedOnlinePhoneLight() = capture("stored-online", Device.Phone, dark = false) { StoredOnline() }

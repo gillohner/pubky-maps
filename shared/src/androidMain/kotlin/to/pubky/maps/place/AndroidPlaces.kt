@@ -67,13 +67,15 @@ fun androidPlaceServices(
     typed: TypedPostsInputs? = null,
     /** The map files on the phone (the downloaded regions' style), read for their icons instead of a server. */
     localMapFiles: () -> LocalMapFiles? = { null },
+    /** The Pinakes servers of a list the app can read (see [to.pubky.maps.search.PinakesCardShapes]). */
+    readablePinakes: (List<String>) -> List<String> = { it },
 ): PlaceServices {
     fun servers(service: Service): List<String> = (settings.settings.value ?: AppSettings()).servers[service].map { it.url }
     val client = searchHttpClient(appVersion)
     val data =
         HttpPlaceData(
             client = client,
-            pinakesServers = { servers(Service.Pinakes) },
+            pinakesServers = { readablePinakes(servers(Service.Pinakes)) },
             nexusServers = { servers(Service.Nexus) },
             mayBeMapPlace = ::mayBeMapPlace,
         )

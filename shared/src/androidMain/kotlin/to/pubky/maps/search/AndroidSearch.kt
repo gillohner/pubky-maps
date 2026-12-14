@@ -4,6 +4,8 @@ import android.content.Context
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.launch
 import okio.FileSystem
 import okio.Path.Companion.toOkioPath
 import to.pubky.maps.config.AppSettings
@@ -19,7 +21,9 @@ import java.util.Locale
  * Android backup. [viewer] is the signed-in user's pubky id (null when signed out), for Pinakes'
  * friends ranking; [health] gets search's outages for the map's degraded line; [offline] answers
  * from the offline maps' places when Photon cannot be reached; [hours] gives results the opening
- * hours the offline areas keep. The route card's start search asks the same sources. Create it once per process.
+ * hours the offline areas keep. The route card's start search asks the same sources. Each Pinakes
+ * of the list is asked for its `/v1/info` once in the run ([pinakesShapes]), and one that sends
+ * cards in another shape is left out. Create it once per process.
  */
 fun androidSearchServices(
     context: Context,
@@ -30,6 +34,7 @@ fun androidSearchServices(
     health: ServiceHealth,
     offline: OfflinePlaceSearch,
     hours: KeptOpeningHours,
+    pinakesShapes: PinakesCardShapes,
 ): SearchServices {
     val recents =
         DataStoreRecentSearchStore(
@@ -40,11 +45,18 @@ fun androidSearchServices(
 
     fun servers(service: Service): List<String> = (settings.value ?: AppSettings()).servers[service].map { it.url }
     val client = searchHttpClient(appVersion)
+    // At start and when the list changes, off the main thread; nothing waits for it.
+    scope.launch {
+        // The list search uses: the built-in one while the settings file cannot be read.
+        pinakesShapes.follow(settings.map { (it ?: AppSettings()).servers[Service.Pinakes].map { entry -> entry.url } }) { server ->
+            readPinakesInfo(client, server)
+        }
+    }
     val search =
         HttpPlaceSearch(
             client = client,
             photonServers = { servers(Service.Photon) },
-            pinakesServers = { servers(Service.Pinakes) },
+            pinakesServers = { pinakesShapes.readable(servers(Service.Pinakes)) },
             language = { Locale.getDefault().language },
         )
     // The controller's state lives on the main thread; requests run on Ktor's own IO threads.
@@ -59,5 +71,6 @@ fun androidSearchServices(
         recents,
         start = controller(health = null),
         checkPinakes = ServerChecker("Pinakes") { url -> checkPinakesServer(client, url) },
+        pinakesShapes = pinakesShapes,
     )
 }

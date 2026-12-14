@@ -10,6 +10,7 @@ import to.pubky.maps.account.SharedCore
 import to.pubky.maps.account.WebPagePlaces
 import to.pubky.maps.config.AppSettings
 import to.pubky.maps.config.SettingsRepository
+import to.pubky.maps.search.PinakesCardShapes
 import to.pubky.maps.write.db.PhoneDataDatabase
 import java.io.File
 import java.io.IOException
@@ -33,6 +34,8 @@ fun androidWriteController(
     settings: SettingsRepository,
     webPages: WebPagePlaces,
     cards: PlaceCards,
+    /** The Pinakes servers of a list the app can read; the names round starts over when they change. */
+    pinakesShapes: PinakesCardShapes,
 ): WriteController {
     val phoneDriver =
         AndroidSqliteDriver(PhoneDataDatabase.Schema, context, File(context.noBackupFilesDir, "phone-data.db").path)
@@ -53,7 +56,7 @@ fun androidWriteController(
         now = System::currentTimeMillis,
         webPages = webPages,
         cards = cards,
-        pinakesServers = settings.pinakesServers(),
+        pinakesServers = pinakesShapes.readableAsChanged(settings.pinakesServers()),
     )
 }
 

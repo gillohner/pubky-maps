@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -66,6 +67,7 @@ import to.pubky.maps.place.PlaceRef
 import to.pubky.maps.place.PlaceServices
 import to.pubky.maps.place.StreetPhotoRoute
 import to.pubky.maps.search.SearchServices
+import to.pubky.maps.search.pinakesServerNotes
 import to.pubky.maps.search.searchHttpClient
 import to.pubky.maps.settings.AddServerScreen
 import to.pubky.maps.settings.ExperimentalScreen
@@ -817,12 +819,20 @@ private fun AppNavigation(
         composable<ServerListDestination> { entry ->
             val service = Service.fromKey(entry.toRoute<ServerListDestination>().serviceKey)
             if (service != null) {
+                val shapes = search?.pinakesShapes?.takeIf { service == Service.Pinakes }
+                val otherShapes =
+                    shapes
+                        ?.otherShapes
+                        ?.collectAsState()
+                        ?.value
+                        .orEmpty()
                 ServerListScreen(
                     service = service,
                     settings = settings,
                     onUpdate = update,
                     onAddServer = { navController.open(AddServerDestination(service.key)) },
                     onBack = back,
+                    notes = pinakesServerNotes(otherShapes),
                 )
             }
         }
