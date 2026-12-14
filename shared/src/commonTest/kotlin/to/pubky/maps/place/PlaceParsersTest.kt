@@ -96,6 +96,20 @@ class PlaceParsersTest {
     }
 
     @Test
+    fun aCardThatIsOnlyAFailedOrRunningReadNobodyReferencedIsNoCard() {
+        // Pinakes keeps the reads it ran on demand: a card read finds this one afterwards, with nothing in it.
+        val missing = read("pinakes-resolve-missing.json")
+        assertNull(parseKnownCard(missing))
+        assertNull(parseKnownCard(missing.replace("\"status\": \"missing\"", "\"status\": \"pending\"")))
+        // People referenced it: its links and lists count, whatever Pinakes could read.
+        val referenced = missing.replace("\"refs\": []", "\"refs\": [\"https://www.openstreetmap.org/node/3815076017/\"]")
+        assertEquals(1, parseKnownCard(referenced)?.refs?.size)
+        assertEquals("Conditorei schober", parseKnownCard(read("pinakes-card-schober.json"))?.name)
+        // An older Pinakes sends no status.
+        assertEquals("Café 8", parseKnownCard(read("pinakes-resolve-cafe8.json").replace("\"status\": \"ok\",", ""))?.name)
+    }
+
+    @Test
     fun osmDetailsFromTheCardFacts() {
         // Babu's Bakery's attributes as Pinakes stores them (its dump), the way the card's facts carry them.
         val details =

@@ -49,7 +49,9 @@ the whole screen. On a wide screen it is a panel beside the map.
    place is and its address, under the card's grey lines meanwhile. Pinakes adds the place's photo
    and description from Wikidata within a minute or so, so they show the next time the page opens.
    A place Pinakes cannot read in time, or a link that is no OpenStreetMap element (a web page, a
-   map link), has no card, and the page shows no offline note: Pinakes did answer.
+   map link), has no card, and the page shows no offline note: Pinakes did answer. Such a place is
+   read again the next time its page opens; a card kept from an earlier visit stays on the page
+   while it is.
 5. OpenStreetMap details: opening hours with open or closed now, phone, website, wheelchair access,
    cuisine. They come from the card's facts when Pinakes serves them, or, when the card brings none,
    from those an [offline area](offline.md#place-details-without-a-connection) keeps.
@@ -116,7 +118,9 @@ public place, read with its card and Tags.
 does not know the place yet), then Nexus Tags, Posts and people for every link of the place, then
 the collections. Reads on demand have their own rate limit on Pinakes (30 a minute on the
 development server); a server that refuses more of them for a while (429) still answers card reads
-and searches. It caches what was shown in its own SQLite
+and searches, and one without them (404) hands over to the next server of the list. A card read
+that finds only a read on demand that is still running or came to nothing, for a place nobody
+referenced, counts as no card. It caches what was shown in its own SQLite
 database (`place-cache.db`, never in a backup). `OpeningSchedule` evaluates OSM opening hours parsed
 by osm-opening-hours.
 

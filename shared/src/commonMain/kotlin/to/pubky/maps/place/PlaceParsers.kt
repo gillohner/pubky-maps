@@ -22,6 +22,20 @@ import to.pubky.maps.search.geoPointOrNull
 fun parsePinakesCard(json: String): PlaceCardInfo = SearchJson.decodeFromString(PinakesCardRead.serializer(), json).info()
 
 /**
+ * Reads a Pinakes card read as the place page takes it: null for a card that is only a read on
+ * demand that is still running or came to nothing (status `pending`, `missing`, `unreachable` or
+ * `error`) and that nobody referenced or collected. Pinakes keeps those, and such a card has nothing
+ * to show; the page then asks Pinakes to read the place again ([parseResolvedCard]). A card people
+ * referenced is kept whatever its status, for its links and lists; one without a status (an older
+ * Pinakes) too.
+ */
+fun parseKnownCard(json: String): PlaceCardInfo? {
+    val read = SearchJson.decodeFromString(PinakesCardRead.serializer(), json)
+    val notRead = read.status != null && read.status != "ok"
+    return read.takeUnless { notRead && it.refs.isEmpty() && it.collections == 0 }?.info()
+}
+
+/**
  * Reads the cards of a Pinakes lookup (`POST /v1/resources/lookup`): those it knows, in the order
  * asked. A lookup's card is shorter than a read's (no address, category or facts).
  */

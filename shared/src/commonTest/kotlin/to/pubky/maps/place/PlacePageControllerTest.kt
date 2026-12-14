@@ -1118,6 +1118,33 @@ class PlacePageControllerTest {
         }
 
     @Test
+    fun aCachedCardStaysWhilePinakesReadsThePlaceAgain() =
+        runTest {
+            val cache = MemoryPlaceCache()
+            val first = FakePlaceData().apply { resolves = mapOf(FakePlaceData.CAFE_8 to "pinakes-resolve-cafe8.json") }
+            controller(first, cache).open(cafe8)
+            advanceUntilIdle()
+
+            // Pinakes lost the place meanwhile: the kept card shows while it is read again, then what Pinakes says.
+            val again = FakePlaceData().apply { resolveGate = CompletableDeferred() }
+            val pages = controller(again, cache)
+            pages.open(cafe8)
+            advanceUntilIdle()
+            assertEquals(listOf(FakePlaceData.CAFE_8), again.resolved)
+            assertEquals(
+                "Café 8",
+                pages.state.value!!
+                    .card
+                    ?.name,
+            )
+            assertFalse(pages.state.value!!.cardLoading)
+            again.resolveGate!!.complete(Unit)
+            advanceUntilIdle()
+            assertNull(pages.state.value!!.card)
+            assertEquals(emptySet<PlacePart>(), pages.state.value!!.loading)
+        }
+
+    @Test
     fun aPlaceWithACardOrWithoutAnswerFromPinakesIsNotReadOnDemand() =
         runTest {
             val known = FakePlaceData()

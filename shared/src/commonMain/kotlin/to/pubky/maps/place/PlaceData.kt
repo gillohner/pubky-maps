@@ -156,7 +156,7 @@ class HttpPlaceData(
         pinakes.first(pinakesServers()) { server ->
             uris.distinct().firstNotNullOfOrNull { uri ->
                 val url = url(server, "v1", "resources", "by-uri") { append("uri", uri) }
-                getOrNull(url)?.let { json -> withContext(Dispatchers.Default) { parsePinakesCard(json) } }
+                getOrNull(url)?.let { json -> withContext(Dispatchers.Default) { parseKnownCard(json) } }
             }
         }
 
@@ -176,7 +176,7 @@ class HttpPlaceData(
                     contentType(ContentType.Application.Json)
                     setBody(body.toString())
                 }
-            // A link it refuses (no scheme, too long) or a server without reads on demand: no card, not a failure.
+            // A link it refuses (no scheme, too long): no card, not a failure. A server without the route (404, 405) hands over.
             if (response.status.value in NO_PREVIEW) {
                 null
             } else {
@@ -326,8 +326,8 @@ class HttpPlaceData(
         const val TAGGERS_PER_TAG = 5
         const val LISTS_PAGE = 20
 
-        /** Pinakes' answers to a read on demand that mean no card: a refused link (400, 422), no such route (404, 405). */
-        val NO_PREVIEW = setOf(400, 404, 405, 422)
+        /** Pinakes' answers to a read on demand that mean no card on any server: a refused link. */
+        val NO_PREVIEW = setOf(400, 422)
 
         /** Pinakes' largest page. */
         const val MAP_PAGE = 500
