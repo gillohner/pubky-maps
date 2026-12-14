@@ -77,9 +77,10 @@ class FrameTimingBenchmark {
         measure(Servers.PLACES) {
             openPlaceLink()
             // The sheet opens at half: down to the lowest stop, up to half and to the top, back down to
-            // half and the lowest stop, and down off the screen, which closes the place.
-            for (up in listOf(false, true, true, false, false, false)) dragSheet(PLACE_HANDLE, up)
-            check(device.wait(Until.gone(PLACE_HANDLE), WAIT_MS)) { "a drag down from the lowest stop did not close the place" }
+            // half and the lowest stop, then a flick down from there closes the place.
+            for (up in listOf(false, true, true, false, false)) dragSheet(PLACE_HANDLE, up)
+            flickSheetDown(PLACE_HANDLE)
+            check(device.wait(Until.gone(PLACE_HANDLE), WAIT_MS)) { "a flick down from the lowest stop did not close the place" }
             waitFor(MY_LOCATION, "closing the place did not return to the map")
         }
 
@@ -109,6 +110,8 @@ class FrameTimingBenchmark {
             tapLabel("Steps", "no Steps under the route", LONG_WAIT_MS)
             waitForLabel(FIRST_STEP, "the route's steps did not open")
             tapLabel("Hide steps", "no Hide steps")
+            // The page is shorter without the steps: the sheet moves to its new top, then rests.
+            settle(MODE_SETTLE_MS)
             tapLabel("Start", "no Start on the route")
             waitForLabel("End", "the guidance did not start", LONG_WAIT_MS)
             // scripts/ci/frame-timing.sh moves the GPS along the route meanwhile.
@@ -233,6 +236,13 @@ class FrameTimingBenchmark {
         settle(SWIPE_SETTLE_MS)
     }
 
+    /** A quick flick from the sheet's [handle] to the screen's bottom edge: faster than the sheet's 400 dp/s. */
+    private fun MacrobenchmarkScope.flickSheetDown(handle: BySelector) {
+        val at = waitFor(handle, "the sheet has no handle").visibleCenter
+        device.swipe(at.x, at.y, at.x, device.displayHeight - 1, FLICK_STEPS)
+        settle(SWIPE_SETTLE_MS)
+    }
+
     /** Opens search from the map and types [word]. */
     private fun MacrobenchmarkScope.search(word: String) {
         tapLabel(SEARCH_HINT, "no search bar")
@@ -342,6 +352,9 @@ class FrameTimingBenchmark {
 
         /** 5 ms a step: a swipe of a fifth of a second, fast enough to be a fling. */
         const val SWIPE_STEPS = 40
+
+        /** About 50 ms (UiDevice moves 5 ms a step): a flick, where [SWIPE_STEPS] is a drag let go of. */
+        const val FLICK_STEPS = 10
 
         const val LONG_WAIT_MS = 40_000L
         const val START_SETTLE_MS = 2_000L
