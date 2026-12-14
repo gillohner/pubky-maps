@@ -44,6 +44,13 @@ interface PlaceData {
      */
     suspend fun cards(uris: List<String>): SourceAnswer<List<PlaceCardInfo>>
 
+    /**
+     * The card Pinakes makes of [uri], a link it does not know yet, when asked to read it
+     * (`POST /v1/resolve`); an answer of null when it could not read it within its few seconds or
+     * refuses the link. Pinakes keeps what it read, so a later [card] finds the link.
+     */
+    suspend fun resolve(uri: String): SourceAnswer<PlaceCardInfo?>
+
     /** The public lists that hold the card [cardId], the [viewer]'s own first. */
     suspend fun collections(
         cardId: String,
@@ -137,13 +144,19 @@ class HttpPlaceData(
     private val mayBeMapPlace: (String) -> Boolean,
 ) : PlaceData {
     private val pinakes = ServerFallback()
+
+    /**
+     * Pinakes' reads on demand have their own, lower rate limit: a server that refuses more of them
+     * for a while still answers card reads and searches.
+     */
+    private val previews = ServerFallback()
     private val nexus = ServerFallback()
 
     override suspend fun card(uris: List<String>): SourceAnswer<PlaceCardInfo?> =
         pinakes.first(pinakesServers()) { server ->
             uris.distinct().firstNotNullOfOrNull { uri ->
                 val url = url(server, "v1", "resources", "by-uri") { append("uri", uri) }
-                getOrNull(url)?.let { json -> withContext(Dispatchers.Default) { parsePinakesCard(json) } }
+                getOrNull(url)?.let { json -> withContext(Dispatchers.Default) { parseKnownCard(json) } }
             }
         }
 
@@ -152,6 +165,24 @@ class HttpPlaceData(
             val body = JsonObject(mapOf("uris" to JsonArray(uris.distinct().take(LOOKUP_BATCH).map(::JsonPrimitive))))
             val json = post(url(server, "v1", "resources", "lookup"), body.toString())
             withContext(Dispatchers.Default) { parsePinakesCards(json) }
+        }
+
+    override suspend fun resolve(uri: String): SourceAnswer<PlaceCardInfo?> =
+        previews.first(pinakesServers()) { server ->
+            val body = JsonObject(mapOf("uri" to JsonPrimitive(uri)))
+            val response =
+                client.post(url(server, "v1", "resolve")) {
+                    header(HttpHeaders.Accept, "application/json")
+                    contentType(ContentType.Application.Json)
+                    setBody(body.toString())
+                }
+            // A link it refuses (no scheme, too long): no card, not a failure. A server without the route (404, 405) hands over.
+            if (response.status.value in NO_PREVIEW) {
+                null
+            } else {
+                val json = response.bodyOrThrow()
+                withContext(Dispatchers.Default) { parseResolvedCard(json) }
+            }
         }
 
     override suspend fun collections(
@@ -294,6 +325,9 @@ class HttpPlaceData(
         const val TAGS_PER_PLACE = 20
         const val TAGGERS_PER_TAG = 5
         const val LISTS_PAGE = 20
+
+        /** Pinakes' answers to a read on demand that mean no card on any server: a refused link. */
+        val NO_PREVIEW = setOf(400, 422)
 
         /** Pinakes' largest page. */
         const val MAP_PAGE = 500

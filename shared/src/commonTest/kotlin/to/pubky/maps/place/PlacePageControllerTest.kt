@@ -71,6 +71,21 @@ internal class FakePlaceData : PlaceData {
         }
     }
 
+    /** The recorded answer (a fixture file) of each link Pinakes reads on demand; any other it could not read. */
+    var resolves: Map<String, String> = emptyMap()
+    var resolveGate: CompletableDeferred<Unit>? = null
+
+    /** Only reads on demand do not answer (their rate limit, a timeout). */
+    var resolveDown = false
+    val resolved = mutableListOf<String>()
+
+    override suspend fun resolve(uri: String): SourceAnswer<PlaceCardInfo?> {
+        resolved += uri
+        resolveGate?.await()
+        if (resolveDown) return SourceAnswer.Unreachable
+        return pinakes { resolves[uri]?.let { parseResolvedCard(PlaceFixtures.read(it)) } }
+    }
+
     override suspend fun collections(
         cardId: String,
         viewer: String?,
@@ -147,6 +162,9 @@ internal class FakePlaceData : PlaceData {
 
     companion object {
         const val SCHOBER = "https://www.openstreetmap.org/node/270803095"
+
+        /** A café nobody on Pubky referenced: Pinakes knows it only once asked to read it. */
+        const val CAFE_8 = "https://www.openstreetmap.org/node/10297992469"
     }
 }
 
@@ -1062,5 +1080,115 @@ class PlacePageControllerTest {
                     .place.uri,
             )
             assertNull(pages.state.value!!.card)
+        }
+
+    private val cafe8 =
+        PlaceRef(
+            uri = FakePlaceData.CAFE_8,
+            name = "Café 8",
+            point = GeoPoint(47.1704669, 7.9880366),
+            osm = OsmId(OsmType.Node, 10297992469),
+            source = PlaceSource.Map,
+        )
+
+    @Test
+    fun aPlacePinakesDoesNotKnowYetShowsTheCardPinakesReadsForIt() =
+        runTest {
+            val cache = MemoryPlaceCache()
+            val data =
+                FakePlaceData().apply {
+                    resolves = mapOf(FakePlaceData.CAFE_8 to "pinakes-resolve-cafe8.json")
+                    resolveGate = CompletableDeferred()
+                }
+            val pages = controller(data, cache)
+            pages.open(cafe8)
+            advanceUntilIdle()
+            // The card read found nothing: the grey lines stay while Pinakes reads the element, the tags do not wait.
+            assertEquals(listOf(FakePlaceData.CAFE_8), data.resolved)
+            assertTrue(pages.state.value!!.cardLoading)
+            assertFalse(PlacePart.Social in pages.state.value!!.loading)
+            data.resolveGate!!.complete(Unit)
+            advanceUntilIdle()
+            val page = pages.state.value!!
+            assertEquals("Café 8", page.card?.name)
+            assertEquals("Ohmstalerstrasse, 6247 Schötz", page.card?.address)
+            assertFalse(page.cardLoading)
+            assertEquals(emptySet<PlacePart>(), page.failed)
+            assertEquals("Café 8", cache.saved[FakePlaceData.CAFE_8]?.card?.name, "kept, so it reopens offline")
+        }
+
+    @Test
+    fun aCachedCardStaysWhilePinakesReadsThePlaceAgain() =
+        runTest {
+            val cache = MemoryPlaceCache()
+            val first = FakePlaceData().apply { resolves = mapOf(FakePlaceData.CAFE_8 to "pinakes-resolve-cafe8.json") }
+            controller(first, cache).open(cafe8)
+            advanceUntilIdle()
+
+            // Pinakes lost the place meanwhile: the kept card shows while it is read again, then what Pinakes says.
+            val again = FakePlaceData().apply { resolveGate = CompletableDeferred() }
+            val pages = controller(again, cache)
+            pages.open(cafe8)
+            advanceUntilIdle()
+            assertEquals(listOf(FakePlaceData.CAFE_8), again.resolved)
+            assertEquals(
+                "Café 8",
+                pages.state.value!!
+                    .card
+                    ?.name,
+            )
+            assertFalse(pages.state.value!!.cardLoading)
+            again.resolveGate!!.complete(Unit)
+            advanceUntilIdle()
+            assertNull(pages.state.value!!.card)
+            assertEquals(emptySet<PlacePart>(), pages.state.value!!.loading)
+        }
+
+    @Test
+    fun aPlaceWithACardOrWithoutAnswerFromPinakesIsNotReadOnDemand() =
+        runTest {
+            val known = FakePlaceData()
+            controller(known).open(schober)
+            advanceUntilIdle()
+            assertEquals(emptyList(), known.resolved)
+
+            val down = FakePlaceData().apply { pinakesDown = true }
+            val pages = controller(down)
+            pages.open(cafe8)
+            advanceUntilIdle()
+            assertEquals(emptyList(), down.resolved)
+            assertTrue(PlacePart.Card in pages.state.value!!.failed)
+        }
+
+    @Test
+    fun onlyAnOpenStreetMapElementIsReadOnDemand() =
+        runTest {
+            val data = FakePlaceData()
+            val pages = controller(data)
+            pages.open(
+                PlaceRef(uri = "https://shop.example.org/about", name = "Shop", point = null, osm = null, source = PlaceSource.LinkText),
+            )
+            advanceUntilIdle()
+            assertEquals(emptyList(), data.resolved, "a link the user had is not sent on to be read")
+            assertFalse(pages.state.value!!.cardLoading)
+        }
+
+    @Test
+    fun aPlacePinakesCouldNotReadEndsWithoutCardAndWithoutAnOfflineNote() =
+        runTest {
+            for (data in listOf(
+                FakePlaceData().apply { resolves = mapOf(FakePlaceData.CAFE_8 to "pinakes-resolve-missing.json") },
+                FakePlaceData().apply { resolveDown = true },
+            )) {
+                val pages = controller(data)
+                pages.open(cafe8)
+                advanceUntilIdle()
+                val page = pages.state.value!!
+                assertEquals(listOf(FakePlaceData.CAFE_8), data.resolved)
+                assertNull(page.card)
+                assertFalse(page.cardLoading)
+                assertEquals(emptySet<PlacePart>(), page.failed)
+                assertFalse(page.offline)
+            }
         }
 }

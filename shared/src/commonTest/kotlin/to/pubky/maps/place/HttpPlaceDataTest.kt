@@ -157,4 +157,98 @@ class HttpPlaceDataTest {
             assertEquals("https://pinakes.example.org", answer.server)
             assertEquals(listOf("old.example.org", "pinakes.example.org"), asked)
         }
+
+    @Test
+    fun aLinkIsReadOnDemandWithOnePost() =
+        runTest {
+            val asked = ArrayList<Pair<Url, String>>()
+            val client =
+                HttpClient(
+                    MockEngine { request ->
+                        asked += request.url to request.body.toByteArray().decodeToString()
+                        respond(PlaceFixtures.read("pinakes-resolve-cafe8.json"), HttpStatusCode.OK, json)
+                    },
+                )
+            val data = HttpPlaceData(client, { listOf("https://pinakes.example.org") }, { emptyList() }, mayBeMapPlace = { true })
+            val cafe = "https://www.openstreetmap.org/node/10297992469"
+
+            val answer = data.resolve(cafe)
+
+            assertIs<SourceAnswer.Answered<PlaceCardInfo?>>(answer)
+            assertEquals("Café 8", answer.value?.name)
+            val (url, body) = asked.single()
+            assertEquals("/v1/resolve", url.encodedPath)
+            assertEquals("""{"uri":"$cafe"}""", body)
+        }
+
+    @Test
+    fun aRefusedLinkIsNoCardAndAFailingServerHandsOver() =
+        runTest {
+            val asked = ArrayList<String>()
+            val client =
+                HttpClient(
+                    MockEngine { request ->
+                        asked += request.url.host
+                        when (request.url.host) {
+                            "refusing.example.org" -> respond("""{"error":"Invalid URI: no scheme"}""", HttpStatusCode.BadRequest, json)
+                            "down.example.org" -> respond("", HttpStatusCode.BadGateway)
+                            "old.example.org" -> respond("", HttpStatusCode.NotFound)
+                            else -> respond(PlaceFixtures.read("pinakes-resolve-cafe8.json"), HttpStatusCode.OK, json)
+                        }
+                    },
+                )
+            val refusing =
+                HttpPlaceData(client, { listOf("https://refusing.example.org", "https://pinakes.example.org") }, { emptyList() }, { true })
+            val refused = refusing.resolve("notalink")
+            assertIs<SourceAnswer.Answered<PlaceCardInfo?>>(refused)
+            assertEquals(null, refused.value)
+            assertEquals(listOf("refusing.example.org"), asked, "a refused link is not offered to the next server")
+
+            // A server that fails, or an older one without reads on demand (404), hands over to the next.
+            asked.clear()
+            val servers = listOf("https://down.example.org", "https://old.example.org", "https://pinakes.example.org")
+            val failing = HttpPlaceData(client, { servers }, { emptyList() }, { true })
+            val answer = failing.resolve("https://www.openstreetmap.org/node/10297992469")
+            assertIs<SourceAnswer.Answered<PlaceCardInfo?>>(answer)
+            assertEquals("https://pinakes.example.org", answer.server)
+            assertEquals("Café 8", answer.value?.name)
+            assertEquals(listOf("down.example.org", "old.example.org", "pinakes.example.org"), asked)
+        }
+
+    @Test
+    fun aServerThatRefusesMoreReadsOnDemandStillAnswersCardReads() =
+        runTest {
+            val asked = ArrayList<String>()
+            val client =
+                HttpClient(
+                    MockEngine { request ->
+                        asked += request.url.encodedPath
+                        if (request.url.encodedPath == "/v1/resolve") {
+                            respond("", HttpStatusCode.TooManyRequests, headersOf(HttpHeaders.RetryAfter, "60"))
+                        } else {
+                            respond(PlaceFixtures.read("pinakes-card-schober.json"), HttpStatusCode.OK, json)
+                        }
+                    },
+                )
+            val data = HttpPlaceData(client, { listOf("https://pinakes.example.org") }, { emptyList() }, mayBeMapPlace = { true })
+
+            assertEquals(SourceAnswer.Unreachable, data.resolve("https://www.openstreetmap.org/node/10297992469"))
+            // Its rate limit for reads on demand cools only those down.
+            assertEquals(SourceAnswer.Unreachable, data.resolve("https://www.openstreetmap.org/node/10297992469"))
+            assertIs<SourceAnswer.Answered<PlaceCardInfo?>>(data.card(listOf("https://www.openstreetmap.org/node/270803095")))
+            assertEquals(listOf("/v1/resolve", "/v1/resources/by-uri"), asked)
+        }
+
+    @Test
+    fun aCardReadThatFindsOnlyAFailedReadOnDemandIsNoCard() =
+        runTest {
+            val client = HttpClient(MockEngine { respond(PlaceFixtures.read("pinakes-resolve-missing.json"), HttpStatusCode.OK, json) })
+            val data = HttpPlaceData(client, { listOf("https://pinakes.example.org") }, { emptyList() }, mayBeMapPlace = { true })
+
+            val answer = data.card(listOf("https://www.openstreetmap.org/node/3815076017"))
+
+            // Pinakes kept its read of an element that no longer exists: the page asks again instead of showing an empty card.
+            assertIs<SourceAnswer.Answered<PlaceCardInfo?>>(answer)
+            assertEquals(null, answer.value)
+        }
 }

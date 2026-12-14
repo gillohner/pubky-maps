@@ -977,6 +977,8 @@ internal class CardData(
         return SourceAnswer.Answered(parsePinakesCards(PlaceFixtures.read("pinakes-lookup-zurich.json")), "p")
     }
 
+    override suspend fun resolve(uri: String): SourceAnswer<PlaceCardInfo?> = error("names are read, never resolved")
+
     override suspend fun card(uris: List<String>): SourceAnswer<PlaceCardInfo?> {
         asked += uris
         mostReading = maxOf(mostReading, ++reading)

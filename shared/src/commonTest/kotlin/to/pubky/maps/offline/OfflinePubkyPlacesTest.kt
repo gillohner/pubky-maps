@@ -83,6 +83,8 @@ private class PinakesPlaces : PlaceData {
 
     override suspend fun cards(uris: List<String>): SourceAnswer<List<PlaceCardInfo>> = error("not used")
 
+    override suspend fun resolve(uri: String): SourceAnswer<PlaceCardInfo?> = error("not used")
+
     override suspend fun collections(
         cardId: String,
         viewer: String?,
