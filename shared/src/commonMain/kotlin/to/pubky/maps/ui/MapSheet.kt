@@ -30,6 +30,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.Stable
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -329,6 +330,14 @@ fun MapSheet(
             if (headerScrolls && stop != SheetStop.Full) pageScroll.animateScrollTo(0)
         }
         val scrimShown = scrim && onClosed != null
+        // A page under its header, on a sheet with a stop above its lowest (not one whose header scrolls in
+        // it, nor a sheet of one stop, whose page shows whole there).
+        val pageFades = body != null && !headerScrolls && heights != SheetHeights.One && stops.stops.size > 1
+        val lowestNow by rememberUpdatedState(stops.height(stops.stops.first()))
+        val fadeSpanPx = with(density) { SheetContentFadeSpan.toPx() }
+
+        fun pageAlpha(): Float = ((height() - lowestNow) / fadeSpanPx).coerceIn(0f, 1f)
+        val pageHidden by remember(pageFades, room) { derivedStateOf { pageFades && pageAlpha() <= 0f } }
         Layout(
             contents =
                 listOf(
@@ -373,6 +382,11 @@ fun MapSheet(
                                         Modifier
                                             .fillMaxWidth()
                                             .weight(1f)
+                                            // At the lowest stop the page is under the header, in the room
+                                            // kept for the navigation bar: it fades in over the sheet's first
+                                            // 64 dp above that stop, and TalkBack reaches it only from there.
+                                            .graphicsLayer { if (pageFades) alpha = pageAlpha() }
+                                            .then(if (pageHidden) Modifier.clearAndSetSemantics {} else Modifier)
                                             .nestedScroll(bodyDrags)
                                             .verticalScroll(pageScroll),
                                     ) {

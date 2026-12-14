@@ -149,7 +149,8 @@ private fun TrackDetails(
     onProfileMark: ((Double) -> Unit)?,
     zone: TimeZone,
 ) {
-    Column(Modifier.padding(start = Space.lg, end = Space.lg, bottom = Space.lg)) {
+    // The sheet and the panel end the page with their own margin.
+    Column(Modifier.padding(horizontal = Space.lg)) {
         shownProfile(track.track)?.let { profile ->
             ElevationChart(
                 profile,

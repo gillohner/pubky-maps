@@ -15,6 +15,8 @@ Format and how to add one: [README](README.md).
 - 2026-11-26 **A camera that rests where keep-in-view did not move it (My location, a cluster zoom) counts as your move; it is compared on centre, zoom, bearing and tilt with a small tolerance.** Your move must not be undone, and a restored camera comes back a few bits off.
 - 2026-11-26 **A search pick or a link's place moves in one camera move to the middle of the map its page leaves in view, worked out in Web Mercator, not with camera padding.** Two moves look like a jump, and padding stays on the camera for every later move.
 - 2026-11-27 **The coordinates row shows over a cached card while the fresh card loads.** Hiding it pushed every section under Details down when Pinakes answered.
+- 2026-12-14 **The lowest stop has one line under the name: the kind, the distance and open or closed, with the hours' grey bar on that line while the card loads; the address goes under the actions.** Four small lines in three colours stood between the name and the actions; the address is for a closer look, which half gives.
+- 2026-12-14 **The place card goes: a picked or linked place always opens the place page, and a link being read opens the same sheet with grey bars ("Opening the link…"), from the same call site, so that sheet is the one the place fills.** A second design for a place taught nothing that carried over, and the card with a spinner jumped to a sheet in one frame.
 
 ## Actions
 
@@ -44,6 +46,8 @@ Format and how to add one: [README](README.md).
 - 2026-11-25 **The card photo's credit is a one-line strip over the image's bottom; the text credit sits with the data credits at the end.** The credits must stay but should not interrupt the page; CC BY-SA asks for author, licence and source, not their place.
 - 2026-11-25 **Collection rows on a place page stay plain text, without a chevron.** A chevron would promise a screen that is not there.
 - 2026-12-02 **Every tap on the place page tells TalkBack what it does, and the hours row also says whether the week is shown, as the licence rows in Settings do.** TalkBack said only "double-tap to activate" on the rows, photos and credits, read the chevron's words after the row's, and never called the pills and tiles buttons.
+- 2026-12-14 **Section titles are `titleMedium` without dividers, and every part that loads (the card, Tags, Photos and Posts, Collections) has grey bars of its shape that cross-fade to it.** Titles at 22 sp SemiBold were as loud as the place's name, and dividers cut the sheet into boxes; parts that popped in pushed the page down under a reading eye.
+- 2026-12-14 **What waits to be sent has a clock, and one line under the actions says what it means ("Waiting for a connection"); TalkBack reads each clock as "Not sent yet". A collection keeps its badge of where it is kept.** Sync was told four ways (the clock, a legend line, a "not sent yet" suffix, a badge); the badge says where a collection is kept (the phone, private, public), which is not whether it is sent.
 
 ## Kept copy and points
 

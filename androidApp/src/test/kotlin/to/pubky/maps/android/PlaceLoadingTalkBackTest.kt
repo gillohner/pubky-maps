@@ -57,4 +57,13 @@ class PlaceLoadingTalkBackTest {
         compose.onNodeWithContentDescription(LOADING).assertExists()
         compose.onNode(SemanticsMatcher.expectValue(SemanticsProperties.PaneTitle, "Kunsthaus")).assertExists()
     }
+
+    @Test
+    fun aPlaceWhoseEveryPartLoadsSaysLoadingOnce() {
+        val place = PlaceRef("osm:node/1", "Kunsthaus", GeoPoint(47.3702, 8.5486), null, PlaceSource.Pinakes)
+        // A new page: the card, the Tags, the Posts and the Collections all load, each with grey bars.
+        compose.setContent { PubkyMapsTheme { PlaceholderMap(placePage = placeSlot(PlacePageState(place), stop = SheetStop.Full)) } }
+        compose.waitForIdle()
+        compose.onAllNodesWithContentDescription(LOADING).assertCountEquals(1)
+    }
 }

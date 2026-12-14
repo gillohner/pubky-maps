@@ -35,17 +35,19 @@ fun SkeletonBar(
 
 /**
  * Grey bars for a part with a known shape that is still loading, one per share of the width in
- * [lines]. TalkBack hears "Loading…" once, on the block, not each bar.
+ * [lines]. TalkBack hears "Loading…" on the block, not each bar, and only where [spoken]: a page with
+ * several parts loading says it once.
  */
 @Composable
 fun SkeletonBlock(
     lines: List<Float>,
     modifier: Modifier = Modifier,
+    spoken: Boolean = true,
 ) {
     Column(
         modifier
             .padding(horizontal = Space.lg, vertical = Space.md)
-            .clearAndSetSemantics { contentDescription = LOADING },
+            .clearAndSetSemantics { if (spoken) contentDescription = LOADING },
         verticalArrangement = Arrangement.spacedBy(Space.md),
     ) {
         lines.forEach { share -> SkeletonBar(Modifier.fillMaxWidth(share)) }

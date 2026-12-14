@@ -409,6 +409,8 @@ fun PlaceSections(
         val card = page.card
         // What a stop's page is opened for, as Google Maps has it first.
         actions.departures?.let { DeparturesSection(it, card?.name ?: page.place.name, context, actions.onOpenLink) }
+        // Grey bars say "Loading…" once on the page: the first part that loads says it.
+        var loadingSaid = page.cardLoading
         Loading(page.cardLoading, skeleton = { SkeletonBlock(listOf(1f, 0.8f, 0.6f)) }) {
             Column {
                 card?.image?.let { image -> CardImage(image, card.credit("image"), actions) }
@@ -424,7 +426,10 @@ fun PlaceSections(
             }
         }
         val addable = mutableListOf<AddKind>()
-        Loading(PlacePart.Social in page.loading && tags.isEmpty(), skeleton = { SectionSkeleton() }) {
+        val tagsLoading = PlacePart.Social in page.loading && tags.isEmpty()
+        val tagsSay = tagsLoading && !loadingSaid
+        loadingSaid = loadingSaid || tagsLoading
+        Loading(tagsLoading, skeleton = { SectionSkeleton(spoken = tagsSay) }) {
             if (tags.isNotEmpty()) {
                 TagsSection(tags, page.people, viewer, pendingTags, writes)
             }
@@ -433,7 +438,9 @@ fun PlaceSections(
         val photos = (ownRows.flatMap { it.images } + page.photos).distinctBy { it.url }
         val posts = ownRows.filter { it.images.isEmpty() || it.content.isNotEmpty() } + page.posts
         val postsLoading = PlacePart.Posts in page.loading && photos.isEmpty() && posts.isEmpty()
-        Loading(postsLoading, skeleton = { SectionSkeleton() }) {
+        val postsSay = postsLoading && !loadingSaid
+        loadingSaid = loadingSaid || postsLoading
+        Loading(postsLoading, skeleton = { SectionSkeleton(spoken = postsSay) }) {
             Column {
                 if (photos.isNotEmpty()) PhotosSection(photos, actions)
                 if (posts.isNotEmpty()) {
@@ -454,7 +461,9 @@ fun PlaceSections(
         // The user's own lists are known from their homeserver: one that no longer holds the place is left out.
         val lists = page.lists.filterNot { it.uri in writes?.own?.allLists.orEmpty() && ownLists.none { own -> own.uri == it.uri } }
         val listed = lists.isNotEmpty() || ownLists.isNotEmpty() || page.listCount > 0
-        Loading(PlacePart.Lists in page.loading && !listed, skeleton = { SectionSkeleton() }) {
+        val listsLoading = PlacePart.Lists in page.loading && !listed
+        val listsSay = listsLoading && !loadingSaid
+        Loading(listsLoading, skeleton = { SectionSkeleton(spoken = listsSay) }) {
             if (listed) ListsSection(lists, page.listCount, ownLists, page.people, writes)
         }
         if (!listed) addable += AddKind.Collection
@@ -544,9 +553,9 @@ private fun Loading(
 
 /** Grey bars for a Pubky section still loading: a title and two lines. */
 @Composable
-private fun SectionSkeleton() {
+private fun SectionSkeleton(spoken: Boolean) {
     Column(Modifier.padding(top = Space.md)) {
-        SkeletonBlock(listOf(0.4f, 1f, 0.7f))
+        SkeletonBlock(listOf(0.4f, 1f, 0.7f), spoken = spoken)
     }
 }
 

@@ -17,10 +17,12 @@ import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeDown
 import androidx.compose.ui.unit.dp
@@ -163,6 +165,33 @@ class MapSheetTest {
         repeat(40) { compose.mainClock.advanceTimeByFrame() }
         // Never the bottom edge of a sheet still closed: from the first report on, the lowest stop's top.
         assertTrue("reported $bottoms", bottoms.isNotEmpty() && bottoms.all { kotlin.math.abs(it - (915f - 148f)) < 1f })
+    }
+
+    @Test
+    fun atTheLowestStopThePageUnderTheHeaderIsHiddenFromTheNavigationBarsRoom() {
+        compose.setContent {
+            PubkyMapsTheme {
+                Box(Modifier.fillMaxSize()) {
+                    MapSheet(
+                        stop = stop,
+                        onStopChange = { stop = it },
+                        paneTitle = "Kunsthaus",
+                        topSpace = 115.dp,
+                        // A navigation bar under the sheet: the lowest stop keeps its room free.
+                        bottomInset = 48.dp,
+                        onClosed = { closed++ },
+                        header = { Box(Modifier.fillMaxWidth().height(100.dp)) { Text("Kunsthaus") } },
+                        body = { Column { Text("Heimplatz 1, 8001 Zürich") } },
+                    )
+                }
+            }
+        }
+        compose.waitForIdle()
+        // Not for TalkBack, and not drawn, while the sheet is at its lowest stop.
+        compose.onNodeWithText("Heimplatz 1, 8001 Zürich").assertDoesNotExist()
+        ask(SheetStop.Full)
+        compose.waitForIdle()
+        compose.onNodeWithText("Heimplatz 1, 8001 Zürich").assertIsDisplayed()
     }
 
     @Test

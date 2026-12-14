@@ -203,9 +203,9 @@ sys.exit(0 if ok else 1)" "$out/map-view-$1.json" "$2" "$3" && return 0
 xy=$(wait_for "Turn left onto Rudolf-Brun-Brücke." 3) || fail "no Rudolf-Brun-Brücke step in the list"
 adb shell input tap $xy  # not tap_to: a choice of step
 wait_for "Step 5 of 9 · 330 m" 5 > /dev/null || fail "the route card does not show the tapped step"
-# At its lowest stop the sheet has Directions and Bookmark, not Share and More, and the controls ride on it.
+# Lowered from the top, the controls ride on the sheet again. (With the step's card the header is
+# taller than half the room, so the lowest stop is left out and the sheet rests at half.)
 wait_for "Show my location" 5 > /dev/null || fail "a tapped step did not lower the sheet"
-wait_gone "More" 5 || fail "a tapped step did not lower the sheet to its lowest stop"
 expect_step_view rudolf-brun 47.374429 8.541692
 screenshot place-step
 check_alive "step on the map"

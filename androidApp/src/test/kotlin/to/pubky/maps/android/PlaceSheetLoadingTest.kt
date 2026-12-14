@@ -200,7 +200,8 @@ class PlaceSheetLoadingTest {
         val before = sheetHeight()
         shown = short.copy(card = card.copy(address = "Napfgasse 4, 8001 Zürich"))
         compose.waitForIdle()
-        compose.onNodeWithText("Napfgasse 4, 8001 Zürich").assertExists()
+        // Under the header at the lowest stop, out of TalkBack's reach there (it fades in above it).
+        compose.onNodeWithText("Napfgasse 4, 8001 Zürich", useUnmergedTree = true).assertExists()
         assertNear(before, sheetHeight())
     }
 
@@ -215,7 +216,8 @@ class PlaceSheetLoadingTest {
         val hours = mapOf("opening_hours" to "Mo-Su 08:00-18:00")
         shown = short.copy(place = tapped.place, card = card.copy(address = "Napfgasse 4, 8001 Zürich", facts = hours))
         compose.waitForIdle()
-        compose.onNodeWithText("Napfgasse 4, 8001 Zürich").assertExists()
+        // Under the header at the lowest stop, out of TalkBack's reach there (it fades in above it).
+        compose.onNodeWithText("Napfgasse 4, 8001 Zürich", useUnmergedTree = true).assertExists()
         compose.onNodeWithText("Open · Closes 18:00").assertExists()
         assertNear(before, sheetHeight())
     }
