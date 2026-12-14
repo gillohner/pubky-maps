@@ -4,7 +4,7 @@ The Rust core of Pubky Maps. It signs the user in with Pubky Ring, reads and wri
 homeserver, and builds the social objects the app writes about places: tags, reviews, photos,
 lists and saved places. Kotlin calls it through UniFFI (package `to.pubky.maps.core`).
 
-It bundles the `pubky` SDK (0.18), `pubky-social-specs` (1.0.0, without its own `pubky` client) and
+It bundles the `pubky` SDK (0.20), `pubky-social-specs` (1.0.0, without its own `pubky` client) and
 the workspace's `map-links` crate. Object ids, paths and validation come from the specs crate.
 Typed posts (experimental) come from the namespaced-posts fork of the specs, a second crate renamed
 `pubky-social-specs-maps` and pinned by commit; nothing else uses it.
@@ -109,7 +109,9 @@ Typed posts (experimental) come from the namespaced-posts fork of the specs, a s
   `startSignInFor(true)` also asks for `/pub/maps/v1/posts/:rw` (`requestedCapabilitiesFor`);
   `startSignIn()` is `startSignInFor(false)`.
 - Errors: one `CoreException` with the cases `Network`, `Auth`, `NotSignedIn`, `NotFound`,
-  `Validation`, `RateLimited`, `Server`, `Cancelled` and `Internal`.
+  `Validation`, `RateLimited`, `Server`, `Cancelled` and `Internal`. A reply larger than the SDK
+  reads (a list page over 4 MiB, a session or relay reply over its cap) is `Network`: retried later,
+  and a stored session that meets it is kept.
 
 The sign-in asks for `/pub/social/v1/{tags,posts,files}/`, `/priv/social/v1/{bookmarks,posts}/`
 and the app folder `/priv/pubky.maps/`, all read-write, and with typed posts on

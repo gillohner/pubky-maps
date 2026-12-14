@@ -9,8 +9,9 @@ use pubky::errors::{AuthError, RequestErrorKind};
 /// message before it leaves the core (see [`redact`]).
 #[derive(Debug, thiserror::Error, uniffi::Error)]
 pub enum CoreError {
-    /// The network failed: no connection, a timeout, TLS, or a Pkarr/DHT lookup that found
-    /// nothing. Safe to retry later; a timed-out write may still have landed.
+    /// The network failed: no connection, a timeout, TLS, a Pkarr/DHT lookup that found
+    /// nothing, or a reply larger than the SDK reads. Safe to retry later; a timed-out write
+    /// may still have landed.
     #[error("network error: {reason}")]
     Network { reason: String },
     /// The session is missing, expired or revoked, or the grant does not cover the path.
@@ -77,6 +78,11 @@ impl From<pubky::Error> for CoreError {
             pubky::Error::Request(request) => match request.kind() {
                 RequestErrorKind::Http { status } => from_status(status, reason),
                 RequestErrorKind::InvalidRequest => CoreError::Validation { reason },
+                // A reply larger than the SDK reads (a list page over 4 MiB, a session or relay
+                // reply over its cap). The server answered, but a restore that met it must keep
+                // the stored session (`restore_session` signs out on Auth and Validation), so it
+                // counts as a failure to retry later, like a broken connection.
+                RequestErrorKind::Oversized => CoreError::Network { reason },
                 _ => CoreError::Network { reason },
             },
             pubky::Error::CredentialRefresh(refresh) => match refresh {
@@ -149,6 +155,25 @@ mod tests {
     fn redact_leaves_plain_messages_alone() {
         assert_eq!(redact("404 Not Found"), "404 Not Found");
         assert_eq!(redact(""), "");
+    }
+
+    #[test]
+    fn an_oversized_reply_is_retried_later_not_a_sign_out() {
+        // A restore or a call whose grant session or token refresh reply is over the SDK's cap
+        // keeps the stored session: `restore_session` signs out on Auth and Validation.
+        let restore = pubky::Error::Request(pubky::errors::RequestError::Oversized {
+            limit: 64 * 1024,
+            label: "grant session response".into(),
+        });
+        let refresh = pubky::Error::CredentialRefresh(pubky::CredentialRefreshError::Oversized {
+            limit: 64 * 1024,
+        });
+        for error in [restore, refresh] {
+            match CoreError::from(error) {
+                CoreError::Network { .. } => {}
+                other => panic!("expected Network, got {other:?}"),
+            }
+        }
     }
 
     #[test]

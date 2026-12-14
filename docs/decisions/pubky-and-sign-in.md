@@ -14,6 +14,7 @@ Format and how to add one: [README](README.md).
 - 2026-11-25 **Tag and Bookmark writes read first, skip the write when the identical object is stored, and keep the stored copy's unknown members.** The homeserver takes about 4 writes a second, and other apps' fields must survive.
 - 2026-11-25 **The core takes photos only as JPEG, PNG or WebP, sniffed from the bytes and matching the declared type; HEIC is refused with a hint. EXIF is stripped in Kotlin before queueing.** HEIC is converted to JPEG on the phone first, so the core never decodes it.
 - 2026-11-25 **Posts, photos and Collections are built by the core's spec builders when the user makes them (ids minted then), and the outbox sends them with plain writes to that path.** A retry after a lost answer then rewrites the same object instead of making a second Post or Collection. (Replaces: a Collection queued offline gets its id when sent.)
+- 2026-12-14 **The core is on the `pubky` SDK 0.20; a reply larger than the SDK reads (its `Oversized` error) is `Network`: a restore keeps the stored session, and a sign-in restarts its relay listener as for other unclear relay errors.** The server answered, but `Validation` or `Auth` would sign the user out on one bad reply; 0.20 keeps the stored session and pending sign-in formats and the `signin_grant` link.
 
 ## Sign-in
 

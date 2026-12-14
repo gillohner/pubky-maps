@@ -13,7 +13,7 @@ crate-type = ["cdylib", "staticlib", "lib"]
 
 [dependencies]
 map-links = { path = "map-links" }
-pubky = { version = "0.18.0", features = ["json"] }
+pubky = { version = "0.20.0", features = ["json"] }
 pubky-social-specs = { version = "=1.0.0", default-features = false }
 # Experimental typed posts (`/pub/maps/v1/posts/`), only behind the app's Settings switch: the
 # namespaced-posts fork of the specs, renamed so every other object stays on the released crate.
@@ -33,4 +33,4 @@ zeroize = "1"
 [dev-dependencies]
 base64 = "0.22"
 tokio = { version = "1", features = ["net", "io-util"] }
-pubky-testnet = "0.18.0"
+pubky-testnet = "0.20.0"
