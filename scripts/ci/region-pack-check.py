@@ -4,7 +4,7 @@
 - scripts/ci/region_pack.py: a VersaTiles style's two tile sets become the pack's two files in both
   variants of the test's style (the app's address for the provider variant, pmtiles://file:// and
   file:// for the native one), other sources and the layers stay, and a source that is no VersaTiles
-  tile set is refused; a region's polygon and box come from Geofabrik's index; the glyph ranges from
+  tile set is refused; a region's polygon and box come from Geofabrik's polygons; the glyph ranges from
   U+3000 to U+D7FF are left out; the middle of a zoom 8 tile is found.
 - scripts/ci/png_same.py: two screenshots that differ in a quarter of the region agree on three
   quarters of it, a small difference in colour counts as the same, and sizes that differ fail.

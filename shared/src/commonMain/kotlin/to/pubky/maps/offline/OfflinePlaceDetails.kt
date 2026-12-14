@@ -30,6 +30,7 @@ import kotlinx.serialization.builtins.MapSerializer
 import kotlinx.serialization.builtins.serializer
 import to.pubky.maps.links.OsmId
 import to.pubky.maps.links.OsmType
+import to.pubky.maps.net.OfflineModeGate
 import to.pubky.maps.offline.db.OfflinePlacesDatabase
 import to.pubky.maps.place.KeptDetails
 import to.pubky.maps.place.KeptPlaceDetails
@@ -412,6 +413,7 @@ internal fun overpassRecords(text: String): Sequence<List<String>> =
 fun overpassHttpClient(appVersion: String): HttpClient =
     HttpClient(searchHttpEngine()) {
         expectSuccess = false
+        install(OfflineModeGate)
         install(UserAgent) { agent = searchUserAgent(appVersion) }
         install(HttpTimeout) {
             connectTimeoutMillis = 15_000

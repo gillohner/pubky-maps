@@ -18,6 +18,12 @@ data class AreaBounds(
     val centerLon: Double get() = (west + east) / 2
 }
 
+/** Whether the point [lon], [lat] lies in the box. */
+fun AreaBounds.holds(
+    lon: Double,
+    lat: Double,
+): Boolean = lon in west..east && lat in south..north
+
 /**
  * What one offline download may take. OpenFreeMap, the default map server, allows downloads for
  * offline use of at most 3,000 tiles and 50 MB each, made with at most 4 parallel requests and a

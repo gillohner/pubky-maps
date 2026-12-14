@@ -20,6 +20,8 @@ import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.doubleOrNull
 import kotlinx.serialization.json.jsonObject
+import to.pubky.maps.offline.LocalMapFile
+import to.pubky.maps.offline.LocalMapFiles
 
 /**
  * The size (dp) of the base style's own icon inside a highlight's 24 dp ring (its inside is 20 dp),
@@ -293,6 +295,8 @@ internal fun isExpressionFilter(filter: JsonElement): Boolean {
  */
 class StyleIcons(
     private val client: HttpClient,
+    /** Map files on the phone (the downloaded regions' style and sprite), read in place of a server's. */
+    private val local: () -> LocalMapFiles? = { null },
 ) {
     private val mutex = Mutex()
     private val read = HashMap<String, Map<PoiSource, PoiIcon>>()
@@ -330,6 +334,9 @@ class StyleIcons(
         }
 
     private suspend fun text(url: String): String? {
+        local()?.takeIf { it.holds(url) }?.let { files ->
+            return (files.read(url) as? LocalMapFile.Bytes)?.bytes?.decodeToString()
+        }
         val response = client.get(url)
         return if (response.status.isSuccess()) response.bodyAsText() else null
     }

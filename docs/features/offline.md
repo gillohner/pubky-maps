@@ -1,7 +1,10 @@
 # Offline maps
 
-You can download whole regions (a country, or a part of a large one) and small custom areas of the
-map. A custom area keeps its map in light and dark, a search index of its named places, the
+You can download whole regions (a country, or a part of a large one) and use them in **Offline
+mode**, where the app uses only what is on the phone. The online map stays the normal map: with
+Offline mode off it draws, searches and routes online as before, and falls back to your regions by
+itself only when the phone has no connection. Small custom areas of the map can be downloaded too;
+a custom area keeps its map in light and dark, a search index of its named places, the
 OpenStreetMap details of those places, and the Pubky places in it with their Tags.
 
 ## What you can do
@@ -13,18 +16,116 @@ OpenStreetMap details of those places, and the Pubky places in it with their Tag
 - Update a region when a newer build of it is out; on Wi-Fi it updates by itself.
 - Tap a region or an area on the phone to see it on the map.
 - **Custom area**, the page's last row, frames a small area on the map.
+- Switch **Offline mode** on: on Offline maps, in the map's Layers sheet, or in the sheet of the
+  offline icon in the search bar.
+- In Offline mode or without a connection, see the map of your regions at every zoom, and
+  "Download Zürich · 180 MB" where the map shows a region that is not on the phone.
 - Use the map, [search](search.md#search-without-a-connection) and
   [place pages](places.md) of downloaded custom areas without a connection.
 
-The map draws downloaded regions once Offline mode is built
-([Offline regions](../design/offline-regions.md)); until then a region is downloaded, checked and
-kept, and the page manages it.
+## Offline mode
 
+Offline mode is a switch, off by default: "Use only what is on this phone: the map, search and
+place details of your regions." It is one setting in three places: the first row of Offline maps,
+a row of the map's Layers sheet, and the sheet of the offline icon.
+
+While it is on:
+
+- The map draws only the downloaded regions, in their own style (below).
+- The app asks no server for the map, search, places, routes, map notes or place details: each of
+  these clients refuses a request before it leaves the phone, and the map's resource provider
+  answers every map request as a failed connection, so MapLibre's own client asks nothing either.
+  Search answers from what is on the phone; a route fails as without a connection.
+- The app looks for no app update by itself.
+- Regions still download when you start them, and update by themselves on Wi-Fi; a custom area you
+  frame still downloads.
+
+Sign-in, your Tags, Posts and Bookmarks, typed posts' homeserver reads and Pubky Ring go through
+the Rust core, which Offline mode does not hold back. A map note waits in the outbox, as without a
+connection.
+
+### On the map
+
+- Offline mode and a phone without a connection look the same: a `cloud_off` icon in the search
+  bar, before Settings, and the hint "Search offline". There is no banner, and the list of
+  missing services does not show (the icon says it once). Without a connection is the map's one
+  state ([Map](map.md#controls)); the region downloads read the same network, with whether it is
+  metered.
+- A tap on the icon opens a sheet over a shaded map, as Layers and Map data do: "Offline mode is on"
+  (or "No connection: showing your regions"), the Offline mode switch and **Offline maps**.
+
+### The map's style without a network
+
+- Where a custom area whose map is whole (Ready, or updating a Ready area) holds the map's resting
+  centre, the online styles come first, then the regions' style, in Offline mode, and without a
+  connection or online when regions are on the phone: the area draws from its style's
+  kept copy and its tiles in MapLibre's database. In Offline mode that copy is answered by the app
+  (no request goes out) and every other online style fails at once. Moving off the area switches
+  the style (the map loads once more).
+- Elsewhere in Offline mode the map's style list is only the regions' style.
+- Online with regions on the phone, the regions' style is the last entry of the list: when every
+  online style fails, the map draws the regions.
+- Without a connection (Android reports no network) and with regions on the phone, the regions'
+  style comes first: an online style's cached copy would otherwise draw with no tiles.
+- Without regions on the phone nothing changes.
+
+### The regions' style
+
+The regions' tiles are OpenMapTiles, the schema of the first online style, so the regions are drawn
+with OpenFreeMap Liberty (light) and Dark, bundled with the app with their sprite and the Noto Sans
+glyphs of Europe's scripts (Latin, Greek, Cyrillic, Armenian, Georgian, Hebrew, Arabic letters):
+
+- Every source, the sprite and the glyphs name `https://regions.pubky-maps.invalid/`, which the app
+  answers itself and which never resolves.
+- A tile comes from the region on the phone that holds it. At a border both neighbours hold the
+  tile, each with its own side; the region whose polygon holds the tile's centre answers. A tile no
+  region holds is empty.
+- The world map (zoom 0 to 6, Shortbread tiles cut by VersaTiles, drawn larger beyond zoom 6) draws
+  under the regions: ocean, water, country borders, capitals and cities.
+- The style's sources are `volatile`: MapLibre keeps none of their tiles in its map cache, so an
+  updated region shows at once.
+- Labels in Chinese, Japanese and Korean, and Arabic labels that need its presentation forms, are
+  left out: their glyphs are not bundled.
+- A region in another schema (the first VersaTiles builds) is listed but not drawn until it updates;
+  the map says "No map of this area on this phone" there.
+
+### The download chip
+
+In Offline mode or without a connection, once the map rests at zoom 7 or closer, the notice under
+the search bar names the smallest region around the map's centre (the list's boundaries file):
+
+| State | Notice | A tap |
+| --- | --- | --- |
+| Not on the phone | "Download Zürich · 180 MB" | Downloads, with the mobile-data question of a row |
+| Waiting | "Zürich waits for Wi-Fi" or "for a connection" | Opens Offline maps |
+| Downloading or paused | "Zürich · 42 %" or "Zürich · paused at 42 %" | Opens Offline maps |
+| Failed | "Zürich: the download failed" | Opens Offline maps |
+| Done | "Zürich is ready", for 2 s | |
+
+- A swipe to the side (TalkBack: Dismiss) puts the download chip away for that region until the app
+  starts again.
+- The chip is a notice: it fades with the buttons while you move the map, and a tap on the empty
+  map takes it away with them. "No map of this area on this phone" says why the map is blank, so it
+  stays in the map alone, as "The map could not load" does.
+- Where the phone has no map and no region can be offered (no list or boundaries yet, out at sea
+  with no world map, a dismissed chip, further out than zoom 7 with nothing downloaded), the notice
+  says "No map of this area on this phone"; a tap opens Offline maps.
+- A region on the phone, or a whole custom area, that holds the centre draws the map: no notice.
+- The chip's Download does what a row's Download does: the mobile-data question, and a snackbar
+  naming both sizes when the phone has no room (in place of any other snackbar, such as the update
+  prompt).
+- A sheet raised over the chip covers it, and TalkBack does not reach it there.
+- The boundaries file is downloaded with the list (on any network, 0.6 MB for Europe), asked for
+  beside each address of the Offline regions list first, then at the list's own address, checked by
+  its SHA-256 and kept beside the regions. A failure is tried again after 30 s, the wait doubling up
+  to 10 minutes, six tries in all; the network's return, a new list or opening Offline maps tries
+  again after that.
+- Online with Offline mode off, the map never shows the chip.
 ## The Offline maps page
 
 From top to bottom:
 
-1. **Download on Wi-Fi only** (on by default). On a phone with an SD card in it, also **Keep new
+1. **Offline mode** (see above), **Download on Wi-Fi only** (on by default). On a phone with an SD card in it, also **Keep new
    regions on the SD card**; regions already downloaded stay where they are.
 2. **On this phone · 1.4 GB**: the size of everything downloaded, then the regions being downloaded
    (in the order they download) and the regions on the phone (by name), each with its country.
@@ -86,8 +187,9 @@ region's name ("Download Zürich", "Pause the download of Zürich").
   20 MB more. If not, a snackbar names both sizes: "Sweden needs 1.2 GB, and this phone has 640 MB
   free." A download that runs out of room later fails at once.
 - If the world map fails, the next region you download, resume or update starts it again.
-- A download on its way (waiting, paused or failed) takes the files a newer list names, keeping
-  what was fetched of a file that did not change, so Try again fetches what the server has now.
+- A download not finished yet (waiting, running, paused or failed) takes the files a newer list
+  names: a running one stops and starts again with them, keeping what was fetched of a file that
+  did not change, so Try again fetches what the server has now.
 - Cancel download removes what was fetched. Delete removes the region's files; with the last region
   the world map goes too.
 
@@ -294,8 +396,12 @@ Paths are under `shared/src/commonMain/kotlin/to/pubky/maps/`.
 - `offline/regions/RegionRows.kt`, `offline/regions/RegionViews.kt`, `offline/OfflineMapsScreen.kt`
   (`RegionPageScreen`): the page, the region pages and the rows.
 - `offline/regions/PmtilesArchive.kt`, `offline/LocalMapFiles.kt`: reading a region pack and
-  answering the map from files on the phone. The map does not draw downloaded regions yet; see
-  [Offline regions](../design/offline-regions.md).
+  answering the map from files on the phone; `offline/regions/RegionMapFiles.kt`: the regions'
+  style, sprite, glyphs (`androidApp/src/main/assets/regions/`, written by
+  `scripts/regions/regions_style.py`) and tiles.
+- `net/OfflineMode.kt`: Offline mode and the gate of the services' clients.
+- `offline/regions/RegionBoundaries.kt`, `offline/regions/RegionNotice.kt`, `map/MapRegions.kt`:
+  the region around a point, the notice on the map, the offline sheet and switch.
 
 ## Decisions
 

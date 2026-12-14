@@ -111,8 +111,17 @@ internal object RegionFixtures {
                 ),
         )
 
-    /** As [everyState], with a download whose file is being checked (a ring that turns). */
-    val withChecking = everyState.copy(downloads = everyState.downloads + download("albania", DownloadPhase.Checking, share = 1.0))
+    /**
+     * As [everyState], with a download whose file is being checked (a ring that turns) and Berlin,
+     * on the phone, whose update failed ("Update failed:" in red, with its menu).
+     */
+    val withChecking =
+        everyState.copy(
+            downloads =
+                everyState.downloads +
+                    download("albania", DownloadPhase.Checking, share = 1.0) +
+                    RegionDownload(pack("berlin"), DownloadPhase.Failed("The server is busy."), 0, auto = true),
+        )
 
     /** A phone with two regions, one of them downloading. */
     val some =

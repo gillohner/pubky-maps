@@ -13,6 +13,7 @@ import org.maplibre.compose.camera.CameraAnimation
 import to.pubky.maps.config.AttributionLink
 import to.pubky.maps.config.ServerDefaults
 import to.pubky.maps.net.DefaultNetworkTracker
+import to.pubky.maps.net.NetworkKind
 import to.pubky.maps.ui.Motion
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -187,16 +188,20 @@ class MapChromeRulesTest {
 
     @Test
     fun withoutAConnectionIsTheDefaultNetworkLostOrWithoutInternet() {
-        val tracker = DefaultNetworkTracker(connected = false)
+        val tracker = DefaultNetworkTracker(NetworkKind.None)
         assertFalse(tracker.connected.value)
-        tracker.capabilities("wifi", internet = true)
+        tracker.capabilities("wifi", internet = true, unmetered = true)
         assertTrue(tracker.connected.value)
+        assertEquals(NetworkKind.Unmetered, tracker.kind.value, "the downloads read the same network")
         tracker.capabilities("wifi", internet = false)
         assertFalse(tracker.connected.value, "a default network that cannot reach the internet")
+        assertEquals(NetworkKind.None, tracker.kind.value)
         tracker.capabilities("mobile", internet = true)
         tracker.lost("wifi")
         assertTrue(tracker.connected.value, "the loss of the network before is late news")
+        assertEquals(NetworkKind.Metered, tracker.kind.value)
         tracker.lost("mobile")
         assertFalse(tracker.connected.value)
+        assertEquals(NetworkKind.None, tracker.kind.value)
     }
 }

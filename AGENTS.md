@@ -53,7 +53,9 @@ A change is done when all of these pass on its head commit:
   tampered feed and a tampered APK refused, the real update installed from inside the app.
   When the region packs' reader, its emulator test or a library version changed, the region-pack
   test (`scripts/ci/emulator-region-pack.sh`): a pack cut from the planet file and drawn in flight
-  mode at zoom 8 to 20, through the app's reader and through MapLibre's, the same map both ways.
+  mode at zoom 8 to 20, through the app's reader and through MapLibre's, the same map both ways;
+  then the offline regions test (`scripts/ci/emulator-regions.sh`): a region downloaded from a
+  signed test list and drawn in Offline mode in flight mode, and the download chip.
   On a branch, every job tests the branch merged with main as the run's `changes` job found it
   (`scripts/ci/merge-main.py`; the "merge main" notice names that commit), and a branch that
   conflicts with main fails. A run says nothing about a main that moved on after it: a branch merges

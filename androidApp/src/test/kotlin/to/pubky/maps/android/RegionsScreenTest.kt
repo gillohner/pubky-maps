@@ -29,6 +29,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import to.pubky.maps.net.NetworkKind
 import to.pubky.maps.offline.AreaBounds
 import to.pubky.maps.offline.OfflineMap
 import to.pubky.maps.offline.OfflineMapStatus
@@ -36,7 +37,6 @@ import to.pubky.maps.offline.OfflineMapsScreen
 import to.pubky.maps.offline.OfflineMapsState
 import to.pubky.maps.offline.RegionPageScreen
 import to.pubky.maps.offline.regions.DownloadPhase
-import to.pubky.maps.offline.regions.NetworkKind
 import to.pubky.maps.offline.regions.RegionActions
 import to.pubky.maps.offline.regions.RegionDownload
 import to.pubky.maps.offline.regions.RegionsState
@@ -50,6 +50,10 @@ private const val TABLET_DARK = "w1280dp-h800dp-night-mdpi"
 
 /** A phone tall enough for the whole page of rows at the largest font. */
 private const val TALL_PHONE_LIGHT = "w412dp-h2200dp-notnight-mdpi"
+private const val TALL_PHONE_DARK = "w412dp-h2200dp-night-mdpi"
+
+/** A tablet tall enough for the whole page, as the phone above. */
+private const val TALL_TABLET_LIGHT = "w1280dp-h2200dp-notnight-mdpi"
 
 /**
  * The pages of regions: screenshots of a page with a row in every state (phone and tablet, light and
@@ -170,6 +174,14 @@ class RegionsScreenTest {
     @Test
     @Config(qualifiers = TALL_PHONE_LIGHT)
     fun onThisPhoneEveryStateLight() = capture("offline-maps-every-state-phone-light") { Root(ui(RegionFixtures.withChecking)) }
+
+    @Test
+    @Config(qualifiers = TALL_PHONE_DARK)
+    fun onThisPhoneEveryStateDark() = capture("offline-maps-every-state-phone-dark") { Root(ui(RegionFixtures.withChecking)) }
+
+    @Test
+    @Config(qualifiers = TALL_TABLET_LIGHT)
+    fun onThisPhoneEveryStateTablet() = capture("offline-maps-every-state-tablet-light") { Root(ui(RegionFixtures.withChecking)) }
 
     @Test
     @Config(qualifiers = TALL_PHONE_LIGHT)
@@ -455,7 +467,7 @@ class RegionsScreenTest {
     // Offline maps: the switches, "On this phone", the custom areas and the picker.
 
     @Test
-    @Config(qualifiers = PHONE_LIGHT)
+    @Config(qualifiers = TALL_PHONE_LIGHT)
     fun theSquareAreasStayListedAsCustomAreasAndKeepWorking() {
         show { Root(ui(RegionFixtures.some)) }
         // The total counts the regions, the world's map and the areas.

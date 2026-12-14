@@ -20,6 +20,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import to.pubky.maps.links.GeoPoint
+import to.pubky.maps.net.OfflineModeGate
 import to.pubky.maps.search.SearchHttpException
 import to.pubky.maps.search.ServerFallback
 import to.pubky.maps.search.SourceAnswer
@@ -145,6 +146,7 @@ private const val REQUEST_TIMEOUT_MS = 15_000L
 fun routingHttpClient(appVersion: String): HttpClient =
     HttpClient(searchHttpEngine()) {
         expectSuccess = false
+        install(OfflineModeGate)
         install(UserAgent) { agent = searchUserAgent(appVersion) }
         install(HttpTimeout) {
             connectTimeoutMillis = CONNECT_TIMEOUT_MS

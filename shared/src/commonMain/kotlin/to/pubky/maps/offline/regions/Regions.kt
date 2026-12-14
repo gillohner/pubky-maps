@@ -1,5 +1,6 @@
 package to.pubky.maps.offline.regions
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -10,15 +11,19 @@ import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
+import okio.FileSystem
 import okio.Path
 import to.pubky.maps.config.AppSettings
 import to.pubky.maps.config.Service
+import to.pubky.maps.net.NetworkKind
 import kotlin.time.Duration
+import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
 
 /**
@@ -43,7 +48,26 @@ class Regions(
     /** The folder of the regions in the app's own storage. Reads the disk. */
     private val internal: () -> Path,
     private val startupDelay: Duration = STARTUP_DELAY,
+    /** The regions' map files (style, sprite, glyphs, tiles) the map's resource provider answers from; null in tests. */
+    val mapFiles: RegionMapFiles? = null,
+    /** Fetches the boundaries file (the regions' polygons) and unpacks it; null where the map needs none (tests). */
+    private val boundariesFile: BoundariesFile? = null,
 ) {
+    /** How the boundaries file is fetched, kept and unpacked. */
+    class BoundariesFile(
+        val fileSystem: FileSystem,
+        val fetch: suspend (url: String) -> ByteArray,
+        val gunzip: (ByteArray) -> ByteArray,
+    )
+
+    private val _boundaries = MutableStateFlow<RegionBoundaries?>(null)
+
+    /**
+     * The regions' polygons of the list kept on the phone, to find the region of the map's centre;
+     * null until they are read (or while the phone has none and no connection to fetch them).
+     */
+    val boundaries: StateFlow<RegionBoundaries?> = _boundaries.asStateFlow()
+
     private val _messages = MutableSharedFlow<String>(extraBufferCapacity = 4)
 
     /** What the page says in a snackbar: a download that does not fit on the phone. */
@@ -66,6 +90,7 @@ class Regions(
                 catalog.load()
                 launch { followUpdates() }
                 launch { followPending() }
+                launch { followBoundaries() }
                 delay(startupDelay)
                 downloads.awaitLoaded()
                 if (downloads.state.value.installed
@@ -106,11 +131,119 @@ class Regions(
         }
     }
 
+    /**
+     * Reads the boundaries file the list names, fetching it first when the phone does not have it
+     * (any network: 0.6 MB for Europe, and the map's download chip needs it). Kept as
+     * `boundaries-<sha256>.geojson.gz`, so a list with a new file fetches it once; the older one goes.
+     */
+    private suspend fun followBoundaries() {
+        val io = boundariesFile ?: return
+        combine(catalog.state.map { it.tree?.manifest?.boundaries }.distinctUntilChanged(), network, boundariesAgain) { file, kind, _ ->
+            file to kind
+        }.collectLatest { (file, kind) ->
+            if (file == null || _boundaries.value?.let { boundariesSha == file.sha256 } == true) return@collectLatest
+            var wait = BOUNDARIES_RETRY_FIRST
+            repeat(BOUNDARIES_TRIES) {
+                val parsed = readBoundaries(io, file, fetch = kind != NetworkKind.None)
+                if (parsed != null) {
+                    boundariesSha = file.sha256
+                    _boundaries.value = parsed
+                    return@collectLatest
+                }
+                // Without a network nothing is tried: the network's return starts this again.
+                if (kind == NetworkKind.None) return@collectLatest
+                delay(wait)
+                wait = (wait * 2).coerceAtMost(BOUNDARIES_RETRY_MOST)
+            }
+            // Given up for now: the network's return, a new list or Offline maps opening tries again.
+        }
+    }
+
+    /**
+     * The boundaries [file] as kept on the phone, else fetched ([fetch]) from beside each address of
+     * the Offline regions server list (a mirror), then from the address the list names, and kept;
+     * null when no copy checks out (size and SHA-256).
+     */
+    private suspend fun readBoundaries(
+        io: BoundariesFile,
+        file: RegionFile,
+        fetch: Boolean,
+    ): RegionBoundaries? {
+        val folder = internal()
+        val kept = folder / "boundaries-${file.sha256}.geojson.gz"
+
+        fun good(bytes: ByteArray) =
+            bytes.size.toLong() == file.size && okio.ByteString
+                .of(*bytes)
+                .sha256()
+                .hex() == file.sha256
+        val onPhone =
+            try {
+                if (io.fileSystem.exists(kept)) io.fileSystem.read(kept) { readByteArray() }.takeIf(::good) else null
+            } catch (_: okio.IOException) {
+                null
+            }
+        val bytes =
+            onPhone ?: if (!fetch) {
+                null
+            } else {
+                val mirrors = settings.first().servers[Service.Regions].mapNotNull { mirrorAddress(it.url, file.name) }
+                (mirrors + file.url)
+                    .distinct()
+                    .firstNotNullOfOrNull { url ->
+                        try {
+                            io.fetch(url).takeIf(::good)
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (_: Exception) {
+                            null
+                        }
+                    }?.also { fetched -> keep(io, folder, kept, fetched) }
+            }
+        return bytes?.let { runCatching { RegionBoundaries.parse(io.gunzip(it).decodeToString()) }.getOrNull() }
+    }
+
+    /** Written beside it and moved: a write cut short never leaves a damaged file in its place; older copies go. */
+    private fun keep(
+        io: BoundariesFile,
+        folder: Path,
+        kept: Path,
+        bytes: ByteArray,
+    ) {
+        try {
+            io.fileSystem.createDirectories(folder)
+            io.fileSystem
+                .list(folder)
+                .filter { it.name.startsWith("boundaries-") }
+                .forEach { io.fileSystem.delete(it) }
+            val part = folder / (kept.name + ".new")
+            io.fileSystem.write(part) { write(bytes) }
+            io.fileSystem.atomicMove(part, kept)
+        } catch (_: okio.IOException) {
+            // Not kept (a full disk): it is used for this run and fetched again at the next.
+        }
+    }
+
+    private var boundariesSha: String? = null
+
+    /** Counts up to make [followBoundaries] try again (Offline maps opened while the phone has no boundaries). */
+    private val boundariesAgain = MutableStateFlow(0)
+
+    private val _dismissedNotices = MutableStateFlow<Set<String>>(emptySet())
+
+    /** The regions whose download chip the user swiped away: it stays away until the app starts again. */
+    val dismissedNotices: StateFlow<Set<String>> = _dismissedNotices.asStateFlow()
+
+    fun dismissNotice(id: String) {
+        _dismissedNotices.value += id
+    }
+
     /** Offline maps opened: the list is fetched when the phone has none or it is a day old. */
     fun opened() {
         scope.launch {
             _hasRemovable.value = removable() != null
             catalog.load()
+            if (_boundaries.value == null) boundariesAgain.value++
             if (catalog.state.value.tree == null || catalog.isOlderThan()) refresh()
         }
     }
@@ -201,6 +334,14 @@ class Regions(
     }
 
     companion object {
+        /**
+         * The boundaries file is tried [BOUNDARIES_TRIES] times while the phone has a network, the
+         * second after [BOUNDARIES_RETRY_FIRST], the wait doubling up to [BOUNDARIES_RETRY_MOST].
+         */
+        const val BOUNDARIES_TRIES = 6
+        val BOUNDARIES_RETRY_FIRST: Duration = 30.seconds
+        val BOUNDARIES_RETRY_MOST: Duration = 10.minutes
+
         /** After the map has started: the list of regions is nothing the first screen needs. */
         val STARTUP_DELAY: Duration = 30.seconds
     }

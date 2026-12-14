@@ -4,7 +4,9 @@ region-pack emulator test pushes to the phone (scripts/ci/emulator-region-pack.s
 
 The pack is cut the way the region pipeline cuts every pack, only smaller:
 
-1. The region's polygon comes from Geofabrik's index of extracts (index-v1.json).
+1. The region's polygon comes from the region packs' boundaries file of a pinned release: Geofabrik's
+   polygons, unchanged. The test never asks download.geofabrik.de, which GitHub's runners cannot
+   always reach.
 2. `versatiles convert --bbox` reads the tiles in the polygon's bounding box out of VersaTiles'
    planet file over HTTP range requests (a few MB for Liechtenstein, never the 66 GB file) and
    writes them as PMTiles with gzip tiles: MapLibre's PMTiles reader takes gzip only, and the
@@ -49,9 +51,7 @@ PHONE_FOLDER = "/data/user/0/to.pubky.maps/files/region-probe"
 # A tile set's planet file, and the address a VersaTiles style asks its tiles at.
 PLANET = "https://download.versatiles.org/{tileset}/{tileset}.versatiles"
 TILES = re.compile(r"https://tiles\.versatiles\.org/tiles/([a-z0-9-]+)/\{z\}/\{x\}/\{y\}")
-GEOFABRIK_INDEX = "https://download.geofabrik.de/index-v1.json"
-# The same polygons as the region packs' pipeline publishes them (Geofabrik's, unchanged), pinned:
-# taken when a runner cannot reach download.geofabrik.de, which happens for hours at a time.
+# Geofabrik's polygons as the region packs' pipeline publishes them, unchanged, pinned by SHA-256.
 BOUNDARIES = (
     "https://github.com/gillohner/pubky-maps-regions/releases/download/2026-12-13-europe/boundaries-europe.geojson.gz",
     "2dbbe5b8c36a00bf966995278e0087a99c8bb54ed59a72b65e644957055a9565",
@@ -115,11 +115,11 @@ def unpacked(name: str, work: Path) -> Path:
 
 
 def region_of(index: dict, region: str) -> dict:
-    """The GeoJSON feature of a region of Geofabrik's index."""
+    """The GeoJSON feature of a region of a FeatureCollection of Geofabrik's polygons."""
     for feature in index["features"]:
         if feature["properties"]["id"] == region:
             return {"type": "Feature", "properties": {"id": region, "name": feature["properties"]["name"]}, "geometry": feature["geometry"]}
-    sys.exit(f"region_pack: Geofabrik's index has no region {region!r}")
+    sys.exit(f"region_pack: the boundaries have no region {region!r}")
 
 
 def bbox_of(geometry: dict) -> tuple[float, float, float, float]:
@@ -223,12 +223,8 @@ def main() -> None:
     versatiles = unpacked("versatiles", work) / "versatiles"
     pmtiles = unpacked("pmtiles", work) / "pmtiles"
 
-    try:
-        index = json.loads(fetch(GEOFABRIK_INDEX, work / "index-v1.json", tries=2).read_text(encoding="utf-8"))
-    except SystemExit as error:
-        print(f"{error}; taking the polygon from the region packs' pinned boundaries file", file=sys.stderr)
-        boundaries = fetch(BOUNDARIES[0], work / "boundaries.geojson.gz", BOUNDARIES[1])
-        index = json.loads(gzip.decompress(boundaries.read_bytes()))
+    boundaries = fetch(BOUNDARIES[0], work / "boundaries.geojson.gz", BOUNDARIES[1])
+    index = json.loads(gzip.decompress(boundaries.read_bytes()))
     feature = region_of(index, region)
     polygon = work / f"{region}.geojson"
     polygon.write_text(json.dumps(feature), encoding="utf-8")

@@ -60,6 +60,9 @@ data class MapLayersUi(
     val onStreetPhotosChange: (Boolean) -> Unit,
     /** Asks the Panoramax servers again after none answered. */
     val onRetryStreetPhotos: () -> Unit = {},
+    /** Offline mode's switch, first in the sheet; null where there is none. */
+    val offlineMode: Boolean? = null,
+    val onOfflineModeChange: (Boolean) -> Unit = {},
 )
 
 /**
@@ -76,6 +79,7 @@ internal fun MapLayersPanel(
     snackbars: @Composable () -> Unit = {},
 ) {
     MapPanel(visible = visible, title = "Map layers", onClose = onClose, modifier = modifier, snackbars = snackbars) {
+        ui.offlineMode?.let { OfflineModeRow(it, ui.onOfflineModeChange) }
         StreetPhotosLayerRow(ui)
     }
 }

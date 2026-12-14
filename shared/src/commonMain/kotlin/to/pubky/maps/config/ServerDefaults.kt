@@ -15,6 +15,9 @@ object ServerDefaults {
     private val openFreeMapCredits = listOf(openFreeMap, openMapTiles, openStreetMap)
     private val versaTilesCredits = listOf(versaTiles, openStreetMap)
 
+    /** The credits of the downloaded regions' map: OpenMapTiles tiles of OpenStreetMap data, the world map cut by VersaTiles. */
+    val regionsAttribution = listOf(openMapTiles, openStreetMap, versaTiles)
+
     /** Search results come from Photon's OpenStreetMap index (komoot's public server by default). */
     val photon = AttributionLink("Search: Photon by komoot", "https://photon.komoot.io")
 

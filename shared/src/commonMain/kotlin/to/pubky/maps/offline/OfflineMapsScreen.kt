@@ -42,6 +42,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emptyFlow
+import to.pubky.maps.map.OFFLINE_MODE_SUMMARY
 import to.pubky.maps.offline.regions.CatalogState
 import to.pubky.maps.offline.regions.RegionActions
 import to.pubky.maps.offline.regions.RegionQuestionDialogs
@@ -60,6 +61,7 @@ import to.pubky.maps.settings.SwitchRow
 import to.pubky.maps.ui.AppIcons
 import to.pubky.maps.ui.PageBar
 import to.pubky.maps.ui.PageWidth
+import to.pubky.maps.ui.Space
 import to.pubky.maps.ui.SystemBack
 import to.pubky.maps.update.formatMegabytes
 
@@ -118,6 +120,14 @@ fun OfflineMapsScreen(
         if (regions != null) {
             item {
                 SwitchRow(
+                    title = "Offline mode",
+                    summary = OFFLINE_MODE_SUMMARY,
+                    checked = regions.offlineMode,
+                    onCheckedChange = regionActions.onOfflineModeChange,
+                )
+            }
+            item {
+                SwitchRow(
                     title = "Download on Wi-Fi only",
                     summary = "On mobile data, a region downloads only when you say so.",
                     checked = regions.wifiOnly,
@@ -141,7 +151,7 @@ fun OfflineMapsScreen(
                     problem,
                     color = MaterialTheme.colorScheme.error,
                     style = MaterialTheme.typography.bodyMedium,
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                    modifier = Modifier.padding(horizontal = Space.lg, vertical = Space.sm),
                 )
             }
         }
@@ -155,7 +165,7 @@ fun OfflineMapsScreen(
         items(rows, key = { "phone:" + it.id }) { row -> RegionRowItem(row, questions, regionActions) }
         updateAllBytes(rows)?.let { update ->
             item {
-                TextButton(onClick = { questions.updateAll(update) }, modifier = Modifier.padding(horizontal = 4.dp)) {
+                TextButton(onClick = { questions.updateAll(update) }, modifier = Modifier.padding(horizontal = Space.xs)) {
                     Text("Update all · ${formatRegionSize(update)}")
                 }
             }
@@ -356,7 +366,7 @@ private fun SubHeader(title: String) {
         text = title,
         style = MaterialTheme.typography.labelLarge,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
-        modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 4.dp).semantics { heading() },
+        modifier = Modifier.padding(start = Space.lg, end = Space.lg, top = Space.lg, bottom = Space.xs).semantics { heading() },
     )
 }
 
@@ -374,7 +384,7 @@ private fun CatalogMissing(
 
             else -> {
                 PageIntro(catalog.problem ?: "The list of regions is not on this phone yet.")
-                TextButton(onClick = onRetry, modifier = Modifier.padding(horizontal = 4.dp)) { Text("Try again") }
+                TextButton(onClick = onRetry, modifier = Modifier.padding(horizontal = Space.xs)) { Text("Try again") }
             }
         }
     }
@@ -409,7 +419,7 @@ private fun OfflineMapRow(
                 if (percent != null) {
                     LinearProgressIndicator(
                         progress = { percent / 100f },
-                        modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+                        modifier = Modifier.fillMaxWidth().padding(top = Space.sm),
                     )
                 }
                 // Moved left by the button's own padding, as the route card's buttons under its status, so

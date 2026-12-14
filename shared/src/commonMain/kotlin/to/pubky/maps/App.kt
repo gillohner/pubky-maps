@@ -317,6 +317,7 @@ private fun regionsUi(
         phone = phone,
         network = network,
         wifiOnly = settings.regionsWifiOnly,
+        offlineMode = settings.offlineMode,
         onRemovable = if (hasRemovable) settings.regionsOnRemovable else null,
     )
 }
@@ -451,6 +452,7 @@ private fun AppNavigation(
                     },
                     onOpen = { id -> navController.navigate(RegionPageDestination(id)) },
                     onWifiOnlyChange = { on -> update { settings -> settings.copy(regionsWifiOnly = on) } },
+                    onOfflineModeChange = { on -> update { settings -> settings.copy(offlineMode = on) } },
                     onRemovableChange = { on -> update { settings -> settings.copy(regionsOnRemovable = on) } },
                     onRetryList = it::refreshNow,
                 )
@@ -536,6 +538,11 @@ private fun AppNavigation(
                     },
                 trackMessages = tracks?.files?.messages ?: emptyFlow(),
                 zoomButtons = settings.zoomButtons,
+                regions = regions,
+                offlineMode = settings.offlineMode,
+                onOfflineModeChange = { on -> update { it.copy(offlineMode = on) } },
+                onOpenOfflineMaps = { navController.open(OfflineMapsDestination) },
+                regionsWifiOnly = settings.regionsWifiOnly,
             )
         }
         composable<SettingsDestination> {

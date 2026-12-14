@@ -13,6 +13,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.yield
 import okio.ByteString.Companion.toByteString
 import okio.FileSystem
+import to.pubky.maps.net.NetworkKind
 import kotlin.test.Test
 import kotlin.test.assertNotNull
 

@@ -263,7 +263,7 @@ the test's scripts (with `strict_mode.py`), `gradle/libs.versions.toml`
 the push changed one of them.
 
 1. `scripts/ci/region_pack.py` cuts a pack of Liechtenstein as the pipeline will cut every pack: the
-   polygon from Geofabrik's index, its bounding box out of VersaTiles' planet files over range
+   polygon from the region packs' pinned boundaries file (Geofabrik's polygons), its bounding box out of VersaTiles' planet files over range
    requests (`versatiles convert`, gzip PMTiles), then the tiles that touch the polygon
    (`pmtiles extract`). It adds the VersaTiles Colorful style in two variants, its sprite, and its
    two fonts without the Chinese, Japanese and Korean ranges. The tools and the fonts are pinned by
@@ -285,11 +285,33 @@ The screenshots are `<variant>-z<zoom>.png` in the artifact `region-pack-api35`,
 `region-probe.json` (the pack's sizes and tile counts). `scripts/ci/region-pack-check.py` (build job)
 checks the style variants, the polygon handling and the picture comparison without a network.
 
-The test needs `download.versatiles.org`, `tiles.versatiles.org` and GitHub release downloads, and
-`download.geofabrik.de` for the polygon; when a runner cannot reach Geofabrik (it happens for hours),
-the polygon comes from the region packs' boundaries file of a pinned release (the same polygons). When
-one of the others is down the test fails at its start, while it makes the pack, before the app is
-installed: run the job again later.
+The test needs `download.versatiles.org`, `tiles.versatiles.org` and GitHub release downloads; never
+`download.geofabrik.de`, which GitHub's runners cannot always reach. When one of them is down the test
+fails at its start, while it makes the pack, before the app is installed: run the job again later.
+
+
+### Offline regions (`scripts/ci/emulator-regions.sh`)
+
+Runs in the `region-pack` job after the region pack, on the same emulator:
+
+1. `scripts/ci/regions_fixture.py` downloads Liechtenstein's OpenMapTiles pack, the world map and
+   the boundaries from the region packs' releases (each pinned by SHA-256), lists them with
+   Switzerland (whose file is not there) in a list signed with an Ed25519 key made for the run
+   (OpenSSL), and serves the folder on the runner through `adb reverse`. The debug build trusts the
+   run's key from `files/region-probe/regions-key.pub` (`RegionsTestKey.kt`; release builds trust
+   only their own keys).
+2. The map opens online at Vaduz, zoom 14 (its time to the first whole view is logged).
+3. Settings → Offline maps → Europe → Liechtenstein downloads the region and the world map until the
+   row names its month; the time and the bytes are logged.
+4. Offline mode goes on, the phone into flight mode, and the map opens at Vaduz at zoom 8, 14 and
+   18: each view must draw, with "Search offline" in the bar and no "could not load" notice;
+   StrictMode is read after each view.
+5. On Zürich at zoom 10, with no region there on the phone, the map must offer "Download
+   Switzerland".
+
+The screenshots (`regions-z<zoom>.png`, `downloaded.png`, `chip.png`) and `timings.txt` are in the
+artifact `region-pack-api35`. The build job checks the bundled style against its pins
+(`scripts/regions/regions_style.py --check`).
 
 ### Sign-in probe (`scripts/ci/sign-in-probe.py`)
 

@@ -1,0 +1,205 @@
+package to.pubky.maps.offline.regions
+
+import to.pubky.maps.config.ServerEntry
+import to.pubky.maps.map.mapStyleList
+import to.pubky.maps.offline.complete
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+class RegionNoticeTest {
+    // Two squares side by side, and a small one inside the first, with a hole.
+    private val boundaries =
+        RegionBoundaries.parse(
+            """{"type":"FeatureCollection","features":[
+            {"type":"Feature","id":"west","properties":{"id":"west"},"geometry":{"type":"Polygon","coordinates":[[[0,0],[10,0],[10,10],[0,10],[0,0]]]}},
+            {"type":"Feature","id":"east","properties":{"id":"east"},"geometry":{"type":"MultiPolygon","coordinates":[[[[10,0],[20,0],[20,10],[10,10],[10,0]]]]}},
+            {"type":"Feature","id":"city","properties":{"id":"city"},"geometry":{"type":"Polygon","coordinates":[[[2,2],[6,2],[6,6],[2,6],[2,2]],[[3,3],[4,3],[4,4],[3,4],[3,3]]]}}
+            ]}""",
+        )!!
+
+    private val tree =
+        treeOf(
+            manifestJson(
+                regions =
+                    listOf(
+                        regionJson("europe", "Europe", null, files = false, bbox = "[0,0,20,10]"),
+                        regionJson("west", "West", "europe", size = 1_000_000, seed = 1, bbox = "[0,0,10,10]"),
+                        regionJson("east", "East", "europe", size = 2_000_000, seed = 2, bbox = "[10,0,20,10]"),
+                        regionJson("city", "City", "europe", size = 500_000, seed = 3, bbox = "[2,2,6,6]"),
+                    ).joinToString(","),
+            ),
+        )
+
+    // The regions' style draws OpenMapTiles packs only.
+    private fun packOf(id: String) = tree.packOf(tree[id]!!, external = false).copy(schema = "openmaptiles@3.16.0")
+
+    private val empty = RegionsState(loaded = true)
+
+    private fun notice(
+        lon: Double,
+        lat: Double,
+        phone: RegionsState = empty,
+        zoom: Double = 10.0,
+        offline: Boolean = true,
+        dismissed: Set<String> = emptySet(),
+        ready: String? = null,
+        areas: List<to.pubky.maps.offline.AreaBounds> = emptyList(),
+    ) = regionNotice(offline, zoom, lon, lat, tree, boundaries, phone, dismissed, ready, areas)
+
+    @Test
+    fun findsTheSmallestRegionAroundAPoint() {
+        assertEquals("city", boundaries.smallestAt(5.0, 5.0, listOf("west", "east", "city")))
+        // In the city's hole: only the country.
+        assertEquals("west", boundaries.smallestAt(3.5, 3.5, listOf("west", "east", "city")))
+        assertEquals("east", boundaries.smallestAt(15.0, 5.0, listOf("west", "east", "city")))
+        assertNull(boundaries.smallestAt(25.0, 5.0, listOf("west", "east", "city")))
+        assertNull(RegionBoundaries.parse("not json"))
+    }
+
+    @Test
+    fun offersTheRegionOnlyOfflineAndFromZoom7() {
+        assertEquals(RegionNotice.Download("city", "City", 550_000), notice(5.0, 5.0))
+        assertEquals("Download City · 0.6 MB", notice(5.0, 5.0)!!.text())
+        // Online with Offline mode off: never.
+        assertNull(notice(5.0, 5.0, offline = false))
+        // Further out than zoom 7, with nothing on the phone: no map at all.
+        assertEquals(RegionNotice.NoMap, notice(5.0, 5.0, zoom = 6.0))
+        // With the world map it draws there.
+        assertNull(notice(5.0, 5.0, zoom = 6.0, phone = empty.copy(world = tree.worldPack())))
+    }
+
+    @Test
+    fun saysNothingWhereARegionOnThePhoneDraws() {
+        val phone = empty.copy(installed = listOf(packOf("west")))
+        // The city lies in West, which is on the phone.
+        assertNull(notice(5.0, 5.0, phone))
+        assertEquals(RegionNotice.Download("east", "East", 2_200_000), notice(15.0, 5.0, phone))
+    }
+
+    @Test
+    fun followsTheRegionsDownload() {
+        fun with(
+            phase: DownloadPhase,
+            done: Long = 0,
+        ) = empty.copy(downloads = listOf(RegionDownload(packOf("city"), phase, done, auto = false)))
+        assertEquals(RegionNotice.Waiting("city", "City", WaitReason.WiFi), notice(5.0, 5.0, with(DownloadPhase.Waiting(WaitReason.WiFi))))
+        assertEquals("City waits for Wi-Fi", notice(5.0, 5.0, with(DownloadPhase.Waiting(WaitReason.WiFi)))!!.text())
+        assertEquals("City waits for a connection", notice(5.0, 5.0, with(DownloadPhase.Waiting(WaitReason.Connection)))!!.text())
+        assertEquals(RegionNotice.Downloading("city", "City", 42), notice(5.0, 5.0, with(DownloadPhase.Downloading, done = 231_000)))
+        assertEquals("City · 42 %", notice(5.0, 5.0, with(DownloadPhase.Downloading, done = 231_000))!!.text())
+        assertEquals(RegionNotice.Failed("city", "City"), notice(5.0, 5.0, with(DownloadPhase.Failed("x"))))
+        val done = empty.copy(installed = listOf(packOf("city")))
+        assertEquals(RegionNotice.Ready("City"), notice(5.0, 5.0, done, ready = "city"))
+        assertEquals("City is ready", RegionNotice.Ready("City").text())
+        assertNull(notice(5.0, 5.0, done))
+    }
+
+    @Test
+    fun aPackTheStyleDoesNotDrawLeavesNoMap() {
+        val shortbread = tree.packOf(tree["city"]!!, external = false).copy(schema = "shortbread@1.1")
+        assertEquals(RegionNotice.NoMap, notice(5.0, 5.0, empty.copy(installed = listOf(shortbread))))
+    }
+
+    @Test
+    fun aCustomAreaThatHoldsTheCentreDrawsTheMapThere() {
+        val area =
+            to.pubky.maps.offline
+                .AreaBounds(4.5, 4.5, 5.5, 5.5)
+        // Without it the city would be offered; with it, nothing is said there.
+        assertNull(notice(5.0, 5.0, areas = listOf(area)))
+        // No list on the phone, no region: no "No map" over the area either.
+        assertNull(regionNotice(true, 10.0, 5.0, 5.0, null, null, empty, areas = listOf(area)))
+        assertEquals(RegionNotice.NoMap, regionNotice(true, 10.0, 8.0, 8.0, null, null, empty, areas = listOf(area)))
+    }
+
+    @Test
+    fun onlyAnAreaWhoseMapIsWholeCounts() {
+        fun area(status: to.pubky.maps.offline.OfflineMapStatus) =
+            to.pubky.maps.offline
+                .OfflineMap(
+                    "a",
+                    "Lugano",
+                    1,
+                    status,
+                    1,
+                    bounds =
+                        to.pubky.maps.offline
+                            .AreaBounds(4.5, 4.5, 5.5, 5.5),
+                )
+        val paused =
+            area(
+                to.pubky.maps.offline.OfflineMapStatus
+                    .Paused(64),
+            )
+        val downloading =
+            area(
+                to.pubky.maps.offline.OfflineMapStatus
+                    .Downloading(5),
+            )
+        val tooLarge = area(to.pubky.maps.offline.OfflineMapStatus.TooLarge)
+        val updating =
+            area(
+                to.pubky.maps.offline.OfflineMapStatus
+                    .Downloading(40, update = true),
+            )
+        val ready = area(to.pubky.maps.offline.OfflineMapStatus.Ready)
+        assertEquals(listOf(false, false, false, true, true), listOf(paused, downloading, tooLarge, updating, ready).map { it.complete })
+        // A paused area leaves the city's chip in place; a ready one draws the map there.
+        val counted = listOf(paused, ready).filter { it.complete }.mapNotNull { it.bounds }
+        assertEquals(
+            RegionNotice.Download("city", "City", 550_000),
+            notice(
+                5.0,
+                5.0,
+                areas =
+                    listOf(paused)
+                        .filter {
+                            it.complete
+                        }.mapNotNull { it.bounds },
+            ),
+        )
+        assertNull(notice(5.0, 5.0, areas = counted))
+    }
+
+    @Test
+    fun aDismissedChipLeavesNoMapBehind() {
+        assertEquals(RegionNotice.NoMap, notice(5.0, 5.0, dismissed = setOf("city")))
+        assertEquals("No map of this area on this phone", RegionNotice.NoMap.text())
+    }
+
+    @Test
+    fun withoutAListOrBoundariesItSaysTheMapIsMissing() {
+        assertEquals(RegionNotice.NoMap, regionNotice(true, 10.0, 5.0, 5.0, null, null, empty))
+        val phone = empty.copy(installed = listOf(packOf("west")))
+        assertNull(regionNotice(true, 10.0, 5.0, 5.0, null, null, phone))
+    }
+
+    @Test
+    fun theMapTriesTheRegionsStyleWhereItShould() {
+        val online = listOf(ServerEntry("Liberty", "https://a/liberty"), ServerEntry("Colorful", "https://b/colorful"))
+        val regions = regionsStyle(dark = false)
+        assertEquals(listOf(regions), mapStyleList(online, regions, offlineMode = true, hasRegions = false, connected = true))
+        assertEquals(online, mapStyleList(online, regions, offlineMode = false, hasRegions = false, connected = false))
+        assertEquals(online + regions, mapStyleList(online, regions, offlineMode = false, hasRegions = true, connected = true))
+        assertEquals(listOf(regions) + online, mapStyleList(online, regions, offlineMode = false, hasRegions = true, connected = false))
+        assertTrue(mapStyleList(online, regions, offlineMode = true, hasRegions = true, connected = true).single() == regions)
+        // Over a custom area the online styles come first, their kept copy draws it; in Offline mode too.
+        assertEquals(
+            online + regions,
+            mapStyleList(online, regions, offlineMode = true, hasRegions = true, connected = true, areaInView = true),
+        )
+        assertEquals(
+            online + regions,
+            mapStyleList(online, regions, offlineMode = false, hasRegions = true, connected = false, areaInView = true),
+        )
+        assertEquals(
+            online + regions,
+            mapStyleList(online, regions, offlineMode = true, hasRegions = false, connected = false, areaInView = true),
+        )
+        // Online with Offline mode off and no regions, an area changes nothing.
+        assertEquals(online, mapStyleList(online, regions, offlineMode = false, hasRegions = false, connected = true, areaInView = true))
+        assertEquals(online, mapStyleList(online, regions, offlineMode = false, hasRegions = false, connected = false, areaInView = true))
+    }
+}

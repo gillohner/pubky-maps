@@ -11,6 +11,7 @@ import to.pubky.maps.core.mayBeMapPlace
 import to.pubky.maps.map.MapPlacesLayer
 import to.pubky.maps.map.StyleIcons
 import to.pubky.maps.offline.KeptPubkyPlaces
+import to.pubky.maps.offline.LocalMapFiles
 import to.pubky.maps.osm.SqlNoteOutbox
 import to.pubky.maps.osm.db.NoteOutboxDatabase
 import to.pubky.maps.osm.osmHttpClient
@@ -64,6 +65,8 @@ fun androidPlaceServices(
      * null where there are none. They ask nothing while their switch is off.
      */
     typed: TypedPostsInputs? = null,
+    /** The map files on the phone (the downloaded regions' style), read for their icons instead of a server. */
+    localMapFiles: () -> LocalMapFiles? = { null },
 ): PlaceServices {
     fun servers(service: Service): List<String> = (settings.settings.value ?: AppSettings()).servers[service].map { it.url }
     val client = searchHttpClient(appVersion)
@@ -107,7 +110,7 @@ fun androidPlaceServices(
                     ),
                 io = Dispatchers.IO,
             ),
-        styleIcons = StyleIcons(client),
+        styleIcons = StyleIcons(client, localMapFiles),
         streetPhotos = StreetPhotosController(HttpPanoramax(client, servers = { servers(Service.Panoramax) }), main, health),
         streetPhotoLayer = StreetPhotoLayer(HttpStreetPhotoTiles(client), main, health),
         departures = DeparturesController(HttpTransportApi(client, servers = { servers(Service.Departures) }), main, health),

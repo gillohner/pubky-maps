@@ -14,6 +14,7 @@ import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
 import to.pubky.maps.BuildConfig
 import to.pubky.maps.account.AccountState
 import to.pubky.maps.account.AccountUi
@@ -35,6 +36,7 @@ import to.pubky.maps.links.LinkedPlaces
 import to.pubky.maps.links.MapLinks
 import to.pubky.maps.map.LastMapViewStore
 import to.pubky.maps.map.androidLastMapViewStore
+import to.pubky.maps.net.OfflineMode
 import to.pubky.maps.offline.OfflineMaps
 import to.pubky.maps.offline.SqlOfflineDetails
 import to.pubky.maps.offline.SqlOfflinePlaceIndex
@@ -43,6 +45,7 @@ import to.pubky.maps.offline.androidOfflineMaps
 import to.pubky.maps.offline.androidOfflinePlacesDriver
 import to.pubky.maps.offline.androidOfflinePubkyStore
 import to.pubky.maps.offline.configureMapRuntime
+import to.pubky.maps.offline.regions.AllLocalMapFiles
 import to.pubky.maps.offline.regions.Regions
 import to.pubky.maps.offline.regions.androidRegions
 import to.pubky.maps.offline.startMapRuntime
@@ -133,6 +136,7 @@ class PubkyMapsApplication : Application() {
                     flow { emitAll(account.controller.state) },
                     flow { emitAll(writes.own.map { it.sentTypedPostDeletes }.distinctUntilChanged()) },
                 ),
+            localMapFiles = { regions.mapFiles },
         )
     }
 
@@ -203,7 +207,7 @@ class PubkyMapsApplication : Application() {
             scope = scope,
             settings = settingsRepository,
             appVersion = BuildConfig.VERSION_NAME,
-            trustedKeys = { BuildConfig.REGIONS_PUBLIC_KEYS.split(',').map(::decodePublicKey) },
+            trustedKeys = { BuildConfig.REGIONS_PUBLIC_KEYS.split(',').map(::decodePublicKey) + regionsTestKeys(this) },
             verifier = Ed25519Verifier,
             allowLocalHttp = BuildConfig.DEBUG,
         )
@@ -241,8 +245,11 @@ class PubkyMapsApplication : Application() {
             downloading = { offlineStarted?.downloading == true },
             fetchedNewData = { offlineStarted?.fetchedNewData() },
             keepsCopy = { offlineStarted?.hasStyle(it) == true },
-            local = regionPackProbe(this),
+            // The regions' style and tiles, and in debug builds the region-pack test's folder.
+            local = AllLocalMapFiles(listOfNotNull(regionPackProbe(this), regions.mapFiles)),
         )
+        // Offline mode follows the user's setting for the whole process, from the moment it is read.
+        scope.launch { settingsRepository.stored.collect { OfflineMode.set(it.offlineMode) } }
         updates = startUpdater(this, serverConfigRepository)
         // Restores a stored session in the background; the map never waits for it.
         // Bookmarked web pages and those in collections are checked on Pinakes through the place

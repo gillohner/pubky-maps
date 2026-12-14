@@ -6,7 +6,7 @@
 # the app's User-Agent, never more than 4 tile requests at once and no tile twice. Then the server
 # moves its tiles to a new release and the app, started far from the area, updates the area by
 # itself and replaces its packs, so no tile of the old release stays linked to it. With the server
-# gone the area draws in light and dark (the fixture's water colour, not the bare background) from
+# gone the area draws in light and dark (and in Offline mode) (the fixture's water colour, not the bare background) from
 # the styles' cached copies, which the fixture serves expired (light) and expired `must-revalidate` (dark), so no
 # style fails to load, also after three theme switches in one process (which count MainActivity's
 # instances for StrictMode), and search, whose servers are gone too, finds the area's places in the
@@ -342,6 +342,21 @@ wait_for "Open 24 hours" 5 > /dev/null || fail "the offline place page does not 
 screenshot offline-place-details
 check_alive "offline place page with kept details"
 open_at "$zurich"
+open_offline_maps
+wait_ready offline-final 20 || fail "the offline map is not Ready on the list"
+
+# Offline mode on: the area still draws, from its style's kept copy, which the app answers itself
+# (every map request is refused in Offline mode; the tiles come from MapLibre's offline database).
+xy=$(wait_for "Offline mode" 15) || fail "no Offline mode switch on Offline maps"
+adb shell input tap $xy  # not tap_to: a switch tapped twice would undo itself
+sleep 1
+dump=$(dump_ui offline-mode-on) || exit 1
+[ "$(checked_of "$dump" "Offline mode")" = true ] || fail "Offline mode did not switch on"
+open_at "$zurich"
+wait_for "Settings" 30 > /dev/null || fail "the map screen did not appear in Offline mode"
+if adb shell cmd uimode night | grep -q "yes"; then water="#1c4587"; else water="#3c78d8"; fi
+expect_water offline-mode "$water"
+check_alive "the area in Offline mode"
 open_offline_maps
 wait_ready offline-final 20 || fail "the offline map is not Ready on the list"
 

@@ -14,6 +14,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import to.pubky.maps.net.OfflineModeGate
 import to.pubky.maps.place.GeoBox
 import kotlin.time.Clock
 import kotlin.time.Duration
@@ -214,6 +215,7 @@ private const val REQUEST_TIMEOUT_MS = 8_000L
 fun searchHttpClient(appVersion: String): HttpClient =
     HttpClient(searchHttpEngine()) {
         expectSuccess = false
+        install(OfflineModeGate)
         install(UserAgent) { agent = searchUserAgent(appVersion) }
         install(HttpTimeout) {
             connectTimeoutMillis = CONNECT_TIMEOUT_MS

@@ -29,7 +29,9 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.dp
+import to.pubky.maps.net.NetworkKind
 import to.pubky.maps.ui.AppIcons
+import to.pubky.maps.ui.TouchTarget
 
 /** What Offline maps shows of the regions: the list, what is on the phone, and what a download has to ask first. */
 data class RegionsUi(
@@ -40,6 +42,8 @@ data class RegionsUi(
     val wifiOnly: Boolean = true,
     /** Whether new regions go to the removable storage; null on a phone that has none. */
     val onRemovable: Boolean? = null,
+    /** Offline mode, the page's first row. */
+    val offlineMode: Boolean = false,
 ) {
     /** A download started now would wait for Wi-Fi: the app asks whether to wait or to download now. */
     val asksFirst: Boolean get() = wifiOnly && network == NetworkKind.Metered
@@ -62,6 +66,7 @@ class RegionActions(
     /** Opens the page of a continent's or a country's parts. */
     val onOpen: (id: String) -> Unit = {},
     val onWifiOnlyChange: (Boolean) -> Unit = {},
+    val onOfflineModeChange: (Boolean) -> Unit = {},
     val onRemovableChange: (Boolean) -> Unit = {},
     /** Asks the servers for the list of regions again. */
     val onRetryList: () -> Unit = {},
@@ -293,7 +298,7 @@ private fun RowEnd(
         }
 
         RegionRowState.Checking -> {
-            Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) {
+            Box(Modifier.size(TouchTarget), contentAlignment = Alignment.Center) {
                 CircularProgressIndicator(Modifier.size(RING), strokeWidth = RING_STROKE)
             }
         }
@@ -326,7 +331,7 @@ private fun ProgressRing(
     paused: Boolean,
     onClick: () -> Unit,
 ) {
-    Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) {
+    Box(Modifier.size(TouchTarget), contentAlignment = Alignment.Center) {
         CircularProgressIndicator(
             progress = { progress ?: 0f },
             modifier = Modifier.size(RING).clearAndSetSemantics { },

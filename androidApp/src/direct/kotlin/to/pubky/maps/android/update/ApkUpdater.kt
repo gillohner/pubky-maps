@@ -21,6 +21,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.withContext
 import to.pubky.maps.config.ServerConfigRepository
+import to.pubky.maps.net.OfflineMode
 import to.pubky.maps.update.AvailableUpdate
 import to.pubky.maps.update.CheckResult
 import to.pubky.maps.update.InstalledBuild
@@ -188,6 +189,9 @@ class ApkUpdater(
             // While a kept update waits, the check runs at every start, even when the daily one is not
             // due: a newer build can have replaced it (edge removes the APKs of older builds).
             val confirm = stored.autoCheck && found != null
+            // In Offline mode the app looks for no update by itself.
+            OfflineMode.awaitKnown()
+            if (OfflineMode.on) return@launch
             if (pending || confirm || isAutoCheckDue(stored.autoCheck, stored.lastCheck, platform.now())) {
                 check(automatic = !pending)
             }

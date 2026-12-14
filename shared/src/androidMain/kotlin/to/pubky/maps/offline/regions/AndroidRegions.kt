@@ -1,17 +1,12 @@
 package to.pubky.maps.offline.regions
 
 import android.content.Context
-import android.net.ConnectivityManager
-import android.net.Network
-import android.net.NetworkCapabilities
 import android.os.Environment
 import android.os.StatFs
 import android.util.Log
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
-import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.withContext
@@ -20,6 +15,8 @@ import okio.Path
 import okio.Path.Companion.toOkioPath
 import to.pubky.maps.config.Service
 import to.pubky.maps.config.SettingsRepository
+import to.pubky.maps.net.PhoneConnection
+import to.pubky.maps.offline.inflateZlibOrGzip
 import to.pubky.maps.update.SignatureVerifier
 import java.io.File
 
@@ -46,7 +43,8 @@ fun androidRegions(
 ): Regions {
     val internal = { File(context.noBackupFilesDir, "regions").toOkioPath() }
     val removable = { removableFolder(context) }
-    val network = androidNetworkKind(context)
+    // The one connection state of the app (net/Connection.kt), with whether the network is metered.
+    val network = PhoneConnection.kind(context)
     val client by lazy { regionHttpClient(appVersion) }
     val wifiOnly = settings.stored.map { it.regionsWifiOnly }.stateIn(scope, SharingStarted.Eagerly, true)
     // The addresses of the list as the user has them: a region's files are asked for beside each.
@@ -75,7 +73,30 @@ fun androidRegions(
             freeSpace = ::freeBytes,
             mirrors = { mirrors.value },
         )
-    return Regions(catalog, downloads, scope, settings.stored, network, removable, ::freeBytes, internal)
+    // Made below; the map files read its boundaries once they are there.
+    var regions: Regions? = null
+    val mapFiles =
+        RegionMapFiles(
+            phone = downloads.state,
+            pathOf = downloads::pathOf,
+            asset = { path -> runCatching { context.assets.open("regions/$path").use { it.readBytes() } }.getOrNull() },
+            open = { path -> PmtilesArchive.open(FileSystem.SYSTEM, path, ::inflateZlibOrGzip) },
+            boundaries = { regions?.boundaries?.value },
+        )
+    // The boundaries file is a few MB at most unpacked (Europe's: 1.7 MB).
+    val boundaries = Regions.BoundariesFile(FileSystem.SYSTEM, { url -> fetchManifest(client, url) }, { inflateZlibOrGzip(it, 64 shl 20) })
+    return Regions(
+        catalog,
+        downloads,
+        scope,
+        settings.stored,
+        network,
+        removable,
+        ::freeBytes,
+        internal,
+        mapFiles = mapFiles,
+        boundariesFile = boundaries,
+    ).also { regions = it }
 }
 
 /**
@@ -102,51 +123,4 @@ private suspend fun freeBytes(folder: Path): Long? =
         runCatching { existing?.let { StatFs(it.path).availableBytes } }
             .onFailure { Log.w(TAG, "The free space for regions could not be read", it) }
             .getOrNull()
-    }
-
-/**
- * What the phone's default network is for a download, followed for the life of the process: none,
- * one Android counts as metered (mobile data, a hotspot), or one without a data cap.
- */
-fun androidNetworkKind(context: Context): StateFlow<NetworkKind> {
-    val connectivity = context.getSystemService(ConnectivityManager::class.java)
-    val state = MutableStateFlow(currentKind(connectivity))
-    connectivity?.registerDefaultNetworkCallback(
-        object : ConnectivityManager.NetworkCallback() {
-            // The default network as last heard of; Android calls a default-network callback on one thread, in order.
-            private var current: Network? = null
-
-            override fun onAvailable(network: Network) {
-                current = network
-            }
-
-            override fun onCapabilitiesChanged(
-                network: Network,
-                networkCapabilities: NetworkCapabilities,
-            ) {
-                current = network
-                state.value = kindOf(networkCapabilities)
-            }
-
-            // Only the default's loss: a late report of the one before must not say "no connection".
-            override fun onLost(network: Network) {
-                if (network != current) return
-                current = null
-                state.value = NetworkKind.None
-            }
-        },
-    )
-    return state
-}
-
-private fun currentKind(connectivity: ConnectivityManager?): NetworkKind {
-    val capabilities = connectivity?.activeNetwork?.let(connectivity::getNetworkCapabilities) ?: return NetworkKind.None
-    return kindOf(capabilities)
-}
-
-internal fun kindOf(capabilities: NetworkCapabilities): NetworkKind =
-    when {
-        !capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) -> NetworkKind.None
-        capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED) -> NetworkKind.Unmetered
-        else -> NetworkKind.Metered
     }

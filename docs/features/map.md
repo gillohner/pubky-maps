@@ -156,8 +156,9 @@ the place of the magnifier, the offline icon and Settings.
   compass keep it following. While it follows, the icon is filled
   and TalkBack says "Following".
 - **Offline icon**: a `cloud_off` icon in the search bar, before Settings, while the phone has no
-  connection; the hint says "Search offline". A tap says "No connection. The map shows what this
-  phone has kept." in a snackbar.
+  connection or Offline mode is on; the hint says "Search offline". A tap opens the offline sheet
+  ([Offline maps](offline.md#on-the-map)); where the app has no regions (iOS for now) it says "No
+  connection. The map shows what this phone has kept." in a snackbar.
 
 An assistive service is on when touch exploration is on (TalkBack), or an enabled accessibility
 service can perform gestures (Switch Access, Voice Access). A password manager's service does not
@@ -206,7 +207,8 @@ end state on their first frame.
 
 The **Layers** button sits above My location wherever My location does not ride on a results or
 place sheet: on the map alone, with a place card, or beside a tablet's panel. It opens a panel at
-the bottom with one switch, **Street-level photos**. See
+the bottom with two switches, **Offline mode** ([Offline maps](offline.md#offline-mode)) and
+**Street-level photos**. See
 [Street-level photos](street-level-photos.md#map-layer).
 
 ## Credits and Map data
