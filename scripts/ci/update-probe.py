@@ -68,20 +68,24 @@ def sh(*args, timeout=30):
 
 
 def settle(steady=30, limit=600):
-    """Boot complete, the package service answers, and system_server kept its pid for `steady` s."""
+    """Boot complete, the package service answers, and system_server kept its pid for `steady` s.
+    `pm path android` prints the framework's APK (`package:/system/framework/framework-res.apk`), so
+    any `package:` line is the package service answering. Giving up names what was missing."""
     adb("wait-for-device", check=False, timeout=300)
     deadline = time.time() + limit
     pid, since = None, time.time()
+    booted = pm_ok = False
     while time.time() < deadline:
         booted = sh("getprop", "sys.boot_completed").strip() == "1"
         now = sh("pidof", "system_server").strip() or None
-        pm_ok = "package:android" in sh("pm", "path", "android")
+        pm_ok = "package:" in sh("pm", "path", "android")
         if now != pid:
             pid, since = now, time.time()
         if booted and pm_ok and pid and time.time() - since >= steady:
             return
         time.sleep(3)
-    log(f"the system did not settle in {limit} s; going on")
+    log(f"the system did not settle in {limit} s; going on (boot completed: {booted}, package service "
+        f"answers: {pm_ok}, system_server pid {pid} for {int(time.time() - since)} s of {steady})")
 
 
 def version_code():
@@ -201,19 +205,83 @@ def find(pred, timeout, what):
     raise Missing(f"timed out waiting for {what}")
 
 
+BOUNDS = r'bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"'
+
+
+def list_span(nodes):
+    """The top and bottom of the scrolling list on screen (its tallest scrollable node; the top bar
+    sits above it), or of the whole screen when no node scrolls."""
+    boxes = [tuple(map(int, m.groups())) for n in nodes if 'scrollable="true"' in n
+             for m in [re.search(BOUNDS, n)] if m]
+    if boxes:
+        _, top, _, bottom = max(boxes, key=lambda b: b[3] - b[1])
+        return top, bottom
+    return 0, max((int(m.group(4)) for n in nodes for m in [re.search(BOUNDS, n)] if m), default=0)
+
+
+def side_of(node, nodes):
+    """-1 when the node's centre is in the top tenth of the list (a row half under the top bar takes
+    no tap there), 1 when below its top 80 % (a row cut by the bottom edge would be tapped on the
+    gesture bar), 0 when well inside."""
+    top, bottom = list_span(nodes)
+    y = center(node)[1]
+    if y < top + 0.1 * (bottom - top):
+        return -1
+    if y > top + 0.8 * (bottom - top):
+        return 1
+    return 0
+
+
 def scroll_to(pred, what, swipes=6):
-    """Scrolls the Settings list down until a node matching `pred` is well inside the screen (About
-    is below the fold on a phone; a row cut by the bottom edge would be tapped on the gesture bar),
-    then waits for it like find."""
-    for _ in range(swipes):
+    """Scrolls the Settings list until a node matching `pred` is well inside it (About is below the
+    fold on a phone), and returns it once two reads 1 s apart show it in the same place: a swipe
+    flings the list on, and on a slow emulator a read taken while it still moves sends the tap where
+    the row was. A swipe that went past the row scrolls back; a row a swipe does not move is at the
+    list's end and is taken where it is. Waits for it like find when the swipes run out."""
+    prev = moved_from = None  # the hit's centre at the read before, and before the last swipe
+    for _ in range(swipes + 10):
         nodes = ui_nodes()
-        bottom = max((int(b) for n in nodes for b in re.findall(r'bounds="\[\d+,\d+\]\[\d+,(\d+)\]"', n)), default=0)
         hit = next((n for n in nodes if pred(n)), None)
-        if hit is not None and center(hit)[1] < bottom * 0.8:
+        at = center(hit) if hit is not None else None
+        side = side_of(hit, nodes) if hit is not None else 1
+        if hit is not None and (side == 0 or at == moved_from):
+            if at == prev:
+                return hit
+            prev = at
+            time.sleep(1)
+            continue
+        prev = at
+        if not swipes:
             break
-        adb("shell", "input", "swipe", "540", "1800", "540", "900", "300")
+        swipes -= 1
+        moved_from = at
+        if side < 0:
+            adb("shell", "input", "swipe", "540", "900", "540", "1500", "300")
+        else:
+            adb("shell", "input", "swipe", "540", "1800", "540", "900", "300")
         time.sleep(1)
     return find(pred, 60, what)
+
+
+def feed_requests():
+    return sum(1 for s in served if s["path"] == "/update-edge.json")
+
+
+def check_for_updates(answer, what):
+    """Taps Check for updates, waits for the app to ask the feed, then for `answer`. With no request
+    within 45 s the tap missed the row (in green runs the request comes within a second), so the row
+    is found and tapped once more; a second miss fails the step, saying so."""
+    for attempt in range(2):
+        before = feed_requests()
+        tap(scroll_to(has("Check for updates"), "Check for updates"), "Check for updates")
+        for _ in range(15):
+            if feed_requests() > before:
+                return find(answer, 120, what)
+            time.sleep(3)
+        log("Check for updates: no feed request within 45 s"
+            + ("; tapping it again" if not attempt else ""))
+    shot("missing-" + re.sub(r"[^a-z0-9]+", "-", what.lower()).strip("-"))
+    raise Missing(f"Check for updates tapped twice, no feed request: timed out waiting for {what}")
 
 
 def has(text):
@@ -329,8 +397,7 @@ def main():
 
         # 2. The right feed, a changed APK: the download is refused and N stays.
         state["feed"] = "good"
-        tap(find(has("Check for updates"), 30, "Check for updates"), "Check for updates")
-        find(has("Update available"), 120, "the update offer")
+        check_for_updates(has("Update available"), "the update offer")
         shot("2-offer")
         tap(find(is_("Install"), 30, "Install"), "Install")
         find(has("Update not installed"), 240, "the refusal of the tampered APK")
@@ -377,9 +444,7 @@ def main():
         # 3. The real update.
         state["apk"] = "good"
         tap(scroll_to(has("Check automatically"), "Check automatically"), "Check automatically (off)")
-        time.sleep(1)
-        tap(find(has("Check for updates"), 30, "Check for updates"), "Check for updates")
-        find(has("Update available"), 120, "the update offer again")
+        check_for_updates(has("Update available"), "the update offer again")
         tap(find(is_("Install"), 30, "Install"), "Install")
         node = find(is_("Open settings"), 240, "the explanation for Install unknown apps")
         shot("3-allow-explained")
@@ -426,8 +491,7 @@ def main():
             if not wait_log(r"updates: the update found before is no longer offered: this is the newest version", 30):
                 failures.append("update: N+1 did not drop the kept feed of the update it is")
             tap(find(is_("Settings"), 120, "the Settings button in N+1 (no update dot)"), "Settings")
-            tap(scroll_to(has("Check for updates"), "Check for updates in N+1"), "Check for updates")
-            find(has("Up to date"), 120, "N+1 finding itself the newest")
+            check_for_updates(has("Up to date"), "N+1 finding itself the newest")
             shot("4-up-to-date")
     except Exception as e:  # noqa: BLE001 (reported with the evidence)
         failures.append(f"harness: {e}")

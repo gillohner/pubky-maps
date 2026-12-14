@@ -310,9 +310,18 @@ A second run also blocks the first map style, and the map must draw from the nex
 ### Update probe (`scripts/ci/update-probe.py`)
 
 Two signed release builds, a tampered feed and a tampered APK refused, and the real update installed
-from inside the app. `scripts/ci/update-probe-check.py` checks how the probe reads the screen under
-an "isn't responding" dialog and when a read shows no map, and that a failed probe prints the app's
-last log lines.
+from inside the app. It starts once the emulator has booted, Android's package service answers and
+`system_server` kept its pid for 30 s (at most 600 s; giving up names what was missing).
+
+It taps a Settings row only once the row is well inside the list (not under the top bar, not by
+the bottom edge) and two reads 1 s apart show it in the same place: a swipe flings the list on, and
+a read taken while it moved sent a tap to where the row had been. After Check for updates it waits
+for the app to ask the feed, taps the row once more when no request came within 45 s, and fails
+the step with "Check for updates tapped twice, no feed request" after a second miss.
+
+`scripts/ci/update-probe-check.py` checks how the probe reads the screen under an "isn't
+responding" dialog and when a read shows no map, how it scrolls to a row and taps Check for updates,
+when it counts the emulator as settled, and that a failed probe prints the app's last log lines.
 
 ### StrictMode
 
