@@ -208,26 +208,27 @@ def find(pred, timeout, what):
 BOUNDS = r'bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"'
 
 
+def bounds(node):
+    return tuple(map(int, re.search(BOUNDS, node).groups()))
+
+
 def list_span(nodes):
-    """The top and bottom of the scrolling list on screen (its tallest scrollable node; the top bar
-    sits above it), or of the whole screen when no node scrolls."""
-    boxes = [tuple(map(int, m.groups())) for n in nodes if 'scrollable="true"' in n
-             for m in [re.search(BOUNDS, n)] if m]
-    if boxes:
-        _, top, _, bottom = max(boxes, key=lambda b: b[3] - b[1])
-        return top, bottom
-    return 0, max((int(m.group(4)) for n in nodes for m in [re.search(BOUNDS, n)] if m), default=0)
+    """The top and bottom of the part of the screen a list row can be tapped in: below the page's top
+    bar (the bottom of its Back button; Settings lays its list out behind the bar, so the list node
+    starts at the screen's top) and above the screen's bottom."""
+    boxes = [bounds(n) for n in nodes if re.search(BOUNDS, n)]
+    top = max((bounds(n)[3] for n in nodes if is_("Back")(n) and re.search(BOUNDS, n)), default=0)
+    return top, max((b[3] for b in boxes), default=0)
 
 
 def side_of(node, nodes):
-    """-1 when the node's centre is in the top tenth of the list (a row half under the top bar takes
-    no tap there), 1 when below its top 80 % (a row cut by the bottom edge would be tapped on the
-    gesture bar), 0 when well inside."""
+    """-1 when the node's top edge is above the list's top (a row half under the top bar takes no tap
+    there), 1 when its centre is below the list's top 80 % (a row cut by the bottom edge would be
+    tapped on the gesture bar), 0 when well inside."""
     top, bottom = list_span(nodes)
-    y = center(node)[1]
-    if y < top + 0.1 * (bottom - top):
+    if bounds(node)[1] < top:
         return -1
-    if y > top + 0.8 * (bottom - top):
+    if center(node)[1] > top + 0.8 * (bottom - top):
         return 1
     return 0
 
@@ -236,15 +237,16 @@ def scroll_to(pred, what, swipes=6):
     """Scrolls the Settings list until a node matching `pred` is well inside it (About is below the
     fold on a phone), and returns it once two reads 1 s apart show it in the same place: a swipe
     flings the list on, and on a slow emulator a read taken while it still moves sends the tap where
-    the row was. A swipe that went past the row scrolls back; a row a swipe does not move is at the
-    list's end and is taken where it is. Waits for it like find when the swipes run out."""
+    the row was. A swipe that went past the row scrolls back; a row by the bottom edge that a swipe
+    does not move is at the list's end and is taken where it is. Waits for it like find when the
+    swipes run out."""
     prev = moved_from = None  # the hit's centre at the read before, and before the last swipe
     for _ in range(swipes + 10):
         nodes = ui_nodes()
         hit = next((n for n in nodes if pred(n)), None)
         at = center(hit) if hit is not None else None
         side = side_of(hit, nodes) if hit is not None else 1
-        if hit is not None and (side == 0 or at == moved_from):
+        if hit is not None and (side == 0 or side > 0 and at == moved_from):
             if at == prev:
                 return hit
             prev = at
@@ -270,10 +272,14 @@ def feed_requests():
 def check_for_updates(answer, what):
     """Taps Check for updates, waits for the app to ask the feed, then for `answer`. With no request
     within 45 s the tap missed the row (in green runs the request comes within a second), so the row
-    is found and tapped once more; a second miss fails the step, saying so."""
+    is found and tapped once more, unless a late request came in meanwhile; a second miss fails the
+    step, saying so."""
+    before = feed_requests()
     for attempt in range(2):
-        before = feed_requests()
-        tap(scroll_to(has("Check for updates"), "Check for updates"), "Check for updates")
+        row = scroll_to(has("Check for updates"), "Check for updates")
+        if feed_requests() > before:
+            return find(answer, 120, what)
+        tap(row, "Check for updates")
         for _ in range(15):
             if feed_requests() > before:
                 return find(answer, 120, what)

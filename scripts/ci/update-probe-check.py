@@ -14,6 +14,7 @@ Usage: update-probe-check.py
 import contextlib
 import importlib.util
 import io
+import re
 import subprocess
 import sys
 import tempfile
@@ -197,12 +198,14 @@ for screens, reads, want, waits, what in [
 got, fake = run([QUIET_MAP, MAP], lambda: probe.update_offered("Settings, update ready", 1))
 expect(got is False and fake.dumps == 1, f"update_offered with one read: {got!r} after {fake.dumps} dumps")
 
-# Settings as a list under its top bar: the list scrolls from y 265 down; "Check for updates" at y.
+# Settings as the app lays it out: the list fills the screen behind the top bar (whose Back button ends
+# at y 275), and "Check for updates" is a row 190 px tall centred at y.
 def settings(y, also=()):
     return hierarchy(node("", "to.pubky.maps", "[0,0][1080,2400]"),
-                     node("Settings", "to.pubky.maps", "[148,160][400,265]"),
-                     node("", "to.pubky.maps", "[0,265][1080,2400]").replace('scrollable="false"', 'scrollable="true"'),
-                     node("Check for updates", "to.pubky.maps", f"[0,{y - 95}][1080,{y + 95}]"), *also)
+                     node("", "to.pubky.maps", "[0,0][1080,2400]").replace('scrollable="false"', 'scrollable="true"'),
+                     node("Check for updates", "to.pubky.maps", f"[0,{y - 95}][1080,{y + 95}]"),
+                     node("", "to.pubky.maps", "[21,149][189,275]", desc="Back"),
+                     node("Settings", "to.pubky.maps", "[221,160][500,265]"), *also)
 
 
 def scroll(screens):
@@ -229,8 +232,16 @@ expect(isinstance(hit, str) and fake.swipes == ["up"], f"a row not on screen: sw
 hit, fake = scroll([settings(2250), settings(2250)])
 expect(isinstance(hit, str) and probe.center(hit)[1] == 2250 and fake.swipes == ["up"] and fake.dumps == 2,
        f"a row at the list's end: {fake.dumps} reads, swipes {fake.swipes}")
-# No scrollable node: the screen is the list.
-expect(probe.list_span([node("", "x", "[0,0][1080,2400]")]) == (0, 2400), "the screen as the list")
+# The row's top edge just under the bar is under it; just below the bar, well inside.
+for y, want in [(250, -1), (360, -1), (371, 0)]:
+    nodes = re.findall(r"<node [^>]*>", settings(y))
+    expect(probe.side_of(nodes[2], nodes) == want, f"a row centred at {y}: side {probe.side_of(nodes[2], nodes)}, not {want}")
+# A page with no Back button: rows are tapped from the screen's top.
+expect(probe.list_span([node("", "x", "[0,0][1080,2400]")]) == (0, 2400), "a page without a top bar")
+# A row under the bar that a swipe does not move is not taken where it is (the swipe may have been lost).
+hit, fake = scroll([settings(290), settings(290), settings(290), settings(800), settings(800)])
+expect(isinstance(hit, str) and probe.center(hit)[1] == 800 and fake.swipes == ["down"] * 3,
+       f"a row under the bar a swipe did not move: swipes {fake.swipes}")
 
 # Check for updates: the tap must make the app ask the feed; a tap that missed is made once more.
 OFFER = node("Update available", "to.pubky.maps", "[42,900][1038,1000]")
@@ -259,6 +270,26 @@ def second_tap_asks(fake):
 
 hit, fake = check([settings(1000)] * 4 + [settings(1000, [OFFER])], second_tap_asks)
 expect(isinstance(hit, str) and len(fake.taps) == 2, f"a tap that missed: {len(fake.taps)} taps, got {hit!r}")
+# The feed asked late, after the 45 s wait but while the row is found again: no second tap (it could
+# land on the offer the late answer opens).
+real_ui_nodes, reads = probe.ui_nodes, []
+
+
+def ui_nodes_late():
+    reads.append(1)
+    if len(reads) == 3:  # the first read of the second attempt
+        probe.served.append({"path": "/update-edge.json"})
+    return real_ui_nodes()
+
+
+probe.served.clear()
+probe.ui_nodes = ui_nodes_late
+try:
+    hit, fake = run([settings(1000)] * 4 + [settings(1000, [OFFER])],
+                    lambda: probe.check_for_updates(probe.has("Update available"), "the update offer again"))
+finally:
+    probe.ui_nodes = real_ui_nodes
+expect(isinstance(hit, str) and len(fake.taps) == 1, f"a late feed request: {len(fake.taps)} taps, got {hit!r}")
 err, fake = check([settings(1000)], lambda fake: None)
 expect(isinstance(err, probe.Missing) and "tapped twice, no feed request" in str(err) and "the update offer again" in str(err)
        and len(fake.taps) == 2 and fake.shots == ["missing-the-update-offer-again"],

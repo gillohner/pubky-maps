@@ -313,11 +313,13 @@ Two signed release builds, a tampered feed and a tampered APK refused, and the r
 from inside the app. It starts once the emulator has booted, Android's package service answers and
 `system_server` kept its pid for 30 s (at most 600 s; giving up names what was missing).
 
-It taps a Settings row only once the row is well inside the list (not under the top bar, not by
-the bottom edge) and two reads 1 s apart show it in the same place: a swipe flings the list on, and
-a read taken while it moved sent a tap to where the row had been. After Check for updates it waits
-for the app to ask the feed, taps the row once more when no request came within 45 s, and fails
-the step with "Check for updates tapped twice, no feed request" after a second miss.
+It taps a Settings row only once the row is well inside the list and two reads 1 s apart show it in
+the same place: its top edge below the top bar's Back button (Settings lays its list out behind the
+bar, so the list's own bounds start at the screen's top), its centre above the bottom fifth. A swipe
+flings the list on; a read taken while it moved sent a tap to where the row had been. After Check
+for updates it waits for the app to ask the feed, taps the row once more when no request came within
+45 s (not when a late one came while the row was found again), and fails the step with "Check for
+updates tapped twice, no feed request" after a second miss.
 
 `scripts/ci/update-probe-check.py` checks how the probe reads the screen under an "isn't
 responding" dialog and when a read shows no map, how it scrolls to a row and taps Check for updates,
