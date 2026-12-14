@@ -6,7 +6,8 @@ name: baseline-profile
 #   androidApp/src/directRelease/generated/baselineProfiles/ by hand, as a build never generates them.
 # - measure: cold starts of the shrunk release app (benchmarkRelease) without and with the committed
 #   Baseline Profile (StartupBenchmark); the medians go to the job summary
-#   (scripts/ci/startup_benchmark.py), the results to the artifact `startup-benchmark`.
+#   (scripts/ci/startup_benchmark.py, which fails the job when a start was left out), the results to
+#   the artifact `startup-benchmark`.
 # Run it by hand (Actions > baseline-profile > Run workflow, on any branch) after a change to what the
 # start runs; it also runs on a push that changes baselineprofile/, this workflow, a version or the
 # summary script.
@@ -136,13 +137,17 @@ jobs:
           emulator-options: -no-snapshot-save ${{ env.EMULATOR_OPTIONS }}
           disable-animations: true
           script: ${{ matrix.run }}
+      # The table goes to the summary also when the step fails because a start was left out.
       - name: startup times
+        id: startup
         if: matrix.job == 'measure'
         run: |
-          python3 -I scripts/ci/startup_benchmark.py baselineprofile/build/outputs/connected_android_test_additional_output > startup.md
+          status=0
+          python3 -I scripts/ci/startup_benchmark.py baselineprofile/build/outputs/connected_android_test_additional_output > startup.md || status=$?
           cat startup.md
           { echo "### Cold start on the CI emulator (API 35, software GPU)"; echo; cat startup.md; } >> "$GITHUB_STEP_SUMMARY"
-      - if: matrix.job == 'measure'
+          exit "$status"
+      - if: ${{ !cancelled() && steps.startup.outcome != 'skipped' && matrix.job == 'measure' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: startup-benchmark
