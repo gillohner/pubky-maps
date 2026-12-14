@@ -266,7 +266,7 @@ street_photos_shown() {
     dump=$(dump_ui street-photos) || exit 1
     if street_photos_outage "$dump"; then echo outage; return 0; fi
     xy=$(credits_chip "$dump") || return 1
-    adb shell input tap $xy
+    adb shell input tap $xy  # not tap_to: the chip is found by the start of its label, which names the style's credits; the loop around this tries again
     wait_for "Report a map error" 10 > /dev/null || return 1
     dump=$(dump_ui map-data) || exit 1
     adb shell input keyevent KEYCODE_BACK
