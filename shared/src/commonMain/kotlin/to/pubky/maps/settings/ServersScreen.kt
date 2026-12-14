@@ -15,7 +15,7 @@ private val serviceGroups =
         "Search and places" to listOf(Service.Photon, Service.Pinakes, Service.Overpass, Service.Panoramax),
         "Directions" to listOf(Service.Valhalla, Service.Departures),
         "OpenStreetMap" to listOf(Service.OsmApi),
-        "Pubky" to listOf(Service.Nexus, Service.PkarrRelay, Service.AuthRelay),
+        "Pubky" to listOf(Service.Nexus, Service.PkarrRelay, Service.AuthRelay, Service.Passport),
     )
 
 /** Every service with its server list in short; a tap opens the list. */

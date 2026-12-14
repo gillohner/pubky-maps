@@ -793,6 +793,17 @@ impl PubkyMapsCore {
         self.inner.sign_ins.start(FlowSpec::SignIn, typed_posts)
     }
 
+    /// `start_sign_in_for`, approved by Pubky Passport in the browser instead of Ring: open
+    /// `<passport origin>/authorize#d=<authorization_url(), URL-encoded once>` and
+    /// `await_sign_in()` as for Ring. Its link has no return links (Passport refuses ones that
+    /// are not HTTPS), so `for_passport()` is true and Passport never sends the user back.
+    pub fn start_passport_sign_in(&self, typed_posts: bool) -> Result<Arc<AuthRequest>, CoreError> {
+        let _context = self.handle.enter();
+        self.inner
+            .sign_ins
+            .start(FlowSpec::PassportSignIn, typed_posts)
+    }
+
     /// Starts a sign-up: Ring creates the account on `homeserver` (z-base-32 key), with an
     /// optional signup token, then signs in.
     pub fn start_sign_up(

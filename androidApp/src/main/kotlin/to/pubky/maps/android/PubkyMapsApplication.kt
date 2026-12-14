@@ -28,6 +28,8 @@ import to.pubky.maps.cache.SqlNotPlacePages
 import to.pubky.maps.config.InMemoryServerConfigRepository
 import to.pubky.maps.config.RUN_SETTINGS_WAIT
 import to.pubky.maps.config.ServerConfigRepository
+import to.pubky.maps.config.ServerDefaults
+import to.pubky.maps.config.Service
 import to.pubky.maps.config.SettingsRepository
 import to.pubky.maps.config.androidSettingsRepository
 import to.pubky.maps.links.CoreMapLinks
@@ -250,10 +252,19 @@ class PubkyMapsApplication : Application() {
         val cacheDriver = accountCacheDriver(this)
         val webPages = androidWebPagePlaces(SqlNotPlacePages(cacheDriver)) { places.data }
         account =
-            startAccount(this, scope, serviceHealth, core, cacheDriver, webPages) {
+            startAccount(
+                context = this,
+                scope = scope,
+                health = serviceHealth,
+                core = core,
+                driver = cacheDriver,
+                webPages = webPages,
                 // Not read yet: off, so the sign-in asks for what it asked for before typed posts.
-                settingsRepository.settings.value?.typedPosts == true
-            }
+                typedPosts = { settingsRepository.settings.value?.typedPosts == true },
+                passportOrigin = {
+                    (settingsRepository.settings.value?.servers ?: ServerDefaults.lists)[Service.Passport].first().url
+                },
+            )
         writes =
             androidWriteController(
                 context = this,

@@ -7,7 +7,7 @@ opens in, the theme, offline maps, and information about the app.
 
 | Setting | What it does | Details |
 | --- | --- | --- |
-| Account | Sign in with Pubky Ring, see your Profile, Tags and Bookmarks, sign out | [Pubky social](pubky-social.md#the-account-page) |
+| Account | Sign in with Pubky Ring or Pubky Passport, see your Profile, Tags and Bookmarks, sign out | [Pubky social](pubky-social.md#the-account-page) |
 | Server lists | Add, remove, reorder and reset the servers of each service | [Server lists](#server-lists) |
 | What is stored online | Choose where Bookmarks, Collections and photo locations go | [Privacy](privacy.md#what-is-stored-online) |
 | Privacy → Clear search history | Delete recent searches | [Search](search.md#recent-searches) |
@@ -42,6 +42,7 @@ Every service has an ordered list of servers:
 - Departures (Transport API)
 - Pkarr relays
 - sign-in relay
+- Pubky Passport (the web page that approves a sign-in without Ring)
 
 You can add, remove, reorder and reset them. A server you add to the Places (Pinakes) list is
 asked for its `/v1/info` first, with the search timeouts (5 s to connect, 8 s in all), while the
@@ -66,6 +67,7 @@ do not fit on one line), and on a list page the server has the badge under its a
 | --- | --- | --- |
 | Map | map styles | In order; the next style takes over when one fails to load |
 | Sign-in | Pkarr relays, sign-in relay | From the next start after a change |
+| Sign-in with Pubky Passport | Pubky Passport | Only the first address opens, read at each tap; it is a page in the browser, so the app cannot see it fail, and each address keeps its own identities |
 | Opening a map link | Pinakes | In order |
 | Search | Photon, Pinakes | The next server takes over on an error, a timeout or "too many requests" |
 | Place pages, the map's Pubky places | Pinakes, Nexus | The same way |

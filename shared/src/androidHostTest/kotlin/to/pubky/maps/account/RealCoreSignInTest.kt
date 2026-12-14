@@ -62,6 +62,20 @@ class RealCoreSignInTest {
     }
 
     @Test
+    fun aPassportLinkHasNoReturnLinksAndStaysPassportsAfterAResume() {
+        val link = realCore().startSignIn(typedPosts = false, signer = Signer.PubkyPassport)
+
+        assertEquals(Signer.PubkyPassport, link.signer)
+        assertTrue(link.url.startsWith("pubkyauth://signin_grant?"), "a grant link, which Passport approves")
+        // Passport refuses return links that are not HTTPS; the app's are pubkymaps:// links.
+        for (outcome in listOf("success", "error", "cancel")) assertNull(query(link.url, "x-$outcome"), outcome)
+        assertEquals("Pubky Maps", query(link.url, "x-source"))
+        assertEquals("pubky.maps", query(link.url, "cid"))
+        assertEquals(Signer.PubkyPassport, realCore().resumeSignIn(link.pendingState).signer)
+        assertEquals(Signer.PubkyRing, realCore().startSignIn(typedPosts = false).signer)
+    }
+
+    @Test
     fun theSwitchOffAsksForTheSocialSetAndOnAddsOnlyTheTypedPostsFolder() {
         val social =
             "/pub/social/v1/tags/:rw,/pub/social/v1/posts/:rw,/pub/social/v1/files/:rw," +

@@ -12,6 +12,7 @@ import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import to.pubky.maps.account.AccountScreen
 import to.pubky.maps.account.AccountState
+import to.pubky.maps.account.Signer
 import to.pubky.maps.ui.PubkyMapsTheme
 
 private const val PHONE_LIGHT = "w412dp-h915dp-notnight-mdpi"
@@ -104,6 +105,24 @@ class SignInScreenshotTest {
     @Config(qualifiers = PHONE_LIGHT)
     fun relayChangedPhoneLight() =
         capture("sign-in-relay-changed-phone-light") { SignIn(signingIn.copy(relayChanged = true), ringOnThisPhone = true) }
+
+    private val passport = AccountState.SigningIn(link.substringBefore("&x-success"), signer = Signer.PubkyPassport)
+
+    @Test
+    @Config(qualifiers = PHONE_LIGHT)
+    fun passportPhoneLight() = capture("sign-in-passport-phone-light") { SignIn(passport, ringOnThisPhone = false) }
+
+    @Test
+    @Config(qualifiers = PHONE_DARK)
+    fun passportPhoneDark() = capture("sign-in-passport-phone-dark") { SignIn(passport, ringOnThisPhone = false) }
+
+    @Test
+    @Config(qualifiers = TABLET_LIGHT)
+    fun passportTabletLight() = capture("sign-in-passport-tablet-light") { SignIn(passport, ringOnThisPhone = false) }
+
+    @Test
+    @Config(qualifiers = TABLET_DARK)
+    fun passportTabletDark() = capture("sign-in-passport-tablet-dark") { SignIn(passport, ringOnThisPhone = false) }
 
     @Test
     @Config(qualifiers = PHONE_LIGHT)

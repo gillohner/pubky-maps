@@ -113,6 +113,9 @@ object ServerDefaults {
                     ),
                 // The Pubky SDK's default sign-in relay (DEFAULT_HTTP_RELAY_INBOX).
                 Service.AuthRelay to listOf(ServerEntry("Pubky HTTP relay", "https://httprelay.pubky.app/inbox")),
+                // Pubky Passport's production page (pubky/pubky-passport); its staging page,
+                // passport.staging.pubky.app, keeps other identities, so it is not a fallback.
+                Service.Passport to listOf(ServerEntry("Pubky Passport", "https://passport.pubky.app")),
                 // A Nexus fork that also indexes typed posts (experimental; their kind, author and place,
                 // never what they say), beside the development Nexus on the same staging homeserver.
                 Service.ExperimentalNexus to

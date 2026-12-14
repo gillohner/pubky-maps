@@ -68,19 +68,36 @@ class FakePubkyCore : PubkyCore {
      */
     internal var jobEndHold: JobEndHold? = null
 
-    fun link(n: Int) = SignInLink(url = "pubkyauth://signin_grant?flow=$n&secret=s$n", nonce = "nonce$n", pendingState = "state$n")
+    /** Flow [n]'s link; a Passport flow's state says so, as the core's saved state does. */
+    fun link(
+        n: Int,
+        signer: Signer = Signer.PubkyRing,
+    ) = SignInLink(
+        url = "pubkyauth://signin_grant?flow=$n&secret=s$n",
+        nonce = "nonce$n",
+        pendingState = if (signer == Signer.PubkyPassport) "state$n-passport" else "state$n",
+        signer = signer,
+    )
 
     /** What each sign-in was started with: typed posts' folder asked for or not. */
     val signInsTypedPosts = mutableListOf<Boolean>()
 
-    override fun startSignIn(typedPosts: Boolean): SignInLink {
+    /** What approves each sign-in started. */
+    val signInsSigners = mutableListOf<Signer>()
+
+    override fun startSignIn(
+        typedPosts: Boolean,
+        signer: Signer,
+    ): SignInLink {
         signInsTypedPosts += typedPosts
-        return link(++flows).also { current = it }
+        signInsSigners += signer
+        return link(++flows, signer).also { current = it }
     }
 
     override fun resumeSignIn(pendingState: String): SignInLink {
-        val n = pendingState.removePrefix("state").toIntOrNull() ?: throw CoreFailure.Other("bad state")
-        return link(n).also { current = it }
+        val n = pendingState.removePrefix("state").substringBefore("-").toIntOrNull() ?: throw CoreFailure.Other("bad state")
+        val signer = if (pendingState.endsWith("-passport")) Signer.PubkyPassport else Signer.PubkyRing
+        return link(n, signer).also { current = it }
     }
 
     override suspend fun awaitSignIn(): SignInStep {

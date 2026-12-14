@@ -36,7 +36,7 @@ These shape most of the design:
 
 ## The Rust core
 
-The core (`core/`) does the Pubky work: sign-in with Pubky Ring, the homeserver, and the social
+The core (`core/`) does the Pubky work: sign-in with Pubky Ring or Pubky Passport, the homeserver, and the social
 objects (Tags, Posts, photos, Collections, Bookmarks). Map links are read and built by
 `core/map-links`, exposed through the core.
 
@@ -58,7 +58,10 @@ For the core's API, its build scripts and its advisory check, see
 ## Sign-in and the session
 
 1. The app opens Ring's `pubkyauth://` link, or shows it as a QR code when Ring is on another device.
-2. Ring sends the user back with `pubkymaps://auth/…`.
+   For Pubky Passport it opens Passport's `/authorize` page with the link in its fragment, in a
+   Custom Tab of the browser.
+2. Ring sends the user back with `pubkymaps://auth/…`; Passport sends nobody back (its link has no
+   return links), and both approvals arrive through the sign-in relay.
 3. A running sign-in and the session are stored encrypted with an Android Keystore key, never in a
    backup (`SecretStore`).
 4. When the homeserver cannot be reached, the app stays signed in, shows the cached data and says so

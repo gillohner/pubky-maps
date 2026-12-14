@@ -53,6 +53,12 @@ class ServerConfigTest {
     }
 
     @Test
+    fun passportOpensItsProductionPageAlone() {
+        // Staging keeps other identities, so it is no fallback of the production page.
+        assertEquals(listOf("https://passport.pubky.app"), defaults[Service.Passport].map { it.url })
+    }
+
+    @Test
     fun allAttributionListsEachCreditOnce() {
         val credits = defaults.allAttribution()
 
@@ -81,7 +87,7 @@ class ServerConfigTest {
         )
         assertEquals("Nexus (typed posts, experimental)", defaults[Service.ExperimentalNexus].single().name)
         assertEquals(Service.entries - Service.ExperimentalNexus, Service.listed)
-        assertEquals(13, Service.listed.size, "Server lists counts the lists it always did, and Offline regions")
+        assertEquals(14, Service.listed.size, "Server lists counts the lists it always did, Offline regions and Pubky Passport")
     }
 
     @Test

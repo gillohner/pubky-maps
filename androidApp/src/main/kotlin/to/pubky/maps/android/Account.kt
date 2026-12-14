@@ -27,7 +27,8 @@ private const val SECRETS_KEY_ALIAS = "pubky-maps-secrets"
  * phone in a backup), and the process's shared Rust [core], built off the main thread when the
  * account first needs it (a stored session or running sign-in at start, the Account page, a sign-in),
  * with the cache in [driver] ([accountCacheDriver]). A refresh
- * leaves out the bookmarks and tags of web pages that [webPages] says are not places.
+ * leaves out the bookmarks and tags of web pages that [webPages] says are not places. Pubky Passport
+ * opens on [passportOrigin], read at each open.
  */
 internal fun startAccount(
     context: Context,
@@ -37,6 +38,7 @@ internal fun startAccount(
     driver: SqlDriver,
     webPages: WebPagePlaces,
     typedPosts: () -> Boolean,
+    passportOrigin: () -> String,
 ): AccountUi {
     val key by lazy { androidKeystoreKey(SECRETS_KEY_ALIAS) }
     val secrets = EncryptedFileSecretStore(File(context.noBackupFilesDir, "secrets"), { key }, Dispatchers.IO)
@@ -54,7 +56,7 @@ internal fun startAccount(
             typedPosts = typedPosts,
         )
     controller.start(prepare = { importCiFixture(context, secrets, cache) })
-    return AccountUi(controller, AndroidPubkyRing(context), health)
+    return AccountUi(controller, AndroidPubkyRing(context), health, passportOrigin)
 }
 
 /**

@@ -53,6 +53,13 @@ enum class Service(
     AuthRelay("auth_relay"),
 
     /**
+     * Pubky Passport, the web signer a sign-in can be approved in instead of Pubky Ring. A web page
+     * the browser opens, not a server the app talks to: only the first address of the list opens,
+     * since the pubky Passport holds lives in that address's browser storage.
+     */
+    Passport("passport"),
+
+    /**
      * The Nexus fork that indexes typed posts (experimental). Asked only while Settings > Experimental >
      * "Typed posts (experimental)" is on, and listed only on that page, not under Server lists.
      */

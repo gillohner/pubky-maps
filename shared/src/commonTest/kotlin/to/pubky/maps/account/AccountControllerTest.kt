@@ -783,6 +783,39 @@ class AccountControllerTest {
         }
 
     @Test
+    fun aPassportSignInIsStartedForPassportAndStaysOneOnANewRelayAndAfterARestart() =
+        runTest {
+            val first = controller()
+            first.start()
+            first.onForeground()
+            val link = async { first.signIn(Signer.PubkyPassport) }
+            runCurrent()
+
+            assertEquals(core.link(1, Signer.PubkyPassport).url, link.await())
+            assertEquals(listOf(Signer.PubkyPassport), core.signInsSigners)
+            assertEquals(AccountState.SigningIn(core.link(1).url, signer = Signer.PubkyPassport), first.state.value)
+            assertEquals(1, core.awaiting, "waits on the relay as for Ring")
+            // A Ring sign-in started meanwhile does not get Passport's link (Passport's has no return links).
+            val ring = async { first.signIn() }
+            runCurrent()
+            assertNull(ring.await())
+            assertEquals(listOf(Signer.PubkyPassport), core.signInsSigners, "no second sign-in started")
+
+            core.signInSteps.trySend(Result.success(SignInStep.RelayChanged(core.link(7, Signer.PubkyPassport))))
+            runCurrent()
+            assertEquals(
+                AccountState.SigningIn(core.link(7).url, relayChanged = true, signer = Signer.PubkyPassport),
+                first.state.value,
+            )
+
+            // A new process picks it up as Passport's from the stored state.
+            val second = controller { FakePubkyCore() }
+            second.start()
+            runCurrent()
+            assertEquals(Signer.PubkyPassport, (second.state.value as AccountState.SigningIn).signer)
+        }
+
+    @Test
     fun aKilledProcessContinuesTheSignInFromItsStoredState() =
         runTest {
             val first = controller()

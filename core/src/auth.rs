@@ -90,6 +90,18 @@ pub(crate) fn x_callback(nonce: &str) -> XCallbackParams {
     }
 }
 
+/// The app's name alone, without return links: Pubky Passport refuses a request whose return
+/// links are not HTTPS links of one origin, and the app's are `pubkymaps://` links. Without them
+/// Passport shows its own "Authorization complete" and the user comes back by hand.
+pub(crate) fn x_source_only() -> XCallbackParams {
+    XCallbackParams {
+        x_source: Some(CALLBACK_SOURCE.into()),
+        x_success: None,
+        x_error: None,
+        x_cancel: None,
+    }
+}
+
 /// What Ring reported when it sent the user back to the app.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
 pub enum AuthCallback {
@@ -135,12 +147,14 @@ pub enum AuthFlowType {
 }
 
 /// A running sign-in. Show `authorization_url()` as a QR code or open it (Ring handles
-/// `pubkyauth://`), keep `pending_state()` in secure storage until the flow ends.
+/// `pubkyauth://`; a Passport sign-in opens it in Passport's `/authorize` page), keep
+/// `pending_state()` in secure storage until the flow ends.
 #[derive(uniffi::Object)]
 pub struct AuthRequest {
     url: Zeroizing<String>,
     nonce: String,
     flow_type: AuthFlowType,
+    passport: bool,
     state: Arc<SecretValue>,
 }
 
@@ -148,13 +162,14 @@ impl AuthRequest {
     pub(crate) fn new(
         url: String,
         nonce: String,
-        flow_type: AuthFlowType,
+        spec: &FlowSpec,
         state: Arc<SecretValue>,
     ) -> Arc<Self> {
         Arc::new(Self {
             url: Zeroizing::new(url),
             nonce,
-            flow_type,
+            flow_type: spec.flow_type(),
+            passport: spec.passport(),
             state,
         })
     }
@@ -177,6 +192,12 @@ impl AuthRequest {
         self.flow_type
     }
 
+    /// Whether Pubky Passport approves this sign-in: its link has no return links, so it is
+    /// opened in Passport, not in Ring, and no return link ends it.
+    pub fn for_passport(&self) -> bool {
+        self.passport
+    }
+
     /// State to resume this flow after a process kill (`resume_sign_in`). Holds the flow's
     /// private key: keep it in secure storage only while the flow runs, delete it after.
     pub fn pending_state(&self) -> Arc<SecretValue> {
@@ -190,6 +211,7 @@ impl std::fmt::Debug for AuthRequest {
             .field("url", &"<redacted>")
             .field("nonce", &self.nonce)
             .field("flow_type", &self.flow_type)
+            .field("passport", &self.passport)
             .field("state", &self.state)
             .finish()
     }
@@ -203,6 +225,8 @@ pub const SIGN_IN_DEADLINE_SECS: u64 = 10 * 60;
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) enum FlowSpec {
     SignIn,
+    /// A sign-in that Pubky Passport approves in the browser: its link has no return links.
+    PassportSignIn,
     SignUp {
         /// Homeserver key, z-base-32.
         homeserver: String,
@@ -213,14 +237,28 @@ pub(crate) enum FlowSpec {
 impl FlowSpec {
     pub fn flow_type(&self) -> AuthFlowType {
         match self {
-            Self::SignIn => AuthFlowType::SignIn,
+            Self::SignIn | Self::PassportSignIn => AuthFlowType::SignIn,
             Self::SignUp { .. } => AuthFlowType::SignUp,
+        }
+    }
+
+    pub fn passport(&self) -> bool {
+        matches!(self, Self::PassportSignIn)
+    }
+
+    /// What the link says besides the request: the app's name, and the return links Ring
+    /// opens unless Passport approves.
+    pub fn x_callback(&self, nonce: &str) -> XCallbackParams {
+        if self.passport() {
+            x_source_only()
+        } else {
+            x_callback(nonce)
         }
     }
 
     pub fn kind(&self) -> Result<AuthFlowKind, CoreError> {
         match self {
-            Self::SignIn => Ok(AuthFlowKind::signin()),
+            Self::SignIn | Self::PassportSignIn => Ok(AuthFlowKind::signin()),
             Self::SignUp {
                 homeserver,
                 signup_token,
@@ -479,7 +517,7 @@ mod tests {
         let request = AuthRequest::new(
             "pubkyauth://signin_grant?secret=abc".into(),
             "n1".into(),
-            AuthFlowType::SignIn,
+            &FlowSpec::SignIn,
             saved,
         );
         let shown = format!("{request:?}");

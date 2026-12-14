@@ -56,10 +56,17 @@ suspend fun createUniffiPubkyCore(core: suspend () -> PubkyMapsCore): PubkyCore 
 class UniffiPubkyCore(
     private val core: PubkyMapsCore,
 ) : PubkyCore {
-    override fun startSignIn(typedPosts: Boolean): SignInLink =
+    override fun startSignIn(
+        typedPosts: Boolean,
+        signer: Signer,
+    ): SignInLink =
         mapped {
-            // Off: the call of before typed posts existed, so the request is the same as then.
-            (if (typedPosts) core.startSignInFor(true) else core.startSignIn()).toLink()
+            when (signer) {
+                // Off: the call of before typed posts existed, so the request is the same as then.
+                Signer.PubkyRing -> if (typedPosts) core.startSignInFor(true) else core.startSignIn()
+
+                Signer.PubkyPassport -> core.startPassportSignIn(typedPosts)
+            }.toLink()
         }
 
     override fun resumeSignIn(pendingState: String): SignInLink =
@@ -146,6 +153,7 @@ private fun AuthRequest.toLink(): SignInLink =
             url = request.authorizationUrl(),
             nonce = request.callbackNonce(),
             pendingState = request.pendingState().use { it.expose() },
+            signer = if (request.forPassport()) Signer.PubkyPassport else Signer.PubkyRing,
         )
     }
 
