@@ -11,7 +11,7 @@ import to.pubky.maps.config.SynonymHosts
 
 private val serviceGroups =
     listOf(
-        "Map" to listOf(Service.MapStyleLight, Service.MapStyleDark),
+        "Map" to listOf(Service.MapStyleLight, Service.MapStyleDark, Service.Regions),
         "Search and places" to listOf(Service.Photon, Service.Pinakes, Service.Overpass, Service.Panoramax),
         "Directions" to listOf(Service.Valhalla, Service.Departures),
         "OpenStreetMap" to listOf(Service.OsmApi),

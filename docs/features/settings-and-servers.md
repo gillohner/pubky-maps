@@ -13,7 +13,7 @@ opens in, the theme, offline maps, and information about the app.
 | Privacy → Clear search history | Delete recent searches | [Search](search.md#recent-searches) |
 | Open in other apps | Choose which apps the Open in menu lists | [Open in other apps](#open-in-other-apps) |
 | Display → Theme | Same as the phone, Light or Dark | [Display](#display) |
-| Offline maps | Download and manage areas | [Offline maps](offline.md) |
+| Offline maps | Download and manage regions and custom areas | [Offline maps](offline.md) |
 | Notes waiting | Map notes not sent yet (shown only while some wait) | [Report a map problem](map-notes.md#notes-waiting-in-settings) |
 | About | Version, updates, licence, source code, open-source licences | [About](#about) |
 | Experimental | Typed posts (experimental), off by default, and the Experimental Nexus server list | [Typed posts](typed-posts.md) |
@@ -30,6 +30,7 @@ version sits at the end of its name's line in the column, not at the screen's fa
 Every service has an ordered list of servers:
 
 - map styles
+- Offline regions (the signed list of regions to download)
 - Photon
 - Pinakes
 - Nexus
@@ -68,6 +69,7 @@ do not fit on one line), and on a list page the server has the badge under its a
 | Search | Photon, Pinakes | The next server takes over on an error, a timeout or "too many requests" |
 | Place pages, the map's Pubky places | Pinakes, Nexus | The same way |
 | Offline areas' place details | Overpass | The same way |
+| Offline regions | Offline regions | Every server is asked; the newest signed list wins. A region's files are asked for beside each address first (a mirror), then where the list names them |
 | Directions | Valhalla | The same way |
 | Map notes | OpenStreetMap API | The same way |
 | A place page's street-level photos | Panoramax | The same way |

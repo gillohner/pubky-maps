@@ -39,6 +39,13 @@ val updatePublicKey =
             .trim()
 val updateProbe = providers.gradleProperty("pubkymaps.updateProbe").orNull == "true"
 
+// The keys the list of offline regions may be signed with, in both flavours: the release key (the
+// pipeline's lists are signed with it, like the update feed), and for dev builds also the dev key.
+// Debug builds add the dev key too (below), never a release build of the edge or stable channel.
+val releaseFeedKey = rootProject.file("release/update-feed-key.pub").readText().trim()
+val devFeedKey = rootProject.file("release/update-feed-key-dev.pub").readText().trim()
+val regionKeys = if (updateChannel == "dev") "$releaseFeedKey,$devFeedKey" else releaseFeedKey
+
 android {
     namespace = "to.pubky.maps"
     compileSdk =
@@ -61,6 +68,7 @@ android {
         // The ABIs the Rust core is built for (scripts/build-android.sh): 64-bit phones, and x86_64
         // for emulators. MapLibre ships these too.
         ndk { abiFilters += listOf("arm64-v8a", "x86_64") }
+        buildConfigField("String", "REGIONS_PUBLIC_KEYS", "\"$regionKeys\"")
     }
 
     buildFeatures {
@@ -84,6 +92,9 @@ android {
     }
 
     buildTypes {
+        debug {
+            buildConfigField("String", "REGIONS_PUBLIC_KEYS", "\"$releaseFeedKey,$devFeedKey\"")
+        }
         // R8 shrinks and optimises release builds. They are left unsigned here and signed by
         // scripts/release/sign.sh, so no signing key ever reaches Gradle.
         release {
@@ -469,7 +480,8 @@ dependencies {
     implementation(libs.androidx.profileinstaller)
     baselineProfile(project(":baselineprofile"))
     runtimeOnly(libs.maplibre.compose.runtime.opengl.android)
-    "directImplementation"(libs.bouncycastle.prov)
+    // Ed25519 for the signed list of offline regions (both flavours) and the update feed (direct).
+    implementation(libs.bouncycastle.prov)
     "directImplementation"(libs.kotlinx.coroutines.android)
 
     testImplementation(libs.junit)

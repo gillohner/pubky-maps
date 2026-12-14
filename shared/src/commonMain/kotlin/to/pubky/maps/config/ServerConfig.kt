@@ -35,6 +35,12 @@ enum class Service(
 ) {
     MapStyleLight("map_style_light"),
     MapStyleDark("map_style_dark"),
+
+    /**
+     * The signed list of the regions that can be downloaded (`regions.json`). Every address of the
+     * list is a mirror: a region's files are asked for beside it first, then where the list says.
+     */
+    Regions("regions"),
     Photon("photon"),
     Pinakes("pinakes"),
     Nexus("nexus"),

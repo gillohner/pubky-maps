@@ -100,6 +100,13 @@ class UpdateFeedTest {
     }
 
     @Test
+    fun refusesADocumentThatNamesAType() {
+        // The list of offline regions is signed with the same key and names its type: it is never an update.
+        val typed = goodFeed.with("type", JsonPrimitive("pubky-maps-regions")).toString()
+        assertEquals(FeedReadResult.Invalid(FeedProblem.Unreadable), read(signedFile(typed)))
+    }
+
+    @Test
     fun refusesAChangedFeed() {
         val signature = fakeSign(key, goodFeed.toString().encodeToByteArray())
         val changed = goodFeed.with("versionCode", JsonPrimitive(1_000_013)).toString()

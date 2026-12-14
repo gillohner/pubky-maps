@@ -1,4 +1,4 @@
-package to.pubky.maps.android.update
+package to.pubky.maps.android.crypto
 
 import org.bouncycastle.crypto.params.Ed25519PublicKeyParameters
 import org.bouncycastle.crypto.signers.Ed25519Signer

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Offline maps on a running emulator, against two tiny map styles served on the runner
 # (scripts/ci/offline_fixture_server.py through adb reverse; no public network): Settings > Offline
-# maps > Download an area opens the area picker on the map; Download fetches the area in the light
+# maps > Custom area opens the area picker on the map; Download fetches the area in the light
 # and the dark style until the list says Ready under the name of the town the map labels in it, with
 # the app's User-Agent, never more than 4 tile requests at once and no tile twice. Then the server
 # moves its tiles to a new release and the app, started far from the area, updates the area by
@@ -95,7 +95,7 @@ open_offline_maps() {
     local xy
     xy=$(wait_for "Settings" 30) || fail "no Settings button on the map"
     xy=$(tap_to "$xy" "Settings" "Offline maps" 15) || fail "Settings did not open (no Offline maps)"
-    tap_to "$xy" "Offline maps" "Download an area" 15 > /dev/null || fail "Offline maps did not open (no Download an area)"
+    tap_to "$xy" "Offline maps" "Custom area" 15 > /dev/null || fail "Offline maps did not open (no Custom area)"
 }
 
 # Waits up to $2 seconds until the list says the area is Ready.
@@ -114,8 +114,8 @@ zurich="47.3769,8.5417?z=16"
 open_at "$zurich"
 
 open_offline_maps
-xy=$(wait_for "Download an area" 15) || fail "no Download an area on the Offline maps page"
-tap_to "$xy" "Download an area" "The map in the frame, light and dark, to use without a connection." 30 > /dev/null ||
+xy=$(wait_for "Custom area" 15) || fail "no Custom area on the Offline maps page"
+tap_to "$xy" "Custom area" "The map in the frame, light and dark, to use without a connection." 30 > /dev/null ||
     fail "the area picker does not offer the area on screen"
 screenshot picker
 check_alive "area picker"
@@ -126,7 +126,8 @@ sleep 2
 : > "$log"
 adb shell input tap $xy  # not tap_to: a second tap would start a second download
 
-wait_for "On this phone" 15 > /dev/null || fail "Download did not open the Offline maps page"
+# The area is listed under Custom areas, apart from the regions.
+wait_for "Custom areas" 15 > /dev/null || fail "Download did not open the Offline maps page"
 wait_ready offline-list 120 || fail "the offline map did not finish downloading"
 # Named after the town the map labels in the frame, not its coordinates.
 wait_for "Fixture Town" 5 > /dev/null || fail "the offline map is not named after the town in its area"
@@ -359,7 +360,7 @@ PY
 adb shell input tap $xy  # not tap_to: the row is found by the start of its label, which tap_to cannot find again
 xy=$(wait_for "Delete" 5) || fail "no confirmation to delete"
 adb shell input tap $xy  # not tap_to: it deletes
-wait_for "No offline maps yet." 20 > /dev/null || fail "the offline map was not deleted"
+wait_for "No regions on this phone yet." 20 > /dev/null || fail "the offline map was not deleted"
 check_alive "offline map deleted"
 
 # This also fails on a leaked activity of ours, counted by the theme switches above.

@@ -59,8 +59,11 @@ import kotlin.time.Instant
  *
  * A request for one of the map files kept on the phone ([local]) is answered from them and never
  * reaches the network. MapLibre keeps what a provider answers in its map cache, so each answer is
- * marked as expired and to be checked again first: the next request for it comes here again, and a
- * pack replaced by a newer one is not hidden by the cache's copy of the old one's tiles.
+ * marked as expired: the next request for it comes here again, and a pack replaced by a newer one is
+ * not hidden by the cache's copy of the old one's tiles. A file is also marked `must-revalidate`, so
+ * MapLibre never draws the cache's copy before this answers; an empty tile cannot be
+ * (maplibre-compose's `NoContent` has no such flag), so for a moment the cache's empty copy may draw
+ * where a newly downloaded pack has a tile, until this answers with it.
  */
 class OfflineMapResources(
     createClient: () -> HttpClient,

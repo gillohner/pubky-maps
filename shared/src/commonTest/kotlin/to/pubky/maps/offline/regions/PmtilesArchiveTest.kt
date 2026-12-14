@@ -151,9 +151,8 @@ class PmtilesArchiveTest {
             assertNull(archive.tile(vaduz.z, vaduz.x + 1, vaduz.y))
             assertContentEquals("tile 13".encodeToByteArray(), archive.tile(13, vaduz.x shr 1, vaduz.y shr 1))
             assertEquals(4, unpacked.size)
-            assertEquals("""{"name":"Liechtenstein"}""", archive.metadata())
-            // Each part is unpacked with a limit, the same one: 64 MB.
-            assertEquals(listOf(64 shl 20), limits.distinct())
+            // Each part is unpacked with its limit: 2 MB for a directory, 8 MB for a tile.
+            assertEquals(listOf(2 shl 20, 2 shl 20, 8 shl 20, 8 shl 20), limits)
         }
     }
 

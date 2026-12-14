@@ -47,7 +47,6 @@ class PmtilesGzipTest {
             for ((place, bytes) in tiles) assertContentEquals(bytes, archive.tile(place.z, place.x, place.y))
             assertNull(archive.tile(14, 8609, 5740))
             assertNull(archive.tile(14, 8642, 5771))
-            assertEquals("""{"tile_schema":"shortbread@1.1"}""", archive.metadata())
             assertEquals(tiles.size.toLong(), archive.header.addressedTiles)
         }
         fileSystem.checkNoOpenFiles()

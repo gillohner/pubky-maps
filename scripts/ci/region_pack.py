@@ -30,6 +30,7 @@ Usage: region_pack.py <work dir> <out dir> [region id, default liechtenstein]
 Writes <out dir>/region-probe/ and <out dir>/region-probe.json (the pack's sizes, tiles and bounds).
 region-pack-check.py checks the style variants and the polygon handling.
 """
+import gzip
 import hashlib
 import json
 import math
@@ -49,6 +50,12 @@ PHONE_FOLDER = "/data/user/0/to.pubky.maps/files/region-probe"
 PLANET = "https://download.versatiles.org/{tileset}/{tileset}.versatiles"
 TILES = re.compile(r"https://tiles\.versatiles\.org/tiles/([a-z0-9-]+)/\{z\}/\{x\}/\{y\}")
 GEOFABRIK_INDEX = "https://download.geofabrik.de/index-v1.json"
+# The same polygons as the region packs' pipeline publishes them (Geofabrik's, unchanged), pinned:
+# taken when a runner cannot reach download.geofabrik.de, which happens for hours at a time.
+BOUNDARIES = (
+    "https://github.com/gillohner/pubky-maps-regions/releases/download/2026-12-13-europe/boundaries-europe.geojson.gz",
+    "2dbbe5b8c36a00bf966995278e0087a99c8bb54ed59a72b65e644957055a9565",
+)
 STYLE = "https://tiles.versatiles.org/assets/styles/colorful/style.json"
 SPRITES = "https://tiles.versatiles.org/assets/sprites/"
 SPRITE_FILES = ("base.json", "base.png", "base@2x.json", "base@2x.png")
@@ -74,16 +81,16 @@ DOWNLOADS = {
 }
 
 
-def fetch(url: str, to: Path, sha256: str | None = None) -> Path:
-    """Downloads url to the file, up to 4 tries; with sha256, a file that differs is refused."""
-    for attempt in range(4):
+def fetch(url: str, to: Path, sha256: str | None = None, tries: int = 4) -> Path:
+    """Downloads url to the file, up to `tries` tries; with sha256, a file that differs is refused."""
+    for attempt in range(tries):
         try:
             request = urllib.request.Request(url, headers={"User-Agent": AGENT})
             with urllib.request.urlopen(request, timeout=120) as response, to.open("wb") as out:
                 shutil.copyfileobj(response, out)
             break
         except OSError as error:
-            if attempt == 3:
+            if attempt == tries - 1:
                 sys.exit(f"region_pack: could not download {url}: {error}")
             time.sleep(5 * (attempt + 1))
     if sha256 is not None:
@@ -216,7 +223,12 @@ def main() -> None:
     versatiles = unpacked("versatiles", work) / "versatiles"
     pmtiles = unpacked("pmtiles", work) / "pmtiles"
 
-    index = json.loads(fetch(GEOFABRIK_INDEX, work / "index-v1.json").read_text(encoding="utf-8"))
+    try:
+        index = json.loads(fetch(GEOFABRIK_INDEX, work / "index-v1.json", tries=2).read_text(encoding="utf-8"))
+    except SystemExit as error:
+        print(f"{error}; taking the polygon from the region packs' pinned boundaries file", file=sys.stderr)
+        boundaries = fetch(BOUNDARIES[0], work / "boundaries.geojson.gz", BOUNDARIES[1])
+        index = json.loads(gzip.decompress(boundaries.read_bytes()))
     feature = region_of(index, region)
     polygon = work / f"{region}.geojson"
     polygon.write_text(json.dumps(feature), encoding="utf-8")

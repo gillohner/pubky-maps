@@ -85,6 +85,7 @@ in an Android backup.
 | `offline-places.db` | The offline place index and the OSM details of offline areas | Kept |
 | `offline-pubky-places.db` | Pubky places of offline areas and their Tags from Nexus | Kept |
 | `note-outbox.db` | Map notes waiting to be sent | Kept |
+| `regions/` | The signed list of offline regions as fetched (`manifest.json`), when it was last fetched, the regions on the phone and their downloads (`regions.json`), the region packs and the parts being downloaded | Kept |
 | `typed-posts.json` | The app index of [typed posts](features/typed-posts.md#where-they-come-from) (experimental): yours and those of the people you follow | Deleted |
 | `open-track.txt` | The GPX file of the track shown, under a line with its name, until the track is closed | Kept |
 
@@ -94,6 +95,8 @@ Other files:
 - `shared/` (in `cacheDir`): files the app shared (a route's GPX, the Bookmarked places', a collection's, an opened track's), lent to the app picked through
   `SharedFileProvider`; those over a day old are deleted at the next share.
 - SharedPreferences `updates` (`direct` flavour): a found update's signed feed file.
+- `regions/` in the app's folder on an SD card (`getExternalFilesDirs`): the packs of regions the
+  user chose to keep there.
 
 ## Settings
 
@@ -116,6 +119,11 @@ Server addresses are ordered lists.
 - A part that is missing because every server of its list failed goes into `ServiceHealth`, and
   the map names it in its status line at the top.
 - The update feeds are fixed per build and not part of the user's settings.
+- The Offline regions list holds signed lists (`regions.json`): every server is asked and the newest
+  list signed with the build's key wins (`offline/regions/RegionCatalog.kt`). Both flavours check the
+  signature with Bouncy Castle's Ed25519 (`androidApp/src/main/.../crypto/Ed25519Verifier.kt`); the
+  keys are the update feed's (`BuildConfig.REGIONS_PUBLIC_KEYS`: the release key, and in debug and
+  dev builds also the dev key).
 
 Which feature uses which list: [Settings and servers](features/settings-and-servers.md#server-lists).
 The Experimental Nexus list (`Service.ExperimentalNexus`, [typed posts](features/typed-posts.md)) is
@@ -131,6 +139,10 @@ edited on Settings → Experimental and left out of Server lists (`Service.liste
   files on the phone (`offline/LocalMapFiles.kt`) without the network; region packs are read by
   `offline/regions/PmtilesArchive.kt`. Today only the debug build has such files, for the
   [region-pack emulator test](development.md#region-pack-scriptsciemulator-region-packsh).
+- Region downloads use their own Ktor client (`offline/regions/RegionHttp.kt`): no limit on a
+  request's length, 30 s of silence at most, range requests to go on, no compression on the way.
+  A JobScheduler job (`RegionDownloadsJob.kt`, id 3) starts the process for waiting downloads when
+  the phone has the network they need; the outbox has ids 1 and 2.
 
 ## Licence list
 

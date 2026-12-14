@@ -143,6 +143,18 @@ object AppIcons {
                 "c0-1.11.89-2 2-2h3v2H6v11h12V10h-3V8h3c1.1 0 2 .89 2 2z",
         )
 
+    /** Material "file_download": an arrow down onto a line. */
+    val Download: ImageVector = icon("Download", "M5 20h14v-2H5v2zM19 9h-4V3H9v6H5l7 7 7-7z")
+
+    val Pause: ImageVector = icon("Pause", "M6 19h4V5H6v14zm8-14v14h4V5h-4z")
+
+    /** Material "play_arrow": goes on with what was paused. */
+    val Resume: ImageVector = icon("PlayArrow", "M8 5v14l11-7z")
+
+    /** A row that opens a page of its parts. */
+    val ChevronRight: ImageVector =
+        icon("ChevronRight", "M10 6L8.59 7.41 13.17 12l-4.58 4.59L10 18l6-6z", autoMirror = true)
+
     private fun icon(
         name: String,
         pathData: String,

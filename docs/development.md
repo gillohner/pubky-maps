@@ -248,8 +248,9 @@ Two tiny styles are served on the runner.
 ### Region pack (`scripts/ci/emulator-region-pack.sh`)
 
 The job `region-pack` draws a region pack without a network. It runs when the packs' reader
-(`offline/regions/`, `LocalMapFiles.kt`, `OfflineMapResources.kt`, `AndroidOfflineMaps.kt`),
-`RegionPackProbe.kt`, `PubkyMapsApplication.kt`, the test's scripts, `gradle/libs.versions.toml`
+(`offline/regions/`, `LocalMapFiles.kt`, `OfflineMapResources.kt`, `AndroidOfflineMaps.kt`,
+`AndroidOfflinePlaces.kt` with the phone's gunzip), `RegionPackProbe.kt`, `PubkyMapsApplication.kt`,
+the test's scripts (with `strict_mode.py`), `gradle/libs.versions.toml`
 (MapLibre's own PMTiles reader comes with maplibre-compose) or `android.yml` changed; on main, when
 the push changed one of them.
 
@@ -276,9 +277,11 @@ The screenshots are `<variant>-z<zoom>.png` in the artifact `region-pack-api35`,
 `region-probe.json` (the pack's sizes and tile counts). `scripts/ci/region-pack-check.py` (build job)
 checks the style variants, the polygon handling and the picture comparison without a network.
 
-The test needs `download.versatiles.org`, `download.geofabrik.de`, `tiles.versatiles.org` and three
-GitHub release downloads. When one of them is down the test fails at its start, while it makes the
-pack, before the app is installed: run the job again later.
+The test needs `download.versatiles.org`, `tiles.versatiles.org` and GitHub release downloads, and
+`download.geofabrik.de` for the polygon; when a runner cannot reach Geofabrik (it happens for hours),
+the polygon comes from the region packs' boundaries file of a pinned release (the same polygons). When
+one of the others is down the test fails at its start, while it makes the pack, before the app is
+installed: run the job again later.
 
 ### Sign-in probe (`scripts/ci/sign-in-probe.py`)
 

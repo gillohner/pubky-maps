@@ -9,6 +9,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
+import to.pubky.maps.android.crypto.Ed25519Verifier
 import to.pubky.maps.update.CheckResult
 import to.pubky.maps.update.FeedProblem
 import to.pubky.maps.update.FeedReadResult
