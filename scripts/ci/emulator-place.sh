@@ -225,6 +225,8 @@ wait_for "Step 6 of 9 · 210 m" 1 > /dev/null && fail "closing the steps left th
 xy=$(wait_for "Drag handle" 3) || fail "no handle on the place sheet"
 adb shell input tap $xy  # not tap_to: each tap raises the sheet a stop
 wait_for "More" 5 > /dev/null || fail "the sheet's handle did not raise it to half"
+# The handle rose with the sheet: read where it is now.
+xy=$(wait_for "Drag handle" 3) || fail "no handle on the place sheet at half"
 adb shell input tap $xy  # not tap_to: each tap raises the sheet a stop
 wait_gone "Show my location" 5 || fail "the sheet's handle did not raise it to the top"
 found=""

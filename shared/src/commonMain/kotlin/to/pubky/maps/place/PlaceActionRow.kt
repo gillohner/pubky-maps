@@ -8,8 +8,10 @@ import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.material3.Button
@@ -21,6 +23,7 @@ import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedIconButton
 import androidx.compose.material3.PlainTooltip
 import androidx.compose.material3.Text
@@ -36,6 +39,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import to.pubky.maps.ui.AppIcons
 import to.pubky.maps.ui.LabelIcon
 import to.pubky.maps.ui.Motion
@@ -156,6 +164,41 @@ internal fun placeActionBar(actions: PlacePageActions): PlaceActionBarItems {
     }
 }
 
+/** The same actions with Share under More, after the rest. */
+internal fun PlaceActionBarItems.withShareUnderMore(): PlaceActionBarItems =
+    if (share == null) this else PlaceActionBarItems(primary, share = null, more = more + share)
+
+/**
+ * Whether [items] fit in [width] on one line: Directions measured with its words (the button's
+ * paddings, its icon and the gap to the words), each icon a 48 dp target.
+ */
+@Composable
+private fun fitsInOneLine(
+    items: PlaceActionBarItems,
+    width: Dp,
+): Boolean {
+    val measurer = rememberTextMeasurer()
+    val style = MaterialTheme.typography.labelLarge
+    val density = LocalDensity.current
+    val filled = items.primary.filter { it.look == ActionLook.Filled }
+    val words =
+        filled.sumOf { action ->
+            with(density) {
+                measurer
+                    .measure(action.label, style)
+                    .size.width
+                    .toDp()
+                    .value
+                    .toDouble()
+            }
+        }
+    // The filled button: 16 + 18 dp icon (in sp) + 8 + words + 24, and the 4 dp gap after it.
+    val icon = with(density) { 18.sp.toDp() }
+    val buttons = filled.size * (16.dp + icon + Space.sm + 24.dp + Space.xs).value + words
+    val icons = (items.primary.size - filled.size) + (if (items.share != null) 1 else 0) + (if (items.more.isNotEmpty()) 1 else 0)
+    return buttons + icons * IconActionSize.value <= width.value
+}
+
 /**
  * The header's actions on one line: Directions as a filled button with its word, Bookmark as an icon
  * that is filled while the place is bookmarked; while [expanded], Share and More (with the rest, each
@@ -164,11 +207,14 @@ internal fun placeActionBar(actions: PlacePageActions): PlaceActionBarItems {
  */
 @Composable
 internal fun PlaceActionBar(
-    bar: PlaceActionBarItems,
+    items: PlaceActionBarItems,
     expanded: Boolean,
     modifier: Modifier = Modifier,
-) {
-    Row(modifier, verticalAlignment = Alignment.CenterVertically) {
+) = BoxWithConstraints(modifier.fillMaxWidth()) {
+    // Too narrow for Directions' words and three icons (a small phone at the largest font): Share goes
+    // under More with the rest, so nothing is squeezed or cut off.
+    val bar = if (fitsInOneLine(items, maxWidth)) items else items.withShareUnderMore()
+    Row(verticalAlignment = Alignment.CenterVertically) {
         bar.primary.forEachIndexed { index, action ->
             if (index > 0) Spacer(Modifier.width(Space.xs))
             if (action.look == ActionLook.Filled) {

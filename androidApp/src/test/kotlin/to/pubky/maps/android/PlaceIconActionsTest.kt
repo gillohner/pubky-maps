@@ -313,6 +313,19 @@ class PlaceIconActionsTest {
         captureScreenRoboImage("screenshots/place-actions-half-smallphone-dark.png")
     }
 
+    @Test
+    @Config(qualifiers = "w360dp-h780dp-notnight-mdpi")
+    fun aSmallPhoneAtTheLargestFontPutsShareUnderMore() {
+        RuntimeEnvironment.setFontScale(2f)
+        show(SheetStop.Half)
+        val more = iconButton("More").assertIsDisplayed().getUnclippedBoundsInRoot()
+        assertTrue("More ends at ${more.right}, inside the 360 dp screen", more.right.value <= 360f)
+        iconButton("Share").assertDoesNotExist()
+        iconButton("More").performClick()
+        compose.onNode(hasText("Share") and hasAnyAncestor(isPopup())).assertIsDisplayed()
+        captureScreenRoboImage("screenshots/place-actions-large-font-smallphone-light.png")
+    }
+
     private fun panel(screenshot: String) {
         show()
         compose.onNode(hasText("Directions") and hasClickAction()).assertIsDisplayed().assertTouchTargetAtLeast48Dp()

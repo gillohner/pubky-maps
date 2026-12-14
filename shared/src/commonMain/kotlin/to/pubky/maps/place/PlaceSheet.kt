@@ -13,8 +13,10 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -61,6 +63,8 @@ fun PlaceSheet(
     onDragStart: () -> Unit = {},
 ) {
     val currentStop by rememberUpdatedState(stop)
+    // Where the sheet rests, which can be another stop than the one asked for (left out on a short page).
+    var rest by remember { mutableStateOf(stop) }
     val currentOnStopChange by rememberUpdatedState(onStopChange)
     // Remembered: the sheet recomposes on every frame of a drag, and new actions would recompose the page.
     val sheetActions =
@@ -101,11 +105,12 @@ fun PlaceSheet(
         snackbarSpace = frame.snackbarSpace,
         onMapBottom = frame.onMapBottom,
         onDragStart = onDragStart,
+        onRestStop = { rest = it },
         header = {
             if (page == null) {
                 PlaceHeaderLoading()
             } else {
-                PlaceHeader(page, context, sheetActions, expanded = stop != SheetStop.Lowest && stop != SheetStop.Hidden)
+                PlaceHeader(page, context, sheetActions, expanded = rest == SheetStop.Half || rest == SheetStop.Full)
             }
         },
         body = page?.let { { PlaceSections(it, context, sheetActions) } },

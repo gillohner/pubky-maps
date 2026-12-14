@@ -78,7 +78,7 @@ data class MapLayersUi(
 
 /**
  * The map's layers, as Google Maps' Layers sheet: a panel at the bottom over a shaded map (a tap on
- * the shade, Close or Back closes it), one switch per layer. See [MapPanel].
+ * the shade, Back or TalkBack's Close on its handle closes it), one switch per layer. See [MapPanel].
  */
 @Composable
 internal fun MapLayersPanel(

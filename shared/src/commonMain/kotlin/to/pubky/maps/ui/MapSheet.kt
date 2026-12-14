@@ -2,6 +2,7 @@ package to.pubky.maps.ui
 
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animate
+import androidx.compose.foundation.MutatePriority
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.AnchoredDraggableState
@@ -61,6 +62,7 @@ import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.launch
 import kotlin.math.abs
 import kotlin.math.roundToInt
@@ -122,6 +124,7 @@ const val SHEET_HANDLE = "Drag handle"
  *   over [above], else at the bottom over the sheet, [snackbarSpace] over the edge.
  * - [onMapBottom] is told where the map left in view ends when the sheet rests (the top of [above],
  *   else of the sheet, at the stop it is going to): not on each frame of a drag.
+ * - [onRestStop] hears the stop the sheet rests at or goes to, once a finger has let go of it.
  * - While [lengthUnknown] (a page still loading) the top stop is the whole room, so half does not
  *   move when the page comes.
  * - With [scrim] (a sheet of one height over the map) a shade under it fades with it, and a tap on it closes it.
@@ -146,6 +149,7 @@ fun MapSheet(
     snackbarSpace: Dp = 0.dp,
     onMapBottom: (Dp) -> Unit = {},
     onDragStart: () -> Unit = {},
+    onRestStop: (SheetStop) -> Unit = {},
     header: @Composable () -> Unit,
     body: (@Composable () -> Unit)? = null,
 ) {
@@ -159,10 +163,13 @@ fun MapSheet(
         var headerPx by remember { mutableIntStateOf(0) }
         var bodyPx by remember { mutableIntStateOf(0) }
         val measured = headerPx > 0
-        val whole = handlePx + headerPx + bodyPx + insetPx
         // A header taller than half the room (a large font in split screen) scrolls with the page:
         // kept in place it would leave the page a strip, or no room at all.
         val headerScrolls = heights == SheetHeights.Three && measured && handlePx + headerPx > maxSheet * 0.5f
+        // The page's column is measured with its bottom padding (the navigation bar and a margin); a sheet
+        // of a header alone adds the bar itself.
+        val bodyColumn = body != null || headerScrolls
+        val whole = handlePx + headerPx + bodyPx + if (bodyColumn) 0f else insetPx
         val lowestWanted = (if (heights == SheetHeights.One) whole else handlePx + headerPx + insetPx).coerceAtMost(maxSheet)
         val halfWanted =
             when (heights) {
@@ -189,7 +196,9 @@ fun MapSheet(
                 SheetStop.Hidden at room
                 stops.stops.forEach { it at room - stops.height(it) }
             }
-        SideEffect { state.updateAnchors(anchors, stops.resolve(state.targetValue)) }
+        var dragging by remember { mutableStateOf(false) }
+        // Not under a finger: new anchors would snap the sheet to a stop. A release takes them in.
+        SideEffect { if (!dragging) state.updateAnchors(anchors, stops.resolve(state.targetValue)) }
 
         val scope = rememberCoroutineScope()
         val flingPx = with(density) { SheetFlingVelocity.toPx() }
@@ -201,13 +210,20 @@ fun MapSheet(
         // The stop the sheet goes to by the user's own move, so the same stop coming back as [stop] does
         // not start the move again (and lose the finger's speed).
         var userTarget by remember { mutableStateOf<SheetStop?>(null) }
-        var dragging by remember { mutableStateOf(false) }
+        val currentOnRestStop by rememberUpdatedState(onRestStop)
 
-        LaunchedEffect(stop, measured) {
+        // The stop asked for as the sheet has it now: one left out (the page got shorter) is the next
+        // one up, and the sheet goes back to it when it comes back.
+        val wantedStop = stops.resolve(stop)
+        LaunchedEffect(wantedStop, measured) {
             if (!measured && stop != SheetStop.Hidden) return@LaunchedEffect
-            if (stop == userTarget) return@LaunchedEffect
+            if (wantedStop == userTarget) return@LaunchedEffect
             userTarget = null
-            state.animateTo(currentStops.resolve(stop), Motion.sheet())
+            state.animateTo(wantedStop, Motion.sheet())
+        }
+        // Where the sheet rests or goes: told when it changes, not while a finger moves the sheet.
+        LaunchedEffect(state) {
+            snapshotFlow { if (dragging) null else state.targetValue }.collect { it?.let(currentOnRestStop) }
         }
         // A stop the sheet rests at or goes to that the page has since left out (it got shorter): to the
         // stop that stands for it now.
@@ -228,6 +244,8 @@ fun MapSheet(
             if (!dragging) {
                 dragging = true
                 currentOnDragStart()
+                // A finger catches a sheet that is still moving: its spring stops where it is.
+                scope.launch(start = CoroutineStart.UNDISPATCHED) { state.anchoredDrag(MutatePriority.UserInput) {} }
             }
             val offset = state.offset.takeUnless { it.isNaN() } ?: return 0f
             val stopsNow = currentStops
@@ -244,10 +262,12 @@ fun MapSheet(
             val next = currentStops.settle(height(), -velocityDown, flingPx)
             userTarget = next
             currentOnStopChange(next)
-            scope.launch {
-                state.anchoredDrag { latest ->
+            // Holding the sheet before the anchors that changed under the finger come in, so they move
+            // the settle's end instead of snapping the sheet; the stop it goes to is its target meanwhile.
+            scope.launch(start = CoroutineStart.UNDISPATCHED) {
+                state.anchoredDrag(next) { latest, target ->
                     val from = state.offset
-                    val to = latest.positionOf(next)
+                    val to = latest.positionOf(target)
                     if (!to.isNaN() && abs(to - from) >= 0.5f) {
                         animate(from, to, velocityDown, Motion.sheet()) { value, speed -> dragTo(value, speed) }
                     }
@@ -348,7 +368,7 @@ fun MapSheet(
                                     )
                                     if (!headerScrolls) Box(Modifier.onSizeChanged { headerPx = it.height }) { header() }
                                 }
-                                if (body != null || headerScrolls) {
+                                if (bodyColumn) {
                                     Column(
                                         Modifier
                                             .fillMaxWidth()
@@ -395,11 +415,12 @@ fun MapSheet(
                 val shownAbove = abovePlaced?.takeIf { alpha > 0f }
                 shownAbove?.placeWithLayer(0, offset - shownAbove.height) { this.alpha = alpha }
                 // The map's room from where the sheet rests, kept while a finger moves it.
+                // Not before it opens: a room measured off a sheet still at the bottom edge is no room it leaves.
                 val restTop =
-                    if (dragging) {
+                    if (dragging || restStop == SheetStop.Hidden) {
                         reportedTop
                     } else {
-                        state.anchors.positionOf(restStop).takeUnless { it.isNaN() } ?: constraints.maxHeight.toFloat()
+                        state.anchors.positionOf(restStop).takeUnless { it.isNaN() } ?: Float.NaN
                     }
                 if (!restTop.isNaN()) {
                     reportedTop = restTop
@@ -446,17 +467,21 @@ private fun SheetHandle(
     val state = sheetStateText(stops, stop)
     val expand = stops.expanded(stop)
     val collapse = stops.collapsed(stop)
+    // A sheet of one height has nothing for a tap to do: only TalkBack's Close.
+    val steps = stops.stops.size > 1
     Box(
         Modifier
             .fillMaxWidth()
             .height(SheetHandleHeight)
-            .clickable(onClick = onTap)
+            .then(if (steps) Modifier.clickable(onClick = onTap) else Modifier)
             .semantics {
                 contentDescription = SHEET_HANDLE
                 state?.let { stateDescription = it }
-                onClick(label = if (expand != null) EXPAND else COLLAPSE) {
-                    onTap()
-                    true
+                if (steps) {
+                    onClick(label = if (expand != null) EXPAND else COLLAPSE) {
+                        onTap()
+                        true
+                    }
                 }
                 customActions =
                     listOfNotNull(

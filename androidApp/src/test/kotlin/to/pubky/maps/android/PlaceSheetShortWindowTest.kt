@@ -10,7 +10,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.SemanticsNodeInteraction
+import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.getBoundsInRoot
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -173,10 +177,12 @@ class PlaceSheetShortWindowTest {
     }
 
     @Test
-    fun inAShortWindowATapOnTheHandleAtTheLowestHeightOpensTheTop() {
+    fun inAShortWindowTheSheetHasOneStopAndItsHandleOffersNoTap() {
+        // The lowest stop, half and the top are all the window's height: one stop, nothing to step to.
         show(SheetStop.Lowest, maxHeight = ShortWindow, fontScale = 2f)
-        compose.onNodeWithContentDescription(SHEET_HANDLE).performClick()
-        assertEquals(SheetStop.Full, stopAsked)
+        compose.onNodeWithContentDescription(SHEET_HANDLE).assert(SemanticsMatcher.keyNotDefined(SemanticsActions.OnClick))
+        compose.onNodeWithText("Kunsthaus").assertIsDisplayed()
+        assertEquals(null, stopAsked)
     }
 
     @Test

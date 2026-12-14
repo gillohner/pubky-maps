@@ -141,6 +141,31 @@ class MapSheetTest {
     }
 
     @Test
+    fun theMapsRoomIsToldOnlyOnceTheSheetOpens() {
+        val bottoms = mutableListOf<Float>()
+        compose.mainClock.autoAdvance = false
+        compose.setContent {
+            PubkyMapsTheme {
+                Box(Modifier.fillMaxSize()) {
+                    MapSheet(
+                        stop = SheetStop.Lowest,
+                        onStopChange = {},
+                        paneTitle = "Kunsthaus",
+                        topSpace = 115.dp,
+                        bottomInset = 0.dp,
+                        onMapBottom = { bottoms += it.value },
+                        header = { Box(Modifier.fillMaxWidth().height(100.dp)) },
+                        body = { Box(Modifier.fillMaxWidth().height(1200.dp)) },
+                    )
+                }
+            }
+        }
+        repeat(40) { compose.mainClock.advanceTimeByFrame() }
+        // Never the bottom edge of a sheet still closed: from the first report on, the lowest stop's top.
+        assertTrue("reported $bottoms", bottoms.isNotEmpty() && bottoms.all { kotlin.math.abs(it - (915f - 148f)) < 1f })
+    }
+
+    @Test
     fun aDragDownFromTheLowestStopClosesTheSheet() {
         show()
         // 200 dp down, past the bottom edge (1 px is 1 dp at mdpi).
