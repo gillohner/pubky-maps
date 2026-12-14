@@ -7,10 +7,11 @@ Markdown table (the job summary), with each path's baseline beside it.
 
 A path with a baseline (scripts/ci/frame-timing-baseline.json) is gated:
 - its P99 is at most 32 ms plus its baseline's P99 spread, the spread counting for 4 ms at most;
-- when its baseline P99 is already over 32 ms, its P90 instead must not be worse than the
-  baseline's by more than the P90 spread, or 30 % of the baseline if that is larger; its P99 is
-  reported, not gated. On CI's emulator one commit's runs differ by a quarter between runners
-  (every path at once, P50 too), and P99 by up to half.
+- when its baseline P99 is already over 32 ms, its P90 must not be worse than the baseline's by
+  more than 30 %, and its P99 neither, if the baseline's P99 is steady (its spread at most 15 % of
+  it); an unsteady P99 is reported, not gated. On CI's emulator one commit's runs differ by about a
+  quarter between runners (every path at once, P50 too), and an unsteady P99 by up to half: with 5
+  iterations a path has 100 to 850 frames, so its P99 is one of its few longest.
 A path without a baseline is reported, not gated. The longest frame is never gated: CI's emulator
 stalls single frames.
 
@@ -32,8 +33,11 @@ METRIC = "frameDurationCpuMs"
 LIMIT_MS = 32.0
 # How much of a path's run-to-run spread the gate allows for, while the path is under the limit.
 MAX_SPREAD_MS = 4.0
-# For a path whose baseline is over the limit: the share of the baseline its P90 may get worse by.
+# For a path whose baseline is over the limit: the share of the baseline its P90, and a steady P99,
+# may get worse by (runs of one commit on different runners differ by about a quarter).
 SLOW_SHARE = 0.30
+# A baseline P99 whose spread is at most this share of it is steady enough to gate.
+STEADY_P99_SHARE = 0.15
 
 
 class BadResult(Exception):
@@ -106,10 +110,16 @@ def gate(now, base):
         if now["p99"] > LIMIT_MS + allowed:
             return f"P99 {now['p99']:.1f} ms is over {LIMIT_MS:.0f} ms + {allowed:.1f} ms"
         return None
-    margin = max(base["spread_p90"], base["p90"] * SLOW_SHARE)
-    if now["p90"] > base["p90"] + margin:
-        return f"P90 {now['p90']:.1f} ms is worse than the baseline {base['p90']:.1f} ms by more than {margin:.1f} ms"
+    for key in gated(base):
+        margin = base[key] * SLOW_SHARE
+        if now[key] > base[key] + margin:
+            return f"{key.upper()} {now[key]:.1f} ms is worse than the baseline {base[key]:.1f} ms by more than {margin:.1f} ms"
     return None
+
+
+def gated(base):
+    """The values gated for a path whose baseline is over the limit: P90, and P99 when it is steady."""
+    return ("p90", "p99") if base["spread_p99"] <= base["p99"] * STEADY_P99_SHARE else ("p90",)
 
 
 def report(result, baseline):
@@ -130,7 +140,8 @@ def report(result, baseline):
         else:
             was = f"{base['p50']:.1f} / {base['p90']:.1f} / {base['p99']:.1f}"
             why = gate(now, base)
-            verdict = "ok" if why is None else f"**over**: {why}"
+            which = "P99" if base["p99"] <= LIMIT_MS else ", ".join(key.upper() for key in gated(base))
+            verdict = f"ok ({which})" if why is None else f"**over**: {why}"
             if why is not None:
                 failures.append(f"{name}: {why}")
         lines.append(

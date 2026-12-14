@@ -88,7 +88,7 @@ with tempfile.TemporaryDirectory() as tmp:
     code, out = run(write("fast.json", result(mapPan=fast)))
     expect(code == 0 and "| `mapPan` | 8.0 | 8.0 | 8.0 | 300.0 | 200 | none | reported |" in out, f"no baseline: {code} {out}")
     code, out = run(write("fast.json", result(mapPan=fast)), baseline)
-    expect(code == 0 and "8.0 / 12.0 / 20.0 | ok |" in out, f"within the gate: {code} {out}")
+    expect(code == 0 and "8.0 / 12.0 / 20.0 | ok (P99) |" in out, f"within the gate: {code} {out}")
 
     # P99 at 35.5 ms: within 32 + 4 (the 6 ms spread counts for 4), then over it at 36.5 ms.
     for p99, want in ((35.5, 0), (36.5, 1)):
@@ -97,22 +97,23 @@ with tempfile.TemporaryDirectory() as tmp:
         expect(code == want, f"P99 {p99} against 32 ms + 4 ms: exit {code}\n{out}")
         expect(("::error::frame timing: mapPan: P99" in out) == (want == 1), f"P99 {p99}: {out}")
 
-    # A baseline already over 32 ms: P90 may be worse by its spread or 30 %, whichever is larger;
-    # P99 is not gated.
-    over = {"p50": 20.0, "p90": 40.0, "p99": 60.0, "spread_p90": 2.0, "spread_p99": 3.0}
-    over_file = write("over.json", {"paths": {"placeSheet": over}})
-    for p90, p99, want in ((51.9, 60.0, 0), (52.5, 60.0, 1), (40.0, 600.0, 0)):
+    # A baseline already over 32 ms: P90 may be worse by 30 %; a steady P99 (spread at most 15 % of
+    # it) too, an unsteady one is not gated.
+    steady = {"p50": 20.0, "p90": 40.0, "p99": 60.0, "spread_p90": 2.0, "spread_p99": 9.0}
+    steady_file = write("steady.json", {"paths": {"placeSheet": steady}})
+    for p90, p99, want in ((51.9, 60.0, 0), (52.5, 60.0, 1), (40.0, 77.9, 0), (40.0, 78.5, 1)):
         runs = [[9.0] * 10, [10.0] * 80 + [p90] * 15 + [p99] * 5]
-        code, out = run(write("runs.json", result(placeSheet=runs)), over_file)
-        expect(code == want, f"baseline over the limit, P90 {p90} P99 {p99}: exit {code}\n{out}")
-
-    # A spread larger than 30 % counts in full: 100 ms of P90 spread on a 160 ms baseline.
-    noisy = {"p50": 100.0, "p90": 160.0, "p99": 400.0, "spread_p90": 100.0, "spread_p99": 150.0}
-    noisy_file = write("noisy.json", {"paths": {"searchOpen": noisy}})
-    for p90, want in ((259.0, 0), (261.0, 1)):
-        runs = [[9.0] * 10, [100.0] * 80 + [p90] * 15 + [300.0] * 5]
-        code, out = run(write("runs.json", result(searchOpen=runs)), noisy_file)
-        expect(code == want, f"noisy baseline, P90 {p90}: exit {code}\n{out}")
+        code, out = run(write("runs.json", result(placeSheet=runs)), steady_file)
+        expect(code == want, f"steady baseline, P90 {p90} P99 {p99}: exit {code}\n{out}")
+    expect("ok (P90, P99)" in run(write("runs.json", result(placeSheet=[[9.0] * 10, [10.0] * 80 + [40.0] * 15 + [60.0] * 5])), steady_file)[1], "the table names both gated values")
+    unsteady = {"p50": 100.0, "p90": 160.0, "p99": 400.0, "spread_p90": 100.0, "spread_p99": 150.0}
+    unsteady_file = write("unsteady.json", {"paths": {"searchOpen": unsteady}})
+    for p90, p99, want in ((207.0, 900.0, 0), (209.0, 300.0, 1)):
+        runs = [[9.0] * 10, [100.0] * 80 + [p90] * 15 + [p99] * 5]
+        code, out = run(write("runs.json", result(searchOpen=runs)), unsteady_file)
+        expect(code == want, f"unsteady P99, P90 {p90} P99 {p99}: exit {code}\n{out}")
+        if want == 0:
+            expect("ok (P90) |" in out, f"the table says only P90 is gated: {out}")
 
     # A path of the baseline that did not run, a path without frames, a file that is no result.
     code, out = run(write("other.json", result(searchOpen=fast)), baseline)
