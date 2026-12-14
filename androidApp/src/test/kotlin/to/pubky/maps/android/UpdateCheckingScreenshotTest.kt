@@ -32,7 +32,7 @@ class UpdateCheckingScreenshotTest {
         compose.mainClock.autoAdvance = false
         compose.setContent {
             PubkyMapsTheme {
-                PlaceholderMap(card = null)
+                PlaceholderMap()
                 UpdateDialogHost(
                     dialog = UpdateDialog.Checking,
                     onInstall = {},

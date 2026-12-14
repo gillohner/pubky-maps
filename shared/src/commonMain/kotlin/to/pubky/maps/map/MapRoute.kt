@@ -138,7 +138,8 @@ import to.pubky.maps.settings.TypedPostsGrant
 import to.pubky.maps.status.ServicePart
 import to.pubky.maps.tracks.OpenTrack
 import to.pubky.maps.tracks.SharedFile
-import to.pubky.maps.tracks.TrackCard
+import to.pubky.maps.tracks.TrackPanel
+import to.pubky.maps.tracks.TrackSheet
 import to.pubky.maps.typed.TypedPlaceUi
 import to.pubky.maps.typed.TypedServices
 import to.pubky.maps.typed.typedPlaceUi
@@ -958,7 +959,11 @@ fun MapRoute(
                 mapTaken = mapTaken,
             )
         }
-    SystemBack(enabled = trackCard != null) { onCloseTrack() }
+    // The track's sheet, at the stop it rests at (per opening), and whether it is on the screen: Back
+    // slides it out first, and the track closes once it is off.
+    var trackStop by rememberSaveable(trackCard?.openedAt) { mutableStateOf(SheetStop.Lowest) }
+    var trackSheetShown by remember { mutableStateOf(false) }
+    SystemBack(enabled = trackCard != null) { if (trackSheetShown) trackStop = SheetStop.Hidden else onCloseTrack() }
     // A place, a search or directions over the track take its mark away with its card.
     val trackCardShown = trackCard != null
     LaunchedEffect(trackCardShown) { trackMark = keptTrackMark(trackMark, trackCardShown) }
@@ -1041,33 +1046,47 @@ fun MapRoute(
                     onOfflineModeChange = onOfflineModeChange,
                 )
             },
-        placeCard =
-            when {
-                placePage != null -> {
-                    null
-                }
-
-                trackCard != null -> {
-                    {
-                        // A card of its own per opening, so its placing tells the fit that the card
+        track =
+            trackCard?.takeIf { placePage == null }?.let { open ->
+                val toStart = trackStartDirections(open, startDirections, ::openTapped)
+                val mark = trackMark?.takeIf { it.openedAt == open.openedAt }?.fraction
+                val onMark = { at: Double -> trackMark = TrackMarkAt(open.openedAt, at) }
+                PlacePageSlot(
+                    full = false,
+                    sheet = { frame ->
+                        DisposableEffect(Unit) {
+                            trackSheetShown = true
+                            onDispose { trackSheetShown = false }
+                        }
+                        // A sheet of its own per opening, so its placing tells the fit that the cover
                         // measured is this track's.
-                        key(trackCard.openedAt) {
-                            TrackCard(
-                                trackCard,
-                                onClose = onCloseTrack,
+                        key(open.openedAt) {
+                            TrackSheet(
+                                open,
+                                stop = trackStop,
+                                onStopChange = { trackStop = it },
+                                onClosed = onCloseTrack,
+                                frame = frame,
+                                sheetModifier = Modifier.onPlaced { trackCardPlacedFor = open.openedAt },
                                 onShare = onShareTrack,
-                                onDirectionsToStart = trackStartDirections(trackCard, startDirections, ::openTapped),
-                                profileMark = trackMark?.takeIf { it.openedAt == trackCard.openedAt }?.fraction,
-                                onProfileMark = { trackMark = TrackMarkAt(trackCard.openedAt, it) },
-                                modifier = Modifier.onPlaced { trackCardPlacedFor = trackCard.openedAt },
+                                onDirectionsToStart = toStart,
+                                profileMark = mark,
+                                onProfileMark = onMark,
                             )
                         }
-                    }
-                }
-
-                else -> {
-                    null
-                }
+                    },
+                    panel = { modifier ->
+                        TrackPanel(
+                            open,
+                            onClose = onCloseTrack,
+                            modifier = modifier.onPlaced { trackCardPlacedFor = open.openedAt },
+                            onShare = onShareTrack,
+                            onDirectionsToStart = toStart,
+                            profileMark = mark,
+                            onProfileMark = onMark,
+                        )
+                    },
+                )
             },
     ) {
         MaplibreMap(

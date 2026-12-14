@@ -67,13 +67,16 @@ class TrackLineTest {
         assertEquals(112.dp, phone.top)
         assertEquals(304.dp, phone.bottom)
         assertEquals(32.dp, phone.left)
-        // A phone on its side keeps half its height for the track.
+        // A wide screen (a phone on its side, a tablet) has the track's panel at the start: the fit
+        // leaves its side (16 + 400 + 32) and the line of the credits and my location (16 + 48 + 24).
         val side = trackFitPadding(DpSize(915.dp, 412.dp))
-        assertTrue(side.top + side.bottom <= 206.dp + 0.5.dp, "padding ${side.top} + ${side.bottom}")
-        assertTrue(side.bottom > side.top)
-        // A tablet on its side, as high as a phone of old: the card stays clear, 384 dp for the track.
+        assertEquals(448.dp, side.left)
+        assertEquals(88.dp, side.bottom)
         val tablet = trackFitPadding(DpSize(1280.dp, 800.dp))
-        assertEquals(304.dp, tablet.bottom)
+        assertEquals(448.dp, tablet.left)
+        assertEquals(88.dp, tablet.bottom)
+        // A narrower wide screen has the 360 dp panel.
+        assertEquals(408.dp, trackFitPadding(DpSize(700.dp, 400.dp)).left)
     }
 
     @Test
@@ -86,10 +89,8 @@ class TrackLineTest {
         val small = trackFitPadding(DpSize(360.dp, 640.dp), cardCover = 412.dp)
         assertEquals(400f, (small.top + small.bottom).value, 0.5f)
         assertTrue(small.bottom > small.top)
-        // A phone on its side still keeps half its height for the track.
-        val side = trackFitPadding(DpSize(915.dp, 412.dp), cardCover = 412.dp)
-        assertTrue(side.top + side.bottom <= 206.dp + 0.5.dp, "padding ${side.top} + ${side.bottom}")
-        assertTrue(side.bottom > side.top)
+        // On a phone on its side the panel is beside the map: no sheet covers it from the bottom.
+        assertEquals(88.dp, trackFitPadding(DpSize(915.dp, 412.dp), cardCover = 412.dp).bottom)
         // Before the map knows its size.
         assertEquals(436.dp, trackFitPadding(null, cardCover = 412.dp).bottom)
     }

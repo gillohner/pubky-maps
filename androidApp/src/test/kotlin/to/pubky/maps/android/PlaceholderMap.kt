@@ -20,11 +20,11 @@ import to.pubky.maps.map.PlacePageSlot
  */
 internal fun placeholderMapColor(dark: Boolean): Color = if (dark) Color(0xFF0C0C0C) else Color(0xFFF2EFE9)
 
-/** The map with [card] or [placePage] over a flat placeholder where MapLibre would draw. */
+/** The map with [placePage] or [track] over a flat placeholder where MapLibre would draw. */
 @Composable
 internal fun PlaceholderMap(
-    card: (@Composable () -> Unit)? = null,
     placePage: PlacePageSlot? = null,
+    track: PlacePageSlot? = null,
 ) {
     val dark = isSystemInDarkTheme()
     MapScreen(
@@ -37,8 +37,8 @@ internal fun PlaceholderMap(
         onRetryMap = {},
         onMyLocation = {},
         onOpenSettings = {},
-        placeCard = card,
         placePage = placePage,
+        track = track,
     ) {
         Box(
             modifier = Modifier.fillMaxSize().background(placeholderMapColor(dark)),

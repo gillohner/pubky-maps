@@ -312,9 +312,9 @@ class MapChromeAnimationsRemovedTest {
         compose.onNodeWithContentDescription("Show my location").assertIsDisplayed()
         compose.onNodeWithContentDescription("Settings").assertIsDisplayed()
         compose.onNodeWithContentDescription("Map layers").performSemanticsAction(SemanticsActions.OnClick)
-        // The frame that takes the tap, the one that composes the panel, then its animation's first
-        // frame, at which it ends: the panel stands where it stays.
-        repeat(3) {
+        // The frame that takes the tap, the ones that compose and measure the panel's sheet, then its
+        // move's first frame, at which it ends: the panel stands where it stays.
+        repeat(5) {
             compose.mainClock.advanceTimeByFrame()
             compose.waitForIdle()
         }

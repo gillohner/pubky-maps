@@ -110,8 +110,8 @@ wait_for "Show my location" 15 > /dev/null || fail "Search did not show the resu
 xy=$(wait_for "Museum · Heimplatz 1, 8001 Zürich" 10) || fail "no results list on the map"
 screenshot search-results
 tap_to "$xy" "Museum · Heimplatz 1, 8001 Zürich" "Heimplatz 1, 8001 Zürich" 15 > /dev/null || fail "the place card did not open"
-# Share needs the map-link core, which this build may not have; Close is always there.
-wait_for "Close" 5 > /dev/null || fail "the place card has no Close button"
+# The place's sheet, with its handle (Back closes it, as a drag down does).
+wait_for "Drag handle" 5 > /dev/null || fail "the place opened no sheet"
 screenshot search-place
 check_alive "place card"
 
@@ -289,11 +289,11 @@ new = [s for s in spots if all(abs(s[0] - b[0]) > 20 or abs(s[1] - b[1]) > 20 fo
 one = sorted(new, key=lambda s: s[2])[len(new) // 2]
 print(one[0], one[1])" "$out/spots-before.txt" "$found") || fail "no café mark to tap"
 adb shell input tap $mark  # not tap_to: a point of the map, with no label to find it by again
-# The list's rows say "Café" too: the card is the one with a Close button.
+# The list's rows say "Café" too: the place's sheet is the one with the handle.
 deadline=$((SECONDS + 15))
 while true; do
     dump=$(dump_ui "category-card") || exit 1
-    grep -qE 'text="Café( ·[^"]*)?"' "$dump" && centre_of "$dump" "Close" > /dev/null && break
+    grep -qE 'text="Café( ·[^"]*)?"' "$dump" && centre_of "$dump" "Drag handle" > /dev/null && break
     ((SECONDS < deadline)) || fail "tapping a café's mark did not open its card (category-card.xml)"
     sleep 1
 done
@@ -305,7 +305,7 @@ category_rows() {
     local deadline=$((SECONDS + 10)) dump
     while ((SECONDS < deadline)); do
         dump=$(dump_ui "category-rows") || exit 1
-        if ! centre_of "$dump" "Close" > /dev/null && centre_of "$dump" "Café"; then return 0; fi
+        if ! centre_of "$dump" "Drag handle" > /dev/null && centre_of "$dump" "Café"; then return 0; fi
         sleep 1
     done
     return 1
@@ -314,7 +314,7 @@ row=$(category_rows) || fail "back from the café did not return to the category
 screenshot search-category-rows
 # A row of a mark opens its café's card, as its mark does.
 adb shell input tap $row  # not tap_to: several rows say "Café", and the card it opens too
-wait_for "Close" 15 > /dev/null || fail "tapping a row of the cafés the map marks did not open its card"
+wait_for "Drag handle" 15 > /dev/null || fail "tapping a row of the cafés the map marks did not open its card"
 check_alive "category row card"
 adb shell input keyevent KEYCODE_BACK
 category_rows > /dev/null || fail "back from the café's row did not return to the category's rows"

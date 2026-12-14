@@ -88,7 +88,6 @@ class MapSurfacesContrastTest(
         )
 
     private fun showDark(
-        placeCard: (@Composable () -> Unit)? = null,
         areaPicker: AreaPickerUi? = null,
         search: SearchState = SearchState(),
         placePage: PlacePageSlot? = null,
@@ -107,7 +106,6 @@ class MapSurfacesContrastTest(
                     onMyLocation = {},
                     onOpenSettings = {},
                     missing = setOf(ServicePart.Homeserver),
-                    placeCard = placeCard,
                     areaPicker = areaPicker,
                     search = MapSearch(search, recents = listOf(RecentSearch(recent)), userLocation = null, actions = SearchActions()),
                     placePage = placePage,

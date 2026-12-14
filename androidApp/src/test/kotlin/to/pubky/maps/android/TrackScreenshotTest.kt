@@ -18,8 +18,8 @@ import to.pubky.maps.tracks.Climb
 import to.pubky.maps.tracks.ElevationProfile
 import to.pubky.maps.tracks.OpenTrack
 import to.pubky.maps.tracks.Track
-import to.pubky.maps.tracks.TrackCard
 import to.pubky.maps.tracks.Waypoint
+import to.pubky.maps.ui.SheetStop
 import kotlin.time.Duration.Companion.hours
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Instant
@@ -47,6 +47,7 @@ class TrackScreenshotTest {
         track: OpenTrack = uetliberg,
         name: String = "",
         mark: Double? = null,
+        stop: SheetStop = SheetStop.Half,
     ) {
         val theme = if (dark) "dark" else "light"
         val variant = name + if (largeFont) "-large-font" else ""
@@ -59,30 +60,20 @@ class TrackScreenshotTest {
                     if (largeFont) fontScale(2f)
                 },
         ) {
-            ScreenshotTheme { Shown(track, mark) }
+            ScreenshotTheme { Shown(track, mark, stop) }
         }
     }
 
     /**
-     * A track's card has Share and Directions to start; a file of waypoints only has no start to route to. [mark]:
-     * a point marked on its elevation profile.
+     * A track's sheet (at [stop]) has Share and Directions to start; a file of waypoints only has no start
+     * to route to. [mark]: a point marked on its elevation profile.
      */
     @Composable
     private fun Shown(
         track: OpenTrack,
         mark: Double? = null,
-    ) = PlaceholderMap(card = {
-        TrackCard(
-            track,
-            onClose = {},
-            onShare = {},
-            onDirectionsToStart = if (track.track.lines.isNotEmpty()) ({}) else null,
-            profileMark = mark,
-            onProfileMark = {},
-            // Fixed, so the start reads the same on every machine.
-            zone = TimeZone.of("Europe/Zurich"),
-        )
-    })
+        stop: SheetStop = SheetStop.Half,
+    ) = PlaceholderMap(track = trackSlot(track, stop = stop, mark = mark))
 
     /**
      * The climb from the station (408 m) along the Sihl, then steeply up through the forest to Uto
@@ -171,6 +162,13 @@ class TrackScreenshotTest {
 
     @Test
     fun trackLargeFontPhoneLight() = capture(Device.Phone, dark = false, largeFont = true)
+
+    // At the sheet's lowest stop: the name and the facts.
+    @Test
+    fun lowestPhoneLight() = capture(Device.Phone, dark = false, name = "-lowest", stop = SheetStop.Lowest)
+
+    @Test
+    fun lowestPhoneDark() = capture(Device.Phone, dark = true, name = "-lowest", stop = SheetStop.Lowest)
 
     /** The top of the forest climb marked on the profile, before the dip at Ringlikon. */
     @Test

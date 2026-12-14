@@ -113,6 +113,17 @@ wait_for() {
     return 1
 }
 
+# Waits up to $2 seconds until no node is labelled $1 (a sheet that left, a control it took away).
+wait_gone() {
+    local deadline=$((SECONDS + $2)) dump
+    while ((SECONDS < deadline)); do
+        dump=$(dump_ui "wait") || exit 1
+        if ! centre_of "$dump" "$1" > /dev/null; then return 0; fi
+        sleep 2
+    done
+    return 1
+}
+
 # How many other apps' "isn't responding" dialogs the reads have dismissed so far.
 anr_dialogs() {
     if [ -e "$out/anr-dialogs.txt" ]; then wc -l < "$out/anr-dialogs.txt"; else echo 0; fi

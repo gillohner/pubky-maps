@@ -1,17 +1,18 @@
 package to.pubky.maps.tracks
 
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
+import androidx.compose.material3.OutlinedIconButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -28,26 +29,65 @@ import to.pubky.maps.place.dateText
 import to.pubky.maps.routing.durationText
 import to.pubky.maps.search.formatDistance
 import to.pubky.maps.ui.AppIcons
-import to.pubky.maps.ui.Elevation
 import to.pubky.maps.ui.LabelIcon
-import to.pubky.maps.ui.MapSurfaces
+import to.pubky.maps.ui.MapSheet
+import to.pubky.maps.ui.SheetFrame
+import to.pubky.maps.ui.SheetHeights
+import to.pubky.maps.ui.SheetStop
+import to.pubky.maps.ui.SidePanel
 import to.pubky.maps.ui.Space
 import kotlin.math.roundToInt
 import kotlin.time.Duration
 
-/** The widest the card gets; on a tablet it stays a card instead of a banner, as the place card. */
-private val MaxCardWidth = 560.dp
-
 /**
- * The card of a track opened from a GPX file, at the bottom of the map as a place's card: its name,
- * how long it is, where it came from, Close, Share when [onShare] is given (the file kept on the
- * phone), and Directions to start when [onDirectionsToStart] is given (a track with a line, and
- * routing in the app). Its elevation profile shows [profileMark] (how
- * far along it, 0 to 1) and hands [onProfileMark] the point a touch on it, or TalkBack moving it as
- * a slider, marks. A recorded track's start is told in the phone's [zone].
+ * A track opened from a GPX file, as a phone's [MapSheet] (as a place's page): at its lowest stop the
+ * handle, its name and "Track · 4.3 km · 1 h 35 min · ↑ 468 m ↓ 430 m"; at half its elevation
+ * profile, where it came from, Directions to start when [onDirectionsToStart] is given (a track with
+ * a line, and routing in the app) and Share as GPX file when [onShare] is given (the file kept on the
+ * phone). A drag down, Back ([stop] [SheetStop.Hidden]) or TalkBack's Close on the handle close it
+ * ([onClosed] once it is off the screen). Its profile shows [profileMark] (how far along it, 0 to 1)
+ * and hands [onProfileMark] the point a touch on it, or TalkBack moving it as a slider, marks. A
+ * recorded track's start is told in the phone's [zone]. [sheetModifier] goes on the sheet itself.
  */
 @Composable
-fun TrackCard(
+fun TrackSheet(
+    track: OpenTrack,
+    stop: SheetStop,
+    onStopChange: (SheetStop) -> Unit,
+    onClosed: () -> Unit,
+    frame: SheetFrame,
+    sheetModifier: Modifier = Modifier,
+    onShare: (() -> Unit)? = null,
+    onDirectionsToStart: (() -> Unit)? = null,
+    profileMark: Double? = null,
+    onProfileMark: ((Double) -> Unit)? = null,
+    zone: TimeZone = TimeZone.currentSystemDefault(),
+) {
+    MapSheet(
+        stop = stop,
+        onStopChange = onStopChange,
+        paneTitle = track.title,
+        topSpace = frame.topSpace,
+        bottomInset = frame.bottomInset,
+        heights = SheetHeights.LowestAndHalf,
+        onClosed = onClosed,
+        sheetModifier = frame.sheetModifier.then(sheetModifier),
+        above = frame.above,
+        ride = frame.ride,
+        snackbars = frame.snackbars,
+        snackbarSpace = frame.snackbarSpace,
+        onMapBottom = frame.onMapBottom,
+        header = { TrackHeader(track, Modifier.padding(start = Space.lg, end = Space.lg, bottom = Space.md)) },
+        body = { TrackDetails(track, onShare, onDirectionsToStart, profileMark, onProfileMark, zone) },
+    )
+}
+
+/**
+ * A track on a wide screen: the [SidePanel] beside the map, its name, facts and Close at the top, the
+ * profile, the source and the actions under them.
+ */
+@Composable
+fun TrackPanel(
     track: OpenTrack,
     onClose: () -> Unit,
     modifier: Modifier = Modifier,
@@ -57,65 +97,86 @@ fun TrackCard(
     onProfileMark: ((Double) -> Unit)? = null,
     zone: TimeZone = TimeZone.currentSystemDefault(),
 ) {
-    Surface(
-        modifier = modifier.widthIn(max = MaxCardWidth).fillMaxWidth(),
-        shape = MaterialTheme.shapes.large,
-        color = MapSurfaces.control,
-        border = MapSurfaces.edge,
-        shadowElevation = Elevation.raised,
-    ) {
-        Column(Modifier.padding(start = Space.lg, top = Space.sm, end = Space.sm, bottom = Space.md)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    text = track.title,
-                    style = MaterialTheme.typography.titleLarge,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier =
-                        Modifier
-                            .weight(1f)
-                            .padding(top = Space.sm)
-                            .semantics { heading() },
-                )
-                // Beside Close, as the route card's GPX icon sits beside its time: the file as it came, to a
-                // friend or to an app that leads along it (OsmAnd, Komoot, a watch's), as OsmAnd's and
-                // CoMaps' track menus share it. The same icon as the route's: it hands over a file.
-                if (onShare != null) {
-                    IconButton(onClick = onShare) { Icon(AppIcons.ExportFile, contentDescription = shareLabel(track.track)) }
-                }
+    SidePanel(
+        title = track.title,
+        modifier = modifier,
+        header = {
+            Row(Modifier.padding(start = Space.lg, end = Space.xs, top = Space.sm), verticalAlignment = Alignment.Top) {
+                TrackHeader(track, Modifier.weight(1f).padding(top = Space.sm, bottom = Space.md))
                 IconButton(onClick = onClose) { Icon(AppIcons.Close, contentDescription = closeLabel(track.track)) }
             }
-            val spoken = trackFacts(track.track, spoken = true)
-            Text(
-                text = trackFacts(track.track),
-                style = MaterialTheme.typography.bodyMedium,
-                // TalkBack reads the arrows as words ("450 m up"), not as "upwards arrow".
-                modifier = Modifier.padding(end = Space.sm).semantics { contentDescription = spoken },
+        },
+    ) {
+        TrackDetails(track, onShare, onDirectionsToStart, profileMark, onProfileMark, zone)
+    }
+}
+
+/** The track's name (two lines at most) and its facts; TalkBack reads the arrows as words ("450 m up"). */
+@Composable
+private fun TrackHeader(
+    track: OpenTrack,
+    modifier: Modifier = Modifier,
+) {
+    Column(modifier) {
+        Text(
+            text = track.title,
+            style = MaterialTheme.typography.headlineSmall,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.semantics { heading() },
+        )
+        val spoken = trackFacts(track.track, spoken = true)
+        Text(
+            text = trackFacts(track.track),
+            style = MaterialTheme.typography.bodyMedium,
+            modifier = Modifier.padding(top = Space.xs).semantics { contentDescription = spoken },
+        )
+    }
+}
+
+/**
+ * Under the header: the elevation profile under the climb line it shows in detail (OsmAnd's and
+ * CoMaps' track pages chart it too), where the track came from, then Directions to start (filled: the
+ * one thing to do with a hike from a file is to get to where it starts) and Share as GPX file (the
+ * file as it came, to a friend or to an app that leads along it).
+ */
+@Composable
+private fun TrackDetails(
+    track: OpenTrack,
+    onShare: (() -> Unit)?,
+    onDirectionsToStart: (() -> Unit)?,
+    profileMark: Double?,
+    onProfileMark: ((Double) -> Unit)?,
+    zone: TimeZone,
+) {
+    Column(Modifier.padding(start = Space.lg, end = Space.lg, bottom = Space.lg)) {
+        shownProfile(track.track)?.let { profile ->
+            ElevationChart(
+                profile,
+                Modifier.fillMaxWidth().padding(bottom = Space.sm),
+                length = track.track.length,
+                mark = profileMark,
+                onMark = onProfileMark,
             )
-            // The profile goes under the climb line it shows in detail. OsmAnd's and CoMaps' track
-            // pages chart it too.
-            shownProfile(track.track)?.let { profile ->
-                ElevationChart(
-                    profile,
-                    Modifier.fillMaxWidth().padding(top = Space.sm, end = Space.sm, bottom = Space.xs),
-                    length = track.track.length,
-                    mark = profileMark,
-                    onMark = onProfileMark,
-                )
-            }
-            Text(
-                text = trackSource(track.track, zone),
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(end = Space.sm),
-            )
-            // Filled, as Directions is on a place's card: the one thing to do with a hike from a file
-            // is to get to where it starts.
-            if (onDirectionsToStart != null) {
-                Button(onClick = onDirectionsToStart, modifier = Modifier.padding(top = Space.sm)) {
-                    LabelIcon(AppIcons.Directions)
-                    Spacer(Modifier.width(Space.sm))
-                    Text(DIRECTIONS_TO_START)
+        }
+        Text(
+            text = trackSource(track.track, zone),
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        if (onDirectionsToStart != null || onShare != null) {
+            Row(Modifier.padding(top = Space.md), horizontalArrangement = Arrangement.spacedBy(Space.sm)) {
+                if (onDirectionsToStart != null) {
+                    Button(onClick = onDirectionsToStart, contentPadding = ButtonDefaults.ButtonWithIconContentPadding) {
+                        LabelIcon(AppIcons.Directions)
+                        Spacer(Modifier.width(Space.sm))
+                        Text(DIRECTIONS_TO_START)
+                    }
+                }
+                if (onShare != null) {
+                    OutlinedIconButton(onClick = onShare, border = ButtonDefaults.outlinedButtonBorder()) {
+                        Icon(AppIcons.ExportFile, contentDescription = shareLabel(track.track))
+                    }
                 }
             }
         }

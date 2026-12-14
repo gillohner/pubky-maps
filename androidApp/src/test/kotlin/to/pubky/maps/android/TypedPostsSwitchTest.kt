@@ -4,6 +4,8 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
@@ -104,7 +106,8 @@ class TypedPostsSwitchTest {
         placePage(onTypedPost = null)
 
         compose.onAllNodesWithText("Typed posts").assertCountEquals(0)
-        compose.onAllNodesWithText("Add").assertCountEquals(0)
+        // The typed posts' Add button; the Add row of the empty Pubky sections is no button itself.
+        compose.onAllNodes(hasText("Add") and hasClickAction()).assertCountEquals(0)
     }
 
     @Test
@@ -113,7 +116,7 @@ class TypedPostsSwitchTest {
         placePage(onTypedPost = { opened++ })
 
         compose.onNodeWithText("Typed posts").performScrollTo()
-        compose.onNodeWithText("Add").performScrollTo().performClick()
+        compose.onNode(hasText("Add") and hasClickAction()).performScrollTo().performClick()
         assertEquals(1, opened)
     }
 

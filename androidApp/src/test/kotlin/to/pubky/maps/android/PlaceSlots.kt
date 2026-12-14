@@ -11,6 +11,9 @@ import to.pubky.maps.place.PlacePageContext
 import to.pubky.maps.place.PlacePageState
 import to.pubky.maps.place.PlacePanel
 import to.pubky.maps.place.PlaceSheet
+import to.pubky.maps.tracks.OpenTrack
+import to.pubky.maps.tracks.TrackPanel
+import to.pubky.maps.tracks.TrackSheet
 import to.pubky.maps.ui.SheetStop
 
 /** A fixed clock and language for place pages in screenshots: Wednesday 10 December 2026, 10:00 in Zürich. */
@@ -40,4 +43,41 @@ internal fun placeSlot(
     full = stop == SheetStop.Full,
     sheet = { frame -> PlaceSheet(page, context, actions, stop, {}, frame) },
     panel = { modifier -> PlacePanel(page, context, actions, modifier) },
+)
+
+/** An open track as the map screen shows it: its sheet on a phone at [stop], its panel on a wide screen. */
+internal fun trackSlot(
+    track: OpenTrack,
+    stop: SheetStop = SheetStop.Lowest,
+    mark: Double? = null,
+    directions: Boolean = track.track.lines.isNotEmpty(),
+) = PlacePageSlot(
+    full = false,
+    sheet = { frame ->
+        TrackSheet(
+            track,
+            stop = stop,
+            onStopChange = {},
+            onClosed = {},
+            frame = frame,
+            onShare = {},
+            onDirectionsToStart = if (directions) ({}) else null,
+            profileMark = mark,
+            onProfileMark = {},
+            // Fixed, so the start reads the same on every machine.
+            zone = TimeZone.of("Europe/Zurich"),
+        )
+    },
+    panel = { modifier ->
+        TrackPanel(
+            track,
+            onClose = {},
+            modifier = modifier,
+            onShare = {},
+            onDirectionsToStart = if (directions) ({}) else null,
+            profileMark = mark,
+            onProfileMark = {},
+            zone = TimeZone.of("Europe/Zurich"),
+        )
+    },
 )

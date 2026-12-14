@@ -13,7 +13,6 @@ import androidx.test.uiautomator.Until
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
-import java.util.regex.Pattern
 
 /**
  * Frame timing of the app's main paths, one test per path, on the shrunk build people install
@@ -72,15 +71,16 @@ class FrameTimingBenchmark {
             }
         }
 
-    /** A place opened from its link, its sheet dragged to each stop, then closed. */
+    /** A place opened from its link, its sheet dragged to each stop, then closed by a drag down. */
     @Test
     fun placeSheet() =
         measure(Servers.PLACES) {
             openPlaceLink()
-            // The sheet opens at half: down to the lowest stop, up to half and to the top, back down.
-            for (up in listOf(false, true, true, false, false)) dragSheet(PLACE_HANDLE, up)
-            tapLabel("Close", "no Close on the place sheet")
-            waitFor(MY_LOCATION, "Close did not return to the map")
+            // The sheet opens at half: down to the lowest stop, up to half and to the top, back down to
+            // half and the lowest stop, and down off the screen, which closes the place.
+            for (up in listOf(false, true, true, false, false, false)) dragSheet(PLACE_HANDLE, up)
+            check(device.wait(Until.gone(PLACE_HANDLE), WAIT_MS)) { "a drag down from the lowest stop did not close the place" }
+            waitFor(MY_LOCATION, "closing the place did not return to the map")
         }
 
     /** Search opened, a word typed, its results shown on the map, their sheet dragged, back. */
@@ -325,7 +325,7 @@ class FrameTimingBenchmark {
 
         val MY_LOCATION: BySelector = By.desc("Show my location")
         val SETTINGS: BySelector = By.descStartsWith("Settings")
-        val PLACE_HANDLE: BySelector = By.desc(Pattern.compile("Show (more|less) of the place"))
+        val PLACE_HANDLE: BySelector = By.desc("Drag handle")
         val RESULTS_HANDLE: BySelector = By.descStartsWith("Results list")
 
         val LOCATION_PERMISSIONS =
