@@ -65,7 +65,7 @@ For the core's API, its build scripts and its advisory check, see
 3. A running sign-in and the session are stored encrypted with an Android Keystore key, never in a
    backup (`SecretStore`).
 4. When the homeserver cannot be reached, the app stays signed in, shows the cached data and says so
-   in the status line at the top of the map.
+   in the map's notice under the search bar.
 
 The rules for secrets are in [AGENTS.md](../AGENTS.md#secrets-on-the-phone).
 
@@ -120,7 +120,9 @@ Server addresses are ordered lists.
 - When a server fails, the next one in the list takes over. When a map style fails to load, the map
   tries the next one in the list.
 - A part that is missing because every server of its list failed goes into `ServiceHealth`, and
-  the map names it in its status line at the top.
+  the map names it in its notice under the search bar (`map/MapNotices.kt`). Its **Try again** calls
+  `ServiceHealth.tryAgain`, which asks each missing part's owner to ask its servers again; the owners
+  register how with `whenTriedAgain`.
 - The update feeds are fixed per build and not part of the user's settings.
 - The Offline regions list holds signed lists (`regions.json`): every server is asked and the newest
   list signed with the build's key wins (`offline/regions/RegionCatalog.kt`). Both flavours check the

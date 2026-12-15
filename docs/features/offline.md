@@ -108,18 +108,20 @@ the search bar names the smallest region around the map's centre (the list's bou
 | Failed | "Zürich: the download failed" | Opens Offline maps |
 | Done | "Zürich is ready", for 2 s | |
 
-- A swipe to the side (TalkBack: Dismiss) puts the download chip away for that region until the app
-  starts again.
-- The chip is a notice: it fades with the buttons while you move the map, and a tap on the empty
-  map takes it away with them. "No map of this area on this phone" says why the map is blank, so it
-  stays in the map alone, as "The map could not load" does.
+- A swipe to the side (TalkBack: Dismiss) puts "Download …" away for that region until the app
+  starts again. The waiting, progress, failed and ready chips answer a download you started and do
+  not go with a swipe.
+- The chip is the map's notice ([Map](map.md#notices)): one at a time, after "The map could not load"
+  and "No map of this area on this phone" and before every other notice. It fades with the buttons
+  while you move the map, and a tap on the empty map takes it away with them. "No map of this area
+  on this phone" says why the map is blank, so it stays in the map alone.
 - Where the phone has no map and no region can be offered (no list or boundaries yet, out at sea
   with no world map, a dismissed chip, further out than zoom 7 with nothing downloaded), the notice
-  says "No map of this area on this phone"; a tap opens Offline maps.
+  says "No map of this area on this phone"; a tap opens Offline maps. Without a connection, a map
+  whose online styles failed says the same, and loads again by itself once the connection is back.
 - A region on the phone, or a whole custom area, that holds the centre draws the map: no notice.
 - The chip's Download does what a row's Download does: the mobile-data question, and a snackbar
-  naming both sizes when the phone has no room (in place of any other snackbar, such as the update
-  prompt).
+  naming both sizes when the phone has no room (in place of any other snackbar).
 - A sheet raised over the chip covers it, and TalkBack does not reach it there.
 - The boundaries file is downloaded with the list (on any network, 0.6 MB for Europe), asked for
   beside each address of the Offline regions list first, then at the list's own address, checked by

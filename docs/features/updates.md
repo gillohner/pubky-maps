@@ -8,7 +8,7 @@ updater; the store updates them. For how releases are built and signed, see
 
 - Let the app check at start (at most once a day), or turn that off in Settings → About.
 - Tap **Check for updates** in Settings → About.
-- Install a found update from the map's "Update ready" snackbar, from the card at the top of
+- Install a found update from the map's "Update ready" chip, from the card at the top of
   Settings, or from the dialog.
 
 ## How a check works
@@ -53,9 +53,10 @@ Settings (the dot, the card), and the map offers it at a later start.
 app was stopped while you were allowing "Install unknown apps" for an update, which it then offers
 again.
 
-- **Map:** "Update ready: Pubky Maps <version>", once per version, in a snackbar with **Install**
-  and a close button. It stays until one of them is tapped, and shows only while no place, search,
-  route or guidance is open on the map.
+- **Map:** "Update ready" in the map's notice chip, the last of its priorities
+  ([Map](map.md#notices)): a tap installs it. A swipe to the side puts it away until the app starts
+  again. Once installed from the chip, or offered in a dialog (also a cancelled one), that version is
+  not offered on the map again; the dot and the card stay while it waits.
 - **Settings button:** carries a dot ("Settings, update ready" for TalkBack) while a found update
   waits to be installed.
 - **Settings:** opens with a card at the top: the version, its size, the installed version, and

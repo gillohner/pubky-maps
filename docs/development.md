@@ -366,7 +366,8 @@ The emulator gets a DNS server that blocks every host run by Synonym (`*.pubky.a
 `*.synonym.to`) and our development hosts. With a seeded signed-in account the app must:
 
 - start, draw the map, show the cached Profile and Tags, and name the missing homeserver in its
-  banner;
+  notice ("Can't reach your homeserver", or "Some services can't be reached", whose tap lists each
+  missing part: the list must name the homeserver);
 - keep a place Bookmarked in airplane mode waiting;
 - with the app closed, be started by Android for the outbox job, again after its process is killed
   during a run.
@@ -437,7 +438,7 @@ times on the API 35 emulator, with animations on:
 | `searchOpen` | Opens search (the bar grows into the page, its tiles come in), types "kunsthaus", shows the results on the map, drags their sheet, picks a result (its row grows into the place's sheet), goes back to the results and to the map |
 | `routePlan` | Directions to a place (the route panel slides in, the route takes the sheet), each mode's tab, the sheet dragged up to the steps, Start, 10 s of guidance along a moving GPS, End |
 | `settingsLists` | Settings, a scroll down and up, Offline maps, back twice |
-| `notices` | A search no server answers, shown on the map, so it says "Search is offline"; leaving search takes the notice away; twice |
+| `notices` | No Pinakes answers, so the map's notice chip says "Can't reach Pubky places"; twice a tap on it opens the list of missing parts, Try again, Back; then a swipe puts the chip away |
 
 - **The build** is `benchmarkRelease`, which the `androidx.baselineprofile` plugin makes from the
   release build: shrunk by R8, not debuggable, profileable, with the committed Baseline Profile
@@ -448,7 +449,7 @@ times on the API 35 emulator, with animations on:
   points at a local port nothing listens on, so Offline maps in `settingsLists` shows that the list
   could not be fetched: a list must be signed with the release key, so no fixture can stand in for
   it. For `notices`, the
-  search fixtures answer no search that starts with "offline" (`search_fixture_server.py`). The
+  Pinakes list points at that port too. The
   runner moves the emulator's GPS along the fixture route the whole time
   (`scripts/ci/frame_timing_gps.py`).
 - **The settings.** `run-as` cannot write into a build that is not debuggable. Before each start the

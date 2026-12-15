@@ -146,9 +146,11 @@ The chips over the list narrow it to **This area** (only what is in view) or wid
 
 ### Search this area
 
-Move the map with results open and **Search this area** shows under the bar. Its tap asks again for
-the new view and leaves the map where you put it. With the results sheet raised to full height the
-button is under it, and TalkBack skips it there.
+Move the map with results open and **Search this area** shows under the bar, as the map's notice
+chip ([Map](map.md#notices)). Its tap asks again for the new view and leaves the map where you put it.
+It takes the place of a lower notice (a missing service, an update), waits under the download chip,
+and shows 8 dp under "The map could not load". With the results sheet raised to full height the chip
+is under it, and TalkBack skips it there.
 
 ### A kind of place
 
@@ -265,7 +267,8 @@ searches, and a place picked there is one of them.
 
 A recent search's row has a result row's shape with the history icon: a place's kind and distance,
 then its address; a text alone has one line. Its name and address take up to two lines each, so at
-Android's largest font a usual address keeps its town. A long press removes it.
+Android's largest font a usual address keeps its town. A long press opens a menu with **Remove from
+recent searches**; only TalkBack's action removes it at once.
 
 ## Ranking
 
