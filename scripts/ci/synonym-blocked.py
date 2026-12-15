@@ -66,6 +66,17 @@ SOME_MISSING = "Some services can't be reached"
 PART_TEXTS = [HOMESERVER_MISSING, "Can't reach Pubky places", "Can't reach street-level photos"]
 
 
+def notice_chip(nodes):
+    """The node of the map's missing-services notice in `nodes`: "Can't reach your homeserver" or
+    "Some services can't be reached"; None when neither shows. By `is None`, not `or`: an XML
+    element without children is false."""
+    for text in (HOMESERVER_MISSING, SOME_MISSING):
+        node = next((n for n in nodes if text in (n.get("content-desc") or "", n.get("text") or "")), None)
+        if node is not None:
+            return node
+    return None
+
+
 def resolves(dev, host):
     out = dev.shell(f"ping -c 1 -W 2 {host}", timeout=30)
     if "unknown host" in out:
@@ -219,8 +230,7 @@ def main():
     # "Some services can't be reached": each try taps whichever of the two texts is on screen.
     opened = False
     for _ in range(3):
-        nodes = dev.dump("notice-tap")
-        node = dev.find(nodes, HOMESERVER_MISSING) or dev.find(nodes, SOME_MISSING)
+        node = notice_chip(dev.dump("notice-tap"))
         if node is None:
             time.sleep(2)
             continue

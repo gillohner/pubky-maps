@@ -19,6 +19,7 @@ import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.click
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isEnabled
@@ -229,7 +230,9 @@ class NoticeChipTest {
         missing = setOf(ServicePart.Homeserver, ServicePart.Pinakes, ServicePart.Search)
         show()
         // A failed search is said in the results only: two parts on the chip.
-        compose.onNodeWithText(SOME).assertIsDisplayed().performClick()
+        // A real touch, as a finger's (the emulator's tap): not only the click TalkBack sends.
+        compose.onNodeWithText(SOME).assertIsDisplayed().performTouchInput { click() }
+        compose.waitForIdle()
         compose.onNodeWithText(Homeserver).assertIsDisplayed()
         compose.onNodeWithText(PubkyPlaces).assertIsDisplayed()
         assertFalse(exists(ServicePart.Search.missingText))
