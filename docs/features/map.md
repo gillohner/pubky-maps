@@ -30,9 +30,10 @@ world.
 
 The app draws the base map's own points of interest from lower zooms than the styles do. Which
 layers hold points of interest is read once the style is in place. When that read fails while the
-style stays in place, it is made again each time the map comes to rest, so the highlights and the
-points of interest the app adds come back without another style. A rest while the read runs counts:
-a read that fails then is made again as soon as it ends, without the user moving the map.
+style stays in place, it is made again each time the map comes to rest, as are the edits that draw
+the style's own points of interest from lower zooms, so the highlights, the points of interest the
+app adds and those from lower zooms come back without another style. A rest while the read or the
+edits run counts: what fails then is made again as soon as it ends, without the user moving the map.
 
 ### OpenFreeMap Liberty (light, OpenMapTiles tiles)
 
