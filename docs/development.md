@@ -323,12 +323,13 @@ same sign-in continues and Ring's cancel ends it.
 Then it taps "Sign in with Pubky Passport" with a fixture Passport page on the runner as the only
 Pubky Passport address (`scripts/ci/fixture_passport.py`). The page posts back the fragment the
 browser opened it with, so the probe checks the exact URL: `/authorize#d=<a pubkyauth://signin_grant
-link on the fixture relay, URL-encoded once>`, with no return links. With Chrome, it must open as a
-Custom Tab (Chrome's first-run screens are turned off for the test and turned on again after it).
-Back from the tab shows "Approve in Pubky Passport", **Open Pubky Passport** opens the same link
-again, and Cancel ends the sign-in. The browser's screen may show the link, so it is never captured
-and its UI reads are deleted. `scripts/ci/fixture-passport-check.py` checks the page and the link
-check in the build job.
+link on the fixture relay, URL-encoded once>`, with no return links or parameters Passport does not
+know, while the app goes on listening on the relay. With Chrome, it must open as a Custom Tab
+(Chrome is restarted with its first-run screens turned off, and its flag file is removed after the
+test). Back from the tab shows "Approve in Pubky Passport", **Open Pubky Passport** opens the same
+link again, and Cancel ends the sign-in. The browser's screen may show the link, so it is never
+captured and the probe deletes its UI reads. `scripts/ci/fixture-passport-check.py` checks the page
+and the link check in the build job.
 
 ### Synonym blocked (`scripts/ci/synonym-blocked.py`)
 

@@ -39,7 +39,8 @@ from fixture_passport import FixturePassport, check_opened  # noqa: E402
 from fixture_relay import FixtureRelay  # noqa: E402
 
 PORT = 18490
-PASSPORT_PORT = 18491
+# Not 18491: emulator-search.sh needs nothing to listen there.
+PASSPORT_PORT = 18494
 # The buttons of a browser's first-run and chooser screens that let a page open; tapped only on
 # another app's screen.
 BROWSER_WELCOME = ("Accept & continue", "Use without an account", "No thanks", "No, thanks", "Continue",
@@ -109,15 +110,15 @@ def resumed_activity(dev):
     return line.splitlines()[0] if line else ""
 
 
-def wait_opened(dev, passport, count, timeout=90):
-    """Waits until the fixture Passport page has been opened `count` times, getting past a browser's
-    first-run screens; the fragment it was opened with (secret: never print it). The browser's screen
-    may show the URL, so its reads are deleted and it is never captured."""
+def wait_opened(dev, passport, before, timeout=90):
+    """Waits until the fixture Passport page is opened once more than the `before` times so far,
+    getting past a browser's first-run screens; the fragment it was opened with (secret: never print
+    it). The browser's screen may show the URL, so its reads are deleted and it is never captured."""
     deadline = time.time() + timeout
     while time.time() < deadline:
         opened = passport.opened()
-        if len(opened) >= count:
-            return opened[count - 1]
+        if len(opened) > before:
+            return opened[before]
         nodes = dev.dump("browser")
         (dev.out / "browser.xml").unlink(missing_ok=True)
         for node in nodes:
@@ -131,6 +132,15 @@ def wait_opened(dev, passport, count, timeout=90):
              f"in front: {resumed_activity(dev)})")
 
 
+def back_to_app(dev, step):
+    """Back from the browser tab to the app's "Approve in Pubky Passport" page. A read that still shows
+    the browser is deleted before the failure."""
+    dev.back()
+    if dev.wait_for("Approve in Pubky Passport", 20) is None:
+        (dev.out / "wait.xml").unlink(missing_ok=True)
+        dev.fail(f"back from {step} does not show 'Approve in Pubky Passport'")
+
+
 def passport_sign_in(dev, relay, passport):
     """Pubky Passport on the signed-out account page, through the browser tab and back."""
     browser = dev.shell("cmd package resolve-activity --brief -a android.intent.action.VIEW "
@@ -139,14 +149,15 @@ def passport_sign_in(dev, relay, passport):
     log(f"browser for web links: {browser}")
     chrome = browser.startswith("com.android.chrome/")
     if chrome:
-        # Chrome reads this file on a debuggable emulator: no first-run screens over the page.
+        # Chrome reads this file on a debuggable emulator when it starts: no first-run screens over
+        # the page. It is stopped first, as a running Chrome would not read it.
+        dev.shell("am force-stop com.android.chrome")
         dev.shell("echo '_ --disable-fre --no-default-browser-check --no-first-run' > /data/local/tmp/chrome-command-line")
         dev.shell("am set-debug-app --persistent com.android.chrome")
     try:
-        polls_before = len(relay.channel_polls())
         # Plain taps: what they open is the browser's page, which wait_opened reads from the runner.
         dev.tap("Sign in with Pubky Passport")
-        first = wait_opened(dev, passport, 1)
+        first = wait_opened(dev, passport, 0)
         error = check_opened(first, relay.url)
         if error:
             dev.fail(f"Passport's page was opened with a wrong link: {error}")
@@ -158,6 +169,8 @@ def passport_sign_in(dev, relay, passport):
         log(f"in front: {front}")
         if chrome and "CustomTabActivity" not in front:
             dev.fail(f"Chrome did not open Passport as a Custom Tab over the app: {front}")
+        # The app goes on listening with the tab in front (each poll is held 5 s).
+        polls_before = len(relay.channel_polls())
         deadline = time.time() + 30
         while time.time() < deadline and len(relay.channel_polls()) == polls_before:
             time.sleep(1)
@@ -165,21 +178,18 @@ def passport_sign_in(dev, relay, passport):
             dev.fail("the app did not listen on the relay while Passport was open")
 
         # Back from the tab: the app waits for the approval.
-        dev.back()
-        if dev.wait_for("Approve in Pubky Passport", 20) is None:
-            dev.fail("back from Passport's tab does not show 'Approve in Pubky Passport'")
+        back_to_app(dev, "Passport's tab")
         dev.check_alive("back from Passport's tab")
         dev.screenshot("passport-waiting")
 
         # The same sign-in opens in Passport again.
+        before = len(passport.opened())
         dev.tap("Open Pubky Passport")
-        again = wait_opened(dev, passport, 2)
+        again = wait_opened(dev, passport, before)
         if again != first:
             dev.fail("'Open Pubky Passport' opened another link than the sign-in's")
         log("'Open Pubky Passport' opened the same link again")
-        dev.back()
-        if dev.wait_for("Approve in Pubky Passport", 20) is None:
-            dev.fail("back from Passport's second tab does not show 'Approve in Pubky Passport'")
+        back_to_app(dev, "Passport's second tab")
 
         if dev.tap_to("Cancel", "Sign in with Pubky Passport", 20) is None:
             dev.fail("Cancel did not end the Passport sign-in")
@@ -189,9 +199,11 @@ def passport_sign_in(dev, relay, passport):
         if "pending-sign-in.bin" in left:
             dev.fail("the Passport sign-in's stored state is still there after Cancel")
     finally:
+        dev.adb("reverse", "--remove", f"tcp:{PASSPORT_PORT}", check=False)
         if chrome:
             dev.shell("am clear-debug-app")
             dev.shell("rm -f /data/local/tmp/chrome-command-line")
+            dev.shell("am force-stop com.android.chrome")
 
 
 def main():

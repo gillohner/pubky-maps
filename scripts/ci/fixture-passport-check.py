@@ -3,7 +3,7 @@
 browser: the page reads `location.hash` and posts it to /opened, which keeps it (no other path does);
 a request's query is recorded as there, never its text; check_opened takes Passport's link encoded
 once on the probe's relay and names what is wrong otherwise (raw, encoded twice, a Ring link, return
-links, another relay or source, no secret, no #d=), never with the secret in its message.
+links, an unknown parameter, another relay or source, no secret, no #d=), never with the secret in its message.
 CI: android.yml, build job.
 
 Usage: fixture-passport-check.py
@@ -58,6 +58,7 @@ bad = {
     "no secret": "#d=" + once(link(secret=None)),
     "no caps": "#d=" + once(link(caps=None)),
     "no link": "#d=",
+    "an unknown parameter": "#d=" + once(link(theme="dark")),
 }
 for name, fragment in bad.items():
     error = check_opened(fragment, RELAY)

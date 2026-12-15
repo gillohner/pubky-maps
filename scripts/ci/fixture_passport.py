@@ -29,8 +29,10 @@ fetch("/opened", {{method: "POST", headers: {{"content-type": "text/plain"}}, bo
 
 # encodeURIComponent leaves these as they are and writes every other byte as %XX.
 _ENCODED_ONCE = re.compile(r"(?:[A-Za-z0-9\-_.!~*'()]|%[0-9A-Fa-f]{2})+")
-# Passport takes no return links that are not HTTPS same-origin, nor a parameter it does not know.
+# Passport takes no return links that are not HTTPS same-origin, nor a parameter it does not know
+# (the parameters of a pubkyauth link, as core/src/signin.rs's Passport test lists them).
 _REFUSED = ("x-success", "x-error", "x-cancel", "callback")
+_KNOWN = ("relay", "secret", "caps", "x-source", "cid", "cpk", "af", "epk", "spk")
 
 
 class FixturePassport:
@@ -104,7 +106,8 @@ class FixturePassport:
 
 def check_opened(fragment, relay_url):
     """None when `fragment` is `#d=<a pubkyauth://signin_grant link, URL-encoded once>` for a Pubky
-    Passport sign-in on `relay_url` (x-source "Pubky Maps", no return links), else what is wrong."""
+    Passport sign-in on `relay_url` (x-source "Pubky Maps", no return links, no parameter Passport does
+    not know), else what is wrong."""
     if not fragment.startswith("#d="):
         return "the page's fragment does not start with #d="
     encoded = fragment[3:]
@@ -122,6 +125,9 @@ def check_opened(fragment, relay_url):
     for key in _REFUSED:
         if key in query:
             return f"the link has {key}, which Passport refuses"
+    unknown = sorted(k for k in query if k not in _KNOWN)
+    if unknown:
+        return f"the link has parameters Passport does not know: {unknown}"
     for key in ("relay", "secret", "caps"):
         if not query.get(key, [""])[0]:
             return f"the link has no {key}"
