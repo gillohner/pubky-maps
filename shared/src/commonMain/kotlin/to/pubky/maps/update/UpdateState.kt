@@ -82,8 +82,9 @@ sealed interface UpdateDialog {
 
 /**
  * Everything the update UI shows. [prompt] is an update the automatic check found that the map offers
- * once, in a snackbar: null once it was offered (or the user saw it otherwise), so a version is offered
- * on the map only once. [ready] is the update found before (also before a restart) while a check runs
+ * in its notice chip ("Update ready"): null once it was installed from there or offered in a dialog,
+ * so the map does not offer a version again after that (a swipe on the chip puts it away only until
+ * the app starts again). [ready] is the update found before (also before a restart) while a check runs
  * or after a check that got no valid answer (no server reached, every answer refused): it stays ready,
  * and [status] says what the check itself found.
  */
@@ -128,7 +129,7 @@ interface UpdateController {
 
     fun dismissDialog()
 
-    /** The map offered [UpdatesUiState.prompt] (whatever the user did with it): not again for that version. */
+    /** The user installs [UpdatesUiState.prompt] from the map's chip: the map does not offer that version again. */
     fun promptShown()
 }
 

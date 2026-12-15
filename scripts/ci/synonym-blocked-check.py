@@ -8,7 +8,8 @@ a dead process counts whichever way Android noticed it, other stops and stops be
 How it waits for the phone's network (await_network), on a fake clock: a name that resolved once and
 then not (Wi-Fi dropping after the boot, run 46040293875) is waited for until it kept resolving, and
 the wait says how long it took and how many checks missed. How it names the phone's Wi-Fi state for
-the log (wifi_state), on `cmd wifi status` as Android 15 writes it.
+the log (wifi_state), on `cmd wifi status` as Android 15 writes it. How it finds the map's
+missing-services notice (notice_chip) on a dump.
 CI: android.yml, build job.
 
 Usage: synonym-blocked-check.py
@@ -206,8 +207,22 @@ expect(blocked.wifi_state("\nUnknown command: status\nWifi (wifi) commands:\n"),
        "no Wifi is line")
 expect(blocked.wifi_state(""), "cmd wifi status said nothing", "no output")
 
+# The notice chip on a real dump (run 49552580084): its text is a leaf node without children, which an
+# `or` between two finds took for none, so the test never tapped it.
+import xml.etree.ElementTree as ET  # noqa: E402
+CHIP = ET.fromstring(
+    '<hierarchy><node text="" clickable="true" bounds="[205,273][876,399]">'
+    '<node text="Can\'t reach your homeserver" clickable="false" bounds="[305,310][776,363]" /></node>'
+    '<node text="Search" bounds="[169,147][901,210]" /></hierarchy>')
+nodes = list(CHIP.iter("node"))
+chip = blocked.notice_chip(nodes)
+expect(chip is not None and chip.get("bounds"), "[305,310][776,363]", "the homeserver notice found")
+SOME = ET.fromstring('<hierarchy><node text="Some services can\'t be reached" bounds="[1,2][3,4]" /></hierarchy>')
+expect(blocked.notice_chip(list(SOME.iter("node"))).get("text"), "Some services can't be reached", "several parts")
+expect(blocked.notice_chip(nodes[2:]), None, "no notice")
+
 if failures:
     print("FAIL synonym-blocked.py:\n  " + "\n  ".join(failures))
     sys.exit(1)
-print("synonym-blocked.py waits for a network that stays up, says how long it took, names the Wi-Fi state "
-      "and reads the job states as Android 15 writes them")
+print("synonym-blocked.py waits for a network that stays up, says how long it took, names the Wi-Fi state, "
+      "reads the job states as Android 15 writes them, and finds the notice chip")

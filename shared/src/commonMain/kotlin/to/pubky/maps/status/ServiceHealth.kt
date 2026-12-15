@@ -7,13 +7,13 @@ import kotlinx.coroutines.flow.update
 
 /** A part of the app that depends on a server and can be missing while the rest works. */
 enum class ServicePart(
-    /** One short line for the map's banner. */
+    /** One short line: the map's notice when this part alone is missing, and its row in the list of missing parts. */
     val missingText: String,
 ) {
     Homeserver("Can't reach your homeserver"),
 
     /** Every Pinakes server failed: places from links show from their link text only. */
-    Pinakes("Can't reach Pinakes"),
+    Pinakes("Can't reach Pubky places"),
 
     /** Neither Photon nor Pinakes answered the last search, or Photon the town of a plus code. */
     Search("Search is offline"),
@@ -30,14 +30,58 @@ enum class ServicePart(
 
 /**
  * Which parts are missing because every server of their list failed. The map names them in its
- * status line (wrapped when they do not fit on one) and keeps working.
+ * notice and keeps working. [tryAgain] asks each missing part's owner to ask its servers again now:
+ * the owners say how ([whenTriedAgain]), and their answer marks the part as it does at any time.
+ * [retrying] holds the parts asked again that have not answered since, so the list can say it waits.
  */
 class ServiceHealth {
     private val state = MutableStateFlow<Set<ServicePart>>(emptySet())
+    private val asking = MutableStateFlow<Set<ServicePart>>(emptySet())
+
+    // A flow only for its atomic update: owners may register from any thread.
+    private val retries = MutableStateFlow<Map<ServicePart, List<() -> Boolean>>>(emptyMap())
 
     val missing: StateFlow<Set<ServicePart>> = state.asStateFlow()
 
-    fun failed(part: ServicePart) = state.update { it + part }
+    /** The parts [tryAgain] asked again that have not answered (failed or recovered) since. */
+    val retrying: StateFlow<Set<ServicePart>> = asking.asStateFlow()
 
-    fun recovered(part: ServicePart) = state.update { it - part }
+    fun failed(part: ServicePart) {
+        state.update { it + part }
+        asking.update { it - part }
+    }
+
+    fun recovered(part: ServicePart) {
+        state.update { it - part }
+        asking.update { it - part }
+    }
+
+    /**
+     * [retry] asks [part]'s servers again when the user taps Try again while the part is missing, and
+     * says whether it asked (false: this owner has nothing to ask now). For owners that live as long
+     * as the process (each registers once); it runs on the caller's thread, the main thread, so it
+     * only starts the request, whose answer calls [failed] or [recovered].
+     */
+    fun whenTriedAgain(
+        part: ServicePart,
+        retry: () -> Boolean,
+    ) {
+        retries.update { it + (part to (it[part].orEmpty() + retry)) }
+    }
+
+    /**
+     * Asks every part missing now again, through each owner's [whenTriedAgain]. A part none of whose
+     * owners has anything to ask now (the page it failed for has closed) is taken back: nothing on
+     * screen needs it, and the next use asks its servers anyway.
+     */
+    fun tryAgain() {
+        val owners = retries.value
+        for (part in state.value) {
+            // Waiting from before the first ask: an answer can come before the owners return.
+            asking.update { it + part }
+            // Every owner asks: one that has something to ask does not stop the next.
+            val asked = owners[part].orEmpty().map { it() }.any { it }
+            if (!asked) recovered(part)
+        }
+    }
 }

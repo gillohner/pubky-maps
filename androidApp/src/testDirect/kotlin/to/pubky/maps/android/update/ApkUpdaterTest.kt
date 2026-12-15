@@ -146,7 +146,7 @@ class ApkUpdaterTest {
             updater.onAppStart()
             advanceUntilIdle()
             assertEquals(1, fetches)
-            // No dialog over the map at start: the map offers it in a snackbar.
+            // No dialog over the map at start: the map offers it in its notice chip.
             assertNull(updater.state.value.dialog)
             val prompt = updater.state.value.prompt!!
             assertEquals("0.0.1-probe.2", prompt.versionName)

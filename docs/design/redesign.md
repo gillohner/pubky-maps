@@ -10,8 +10,9 @@ in [Look and motion](../features/theme.md), the frame timing in
 the map alone, the credits chip and the camera moves in [Map](../features/map.md#controls), the
 one sheet with the place page on it in [Place pages](../features/places.md#layout), the search
 page, the results and their sheet in [Search](../features/search.md#the-search-page), route
-planning and guidance in [Directions and guidance](../features/directions.md), and the list pages'
-rows and groups in [Settings and servers](../features/settings-and-servers.md#the-rows).
+planning and guidance in [Directions and guidance](../features/directions.md), the list pages'
+rows and groups in [Settings and servers](../features/settings-and-servers.md#the-rows), and the
+notices in [Map](../features/map.md#notices).
 
 Paths are under `shared/src/commonMain/kotlin/to/pubky/maps/` unless they start with another folder.
 Sizes are in dp, on a phone in portrait (412 x 915) unless a wide screen is named. A wide screen is
@@ -62,11 +63,9 @@ The idle map is already sparse. The clutter is in the states that add to it:
 
 Built: the controls on the idle map, when they fade and hide, the credits chip and **Map data**,
 the zoom buttons and the camera moves, and what route planning and guidance show
-([Map](../features/map.md#controls)). What later slices add:
-
-| When | What happens | Slice |
-| --- | --- | --- |
-| A notice | The one chip of [Notices](#notices) fades with the buttons while you move the map; a priority 1 chip stays in the map alone (built for "The map could not load") | 7 |
+([Map](../features/map.md#controls)), and since slice 7 the one notice chip, which fades with the
+buttons while you move the map, a priority 1 chip staying in the map alone
+([Map](../features/map.md#notices)).
 
 "Without a connection" is one state everywhere (the offline icon, the notices, the download chip):
 Android has no default network, or its default network lacks `NET_CAPABILITY_INTERNET`; a network
@@ -181,7 +180,8 @@ place sheet, Bookmark's icon changing in place, and the loading parts' cross-fad
 (see [Search](../features/search.md#motion-and-talkback)): search opening, the results coming in,
 a result row becoming the place sheet, and the result pins. Built in slice 5
 (see [Directions and guidance](../features/directions.md)): the route panel sliding in, the route
-line drawing in, and guidance's next turn.
+line drawing in, and guidance's next turn. Built in slice 7 (see [Map](../features/map.md#notices)):
+the notice chip coming in, leaving and changing.
 
 ### Transitions
 
@@ -244,50 +244,23 @@ end state; the emulator test does the same for a camera move.
 
 ## Notices
 
-A notice is one chip under the search bar: an icon, a short text and at most one action. Each text
-fits one line at the normal font and wraps, never cut, at a larger one. One chip shows at a time,
-with one exception below; the chip never lists parts.
+Built: one chip under the search bar, by priority, with "Search this area" under a priority 1 chip,
+the list of missing parts with **Try again**, and the update chip
+([Map](../features/map.md#notices)). Details that changed while building it, each with its decision
+line in [UI and UX](../decisions/ui-ux.md#redesign):
 
-| Priority | Notice | Text | A tap |
-| --- | --- | --- | --- |
-| 1 | The map cannot load, with a connection and Offline mode off | "The map could not load" | Retry |
-| 1 | The phone holds no map of this view, in Offline mode or without a connection, and the download chip does not apply | "No map of this area on this phone" | Opens Offline maps (without a connection too: the map comes back by itself with the connection) |
-| 2 | The region of this view is not on the phone, in Offline mode or without a connection | "Download Zürich · 180 MB" | Downloads ([Offline](#offline-mode-and-regions)) |
-| 3 | Results are open and you moved the map | "Search this area" | Searches |
-| 4 | A service is missing | One part: its text. More than one: "Some services can't be reached" | Opens a sheet that lists each part with its text and **Try again** |
-| 5 | An update is ready | "Update ready" | Installs. The chip replaces the snackbar; the dot on Settings and the card in Settings stay |
-
-Rules:
-
-- A chip waits while one of a higher priority shows, and shows when that one leaves. The exception:
-  "Search this area" is an action, so it shows under a priority 1 notice, 8 apart, as today.
-- A priority 1 chip stays in the map alone, with its action: the tap on the empty map takes every
-  other chip away with the buttons.
-- The two priority 1 notices never meet. A blank map always says why: when the download chip does
-  not apply (no list of regions on the phone, the map is further out than zoom 7, or the chip was
-  dismissed), "No map of this area on this phone" shows. It cannot be dismissed and leaves when the
-  map draws.
-- Slice 7 builds both priority 1 notices and keeps today's sentence without a connection ("The map
-  could not load. Check your connection.", with Retry). The region downloads change that case to
-  "No map of this area on this phone" and add the download chip.
-- A chip of priority 2, 4 or 5 is dismissed by a swipe to the side (TalkBack: the action Dismiss).
-  A dismissed download chip stays away for that region, and a dismissed update chip, until the app
-  starts again. A dismissed "service is missing" chip covers only the parts missing at that
-  moment: another part that goes missing raises the chip again.
-- In Offline mode or without a connection, priority 4 shows nothing: the offline icon in the
-  search bar says it once.
-- A part's text names no server software. Five of the six stay ("Can't reach your homeserver",
-  "Search is offline", "Can't reach routing", "Can't reach street-level photos", "Can't reach
-  departures"); "Can't reach Pinakes" becomes "Can't reach Pubky places" (slice 7). The results'
-  own lines changed in slice 4: "Search is not answering" and "Pubky places are not answering"
-  ([Search](../features/search.md#results)).
-- A failure is said where it happens and only there: a route that fails says so in the route
-  sheet, a search that fails in the results. The chip does not repeat it.
-- What answers something you just did is a snackbar at the bottom, over the sheet: "Copied", a
-  failed write, location refused (with its action). Material shows one at a time and queues the
-  rest.
-- Today's status line under the search bar, the "map could not load" card and the "Search this area"
-  pill become this one chip.
+- The chip names only the parts about the app at large (your homeserver, Pubky places, street-level
+  photos). Search, routing and departures fail where they are shown and are said only there, so
+  "Search is offline" is no chip's text any more.
+- **Try again** asks each missing part's owner to ask its servers again; the list follows the parts
+  as they answer.
+- The update chip stays until the update is installed from it or offered in a dialog; a swipe puts
+  it away until the app starts again ([Releases and updates](../decisions/releases-and-updates.md)).
+- The region downloads had shipped: without a connection, a map whose styles failed says "No map of
+  this area on this phone" and loads again by itself with the connection; only a build without
+  regions keeps "The map could not load. Check your connection." ([Offline](../decisions/offline.md)).
+- Of the download chip's states, only "Download …" goes with a swipe: the waiting, the progress and
+  the failure answer a download the user started.
 
 ## Offline mode and regions
 
@@ -481,20 +454,14 @@ Details that changed while building it, each with its decision line:
 
 ### 7. Notices
 
-Files: new `map/MapNotices.kt` (the queue and its priorities), `map/DegradedBanner.kt` (goes),
-`map/MapScreen.kt`, `status/ServiceHealth.kt` (texts), `update/UpdateViews.kt`,
-`search/SearchViews.kt`, `AGENTS.md` and `scripts/ci/synonym-blocked.py` (they name the status
-line).
-
-- Before: two notices that stack, a line that wraps to two or three, a pill that jumps down under
-  them.
-  After: [Notices](#notices).
-- Before: an update is a dot, a snackbar and a card. After: the chip, the dot and the card.
-- Without a connection, "The map could not load. Check your connection." and Retry stay as the
-  priority 1 chip until the region downloads ship.
-
-Checks: unit tests for the priority order and for "one at a time". The Synonym-blocked test reads
-each missing part in the sheet. Benchmark `notices`.
+Built ([Map](../features/map.md#notices)): `map/MapNotices.kt` with the priorities and the one chip
+in place of the status line (`map/DegradedBanner.kt`), the "could not load" card and the "Search
+this area" pill; the list of missing parts with **Try again** (`ServiceHealth.tryAgain`); the update
+chip in place of the snackbar; "Can't reach Pubky places". With two missing parts and an update the
+map has 6 tap targets and 66 characters of text (7 and 122 before), with the map unable to load as
+well 6 and 63 (8 and 173), counted by `NoticesTapTargetsTest`. The Synonym-blocked test opens the
+list and reads the homeserver in it. Details that changed while building it are under
+[Notices](#notices).
 
 ## Measuring
 
@@ -536,7 +503,7 @@ Baseline on CI's emulator (API 35, software GPU), three runs of one commit befor
 | `searchOpen` | Tap search, type "kunsthaus", wait for results, drag the sheet, Back (since slice 4 also: pick a result and go back to the results) | 4 | 108.9 / 167.3 / 439.8 | 23.0 / 208.2 |
 | `routePlan` | Directions on a place, each mode, the steps, Start, 10 s of a replayed drive, End | 5 | 97.9 / 171.9 / 462.3 | 18.4 / 163.8 |
 | `settingsLists` | Settings, scroll, Offline maps, Back, Back | 6 | 32.1 / 124.8 / 235.5, recorded again in slice 6 (see below) | 15.8 / 22.7 |
-| `notices` | A search no server answers on the map ("Search is offline"), then leaving search; twice | 7 | 113.5 / 200.5 / 265.4 | 39.3 / 56.1 |
+| `notices` | Before slice 7: a search no server answers on the map ("Search is offline"), then leaving search; twice. Since slice 7: no Pinakes answers ("Can't reach Pubky places"); twice the chip's list, Try again, Back; then a swipe puts the chip away. The baseline is the old path's | 7 | 113.5 / 200.5 / 265.4 | 39.3 / 56.1 |
 
 `settingsLists`' first baseline (28.9 / 130.0 / 231.2, spread 7.6 / 78.8) predated the region list
 on Offline maps. Slice 6 recorded it again, not from one commit but from three runs of three main

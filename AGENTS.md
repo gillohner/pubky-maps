@@ -102,7 +102,9 @@ hard-codes a server elsewhere, and a failing server hands over to the next one i
 The app must start and show the map with every Synonym host blocked (`*.pubky.app`, `*.synonym.to`,
 Synonym homeservers and our development hosts). Never block the UI on a network call; a missing
 service makes a feature degrade, never the app stop. A part that is missing because every server of
-its list failed goes into `ServiceHealth`, and the map names it in its status line at the top. The
+its list failed goes into `ServiceHealth`, and the map names it in its notice under the search bar
+(search, routing and a stop's departures are named where they fail: the results, the route sheet,
+the place page). The
 Synonym-blocked emulator test checks this on every change to the app, the core or CI.
 
 ## Secrets on the phone

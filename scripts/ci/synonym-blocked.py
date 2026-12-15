@@ -13,8 +13,9 @@ works, then:
   core/examples/offline_session_fixture.rs, a cached profile name, two tags and a saved place;
 - starts the app: the map draws (in the `openfreemap` case from the next style, VersaTiles, whose
   credits show, with no Retry notice);
-- the session cannot be restored, so the banner names the missing part ("Can't reach your
-  homeserver") while the map stays usable;
+- the session cannot be restored, so the map's notice chip names the missing part ("Can't reach
+  your homeserver", or "Some services can't be reached" when Pubky places are missing too) while the
+  map stays usable; a tap on it lists each missing part, and the homeserver is among them;
 - Settings and the Account page show the cached name, tags and saved place;
 - (`synonym` case) a place saved in airplane mode waits in the outbox, which keeps a JobScheduler
   job; with the app closed (off screen, its process killed) and the network back, Android starts the
@@ -59,7 +60,21 @@ HISTORY = re.compile(r"^\s*-(?P<age>[\dmshd]+)\s+(?P<kind>START|STOP): #u\d+a\d+
 # network change" (run 45874052666).
 DIED = ("unexpectedly disconnected", "binding died", "host crashed when trying to inform of network change",
         "host crashed when trying to stop")
-BANNER = "Can't reach your homeserver"
+HOMESERVER_MISSING = "Can't reach your homeserver"
+SOME_MISSING = "Some services can't be reached"
+# The texts the list of missing parts may hold: those the chip names (map/MapNotices.kt `partsOnTheChip`).
+PART_TEXTS = [HOMESERVER_MISSING, "Can't reach Pubky places", "Can't reach street-level photos"]
+
+
+def notice_chip(nodes):
+    """The node of the map's missing-services notice in `nodes`: "Can't reach your homeserver" or
+    "Some services can't be reached"; None when neither shows. By `is None`, not `or`: an XML
+    element without children is false."""
+    for text in (HOMESERVER_MISSING, SOME_MISSING):
+        node = next((n for n in nodes if text in (n.get("content-desc") or "", n.get("text") or "")), None)
+        if node is not None:
+            return node
+    return None
 
 
 def resolves(dev, host):
@@ -197,12 +212,43 @@ def main():
     elif "OpenFreeMap" not in credits:
         dev.fail(f"the map should draw from OpenFreeMap (not a Synonym host); credits shown: {credits!r}")
 
-    # The session cannot be restored (homeserver lookup and every Synonym host blocked).
-    if dev.wait_for(BANNER, 150) is None:
-        dev.fail(f"no degraded banner {BANNER!r} on the map")
+    # The session cannot be restored (homeserver lookup and every Synonym host blocked): the chip names
+    # the homeserver, or says "Some services can't be reached" once Pubky places are missing too.
+    deadline = time.time() + 150
+    chip = None
+    while chip is None and time.time() < deadline:
+        nodes = dev.dump("notice")
+        chip = next((text for text in (HOMESERVER_MISSING, SOME_MISSING) if dev.find(nodes, text) is not None), None)
+        if chip is None:
+            time.sleep(2)
+    if chip is None:
+        dev.fail(f"no notice {HOMESERVER_MISSING!r} or {SOME_MISSING!r} on the map")
     dev.screenshot("map-degraded")
-    dev.check_alive("degraded banner")
-    log("the banner names the missing part; the map stays")
+    dev.check_alive("missing services notice")
+    log(f"the notice says {chip!r}")
+    # Another part (Pubky places) can go missing between the read and the tap, and the chip then says
+    # "Some services can't be reached": each try taps whichever of the two texts is on screen.
+    opened = False
+    for _ in range(3):
+        node = notice_chip(dev.dump("notice-tap"))
+        if node is None:
+            time.sleep(2)
+            continue
+        dev.tap_node(node)
+        if dev.wait_for("Try again", 15) is not None:
+            opened = True
+            break
+    if not opened:
+        dev.fail(f"a tap on the notice {chip!r} did not open the list of missing parts")
+    listed = [text for text in dev.texts(dev.dump("missing-parts")) if text in PART_TEXTS]
+    dev.screenshot("map-missing-parts")
+    if HOMESERVER_MISSING not in listed:
+        dev.fail(f"the list of missing parts does not name the homeserver: {listed!r}")
+    log(f"the list names each missing part: {listed!r}")
+    dev.back()
+    if dev.wait_for("Show my location", 15) is None or dev.wait_for("Try again", 2) is not None:
+        dev.fail("Back did not close the list of missing parts")
+    log("the notice names what is missing; the map stays")
 
     if dev.tap_to("Settings", NAME, 20) is None:
         dev.fail("Settings does not show the signed-in user from the cache")

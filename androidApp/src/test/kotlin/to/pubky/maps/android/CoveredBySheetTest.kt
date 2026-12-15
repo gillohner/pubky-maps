@@ -9,7 +9,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.createComposeRule
-import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import kotlinx.datetime.LocalDate
@@ -29,6 +29,7 @@ import to.pubky.maps.links.OsmType
 import to.pubky.maps.map.MapRegionsUi
 import to.pubky.maps.map.MapScreen
 import to.pubky.maps.map.MapSearch
+import to.pubky.maps.map.NOTICE_CHIP_TAG
 import to.pubky.maps.map.PlacePageSlot
 import to.pubky.maps.offline.regions.RegionNotice
 import to.pubky.maps.place.PlacePageActions
@@ -85,7 +86,8 @@ class CoveredBySheetTest {
             mapMovedSinceAsked = true,
         )
 
-    private val notices = listOf("Can't reach Pinakes", "The map could not load")
+    /** The one chip: the map that cannot load is said before the missing part, which waits. */
+    private val notices = listOf("The map could not load")
 
     /** Search as the screen shows it: the results at first, an empty search once a test closes it. */
     private val search = mutableStateOf(results)
@@ -196,7 +198,11 @@ class CoveredBySheetTest {
         assertEquals("at the top of a short page", notices.map { true }, notices.map(::readByTalkBack))
         val sheetTop = compose.onNodeWithText("Café Yucca", useUnmergedTree = true).getUnclippedBoundsInRoot().top
         val noticesBottom =
-            compose.onNodeWithText("Can't reach Pinakes", substring = true, useUnmergedTree = true).getUnclippedBoundsInRoot().bottom
+            compose
+                .onAllNodesWithTag(NOTICE_CHIP_TAG, useUnmergedTree = true)
+                .fetchSemanticsNodes()
+                .maxOf { it.boundsInRoot.bottom }
+                .let { with(compose.density) { it.toDp() } }
         assertTrue("the sheet's header at $sheetTop, the notices end at $noticesBottom", sheetTop > noticesBottom)
     }
 

@@ -13,7 +13,7 @@ name: android
 # Pubky places on the base map (scripts/ci/emulator-pubky-pois.sh): a recorded Pinakes place that
 # is a point of interest of the map is drawn highlighted, light and dark, and opens when tapped.
 # When the app, the core or CI changed, synonym-blocked runs the app with every Synonym host
-# unreachable (scripts/ci/synonym-blocked.py): the map, the cached account and the degraded banner,
+# unreachable (scripts/ci/synonym-blocked.py): the map, the cached account and the missing-services notice,
 # a place saved in airplane mode waits and Android starts the closed app for it when the network is
 # back (the outbox job), and again when the app is killed during a run with the homeserver still
 # unreachable (Android restarting the job service itself, or the run's guard job); and a second time

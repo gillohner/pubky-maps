@@ -154,11 +154,10 @@ import to.pubky.maps.ui.SheetStop
 import to.pubky.maps.ui.SidePanelMinWidth
 import to.pubky.maps.ui.SystemBack
 import to.pubky.maps.ui.isAppDark
+import to.pubky.maps.ui.makeRoom
 import to.pubky.maps.ui.rememberSafeLinkOpener
 import to.pubky.maps.ui.sidePanelWidth
 import to.pubky.maps.update.AvailableUpdate
-import to.pubky.maps.update.UpdatePrompt
-import to.pubky.maps.update.makeRoom
 import to.pubky.maps.write.OwnData
 import to.pubky.maps.write.WriteController
 import to.pubky.maps.write.WriteIntent
@@ -208,11 +207,18 @@ fun MapRoute(
     onOpenSettings: () -> Unit,
     /** An update is ready to install: the Settings button carries a dot. */
     updateReady: Boolean = false,
-    /** An update the map offers once in a snackbar (UpdatePrompt); null when there is none to offer. */
+    /**
+     * An update the map offers in its notice chip until it is installed from there or offered in a
+     * dialog ([to.pubky.maps.update.UpdatesUiState.prompt]); null when there is none to offer.
+     */
     updatePrompt: AvailableUpdate? = null,
     onInstallUpdate: () -> Unit = {},
     onUpdatePromptShown: () -> Unit = {},
     missing: Set<ServicePart> = emptySet(),
+    /** Asks the servers of every missing part again (the list of missing parts' Try again). */
+    onTryAgain: () -> Unit = {},
+    /** The parts asked again that have not answered yet. */
+    retrying: Set<ServicePart> = emptySet(),
     linkedPlace: LinkedPlaceState = LinkedPlaceState(),
     onSharePlace: ((PlaceRef) -> Unit)? = null,
     /** Shares a file through the system share sheet (a found route's GPX); null where it cannot. */
@@ -990,21 +996,16 @@ fun MapRoute(
     }
     // While the area picker is open the map only frames the area: a long-press drops no pin.
     val pickingArea by rememberUpdatedState(areaPicker != null)
-    // An update found at start is offered on a map with nothing open on it.
-    UpdatePrompt(
-        prompt = updatePrompt,
-        mapFree =
-            shown == null &&
-                selected == null &&
-                !linkedPlace.opening &&
-                (place == null || place.viewOnly) &&
-                !searchOpen &&
-                guidance == null &&
-                areaPicker == null,
-        snackbars = snackbarHostState,
-        onInstall = onInstallUpdate,
-        onShown = onUpdatePromptShown,
-    )
+    // An update offered on the map: the chip's swipe puts it away until the app starts again.
+    var updateDismissed by rememberSaveable { mutableLongStateOf(0L) }
+    val update =
+        updateNotice(
+            updatePrompt,
+            dismissedVersion = updateDismissed,
+            onShown = onUpdatePromptShown,
+            onInstall = onInstallUpdate,
+            onDismiss = { updateDismissed = it },
+        )
     val haptics = LocalHapticFeedback.current
     // Guidance follows the user and the area picker frames its area: neither leaves the map to a track.
     val mapTaken = guidance != null || areaPicker != null
@@ -1090,6 +1091,9 @@ fun MapRoute(
         onOpenSettings = onOpenSettings,
         updateReady = updateReady,
         missing = missing,
+        onTryAgain = onTryAgain,
+        retrying = retrying,
+        update = update,
         snackbarHostState = snackbarHostState,
         search = mapSearch,
         placePage = placePage,

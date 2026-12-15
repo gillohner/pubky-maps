@@ -251,7 +251,7 @@ data class StreetPhotosState(
  * [open] asks [source] for a place's point once, and keeps the answers of the last
  * [KEPT_ANSWERS] places, so going back to one does not ask again; an outage is not kept, the next
  * opening asks again. Every server failing marks [ServicePart.StreetPhotos] in [health], an answer
- * clears it.
+ * clears it, and so does closing the place whose photos failed: nothing on screen misses them then.
  */
 class StreetPhotosController(
     private val source: StreetPhotos,
@@ -263,6 +263,18 @@ class StreetPhotosController(
 
     private val kept = LinkedHashMap<GeoPoint, List<StreetPhoto>>()
     private var job: Job? = null
+
+    /** Whether this controller named the outage in [health], so closing takes back only its own. */
+    private var reportedOutage = false
+
+    init {
+        // The map's Try again asks for the open place's photos again.
+        health?.whenTriedAgain(ServicePart.StreetPhotos) {
+            val failed = mutableState.value?.takeIf { it.failed } ?: return@whenTriedAgain false
+            open(failed.point)
+            true
+        }
+    }
 
     /** Shows the photos of the place at [point]; null closes them. */
     fun open(point: GeoPoint?) {
@@ -296,11 +308,13 @@ class StreetPhotosController(
                         kept[point] = answer.photos
                         if (kept.size > KEPT_ANSWERS) kept.remove(kept.keys.first())
                         mutableState.value = StreetPhotosState(point, answer.photos, loading = false)
+                        reportedOutage = false
                         health?.recovered(ServicePart.StreetPhotos)
                     }
 
                     StreetPhotosAnswer.Unreachable -> {
                         mutableState.value = StreetPhotosState(point, loading = false, failed = true)
+                        reportedOutage = true
                         health?.failed(ServicePart.StreetPhotos)
                     }
                 }
@@ -311,6 +325,10 @@ class StreetPhotosController(
         job?.cancel()
         job = null
         mutableState.value = null
+        if (reportedOutage) {
+            reportedOutage = false
+            health?.recovered(ServicePart.StreetPhotos)
+        }
     }
 }
 

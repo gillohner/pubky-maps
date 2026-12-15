@@ -80,7 +80,7 @@ a collection. They come from Pinakes, from zoom 12, clustered.
 - The layer asks Pinakes for the referenced places of the view grown by half and widened to a
   1/16° grid, at most 1,000 places (two pages of 500; fewer from a Pinakes with smaller pages, see
   [Settings](settings-and-servers.md)). MapLibre clusters them.
-- When no Pinakes server answers, the map's status line says so. Places of
+- When no Pinakes server answers, the map's notice says "Can't reach Pubky places". Places of
   [downloaded areas](offline.md#pubky-places-of-an-area) still show.
 
 ### Highlighted places
@@ -174,7 +174,7 @@ a captive portal) counts as a connection; a server that does not answer is a mis
 | When | What happens |
 | --- | --- |
 | You move the map with your fingers for 250 ms or longer (a pan, zoom or turn) | Layers, My location, the zoom buttons and the notices under the search bar fade out. They fade back 400 ms after the map rests. The search bar, the credits and the compass stay. A move the app makes (a search's results, My location) fades nothing |
-| You tap the map where there is no place, with nothing open on it | The search bar slides up and away, and the buttons and notices fade: the map, the credits and "The map could not load" stay. Another tap on the map or Back brings the controls back. Anything that opens over the map brings them back too |
+| You tap the map where there is no place, with nothing open on it | The search bar slides up and away, and the buttons and notices fade: the map, the credits and a priority 1 notice ("The map could not load", "No map of this area on this phone") stay. Another tap on the map or Back brings the controls back. Anything that opens over the map brings them back too |
 | A results, place, route or track sheet is under its top stop | The buttons and the credits ride on the sheet's top edge, 12 dp over it |
 | The sheet rises over half | They fade over the 64 dp before their top would reach under the search bar, and are left out from there up |
 | Route planning | The route panel takes the search bar's place; the buttons and the credits ride on the route sheet |
@@ -236,30 +236,82 @@ opens Map data too. A search page that covers the whole map names its results' s
 ## When the map cannot load
 
 The map tries the styles of its list in order (Settings → Map → map styles). When every one of them
-fails, the map is blank and shows "The map could not load. Check your connection." with **Retry**.
+fails, the map is blank and its notice says "The map could not load" with **Retry**
+([Notices](#notices)).
 
 - You do not have to tap Retry: the map tries the list again by itself, after 2 s, 5 s, 15 s and
   30 s, then once a minute, until a style loads. A map opened before the phone had a signal draws
   once it has one. The notice stays while it tries.
 - It tries only while the map is on screen and the phone has a connection. When the connection
   comes back, or you come back to the map from another page or app, the next try is 2 s later.
-- With downloaded regions, a phone without a connection draws them instead (see
+- Without a connection the notice is "No map of this area on this phone" (a tap opens Offline maps),
+  and with downloaded regions the phone draws them instead (see
   [Offline maps](offline.md#the-maps-style-without-a-network)).
 
-## The status line
+## Notices
 
-When a service is missing because every server of its list failed, the map names it in a line at
-the top (see [Settings and servers](settings-and-servers.md#when-a-service-is-missing)). The line
-wraps instead of cutting a part off, so with several parts missing or at a large font every part
-stays readable. A phone's results or place sheet raised over that line and "The map could not load"
-covers them; TalkBack then skips them too, and reads them again once the sheet is lowered. A short
-place page ends below them even at its top, so TalkBack still reads them there.
+The map says one thing at a time, in one chip under the search bar: under the route panel during
+route planning, under the banner during guidance, and at the top centre of the map beside a wide
+screen's panel. A chip has an icon, a short text and at most one action. Its text fits one line at
+the normal font and wraps, never cut, at a larger one. A chip whose tap opens something (the list of
+missing parts, Offline maps) ends with a chevron, and the update chip with **Install**.
+
+| Priority | When | Chip | A tap |
+| --- | --- | --- | --- |
+| 1 | No map style could load, with a connection and Offline mode off | "The map could not load", in the error colours | **Retry** asks the style list again |
+| 1 | In Offline mode or without a connection the phone has no map of the view, and the download chip does not apply. This includes a map whose styles failed without a connection | "No map of this area on this phone" | Opens Offline maps. Without a connection the map also comes back by itself once the connection does |
+| 2 | In Offline mode or without a connection, the region of the view is not on the phone | The download chip ([Offline maps](offline.md#on-the-map)) | Downloads, or opens Offline maps |
+| 3 | Results are open and you moved the map | "Search this area" | Searches the view ([Search](search.md#search-this-area)) |
+| 4 | A service is missing | One part: its own text. More than one: "Some services can't be reached" | Opens the list of missing parts |
+| 5 | An update is ready | "Update ready" | Installs it ([Updates](updates.md#where-a-found-update-shows)) |
+
+- A chip waits while one of a higher priority shows, and shows when that one leaves. "Search this
+  area" is an action, so it also shows under a priority 1 chip, 8 dp under it.
+- A priority 1 chip says why the map is blank: it cannot be put away and stays in the map alone. The
+  two never meet. A build without regions keeps the older sentence without a connection: "The map
+  could not load. Check your connection." with **Retry**.
+- A swipe to the side puts away a chip of priority 2 ("Download …"), 4 or 5; TalkBack has the action
+  Dismiss. A download chip stays away for that region, and the update chip, until the app starts
+  again. The missing-services chip stays away only for the parts missing at that moment: another part
+  that goes missing raises it again, and so does a part that answers and later goes missing again.
+- In Offline mode or without a connection, no missing service is named: the offline icon in the
+  search bar says it once.
+- The chip names three parts: "Can't reach your homeserver", "Can't reach Pubky places" and "Can't
+  reach street-level photos". A failed search says so in its results, a failed route in the route
+  sheet, a stop's missing departures on its page, and each only there. While the open results say
+  that Pubky places do not answer, the chip leaves them out too.
+- The list of missing parts is a sheet like Layers: each part in its own words and **Try again**,
+  which asks each part's servers again at once: your homeserver (as when the connection comes back),
+  the Pubky places of the view (further out than zoom 12, or before the map has rested anywhere, one
+  small area at the view's centre, drawn nowhere, only to hear whether Pinakes answers), and the
+  street-level photos of the open place or of the map's layer. While they are asked the button says
+  "Trying again…" (30 s at most). A part that answers leaves the list, and once none is left the
+  sheet closes; a part still missing after its answer leaves the line "Still no answer" under the
+  button.
+- A part that nothing on screen needs any more is taken back: closing the place whose street-level
+  photos failed, or turning the photo layer off, takes "Can't reach street-level photos" away, and
+  Try again takes back a part none of whose owners has anything to ask.
+- An answer to something you just did (a failed write, "Copied", location refused) is a snackbar at
+  the bottom, over the sheet, not a chip.
+- A phone's results or place sheet raised over a chip covers it, and TalkBack skips it then. A short
+  place page ends below the chip even at its top, so TalkBack still reads it there.
+
+### Motion and TalkBack
+
+- A chip comes in with a fade and a slide down by 8 dp (`Motion.effects()`), and leaves with a quick
+  fade (`Motion.effectsFast()`). One that takes another's place cross-fades with it while the chip
+  takes its new size (`Motion.spatialFast()`); a download's percent changes in place.
+- With Android's animations removed, a chip shows and leaves at once.
+- A new chip is a polite live region; a download's percent is not read out. A chip's tap says what
+  it does ("Show what is missing", "Install", "Download", "Open offline maps"). A chip that faded
+  out with the buttons is out of TalkBack's reach.
 
 ## Code
 
 Paths are under `shared/src/commonMain/kotlin/to/pubky/maps/`.
 
 - `map/MapScreen.kt`, `map/MapRoute.kt`: the map screen and its live map.
+- `map/MapNotices.kt`: which notice shows, the chip, and the list of missing parts.
 - `map/MapChrome.kt`: which controls show when (fades, the map alone, the zoom buttons).
 - `map/CameraMoves.kt`: every camera move with its animation, and following your location.
 - `map/MapData.kt`: the credits chip and the Map data panel.

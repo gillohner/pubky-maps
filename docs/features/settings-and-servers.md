@@ -157,9 +157,11 @@ rule for adding servers is in [AGENTS.md](../../AGENTS.md#server-list-rule).
 ### When a service is missing
 
 A part that is missing because every server of its list failed goes into `ServiceHealth`, and the
-map names it in its status line at the top, under the search bar or the guidance banner ("Can't
-reach your homeserver · Can't reach Pinakes"). Several parts go in a fixed order; the line wraps
-when they do not fit on one, and a wrapped line never starts with the dot.
+map names it in its notice chip under the search bar or the guidance banner: one part in its own
+words ("Can't reach your homeserver"), more than one as "Some services can't be reached", whose tap
+lists each part with **Try again** ([Map](map.md#notices)). The chip names no server software:
+Pinakes is "Pubky places". A failed search, route or stop's departures is said where it happened,
+not on the chip.
 
 ## Open in other apps
 

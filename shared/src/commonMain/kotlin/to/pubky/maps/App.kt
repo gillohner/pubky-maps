@@ -362,6 +362,12 @@ private fun AppNavigation(
             ?.missing
             ?.collectAsStateWithLifecycle()
             ?.value ?: emptySet()
+    val retrying =
+        account
+            ?.health
+            ?.retrying
+            ?.collectAsStateWithLifecycle()
+            ?.value ?: emptySet()
     if (account != null) {
         // Pubky Ring sent the user back: show the sign-in, also when the app was started by that.
         LaunchedEffect(account) {
@@ -503,6 +509,8 @@ private fun AppNavigation(
                 onClosePlace = { links?.linkedPlaces?.close() },
                 linkMessages = links?.linkedPlaces?.messages ?: emptyFlow(),
                 missing = missing,
+                onTryAgain = { account?.health?.tryAgain() },
+                retrying = retrying,
                 search = search,
                 places = places,
                 openIn =

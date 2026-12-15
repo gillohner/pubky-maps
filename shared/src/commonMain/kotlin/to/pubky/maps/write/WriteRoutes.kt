@@ -20,7 +20,7 @@ import to.pubky.maps.place.PlacePageController
 import to.pubky.maps.place.PlacePageState
 import to.pubky.maps.place.PlaceRef
 import to.pubky.maps.tracks.SharedFile
-import to.pubky.maps.update.makeRoom
+import to.pubky.maps.ui.makeRoom
 
 /** The user's writes as the app's screens use them; [photos] is null where photos cannot be picked. */
 class WriteUi(

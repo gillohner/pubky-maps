@@ -969,6 +969,28 @@ class AccountControllerTest {
         }
 
     @Test
+    fun theMapsTryAgainRetriesTheHomeserverAtOnce() =
+        runTest {
+            secrets.values[SecretStore.SESSION] = "grant-secret"
+            cache.stored = CachedAccount(USER, null, null, emptyList(), emptyList())
+            profile(USER, "Ada")
+            val account = controller()
+            account.start()
+            account.onForeground()
+            runCurrent()
+            assertEquals(1, core.restored.size)
+            assertEquals(setOf(ServicePart.Homeserver), health.missing.value)
+
+            core.restore = { AccountSession(USER, "homeserver") }
+            health.tryAgain()
+            runCurrent()
+
+            assertEquals(2, core.restored.size)
+            assertEquals(Connection.Online, assertIs<AccountState.SignedIn>(account.state.value).connection)
+            assertEquals(emptySet(), health.missing.value)
+        }
+
+    @Test
     fun aConnectionThatComesBackInTheBackgroundIsTriedOnceWithoutRetriesOnATimer() =
         runTest {
             secrets.values[SecretStore.SESSION] = "grant-secret"

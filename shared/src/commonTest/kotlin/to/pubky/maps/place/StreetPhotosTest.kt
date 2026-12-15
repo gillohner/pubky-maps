@@ -342,6 +342,50 @@ class StreetPhotosTest {
         }
 
     @Test
+    fun theMapsTryAgainAsksForTheOpenPlacesPhotosAgain() =
+        runTest {
+            val health = ServiceHealth()
+            var answer: StreetPhotosAnswer = StreetPhotosAnswer.Unreachable
+            var asked = 0
+            val controller =
+                StreetPhotosController({
+                    asked++
+                    answer
+                }, backgroundScope, health)
+            controller.open(place)
+            runCurrent()
+            answer = StreetPhotosAnswer.Found(listOf(photo))
+            health.tryAgain()
+            runCurrent()
+            assertEquals(2, asked)
+            assertEquals(listOf(photo), controller.state.value?.photos)
+            assertEquals(emptySet(), health.missing.value)
+            // Closed, the controller has nothing to ask: a part another owner named and nobody can ask is taken back.
+            controller.close()
+            health.failed(ServicePart.StreetPhotos)
+            health.tryAgain()
+            runCurrent()
+            assertEquals(2, asked)
+            assertEquals(emptySet(), health.missing.value)
+        }
+
+    @Test
+    fun closingThePlaceWhosePhotosFailedTakesTheOutageBack() =
+        runTest {
+            val health = ServiceHealth()
+            val controller = StreetPhotosController({ StreetPhotosAnswer.Unreachable }, backgroundScope, health)
+            controller.open(place)
+            runCurrent()
+            assertEquals(setOf(ServicePart.StreetPhotos), health.missing.value)
+            controller.close()
+            assertEquals(emptySet(), health.missing.value)
+            // An outage it did not name stays: closing takes back only its own.
+            health.failed(ServicePart.StreetPhotos)
+            controller.close()
+            assertEquals(setOf(ServicePart.StreetPhotos), health.missing.value)
+        }
+
+    @Test
     fun theAnswersKeptAreThoseOfThePlacesOpenedLast() =
         runTest {
             val asked = ArrayList<GeoPoint>()

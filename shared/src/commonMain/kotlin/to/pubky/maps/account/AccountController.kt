@@ -174,6 +174,11 @@ class AccountController(
     private var sessionInstalled = false
 
     init {
+        // The map's Try again: as the network coming back does.
+        health.whenTriedAgain(ServicePart.Homeserver) {
+            onNetworkAvailable()
+            true
+        }
         scope.launch {
             for (action in actions) {
                 try {

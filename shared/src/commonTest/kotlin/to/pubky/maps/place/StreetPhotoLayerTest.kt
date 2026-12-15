@@ -195,6 +195,33 @@ class StreetPhotoLayerTest {
         }
 
     @Test
+    fun theMapsTryAgainAsksTheListAgainWhileTheLayerFoundNoServer() =
+        runTest {
+            val health = ServiceHealth()
+            var answer: SourceAnswer<StreetPhotoTiles> = SourceAnswer.Unreachable
+            var asked = 0
+            val layer =
+                StreetPhotoLayer({
+                    asked++
+                    answer
+                }, backgroundScope, health)
+            layer.show(servers)
+            runCurrent()
+            answer = SourceAnswer.Answered(federationTiles, federation)
+            health.tryAgain()
+            runCurrent()
+            assertEquals(2, asked)
+            assertEquals(StreetPhotoLayerState.Shown(federationTiles), layer.state.value)
+            assertEquals(emptySet(), health.missing.value)
+            // Drawn, the layer has nothing to ask: an outage no owner can ask is taken back.
+            health.failed(ServicePart.StreetPhotos)
+            health.tryAgain()
+            runCurrent()
+            assertEquals(2, asked)
+            assertEquals(emptySet(), health.missing.value)
+        }
+
+    @Test
     fun aListThatAnsweredBeforeTakesBackTheOutageOfAnotherList() =
         runTest {
             val health = ServiceHealth()

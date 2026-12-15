@@ -243,7 +243,8 @@ sleep 3
 screenshot map-after-back
 check_alive "back to the map"
 
-# "outage" when the map's line says no Panoramax server answered, in dump $1; else fails.
+# "outage" when the map's notice says no Panoramax server answered, in dump $1, alone ("Can't reach
+# street-level photos") or with another missing part ("Some services can't be reached"); else fails.
 street_photos_outage() {
     python3 -I - "$1" <<'PY'
 import sys, xml.etree.ElementTree as ET
@@ -251,7 +252,7 @@ try:
     texts = [node.get("text") or "" for node in ET.parse(sys.argv[1]).getroot().iter("node")]
 except ET.ParseError:
     sys.exit(1)
-if not any("Can't reach street-level photos" in text for text in texts):
+if not any(text in ("Can't reach street-level photos", "Some services can't be reached") for text in texts):
     sys.exit(1)
 PY
 }
@@ -271,22 +272,25 @@ for node in root.iter("node"):
 sys.exit(1)
 PY
 }
-# "photos" when Map data (opened from the credits chip) names Panoramax, "outage" when the map's line
+# "photos" when Map data (opened from the credits chip) names Panoramax, "outage" when the map's notice
 # says no Panoramax server answered; returns 1 while neither shows yet. Leaves Map data closed again.
 # It runs in a command substitution, so it does not fail itself: it returns 2 when Back did not close
 # Map data, and the caller fails with that; a screen it could not read ends only this try (exit 1).
 street_photos_shown() {
     local dump xy
+    local data
     dump=$(dump_ui street-photos) || exit 1
-    if street_photos_outage "$dump"; then echo outage; return 0; fi
     xy=$(credits_chip "$dump") || return 1
     adb shell input tap $xy  # not tap_to: the chip is found by the start of its label, which names the style's credits; the loop around this tries again
     wait_for "Report a map error" 10 > /dev/null || return 1
-    dump=$(dump_ui map-data) || exit 1
+    data=$(dump_ui map-data) || exit 1
     adb shell input keyevent KEYCODE_BACK
     wait_for "Show my location" 10 > /dev/null || return 2
-    grep -q "Panoramax" "$dump" || return 1
-    echo photos
+    if grep -q "Panoramax" "$data"; then echo photos; return 0; fi
+    # Map data names no Panoramax yet: the outage counts once the notice says it (the credit is asked
+    # first, as "Some services can't be reached" may name another part).
+    if street_photos_outage "$dump"; then echo outage; return 0; fi
+    return 1
 }
 # Taps Map layers, then the street-level photos switch, expects it at $1 afterwards, and closes the
 # panel with Back.
@@ -311,7 +315,7 @@ switch_street_photos() {
 # The street-level photo layer on the live map, over Paris, where Panoramax has many photos: once a
 # server of the list named its tiles the credits name Panoramax and the map has its layers (whether
 # MapLibre drew the tiles shows only on the screenshot, street-photos.png, and as no crash). A
-# Panoramax outage is only a warning: the app named it in its line as it should. The switch is kept
+# Panoramax outage is only a warning: the app named it in its notice as it should. The switch is kept
 # in the settings, so it goes off again for the steps after.
 started=$(adb shell am start -W -a android.intent.action.VIEW -d "'geo:48.8606,2.3376?z=16'" -p "$pkg" 2>&1) || true
 if grep -q "Error" <<< "$started"; then fail "the map link to Paris did not reach the app: $started"; fi
@@ -331,8 +335,8 @@ for _ in $(seq 1 15); do
 done
 case "$shown" in
     photos) echo "street-level photos: Panoramax credited in Map data" ;;
-    outage) echo "::warning::no Panoramax server answered; the map named it in its line" ;;
-    *) fail "neither the Panoramax credit nor the outage line after turning street-level photos on" ;;
+    outage) echo "::warning::no Panoramax server answered; the map named it in its notice" ;;
+    *) fail "neither the Panoramax credit nor the outage notice after turning street-level photos on" ;;
 esac
 # Time for the tiles to arrive and draw.
 sleep 6
