@@ -15,6 +15,12 @@ import strict_mode
 PKG = "to.pubky.maps"
 ACTIVITY = f"{PKG}/.android.MainActivity"
 HERE = Path(__file__).resolve().parent
+# Android shows no "isn't responding" or "keeps stopping" dialog with this on: it closes an app that
+# stopped responding instead, after logging "ANR in <process>". The emulator's launcher stalls now
+# and then, its dialog then comes back every few seconds and holds the focus while it shows, so a
+# Back meant for the app goes to the dialog, and dump()'s dismissal cannot tell whether it did.
+# This app's own ANR is read from that log line (own_anr).
+HIDE_ERROR_DIALOGS = "settings put global hide_error_dialogs 1"
 
 
 def log(msg):
@@ -23,6 +29,12 @@ def log(msg):
 
 class Failure(Exception):
     pass
+
+
+def own_anr(logcat):
+    """The system's "ANR in to.pubky.maps" line in logcat (any of its processes), or None."""
+    m = re.search(rf"^.*ANR in {re.escape(PKG)}(?![\w.]).*$", logcat, re.M)
+    return m.group(0).strip() if m else None
 
 
 def run(main, out):
@@ -88,10 +100,15 @@ class Device:
 
     def fail(self, msg):
         self.save_logcat()
+        anr = own_anr((self.out / "logcat.txt").read_text(errors="replace"))
+        if anr and "(ANR)" not in msg:
+            msg = f"{msg}; Pubky Maps had stopped responding (ANR) and Android closed it: {anr}"
         print(f"::error::{msg}", flush=True)
         raise Failure(msg)
 
     def start_app(self):
+        self.shell(HIDE_ERROR_DIALOGS)
+        log(f"hide_error_dialogs: {self.shell('settings get global hide_error_dialogs').strip() or '(no answer)'}")
         started = self.adb("shell", "am", "start", "-W", "-n", ACTIVITY, check=False)
         log(started.strip())
         if "Error" in started:
@@ -115,6 +132,9 @@ class Device:
         (self.out / "crash.txt").write_text(crash)
         if re.search(rf"Process: {re.escape(PKG)}|>>> {re.escape(PKG)} <<<", crash):
             self.fail(f"the app crashed ({step}); see crash.txt")
+        anr = own_anr(self.adb("logcat", "-d", "-b", "system", check=False))
+        if anr:
+            self.fail(f"Pubky Maps is not responding (ANR) ({step}): {anr}")
         resumed = self.shell("dumpsys activity activities | grep -E 'topResumedActivity|mResumedActivity'")
         if f"{PKG}/" not in resumed:
             self.fail(f"the app is not the resumed activity ({step}): {resumed.strip()}")

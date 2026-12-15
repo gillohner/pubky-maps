@@ -36,6 +36,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))  # python3 -I leaves this directory out
 import app_log  # noqa: E402
+from emulator import HIDE_ERROR_DIALOGS, own_anr  # noqa: E402
 
 PKG = "to.pubky.maps"
 PORT = 18480
@@ -344,6 +345,10 @@ def main():
     report = {"android": sh("getprop", "ro.build.version.release").strip(), "steps": {}}
     failures = []
     settle()
+    # Another app's "isn't responding" dialog would take the probe's taps; Android closes that app
+    # instead, and this app's own ANR is read from the log (emulator.py, HIDE_ERROR_DIALOGS).
+    sh(HIDE_ERROR_DIALOGS)
+    log(f"hide_error_dialogs: {sh('settings', 'get', 'global', 'hide_error_dialogs').strip() or '(no answer)'}")
     adb("install", "-r", str(apk_old), timeout=600)
     adb("reverse", f"tcp:{PORT}", f"tcp:{PORT}")
     logfile = out / "logcat.txt"
@@ -513,6 +518,9 @@ def main():
                 failures.append("the app crashed (crash.txt)")
         except subprocess.TimeoutExpired:
             pass
+        anr = own_anr(logtext())
+        if anr:
+            failures.append(f"Pubky Maps is not responding (ANR): {anr}")
     report["served"] = served
     report["failures"] = failures
     (out / "update-probe.json").write_text(json.dumps(report, indent=1))
