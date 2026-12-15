@@ -5,8 +5,8 @@ one over it fails (both rules: under and over 32 ms at the baseline), a steady P
 from 300 frames in the run or the baseline (the Gate column saying why it is not), the baseline is
 scaled by the other paths' median P50 against theirs (from 3 such paths, held between 1.0 and 1.25,
 not for the 32 ms rule), a path without a baseline is only reported, a path of the baseline that did
-not run or has no frames is an error, and --baseline gives the medians and spreads of three runs and
-their median frame count. Also checks the GPS replay's polyline decoding
+not run or has no frames is an error, and --baseline gives the medians and spreads of three or more runs
+(the spreads with each run's runner speed taken out) and their median frame count. Also checks the GPS replay's polyline decoding
 (scripts/ci/frame_timing_gps.py) on the fixture route, and that the committed baseline file reads.
 CI: android.yml, build job.
 
@@ -237,6 +237,39 @@ with tempfile.TemporaryDirectory() as tmp:
     counts = [write(f"count{i}.json", result(mapPan=[[9.0], [8.0] * count])) for i, count in enumerate((100, 140, 120))]
     code, out = run("--baseline", *counts)
     expect(code == 0 and json.loads(out)["paths"]["mapPan"].get("frames") == 120, f"baseline frame count: {code} {out}")
+    # A faster or slower runner among the three is not a path's noise: each run's P90 and P99 count
+    # divided by the other paths' median P50 against their median P50 over the runs (main
+    # 17d2e258's runs took 1.09, 0.72 and 1.0 times as long). Each path's frames per run: P50 at
+    # 80 ms x its P50 factor, P99 at 151.5 ms x its tail factor (a hundredth of the way from 150 to
+    # 300). mapPan's own P50 does not move, its tail follows the runner; the third run is the median.
+    def paths_by(factors):
+        """A result file from {path: (P50 factor, tail factor)}."""
+        return result(**{
+            name: [[9.0], [base * p50 for base in (80.0,) * 90] + [150.0 * tail] * 9 + [300.0 * tail]]
+            for name, (p50, tail) in factors.items()
+        })
+
+    others = {"notices": (1.2, 0.8, 1.0), "placeSheet": (1.3, 0.7, 1.0), "searchOpen": (1.1, 0.9, 1.0), "settingsLists": (1.25, 0.6, 1.0)}
+    pan_tail = (1.2, 0.8, 1.0)
+    speeds = [
+        write(f"speed{i}.json", paths_by({"mapPan": (1.0, pan_tail[i])} | {name: (f[i], f[i]) for name, f in others.items()}))
+        for i in range(3)
+    ]
+    code, out = run("--baseline", *speeds)
+    pan = json.loads(out)["paths"].get("mapPan", {}) if code == 0 else {}
+    # The others' median speed: 1.225, 0.75, 1.0; mapPan's P99 181.8, 121.2, 151.5 -> 148.41, 161.6,
+    # 151.5: 13.2 ms. Its own P50 (1.0) would leave 60.6, the first run as the measure 19.3, the
+    # others' mean (1.2125) 11.7.
+    expect(pan.get("p50") == 80.0 and pan.get("p99") == 151.5, f"baseline of runs on three runners: {pan}")
+    expect(pan.get("spread_p99") == 13.2, f"a runner's speed counted as noise: {pan}")
+    # A path under 32 ms keeps its plain spread: 12.08 ms x 1.2, 0.8, 1.0 gives 4.8 (divided: 1.1).
+    under = [
+        write(f"under{i}.json", paths_by({"mapAlone": (0.1, 0.08 * pan_tail[i])} | {name: (f[i], f[i]) for name, f in others.items()}))
+        for i in range(3)
+    ]
+    code, out = run("--baseline", *under)
+    alone = json.loads(out)["paths"].get("mapAlone", {}) if code == 0 else {}
+    expect(alone.get("p99") == 12.1 and alone.get("spread_p99") == 4.8, f"under 32 ms, the spread divided: {alone}")
     code, _ = run("--baseline", files[0], files[1])
     expect(code == 2, "--baseline took two runs")
     code, out = run("--baseline", files[0], files[1], write("other.json", result(searchOpen=fast)))
