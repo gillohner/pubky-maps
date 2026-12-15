@@ -67,6 +67,30 @@ class PinakesTest {
     }
 
     @Test
+    fun aKindOfPlaceIsAskedByItsOsmTagInPlaceOfTheText() {
+        // Pinakes' text search reads names: "cafes" finds no café that lacks the word.
+        val url =
+            pinakesSearchUrl("https://pinakes.example.org", "cafes", Fixtures.zurich, viewer = null, category = OsmTag("amenity", "cafe"))
+        assertEquals(
+            "https://pinakes.example.org/v1/search?category=amenity%2Fcafe&type=Place&near=47.3769%2C8.5417&radius=10000&limit=10",
+            url,
+        )
+    }
+
+    @Test
+    fun theAnswersOfAKindsTagsInterleaveByPositionAndHoldEachCardOnce() {
+        fun card(
+            uri: String,
+            rank: Int,
+        ) = Fixtures.pinakes("conditorei-schober").single().copy(uri = uri, rank = rank)
+        val bars = listOf(card("bar-a", 0), card("both", 1), card("bar-b", 2))
+        val pubs = listOf(card("both", 0), card("pub-a", 1))
+        val merged = mergeCategoryAnswers(listOf(bars, pubs))
+        assertEquals(listOf("bar-a", "both", "pub-a", "bar-b"), merged.map { it.uri })
+        assertEquals(listOf(0, 0, 1, 2), merged.map { it.rank })
+    }
+
+    @Test
     fun theViewsSearchAsksForItsBoxInsteadOfARadius() {
         // Pinakes answers 400 to bbox and near together.
         val url = pinakesSearchUrl("https://pinakes.example.org", "cafe", Fixtures.zurich, viewer = null, within = Fixtures.oldTown)

@@ -11,6 +11,9 @@ import io.ktor.http.HttpStatusCode
 import io.ktor.http.isSuccess
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -91,11 +94,29 @@ class HttpPlaceSearch(
         area: SearchArea,
         viewer: String?,
         within: GeoBox?,
-    ): SourceAnswer<List<PinakesPlace>> =
-        pinakesFallback.first(pinakesServers()) { server ->
-            val json = getText(pinakesSearchUrl(server, query, area, viewer, within = within))
-            withContext(Dispatchers.Default) { parsePinakes(json) }
+    ): SourceAnswer<List<PinakesPlace>> {
+        val category = searchCategoryOf(query)
+        return pinakesFallback.first(pinakesServers()) { server ->
+            if (category == null) {
+                val json = getText(pinakesSearchUrl(server, query, area, viewer, within = within))
+                withContext(Dispatchers.Default) { parsePinakes(json) }
+            } else {
+                // Pinakes takes one category per search: a kind of several tags ("bar": bars and
+                // pubs) asks once per tag, all of the same server, which answers for each or fails.
+                val answers =
+                    coroutineScope {
+                        category.tags
+                            .map { tag ->
+                                async {
+                                    val json = getText(pinakesSearchUrl(server, query, area, viewer, within = within, category = tag))
+                                    withContext(Dispatchers.Default) { parsePinakes(json) }
+                                }
+                            }.awaitAll()
+                    }
+                mergeCategoryAnswers(answers)
+            }
         }
+    }
 
     private suspend fun getText(url: String): String {
         val response = client.get(url) { header(HttpHeaders.Accept, "application/json") }

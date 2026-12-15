@@ -7,7 +7,10 @@ import io.ktor.client.engine.mock.respondError
 import io.ktor.client.plugins.UserAgent
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
+import io.ktor.http.Url
 import io.ktor.http.headersOf
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.test.runTest
 import to.pubky.maps.TestClock
 import to.pubky.maps.links.GeoPoint
@@ -16,6 +19,7 @@ import to.pubky.maps.links.OsmType
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.seconds
 
@@ -23,6 +27,7 @@ class HttpPlaceSearchTest {
     private val json = headersOf(HttpHeaders.ContentType, "application/json")
     private val requests = ArrayList<String>()
     private val userAgents = ArrayList<String?>()
+    private val recording = Mutex()
 
     /** Serves by host: "ok" hosts answer the Kunsthaus fixture, others as [behaviour] says. */
     private fun search(
@@ -159,6 +164,100 @@ class HttpPlaceSearchTest {
             requests.clear()
             s.photon("cafe", Fixtures.oldTownArea)
             assertTrue("bbox" !in requests.single())
+        }
+
+    /** A Pinakes that answers [bodies] by the search's `category`, an empty page without one; a [failing] category fails. */
+    private fun categoryPinakes(
+        bodies: Map<String, String>,
+        failing: String? = null,
+        servers: List<String> = listOf("https://pinakes.test"),
+    ): HttpPlaceSearch {
+        val engine =
+            MockEngine { request ->
+                // A kind of several tags asks for them at the same time.
+                recording.withLock { requests += request.url.toString() }
+                val category = request.url.parameters["category"]
+                when {
+                    category != null && category == failing && request.url.host == "pinakes.test" -> {
+                        respondError(HttpStatusCode.ServiceUnavailable)
+                    }
+
+                    else -> {
+                        respond(bodies[category] ?: """{"items":[],"cursor":null}""", HttpStatusCode.OK, json)
+                    }
+                }
+            }
+        return HttpPlaceSearch(HttpClient(engine), { emptyList() }, { servers }, { "en" })
+    }
+
+    @Test
+    fun aSearchForAKindOfPlaceAsksPinakesForItsTagNotItsWord() =
+        runTest {
+            // Recorded: q=cafes found no place near Zürich, category=amenity/cafe these two.
+            val s = categoryPinakes(mapOf("amenity/cafe" to Fixtures.read("cafes.pinakes.json")))
+            val answer = s.pinakes("Cafés", Fixtures.zurich, viewer = null)
+            assertEquals(listOf("Conditorei schober", "Henrici"), (answer as SourceAnswer.Answered).value.map { it.name })
+            val asked = Url(requests.single()).parameters
+            assertEquals("amenity/cafe", asked["category"])
+            assertNull(asked["q"])
+            assertEquals("Place", asked["type"])
+            // Signed in, the people followed still rank higher: Pinakes boosts any search without `sort`.
+            requests.clear()
+            s.pinakes("Cafés", Fixtures.zurich, viewer = "o4dksfbqk85ogzdb5osziw6befigbuxmuxkuxq8434q89uj56uyy")
+            val signedIn = Url(requests.single()).parameters
+            assertEquals("amenity/cafe", signedIn["category"])
+            assertEquals("following", signedIn["boost"])
+            assertEquals("o4dksfbqk85ogzdb5osziw6befigbuxmuxkuxq8434q89uj56uyy", signedIn["viewer"])
+        }
+
+    @Test
+    fun aKindOfSeveralTagsAsksForEachAndListsTheirCardsTogether() =
+        runTest {
+            val s =
+                categoryPinakes(
+                    mapOf(
+                        "amenity/bar" to Fixtures.read("kunsthaus.pinakes.json"),
+                        "amenity/pub" to Fixtures.read("conditorei-schober.pinakes.json"),
+                    ),
+                )
+            val answer = s.pinakes("bars", Fixtures.oldTownArea, viewer = null, within = Fixtures.oldTown)
+            val names = (answer as SourceAnswer.Answered).value.map { it.name }
+            assertTrue("Kunsthaus" in names && "Conditorei schober" in names, names.toString())
+            assertEquals(setOf("amenity/bar", "amenity/pub"), requests.map { Url(it).parameters["category"] }.toSet())
+            assertTrue(requests.all { "bbox=" in it && "q=" !in it }, requests.toString())
+        }
+
+    @Test
+    fun aKindWhoseTagFailsOnOneServerIsAskedOfTheNextOne() =
+        runTest {
+            val s =
+                categoryPinakes(
+                    mapOf("amenity/bar" to Fixtures.read("kunsthaus.pinakes.json")),
+                    failing = "amenity/pub",
+                    servers = listOf("https://pinakes.test", "https://spare.test"),
+                )
+            val answer = s.pinakes("bars", Fixtures.zurich, viewer = null)
+            assertEquals("https://spare.test", (answer as SourceAnswer.Answered).server)
+            assertEquals(listOf("Kunsthaus"), answer.value.map { it.name })
+        }
+
+    @Test
+    fun aKindWhoseTagIsRefusedForTooManyRequestsLeavesThatServerAlone() =
+        runTest {
+            val engine =
+                MockEngine { request ->
+                    recording.withLock { requests += request.url.toString() }
+                    if (request.url.host == "busy.test") {
+                        respond("{\"error\":\"slow down\"}", HttpStatusCode.TooManyRequests, headersOf(HttpHeaders.RetryAfter, "30"))
+                    } else {
+                        respond(Fixtures.read("cafes.pinakes.json"), HttpStatusCode.OK, json)
+                    }
+                }
+            val s = HttpPlaceSearch(HttpClient(engine), { emptyList() }, { listOf("https://busy.test", "https://spare.test") }, { "en" })
+            assertEquals("https://spare.test", (s.pinakes("cafes", Fixtures.zurich, null) as SourceAnswer.Answered).server)
+            requests.clear()
+            assertEquals("https://spare.test", (s.pinakes("cafes", Fixtures.zurich, null) as SourceAnswer.Answered).server)
+            assertEquals(listOf("spare.test"), requests.map { Url(it).host })
         }
 
     @Test

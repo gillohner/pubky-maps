@@ -14,7 +14,8 @@ import to.pubky.maps.place.formatCoordinate
 /**
  * A place card Pinakes found: a place someone referenced on Pubky. [rank] is its position in Pinakes'
  * answer, 0 first; Pinakes ranks by how well the name matches, then by how much people use the place
- * (and, with a viewer, by what the people they follow referenced).
+ * (and, with a viewer, by what the people they follow referenced). A search for a kind of place
+ * matches no name ([pinakesSearchUrl]'s category), so its cards rank by use alone.
  */
 data class PinakesPlace(
     val uri: String,
@@ -36,9 +37,12 @@ internal val SearchJson = Json { ignoreUnknownKeys = true }
 
 /**
  * Pinakes' search URL on [server]: places matching [query] within the area's radius, or with
- * [within] inside that box (Pinakes takes `bbox` or `near`, not both). With a [viewer] (the
- * signed-in user's pubky id), places the people they follow referenced rank higher
- * (`boost=following`, which leaves nothing out).
+ * [within] inside that box (Pinakes takes `bbox` or `near`, not both). With a [category] (one tag of
+ * a kind of place the query names, [searchCategoryOf]) it asks for the places of that OSM tag
+ * (`category=amenity/cafe`) in place of the text: Pinakes' text search reads names and
+ * descriptions, so "cafes" finds no café whose name lacks the word. With a [viewer] (the signed-in
+ * user's pubky id), places the people they follow referenced rank higher (`boost=following`, which
+ * leaves nothing out).
  */
 fun pinakesSearchUrl(
     server: String,
@@ -47,11 +51,16 @@ fun pinakesSearchUrl(
     viewer: String?,
     limit: Int = RESULTS_PER_SOURCE,
     within: GeoBox? = null,
+    category: OsmTag? = null,
 ): String =
     URLBuilder(server)
         .apply {
             appendPathSegments("v1", "search")
-            parameters.append("q", query)
+            if (category != null) {
+                parameters.append("category", "${category.key}/${category.value}")
+            } else {
+                parameters.append("q", query)
+            }
             parameters.append("type", "Place")
             if (within != null) {
                 parameters.append("bbox", within.parameter())
@@ -84,6 +93,21 @@ fun parsePinakes(json: String): List<PinakesPlace> =
                 typePath = card.typePath,
             )
         }
+
+/**
+ * The answers for each tag of a kind of place ([pinakesSearchUrl]'s category) as one list: each card
+ * once at its best position, the cards in order of their position in their own answer, so the first
+ * of every tag come before the second of any.
+ */
+internal fun mergeCategoryAnswers(answers: List<List<PinakesPlace>>): List<PinakesPlace> {
+    if (answers.size == 1) return answers.single()
+    val best = LinkedHashMap<String, PinakesPlace>()
+    for (card in answers.flatten()) {
+        val held = best[card.uri]
+        if (held == null || card.rank < held.rank) best[card.uri] = card
+    }
+    return best.values.sortedBy { it.rank }
+}
 
 private val OSM_ELEMENT_URL = Regex("^https?://(?:www\\.)?openstreetmap\\.org/(node|way|relation)/([0-9]{1,18})/?$")
 
