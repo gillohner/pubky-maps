@@ -184,8 +184,9 @@ the app cannot read gets no line, as Search does nothing with it.
 ## Recent searches
 
 Recent searches stay on the phone. Clear them in Settings → Privacy → Clear search history.
-The route card's start search ([Choose start](directions.md#choose-start)) lists the same recent
-searches, and a start picked there is one of them.
+The route panel's search for an end of the route
+([Another start or destination](directions.md#another-start-or-destination)) lists the same recent
+searches, and a place picked there is one of them.
 
 A recent search's row wraps as a result row does: its name takes up to 2 lines and its kind and
 address up to 3, so at Android's largest font a usual address keeps its town.

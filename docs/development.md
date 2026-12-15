@@ -228,8 +228,10 @@ and in the list, a badge and a row each opening their place, crowded badges givi
 
 ### Place page (`scripts/ci/emulator-place.sh`)
 
-Against recorded Pinakes and Nexus answers and a fixture Valhalla: the place page, directions,
-steps, the swap, a dropped pin, Start here, and guidance with rerouting as the GPS moves. The place
+Against recorded Pinakes and Nexus answers and a fixture Valhalla: the place page, route planning
+(the route panel's ends, the Walk tab, the swap, the steps on the raised sheet, a step on the map,
+Back to the place), a dropped pin, Start here, Your location in the search for the start, and
+guidance with rerouting as the GPS moves. The place
 sheet is found by its handle ("Drag handle"); its stop is told by what it shows, as uiautomator
 does not read a state description: More only over the lowest stop, my location riding on it only
 under the top. A slow drag from half to the lowest stop leaves the map above the sheet where it was
@@ -410,7 +412,7 @@ times on the API 35 emulator, with animations on:
 | `mapAlone` | 6 taps on the empty map: the search bar slides up and the buttons fade, and back |
 | `placeSheet` | Opens a place from its link, drags its sheet to each stop, closes it |
 | `searchOpen` | Opens search, types "kunsthaus", shows the results on the map, drags their sheet, goes back |
-| `routePlan` | Directions to a place, each mode, the steps, Start, 10 s of guidance along a moving GPS, End |
+| `routePlan` | Directions to a place (the route panel slides in, the route takes the sheet), each mode's tab, the sheet dragged up to the steps, Start, 10 s of guidance along a moving GPS, End |
 | `settingsLists` | Settings, a scroll down and up, Offline maps, back twice |
 | `notices` | A search no server answers, shown on the map, so it says "Search is offline"; leaving search takes the notice away; twice |
 

@@ -1,6 +1,13 @@
 package to.pubky.maps.routing
 
-import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -12,9 +19,9 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -29,15 +36,15 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import to.pubky.maps.search.formatDistance
 import to.pubky.maps.ui.AppIcons
 import to.pubky.maps.ui.Elevation
-import to.pubky.maps.ui.LabelIcon
 import to.pubky.maps.ui.MapSurfaces
+import to.pubky.maps.ui.Motion
+import to.pubky.maps.ui.NoteWithAction
 import to.pubky.maps.ui.Space
 
 /** A route guiding the user ([Directions.guiding]), and what they can do while it does. */
@@ -108,7 +115,7 @@ fun guidanceText(
         }
 
         progress.offRoute && noNewRoute != null -> {
-            GuidanceText("No new route", routeStatusText(directions.copy(status = noNewRoute)), GuidanceIcon.OffRoute, routeAgain = true)
+            GuidanceText("No new route", routeNotice(directions.copy(status = noNewRoute))?.text, GuidanceIcon.OffRoute, routeAgain = true)
         }
 
         progress.offRoute -> {
@@ -145,10 +152,11 @@ fun guidanceLeftText(directions: Directions): String? {
 
 /**
  * The banner on top of the map while a route guides the user, as Google Maps' and CoMaps' next-turn
- * banner: the turn's icon, how far it is, the server's sentence for it. What it says is read out when
- * the step or the state changes, not each time a distance does ([GuidanceText.titleIsDistance]).
+ * banner: the turn's icon, how far it is, the server's sentence for it. A new turn slides up into
+ * place as the old one fades; the distance to the same turn changes in place. What it says is read
+ * out when the step or the state changes, not each time a distance does ([GuidanceText.titleIsDistance]).
  * The turn's icon grows with the distance beside it at a larger font size ([grownLike]), so it stays
- * as easy to make out at a glance as the words.
+ * as easy to make out at a glance as the words. Off the route, **Find a new route** opens under them.
  */
 @Composable
 fun GuidanceBanner(
@@ -166,34 +174,45 @@ fun GuidanceBanner(
     ) {
         Column(Modifier.padding(Space.lg)) {
             val titleStyle = MaterialTheme.typography.headlineSmall
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(
-                    text.icon.vector(ui.directions),
-                    contentDescription = null,
-                    modifier = Modifier.size(TURN_ICON_SIZE.grownLike(titleStyle.fontSize)),
-                )
-                Spacer(Modifier.width(Space.lg))
-                Column(Modifier.weight(1f)) {
-                    Text(
-                        text.title,
-                        style = titleStyle,
-                        fontWeight = FontWeight.Medium,
-                        modifier =
-                            Modifier.semantics {
-                                heading()
-                                if (!text.titleIsDistance) liveRegion = LiveRegionMode.Polite
-                            },
+            AnimatedContent(
+                targetState = text,
+                transitionSpec = { turnSlide() },
+                // The same turn, nearer: its distance changes in place.
+                contentKey = { Triple(it.icon, it.detail, it.title.takeUnless { _ -> it.titleIsDistance }) },
+                label = "turn",
+            ) { shown ->
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(
+                        shown.icon.vector(ui.directions),
+                        contentDescription = null,
+                        modifier = Modifier.size(TURN_ICON_SIZE.grownLike(titleStyle.fontSize)),
                     )
-                    if (text.detail != null) {
+                    Spacer(Modifier.width(Space.lg))
+                    Column(Modifier.weight(1f)) {
                         Text(
-                            text.detail,
-                            style = MaterialTheme.typography.titleMedium,
-                            modifier = Modifier.semantics { if (text.titleIsDistance) liveRegion = LiveRegionMode.Polite },
+                            shown.title,
+                            style = titleStyle,
+                            modifier =
+                                Modifier.semantics {
+                                    heading()
+                                    if (!shown.titleIsDistance) liveRegion = LiveRegionMode.Polite
+                                },
                         )
+                        if (shown.detail != null) {
+                            Text(
+                                shown.detail,
+                                style = MaterialTheme.typography.titleMedium,
+                                modifier = Modifier.semantics { if (shown.titleIsDistance) liveRegion = LiveRegionMode.Polite },
+                            )
+                        }
                     }
                 }
             }
-            if (text.routeAgain) {
+            AnimatedVisibility(
+                visible = text.routeAgain,
+                enter = expandVertically(Motion.spatialFast()) + fadeIn(Motion.effects()),
+                exit = shrinkVertically(Motion.spatialFast()) + fadeOut(Motion.effectsFast()),
+            ) {
                 Button(
                     onClick = ui.onRouteAgain,
                     modifier = Modifier.padding(top = Space.md),
@@ -205,71 +224,54 @@ fun GuidanceBanner(
 }
 
 /**
- * The bar under the map while a route guides the user: the time and the way left and when they get
- * there, and End (the routing server's credits are in the map's Map data panel); over it at the
- * end, Re-centre once they moved the map away from where they are, and the voice's switch where the
- * phone can speak (a round button with a speaker, as Google Maps' sound button beside the map).
- * Re-centre's and End's icons grow with their words ([LabelIcon]), as every labelled button's do, so
- * End's cross does not shrink to a dot beside a large "End"; the voice's switch stays the size of the
- * map's other round buttons.
+ * The bar under the map while a route guides the user: the time and the way left, when they get
+ * there, and **End**. The place's name is in the banner when they arrive; the routing server's credits
+ * and Report a map error are in the map's Map data panel. At a large font End goes under the two
+ * lines when it does not fit beside them.
  */
 @Composable
 fun GuidanceBar(
     ui: GuidanceUi,
     modifier: Modifier = Modifier,
 ) {
-    Column(modifier.fillMaxWidth(), horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(Space.sm)) {
-        if (!ui.following || ui.voice != null) {
-            Row(horizontalArrangement = Arrangement.spacedBy(Space.sm), verticalAlignment = Alignment.CenterVertically) {
-                if (!ui.following) {
-                    Button(onClick = ui.onRecenter) {
-                        LabelIcon(AppIcons.Navigation)
-                        Spacer(Modifier.width(Space.sm))
-                        Text("Re-centre")
-                    }
-                }
-                if (ui.voice != null) VoiceSwitch(ui.voice, ui.onVoiceChange)
-            }
-        }
-        Surface(
-            modifier = Modifier.fillMaxWidth(),
-            shape = MaterialTheme.shapes.large,
-            color = MapSurfaces.control,
-            border = MapSurfaces.edge,
-            shadowElevation = Elevation.raised,
-        ) {
-            Column(Modifier.padding(start = Space.lg, end = Space.md, top = Space.md, bottom = Space.md)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f)) {
-                        val left = guidanceLeftText(ui.directions)
+    Surface(
+        modifier = modifier.fillMaxWidth(),
+        shape = MaterialTheme.shapes.large,
+        color = MapSurfaces.control,
+        border = MapSurfaces.edge,
+        shadowElevation = Elevation.raised,
+    ) {
+        NoteWithAction(
+            note = {
+                Column(Modifier.padding(end = Space.md)) {
+                    val left = guidanceLeftText(ui.directions)
+                    Text(
+                        left ?: ui.directions.mode.phrase
+                            .replaceFirstChar { it.uppercase() },
+                        style = MaterialTheme.typography.titleLarge,
+                    )
+                    ui.arrival?.takeIf { left != null }?.let { arrival ->
                         Text(
-                            left ?: ui.directions.mode.phrase
-                                .replaceFirstChar { it.uppercase() },
-                            style = MaterialTheme.typography.titleLarge,
-                            fontWeight = FontWeight.Medium,
-                        )
-                        val arrival = ui.arrival?.takeIf { left != null }
-                        Text(
-                            if (arrival != null) "Arrive at $arrival · ${ui.placeName}" else ui.placeName,
+                            arrivalLine(arrival),
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
-                    Spacer(Modifier.width(Space.md))
-                    OutlinedButton(onClick = ui.onEnd) {
-                        LabelIcon(AppIcons.Close)
-                        Spacer(Modifier.width(Space.sm))
-                        Text("End")
-                    }
                 }
-            }
-        }
+            },
+            // Tonal: an outlined button's line hardly shows on the bar in dark.
+            action = { FilledTonalButton(onClick = ui.onEnd) { Text("End") } },
+            modifier = Modifier.padding(start = Space.lg, end = Space.md, top = Space.md, bottom = Space.md),
+        )
     }
 }
 
-/** Guidance's voice on or off: TalkBack reads it as the switch "Voice guidance", on or off. */
+/**
+ * Guidance's voice on or off, a round button as the map's own: TalkBack reads it as the switch
+ * "Voice guidance", on or off. The speaker is in the app's colour while it speaks.
+ */
 @Composable
-private fun VoiceSwitch(
+internal fun VoiceSwitch(
     on: Boolean,
     onChange: (Boolean) -> Unit,
 ) {
@@ -288,7 +290,15 @@ private fun VoiceSwitch(
         shadowElevation = Elevation.raised,
     ) {
         Box(contentAlignment = Alignment.Center) {
-            Icon(if (on) AppIcons.VolumeUp else AppIcons.VolumeOff, contentDescription = null)
+            // The speaker changes in place: the new one fades and grows in from 0.8.
+            AnimatedContent(
+                on,
+                transitionSpec = {
+                    (scaleIn(Motion.spatialFast(), initialScale = 0.8f) + fadeIn(Motion.spatialFast())) togetherWith
+                        fadeOut(Motion.spatialFast())
+                },
+                label = "voice",
+            ) { speaking -> Icon(if (speaking) AppIcons.VolumeUp else AppIcons.VolumeOff, contentDescription = null) }
         }
     }
 }

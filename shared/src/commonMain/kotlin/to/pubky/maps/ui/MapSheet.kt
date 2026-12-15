@@ -131,7 +131,8 @@ const val SHEET_HANDLE = "Drag handle"
  *   over [above], else at the bottom over the sheet, [snackbarSpace] over the edge.
  * - [onMapBottom] is told where the map left in view ends when the sheet rests (the top of [above],
  *   else of the sheet, at the stop it is going to): not on each frame of a drag.
- * - [onRestStop] hears the stop the sheet rests at or goes to, once a finger has let go of it.
+ * - [onRestStop] hears the stop the sheet rests at or goes to, once a finger has let go of it;
+ *   [onSettledStop] the stop it has arrived at, once its move there has ended.
  * - While [lengthUnknown] (a page still loading) the top stop is the whole room, so half does not
  *   move when the page comes.
  * - With [scrim] (a sheet of one height over the map) a shade under it fades with it, and a tap on it closes it.
@@ -157,6 +158,7 @@ fun MapSheet(
     onMapBottom: (Dp) -> Unit = {},
     onDragStart: () -> Unit = {},
     onRestStop: (SheetStop) -> Unit = {},
+    onSettledStop: (SheetStop) -> Unit = {},
     header: @Composable () -> Unit,
     body: (@Composable () -> Unit)? = null,
 ) {
@@ -176,7 +178,10 @@ fun MapSheet(
         // The page's column is measured with its bottom padding (the navigation bar and a margin); a sheet
         // of a header alone adds the bar itself.
         val bodyColumn = body != null || headerScrolls
-        val whole = handlePx + headerPx + bodyPx + if (bodyColumn) 0f else insetPx
+        // A sheet whose page has gone (a route that lost its steps) has none to measure: the height
+        // last measured is not its.
+        if (!bodyColumn && bodyPx != 0) SideEffect { bodyPx = 0 }
+        val whole = handlePx + headerPx + (if (bodyColumn) bodyPx.toFloat() else insetPx)
         val lowestWanted = (if (heights == SheetHeights.One) whole else handlePx + headerPx + insetPx).coerceAtMost(maxSheet)
         val halfWanted =
             when (heights) {
@@ -238,6 +243,11 @@ fun MapSheet(
         // Where the sheet rests or goes: told when it changes, not while a finger moves the sheet.
         LaunchedEffect(state) {
             snapshotFlow { if (dragging) null else state.targetValue }.collect { it?.let(currentOnRestStop) }
+        }
+        // Where the sheet has arrived: told when a move has ended, not when it starts.
+        val currentOnSettledStop by rememberUpdatedState(onSettledStop)
+        LaunchedEffect(state) {
+            snapshotFlow { state.settledValue }.collect { currentOnSettledStop(it) }
         }
         // A stop the sheet rests at or goes to that the page has since left out (it got shorter): to the
         // stop that stands for it now.

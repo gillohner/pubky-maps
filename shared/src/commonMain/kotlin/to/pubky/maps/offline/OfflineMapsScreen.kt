@@ -422,7 +422,7 @@ private fun OfflineMapRow(
                         modifier = Modifier.fillMaxWidth().padding(top = Space.sm),
                     )
                 }
-                // Moved left by the button's own padding, as the route card's buttons under its status, so
+                // Moved left by the button's own padding, so
                 // the label starts where the text above it starts. (Without padding a label narrower than
                 // the button's minimum width is centred in it: "Pause" would start 8 dp right of the text.)
                 val underText = Modifier.offset(x = (-12).dp)

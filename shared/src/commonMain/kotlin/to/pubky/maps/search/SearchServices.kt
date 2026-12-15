@@ -4,7 +4,7 @@ import to.pubky.maps.config.ServerChecker
 
 /**
  * Search as the app runs it, for the life of the process: the map's search bar ([controller]), the
- * search for the start of directions in the route card ([start]: its own text and results, so
+ * search for an end of the directions in the route panel ([start]: its own text and results, so
  * choosing a start leaves the map's search as it was), and the recent searches both share.
  * [checkPinakes] asks an address the user adds to the Pinakes list whether it is a Pinakes the app
  * can read ([checkPinakesServer]); [pinakesShapes] says which servers of the list the app leaves out.

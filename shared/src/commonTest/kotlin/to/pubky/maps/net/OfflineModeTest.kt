@@ -4,6 +4,9 @@ import io.ktor.client.HttpClient
 import io.ktor.client.engine.mock.MockEngine
 import io.ktor.client.engine.mock.respond
 import io.ktor.client.request.get
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.maplibre.compose.resource.MapResourceError
 import org.maplibre.compose.resource.MapResourceKind
@@ -17,6 +20,7 @@ import kotlin.test.assertIs
 import kotlin.test.assertTrue
 
 /** A network spy: with Offline mode on, no request of the map, search, places or routing leaves the phone. */
+@OptIn(ExperimentalCoroutinesApi::class)
 class OfflineModeTest {
     private val sent = mutableListOf<String>()
 
@@ -51,6 +55,30 @@ class OfflineModeTest {
             OfflineMode.set(false)
             client.get("https://photon.komoot.io/api?q=cafe")
             assertEquals(3, sent.size)
+        }
+
+    @Test
+    fun whatIsAskedAgainAfterTheSwitchWaitsForTheGateToOpen() =
+        runTest {
+            OfflineMode.set(true)
+            var asked = false
+            val waiting =
+                launch {
+                    OfflineMode.awaitOff()
+                    asked = true
+                }
+            runCurrent()
+            assertEquals(false, asked)
+            // The stored setting reaches the gate.
+            OfflineMode.set(false)
+            runCurrent()
+            assertEquals(true, asked)
+            waiting.join()
+            // Already off: no wait. Still on after the wait: it gives up, and the request is refused as before.
+            OfflineMode.awaitOff()
+            OfflineMode.set(true)
+            OfflineMode.awaitOff()
+            assertEquals(true, OfflineMode.on)
         }
 
     @Test

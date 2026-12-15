@@ -142,7 +142,7 @@ class GuidanceTest {
         assertEquals(
             GuidanceText(
                 "No new route",
-                "Can't reach the routing server. Check your connection.",
+                "Can't reach routing",
                 GuidanceIcon.OffRoute,
                 routeAgain = true,
             ),

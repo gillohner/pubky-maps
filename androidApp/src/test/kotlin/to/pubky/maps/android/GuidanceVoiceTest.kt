@@ -15,6 +15,7 @@ import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.test.core.app.ApplicationProvider
 import org.junit.Assert.assertEquals
@@ -31,15 +32,10 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowTextToSpeech
 import org.w3c.dom.Element
-import to.pubky.maps.links.GeoPoint
+import to.pubky.maps.map.MapScreen
 import to.pubky.maps.routing.AndroidSpeaker
-import to.pubky.maps.routing.Directions
-import to.pubky.maps.routing.GuidanceBar
 import to.pubky.maps.routing.GuidanceUi
-import to.pubky.maps.routing.Route
-import to.pubky.maps.routing.RouteStatus
 import to.pubky.maps.routing.Speaker
-import to.pubky.maps.routing.TravelMode
 import to.pubky.maps.ui.PubkyMapsTheme
 import java.io.File
 import java.util.Locale
@@ -48,7 +44,7 @@ import javax.xml.parsers.DocumentBuilderFactory
 /**
  * Guidance's voice: the speech engine says each prompt in turn as navigation guidance, music turned
  * down meanwhile; a phone that cannot speak English gets no voice; the app may see the engines; the
- * bar's switch turns it off and on.
+ * round switch over the guidance bar turns it off and on.
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(qualifiers = "w412dp-h915dp")
@@ -135,36 +131,37 @@ class GuidanceVoiceTest {
         assertTrue(TextToSpeech.Engine.INTENT_ACTION_TTS_SERVICE in names)
     }
 
-    private val hb = GeoPoint(47.3779, 8.5403)
-    private val kunsthaus = GeoPoint(47.3702, 8.5486)
-
-    private fun guidance(
-        voice: Boolean?,
-        onVoiceChange: (Boolean) -> Unit,
-    ) = GuidanceUi(
-        directions =
-            Directions(
-                "osm:relation/3768127",
-                kunsthaus,
-                TravelMode.Car,
-                hb,
-                RouteStatus.Found(Route(listOf(hb, kunsthaus), seconds = 290.0, meters = 1401.0), "https://v.test"),
-                guiding = true,
-            ),
-        placeName = "Kunsthaus Zürich",
-        arrival = null,
-        following = true,
-        onRecenter = {},
-        onRouteAgain = {},
-        onEnd = {},
-        voice = voice,
-        onVoiceChange = onVoiceChange,
-    )
+    private fun show(ui: GuidanceUi) {
+        compose.setContent {
+            PubkyMapsTheme(darkTheme = false) {
+                MapScreen(
+                    attribution = emptyList(),
+                    mapUnavailable = false,
+                    onRetryMap = {},
+                    onMyLocation = {},
+                    onOpenSettings = {},
+                    guidance = ui,
+                ) {}
+            }
+        }
+        compose.waitForIdle()
+    }
 
     @Test
-    fun theBarsSwitchTurnsTheVoiceOffAndOn() {
+    fun theRoundSwitchOverTheBarTurnsTheVoiceOffAndOn() {
         var voice by mutableStateOf(true)
-        compose.setContent { PubkyMapsTheme(darkTheme = false) { GuidanceBar(guidance(voice) { voice = it }) } }
+        compose.setContent {
+            PubkyMapsTheme(darkTheme = false) {
+                MapScreen(
+                    attribution = emptyList(),
+                    mapUnavailable = false,
+                    onRetryMap = {},
+                    onMyLocation = {},
+                    onOpenSettings = {},
+                    guidance = GuidanceFixtures.ui(voice = voice, onVoiceChange = { voice = it }),
+                ) {}
+            }
+        }
         compose
             .onNodeWithContentDescription("Voice guidance")
             .assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Switch))
@@ -177,7 +174,8 @@ class GuidanceVoiceTest {
 
     @Test
     fun noSwitchWhereThePhoneCannotSpeak() {
-        compose.setContent { PubkyMapsTheme(darkTheme = false) { GuidanceBar(guidance(null) {}) } }
+        show(GuidanceFixtures.ui(voice = null))
         compose.onNodeWithContentDescription("Voice guidance").assertDoesNotExist()
+        compose.onNodeWithText("End").assertExists()
     }
 }

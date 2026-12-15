@@ -135,7 +135,7 @@ Bookmark set, a star given). One icon has one meaning:
 | Icon | Only for |
 | --- | --- |
 | `close` | Close, dismiss or remove (a tag's chip, a recent search). Clearing the search text is `cancel` |
-| `share` | Share. A file handed to another app (a route, the Bookmarked places or a track as a GPX file) is `file_export` |
+| `share` | Share. A file handed to another app by a button (the Bookmarked places or a track as a GPX file) is `file_export` |
 | `cloud_off` | Offline: no connection, or something that waits for one |
 | `navigation` | Start and Re-centre. Off the route, the guidance banner shows `wrong_location` |
 | `schedule` | Opening hours, and what waits to be sent |
@@ -149,10 +149,10 @@ own. The springs have the values of Material 3's standard motion scheme, written
 1.4.0, which the pinned compose material3 1.9.0 builds on, keeps `MaterialTheme.motionScheme`
 internal. Spatial springs move and size things; effects springs fade and tint them.
 
-The licence list (a row unfolding), a server row lifted for a drag and the map's controls use them:
-every camera move, the fades and the map alone, the Layers and Map data panels (see
-[Map](map.md#motion)). The two sheets still settle with Compose's default spring: the
-[redesign](../design/redesign.md) builds their transitions on them.
+The licence list (a row unfolding), a server row lifted for a drag, the map's controls (every
+camera move, the fades and the map alone, the Layers and Map data panels: see
+[Map](map.md#motion)), the map's sheet ([Place pages](places.md#layout)) and route planning and
+guidance ([Directions](directions.md)) use them.
 
 | Token | Spring | Feels like |
 | --- | --- | --- |
@@ -168,6 +168,11 @@ every camera move, the fades and the map alone, the Layers and Map data panels (
 | `Motion.cameraToPlace` | To a place in view: 350 ms, easing (0.2, 0, 0, 1) |
 | `Motion.cameraToFit` | To a fit (results, a route, a track, an area): 500 ms, the same easing |
 | `Motion.cameraFly(far)` | To a place out of view: it zooms out, moves and zooms in, 600 ms within three screens, 1200 ms beyond |
+
+`Motion.routeLine` is the one timed animation of the app's own: a route's line draws in from its
+start to its end in 600 ms on Material's standard curve (0.2, 0, 0, 1). MapLibre draws the line, and
+a line's gradient has no transition, so an animation moves the gradient's stop
+([Directions](directions.md#route-planning)).
 
 Two checks tell a screen when not to move things by itself:
 

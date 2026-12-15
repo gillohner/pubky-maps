@@ -6,6 +6,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -22,6 +24,8 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import to.pubky.maps.links.GeoPoint
+import to.pubky.maps.map.MapSearch
+import to.pubky.maps.map.StartSearch
 import to.pubky.maps.place.PlacePageActions
 import to.pubky.maps.place.PlacePageContext
 import to.pubky.maps.place.PlacePageState
@@ -30,17 +34,19 @@ import to.pubky.maps.place.PlaceRef
 import to.pubky.maps.place.PlaceSource
 import to.pubky.maps.place.RouteStartChoice
 import to.pubky.maps.routing.Directions
-import to.pubky.maps.routing.DirectionsUi
 import to.pubky.maps.routing.NoLocationReason
-import to.pubky.maps.routing.Route
 import to.pubky.maps.routing.RouteStart
 import to.pubky.maps.routing.RouteStatus
 import to.pubky.maps.routing.TravelMode
+import to.pubky.maps.search.SearchActions
+import to.pubky.maps.search.SearchMode
+import to.pubky.maps.search.SearchState
 import to.pubky.maps.ui.PubkyMapsTheme
 
 /**
  * "Start here" on a place page chooses the place as the start of directions to other places and
- * says so; directions from a chosen start name it and go back to the user's position with a tap.
+ * says so; directions from a chosen start name it in the route panel, and the search for the start
+ * goes back to the user's position with its Your location row.
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(qualifiers = "w412dp-h915dp")
@@ -60,10 +66,7 @@ class StartHereTest {
     private val kunsthaus = GeoPoint(47.3702, 8.5486)
     private val hotel = RouteStart("osm:node/9", GeoPoint(47.3667, 8.545), "Hotel Adler")
 
-    private fun page(
-        routeStart: RouteStartChoice?,
-        directions: DirectionsUi? = null,
-    ) {
+    private fun page(routeStart: RouteStartChoice?) {
         compose.setContent {
             PubkyMapsTheme(darkTheme = false) {
                 PlacePanel(
@@ -77,7 +80,6 @@ class StartHereTest {
                         onOpenLink = {},
                         onLoadMorePosts = {},
                         onDirections = {},
-                        directions = directions,
                         routeStart = routeStart,
                     ),
                 )
@@ -114,129 +116,66 @@ class StartHereTest {
         compose.onNodeWithText("Start here").assertDoesNotExist()
     }
 
-    @Test
-    fun directionsFromAChosenStartNameItAndGoBackToTheUsersPosition() {
-        var back = 0
-        page(
-            RouteStartChoice(chosen = false, onToggle = {}),
-            DirectionsUi(
-                Directions(
-                    "osm:node/1",
-                    kunsthaus,
-                    TravelMode.Walk,
-                    position = null,
-                    status = RouteStatus.Found(Route(listOf(hotel.point, kunsthaus), 600.0, 700.0), "s"),
-                    from = hotel,
-                ),
-                onMode = {},
-                onSteps = {},
-                onStep = {},
-                onClose = {},
-                onSwap = {},
-                onRetry = {},
-                onOpenSettings = null,
-                onFromYourLocation = { back += 1 },
-            ),
+    /** Route planning on the Kunsthaus, with the search for one of its ends open over it. */
+    private fun planning(
+        directions: Directions,
+        tapped: MutableList<String>,
+        startSearch: StartSearch? = null,
+    ) {
+        compose.setContent {
+            PubkyMapsTheme(darkTheme = false) { RouteScreen(RouteFixtures.ui(directions, tapped = tapped), startSearch = startSearch) }
+        }
+        compose.waitForIdle()
+    }
+
+    private fun startSearch(onYourLocation: (() -> Unit)?) =
+        StartSearch(
+            MapSearch(SearchState(mode = SearchMode.Editing), recents = emptyList(), userLocation = null, actions = SearchActions()),
+            hint = "Choose start",
+            onYourLocation = onYourLocation,
         )
-        compose.onNodeWithText("On foot from Hotel Adler").assertExists()
-        compose
-            .onNodeWithContentDescription("Swap start and destination")
-            .assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "From Hotel Adler"))
-        compose.onNode(hasText("From your location")).performClick()
+
+    @Test
+    fun directionsFromAChosenStartNameItInTheRoutePanel() {
+        val tapped = mutableListOf<String>()
+        planning(RouteFixtures.directions(mode = TravelMode.Walk, from = hotel), tapped)
+        compose.onNodeWithContentDescription("Start: Hotel Adler").assertIsDisplayed().performClick()
+        assertEquals(listOf("choose other"), tapped)
+    }
+
+    @Test
+    fun theSearchForTheStartOffersYourLocationAsTheWayBack() {
+        var back = 0
+        planning(RouteFixtures.directions(from = hotel), mutableListOf(), startSearch { back += 1 })
+        // The bar says which end the search picks.
+        compose.onNodeWithText("Choose start").assertIsDisplayed()
+        compose.onNode(hasText("Your location") and hasClickAction()).assertIsDisplayed().performClick()
         assertEquals(1, back)
     }
 
     @Test
     fun aRouteNotFoundFromAChosenStartStillHasTheWayBack() {
-        var back = 0
-        page(
-            RouteStartChoice(chosen = false, onToggle = {}),
-            DirectionsUi(
-                Directions("osm:node/1", kunsthaus, TravelMode.Walk, position = null, status = RouteStatus.Unreachable, from = hotel),
-                onMode = {},
-                onSteps = {},
-                onStep = {},
-                onClose = {},
-                onSwap = {},
-                onRetry = {},
-                onOpenSettings = null,
-                onFromYourLocation = { back += 1 },
-            ),
-        )
-        compose.onNodeWithText("Try again").assertExists()
-        compose.onNodeWithText("Steps").assertDoesNotExist()
-        compose.onNodeWithText("From your location").performClick()
-        assertEquals(1, back)
+        val tapped = mutableListOf<String>()
+        planning(RouteFixtures.directions(RouteStatus.Unreachable, from = hotel), tapped)
+        compose.onNodeWithText("Try again").assertIsDisplayed()
+        compose.onNodeWithContentDescription("Start: Hotel Adler").performClick()
+        assertEquals(listOf("choose other"), tapped)
     }
 
     @Test
-    fun directionsFromTheUsersPositionHaveNoWayBack() {
-        page(
-            RouteStartChoice(chosen = false, onToggle = {}),
-            DirectionsUi(
-                Directions(
-                    "osm:node/1",
-                    kunsthaus,
-                    TravelMode.Walk,
-                    position = GeoPoint(47.3779, 8.5403),
-                    status = RouteStatus.Found(Route(listOf(kunsthaus, kunsthaus), 600.0, 700.0), "s"),
-                ),
-                onMode = {},
-                onSteps = {},
-                onStep = {},
-                onClose = {},
-                onSwap = {},
-                onRetry = {},
-                onOpenSettings = null,
-                onFromYourLocation = {},
-            ),
-        )
-        compose.onNodeWithText("On foot from your location").assertExists()
-        compose.onNodeWithText("From your location").assertDoesNotExist()
+    fun theSearchFromTheUsersPositionHasNoYourLocationRow() {
+        planning(RouteFixtures.directions(), mutableListOf(), startSearch(onYourLocation = null))
+        compose.onNodeWithText("Choose start").assertIsDisplayed()
+        compose.onNode(hasText("Your location") and hasClickAction()).assertDoesNotExist()
     }
 
-    private fun chooseStartCard(
-        status: RouteStatus,
-        reversed: Boolean,
-        onChooseStart: (() -> Unit)?,
-    ) = page(
-        RouteStartChoice(chosen = false, onToggle = {}),
-        DirectionsUi(
-            Directions("osm:node/1", kunsthaus, TravelMode.Walk, position = null, status = status, reversed = reversed),
-            onMode = {},
-            onSteps = {},
-            onStep = {},
-            onClose = {},
-            onSwap = {},
-            onRetry = {},
-            onOpenSettings = null,
-            onFromYourLocation = {},
-            onChooseStart = onChooseStart,
-        ),
-    )
-
     @Test
-    fun chooseStartOpensTheStartSearchAlsoWhileThePositionIsMissing() {
-        var opened = 0
-        chooseStartCard(RouteStatus.NoLocation(NoLocationReason.NoFix), reversed = false) { opened += 1 }
+    fun theStartCanBeChosenAlsoWhileThePositionIsMissing() {
+        val tapped = mutableListOf<String>()
+        planning(RouteFixtures.directions(RouteStatus.NoLocation(NoLocationReason.NoFix)), tapped)
         // Beside Try again for the position: another start is the way on without one.
-        compose.onNodeWithText("Try again").assertExists()
-        compose.onNodeWithText("Choose start").performClick()
-        assertEquals(1, opened)
-    }
-
-    @Test
-    fun swappedDirectionsChooseTheirDestination() {
-        var opened = 0
-        chooseStartCard(RouteStatus.Found(Route(listOf(kunsthaus, hotel.point), 600.0, 700.0), "s"), reversed = true) { opened += 1 }
-        compose.onNodeWithText("Choose start").assertDoesNotExist()
-        compose.onNodeWithText("Choose destination").performClick()
-        assertEquals(1, opened)
-    }
-
-    @Test
-    fun noChooseStartWithoutAStartSearch() {
-        chooseStartCard(RouteStatus.NoLocation(NoLocationReason.NoFix), reversed = false, onChooseStart = null)
-        compose.onNodeWithText("Choose start").assertDoesNotExist()
+        compose.onNodeWithText("Try again").assertIsDisplayed()
+        compose.onNodeWithContentDescription("Start: Your location").performClick()
+        assertEquals(listOf("choose other"), tapped)
     }
 }

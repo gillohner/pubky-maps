@@ -3,6 +3,7 @@ package to.pubky.maps.android
 import androidx.compose.foundation.layout.Column
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
@@ -10,6 +11,7 @@ import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -30,13 +32,12 @@ import to.pubky.maps.routing.Turn
 import to.pubky.maps.ui.PubkyMapsTheme
 
 /**
- * At twice the font size guidance's icons grow with the words beside them: the banner's turn arrow
- * with the distance, Re-centre's and End's icons with their labels, so End's cross is not a dot
- * beside a large "End". At the normal size they keep their sizes (40 dp arrow, Material's 18 dp).
+ * At twice the font size the banner's turn arrow grows with the distance beside it (40 dp at the
+ * normal size, as large as the words at 200 %). End is a word without an icon, shown whole at every
+ * font size: beside the time left where both fit on one line, else under it.
  *
- * The icons have no semantics of their own, so each is measured as the room before its words: the
- * banner's padding and gap (16 dp each) before the distance, a button's start padding (24 dp) and gap
- * (8 dp) before its label.
+ * The arrow has no semantics of its own, so it is measured as the room before the distance: the
+ * banner's padding and gap (16 dp each).
  */
 @RunWith(RobolectricTestRunner::class)
 // Real text measuring: the default graphics give every font size about the same width.
@@ -98,19 +99,17 @@ class GuidanceLargeFontTest {
     /** The turn arrow's width: the distance starts after the banner's 16 dp padding, the arrow and a 16 dp gap. */
     private fun turnIcon(): Dp = compose.onNodeWithText("150 m").getUnclippedBoundsInRoot().left - 32.dp
 
-    /** The icon of the button labelled [label]: its words start after 24 dp padding, the icon and an 8 dp gap. */
-    private fun buttonIcon(label: String): Dp {
-        val button = compose.onNodeWithText(label).getUnclippedBoundsInRoot()
-        val words = compose.onNodeWithText(label, useUnmergedTree = true).getUnclippedBoundsInRoot()
-        return words.left - button.left - 32.dp
+    /** How far End's word starts inside its button: a button's 24 dp padding when it has no icon. */
+    private fun endsWordInset(): Dp {
+        val button = compose.onNodeWithText("End").getUnclippedBoundsInRoot()
+        val word = compose.onNodeWithText("End", useUnmergedTree = true).getUnclippedBoundsInRoot()
+        return word.left - button.left
     }
 
     @Test
-    fun atTheNormalFontSizeTheIconsKeepTheirSizes() {
+    fun atTheNormalFontSizeTheTurnArrowKeepsItsSize() {
         guiding(fontScale = 1f)
         assertEquals(40f, turnIcon().value, 0.5f)
-        assertEquals(18f, buttonIcon("End").value, 0.5f)
-        assertEquals(18f, buttonIcon("Re-centre").value, 0.5f)
     }
 
     @Test
@@ -121,9 +120,18 @@ class GuidanceLargeFontTest {
     }
 
     @Test
-    fun atTwiceTheFontSizeEndsAndReCentresIconsGrowWithTheirWords() {
+    fun endIsAWordWithoutAnIconAtEveryFontSize() {
+        guiding(fontScale = 1f)
+        assertEquals(24f, endsWordInset().value, 0.5f)
+    }
+
+    @Test
+    fun atTwiceTheFontSizeEndIsShownWholeUnderOrBesideTheTimeLeft() {
         guiding(fontScale = 2f)
-        // 18 sp is drawn 30 dp tall at 200 %, as the 14 sp label beside it grows to 26 dp.
-        for (label in listOf("End", "Re-centre")) assertEquals("$label's icon", 30f, buttonIcon(label).value, 1f)
+        assertEquals(24f, endsWordInset().value, 0.5f)
+        val end = compose.onNodeWithText("End").assertIsDisplayed().getUnclippedBoundsInRoot()
+        val left = compose.onNodeWithText("3 min · 870 m").assertIsDisplayed().getUnclippedBoundsInRoot()
+        assertTrue("End is inside the 412 dp screen: $end", end.left.value >= 0f && end.right.value <= 412f)
+        assertTrue("the time left is not squeezed by End: $left, $end", left.right <= end.left || end.top >= left.bottom)
     }
 }

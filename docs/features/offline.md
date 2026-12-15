@@ -35,7 +35,9 @@ While it is on:
 - The app asks no server for the map, search, places, routes, map notes or place details: each of
   these clients refuses a request before it leaves the phone, and the map's resource provider
   answers every map request as a failed connection, so MapLibre's own client asks nothing either.
-  Search answers from what is on the phone; a route fails as without a connection.
+  Search answers from what is on the phone. A route is asked of no server: the route sheet says
+  "Routes need a connection" with **Turn off Offline mode**, which switches the mode off and asks
+  for the route again.
 - The app looks for no app update by itself.
 - Regions still download when you start them, and update by themselves on Wi-Fi; a custom area you
   frame still downloads.

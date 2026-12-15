@@ -39,6 +39,14 @@ object OfflineMode {
     suspend fun awaitKnown(timeout: Duration = 5.seconds) {
         withTimeoutOrNull(timeout) { known.first { it } }
     }
+
+    /**
+     * Waits until Offline mode is off, at most [timeout]: the user's switch reaches the gate a moment
+     * after it is stored, and what is asked again because of it must not be refused once more.
+     */
+    suspend fun awaitOff(timeout: Duration = 2.seconds) {
+        withTimeoutOrNull(timeout) { state.first { !it } }
+    }
 }
 
 /** A request refused because Offline mode is on: a connection failure to the code that made it. */

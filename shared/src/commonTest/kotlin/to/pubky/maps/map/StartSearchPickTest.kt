@@ -30,7 +30,7 @@ import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
-/** A place picked in the route card's start search is the route's start, and the search closes. */
+/** A place picked in the route panel's search for an end is the route's start (or its place), and the search closes. */
 class StartSearchPickTest {
     private val kunsthaus = GeoPoint(47.3702, 8.5486)
     private val area = SearchArea(GeoPoint(47.37, 8.54), zoom = 14.0, halfDiagonalMeters = 2_000.0)
@@ -94,6 +94,42 @@ class StartSearchPickTest {
                     .first()
                     .place,
             )
+        }
+
+    @Test
+    fun aPickForThePlacesOwnEndGoesToThePlaceAndLeavesTheStartAsItWas() =
+        runTest {
+            val routing = FakeRouting()
+            val directions = DirectionsController(routing, this)
+            directions.start("osm:node/1", kunsthaus, null)
+            val start = search()
+            start.startEditing()
+            val picked = mutableListOf<String>()
+            start.selectRecent(RecentSearch("hb", station), area)
+            assertTrue(takeStartPick(start, directions) { picked += it.place.uri })
+            assertEquals(listOf(station.uri), picked)
+            assertEquals(SearchMode.Idle, start.state.value.mode)
+            // The open directions are the caller's to change: no start was chosen, no route asked.
+            assertNull(directions.directions.value?.from)
+            assertNull(directions.chosenStart.value)
+            advanceUntilIdle()
+            assertEquals(emptyList(), routing.asked)
+        }
+
+    @Test
+    fun theSearchSaysWhichEndOfTheRouteItPicks() =
+        runTest {
+            val directions = DirectionsController(FakeRouting(), this)
+            directions.start("osm:node/1", kunsthaus, GeoPoint(47.3779, 8.5403))
+            advanceUntilIdle()
+            val to = directions.directions.value!!
+            // To the place: the other end is the start, the place the destination.
+            assertEquals("Choose start", endSearchHint(RouteEndChoice.Other, to))
+            assertEquals("Choose destination", endSearchHint(RouteEndChoice.Place, to))
+            // Swapped, the route starts at the place.
+            val back = to.copy(reversed = true)
+            assertEquals("Choose destination", endSearchHint(RouteEndChoice.Other, back))
+            assertEquals("Choose start", endSearchHint(RouteEndChoice.Place, back))
         }
 
     @Test

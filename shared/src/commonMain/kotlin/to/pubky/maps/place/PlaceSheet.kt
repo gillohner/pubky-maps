@@ -1,5 +1,9 @@
 package to.pubky.maps.place
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -12,6 +16,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -23,9 +28,16 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.unit.dp
+import to.pubky.maps.routing.Directions
+import to.pubky.maps.routing.RouteHeader
+import to.pubky.maps.routing.RouteStatus
+import to.pubky.maps.routing.RouteStepList
+import to.pubky.maps.routing.RouteStepsLoading
+import to.pubky.maps.routing.routeTitle
 import to.pubky.maps.ui.LOADING
 import to.pubky.maps.ui.MapSheet
 import to.pubky.maps.ui.MapSurfaces
+import to.pubky.maps.ui.Motion
 import to.pubky.maps.ui.SheetFrame
 import to.pubky.maps.ui.SheetHeights
 import to.pubky.maps.ui.SheetStop
@@ -43,11 +55,18 @@ const val OPENING_LINK = "Opening the link…"
  * null is a link still being read: the same sheet with grey bars where the name, the line and the
  * actions come ("Opening the link…"), so the sheet that opens is the one the place then fills.
  *
- * Opening the route's steps raises the sheet to its top, where they are listed under the header; a
- * step tapped there lowers it to its lowest stop, as Google Maps' steps give way to the map.
+ * While directions to the place are open ([PlacePageActions.directions]) the same sheet is the route
+ * sheet: the route's time, **Start** and **More** at its lowest stop ([RouteHeader]), its steps at
+ * half and full ([RouteStepList]). The place's parts and the route's cross-fade, and the sheet moves
+ * to the stop and the height of what it now shows. While another route is asked for with the sheet
+ * above its lowest stop, grey rows hold the steps' place ([RouteStepsLoading]) and the sheet stays; a
+ * route that cannot come lowers it. A step tapped in the list lowers the sheet to its
+ * lowest stop, as Google Maps' steps give way to the map, and shows there with the way to the
+ * previous and the next one. A drag down from the lowest stop leaves the route for the place.
+ *
  * [onClosed] is told once a drag down from the lowest stop, or a [stop] of [SheetStop.Hidden] (Back),
- * has taken the sheet off the screen. [modifier] is the room it moves in, [sheetModifier] goes on the
- * sheet itself.
+ * has taken the place's sheet off the screen. [modifier] is the room it moves in, [sheetModifier] goes
+ * on the sheet itself.
  */
 @Composable
 fun PlaceSheet(
@@ -67,37 +86,63 @@ fun PlaceSheet(
     var rest by remember { mutableStateOf(stop) }
     val currentOnStopChange by rememberUpdatedState(onStopChange)
     // Remembered: the sheet recomposes on every frame of a drag, and new actions would recompose the page.
-    val sheetActions =
-        remember(actions) {
-            val ui = actions.directions ?: return@remember actions
-            actions.copy(
-                directions =
-                    ui.copy(
-                        onSteps = { shown ->
-                            ui.onSteps(shown)
-                            if (shown && currentStop != SheetStop.Full) currentOnStopChange(SheetStop.Full)
-                        },
-                        onStep = { index ->
-                            ui.onStep(index)
-                            if (currentStop == SheetStop.Full) currentOnStopChange(SheetStop.Lowest)
-                        },
-                    ),
-            )
+    val route =
+        remember(actions.directions) {
+            actions.directions?.let { ui ->
+                ui.copy(
+                    onStep = { index ->
+                        ui.onStep(index)
+                        if (currentStop != SheetStop.Lowest) currentOnStopChange(SheetStop.Lowest)
+                    },
+                )
+            }
         }
+    // The directions last shown, for their parts while they fade out.
+    var keptRoute by remember { mutableStateOf(route) }
+    if (route != null) keptRoute = route
+    val routeShown = route != null && page != null
+    val steps = route?.directions?.steps.orEmpty()
+    // The steps of the route found last, for the grey rows that hold their place while another is asked for.
+    var lastSteps by remember { mutableStateOf(steps) }
+    if (steps.isNotEmpty()) lastSteps = steps
+    if (route == null && lastSteps.isNotEmpty()) lastSteps = emptyList()
+    val noSteps = routeShown && steps.isEmpty()
+    // The stop the sheet has arrived at: on its way down it is still the one it left.
+    var settled by remember { mutableStateOf(stop) }
+    // A route without steps keeps the sheet's stops, with grey rows as its page, while the sheet is
+    // asked to be, is going to or has not yet left a stop above its lowest: another route asked for
+    // there (a mode's tab with the list open) leaves the sheet where it is. A route that cannot come
+    // lowers the sheet, with its spring; the rows stay until it has arrived at its lowest stop, fading
+    // over the last of the way as every page does.
+    val keepsPage = noSteps && (stop.aboveLowest || rest.aboveLowest || settled.aboveLowest)
+    val pending = routeMayCome(route?.directions)
+    LaunchedEffect(noSteps, pending, stop) {
+        if (noSteps && !pending && stop.aboveLowest) currentOnStopChange(SheetStop.Lowest)
+    }
+    // At its lowest stop a route without steps (asked for, or not found) is a sheet of one height, its
+    // header's: the route's lowest stop when the steps come, so the sheet does not move then.
+    val routeAlone = noSteps && !keepsPage
     MapSheet(
         stop = stop,
         onStopChange = onStopChange,
-        paneTitle = page?.title ?: OPENING_LINK,
+        paneTitle =
+            when {
+                page == null -> OPENING_LINK
+                route != null -> routeTitle(route.directions, page.title)
+                else -> page.title
+            },
         modifier = modifier,
         topSpace = frame.topSpace,
         bottomInset = frame.bottomInset,
-        heights = if (page == null) SheetHeights.One else SheetHeights.Three,
-        // A link being read is no place yet: it leaves when the place comes, or the link fails.
-        onClosed = onClosed.takeIf { page != null },
+        heights = if (page == null || routeAlone) SheetHeights.One else SheetHeights.Three,
+        // A link being read is no place yet: it leaves when the place comes, or the link fails. A route's
+        // sheet dragged off the screen leaves the route, and the place's comes back.
+        onClosed = if (routeShown) route.onClose else onClosed.takeIf { page != null },
         // While the card loads, the page's length is not known yet: half stays half of the room instead of
         // growing by the card when it arrives, and the map left in view, where a picked place is centred,
-        // does not change under it. A short page shrinks once its card is in or has failed.
-        lengthUnknown = page?.cardLoading ?: true,
+        // does not change under it. A short page shrinks once its card is in or has failed. A route's
+        // list is as long as its steps.
+        lengthUnknown = !routeShown && (page?.cardLoading ?: true),
         sheetModifier = frame.sheetModifier.then(sheetModifier),
         above = frame.above,
         ride = frame.ride,
@@ -106,15 +151,58 @@ fun PlaceSheet(
         onMapBottom = frame.onMapBottom,
         onDragStart = onDragStart,
         onRestStop = { rest = it },
+        onSettledStop = { settled = it },
         header = {
             if (page == null) {
                 PlaceHeaderLoading()
             } else {
-                PlaceHeader(page, context, sheetActions, expanded = rest == SheetStop.Half || rest == SheetStop.Full)
+                PlaceOrRoute(routeShown) { showsRoute ->
+                    val ui = route ?: keptRoute
+                    if (showsRoute && ui != null) {
+                        RouteHeader(ui, page.title, stepShown = rest == SheetStop.Lowest)
+                    } else {
+                        PlaceHeader(page, context, actions, expanded = rest == SheetStop.Half || rest == SheetStop.Full)
+                    }
+                }
             }
         },
-        body = page?.let { { PlaceSections(it, context, sheetActions) } },
+        body =
+            page?.takeUnless { routeAlone }?.let {
+                {
+                    PlaceOrRoute(routeShown) { showsRoute ->
+                        val ui = route ?: keptRoute
+                        when {
+                            showsRoute && keepsPage -> RouteStepsLoading(lastSteps)
+                            showsRoute && ui != null -> RouteStepList(ui.directions, ui.onStep)
+                            else -> PlaceSections(it, context, actions)
+                        }
+                    }
+                }
+            },
     )
+}
+
+/** Half or full: a stop above a sheet's lowest. */
+private val SheetStop.aboveLowest: Boolean get() = this == SheetStop.Half || this == SheetStop.Full
+
+/** Whether [directions] may still get a route: the position is awaited, or the route asked for. */
+private fun routeMayCome(directions: Directions?): Boolean =
+    directions?.status == RouteStatus.Locating || directions?.status == RouteStatus.Finding
+
+/**
+ * The place's part or its route's ([route] true), one cross-fading to the other. The container's
+ * size is not animated here: the sheet or the panel around it moves to the new part's size.
+ */
+@Composable
+private fun PlaceOrRoute(
+    route: Boolean,
+    content: @Composable (route: Boolean) -> Unit,
+) {
+    AnimatedContent(
+        targetState = route,
+        transitionSpec = { (fadeIn(Motion.effects()) togetherWith fadeOut(Motion.effectsFast())).using(null) },
+        label = "place or route",
+    ) { showsRoute -> content(showsRoute) }
 }
 
 /**
@@ -147,7 +235,9 @@ private fun PlaceHeaderLoading() {
 
 /**
  * The place page on a wide screen: one [SidePanel] beside the map. The header with Close stays at the
- * panel's top while the page under it scrolls; every action shows.
+ * panel's top while the page under it scrolls; every action shows. While directions to the place are
+ * open the panel shows the route instead, under the route panel: its time, **Start** and **More** at
+ * the top, its steps under them.
  */
 @Composable
 fun PlacePanel(
@@ -156,17 +246,50 @@ fun PlacePanel(
     actions: PlacePageActions,
     modifier: Modifier = Modifier,
 ) {
+    val route = actions.directions
+    var keptRoute by remember { mutableStateOf(route) }
+    if (route != null) keptRoute = route
+    val routeShown = route != null && page != null
+    val steps = route?.directions?.steps.orEmpty()
+    // While another route is asked for, grey rows hold the place of the last route's steps, so the
+    // panel keeps its height.
+    var lastSteps by remember { mutableStateOf(steps) }
+    if (steps.isNotEmpty()) lastSteps = steps
+    if (route == null && lastSteps.isNotEmpty()) lastSteps = emptyList()
+    val stepsLoading = routeShown && steps.isEmpty() && lastSteps.isNotEmpty() && routeMayCome(route.directions)
     SidePanel(
-        title = page?.title ?: OPENING_LINK,
+        title =
+            when {
+                page == null -> OPENING_LINK
+                route != null -> routeTitle(route.directions, page.title)
+                else -> page.title
+            },
         modifier = modifier,
         header = {
             if (page == null) {
                 PlaceHeaderLoading()
             } else {
-                PlaceHeader(page, context, actions, modifier = Modifier.padding(top = Space.sm), onClose = actions.onClose)
+                PlaceOrRoute(routeShown) { showsRoute ->
+                    val ui = route ?: keptRoute
+                    if (showsRoute && ui != null) {
+                        // As far from the panel's top as the content under it leaves it from the bottom.
+                        RouteHeader(ui, page.title, Modifier.padding(top = Space.xl))
+                    } else {
+                        PlaceHeader(page, context, actions, modifier = Modifier.padding(top = Space.sm), onClose = actions.onClose)
+                    }
+                }
             }
         },
     ) {
-        if (page != null) PlaceSections(page, context, actions)
+        if (page != null) {
+            PlaceOrRoute(routeShown) { showsRoute ->
+                val ui = route ?: keptRoute
+                when {
+                    showsRoute && stepsLoading -> RouteStepsLoading(lastSteps)
+                    showsRoute && ui != null -> RouteStepList(ui.directions, ui.onStep)
+                    else -> PlaceSections(page, context, actions)
+                }
+            }
+        }
     }
 }

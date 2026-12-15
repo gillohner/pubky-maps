@@ -76,12 +76,14 @@ import org.maplibre.spatialk.geojson.Point
 import org.maplibre.spatialk.geojson.Position
 import org.maplibre.spatialk.units.extensions.inMeters
 import to.pubky.maps.config.AttributionLink
+import to.pubky.maps.config.ServerDefaults
 import to.pubky.maps.config.ServerEntry
 import to.pubky.maps.config.ServerLists
 import to.pubky.maps.config.Service
 import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.links.LinkProvider
 import to.pubky.maps.links.LinkedPlaceState
+import to.pubky.maps.net.OfflineMode
 import to.pubky.maps.net.rememberConnected
 import to.pubky.maps.offline.AreaBounds
 import to.pubky.maps.offline.OfflineMaps
@@ -120,6 +122,7 @@ import to.pubky.maps.place.summary
 import to.pubky.maps.place.summaryPartial
 import to.pubky.maps.place.title
 import to.pubky.maps.routing.DirectionsUi
+import to.pubky.maps.routing.RoutePanel
 import to.pubky.maps.routing.RouteStatus
 import to.pubky.maps.search.RecentSearch
 import to.pubky.maps.search.SearchActions
@@ -341,6 +344,10 @@ fun MapRoute(
             ?.value
     val foundRoute = directionsState?.status as? RouteStatus.Found
     val routePoints by rememberUpdatedState(foundRoute?.route?.points)
+    // The route whose line has drawn in: kept while the map is away (another page, a turned phone), so
+    // the line of a route still open stands whole when the map comes back.
+    var drawnRoute by rememberSaveable { mutableStateOf<String?>(null) }
+    val routeKey by rememberUpdatedState(directionsState?.let(::routeLineKey))
     val markedStep by rememberUpdatedState(directionsState?.markedStep?.at)
     val routeStart by rememberUpdatedState(directionsState?.from?.point)
     // While a route guides the user a touch on the map opens no place: another place closes the route's
@@ -390,7 +397,9 @@ fun MapRoute(
             val markPoint = remember(openTrack, trackMark) { trackMarkPoint(openTrack, trackMark) }
             markPoint?.let { TrackProfileMark(it) }
             // Under the location dot and every pin.
-            routePoints?.let { RouteLine(it) }
+            routePoints?.let { points ->
+                RouteLine(points, drawn = routeLineDrawn(drawnRoute, routeKey), onDrawn = { drawnRoute = routeKey })
+            }
             routeStart?.let { RouteStartMark(it) }
             LocationIndicatorLayer(id = "user-location", locationState = locationState)
             // The Pubky places the base map has as points of interest are drawn highlighted; the others are dots.
@@ -675,15 +684,35 @@ fun MapRoute(
             startDirections.again(waiting)
         }
     }
-    // The route card's start search is open (Choose start); kept on rotation, as the search's own text is.
-    var choosingStart by rememberSaveable { mutableStateOf(false) }
+    // The route panel's search for one of the route's ends is open; kept on rotation, as the search's own text is.
+    var choosingEnd by rememberSaveable { mutableStateOf<RouteEndChoice?>(null) }
     val startController = search?.start
+    // The Map data panel: the credits chip opens it, and so does the route sheet's More.
+    val mapDataShown = rememberSaveable { mutableStateOf(false) }
+    val openLink = rememberSafeLinkOpener()
+    // When a found route gets there if the user leaves now: the clock ticks only while one is planned.
+    val routeArrival =
+        foundRoute?.takeIf { !directionsState.guiding }?.let { found ->
+            val now by remember { minuteClock() }.collectAsStateWithLifecycle(Clock.System.now())
+            arrivalText(now.plus(found.route.seconds.seconds), TimeZone.currentSystemDefault())
+        }
+    // Offline mode turned off while a route waits for a connection: the route is asked for again by
+    // itself, once the app's clients take requests again. Saved, so the switch on Offline maps or in
+    // Settings counts too, when the map comes back.
+    var wasOfflineMode by rememberSaveable { mutableStateOf(offlineMode) }
+    LaunchedEffect(offlineMode) {
+        val again = asksAgainAfterOfflineMode(wasOfflineMode, offlineMode, directions?.directions?.value?.status)
+        wasOfflineMode = offlineMode
+        if (again) {
+            OfflineMode.awaitOff()
+            directions?.retry()
+        }
+    }
     val directionsUi =
         if (directions != null && directionsState != null && startDirections != null) {
             DirectionsUi(
                 directions = directionsState,
                 onMode = directions::selectMode,
-                onSteps = directions::showSteps,
                 onStep = directions::showStep,
                 onClose = directions::close,
                 onSwap = directions::swap,
@@ -714,19 +743,28 @@ fun MapRoute(
                     } else {
                         null
                     },
-                onFromYourLocation = {
-                    directions.leaveStart()
-                    startDirections.again(directionsState)
-                },
-                onChooseStart =
+                onChooseOther =
                     startController?.let { controller ->
                         {
                             controller.close()
                             controller.startEditing()
-                            choosingStart = true
+                            choosingEnd = RouteEndChoice.Other
+                        }
+                    },
+                onChoosePlace =
+                    startController?.let { controller ->
+                        {
+                            controller.close()
+                            controller.startEditing()
+                            choosingEnd = RouteEndChoice.Place
                         }
                     },
                 onShareGpx = onShareFile,
+                arrival = routeArrival,
+                offlineMode = offlineMode,
+                onTurnOffOfflineMode = { onOfflineModeChange(false) },
+                onOpenMapData = { mapDataShown.value = true },
+                onReportMapError = { openLink(ServerDefaults.fixTheMap.url) },
                 onStart = {
                     val fix = locationState.lastLocation
                     directions.startGuidance(
@@ -854,12 +892,27 @@ fun MapRoute(
                 recents = search.recents,
                 directions = directions,
                 open = directionsState?.takeIf { it.placeUri == shown?.place?.uri },
-                choosing = choosingStart,
-                onDone = { choosingStart = false },
+                choosing = choosingEnd,
+                onDone = { choosingEnd = null },
                 mapState = mapState,
                 userLocation = locationState.lastLocation?.position?.let { GeoPoint(it.latitude, it.longitude) },
                 // Places from the offline maps are the map's own data, as for the map's search.
                 creditsFor = { searchCredits(servers, it) },
+                // Another place in this place's stead: its page opens with directions the same way round.
+                onPickPlace = { picked ->
+                    val next = directionsForPickedPlace(picked.place, directionsState)
+                    if (next != null && startDirections != null) {
+                        openTapped(picked.place)
+                        startDirections(next.uri, next.to, next.osm, next.reversed)
+                    }
+                },
+                onYourLocation = {
+                    val open = directionsState
+                    if (open != null && startDirections != null) {
+                        directions.leaveStart()
+                        startDirections.again(open)
+                    }
+                },
             )
         } else {
             null
@@ -1013,6 +1066,7 @@ fun MapRoute(
         guidance = guidance,
         startSearch = startSearch,
         chrome = chrome,
+        mapDataShown = mapDataShown,
         mapData =
             MapDataUi(
                 map = mapCredits,
@@ -1458,6 +1512,10 @@ private fun rememberPlacePage(
             ?.collectAsStateWithLifecycle()
             ?.value
     var stop by rememberSaveable(shown?.place?.uri) { mutableStateOf(shown?.initialStop ?: SheetStop.Lowest) }
+    // The directions open to the place take its sheet: at the lowest stop when they open, so the map
+    // shows the route; the place's own stop is back when they close.
+    val route = directions?.takeIf { it.directions.placeUri == shown?.place?.uri }
+    var routeStop by rememberSaveable(shown?.place?.uri, route?.directions?.opening) { mutableStateOf(SheetStop.Lowest) }
     val now by remember { minuteClock() }.collectAsStateWithLifecycle(Clock.System.now())
     // The phone's sheet is on the screen: Back slides it out first, and the place closes once it is off.
     var sheetShown by remember { mutableStateOf(false) }
@@ -1479,6 +1537,8 @@ private fun rememberPlacePage(
         }, onClosed = {}, onSheetShown = { sheetShown = it }, onDragStart = {})
     }
     SystemBack { if (sheetShown) stop = SheetStop.Hidden else shown.onClose() }
+    // Composed after the place's Back: Back leaves route planning for the place first.
+    if (route != null) SystemBack { route.onClose() }
     val page = pageState?.takeIf { it.place.uri == shown.place.uri } ?: PlacePageState(shown.place)
     // A start chosen before the page's card came is named as the card names the place.
     // Only from a card: a page opened offline later, named by its link, does not undo the name.
@@ -1519,7 +1579,7 @@ private fun rememberPlacePage(
                 },
             onDirections =
                 startDirections?.let { start -> directionsAction(start, shown.place, page.place.point ?: page.card?.point) },
-            directions = directions?.takeIf { it.directions.placeUri == shown.place.uri },
+            directions = route,
             onReportProblem = page.noteTarget?.let { target -> onReportProblem?.let { open -> { open(target) } } },
             routeStart = routeStartChoice(places.directions.takeIf { startDirections != null }, chosenStart, page),
             streetPhotos = streetPhotos?.takeIf { it.point == page.streetPhotoPoint }?.photos.orEmpty(),
@@ -1531,21 +1591,23 @@ private fun rememberPlacePage(
         page,
         context,
         actions,
-        stop,
+        if (route != null) routeStop else stop,
         onStopChange = {
-            stop = it
+            if (route != null) routeStop = it else stop = it
             onSheetMoved()
         },
         onClosed = shown.onClose,
         onSheetShown = { sheetShown = it },
         onDragStart = onSheetMoved,
+        bar = route?.let { ui -> { modifier -> RoutePanel(ui, page.title, modifier) } },
     )
 }
 
 /**
  * The place page's slot in the map screen: the sheet on a phone, the panel on a wide screen. One for a
  * link still being read ([page] null) and for its place, so the sheet that opens for the link is the
- * one the place then fills. [onSheetShown] hears whether the phone's sheet is on the screen.
+ * one the place then fills. [onSheetShown] hears whether the phone's sheet is on the screen. [bar] is
+ * the route panel of the place's open directions.
  */
 private fun placePageSlot(
     page: PlacePageState?,
@@ -1556,6 +1618,7 @@ private fun placePageSlot(
     onClosed: () -> Unit,
     onSheetShown: (Boolean) -> Unit,
     onDragStart: () -> Unit,
+    bar: (@Composable (Modifier) -> Unit)? = null,
 ): PlacePageSlot =
     PlacePageSlot(
         full = stop == SheetStop.Full,
@@ -1567,6 +1630,7 @@ private fun placePageSlot(
             PlaceSheet(page, context, actions, stop, onStopChange, frame, onClosed = onClosed, onDragStart = onDragStart)
         },
         panel = { modifier -> PlacePanel(page, context, actions, modifier) },
+        bar = bar,
     )
 
 /**
@@ -1820,7 +1884,7 @@ private fun rememberMyLocationAction(
             val result =
                 snackbarHostState.showOnly(
                     message = "Location access is off for Pubky Maps.",
-                    // What the tap is for, as the route card's "Allow location": not the page it opens.
+                    // What the tap is for, as the route sheet's "Allow location": not the page it opens.
                     actionLabel = if (settings.canOpenApplicationSettings) "Allow" else null,
                 )
             if (result == SnackbarResult.ActionPerformed) settings.openApplicationSettings()

@@ -250,43 +250,7 @@ class DirectionsControllerTest {
         }
 
     @Test
-    fun openedStepsStayOpenForOtherModesAndCloseForTheNextPlace() =
-        runTest {
-            val routing = FakeRouting { RouteAnswer.Found(route, "s") }
-            val c = controller(routing)
-            c.start("osm:node/1", kunsthaus, here)
-            advanceUntilIdle()
-            assertEquals(false, c.directions.value?.stepsShown)
-            c.showSteps(true)
-            assertEquals(true, c.directions.value?.stepsShown)
-            c.selectMode(TravelMode.Walk)
-            advanceUntilIdle()
-            assertEquals(true, c.directions.value?.stepsShown)
-            assertTrue(c.directions.value?.status is RouteStatus.Found)
-            c.start("osm:node/2", kunsthaus, here)
-            advanceUntilIdle()
-            assertEquals(false, c.directions.value?.stepsShown)
-            assertEquals(3, routing.asked.size)
-        }
-
-    @Test
-    fun stepsOpenedWhileTheRouteIsFoundAreKeptWithIt() =
-        runTest {
-            val routing = FakeRouting { RouteAnswer.Found(route, "s") }
-            routing.gate = CompletableDeferred()
-            val c = controller(routing)
-            c.start("osm:node/1", kunsthaus, here)
-            runCurrent()
-            c.showSteps(true)
-            routing.gate!!.complete(Unit)
-            advanceUntilIdle()
-            val directions = c.directions.value!!
-            assertEquals(RouteStatus.Found(route, "s"), directions.status)
-            assertTrue(directions.stepsShown)
-        }
-
-    @Test
-    fun thePageListsTheFoundRoutesStepsOnlyWhileTheyAreOpen() =
+    fun theSheetListsTheFoundRoutesSteps() =
         runTest {
             val steps = listOf(RouteStep("Drive north.", Turn.Depart, 35.0, here), RouteStep("You have arrived.", Turn.Arrive, 0.0, here))
             val routing = FakeRouting { RouteAnswer.Found(route.copy(steps = steps), "s") }
@@ -294,22 +258,16 @@ class DirectionsControllerTest {
             val c = controller(routing)
             c.start("osm:node/1", kunsthaus, here)
             runCurrent()
-            c.showSteps(true)
-            // Open, but no route yet.
-            assertEquals(emptyList(), c.directions.value?.shownSteps)
+            // No route yet.
+            assertEquals(emptyList(), c.directions.value?.steps)
             routing.gate!!.complete(Unit)
             advanceUntilIdle()
-            assertEquals(steps, c.directions.value?.shownSteps)
-            c.showSteps(false)
-            assertEquals(emptyList(), c.directions.value?.shownSteps)
-        }
-
-    @Test
-    fun stepsWithoutDirectionsDoNothing() =
-        runTest {
-            val c = controller(FakeRouting { RouteAnswer.Found(route, "s") })
-            c.showSteps(true)
-            assertNull(c.directions.value)
+            assertEquals(steps, c.directions.value?.steps)
+            // Another mode's route lists its own.
+            c.selectMode(TravelMode.Walk)
+            assertEquals(emptyList(), c.directions.value?.steps)
+            advanceUntilIdle()
+            assertEquals(steps, c.directions.value?.steps)
         }
 
     private val steps =
@@ -319,12 +277,11 @@ class DirectionsControllerTest {
             RouteStep("You have arrived.", Turn.Arrive, 0.0, kunsthaus),
         )
 
-    /** Directions with the steps of a route found by car open. */
+    /** Directions with a route found by car, its steps listed. */
     private fun TestScope.stepsOpen(routing: FakeRouting = FakeRouting { RouteAnswer.Found(route.copy(steps = steps), "s") }) =
         controller(routing).also {
             it.start("osm:node/1", kunsthaus, here)
             advanceUntilIdle()
-            it.showSteps(true)
         }
 
     @Test
@@ -351,20 +308,6 @@ class DirectionsControllerTest {
         }
 
     @Test
-    fun closingTheStepsTakesTheTappedStepOffTheMap() =
-        runTest {
-            val c = stepsOpen()
-            c.showStep(2)
-            c.showSteps(false)
-            assertNull(c.directions.value?.markedStep)
-            assertNull(c.directions.value?.stepTapToMoveTo)
-            // Opened again, no step is marked until one is tapped.
-            c.showSteps(true)
-            assertNull(c.directions.value?.markedStep)
-            assertNull(c.directions.value?.stepTapToMoveTo)
-        }
-
-    @Test
     fun anotherRouteHasNoTappedStep() =
         runTest {
             val c = stepsOpen()
@@ -373,20 +316,29 @@ class DirectionsControllerTest {
             assertNull(c.directions.value?.markedStep)
             advanceUntilIdle()
             val walk = c.directions.value!!
-            assertTrue(walk.stepsShown)
-            assertEquals(steps, walk.shownSteps)
+            assertEquals(steps, walk.steps)
             assertNull(walk.markedStep)
             assertNull(walk.stepTapToMoveTo)
         }
 
     @Test
-    fun aStepTapOutsideTheOpenListDoesNothing() =
+    fun aStepTapOutsideTheListDoesNothing() =
         runTest {
             val c = stepsOpen()
             c.showStep(3)
             c.showStep(-1)
             assertNull(c.directions.value?.markedStep)
-            c.showSteps(false)
+            assertNull(c.directions.value?.stepTapToMoveTo)
+        }
+
+    @Test
+    fun aStepTapWithoutARouteDoesNothing() =
+        runTest {
+            val c = controller(FakeRouting { RouteAnswer.Unreachable })
+            c.showStep(0)
+            assertNull(c.directions.value)
+            c.start("osm:node/1", kunsthaus, here)
+            advanceUntilIdle()
             c.showStep(0)
             assertNull(c.directions.value?.markedStep)
             assertNull(c.directions.value?.stepTapToMoveTo)
@@ -466,7 +418,7 @@ class DirectionsControllerTest {
         }
 
     @Test
-    fun theSwappedRouteKeepsItsOpenStepsAndModeButNotTheTappedStep() =
+    fun theSwappedRouteKeepsItsModeButNotTheTappedStep() =
         runTest {
             val routing = FakeRouting { RouteAnswer.Found(route.copy(steps = steps), "s") }
             val c = stepsOpen(routing)
@@ -478,8 +430,7 @@ class DirectionsControllerTest {
             advanceUntilIdle()
             val back = c.directions.value!!
             assertEquals(TravelMode.Walk, back.mode)
-            assertTrue(back.stepsShown)
-            assertEquals(steps, back.shownSteps)
+            assertEquals(steps, back.steps)
             assertEquals(Triple(kunsthaus, here, TravelMode.Walk), routing.asked.last())
         }
 
@@ -813,17 +764,16 @@ class DirectionsControllerTest {
         }
 
     @Test
-    fun startedGuidanceTracksTheUserAlongTheRouteAndClosesTheSteps() =
+    fun startedGuidanceTracksTheUserAlongTheRouteAndTakesTheTappedStepOffTheMap() =
         runTest {
-            val c = controller(FakeRouting { RouteAnswer.Found(route, "s") })
+            val c = controller(FakeRouting { RouteAnswer.Found(route.copy(steps = steps), "s") })
             c.start("osm:node/1", kunsthaus, here)
             advanceUntilIdle()
-            c.showSteps(true)
             c.showStep(0)
+            assertNotNull(c.directions.value?.markedStep)
             c.startGuidance(here)
             val started = assertNotNull(c.directions.value)
             assertTrue(started.guiding)
-            assertEquals(false, started.stepsShown)
             assertNull(started.markedStep)
             assertEquals(0, started.progress?.segment)
             // Half way: half the route left.
@@ -1031,7 +981,7 @@ class DirectionsControllerTest {
             assertEquals(
                 GuidanceText(
                     "No new route",
-                    "Can't reach the routing server. Check your connection.",
+                    "Can't reach routing",
                     GuidanceIcon.OffRoute,
                     routeAgain = true,
                 ),

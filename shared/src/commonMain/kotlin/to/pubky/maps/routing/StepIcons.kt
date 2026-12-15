@@ -3,7 +3,7 @@ package to.pubky.maps.routing
 import androidx.compose.ui.graphics.vector.ImageVector
 import to.pubky.maps.ui.AppIcons
 
-/** The mode's icon on its chip. */
+/** The mode's icon on its tab. */
 internal val TravelMode.icon: ImageVector
     get() =
         when (this) {
@@ -52,7 +52,7 @@ internal val Turn.icon: ImageVector
 
 /**
  * The icon of a step of these directions' route: its [turn]'s, but the arrival of a route swapped back
- * to the user's position is their location (the icon of the route card's "To your location"), not the
+ * to the user's position is their location (the icon of My location and of the search's "Your location" row), not the
  * place's pin, as the place is where that route starts. A route back to a chosen start arrives at a
  * place's pin. Every route's start keeps the ring ([AppIcons.TripOrigin]), as Google Maps' trip
  * origin: the start's icon says where the route begins, the end's what the user arrives at.

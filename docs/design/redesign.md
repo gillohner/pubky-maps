@@ -4,11 +4,12 @@ Status: Draft.
 
 This is the spec for the redesign of Pubky Maps. It is built in seven slices, one pull request
 each, in the order of [Slices](#slices). Each slice moves the behaviour it builds into the matching
-`docs/features/*.md`; this file then keeps only what is still to build. The first three slices are
-built: the tokens are in [Look and motion](../features/theme.md), the frame timing in
+`docs/features/*.md`; this file then keeps only what is still to build. Built so far: the tokens are
+in [Look and motion](../features/theme.md), the frame timing in
 [Frame timing in CI](../development.md#frame-timing-in-ci), the map's controls, their fades,
-the map alone, the credits chip and the camera moves in [Map](../features/map.md#controls), and the
-one sheet with the place page on it in [Place pages](../features/places.md#layout).
+the map alone, the credits chip and the camera moves in [Map](../features/map.md#controls), the
+one sheet with the place page on it in [Place pages](../features/places.md#layout), and route
+planning and guidance in [Directions and guidance](../features/directions.md).
 
 Paths are under `shared/src/commonMain/kotlin/to/pubky/maps/` unless they start with another folder.
 Sizes are in dp, on a phone in portrait (412 x 915) unless a wide screen is named. A wide screen is
@@ -58,12 +59,11 @@ The idle map is already sparse. The clutter is in the states that add to it:
 ## Map chrome
 
 Built: the controls on the idle map, when they fade and hide, the credits chip and **Map data**,
-the zoom buttons and the camera moves ([Map](../features/map.md#controls)). What later slices add:
+the zoom buttons and the camera moves, and what route planning and guidance show
+([Map](../features/map.md#controls)). What later slices add:
 
 | When | What happens | Slice |
 | --- | --- | --- |
-| Route planning | The route panel takes the search bar's place; the buttons stay | 5 |
-| Guidance | Bottom end: voice, and **Re-centre** only after you moved the map. No Layers and no compass. On a wide screen the banner and the bar are as wide as the side panel, at the start | 5 |
 | A notice | The one chip of [Notices](#notices) fades with the buttons while you move the map; a priority 1 chip stays in the map alone (built for "The map could not load") | 7 |
 
 "Without a connection" is one state everywhere (the offline icon, the notices, the download chip):
@@ -89,8 +89,9 @@ bottom sheets at most 640 wide, centred, on every screen.
 
 One component, `ui/MapSheet.kt`, for every sheet on a phone: results, place, route, track, layers,
 Map data and the offline sheet. Built in slice 3, with the place, track, Layers and Map data sheets
-on it ([Place pages](../features/places.md#layout)); the results sheet moves onto it in slice 4 and
-the route sheet comes with slice 5. What follows is what they take from it.
+on it ([Place pages](../features/places.md#layout)), and the route in the place's sheet
+([Directions and guidance](../features/directions.md#the-route-sheet)); the results sheet moves onto
+it in slice 4. What follows is what they take from it.
 
 ### Heights
 
@@ -98,7 +99,7 @@ the route sheet comes with slice 5. What follows is what they take from it.
 | --- | --- | --- | --- |
 | Place | Handle, name (2 lines at most), one line "Café · 790 m · Open", **Directions** (filled, with its word) and Bookmark. Measured, about 160 plus the navigation bar, at most 40 % of the screen | Half the screen: adds Share and **More** (every other action), then the first details | Its top stops 8 under the search bar: the whole page scrolls |
 | Results | Handle and the first result | Half the screen | Its top stops 8 under the search bar |
-| Route | Handle, "5 min · 1.4 km", arrival time, **Start**, **More** (Share as GPX file, credits, Report a map error). About 128 | Half the screen: the steps | Its top stops 8 under the route panel |
+| Route | Handle, "5 min · 1.4 km", arrival time, **Start**, **More** (Share as GPX file, Map data, Report a map error). About 108 plus the navigation bar | Half the room under the route panel: the steps | Its top stops 8 under the route panel |
 | Track | Handle, name, "4.3 km · 1 h 35 min · ↑ 468 m". About 112 | Half the screen: the elevation chart, the other facts, the source | none |
 | Layers, Map data, the offline sheet | Their content, one height, with a 32 % scrim | none | none |
 
@@ -173,7 +174,9 @@ springs fade and tint them. Each slice builds its rows of this table. Built in s
 compass (the app's own round button, so it stands in the buttons' column) and the scale bar, the
 three camera moves, My location's icon, and the Layers panel's slide. Built in slice 3 (see
 [Place pages](../features/places.md#layout)): the sheet opening and settling, a map pin becoming the
-place sheet, Bookmark's icon changing in place, and the loading parts' cross-fade.
+place sheet, Bookmark's icon changing in place, and the loading parts' cross-fade. Built in slice 5
+(see [Directions and guidance](../features/directions.md)): the route panel sliding in, the route
+line drawing in, and guidance's next turn.
 
 ### Transitions
 
@@ -185,7 +188,7 @@ place sheet, Bookmark's icon changing in place, and the loading parts' cross-fad
 | A map pin becomes the place sheet | The place's pin grows from nothing to its size in 250 ms while the sheet opens. MapLibre draws the pin, so it cannot share bounds with Compose | `CircleLayer(radiusTransition = …)` |
 | Search opens | The search bar grows into the search page: spatial slow. The 8 category tiles fade and scale from 0.92, 20 ms apart | `SharedTransitionLayout` + `sharedBounds`; `Modifier.animateEnterExit` |
 | Results come in | Skeleton rows cross-fade to results: effects. Rows that move or join: spatial fast | `AnimatedContent`; `LazyColumn` + `Modifier.animateItem()` |
-| Route panel in | The panel slides down from the top and fades in as the search bar fades out: spatial | `AnimatedContent(slideInVertically + fadeIn togetherWith fadeOut)` |
+| Route panel in | The panel slides down from the top and fades in as the search bar fades out: spatial | Two `AnimatedVisibility` side by side (the panel: `slideInVertically + fadeIn`; the bar keeps its own exit, which also serves the map alone) |
 | Route line draws in | Start to end in 600 ms, standard easing | `LineLayer(gradient = …)` on a source made with `GeoJsonOptions { lineMetrics = true }`, the gradient's stop driven by `Animatable` (a gradient has no transition of its own) |
 | Marker drops or scales in | Result pins fade in and settle 8 dp down into place in 200 ms; the picked result gets a ring that grows in 250 ms. A dropped pin grows in as a place's pin does | `SymbolLayer(iconOpacityTransition, iconTranslateTransition)`; `CircleLayer(radiusTransition)`. An icon's size is a layout property and has no transition, so no pin animates its icon size |
 | Notice chip in and out | In: fade and slide down 8 dp, effects. Out: effects fast. A changed text cross-fades and resizes | `AnimatedVisibility`; `AnimatedContent` with `SizeTransform` |
@@ -292,8 +295,8 @@ download chip (in the notice place under the search bar), and the Offline maps p
 
 ### Offline mode
 
-Built (Offline mode, the offline icon and its sheet, the Layers row, the download chip), except the
-route sheet's "Routes need a connection": [Offline maps](../features/offline.md#offline-mode).
+Built (Offline mode, the offline icon and its sheet, the Layers row, the download chip, and the
+route sheet's "Routes need a connection"): [Offline maps](../features/offline.md#offline-mode).
 
 - The switch is **Offline mode**, "Use only what is on this phone: the map, search and place
   details of your regions." It is off by default. It is in three places, as one setting: a row of
@@ -433,24 +436,19 @@ Checks: unit tests for the grid's kinds (each is a `SearchCategory`). Benchmark 
 
 ### 5. Route planning and guidance
 
-Files: `routing/DirectionsViews.kt`, `routing/GuidanceViews.kt`, `map/RouteLine.kt`,
-`map/DirectionsRoute.kt`, `map/GuidanceRoute.kt`, `map/StartSearchRoute.kt`, `place/PlacePage.kt`
-(the card leaves the header).
-
-- Before: 18 tap targets in the place sheet's header, 12 of them in the card. After:
-  **Directions** changes the
-  screen to route planning. A top panel (about 112 high) in the search bar's place: Back, one line
-  "Your location → Kunsthaus" (a tap on an end opens the search for that end), swap, and the tabs
-  Car, Bike, Walk. The
-  route sheet at the bottom ([Heights](#heights)).
-- Before: status sentences of 2 to 4 lines. After: one line and one action in the route sheet.
-- Guidance: the banner (turn icon, distance, street), a bottom bar with the time left, the arrival
-  time and **End**. Voice and Re-centre are round buttons. The destination's name, the routing
-  credit and **Report a map error** leave the bar (the last two are in **Map data**).
-- The route line draws in; the turn changes with a slide.
-
-Checks: unit tests for the panel's states. Benchmark `routePlan`. Tap targets: 3 in the route sheet,
-3 in guidance.
+Built ([Directions and guidance](../features/directions.md)): **Directions** changes the screen to
+route planning, with the route panel in the search bar's place (Back, the two ends on one line,
+swap, the tabs Car, Bike, Walk: 7 tap targets) and the route in the place's sheet or side panel
+(its time, the arrival time, **Start** and **More** at the lowest stop: 3 tap targets, 12 before,
+counted by `RoutePlanningTest`; the steps as its page); one line and one action for what stands in
+a route's way; a tap on an end searching for that end; guidance with the banner, a bar with the
+time left, the arrival time and **End** (a tonal button), and round Voice and Re-centre buttons (3 tap targets,
+`GuidanceViewsTest`); the route line drawing in and the turn changing with a slide. Details that
+changed while building it, each with its decision line: the route shares the place's sheet instead
+of a sheet of its own, the panel is 104 dp high and the sheet's lowest stop 108 dp (the panel's
+rows are the search bar's 56 dp and a 48 dp tab row), the panel and the bar are two
+`AnimatedVisibility` instead of one `AnimatedContent`, a tapped step shows in the sheet's lowest
+stop in the time's place, and **More** opens **Map data** for the credits.
 
 ### 6. Settings, Offline maps and Bookmarks lists
 

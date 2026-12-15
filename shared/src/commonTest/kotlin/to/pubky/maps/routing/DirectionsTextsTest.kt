@@ -4,8 +4,20 @@ import to.pubky.maps.links.GeoPoint
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
 
+/** What the route panel and the route sheet say: the ends, the summary, and one line with one action per state. */
 class DirectionsTextsTest {
+    private val hotel = RouteStart("osm:node/9", GeoPoint(47.3667, 8.545), "Hotel Adler")
+    private val found = RouteStatus.Found(Route(emptyList(), 289.373, 1401.0), "s")
+
+    private fun directions(
+        status: RouteStatus,
+        mode: TravelMode = TravelMode.Walk,
+        reversed: Boolean = false,
+        from: RouteStart? = null,
+    ) = Directions("osm:node/1", GeoPoint(47.0, 8.0), mode, null, status, reversed = reversed, from = from)
+
     @Test
     fun durationsAreMinutesThenHours() {
         assertEquals("1 min", durationText(5.0))
@@ -14,6 +26,12 @@ class DirectionsTextsTest {
         assertEquals("1 h", durationText(3_600.0))
         assertEquals("1 h 5 min", durationText(3_900.0))
         assertEquals("26 h 40 min", durationText(96_000.0))
+    }
+
+    @Test
+    fun aFoundRouteSaysItsTimeAndLengthAndWhenItGetsThere() {
+        assertEquals("5 min · 1.4 km", routeSummaryText(found.route))
+        assertEquals("Arrive at 14:32", arrivalLine("14:32"))
     }
 
     @Test
@@ -26,99 +44,135 @@ class DirectionsTextsTest {
     }
 
     @Test
-    fun eachStatusSaysWhatStandsInTheWay() {
-        fun text(
-            status: RouteStatus,
-            mode: TravelMode = TravelMode.Walk,
-        ) = routeStatusText(Directions("osm:node/1", GeoPoint(47.0, 8.0), mode, null, status))
-        assertEquals("Finding your location…", text(RouteStatus.Locating))
-        assertEquals("Finding a route on foot…", text(RouteStatus.Finding))
-        assertEquals("Too far for a route on foot.", text(RouteStatus.NoRoute(NoRouteReason.TooFar)))
+    fun thePanelNamesTheEndsInTheOrderTheRouteGoes() {
+        assertEquals(RouteEnds("Your location", "Kunsthaus", placeIsTo = true), routeEnds(directions(found), "Kunsthaus"))
+        // Swapped, the place is where the route starts.
+        assertEquals(RouteEnds("Kunsthaus", "Your location", placeIsTo = false), routeEnds(directions(found, reversed = true), "Kunsthaus"))
+        // A chosen start is named where the user's location would be.
+        assertEquals(RouteEnds("Hotel Adler", "Kunsthaus", placeIsTo = true), routeEnds(directions(found, from = hotel), "Kunsthaus"))
         assertEquals(
-            "No route by bike from your location to this place.",
-            text(RouteStatus.NoRoute(NoRouteReason.NotConnected), TravelMode.Bike),
+            RouteEnds("Kunsthaus", "Hotel Adler", placeIsTo = false),
+            routeEnds(directions(found, reversed = true, from = hotel), "Kunsthaus"),
         )
-        assertEquals(
-            "Directions start from your location. Location access is off for Pubky Maps.",
-            text(RouteStatus.NoLocation(NoLocationReason.AccessOff)),
-        )
-        assertEquals("Can't reach the routing server. Check your connection.", text(RouteStatus.Unreachable))
-        assertNull(text(RouteStatus.Found(Route(emptyList(), 1.0, 1.0), "s")))
+        // While the position is still missing, the end is named all the same.
+        assertEquals("Your location", routeEnds(directions(RouteStatus.Locating), "Kunsthaus").from)
     }
 
     @Test
-    fun swappedDirectionsSayTheyEndAtTheUsersLocation() {
-        fun directions(
-            status: RouteStatus,
-            reversed: Boolean,
-        ) = Directions("osm:node/1", GeoPoint(47.0, 8.0), TravelMode.Walk, null, status, reversed = reversed)
-        val found = RouteStatus.Found(Route(emptyList(), 1.0, 1.0), "s")
-        assertEquals("On foot from your location", routeWayText(directions(found, reversed = false)))
-        assertEquals("On foot to your location", routeWayText(directions(found, reversed = true)))
+    fun theSheetIsTitledByWhichWayTheRouteGoes() {
+        assertEquals("Directions to Kunsthaus", routeTitle(directions(found), "Kunsthaus"))
+        assertEquals("Directions from Kunsthaus", routeTitle(directions(found, reversed = true), "Kunsthaus"))
+    }
+
+    @Test
+    fun theSearchForAnEndSaysWhichEndItPicks() {
+        assertEquals("Choose start", chooseEndText(start = true))
+        assertEquals("Choose destination", chooseEndText(start = false))
+    }
+
+    @Test
+    fun aFoundRouteAndOneBeingAskedForHaveNoNotice() {
+        assertNull(routeNotice(directions(found)))
+        // Grey bars stand for the route's time while it is asked for.
+        assertNull(routeNotice(directions(RouteStatus.Finding)))
+    }
+
+    @Test
+    fun eachStateWithoutARouteIsOneLineWithAtMostOneAction() {
+        fun notice(status: RouteStatus) = routeNotice(directions(status))
+        assertEquals(RouteNotice("Finding your location…"), notice(RouteStatus.Locating))
         assertEquals(
-            "No route on foot from this place to your location.",
-            routeStatusText(directions(RouteStatus.NoRoute(NoRouteReason.NotConnected), reversed = true)),
+            RouteNotice("Location access is off", RouteAction.OpenLocationAccess),
+            notice(RouteStatus.NoLocation(NoLocationReason.AccessOff)),
         )
         assertEquals(
-            "Directions end at your location. The phone has not found it yet; the route starts once it does.",
-            routeStatusText(directions(RouteStatus.NoLocation(NoLocationReason.NoFix), reversed = true)),
+            RouteNotice("Location access is needed", RouteAction.AskLocationAccess),
+            notice(RouteStatus.NoLocation(NoLocationReason.AccessNotAllowed)),
         )
         assertEquals(
-            "Directions start from your location. The phone has not found it yet; the route starts once it does.",
-            routeStatusText(directions(RouteStatus.NoLocation(NoLocationReason.NoFix), reversed = false)),
+            RouteNotice("Location is off", RouteAction.TurnOnLocation),
+            notice(RouteStatus.NoLocation(NoLocationReason.LocationOff)),
         )
-        // The way round does not change what is waited for, nor a reason that names both ends.
-        assertEquals("Finding your location…", routeStatusText(directions(RouteStatus.Locating, reversed = true)))
+        assertEquals(RouteNotice("No location yet", RouteAction.TryAgain), notice(RouteStatus.NoLocation(NoLocationReason.NoFix)))
+        assertEquals(RouteNotice("Too far for a route on foot"), notice(RouteStatus.NoRoute(NoRouteReason.TooFar)))
+        assertEquals(RouteNotice("No road or path near one of the ends"), notice(RouteStatus.NoRoute(NoRouteReason.NoRoadNear)))
+        assertEquals(RouteNotice("No route on foot between these places"), notice(RouteStatus.NoRoute(NoRouteReason.NotConnected)))
+        assertEquals(RouteNotice("Can't reach routing", RouteAction.TryAgain), notice(RouteStatus.Unreachable))
+    }
+
+    @Test
+    fun everyNoticeFitsOneLineOfAPhone() {
+        // 412 dp less the sheet's margins holds about 40 characters of body text.
+        val statuses =
+            listOf(RouteStatus.Locating, RouteStatus.Unreachable) +
+                NoLocationReason.entries.map { RouteStatus.NoLocation(it) } +
+                NoRouteReason.entries.map { RouteStatus.NoRoute(it) }
+        for (status in statuses) {
+            for (mode in TravelMode.entries) {
+                val text = routeNotice(directions(status, mode), offlineMode = true)!!.text
+                assertTrue(text.length <= 40, "$text is ${text.length} characters")
+                assertTrue('\n' !in text && !text.endsWith('.'), text)
+            }
+        }
+    }
+
+    @Test
+    fun aNoticeNamesTheModeNotTheServer() {
         assertEquals(
-            "No road or path on foot near your location or the place.",
-            routeStatusText(directions(RouteStatus.NoRoute(NoRouteReason.NoRoadNear), reversed = true)),
+            "Too far for a route by bike",
+            routeNotice(directions(RouteStatus.NoRoute(NoRouteReason.TooFar), TravelMode.Bike))?.text,
+        )
+        assertEquals(
+            "No route by car between these places",
+            routeNotice(directions(RouteStatus.NoRoute(NoRouteReason.NotConnected), TravelMode.Car))?.text,
         )
     }
 
     @Test
-    fun aChosenStartIsNamedWhereTheUsersLocationWouldBe() {
-        val hotel = RouteStart("osm:node/9", GeoPoint(47.3667, 8.545), "Hotel Adler")
+    fun fourReasonsForAMissingPositionAreFourLines() {
+        val texts = NoLocationReason.entries.map { routeNotice(directions(RouteStatus.NoLocation(it)))?.text }
+        assertEquals(NoLocationReason.entries.size, texts.toSet().size)
+    }
 
-        fun directions(
-            status: RouteStatus,
-            reversed: Boolean = false,
-        ) = Directions("osm:node/1", GeoPoint(47.0, 8.0), TravelMode.Walk, null, status, reversed = reversed, from = hotel)
-        val found = RouteStatus.Found(Route(emptyList(), 60.0, 80.0), "s")
-        assertEquals("On foot from Hotel Adler", routeWayText(directions(found)))
-        assertEquals("On foot to Hotel Adler", routeWayText(directions(found, reversed = true)))
+    @Test
+    fun anActionThePhoneCannotTakeIsNotOffered() {
+        // No way to open the app's settings: the line stands alone.
         assertEquals(
-            "No route on foot from Hotel Adler to this place.",
-            routeStatusText(directions(RouteStatus.NoRoute(NoRouteReason.NotConnected))),
+            RouteNotice("Location access is off"),
+            routeNotice(directions(RouteStatus.NoLocation(NoLocationReason.AccessOff)), canOpenSettings = false),
         )
+        // No way to open the phone's location setting: Try again asks for the position.
         assertEquals(
-            "No route on foot from this place to Hotel Adler.",
-            routeStatusText(directions(RouteStatus.NoRoute(NoRouteReason.NotConnected), reversed = true)),
-        )
-        assertEquals(
-            "No road or path on foot near Hotel Adler or the place.",
-            routeStatusText(directions(RouteStatus.NoRoute(NoRouteReason.NoRoadNear))),
+            RouteNotice("Location is off", RouteAction.TryAgain),
+            routeNotice(directions(RouteStatus.NoLocation(NoLocationReason.LocationOff)), canTurnOnLocation = false),
         )
     }
 
     @Test
-    fun aMissingPositionSaysWhatIsInTheWayNotAQuestion() {
-        fun text(reason: NoLocationReason) =
-            routeStatusText(Directions("osm:node/1", GeoPoint(47.0, 8.0), TravelMode.Walk, null, RouteStatus.NoLocation(reason)))
-        // Known: the user refused the dialog, the phone's location is off; neither asks "Is location turned on?".
-        assertEquals("Directions start from your location. Location access was not allowed.", text(NoLocationReason.AccessNotAllowed))
-        assertEquals("Directions start from your location. Location is off on this phone.", text(NoLocationReason.LocationOff))
-        // Access and location on, no fix yet: the route still starts once one comes.
+    fun inOfflineModeARouteNoServerWasAskedForNeedsAConnection() {
         assertEquals(
-            "Directions start from your location. The phone has not found it yet; the route starts once it does.",
-            text(NoLocationReason.NoFix),
+            RouteNotice("Routes need a connection", RouteAction.TurnOffOfflineMode),
+            routeNotice(directions(RouteStatus.Unreachable), offlineMode = true),
         )
-        // Four reasons, four texts.
+        // Everything else says what it says online: a missing position is missing either way.
         assertEquals(
-            NoLocationReason.entries.size,
-            NoLocationReason.entries
-                .map(::text)
-                .toSet()
-                .size,
+            RouteNotice("Location is off", RouteAction.TurnOnLocation),
+            routeNotice(directions(RouteStatus.NoLocation(NoLocationReason.LocationOff)), offlineMode = true),
         )
+        assertNull(routeNotice(directions(found), offlineMode = true))
+    }
+
+    @Test
+    fun theActionsAreNamedByWhatTheyDo() {
+        assertEquals("Allow location", RouteAction.OpenLocationAccess.label)
+        assertEquals("Allow location", RouteAction.AskLocationAccess.label)
+        assertEquals("Turn on location", RouteAction.TurnOnLocation.label)
+        assertEquals("Try again", RouteAction.TryAgain.label)
+        assertEquals("Turn off Offline mode", RouteAction.TurnOffOfflineMode.label)
+    }
+
+    @Test
+    fun theTabsAreCarBikeAndWalk() {
+        assertEquals(listOf("Car", "Bike", "Walk"), TravelMode.entries.map { it.label })
     }
 }

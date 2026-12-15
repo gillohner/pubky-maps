@@ -38,6 +38,48 @@ import kotlin.time.Duration.Companion.seconds
 @OptIn(ExperimentalCoroutinesApi::class)
 class DirectionsRouteTest {
     @Test
+    fun offlineModeSwitchedOffAsksAgainForARouteNoServerWasAskedFor() {
+        // "Routes need a connection": the status of a route in Offline mode.
+        assertTrue(asksAgainAfterOfflineMode(wasOn = true, on = false, status = RouteStatus.Unreachable))
+        // Still on, switched on, or never on: nothing to ask again for.
+        assertFalse(asksAgainAfterOfflineMode(wasOn = true, on = true, status = RouteStatus.Unreachable))
+        assertFalse(asksAgainAfterOfflineMode(wasOn = false, on = true, status = RouteStatus.Unreachable))
+        assertFalse(asksAgainAfterOfflineMode(wasOn = false, on = false, status = RouteStatus.Unreachable))
+        // No directions open, or directions the mode did not stop: left as they are.
+        assertFalse(asksAgainAfterOfflineMode(wasOn = true, on = false, status = null))
+        assertFalse(asksAgainAfterOfflineMode(wasOn = true, on = false, status = RouteStatus.Finding))
+        assertFalse(asksAgainAfterOfflineMode(wasOn = true, on = false, status = RouteStatus.Locating))
+        assertFalse(
+            asksAgainAfterOfflineMode(wasOn = true, on = false, status = RouteStatus.NoLocation(NoLocationReason.LocationOff)),
+        )
+    }
+
+    @Test
+    fun aPlacePickedForThePlacesOwnEndGetsDirectionsTheSameWayRound() {
+        val kunsthaus = GeoPoint(47.3702, 8.5486)
+        val zoo =
+            PlaceRef(
+                "https://www.openstreetmap.org/way/1",
+                "Zoo Zürich",
+                GeoPoint(47.3850, 8.5740),
+                osm = OsmId(OsmType.Way, 1),
+                source = PlaceSource.Photon,
+            )
+        val open = Directions("osm:node/1", kunsthaus, TravelMode.Walk, GeoPoint(47.3779, 8.5403), RouteStatus.Finding)
+        // To the place: the pick is the new destination.
+        assertEquals(DirectionsToOpen(zoo.uri, zoo.point!!, zoo.osm, reversed = false), directionsForPickedPlace(zoo, open))
+        // Swapped, the route starts at the place: it starts at the pick, still swapped.
+        assertEquals(
+            DirectionsToOpen(zoo.uri, zoo.point!!, zoo.osm, reversed = true),
+            directionsForPickedPlace(zoo, open.copy(reversed = true)),
+        )
+        // The directions closed meanwhile: to the pick.
+        assertEquals(false, directionsForPickedPlace(zoo, null)?.reversed)
+        // A pick with no point (a web page) is no end of a route.
+        assertNull(directionsForPickedPlace(zoo.copy(point = null), open))
+    }
+
+    @Test
     fun theEndsOfARouteThatDidNotComeAreShownWithAStreetAroundEach() {
         // A start in Bern, the place in Zürich: the box holds both, a little beyond each.
         val far = endsBounds(GeoPoint(46.9480, 7.4474) to GeoPoint(47.3702, 8.5486))

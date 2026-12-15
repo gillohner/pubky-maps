@@ -48,8 +48,10 @@ stops:
   a finger also when frames are slow.
 - When the map comes back with a place still open (Back from a page opened over it, a turned phone),
   the sheet stands at its stop and the pin at its size at once: only a place that opens rises.
-- Opening a route's steps raises the sheet to its top; a step tapped there lowers it to its lowest
-  stop, where the route card shows the step.
+- **Directions** changes the screen to route planning: the route takes the sheet, its parts
+  cross-fading with the place's, and the route panel the search bar's place
+  ([Directions](directions.md#route-planning)). Leaving route planning brings the place's page back
+  at the stop it had.
 - My location and the credits ride on the sheet's top edge (see [Map](map.md#when-the-controls-fade-and-hide)).
 
 Without a signed-in account there is no Bookmark: the lowest stop has Directions alone, and a place

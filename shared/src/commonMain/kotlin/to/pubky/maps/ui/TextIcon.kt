@@ -32,7 +32,7 @@ internal fun TextIcon(
 /**
  * The icon beside a button's, chip's or pill's label ("Start", "Share", a tag chip's cross, a waiting
  * tag's clock): Material's 18 dp at the normal font size, in sp so at 200 % it is 30 dp beside the
- * 26 dp label instead of staying 18 dp; the same arrow is then as big on the route card's Start as on
+ * 26 dp label instead of staying 18 dp; the same arrow is then as big on the route sheet's Start as on
  * guidance's Re-centre. Most labels say what the button does, so the icon is decoration; an icon that
  * adds a state of its own (the clock: not sent yet) may pass [contentDescription].
  */

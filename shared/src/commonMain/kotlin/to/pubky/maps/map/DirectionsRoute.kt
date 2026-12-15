@@ -176,7 +176,7 @@ internal fun directionsAction(
     to: GeoPoint?,
 ): (() -> Unit)? = to?.let { point -> { start(place.uri, point, place.osm, false) } }
 
-/** [directions] asked again (Try again, From your location, back from Settings): the same place, the same way round. */
+/** [directions] asked again (Try again, Your location in the search for the start, back from Settings): the same place, the same way round. */
 internal fun StartDirections.again(directions: Directions) =
     this(directions.placeUri, directions.place, directions.placeOsm, directions.reversed)
 
@@ -325,3 +325,32 @@ internal fun CoroutineScope.retryLocationFor(
         }
     }
 }
+
+/**
+ * Whether the route is asked for again because Offline mode was switched off: it [wasOn] and is no
+ * longer [on], and the open directions say no server was reached ([status]), which in Offline mode
+ * means none was asked. A route found, still asked for, or missing for another reason is left alone.
+ */
+internal fun asksAgainAfterOfflineMode(
+    wasOn: Boolean,
+    on: Boolean,
+    status: RouteStatus?,
+): Boolean = wasOn && !on && status == RouteStatus.Unreachable
+
+/** The directions [StartDirections] opens: to the place [uri] at [to] (its OpenStreetMap element [osm]), or back from it when [reversed]. */
+internal data class DirectionsToOpen(
+    val uri: String,
+    val to: GeoPoint,
+    val osm: OsmId?,
+    val reversed: Boolean,
+)
+
+/**
+ * The directions a place picked for the place's own end of the route panel opens, in the stead of
+ * the [open] ones: to the [picked] place, the same way round (a swapped route stays swapped). Null
+ * for a pick without a point, which no route can go to.
+ */
+internal fun directionsForPickedPlace(
+    picked: PlaceRef,
+    open: Directions?,
+): DirectionsToOpen? = picked.point?.let { DirectionsToOpen(picked.uri, it, picked.osm, reversed = open?.reversed == true) }

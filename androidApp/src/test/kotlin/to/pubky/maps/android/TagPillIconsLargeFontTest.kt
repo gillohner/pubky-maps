@@ -144,7 +144,7 @@ class TagPillIconsLargeFontTest {
     @Test
     fun atTwiceTheFontSizeTheIconsGrowAsEveryLabelIconDoes() {
         show(2f)
-        // 18 sp is drawn 30 dp tall at 200 %, as on the route card's Start and the Tag page's chips.
+        // 18 sp is drawn 30 dp tall at 200 %, as on the route sheet's Start and the Tag page's chips.
         assertEquals(30f, clock().value, 1f)
         assertEquals(30f, addTagIcon().value, 1f)
     }
