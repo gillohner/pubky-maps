@@ -8,7 +8,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.remember
 import androidx.compose.ui.platform.LocalContext
-import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 
 @Composable
@@ -24,30 +23,47 @@ actual fun rememberConnected(): Boolean {
  */
 object PhoneConnection {
     @Volatile
-    private var state: StateFlow<Boolean>? = null
+    private var tracker: DefaultNetworkTracker? = null
 
-    fun connected(context: Context): StateFlow<Boolean> =
-        state ?: synchronized(this) {
-            state ?: follow(context.applicationContext).also { state = it }
+    /** Whether the phone has a connection. */
+    fun connected(context: Context): StateFlow<Boolean> = tracker(context).connected
+
+    /** The same default network as [connected], with whether it is metered: for the region downloads. */
+    fun kind(context: Context): StateFlow<NetworkKind> = tracker(context).kind
+
+    private fun tracker(context: Context): DefaultNetworkTracker =
+        tracker ?: synchronized(this) {
+            tracker ?: follow(context.applicationContext).also { tracker = it }
         }
 
-    private fun follow(context: Context): StateFlow<Boolean> {
+    private fun follow(context: Context): DefaultNetworkTracker {
         // Without the service nothing can say "no connection": the map then never claims it.
-        val connectivity = context.getSystemService(ConnectivityManager::class.java) ?: return MutableStateFlow(true)
-        val now = connectivity.activeNetwork?.let(connectivity::getNetworkCapabilities)?.hasInternet() ?: false
+        val connectivity =
+            context.getSystemService(ConnectivityManager::class.java)
+                ?: return DefaultNetworkTracker(NetworkKind.Unmetered)
+        val now = connectivity.activeNetwork?.let(connectivity::getNetworkCapabilities)?.kind() ?: NetworkKind.None
         val tracker = DefaultNetworkTracker(now)
         connectivity.registerDefaultNetworkCallback(
             object : ConnectivityManager.NetworkCallback() {
                 override fun onCapabilitiesChanged(
                     network: Network,
                     networkCapabilities: NetworkCapabilities,
-                ) = tracker.capabilities(network, networkCapabilities.hasInternet())
+                ) = tracker.capabilities(
+                    network,
+                    internet = networkCapabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET),
+                    unmetered = networkCapabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED),
+                )
 
                 override fun onLost(network: Network) = tracker.lost(network)
             },
         )
-        return tracker.connected
+        return tracker
     }
 
-    private fun NetworkCapabilities.hasInternet(): Boolean = hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+    private fun NetworkCapabilities.kind(): NetworkKind =
+        when {
+            !hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) -> NetworkKind.None
+            hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED) -> NetworkKind.Unmetered
+            else -> NetworkKind.Metered
+        }
 }

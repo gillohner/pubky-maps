@@ -170,6 +170,23 @@ class OsmNotesTest {
         }
 
     @Test
+    fun inOfflineModeANoteWaitsAsWithoutAConnection() =
+        runTest {
+            val engine = MockEngine { respond("""{"type":"Feature","properties":{"id":4711}}""", HttpStatusCode.OK, json) }
+            val client = HttpClient(engine) { install(to.pubky.maps.net.OfflineModeGate) }
+            to.pubky.maps.net.OfflineMode
+                .set(true)
+            try {
+                // Unreachable, not Failed: the outbox keeps the note to send later.
+                assertEquals(NoteAnswer.Unreachable, HttpOsmNotes(client) { listOf("https://a.test") }.create(pin, "x"))
+                assertEquals(0, engine.requestHistory.size)
+            } finally {
+                to.pubky.maps.net.OfflineMode
+                    .set(false)
+            }
+        }
+
+    @Test
     fun everyServerFailingWhereOneMayHaveTheRequestIsFailedNotUnreachable() =
         runTest {
             // Each of these may have the note: a server error, a rate limit, a connection that broke after it went out.

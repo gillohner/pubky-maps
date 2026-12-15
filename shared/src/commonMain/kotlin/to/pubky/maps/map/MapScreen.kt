@@ -83,6 +83,7 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import to.pubky.maps.config.AttributionLink
 import to.pubky.maps.links.GeoPoint
+import to.pubky.maps.offline.regions.RegionNotice
 import to.pubky.maps.place.PlaceClock
 import to.pubky.maps.routing.GuidanceBanner
 import to.pubky.maps.routing.GuidanceBar
@@ -232,6 +233,8 @@ fun MapScreen(
     controls: MapControlsUi = MapControlsUi(),
     /** Whether the user moves the map and whether it is alone on the screen, shared with the live map. */
     chrome: MapChromeState = rememberMapChromeState(),
+    /** Offline mode and the downloaded regions; null where there are none. */
+    regions: MapRegionsUi? = null,
     map: @Composable () -> Unit,
 ) {
     // Kept on rotation, as Google Maps keeps its Layers sheet open; closed when guidance, the area
@@ -241,8 +244,22 @@ fun MapScreen(
     var layersOpen by rememberSaveable { mutableStateOf(false) }
     // The Map data panel, opened from the credits chip: over everything, the area picker and guidance too.
     var mapDataOpen by rememberSaveable { mutableStateOf(false) }
+    // The offline icon's sheet; closed, like the layers, when something else takes the map.
+    var offlineOpen by rememberSaveable { mutableStateOf(false) }
     val mapTaken = guidance != null || areaPicker != null
-    LaunchedEffect(mapTaken) { if (mapTaken) layersOpen = false }
+    LaunchedEffect(mapTaken) {
+        if (mapTaken) {
+            layersOpen = false
+            offlineOpen = false
+        }
+    }
+    // Offline mode and a phone without a connection look the same on the map: the offline icon in
+    // the bar and the hint "Search offline"; no list of missing parts.
+    val offline = !controls.connected || regions?.offlineMode == true
+    val searchHint = if (offline) SEARCH_OFFLINE_HINT else SEARCH_HINT
+    // The sheet says why the map is offline: once it is not (Offline mode turned off while online,
+    // or the connection back), the sheet goes with the icon that opened it.
+    LaunchedEffect(offline) { if (!offline) offlineOpen = false }
     val rules = chromeRules(rememberAssistiveService(), reducedMotion(), guidance = guidance != null)
     val faded = rememberFaded(chrome, rules)
     val shown = chromeShown(chrome.mapAlone, faded, chrome.turned)
@@ -264,7 +281,7 @@ fun MapScreen(
         // that opens brings them back, as Back does.
         val tapMayHide =
             rules.tapHides && mode == SearchMode.Idle && placeCard == null && placePage == null && !mapTaken &&
-                startSearch == null && !layersOpen && !mapDataOpen
+                startSearch == null && !layersOpen && !mapDataOpen && !offlineOpen
         SideEffect { chrome.tapMayHide = tapMayHide }
         LaunchedEffect(tapMayHide) { if (!tapMayHide) chrome.showControls() }
         SystemBack(enabled = chrome.mapAlone) { chrome.showControls() }
@@ -287,9 +304,11 @@ fun MapScreen(
         var sheetTop by remember { mutableFloatStateOf(Float.POSITIVE_INFINITY) }
         var unavailableTop by remember { mutableFloatStateOf(0f) }
         var bannerTop by remember { mutableFloatStateOf(0f) }
+        var chipTop by remember { mutableFloatStateOf(0f) }
         var pillTop by remember { mutableFloatStateOf(0f) }
         val unavailableCovered by remember { derivedStateOf { sheetTop.isFinite() && sheetTop <= unavailableTop } }
         val bannerCovered by remember { derivedStateOf { sheetTop.isFinite() && sheetTop <= bannerTop } }
+        val chipCovered by remember { derivedStateOf { sheetTop.isFinite() && sheetTop <= chipTop } }
         val pillCovered by remember { derivedStateOf { sheetTop.isFinite() && sheetTop <= pillTop } }
         val reportsSheetTop = Modifier.onGloballyPositioned { sheetTop = it.positionInRoot().y }
         if (sheetShown || pageSheet) DisposableEffect(pageSheet) { onDispose { sheetTop = Float.POSITIVE_INFINITY } }
@@ -323,13 +342,19 @@ fun MapScreen(
                 StatusBarScrim()
                 val searchPage = search != null && !wide && mode == SearchMode.Editing
                 val sheetTakesMap = sheetShown || pageSheet || searchPage
-                LaunchedEffect(sheetTakesMap) { if (sheetTakesMap) layersOpen = false }
+                LaunchedEffect(sheetTakesMap) {
+                    if (sheetTakesMap) {
+                        layersOpen = false
+                        offlineOpen = false
+                    }
+                }
                 val layersShown = layers != null && layersOpen && !sheetTakesMap
+                val offlineShown = regions != null && offlineOpen && !sheetTakesMap
                 BoxWithConstraints(
                     Modifier
                         .fillMaxSize()
                         // Under an open panel the controls are out of TalkBack's reach, as under a modal sheet.
-                        .then(if (layersShown || mapDataOpen) Modifier.clearAndSetSemantics {} else Modifier)
+                        .then(if (layersShown || offlineShown || mapDataOpen) Modifier.clearAndSetSemantics {} else Modifier)
                         .windowInsetsPadding(WindowInsets.safeDrawing)
                         .padding(MapControlMargin),
                 ) {
@@ -359,11 +384,22 @@ fun MapScreen(
                             SearchBar(
                                 state = search.state,
                                 actions = search.actions,
-                                hint = if (controls.connected) SEARCH_HINT else SEARCH_OFFLINE_HINT,
+                                hint = searchHint,
                                 endActions = {
-                                    if (!controls.connected) {
-                                        IconButton(onClick = controls.onOfflineIcon) {
-                                            Icon(AppIcons.CloudOff, contentDescription = "No connection")
+                                    if (offline) {
+                                        // With the regions, the icon opens the offline sheet; without, the route says why.
+                                        IconButton(onClick = if (regions != null) ({ offlineOpen = true }) else controls.onOfflineIcon) {
+                                            Icon(
+                                                AppIcons.CloudOff,
+                                                contentDescription =
+                                                    if (regions?.offlineMode ==
+                                                        true
+                                                    ) {
+                                                        "Offline mode is on"
+                                                    } else {
+                                                        "No connection"
+                                                    },
+                                            )
                                         }
                                     }
                                     SettingsInBar(updateReady, onOpenSettings)
@@ -396,7 +432,22 @@ fun MapScreen(
                                 )
                             }
                         }
-                        if (missing.isNotEmpty()) {
+                        // "The map could not load" already says why the map is blank: the two never show together.
+                        regions?.notice?.takeUnless { mapUnavailable && it == RegionNotice.NoMap }?.let { notice ->
+                            // "No map of this area" says why the map is blank, as "The map could not load": it
+                            // stays in the map alone. The download chip fades with the buttons. A sheet raised
+                            // over it covers it: TalkBack does not reach it there either.
+                            FadingControl(if (notice == RegionNotice.NoMap) shown.urgentNotice else shown.notice) {
+                                RegionNoticeChip(
+                                    notice,
+                                    onTap = regions.onNoticeTap,
+                                    onDismiss = regions.onDismissNotice,
+                                    modifier = Modifier.underSheet(chipCovered) { chipTop = it },
+                                )
+                            }
+                        }
+                        // In Offline mode or without a connection the offline icon says it once: no list of missing parts.
+                        if (missing.isNotEmpty() && !offline) {
                             FadingControl(shown.notice) { DegradedBanner(missing, Modifier.underSheet(bannerCovered) { bannerTop = it }) }
                         }
                     }
@@ -555,7 +606,7 @@ fun MapScreen(
                     )
                 }
                 if (search != null && searchPage) {
-                    SearchPage(search, hint = if (controls.connected) SEARCH_HINT else SEARCH_OFFLINE_HINT)
+                    SearchPage(search, hint = searchHint)
                 }
                 // Over the place page, as Google Maps' start field opens its own search: the whole screen on a
                 // phone, the place panel's side of a wide screen, the route still on the map beside it.
@@ -578,6 +629,22 @@ fun MapScreen(
                 }
                 // Over everything else, as a modal sheet; opened from the Layers button, which shows where my
                 // location does not ride on a sheet (the map alone, with a place card, beside a tablet's panel).
+                if (regions != null) {
+                    if (offlineShown) SystemBack { offlineOpen = false }
+                    OfflinePanel(
+                        visible = offlineShown,
+                        // Offline maps opens over the map: the sheet goes.
+                        ui =
+                            regions.copy(
+                                onOpenOfflineMaps = {
+                                    offlineOpen = false
+                                    regions.onOpenOfflineMaps()
+                                },
+                            ),
+                        onClose = { offlineOpen = false },
+                        snackbars = { PanelSnackbars(snackbarHostState) },
+                    )
+                }
                 if (layers != null) {
                     if (layersShown) SystemBack { layersOpen = false }
                     MapLayersPanel(

@@ -24,21 +24,11 @@ import okio.Path
 import okio.blackholeSink
 import okio.buffer
 import okio.use
+import to.pubky.maps.net.NetworkKind
 import kotlin.concurrent.Volatile
 import kotlin.coroutines.coroutineContext
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
-
-/** What the phone's connection is, for a download. */
-enum class NetworkKind {
-    None,
-
-    /** A network Android counts as metered: mobile data, a hotspot. */
-    Metered,
-
-    /** Wi-Fi or another network without a data cap. */
-    Unmetered,
-}
 
 /** Why a download that is wanted does not run. */
 enum class WaitReason {

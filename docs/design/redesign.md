@@ -232,7 +232,7 @@ with one exception below; the chip never lists parts.
 | Priority | Notice | Text | A tap |
 | --- | --- | --- | --- |
 | 1 | The map cannot load, with a connection and Offline mode off | "The map could not load" | Retry |
-| 1 | The phone holds no map of this view, in Offline mode or without a connection, and the download chip does not apply | "No map of this area on this phone" | Without a connection: tries again, as Retry does. In Offline mode: opens Offline maps |
+| 1 | The phone holds no map of this view, in Offline mode or without a connection, and the download chip does not apply | "No map of this area on this phone" | Opens Offline maps (without a connection too: the map comes back by itself with the connection) |
 | 2 | The region of this view is not on the phone, in Offline mode or without a connection | "Download Zürich · 180 MB" | Downloads ([Offline](#offline-mode-and-regions)) |
 | 3 | Results are open and you moved the map | "Search this area" | Searches |
 | 4 | A service is missing | One part: its text. More than one: "Some services can't be reached" | Opens a sheet that lists each part with its text and **Try again** |
@@ -277,9 +277,12 @@ back to them by itself when it has no connection. [Offline maps](../features/off
 today's square areas. The region packs (source, format, list of regions) are a design of their own,
 [Offline regions](offline-regions.md); this section is their screens. They are built with the
 region downloads, not by a slice: the offline icon's sheet, the switch in the Layers sheet, the
-download chip (in slice 7's notice place once that is there), and the Offline maps page.
+download chip (in the notice place under the search bar), and the Offline maps page.
 
 ### Offline mode
+
+Built (Offline mode, the offline icon and its sheet, the Layers row, the download chip), except the
+route sheet's "Routes need a connection": [Offline maps](../features/offline.md#offline-mode).
 
 - The switch is **Offline mode**, "Use only what is on this phone: the map, search and place
   details of your regions." It is off by default. It is in three places, as one setting: a row of
@@ -302,7 +305,7 @@ download chip (in slice 7's notice place once that is there), and the Offline ma
 
 - Offline mode is on, or the phone has no connection.
 - The map rests at zoom 7 or closer, and the smallest region around its centre is not on the phone.
-- No sheet is over its lowest height, and neither guidance nor the area picker is open.
+- Neither guidance nor the area picker is open. A sheet raised up to it covers it (and TalkBack does not reach it then); below that it stays in sight.
 
 | State | Chip | A tap |
 | --- | --- | --- |
@@ -315,8 +318,7 @@ Online with Offline mode off, the map never shows this chip.
 
 ### Settings → Offline maps
 
-Built, except the Offline mode switch, which comes with the map drawing the regions; the page as it
-is: [Offline maps](../features/offline.md#the-offline-maps-page).
+Built; the page as it is: [Offline maps](../features/offline.md#the-offline-maps-page).
 
 1. **Offline mode** (switch) and **Download on Wi-Fi only** (switch, on by default).
 2. **On this phone**, with the total size in its title ("On this phone · 1.4 GB"): downloaded and

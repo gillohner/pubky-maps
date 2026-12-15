@@ -20,6 +20,7 @@ import org.maplibre.compose.resource.MapResourceLoad
 import org.maplibre.compose.resource.MapResourceLoadRequest
 import org.maplibre.compose.resource.MapResourceProvider
 import org.maplibre.compose.resource.MapResourceRequest
+import to.pubky.maps.net.OfflineMode
 import to.pubky.maps.search.searchHttpEngine
 import to.pubky.maps.search.searchUserAgent
 import kotlin.time.Clock
@@ -57,6 +58,10 @@ import kotlin.time.Instant
  * runs on a background thread: the provider is set up on the main thread at app start, before the
  * map, and a start whose cached style is fresh fetches nothing here.
  *
+ * While Offline mode is on ([offlineMode]) the provider takes every http(s) request of the map and
+ * answers it as a failed connection, so neither it nor MapLibre's own client asks a server; a custom
+ * area's download still fetches.
+ *
  * A request for one of the map files kept on the phone ([local]) is answered from them and never
  * reaches the network. MapLibre keeps what a provider answers in its map cache, so each answer is
  * marked as expired: the next request for it comes here again, and a pack replaced by a newer one is
@@ -72,6 +77,8 @@ class OfflineMapResources(
     private val fetchedNewData: () -> Unit = {},
     private val keepsCopy: suspend (url: String) -> Boolean = { false },
     private val local: LocalMapFiles? = null,
+    /** Whether Offline mode is on ([to.pubky.maps.net.OfflineMode]): then no map request leaves the phone. */
+    private val offlineMode: () -> Boolean = { OfflineMode.on },
 ) : MapResourceProvider {
     private val client by lazy(createClient)
     private val downloads = Semaphore(OfflineLimits.PARALLEL_REQUESTS)
@@ -83,7 +90,7 @@ class OfflineMapResources(
         kind: MapResourceKind,
     ): Boolean =
         local?.holds(url) == true ||
-            ((url.startsWith("https://") || url.startsWith("http://")) && (kind == MapResourceKind.Style || downloading()))
+            ((url.startsWith("https://") || url.startsWith("http://")) && (kind == MapResourceKind.Style || downloading() || offlineMode()))
 
     override suspend fun load(request: MapResourceLoadRequest): MapResourceLoad =
         load(
@@ -112,31 +119,47 @@ class OfflineMapResources(
         range: LongRange? = null,
     ): MapResourceLoad {
         if (local?.holds(url) == true) return onPhone(local.read(url))
+        // Offline mode: the map asks no server. A custom area's download, which the user started, still
+        // goes, and a custom area's style is answered from its kept copy, as without a connection.
+        if (offlineMode() && !offline) {
+            val failed = MapResourceLoad.Failed(MapResourceError.Connection, "Offline mode is on")
+            return if (keepsCopy(url)) keptCopy(failed, priorEtag, priorModified, priorExpires, priorData) else failed
+        }
         val fetch = suspend { fetch(url, priorEtag, priorModified, priorData, range) }
         if (!offline) {
             if (priorExpires != null && priorExpires > clock.now()) return MapResourceLoad.NotModified(priorModified, priorExpires)
             val load = fetch()
             if (load !is MapResourceLoad.Failed || load.reason !in UNREACHABLE || !keepsCopy(url)) return load
-            return when {
-                // Held back because it must be revalidated first (MapLibre's isUsable).
-                priorData != null -> {
-                    MapResourceLoad.Bytes(priorData, priorEtag, mustRevalidate = true, priorModified, priorExpires)
-                }
-
-                priorEtag != null || priorModified != null || priorExpires != null -> {
-                    MapResourceLoad.NotModified(
-                        priorModified,
-                        priorExpires,
-                    )
-                }
-
-                else -> {
-                    load
-                }
-            }
+            return keptCopy(load, priorEtag, priorModified, priorExpires, priorData)
         }
         return downloads.withPermit { fetch() }.also { if (it is MapResourceLoad.Bytes) fetchedNewData() }
     }
+
+    /** The copy MapLibre keeps of an offline area's style, in place of [failed]; [failed] when it has none. */
+    private fun keptCopy(
+        failed: MapResourceLoad,
+        priorEtag: String?,
+        priorModified: Instant?,
+        priorExpires: Instant?,
+        priorData: ByteArray?,
+    ): MapResourceLoad =
+        when {
+            // Held back because it must be revalidated first (MapLibre's isUsable).
+            priorData != null -> {
+                MapResourceLoad.Bytes(priorData, priorEtag, mustRevalidate = true, priorModified, priorExpires)
+            }
+
+            priorEtag != null || priorModified != null || priorExpires != null -> {
+                MapResourceLoad.NotModified(
+                    priorModified,
+                    priorExpires,
+                )
+            }
+
+            else -> {
+                failed
+            }
+        }
 
     /** A file kept on the phone, as an answer that MapLibre's map cache never gives in its place. */
     private fun onPhone(file: LocalMapFile): MapResourceLoad =

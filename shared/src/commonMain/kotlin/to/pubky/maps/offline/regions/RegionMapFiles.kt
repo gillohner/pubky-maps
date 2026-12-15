@@ -1,0 +1,207 @@
+package to.pubky.maps.offline.regions
+
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import okio.IOException
+import okio.Path
+import to.pubky.maps.config.ServerDefaults
+import to.pubky.maps.config.ServerEntry
+import to.pubky.maps.offline.LocalMapFile
+import to.pubky.maps.offline.LocalMapFiles
+import kotlin.math.PI
+import kotlin.math.atan
+import kotlin.math.pow
+import kotlin.math.sinh
+
+/** Where the regions' style, sprite, glyphs and tiles are: an address no server has, which the app answers itself. */
+const val REGIONS_ORIGIN = "https://regions.pubky-maps.invalid/"
+
+/** The regions' style for the light or the dark theme, as an entry of the map's style list. */
+fun regionsStyle(dark: Boolean): ServerEntry =
+    ServerEntry(
+        name = "Downloaded regions",
+        url = REGIONS_ORIGIN + "style/" + (if (dark) "dark" else "liberty") + ".json",
+        attribution = ServerDefaults.regionsAttribution,
+    )
+
+/**
+ * The map files of the downloaded regions, under [REGIONS_ORIGIN]:
+ *
+ * - `style/…`, `sprites/…`, `fonts/…`: the regions' style and what it names, bundled with the app
+ *   ([asset] reads them); a glyph range the app does not bundle (Chinese, Japanese, Korean) is empty;
+ * - `tiles/z/x/y`: the tile from the regions on the phone ([phone]) in the OpenMapTiles schema, the
+ *   one the style draws. Where two regions hold the tile (a tile at their border, each with its own
+ *   side), the region whose box holds the tile's centre answers, the smallest first; a tile no
+ *   region holds is empty;
+ * - `world/z/x/y`: the tile of the world pack (zoom 0 to 6), drawn under the regions.
+ *
+ * Packs are opened on first use ([open]) and closed when they leave the phone. [pathOf] finds a
+ * pack's file and may read the disk; it is only called from [read], which MapLibre runs off the
+ * main thread.
+ */
+class RegionMapFiles(
+    private val phone: StateFlow<RegionsState>,
+    private val pathOf: (RegionPack, PackFile) -> Path?,
+    private val asset: (path: String) -> ByteArray?,
+    private val open: (Path) -> PmtilesArchive,
+    /** The regions' polygons, to tell which region a border tile belongs to; null until read. */
+    private val boundaries: () -> RegionBoundaries? = { null },
+) : LocalMapFiles {
+    private class Opened(
+        val pack: RegionPack,
+        val archive: PmtilesArchive,
+    )
+
+    /** Each pack's map, by the pack's id; an update's new file replaces it. Changed only under [lock]. */
+    private var opened: Map<String, Opened> = emptyMap()
+
+    /** MapLibre reads many tiles at once: opening and closing packs happens one at a time. */
+    private val lock = Mutex()
+
+    override fun holds(url: String): Boolean = url.startsWith(REGIONS_ORIGIN)
+
+    override suspend fun read(url: String): LocalMapFile {
+        val path = url.removePrefix(REGIONS_ORIGIN).substringBefore('?')
+        tilePath.matchEntire(path)?.destructured?.let { (set, z, x, y) ->
+            return tile(set == "world", z.toInt(), x.toInt(), y.toInt())
+        }
+        if (!assetPath.matches(path)) return LocalMapFile.Missing
+        val name = path.decodePercent()
+        if (".." in name || '\\' in name) return LocalMapFile.Missing
+        val bytes = asset(name)
+        return when {
+            bytes != null -> LocalMapFile.Bytes(bytes)
+
+            // A glyph range the app does not bundle: the labels in that script are left out, the others draw.
+            path.startsWith("fonts/") -> LocalMapFile.Empty
+
+            else -> LocalMapFile.Missing
+        }
+    }
+
+    private suspend fun tile(
+        world: Boolean,
+        z: Int,
+        x: Int,
+        y: Int,
+    ): LocalMapFile {
+        val state = phone.value
+        val packs =
+            if (world) {
+                // The style draws the world's own layers for this schema only.
+                listOfNotNull(state.world?.takeIf { it.schema == null || it.schema.startsWith(WORLD_SCHEMA) })
+            } else {
+                packsFor(state.installed.filter(::drawn), z, x, y, boundaries())
+            }
+        for (pack in packs) {
+            val bytes =
+                try {
+                    archiveOf(state, pack)?.tile(z, x, y)
+                } catch (_: IOException) {
+                    null
+                } catch (_: PmtilesFormatException) {
+                    null
+                } catch (_: IllegalStateException) {
+                    // Closed by an update or a delete while this read ran: the map asks again.
+                    null
+                }
+            if (bytes != null) return LocalMapFile.Bytes(bytes)
+        }
+        return LocalMapFile.Empty
+    }
+
+    /**
+     * The open map of [pack], opened now when it is not; first closes the packs that left the phone
+     * ([state]) or were replaced by an update. A read of another thread may still use a closed one:
+     * it then fails that one tile, which the map asks again.
+     */
+    private suspend fun archiveOf(
+        state: RegionsState,
+        pack: RegionPack,
+    ): PmtilesArchive? =
+        lock.withLock {
+            val current = (state.installed + listOfNotNull(state.world)).associateBy { it.id }
+            val gone = opened.filter { (id, open) -> current[id]?.file(RegionFileKind.Tiles) != open.pack.file(RegionFileKind.Tiles) }
+            if (gone.isNotEmpty()) {
+                opened = opened - gone.keys
+                gone.values.forEach { runCatching { it.archive.close() } }
+            }
+            opened[pack.id]
+                ?.takeIf {
+                    it.pack.file(
+                        RegionFileKind.Tiles,
+                    ) == pack.file(RegionFileKind.Tiles)
+                }?.let { return@withLock it.archive }
+            val file = pack.file(RegionFileKind.Tiles) ?: return@withLock null
+            val path = pathOf(pack, file) ?: return@withLock null
+            open(path).also { opened = opened + (pack.id to Opened(pack, it)) }
+        }
+
+    companion object {
+        /** The schema the regions' style draws. */
+        const val SCHEMA = "openmaptiles"
+
+        /** The schema of the world map the style's world layers draw. */
+        const val WORLD_SCHEMA = "shortbread"
+
+        /** Whether the regions' style draws [pack]: a pack in another schema is listed but not drawn. */
+        fun drawn(pack: RegionPack): Boolean = pack.schema?.startsWith(SCHEMA) == true
+
+        private val tilePath = Regex("(tiles|world)/(\\d{1,2})/(\\d{1,9})/(\\d{1,9})")
+        private val assetPath = Regex("(style|sprites|fonts)/[A-Za-z0-9._@%/ -]+")
+    }
+}
+
+/**
+ * The packs that may hold the tile [z]/[x]/[y], in the order they are asked: the region whose
+ * polygon ([boundaries]) holds the tile's centre, the smallest first; then those whose box holds
+ * it, the smallest first; then the others whose box touches the tile. Without polygons, by the box.
+ */
+internal fun packsFor(
+    packs: List<RegionPack>,
+    z: Int,
+    x: Int,
+    y: Int,
+    boundaries: RegionBoundaries? = null,
+): List<RegionPack> {
+    val n = 2.0.pow(z)
+    val west = x / n * 360 - 180
+    val east = (x + 1) / n * 360 - 180
+    val north = latitudeOf(y, n)
+    val south = latitudeOf(y + 1, n)
+    val lon = (west + east) / 2
+    val lat = latitudeOf(y, n, half = true)
+    val touching = packs.filter { it.west <= east && it.east >= west && it.south <= north && it.north >= south }
+    val shape = boundaries?.smallestAt(lon, lat, touching.map { it.id })
+    val (holding, others) = touching.partition { lon in it.west..it.east && lat in it.south..it.north }
+    val ordered = holding.sortedBy { (it.east - it.west) * (it.north - it.south) } + others
+    return ordered.filter { it.id == shape } + ordered.filter { it.id != shape }
+}
+
+private fun latitudeOf(
+    y: Int,
+    n: Double,
+    half: Boolean = false,
+): Double {
+    val row = if (half) y + 0.5 else y.toDouble()
+    return atan(sinh(PI * (1 - 2 * row / n))) * 180 / PI
+}
+
+/** `%20` and the like in an asset's path (a font stack's name has spaces). */
+private fun String.decodePercent(): String =
+    Regex("%([0-9A-Fa-f]{2})").replace(this) {
+        it.groupValues[1]
+            .toInt(16)
+            .toChar()
+            .toString()
+    }
+
+/** Answers from the first of [files] that holds an address. */
+class AllLocalMapFiles(
+    private val files: List<LocalMapFiles>,
+) : LocalMapFiles {
+    override fun holds(url: String): Boolean = files.any { it.holds(url) }
+
+    override suspend fun read(url: String): LocalMapFile = files.firstOrNull { it.holds(url) }?.read(url) ?: LocalMapFile.Missing
+}

@@ -23,6 +23,8 @@ import kotlinx.serialization.json.JsonPrimitive
 import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.links.OsmId
 import to.pubky.maps.links.OsmType
+import to.pubky.maps.net.OfflineModeGate
+import to.pubky.maps.net.isOfflineMode
 import to.pubky.maps.search.searchHttpEngine
 import to.pubky.maps.search.searchUserAgent
 import to.pubky.maps.write.codePointCount
@@ -194,8 +196,8 @@ class HttpOsmNotes(
                 return NoteAnswer.NoAnswer
             } catch (e: Exception) {
                 when {
-                    // Never connected: nothing reached the server.
-                    e is ConnectTimeoutException || failedBeforeSending(e) -> {}
+                    // Never connected: nothing reached the server (also Offline mode's refusal: the note waits).
+                    e is ConnectTimeoutException || failedBeforeSending(e) || e.isOfflineMode() -> {}
 
                     e is SocketTimeoutException -> {
                         return NoteAnswer.NoAnswer
@@ -247,6 +249,7 @@ internal fun osmHttpClient(
 ): HttpClient =
     HttpClient(searchHttpEngine()) {
         expectSuccess = false
+        install(OfflineModeGate)
         install(UserAgent) { agent = searchUserAgent(appVersion) }
         install(HttpTimeout) {
             connectTimeoutMillis = connectTimeoutMs

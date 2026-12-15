@@ -302,21 +302,15 @@ Ways not taken:
 ## What is still to build
 
 The pipeline is built: the workflow, the checks per file, the unsigned manifest and the signing
-script are in `gillohner/pubky-maps-regions`, for Europe first. Still to build:
+script are in `gillohner/pubky-maps-regions`, for Europe first. The app lists, downloads, checks and
+updates regions, and draws them in Offline mode and without a connection, with the Liberty and Dark
+styles, their sprite and fonts, the Shortbread world pack below zoom 7 and each border tile from the
+pack whose polygon holds its centre ([Offline maps](../features/offline.md)). Still to build:
 
-1. **App:** the Liberty and Dark styles pointed at the packs, their sprite and fonts, and the
-   layers for the Shortbread world pack below zoom 7; the border tiles where two downloaded regions
-   meet, either from the pack whose polygon holds the tile's centre (simple, the neighbour's side
-   stays empty at the low zooms) or by merging both packs' tiles layer by layer (complete, more
-   work per tile); the region-pack emulator test on an OpenMapTiles pack; the region tree with sizes,
-   download, pause, update on Wi-Fi and delete; the Offline mode switch; the regions' style as
-   the last entry of the style list and the only one in Offline mode; tiles from every downloaded
-   pack; the manifest's signature check in both flavours (today only the `direct` flavour has the
-   Ed25519 check), which also refuses a manifest without its `type` or with an update feed's
-   names; the update feed's reader refusing a document that names a `type`; "Download <region>"
-   on the map; the squares already downloaded stay.
-2. **Search and place details:** one search file per region, built in the same job from the same
+1. **Search and place details:** one search file per region, built in the same job from the same
    extract as the region's tiles.
-3. **Routing:** routing tiles per region, from the same extract, and a router on the phone.
-4. **The rest of the world:** the pipeline builds one continent per release; a manifest that lists
+2. **Routing:** routing tiles per region, from the same extract, and a router on the phone.
+3. **The rest of the world:** the pipeline builds one continent per release; a manifest that lists
    several continents' releases is not built yet.
+4. **Writes in Offline mode:** Tags, Posts and Bookmarks waiting as without a connection (the Rust
+   core is not held back by Offline mode yet).

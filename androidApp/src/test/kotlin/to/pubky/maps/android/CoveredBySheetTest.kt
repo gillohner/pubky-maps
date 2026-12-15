@@ -26,9 +26,11 @@ import org.robolectric.annotation.Config
 import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.links.OsmId
 import to.pubky.maps.links.OsmType
+import to.pubky.maps.map.MapRegionsUi
 import to.pubky.maps.map.MapScreen
 import to.pubky.maps.map.MapSearch
 import to.pubky.maps.map.PlacePageSlot
+import to.pubky.maps.offline.regions.RegionNotice
 import to.pubky.maps.place.PlacePageActions
 import to.pubky.maps.place.PlacePageContext
 import to.pubky.maps.place.PlacePageState
@@ -85,22 +87,25 @@ class CoveredBySheetTest {
 
     private val notices = listOf("Can't reach Pinakes", "The map could not load")
 
-    private fun show(page: MutableState<PlacePageSlot?> = mutableStateOf(null)) =
-        compose.setContent {
-            hostView = LocalView.current
-            PubkyMapsTheme {
-                MapScreen(
-                    attribution = emptyList(),
-                    mapUnavailable = true,
-                    onRetryMap = {},
-                    onMyLocation = {},
-                    onOpenSettings = {},
-                    missing = setOf(ServicePart.Pinakes),
-                    placePage = page.value,
-                    search = MapSearch(results, emptyList(), userLocation = null, actions = SearchActions()),
-                ) { Box(Modifier.fillMaxSize()) }
-            }
+    private fun show(
+        page: MutableState<PlacePageSlot?> = mutableStateOf(null),
+        regions: MapRegionsUi? = null,
+    ) = compose.setContent {
+        hostView = LocalView.current
+        PubkyMapsTheme {
+            MapScreen(
+                attribution = emptyList(),
+                mapUnavailable = true,
+                onRetryMap = {},
+                onMyLocation = {},
+                onOpenSettings = {},
+                missing = setOf(ServicePart.Pinakes),
+                placePage = page.value,
+                search = MapSearch(results, emptyList(), userLocation = null, actions = SearchActions()),
+                regions = regions,
+            ) { Box(Modifier.fillMaxSize()) }
         }
+    }
 
     /** Whether TalkBack would read the node with [text] (false also when it is not in TalkBack's tree at all). */
     private fun readByTalkBack(text: String): Boolean {
@@ -124,6 +129,17 @@ class CoveredBySheetTest {
         assertEquals("at the top", read.map { false }, read.map(::readByTalkBack))
         stepResults(from = "full")
         assertEquals("back at half", read.map { true }, read.map(::readByTalkBack))
+    }
+
+    @Test
+    fun theResultsSheetAtItsTopHidesTheDownloadChipFromTalkBack() {
+        val chip = "Download Zürich"
+        show(regions = MapRegionsUi(offlineMode = true, notice = RegionNotice.Download("zurich", "Zürich", 180_000_000)))
+        assertEquals("at half", true, readByTalkBack(chip))
+        stepResults(from = "half")
+        assertEquals("at the top", false, readByTalkBack(chip))
+        stepResults(from = "full")
+        assertEquals("back at half", true, readByTalkBack(chip))
     }
 
     @Test

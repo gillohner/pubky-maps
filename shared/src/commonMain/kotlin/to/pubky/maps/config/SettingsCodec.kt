@@ -109,6 +109,7 @@ private data class StoredSettings(
     val regionsOnRemovable: Boolean? = null,
     /** Written only when on (its default is off), as [streetPhotosLayer]. */
     val zoomButtons: Boolean? = null,
+    val offlineMode: Boolean? = null,
 )
 
 private fun AppSettings.toStored(schemaVersion: Int) =
@@ -132,6 +133,7 @@ private fun AppSettings.toStored(schemaVersion: Int) =
         regionsWifiOnly = if (regionsWifiOnly) null else false,
         regionsOnRemovable = if (regionsOnRemovable) true else null,
         zoomButtons = if (zoomButtons) true else null,
+        offlineMode = if (offlineMode) true else null,
     )
 
 private fun StoredSettings.toSettings(): AppSettings {
@@ -174,5 +176,6 @@ private fun StoredSettings.toSettings(): AppSettings {
         regionsWifiOnly ?: true,
         regionsOnRemovable ?: false,
         zoomButtons ?: false,
+        offlineMode ?: false,
     )
 }

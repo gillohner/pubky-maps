@@ -86,6 +86,18 @@ import to.pubky.maps.net.rememberConnected
 import to.pubky.maps.offline.AreaBounds
 import to.pubky.maps.offline.OfflineMaps
 import to.pubky.maps.offline.fitsInOneDownload
+import to.pubky.maps.offline.holds
+import to.pubky.maps.offline.regions.RegionActions
+import to.pubky.maps.offline.regions.RegionNotice
+import to.pubky.maps.offline.regions.RegionQuestionDialogs
+import to.pubky.maps.offline.regions.RegionRow
+import to.pubky.maps.offline.regions.RegionRowState
+import to.pubky.maps.offline.regions.Regions
+import to.pubky.maps.offline.regions.RegionsUi
+import to.pubky.maps.offline.regions.regionNotice
+import to.pubky.maps.offline.regions.regionsStyle
+import to.pubky.maps.offline.regions.rememberRegionQuestions
+import to.pubky.maps.offline.wholeAreaBounds
 import to.pubky.maps.osm.NoteTarget
 import to.pubky.maps.place.OpenInApps
 import to.pubky.maps.place.OpeningLinkCard
@@ -242,9 +254,41 @@ fun MapRoute(
     trackMessages: Flow<String> = emptyFlow(),
     /** Settings → Zoom buttons: the map shows zoom in and out (they show anyway while an assistive service is on). */
     zoomButtons: Boolean = false,
+    /** The downloaded regions; null where there are none. */
+    regions: Regions? = null,
+    /** Offline mode, as the user switched it (kept in the settings). */
+    offlineMode: Boolean = false,
+    onOfflineModeChange: (Boolean) -> Unit = {},
+    /** Opens Settings > Offline maps. */
+    onOpenOfflineMaps: () -> Unit = {},
+    /** "Download on Wi-Fi only": a download from the map's chip asks first on mobile data. */
+    regionsWifiOnly: Boolean = true,
 ) {
     val dark = isAppDark
-    val sources = mapStylesShown(servers)
+    val phone =
+        regions
+            ?.downloads
+            ?.state
+            ?.collectAsStateWithLifecycle()
+            ?.value
+    // "Without a connection" is one state (net/Connection.kt): the map's styles, the offline icon and the download chip read it.
+    val connected = rememberConnected()
+    val hasRegions = phone != null && (phone.installed.isNotEmpty() || phone.world != null)
+    // The custom areas on the phone whose map is whole: their map is the online style's kept copy, from
+    // MapLibre's database. An area still downloading, paused or stopped would draw with holes.
+    val areas = wholeAreaBounds(offline?.state?.collectAsStateWithLifecycle()?.value)
+    // Where the camera rests (longitude, latitude, zoom): the start view until the map has moved.
+    var rest by remember { mutableStateOf(startView?.let { Triple(it.lon, it.lat, it.zoom) }) }
+    val areaInView = rest?.let { (lon, lat) -> areas.any { area -> area.holds(lon, lat) } } == true
+    val sources =
+        mapStyleList(
+            mapStylesShown(servers),
+            regionsStyle(dark),
+            offlineMode,
+            hasRegions,
+            connected = connected,
+            areaInView = areaInView,
+        )
     // Saved, so a trip to Settings does not start again from a style that already failed.
     var fallbackIndex by rememberSaveable(sources) { mutableIntStateOf(0) }
     val fallback = StyleFallback(sources, fallbackIndex)
@@ -923,8 +967,25 @@ fun MapRoute(
     }
 
     val mapCredits = (fallback.current ?: sources.first()).attribution + listOfNotNull(photoTiles?.let { streetPhotoCredit(it) })
-    val connected = rememberConnected()
+    // A download from the chip that does not fit says so here, as on Offline maps.
+    if (regions != null) RegionMessages(regions.messages, snackbarHostState)
+    val regionsUi =
+        regions?.let {
+            mapRegionsUi(
+                it,
+                mapState,
+                rest,
+                { at -> rest = at },
+                areas,
+                offlineMode,
+                connected,
+                regionsWifiOnly,
+                onOfflineModeChange,
+                onOpenOfflineMaps,
+            )
+        }
     MapScreen(
+        regions = regionsUi,
         attribution = mapCredits,
         mapUnavailable = fallback.allFailed,
         onRetryMap = { fallbackIndex = fallback.retry().index },
@@ -975,6 +1036,8 @@ fun MapRoute(
                     streetPhotosUnreachable = photoLayerState == StreetPhotoLayerState.Unreachable,
                     onStreetPhotosChange = onStreetPhotosLayerChange,
                     onRetryStreetPhotos = { layer.show(panoramaxServers) },
+                    offlineMode = offlineMode.takeIf { regions != null },
+                    onOfflineModeChange = onOfflineModeChange,
                 )
             },
         placeCard =
@@ -1685,7 +1748,7 @@ internal fun MapState.searchArea(): SearchArea {
 }
 
 /** Shows [message], replacing the snackbar on screen instead of queueing behind it. */
-private suspend fun SnackbarHostState.showOnly(
+internal suspend fun SnackbarHostState.showOnly(
     message: String,
     actionLabel: String? = null,
 ): SnackbarResult {
@@ -1873,6 +1936,120 @@ private fun MapState.keepInViewMap(moves: CameraMoves): KeepInViewMap =
             moves.step(CameraUpdate(center = target))
         }
     }
+
+/**
+ * The styles the map tries, in order: where a whole custom area holds the map's resting centre
+ * ([areaInView]) and Offline mode is on or regions are on the phone ([hasRegions]), the online list
+ * and then the regions' style, with or without a connection; else the online list ([online]) as it
+ * is; in Offline mode only the downloaded regions' style ([regions]); with regions on the phone,
+ * that style also as the list's last entry, and first while the phone has no connection (an online
+ * style's cached copy would otherwise draw, with no tiles, instead of falling back). Online with
+ * Offline mode off and no regions, the list is [online], over an area too.
+ */
+fun mapStyleList(
+    online: List<ServerEntry>,
+    regions: ServerEntry,
+    offlineMode: Boolean,
+    hasRegions: Boolean,
+    connected: Boolean,
+    areaInView: Boolean = false,
+): List<ServerEntry> =
+    when {
+        // A custom area draws from the online style's kept copy, also in Offline mode (its style is
+        // answered from that copy, every other online style fails at once), the regions after it.
+        // Online with Offline mode off and no regions nothing changes, also over an area.
+        areaInView && (offlineMode || hasRegions) -> online + regions
+
+        offlineMode -> listOf(regions)
+
+        !hasRegions -> online
+
+        !connected -> listOf(regions) + online
+
+        else -> online + regions
+    }
+
+/**
+ * Offline mode and the downloaded regions on the map: the notice of the region around the map's
+ * resting centre (from zoom 7, in Offline mode or without a connection), what a tap on it does
+ * (Download, with the mobile-data question; else Offline maps), its dismissal for this run, and
+ * "is ready" for 2 s after its download ends.
+ */
+@Composable
+private fun mapRegionsUi(
+    regions: Regions,
+    mapState: MapState,
+    rest: Triple<Double, Double, Double>?,
+    onRest: (Triple<Double, Double, Double>) -> Unit,
+    areas: List<AreaBounds>,
+    offlineMode: Boolean,
+    connected: Boolean,
+    wifiOnly: Boolean,
+    onOfflineModeChange: (Boolean) -> Unit,
+    onOpenOfflineMaps: () -> Unit,
+): MapRegionsUi {
+    val phone by regions.downloads.state.collectAsStateWithLifecycle()
+    val catalog by regions.catalog.state.collectAsStateWithLifecycle()
+    val boundaries by regions.boundaries.collectAsStateWithLifecycle()
+    val dismissed by regions.dismissedNotices.collectAsStateWithLifecycle()
+    // Metered or not, for the mobile-data question; from the same default network as [connected].
+    val network by regions.network.collectAsStateWithLifecycle()
+    // Where the camera rests: the notice (and whether a custom area is in view) does not change while the map moves.
+    val reportRest by rememberUpdatedState(onRest)
+    LaunchedEffect(mapState) {
+        snapshotFlow { if (mapState.isCameraMoving) null else mapState.cameraPosition }
+            .filterNotNull()
+            .collectLatest { camera ->
+                delay(CAMERA_REST_MS)
+                reportRest(Triple(camera.center.longitude, camera.center.latitude, camera.zoom))
+            }
+    }
+    // The region whose download the notice followed; once it is on the phone, "is ready" for 2 s.
+    var following by remember { mutableStateOf<String?>(null) }
+    var ready by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(phone.installed, following) {
+        val id = following ?: return@LaunchedEffect
+        if (phone.installed(id) != null) {
+            following = null
+            ready = id
+        }
+    }
+    // Its own effect: the one above restarts as it clears what it follows.
+    LaunchedEffect(ready) {
+        if (ready != null) {
+            delay(RegionNotice.READY_FOR_MS)
+            ready = null
+        }
+    }
+    val at = rest
+    val notice =
+        at?.let { (lon, lat, zoom) ->
+            regionNotice(offlineMode || !connected, zoom, lon, lat, catalog.tree, boundaries, phone, dismissed, ready, areas)
+        }
+    val noticeRegion = (notice as? RegionNotice.Downloading)?.id ?: (notice as? RegionNotice.Waiting)?.id
+    LaunchedEffect(noticeRegion) { if (noticeRegion != null) following = noticeRegion }
+    val actions =
+        remember(regions) {
+            RegionActions(onDownload = { id, any -> regions.download(id, any) })
+        }
+    val questions = rememberRegionQuestions(RegionsUi(catalog, phone, network, wifiOnly), actions)
+    RegionQuestionDialogs(questions, actions)
+    return MapRegionsUi(
+        offlineMode = offlineMode,
+        notice = notice,
+        onNoticeTap = {
+            if (notice is RegionNotice.Download) {
+                questions.download(RegionRow(notice.id, notice.name, RegionRowState.NotOnPhone(notice.bytes)))
+                following = notice.id
+            } else {
+                onOpenOfflineMaps()
+            }
+        },
+        onDismissNotice = { (notice as? RegionNotice.Download)?.let { regions.dismissNotice(it.id) } },
+        onOfflineModeChange = onOfflineModeChange,
+        onOpenOfflineMaps = onOpenOfflineMaps,
+    )
+}
 
 /**
  * The style list the map draws from: dark or light as the app's theme ([isAppDark], the user's

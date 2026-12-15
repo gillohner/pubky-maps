@@ -16,6 +16,7 @@ import okio.ByteString.Companion.toByteString
 import okio.Path
 import okio.Path.Companion.toPath
 import okio.fakefilesystem.FakeFileSystem
+import to.pubky.maps.net.NetworkKind
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -909,6 +910,38 @@ class RegionDownloadsTest {
             downloads.followList(listOf(newer.copy(built = 3_000, files = emptyList())))
             advanceUntilIdle()
             assertEquals(listOf(newer), downloads.state.value.installed)
+        }
+
+    @Test
+    fun aNewerListKeepsWhatWasFetchedOfAFileThatDidNotChange() =
+        runTest(StandardTestDispatcher()) {
+            val downloads = engine()
+            val old = pack("bern")
+            // The map is fetched and in place; the land cover stops half way (the app pauses there).
+            server.chunk = 50
+            server.onChunk = { sent -> if (server.requests.size == 2 && sent == 50) server.hold = CompletableDeferred() }
+            downloads.download(old, null, anyNetwork = false)
+            runCurrent()
+            downloads.pause("bern")
+            runCurrent()
+            server.hold = null
+            advanceUntilIdle()
+            assertEquals(DownloadPhase.Paused, phase(downloads, "bern"))
+            assertTrue(exists("bern.tiles.pmtiles"))
+            assertTrue(fileSystem.metadata(folder / "bern.landcover.pmtiles.part").size!! > 0)
+            server.onChunk = {}
+            server.requests.clear()
+            // A newer list changes only the land cover.
+            val cover = content(8, 120)
+            server.files["$base/next/bern.landcover.pmtiles"] = cover
+            val nextCover = PackFile("landcover", "bern.landcover.pmtiles", "$base/next/bern.landcover.pmtiles", 120, sha256(cover))
+            val newer = old.copy(files = listOf(old.files[0], nextCover), built = 2_000)
+            downloads.followList(listOf(newer))
+            downloads.resume("bern")
+            advanceUntilIdle()
+            assertEquals(listOf(newer), downloads.state.value.installed)
+            // The map was not fetched again; the land cover's old part was dropped and fetched anew.
+            assertEquals(listOf("$base/next/bern.landcover.pmtiles" to 0L), server.requests)
         }
 
     @Test

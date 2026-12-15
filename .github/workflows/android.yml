@@ -124,6 +124,7 @@ jobs:
           python3 -I scripts/ci/tile-failures-check.py
           python3 -I scripts/ci/png-spots-check.py
           python3 -I scripts/ci/region-pack-check.py
+          python3 -I scripts/regions/regions_style.py --check androidApp/src/main/assets/regions
           python3 -I scripts/ci/screenshot-references-check.py
           python3 -I scripts/ci/synonym-blocked-check.py
           python3 -I scripts/ci/gradle-advisories-check.py
@@ -370,7 +371,9 @@ jobs:
 
   # A region pack drawn without a network (scripts/ci/emulator-region-pack.sh): the test cuts the pack
   # itself, so it needs download.versatiles.org, download.geofabrik.de, tiles.versatiles.org (the
-  # style and its sprite) and three GitHub release downloads pinned by SHA-256.
+  # style and its sprite) and three GitHub release downloads pinned by SHA-256. Then a region
+  # downloaded from a signed test list and drawn in Offline mode (scripts/ci/emulator-regions.sh),
+  # from three pinned downloads of the region packs' releases.
   region-pack:
     needs: [build, changes]
     if: needs.changes.outputs.regions == 'true'
@@ -437,16 +440,20 @@ jobs:
           ram-size: 4096M
           emulator-options: -no-snapshot-save ${{ env.EMULATOR_OPTIONS }}
           disable-animations: true
-          script: bash scripts/ci/emulator-region-pack.sh apk/androidApp-direct-debug.apk /tmp/region-pack
+          script: |
+            bash scripts/ci/emulator-region-pack.sh apk/androidApp-direct-debug.apk /tmp/region-pack
+            bash scripts/ci/emulator-regions.sh apk/androidApp-direct-debug.apk /tmp/regions
       # The screenshots, the UI dumps, the tiles the app read and the pack's facts; not the pack or
       # the tools the test downloaded.
       - if: always()
-        run: rm -rf /tmp/region-pack/work /tmp/region-pack/region-probe /tmp/region-pack/region-probe.tar
+        run: rm -rf /tmp/region-pack/work /tmp/region-pack/region-probe /tmp/region-pack/region-probe.tar /tmp/regions/fixture
       - if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: region-pack-api${{ env.API_LEVEL }}
-          path: /tmp/region-pack/
+          path: |
+            /tmp/region-pack/
+            /tmp/regions/
           if-no-files-found: ignore
           retention-days: 14
 
@@ -599,7 +606,9 @@ jobs:
           # (MapLibre's own PMTiles reader comes with maplibre-compose).
           region_paths='^(shared/src/[A-Za-z]+/kotlin/to/pubky/maps/offline/(regions/|LocalMapFiles\.kt$|OfflineMapResources\.kt$|AndroidOfflineMaps\.kt$|AndroidOfflinePlaces\.kt$)'
           region_paths+='|androidApp/src/[A-Za-z]+/kotlin/to/pubky/maps/android/(RegionPackProbe[A-Za-z]*\.kt|PubkyMapsApplication\.kt)$'
-          region_paths+='|scripts/ci/(region_pack\.py|emulator-region-pack\.sh|png_same\.py|png_stats\.py|emulator-lib\.sh|strict_mode\.py)$'
+          region_paths+='|scripts/ci/(region_pack\.py|emulator-region-pack\.sh|regions_fixture\.py|emulator-regions\.sh|png_same\.py|png_stats\.py|emulator-lib\.sh|strict_mode\.py)$'
+          region_paths+='|shared/src/commonMain/kotlin/to/pubky/maps/(map/(MapRoute|MapScreen|MapRegions)\.kt|net/)|androidApp/src/main/assets/regions/'
+          region_paths+='|androidApp/src/[A-Za-z]+/kotlin/to/pubky/maps/android/RegionsTestKey\.kt$'
           region_paths+='|gradle/libs\.versions\.toml$|\.github/workflows/android\.yml$)'
           if [ "$EVENT" = workflow_dispatch ] || [ "$REF" = refs/heads/main ] || [ -z "$base" ]; then
             update=true
