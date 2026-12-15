@@ -701,11 +701,11 @@ fun MapRoute(
     // Settings counts too, when the map comes back.
     var wasOfflineMode by rememberSaveable { mutableStateOf(offlineMode) }
     LaunchedEffect(offlineMode) {
-        val turnedOff = wasOfflineMode && !offlineMode
+        val again = asksAgainAfterOfflineMode(wasOfflineMode, offlineMode, directions?.directions?.value?.status)
         wasOfflineMode = offlineMode
-        if (turnedOff && directions?.directions?.value?.status == RouteStatus.Unreachable) {
+        if (again) {
             OfflineMode.awaitOff()
-            directions.retry()
+            directions?.retry()
         }
     }
     val directionsUi =
@@ -900,12 +900,10 @@ fun MapRoute(
                 creditsFor = { searchCredits(servers, it) },
                 // Another place in this place's stead: its page opens with directions the same way round.
                 onPickPlace = { picked ->
-                    val place = picked.place
-                    val point = place.point
-                    if (point != null && startDirections != null) {
-                        val reversed = directionsState?.reversed == true
-                        openTapped(place)
-                        startDirections(place.uri, point, place.osm, reversed)
+                    val next = directionsForPickedPlace(picked.place, directionsState)
+                    if (next != null && startDirections != null) {
+                        openTapped(picked.place)
+                        startDirections(next.uri, next.to, next.osm, next.reversed)
                     }
                 },
                 onYourLocation = {

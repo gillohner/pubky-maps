@@ -32,13 +32,11 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -49,6 +47,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalDensity
@@ -59,8 +59,10 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.testTag
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -238,7 +240,8 @@ private val TabIndicatorWidth = 48.dp
 
 /**
  * Car, Bike and Walk as tabs: the mode picked in the app's colour over a line that slides to it.
- * TalkBack reads each as a tab, selected or not.
+ * TalkBack reads each as a tab, selected or not. The line's slide is read only where it is placed and
+ * a tab's tint only where it is drawn, so a change of mode composes nothing again on each frame.
  */
 @Composable
 private fun ModeTabs(
@@ -249,45 +252,53 @@ private fun ModeTabs(
     BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal = Space.sm)) {
         val tabWidth = maxWidth / modes.size
         Row(Modifier.fillMaxWidth().selectableGroup()) {
-            for (mode in modes) {
-                val on = mode == selected
-                val color by animateColorAsState(
-                    if (on) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                    Motion.effects(),
-                    label = "tab",
-                )
-                Row(
-                    Modifier
-                        .weight(1f)
-                        .heightIn(min = TouchTarget)
-                        .clip(MaterialTheme.shapes.small)
-                        .selectable(selected = on, role = Role.Tab, onClick = { onMode(mode) })
-                        .padding(bottom = TabIndicatorHeight),
-                    horizontalArrangement = Arrangement.Center,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    // The icon grows with its word at a larger font size, as every labelled button's.
-                    CompositionLocalProvider(LocalContentColor provides color) {
-                        LabelIcon(mode.icon)
-                        Spacer(Modifier.width(Space.sm))
-                        Text(mode.label, style = MaterialTheme.typography.titleSmall, maxLines = 1)
-                    }
-                }
-            }
+            for (mode in modes) ModeTab(mode, selected = mode == selected, onMode = onMode, modifier = Modifier.weight(1f))
         }
-        val start by animateDpAsState(
-            tabWidth * modes.indexOf(selected) + (tabWidth - TabIndicatorWidth) / 2,
-            Motion.spatialFast(),
-            label = "indicator",
-        )
+        val start =
+            animateDpAsState(
+                tabWidth * modes.indexOf(selected) + (tabWidth - TabIndicatorWidth) / 2,
+                Motion.spatialFast(),
+                label = "indicator",
+            )
         Box(
             Modifier
                 .align(Alignment.BottomStart)
-                .offset(x = start)
+                .offset { IntOffset(start.value.roundToPx(), 0) }
                 .width(TabIndicatorWidth)
                 .height(TabIndicatorHeight)
                 .background(MaterialTheme.colorScheme.primary, CircleShape),
         )
+    }
+}
+
+/** One mode's tab: its icon, which grows with its word at a larger font size as every labelled button's, and its word. */
+@Composable
+private fun ModeTab(
+    mode: TravelMode,
+    selected: Boolean,
+    onMode: (TravelMode) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val color =
+        animateColorAsState(
+            if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+            Motion.effects(),
+            label = "tab",
+        )
+    Row(
+        modifier
+            .heightIn(min = TouchTarget)
+            .clip(MaterialTheme.shapes.small)
+            .selectable(selected = selected, role = Role.Tab, onClick = { onMode(mode) })
+            .padding(bottom = TabIndicatorHeight)
+            // The icon and the word are drawn in one colour, which the layer tints on the way to the other.
+            .graphicsLayer { colorFilter = ColorFilter.tint(color.value) },
+        horizontalArrangement = Arrangement.Center,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        LabelIcon(mode.icon)
+        Spacer(Modifier.width(Space.sm))
+        Text(mode.label, style = MaterialTheme.typography.titleSmall, maxLines = 1)
     }
 }
 
@@ -624,6 +635,9 @@ fun RouteStepList(
     }
 }
 
+/** The test tag of [RouteStepsLoading]'s rows. */
+const val ROUTE_STEPS_LOADING = "route-steps-loading"
+
 /** How many grey rows stand for a route's steps while no earlier route says how many there were. */
 private const val LOADING_STEPS = 6
 
@@ -639,7 +653,8 @@ fun RouteStepsLoading(
     modifier: Modifier = Modifier,
 ) {
     val rows: List<RouteStep?> = previous.ifEmpty { List(LOADING_STEPS) { null } }
-    Column(modifier.clearAndSetSemantics {}) {
+    // Nothing for TalkBack to read; the tag is for the tests that watch the rows stay and go.
+    Column(modifier.clearAndSetSemantics { testTag = ROUTE_STEPS_LOADING }) {
         for (step in rows) {
             Row(Modifier.fillMaxWidth().padding(horizontal = Space.lg, vertical = Space.md), verticalAlignment = Alignment.Top) {
                 Box(Modifier.size(STEP_ICON_SIZE).clip(CircleShape).background(MapSurfaces.skeleton))

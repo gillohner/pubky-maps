@@ -20,6 +20,7 @@ import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isEnabled
 import androidx.compose.ui.test.isPopup
@@ -31,6 +32,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipe
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -43,6 +45,7 @@ import to.pubky.maps.map.StartSearch
 import to.pubky.maps.routing.DirectionsUi
 import to.pubky.maps.routing.NoLocationReason
 import to.pubky.maps.routing.NoRouteReason
+import to.pubky.maps.routing.ROUTE_STEPS_LOADING
 import to.pubky.maps.routing.RouteStatus
 import to.pubky.maps.routing.TravelMode
 import to.pubky.maps.search.SearchActions
@@ -204,13 +207,19 @@ class RoutePlanningTest {
         assertEquals(asking.value, sheetHeight().value, 1f)
     }
 
-    /** The sheet's height on each of [frames] frames from now, the clock stopped meanwhile. */
-    private fun heightsOver(frames: Int): List<Float> {
+    /** Whether the grey rows that hold the steps' place are the sheet's page now. */
+    private fun greyRows(): Boolean = compose.onAllNodes(hasTestTag(ROUTE_STEPS_LOADING)).fetchSemanticsNodes().isNotEmpty()
+
+    /** The sheet's height on each of [frames] frames from now, the clock stopped meanwhile; [onFrame] sees each too. */
+    private fun heightsOver(
+        frames: Int,
+        onFrame: (Float) -> Unit = {},
+    ): List<Float> {
         compose.mainClock.autoAdvance = false
         val heights =
             (1..frames).map {
                 compose.mainClock.advanceTimeByFrame()
-                sheetHeight().value
+                sheetHeight().value.also(onFrame)
             }
         compose.mainClock.autoAdvance = true
         compose.waitForIdle()
@@ -247,7 +256,14 @@ class RoutePlanningTest {
         route = RouteFixtures.ui(RouteFixtures.directions(RouteStatus.Finding), tapped = tapped)
         compose.waitForIdle()
         route = RouteFixtures.ui(RouteFixtures.directions(RouteStatus.Unreachable), tapped = tapped)
-        val heights = heightsOver(60)
+        // The grey rows stay as the page all the way down (they fade over its last 64 dp), and go once
+        // the sheet has arrived.
+        val rowsOnTheWay = mutableListOf<Pair<Float, Boolean>>()
+        val heights = heightsOver(60) { rowsOnTheWay += it to greyRows() }
+        val missing = rowsOnTheWay.filter { (height, rows) -> height > 108f + 8f && !rows }
+        assertTrue("no grey rows at ${missing.map { it.first }} of $heights", missing.isEmpty())
+        assertTrue("the rows were there on the way", rowsOnTheWay.count { it.second } >= 5)
+        assertFalse("the rows are gone at the lowest stop", greyRows())
         // On its way down over several frames, never in one.
         assertTrue("the first frames are still near half ($half): ${heights.take(3)}", heights[1] > half - 60f)
         assertTrue(
@@ -268,8 +284,13 @@ class RoutePlanningTest {
         val place = sheetHeight().value
         assertTrue("the place's sheet is up: $place", place > 200f)
         route = RouteFixtures.ui(RouteFixtures.directions(RouteStatus.Finding), tapped = tapped)
-        val heights = heightsOver(60)
+        // A page stays under the header all the way down: the grey rows of the route asked for.
+        val rowsOnTheWay = mutableListOf<Pair<Float, Boolean>>()
+        val heights = heightsOver(60) { rowsOnTheWay += it to greyRows() }
         assertTrue("the sheet goes down over several frames: $heights", heights.count { it > 120f && it < place - 10f } >= 3)
+        val missing = rowsOnTheWay.drop(2).filter { (height, rows) -> height > 108f + 8f && !rows }
+        assertTrue("no page at ${missing.map { it.first }} of $heights", missing.isEmpty())
+        assertFalse("the rows are gone at the lowest stop", greyRows())
         assertEquals(108f, sheetHeight().value, 1f)
     }
 

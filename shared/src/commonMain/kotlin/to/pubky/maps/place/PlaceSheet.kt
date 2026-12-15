@@ -107,11 +107,14 @@ fun PlaceSheet(
     if (steps.isNotEmpty()) lastSteps = steps
     if (route == null && lastSteps.isNotEmpty()) lastSteps = emptyList()
     val noSteps = routeShown && steps.isEmpty()
-    // A route without steps keeps the sheet's stops, with grey rows as its page, while the sheet is or
-    // was asked to be above its lowest stop: another route asked for there (a mode's tab with the list
-    // open) leaves the sheet where it is. A route that cannot come lowers the sheet, with its spring;
-    // the rows stay until it is on its way down.
-    val keepsPage = noSteps && (stop.aboveLowest || rest.aboveLowest)
+    // The stop the sheet has arrived at: on its way down it is still the one it left.
+    var settled by remember { mutableStateOf(stop) }
+    // A route without steps keeps the sheet's stops, with grey rows as its page, while the sheet is
+    // asked to be, is going to or has not yet left a stop above its lowest: another route asked for
+    // there (a mode's tab with the list open) leaves the sheet where it is. A route that cannot come
+    // lowers the sheet, with its spring; the rows stay until it has arrived at its lowest stop, fading
+    // over the last of the way as every page does.
+    val keepsPage = noSteps && (stop.aboveLowest || rest.aboveLowest || settled.aboveLowest)
     val pending = routeMayCome(route?.directions)
     LaunchedEffect(noSteps, pending, stop) {
         if (noSteps && !pending && stop.aboveLowest) currentOnStopChange(SheetStop.Lowest)
@@ -148,6 +151,7 @@ fun PlaceSheet(
         onMapBottom = frame.onMapBottom,
         onDragStart = onDragStart,
         onRestStop = { rest = it },
+        onSettledStop = { settled = it },
         header = {
             if (page == null) {
                 PlaceHeaderLoading()
