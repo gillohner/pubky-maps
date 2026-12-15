@@ -492,21 +492,21 @@ class PlacePageController(
 
         /**
          * The links Nexus is asked about for [place]: the link the user had, its OSM element, the card's
-         * own link and the links people referenced for it, and the card's "Also on" links people
-         * referenced (the same place on another service; not the ones a source derived), at most 100.
+         * own link and the links people referenced for it, the card's "Also on" links people
+         * referenced (the other members of its Pinakes group: the same place on another service; not the
+         * ones a source derived), then each member's own referenced spellings, at most 100. Pinakes names
+         * the members and their spellings on the card, so the group's tags need no `/v1/groups` read.
          */
         fun placeLinks(
             place: PlaceRef,
             card: PlaceCardInfo?,
-        ): List<String> =
-            (
+        ): List<String> {
+            val members = card?.alsoOn?.filterNot { it.derived }.orEmpty()
+            return (
                 listOfNotNull(place.uri, place.osm?.url, card?.uri) + card?.refs.orEmpty() +
-                    card
-                        ?.alsoOn
-                        ?.filterNot { it.derived }
-                        ?.map { it.uri }
-                        .orEmpty()
+                    members.map { it.uri } + members.flatMap { it.refs }
             ).distinct()
                 .take(100)
+        }
     }
 }

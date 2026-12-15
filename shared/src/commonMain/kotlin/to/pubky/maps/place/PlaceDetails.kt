@@ -27,6 +27,11 @@ data class AlsoOnLink(
     val uri: String,
     /** Found by a source (Wikidata names the official website), not referenced by anyone on Pubky. */
     val derived: Boolean,
+    /**
+     * The spellings of [uri] people referenced on Pubky (Pinakes' member `refs`, at most 5), so the page
+     * reads the tags of this other member of the place's group under each of them. Empty on a derived link.
+     */
+    val refs: List<String> = emptyList(),
 )
 
 /** The schema.org type every place type comes from. */

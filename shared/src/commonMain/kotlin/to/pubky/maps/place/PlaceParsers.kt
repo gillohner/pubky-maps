@@ -82,7 +82,12 @@ private fun PinakesCardRead.info(): PlaceCardInfo {
         alsoOn =
             card.alsoOn
                 .filter { it.kind != "maybe" }
-                .mapNotNull { link -> link.site?.let { AlsoOnLink(site = it, uri = link.uri, derived = link.derived) } },
+                .mapNotNull { link ->
+                    link.site?.let {
+                        // Pinakes never sends refs on a derived link; a link nobody referenced has no spellings.
+                        AlsoOnLink(site = it, uri = link.uri, derived = link.derived, refs = if (link.derived) emptyList() else link.refs)
+                    }
+                },
         refs = card.refs,
         collections = card.collections,
         facts = card.facts?.textValues().orEmpty(),
@@ -321,6 +326,8 @@ private data class PinakesAlsoOn(
     val site: String? = null,
     val kind: String? = null,
     val derived: Boolean = false,
+    /** A group member's referenced links; omitted when empty or only [uri]. */
+    val refs: List<String> = emptyList(),
 )
 
 @Serializable
