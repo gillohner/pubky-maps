@@ -43,7 +43,7 @@ object MapColors {
 
     /**
      * Places that take bitcoin: an amber close to Bitcoin's orange, dark enough for the white glyph on it
-     * (3.2:1; Bitcoin's own #F7931A is 2.3:1) and apart from [StreetPhoto]'s orange.
+     * (3.2:1; Bitcoin's own #F7931A is 2.3:1).
      */
     val Bitcoin = Color(0xFFD97706)
 
