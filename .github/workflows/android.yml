@@ -49,11 +49,14 @@ concurrency:
 permissions:
   contents: read
 env:
-  # Downloads time out and retry instead of failing the build on one slow response.
+  # Downloads time out and retry instead of failing the build on one slow response. Gradle asks a
+  # refused or failed request up to 6 times with a pause that doubles from 2 s (about 1 minute)
+  # before it stops asking that repository for the build (max.tentatives: the name Gradle reads;
+  # scripts/ci/download-dependencies-check.py).
   GRADLE_OPTS: >-
     -Dorg.gradle.internal.http.connectionTimeout=120000
     -Dorg.gradle.internal.http.socketTimeout=120000
-    -Dorg.gradle.internal.repository.max.retries=6
+    -Dorg.gradle.internal.repository.max.tentatives=6
     -Dorg.gradle.internal.repository.initial.backoff=2000
 jobs:
   build:
@@ -108,11 +111,11 @@ jobs:
             [ "$i" = 3 ] && exit 1
             sleep 20
           done
-      # The libraries of every CI Gradle run, the emulator benchmarks' included (build.gradle.kts,
-      # downloadDependencies), so the cache this job saves holds them. Maven Central answers GitHub's
-      # runners with 429 at times; this step is tried again after a pause that grows (1, 2 and 3
-      # minutes), where a 429 inside check failed the job (run 49216654827). Four tries keep the job
-      # within its timeout, since a timed-out job saves no cache.
+      # The libraries of every CI Gradle run, the emulator benchmarks' included
+      # (gradle/download-dependencies.gradle.kts), so the cache this job saves holds them. Maven
+      # Central answers GitHub's runners with 429 at times; this step is tried again after a pause
+      # that grows (1, 2 and 3 minutes), where a 429 inside check failed the job (run 49216654827).
+      # Four tries keep the job within its timeout, since a timed-out job saves no cache.
       - name: libraries
         run: |
           for i in 1 2 3 4; do
@@ -120,6 +123,10 @@ jobs:
             [ "$i" = 4 ] && exit 1
             sleep $((i * 60))
           done
+      # What that step asks for and what it says when Maven Central refuses: a fixture build on a
+      # repository on 127.0.0.1 that answers 429 (three Gradle runs, under a minute).
+      - name: downloadDependencies' requests and failure report
+        run: python3 -I scripts/ci/download-dependencies-check.py
       - name: release and CI tools
         run: |
           python3 -I scripts/release/version-check.py

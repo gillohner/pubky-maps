@@ -558,11 +558,25 @@ when the updater or the release changed.
 Maven Central answers GitHub's runners with "429 Too Many Requests" at times. So CI downloads the
 libraries in steps it can try again, and the emulator tests never download any:
 
-- `./gradlew downloadDependencies` (`build.gradle.kts`) downloads, in every project, the libraries of
-  the configurations CI resolves, picked by kind: the compile and runtime classpaths, lint and
-  ktlint, Android's test platform, and the benchmark's tested app (`*TestedApks`), which only an
-  emulator test resolves. iOS and Kotlin metadata configurations are left out: no CI job builds
-  them. AGP's own tools (aapt2, desugaring) still come from Google's Maven inside the build.
+- `./gradlew downloadDependencies` (`gradle/download-dependencies.gradle.kts`, applied to every
+  project) downloads the libraries of the configurations CI resolves, picked by kind: the compile
+  and runtime classpaths, lint and ktlint, Android's test platform, and the benchmark's tested app
+  (`*TestedApks`), which only an emulator test resolves. Of the tested app it fetches the graph
+  alone (POMs and Gradle module files): that configuration picks the desktop variants of the
+  Kotlin Multiplatform libraries, whose metadata the test run reads but whose jars no build uses.
+  iOS and Kotlin metadata configurations are left out: no CI job builds them. AGP's own tools
+  (aapt2, desugaring) still come from Google's Maven inside the build.
+- Every workflow's `GRADLE_OPTS` has Gradle ask a refused or failed request up to 6 times, with a
+  pause that doubles from 2 s (`org.gradle.internal.repository.max.tentatives` and
+  `initial.backoff`, the names Gradle reads). After a request fails all of them, Gradle asks that
+  repository nothing more in the build, and every library the Gradle cache lacks fails with "Could
+  not resolve". The task's failure names that first request and the server's answer, then the
+  libraries that failed on it.
+- `scripts/ci/download-dependencies-check.py` (build job) runs the task on a fixture build against a
+  repository on `127.0.0.1` that answers 429 for a POM, then for a jar, then for nothing. It checks
+  that report, that Gradle asked the refused request as many times as `max.tentatives` says, that a
+  `*TestedApks` configuration downloads no jar, and that no workflow sets a repository property
+  Gradle does not read.
 - The build job of `android.yml` runs it in its own step before `check`, tried again after 1, 2 and
   3 minutes. That job alone saves the Gradle cache, so the cache holds these libraries too.
 - The frame-timing job and both jobs of `baseline-profile.yml` run it with their build, in the same
