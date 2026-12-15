@@ -149,6 +149,14 @@ class StreetPhotoLayer(
     /** Whether this layer named the outage in [health], so only it takes the line back. */
     private var reportedOutage = false
 
+    init {
+        // The map's Try again asks the list again while the layer is on and found no server.
+        health?.whenTriedAgain(ServicePart.StreetPhotos) {
+            val servers = askedFor ?: return@whenTriedAgain
+            if (mutableState.value == StreetPhotoLayerState.Unreachable) show(servers)
+        }
+    }
+
     /** Draws the layer from the first server of [servers] that answers. */
     fun show(servers: List<String>) {
         val kept = found?.takeIf { foundFor == servers }

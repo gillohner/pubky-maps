@@ -3,7 +3,6 @@ package to.pubky.maps.android
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.Text
-import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -12,6 +11,7 @@ import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import org.junit.Assert.assertEquals
@@ -26,6 +26,7 @@ import to.pubky.maps.links.OsmId
 import to.pubky.maps.links.OsmType
 import to.pubky.maps.map.MapScreen
 import to.pubky.maps.map.MapSearch
+import to.pubky.maps.map.NOTICE_CHIP_TAG
 import to.pubky.maps.map.PlacePageSlot
 import to.pubky.maps.place.PlaceRef
 import to.pubky.maps.place.PlaceSource
@@ -72,11 +73,12 @@ class SearchThisAreaTest {
         missing: Set<ServicePart> = emptySet(),
         track: PlacePageSlot? = null,
         page: PlacePageSlot? = null,
+        mapUnavailable: Boolean = false,
     ) = compose.setContent {
         PubkyMapsTheme {
             MapScreen(
                 attribution = emptyList(),
-                mapUnavailable = false,
+                mapUnavailable = mapUnavailable,
                 onRetryMap = {},
                 onMyLocation = {},
                 onOpenSettings = {},
@@ -146,10 +148,24 @@ class SearchThisAreaTest {
 
     @Test
     @Config(qualifiers = "w412dp-h915dp")
-    fun underTheMapsNoticesNotOverThem() {
+    fun itTakesTheChipsPlaceBeforeAMissingPart() {
         show(results.copy(mapMovedSinceAsked = true), missing = setOf(ServicePart.Pinakes))
-        val notice = compose.onNodeWithText("Can't reach Pinakes").getUnclippedBoundsInRoot()
-        val button = compose.onNodeWithText("Search this area").getUnclippedBoundsInRoot()
-        assertTrue("$button under $notice", button.top > notice.bottom)
+        compose.onNodeWithText("Search this area").assertIsDisplayed()
+        compose.onNodeWithText(ServicePart.Pinakes.missingText).assertDoesNotExist()
+    }
+
+    @Test
+    @Config(qualifiers = "w412dp-h915dp")
+    fun underTheNoticeThatTheMapCannotLoad8Apart() {
+        show(results.copy(mapMovedSinceAsked = true), mapUnavailable = true)
+        compose.onNodeWithText("Retry").assertIsDisplayed()
+        val (notice, button) =
+            compose
+                .onAllNodesWithTag(NOTICE_CHIP_TAG, useUnmergedTree = true)
+                .fetchSemanticsNodes()
+                .map { it.boundsInRoot }
+                .sortedBy { it.top }
+        val gap = (button.top - notice.bottom) / compose.density.density
+        assertEquals("$button 8 dp under $notice", 8f, gap, 1f)
     }
 }

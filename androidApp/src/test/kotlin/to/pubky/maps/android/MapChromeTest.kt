@@ -61,6 +61,7 @@ import to.pubky.maps.map.MapSearch
 import to.pubky.maps.map.routeCredits
 import to.pubky.maps.search.SearchActions
 import to.pubky.maps.search.SearchState
+import to.pubky.maps.status.ServicePart
 import to.pubky.maps.ui.PubkyMapsTheme
 
 /**
@@ -78,6 +79,7 @@ class MapChromeTest {
     private val chrome = MapChromeState()
     private var controls by mutableStateOf(MapControlsUi())
     private var mapUnavailable by mutableStateOf(false)
+    private var missing by mutableStateOf(emptySet<ServicePart>())
     private var myLocationTaps = 0
     private var zoomTaps = mutableListOf<String>()
     private var offlineTaps = 0
@@ -93,6 +95,7 @@ class MapChromeTest {
                             .first()
                             .attribution,
                     mapUnavailable = mapUnavailable,
+                    missing = missing,
                     onRetryMap = {},
                     onMyLocation = { myLocationTaps++ },
                     onOpenSettings = {},
@@ -169,8 +172,22 @@ class MapChromeTest {
         show()
         compose.runOnIdle { chrome.onEmptyMapTap() }
         compose.waitForIdle()
-        compose.onNodeWithText("The map could not load. Check your connection.").assertIsDisplayed()
+        compose.onNodeWithText("The map could not load").assertIsDisplayed()
         assertTrue("Retry is still there: ${tapTargets()}", "Retry" in tapTargets())
+    }
+
+    @Test
+    fun theMapAloneTakesANoticeOfLowerPriorityAway() {
+        missing = setOf(ServicePart.Homeserver)
+        show()
+        compose.onNodeWithText(ServicePart.Homeserver.missingText).assertIsDisplayed()
+        compose.runOnIdle { chrome.onEmptyMapTap() }
+        compose.waitForIdle()
+        // Faded out and out of TalkBack's reach.
+        assertEquals(listOf("Map data: ©\u00A0OpenMapTiles ©\u00A0OpenStreetMap"), tapTargets())
+        compose.runOnIdle { chrome.onEmptyMapTap() }
+        compose.waitForIdle()
+        compose.onNodeWithText(ServicePart.Homeserver.missingText).assertIsDisplayed()
     }
 
     @Test

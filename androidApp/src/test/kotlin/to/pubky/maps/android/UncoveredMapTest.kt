@@ -217,8 +217,8 @@ class UncoveredMapTest {
         assertNull(reported)
     }
 
-    /** Where the text of the lowest notice under the bar, found by [text], ends (in dp). */
-    private fun bannerBottom(text: String) =
+    /** Where the notice chip under the bar, found by its [text] (a chip that takes a tap is one node with it), ends (in dp). */
+    private fun chipBottom(text: String) =
         compose
             .onAllNodesWithText(text, substring = true)
             .fetchSemanticsNodes()
@@ -226,21 +226,21 @@ class UncoveredMapTest {
 
     @Test
     @Config(qualifiers = "w412dp-h915dp-notnight-mdpi")
-    fun onAPhoneTheMapInViewStartsUnderTheBannersUnderTheBar() {
+    fun onAPhoneTheMapInViewStartsUnderTheNoticeUnderTheBar() {
         show(placeShown = true, missing = setOf(ServicePart.Pinakes))
-        val banner = bannerBottom(ServicePart.Pinakes.missingText)
+        val chip = chipBottom(ServicePart.Pinakes.missingText)
         val room = checkNotNull(reported)
-        // The banner's own padding (8 dp) under its text, then the 8 dp gap the bar has too.
-        assertEquals(banner + 16f, room.top.value, 1f)
+        // The 8 dp gap the bar has too.
+        assertEquals(chip + 8f, room.top.value, 1f)
     }
 
     @Test
     @Config(qualifiers = "w1280dp-h800dp-notnight-mdpi")
-    fun onAWideScreenTheMapInViewStartsUnderTheMapUnavailableNoticeAndTheBanner() {
-        show(placeShown = true, missing = setOf(ServicePart.Pinakes), mapUnavailable = true)
-        val banner = bannerBottom(ServicePart.Pinakes.missingText)
+    fun onAWideScreenTheMapInViewStartsUnderTheNotice() {
+        show(placeShown = true, missing = setOf(ServicePart.Pinakes))
+        val chip = chipBottom(ServicePart.Pinakes.missingText)
         val room = checkNotNull(reported)
-        assertEquals(banner + 16f, room.top.value, 1f)
+        assertEquals(chip + 8f, room.top.value, 1f)
     }
 
     /**

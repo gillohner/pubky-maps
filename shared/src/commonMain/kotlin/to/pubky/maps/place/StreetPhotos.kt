@@ -264,6 +264,11 @@ class StreetPhotosController(
     private val kept = LinkedHashMap<GeoPoint, List<StreetPhoto>>()
     private var job: Job? = null
 
+    init {
+        // The map's Try again asks for the open place's photos again.
+        health?.whenTriedAgain(ServicePart.StreetPhotos) { mutableState.value?.takeIf { it.failed }?.let { open(it.point) } }
+    }
+
     /** Shows the photos of the place at [point]; null closes them. */
     fun open(point: GeoPoint?) {
         if (point == null) return close()

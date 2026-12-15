@@ -499,9 +499,9 @@ class RoutePlanningTest {
         // Once: the sheet's line.
         assertEquals(1, compose.onAllNodes(hasText("Can't reach routing")).fetchSemanticsNodes().size)
         // Another missing part still shows under the panel.
-        missing = setOf(ServicePart.Routing, ServicePart.Search)
+        missing = setOf(ServicePart.Routing, ServicePart.Homeserver)
         compose.waitForIdle()
-        compose.onNodeWithText("Search is offline").assertIsDisplayed()
+        compose.onNodeWithText(ServicePart.Homeserver.missingText).assertIsDisplayed()
         assertEquals(1, compose.onAllNodes(hasText("Can't reach routing")).fetchSemanticsNodes().size)
     }
 

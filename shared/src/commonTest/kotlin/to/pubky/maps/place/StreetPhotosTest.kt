@@ -342,6 +342,33 @@ class StreetPhotosTest {
         }
 
     @Test
+    fun theMapsTryAgainAsksForTheOpenPlacesPhotosAgain() =
+        runTest {
+            val health = ServiceHealth()
+            var answer: StreetPhotosAnswer = StreetPhotosAnswer.Unreachable
+            var asked = 0
+            val controller =
+                StreetPhotosController({
+                    asked++
+                    answer
+                }, backgroundScope, health)
+            controller.open(place)
+            runCurrent()
+            answer = StreetPhotosAnswer.Found(listOf(photo))
+            health.tryAgain()
+            runCurrent()
+            assertEquals(2, asked)
+            assertEquals(listOf(photo), controller.state.value?.photos)
+            assertEquals(emptySet(), health.missing.value)
+            // Closed: nothing to ask again.
+            controller.close()
+            health.failed(ServicePart.StreetPhotos)
+            health.tryAgain()
+            runCurrent()
+            assertEquals(2, asked)
+        }
+
+    @Test
     fun theAnswersKeptAreThoseOfThePlacesOpenedLast() =
         runTest {
             val asked = ArrayList<GeoPoint>()

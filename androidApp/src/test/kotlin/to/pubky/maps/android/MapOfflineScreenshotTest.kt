@@ -135,6 +135,10 @@ class MapOfflineScreenshotTest {
     fun downloadingPhoneLight() = capture("map-offline-downloading-phone-light") { Map(RegionNotice.Downloading("zurich", "Zürich", 42)) }
 
     @Test
+    @Config(qualifiers = PHONE_DARK)
+    fun downloadingPhoneDark() = capture("map-offline-downloading-phone-dark") { Map(RegionNotice.Downloading("zurich", "Zürich", 42)) }
+
+    @Test
     @Config(qualifiers = PHONE_LIGHT)
     fun waitingWithoutAConnectionPhoneLight() =
         capture("map-offline-no-connection-phone-light") {

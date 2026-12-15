@@ -87,6 +87,16 @@ class StyleFallbackTest {
     }
 
     @Test
+    fun aMapThatCouldNotLoadIsAskedAgainWhenTheConnectionComesBack() {
+        val allFailed = StyleFallback(listOf(first, second)).failed(first.url).failed(second.url)
+        assertEquals(first, allFailed.retriedOnConnection(connected = true)?.current)
+        // Still without a connection: nothing to ask yet.
+        assertNull(allFailed.retriedOnConnection(connected = false))
+        // A map that draws is left as it is.
+        assertNull(StyleFallback(listOf(first, second)).failed(first.url).retriedOnConnection(connected = true))
+    }
+
+    @Test
     fun anEmptyListIsRejected() {
         assertFailsWith<IllegalArgumentException> { StyleFallback(emptyList()) }
     }

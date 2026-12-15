@@ -101,9 +101,9 @@ interface UpdatePlatform {
 /**
  * The in-app updater of the APK published on GitHub. It checks the signed feed of the build's channel
  * (at start at most once a day, and on request), offers a newer build (in a dialog after a check the
- * user asked for or one interrupted by "Install unknown apps"; after the daily check on the map, once
- * per version, see [UpdatesUiState.prompt], unless the user joined that check from a dialog and
- * cancelled it), keeps the signed feed of a found update so it stays
+ * user asked for or one interrupted by "Install unknown apps"; after the daily check in the map's
+ * notice chip until installed from there, see [UpdatesUiState.prompt], unless the user joined that
+ * check from a dialog and cancelled it), keeps the signed feed of a found update so it stays
  * ready after a restart (read again with [UpdateChecker.reread] at start, then confirmed by a check) and
  * while no server gives a valid answer ([UpdatesUiState.ready]), downloads it into the app's
  * cache, checks its size and SHA-256 against the signed feed and its package and versionCode, checks
@@ -243,7 +243,7 @@ class ApkUpdater(
                     val inDialog = answerInDialog && state.value.dialog == UpdateDialog.Checking
                     // A check the user asked for answers in a dialog when it found an update; one asked for
                     // in the dialog only while that dialog shows. The automatic one at start does not open a
-                    // dialog over the map: the map offers a version once, in a snackbar.
+                    // dialog over the map: the map offers it in its notice chip.
                     val answers = if (answerInDialog) inDialog else !automatic
                     val offer =
                         update?.takeIf { answers && answer is CheckResult.Available }?.let {

@@ -38,6 +38,7 @@ import to.pubky.maps.config.StorageChoice
 import to.pubky.maps.map.MapLayersUi
 import to.pubky.maps.map.MapScreen
 import to.pubky.maps.map.MapSearch
+import to.pubky.maps.map.UpdateNotice
 import to.pubky.maps.search.PinakesInfo
 import to.pubky.maps.search.SearchActions
 import to.pubky.maps.search.SearchState
@@ -128,6 +129,7 @@ class ScreenshotTest {
             onOpenSettings = {},
             updateReady = updateReady,
             missing = missing,
+            update = if (updateReady) UpdateNotice(onInstall = {}, onDismiss = {}) else null,
             search = MapSearch(SearchState(), recents = emptyList(), userLocation = null, actions = SearchActions()),
             layers = MapLayersUi(streetPhotos = false, onStreetPhotosChange = {}),
         ) { MapPlaceholder() }
@@ -419,6 +421,10 @@ class ScreenshotTest {
 
     @Test
     fun mapUpdateReadyTabletDark() = capture("map-update-ready", Device.Tablet, dark = true) { Map(updateReady = true) }
+
+    @Test
+    fun mapUpdateReadyLargeFontPhoneLight() =
+        capture("map-update-ready", Device.Phone, dark = false, largeFont = true) { Map(updateReady = true) }
 
     @Test
     fun settingsLargeFontPhoneLight() = capture("settings", Device.Phone, dark = false, largeFont = true) { Settings() }

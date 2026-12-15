@@ -503,6 +503,7 @@ private fun AppNavigation(
                 onClosePlace = { links?.linkedPlaces?.close() },
                 linkMessages = links?.linkedPlaces?.messages ?: emptyFlow(),
                 missing = missing,
+                onTryAgain = { account?.health?.tryAgain() },
                 search = search,
                 places = places,
                 openIn =

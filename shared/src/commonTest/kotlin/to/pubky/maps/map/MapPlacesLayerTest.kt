@@ -269,6 +269,28 @@ class MapPlacesLayerTest {
         }
 
     @Test
+    fun theMapsTryAgainAsksForTheLastViewAgain() =
+        runTest {
+            val data = AreaData().apply { down = true }
+            val health = ServiceHealth()
+            val layer = MapPlacesLayer(data, this, TestClock(), health = health)
+            // Nothing seen yet: nothing to ask.
+            health.failed(ServicePart.Pinakes)
+            health.tryAgain()
+            advanceUntilIdle()
+            assertEquals(0, data.asked.size)
+            layer.onCameraIdle(oldTown, zoom = 15.0)
+            advanceUntilIdle()
+            val askedBefore = data.asked.size
+            data.down = false
+            health.tryAgain()
+            advanceUntilIdle()
+            assertEquals(askedBefore + 1, data.asked.size)
+            assertEquals(emptySet<ServicePart>(), health.missing.value)
+            assertEquals(11, layer.state.value.places.size)
+        }
+
+    @Test
     fun withoutPinakesTheOfflineAreasKeptPlacesAreShown() =
         runTest {
             val data = AreaData().apply { down = true }

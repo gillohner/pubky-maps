@@ -71,6 +71,17 @@ class MapPlacesLayer(
     private var job: Job? = null
     private var asked: Asked? = null
 
+    /** The view the camera last stopped on, asked again by the map's Try again. */
+    private var lastView: Pair<GeoBox, Double>? = null
+
+    init {
+        health?.whenTriedAgain(ServicePart.Pinakes) {
+            val (view, zoom) = lastView ?: return@whenTriedAgain
+            asked = null
+            onCameraIdle(view, zoom)
+        }
+    }
+
     private data class Asked(
         val area: GeoBox,
         val zoom: Double,
@@ -83,6 +94,7 @@ class MapPlacesLayer(
         view: GeoBox,
         zoom: Double,
     ) {
+        lastView = view to zoom
         if (zoom < MIN_ZOOM) {
             _state.value = _state.value.copy(hidden = true)
             return

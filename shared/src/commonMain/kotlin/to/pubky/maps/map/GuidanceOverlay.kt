@@ -34,22 +34,14 @@ import to.pubky.maps.routing.GuidanceBanner
 import to.pubky.maps.routing.GuidanceBar
 import to.pubky.maps.routing.GuidanceUi
 import to.pubky.maps.routing.VoiceSwitch
-import to.pubky.maps.status.ServicePart
 import to.pubky.maps.ui.AppIcons
 import to.pubky.maps.ui.Motion
 import to.pubky.maps.ui.SidePanelMinWidth
-import to.pubky.maps.ui.Space
 import to.pubky.maps.ui.sidePanelWidth
 
 /**
- * The parts of the app the guidance screen names as missing: every one but routing, which the banner
- * itself says when a new route cannot be had ("No new route", "Can't reach routing").
- */
-internal fun missingWhileGuiding(missing: Set<ServicePart>): Set<ServicePart> = missing - ServicePart.Routing
-
-/**
  * The map while a route guides the user, as Google Maps' and CoMaps' navigation: the next step's
- * banner on top (the missing parts of the app named under it), the time left and **End** in a bar at
+ * banner on top ([notice], the one notice guidance has, under it), the time left and **End** in a bar at
  * the bottom, and over the bar the credits chip at the start and the round buttons at the end: the
  * voice's switch where the phone can speak, and over it **Re-centre** once the user moved the map.
  * No search bar, Layers or compass; nothing fades while the user looks around. On a wide screen the
@@ -64,9 +56,9 @@ internal fun missingWhileGuiding(missing: Set<ServicePart>): Set<ServicePart> = 
 internal fun GuidanceOverlay(
     guidance: GuidanceUi?,
     attribution: List<AttributionLink>,
-    missing: Set<ServicePart>,
     snackbarHostState: SnackbarHostState,
     onOpenMapData: () -> Unit,
+    notice: @Composable () -> Unit,
 ) {
     // What guidance last showed, for the banner and the bar while they leave.
     var kept by remember { mutableStateOf(guidance) }
@@ -89,10 +81,9 @@ internal fun GuidanceOverlay(
             enter = slideInVertically(Motion.spatial()) { -it } + fadeIn(Motion.effects()),
             exit = slideOutVertically(Motion.spatial()) { -it } + fadeOut(Motion.effectsFast()),
         ) {
-            Column(verticalArrangement = Arrangement.spacedBy(Space.sm)) {
+            Column {
                 GuidanceBanner(ui)
-                val parts = missingWhileGuiding(missing)
-                if (parts.isNotEmpty()) DegradedBanner(parts)
+                notice()
             }
         }
         AnimatedVisibility(

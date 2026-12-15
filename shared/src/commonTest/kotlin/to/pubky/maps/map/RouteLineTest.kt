@@ -5,7 +5,6 @@ import to.pubky.maps.routing.Directions
 import to.pubky.maps.routing.Route
 import to.pubky.maps.routing.RouteStatus
 import to.pubky.maps.routing.TravelMode
-import to.pubky.maps.status.ServicePart
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotEquals
@@ -62,15 +61,5 @@ class RouteLineTest {
         // No route, no line to stand.
         assertEquals(false, routeLineDrawn(null, null))
         assertEquals(false, routeLineDrawn(key, null))
-    }
-
-    @Test
-    fun guidanceLeavesAFailedRouteToItsBanner() {
-        assertEquals(emptySet(), missingWhileGuiding(setOf(ServicePart.Routing)))
-        assertEquals(
-            setOf(ServicePart.Homeserver, ServicePart.Search),
-            missingWhileGuiding(setOf(ServicePart.Homeserver, ServicePart.Routing, ServicePart.Search)),
-        )
-        assertEquals(emptySet(), missingWhileGuiding(emptySet()))
     }
 }

@@ -3,7 +3,9 @@ package to.pubky.maps.android
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PixelMap
@@ -34,7 +36,6 @@ import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import to.pubky.maps.config.ServerDefaults
 import to.pubky.maps.links.GeoPoint
-import to.pubky.maps.links.LinkProvider
 import to.pubky.maps.map.AreaPickerUi
 import to.pubky.maps.map.MapScreen
 import to.pubky.maps.map.MapSearch
@@ -73,7 +74,8 @@ class MapSurfacesContrastTest(
     val compose = createComposeRule()
 
     private val land = Color(landArgb)
-    private val note = "The map could not load. Check your connection."
+    private val note = "The map could not load"
+    private var mapUnavailable by mutableStateOf(true)
     private lateinit var density: Density
 
     private val recent = "kunsthaus"
@@ -101,7 +103,7 @@ class MapSurfacesContrastTest(
                             .mapStyles(darkTheme = true)
                             .first()
                             .attribution,
-                    mapUnavailable = true,
+                    mapUnavailable = mapUnavailable,
                     onRetryMap = {},
                     onMyLocation = {},
                     onOpenSettings = {},
@@ -163,9 +165,13 @@ class MapSurfacesContrastTest(
         val location = compose.onNodeWithContentDescription("Show my location").getUnclippedBoundsInRoot()
         val hint = compose.onNodeWithText("Search", useUnmergedTree = true).getUnclippedBoundsInRoot()
         val notice = compose.onNodeWithText(note, useUnmergedTree = true).getUnclippedBoundsInRoot()
-        val banner = compose.onNodeWithText(ServicePart.Homeserver.missingText, useUnmergedTree = true).getUnclippedBoundsInRoot()
         val map = screen.at(8.dp, compose.onRoot().getUnclippedBoundsInRoot().middleY())
         assertTrue("the sample of the map is its land ($map)", contrast(map, land) < 1.01f)
+        // The map that cannot load is the one chip; the missing part waits for it, then shows in its place.
+        compose.runOnUiThread { mapUnavailable = false }
+        compose.waitForIdle()
+        val chips = compose.onRoot().captureToImage().toPixelMap()
+        val banner = compose.onNodeWithText(ServicePart.Homeserver.missingText, useUnmergedTree = true).getUnclippedBoundsInRoot()
         val edges =
             mapOf(
                 // The round button from 4 dp inside its left edge, on the icon's line (the icon is
@@ -174,24 +180,20 @@ class MapSurfacesContrastTest(
                 // The search bar past its hint, up across its top edge (the bar is 56 dp, the hint in its
                 // middle) to the screen's top.
                 "search bar" to screen.edgeFrom(hint.right + 16.dp, hint.middleY(), 0, -1, 40.dp),
-                // The notice from its 16 dp start padding, leftward across its edge.
-                "'could not load' notice" to screen.edgeFrom(notice.left - 8.dp, notice.middleY(), -1, 0, 16.dp),
-                // The banner from just above its text, up across its 8 dp top padding and edge to 2 dp
-                // above it (its icon is before the text; the notice is 8 dp above).
-                "missing-service banner" to screen.edgeFrom(banner.left, banner.top - 2.dp, 0, -1, 8.dp),
+                // Each chip from 4 dp before its icon (18 dp, 8 dp before the text), leftward across its
+                // 12 dp start padding and its edge to 4 dp outside it.
+                "'could not load' chip" to screen.edgeFrom(notice.left - chipIconStart + 4.dp, notice.middleY(), -1, 0, 12.dp),
+                "missing-service chip" to chips.edgeFrom(banner.left - chipIconStart + 4.dp, banner.middleY(), -1, 0, 12.dp),
             )
         edges.forEach { (what, colour) -> assertStandsOut(what, colour) }
         // As in light, a notice is a step apart from the controls above it, here lighter.
         val control = screen.at(hint.right + 16.dp, hint.middleY())
-        val notices =
-            mapOf(
-                "'could not load' notice" to screen.at(notice.left - 8.dp, notice.middleY()),
-                "missing-service banner" to screen.at(banner.left - 4.dp, banner.middleY()),
-            )
-        notices.forEach { (what, colour) ->
-            assertTrue("the $what ($colour) is lighter than the controls ($control)", colour.luminance() > control.luminance())
-        }
+        val fill = chips.at(banner.left - chipIconStart - 4.dp, banner.middleY())
+        assertTrue("the missing-service chip ($fill) is lighter than the controls ($control)", fill.luminance() > control.luminance())
     }
+
+    /** From a chip's text back to the start of its icon: the 8 dp gap and the 18 dp icon (sp, at the normal font). */
+    private val chipIconStart = 26.dp
 
     @Test
     @Config(qualifiers = "w412dp-h915dp-night")

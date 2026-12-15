@@ -30,8 +30,6 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.asPaddingValues
-import androidx.compose.foundation.layout.consumeWindowInsets
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -52,15 +50,12 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.SideEffect
-import androidx.compose.runtime.Stable
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -71,15 +66,11 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.layout.Layout
-import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onGloballyPositioned
-import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalDensity
@@ -95,7 +86,6 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import to.pubky.maps.config.AttributionLink
 import to.pubky.maps.links.GeoPoint
-import to.pubky.maps.offline.regions.RegionNotice
 import to.pubky.maps.place.PlaceClock
 import to.pubky.maps.routing.GuidanceUi
 import to.pubky.maps.search.RecentSearch
@@ -108,7 +98,7 @@ import to.pubky.maps.search.SearchList
 import to.pubky.maps.search.SearchMode
 import to.pubky.maps.search.SearchReach
 import to.pubky.maps.search.SearchState
-import to.pubky.maps.search.SearchThisAreaButton
+import to.pubky.maps.search.SourceState
 import to.pubky.maps.search.categoryOnMap
 import to.pubky.maps.search.recentsFor
 import to.pubky.maps.search.statusLine
@@ -118,7 +108,6 @@ import to.pubky.maps.ui.Elevation
 import to.pubky.maps.ui.LocalTransitionScopes
 import to.pubky.maps.ui.MapSurfaces
 import to.pubky.maps.ui.Motion
-import to.pubky.maps.ui.NoteWithAction
 import to.pubky.maps.ui.RideFade
 import to.pubky.maps.ui.SEARCH_BAR_BOUNDS
 import to.pubky.maps.ui.SheetFrame
@@ -257,6 +246,10 @@ fun MapScreen(
     regions: MapRegionsUi? = null,
     /** Whether the Map data panel is open: the credits chip opens it, and so may the caller (the route sheet's More). */
     mapDataShown: MutableState<Boolean> = rememberSaveable { mutableStateOf(false) },
+    /** An update offered in the notice chip ("Update ready"); null while none is. */
+    update: UpdateNotice? = null,
+    /** The list of missing parts' Try again ([to.pubky.maps.status.ServiceHealth.tryAgain]). */
+    onTryAgain: () -> Unit = {},
     map: @Composable () -> Unit,
 ) {
     // Kept on rotation, as Google Maps keeps its Layers sheet open; closed when guidance, the area
@@ -268,6 +261,19 @@ fun MapScreen(
     var mapDataOpen by mapDataShown
     // The offline icon's sheet; closed, like the layers, when something else takes the map.
     var offlineOpen by rememberSaveable { mutableStateOf(false) }
+    // The list of missing parts the chip opens; over guidance too, as Map data.
+    var missingOpen by rememberSaveable { mutableStateOf(false) }
+    // A swipe on the missing-parts chip puts away the parts missing at that moment, until the app starts
+    // again; a part that comes back leaves the set, so it raises the chip again when it goes missing again.
+    var dismissedParts by rememberSaveable(saver = PartsSaver) { mutableStateOf(emptySet()) }
+    LaunchedEffect(missing) { dismissedParts = dismissedParts intersect missing }
+    // The missing parts the chip names; the open results say themselves when Pubky places do not answer.
+    val chipParts =
+        partsOnTheChip(
+            missing,
+            resultsSayPubkyPlaces =
+                search != null && search.state.mode != SearchMode.Idle && search.state.pinakes == SourceState.Unreachable,
+        )
     val mapTaken = guidance != null || areaPicker != null
     LaunchedEffect(mapTaken) {
         if (mapTaken) {
@@ -289,6 +295,9 @@ fun MapScreen(
     // The sheet says why the map is offline: once it is not (Offline mode turned off while online,
     // or the connection back), the sheet goes with the icon that opened it.
     LaunchedEffect(offline) { if (!offline) offlineOpen = false }
+    // Offline, no missing part is named and Try again cannot reach anything: the list goes with the chip.
+    // The area picker takes the whole map: the list goes, as the other sheets do.
+    LaunchedEffect(offline, areaPicker != null) { if (offline || areaPicker != null) missingOpen = false }
     val rules = chromeRules(rememberAssistiveService(), reducedMotion(), guidance = guidance != null)
     val faded = rememberFaded(chrome, rules)
     val shown = chromeShown(chrome.mapAlone, faded, chrome.turned)
@@ -312,12 +321,11 @@ fun MapScreen(
         // that opens brings them back, as Back does.
         val tapMayHide =
             rules.tapHides && mode == SearchMode.Idle && page == null && !mapTaken &&
-                startSearch == null && !layersOpen && !mapDataOpen && !offlineOpen
+                startSearch == null && !layersOpen && !mapDataOpen && !offlineOpen && !missingOpen
         SideEffect { chrome.tapMayHide = tapMayHide }
         LaunchedEffect(tapMayHide) { if (!tapMayHide) chrome.showControls() }
         SystemBack(enabled = chrome.mapAlone) { chrome.showControls() }
-        // The map unavailable notice and the degraded banner under the bar cover the map: the room
-        // starts under them (they are 0 dp tall when none shows).
+        // The notices under the bar cover the map: the room starts under them (0 dp tall when none shows).
         var bannersHeight by remember { mutableStateOf(0.dp) }
         val density = LocalDensity.current
         // The route panel of a place's directions takes the search bar's place: what is under the bar
@@ -330,6 +338,31 @@ fun MapScreen(
         var routeBarHeight by remember { mutableStateOf(0.dp) }
         val barHeight = if (routeBar != null && routeBarHeight > 0.dp) routeBarHeight else SearchBarHeight
         val underBar by animateDpAsState(barHeight + Space.sm, Motion.spatial(), label = "under the bar")
+        // The notices: one chip at a time, by priority (MapNotices.kt).
+        val notices =
+            shownNotices(
+                mapUnavailable = mapUnavailable,
+                offline = offline,
+                connected = controls.connected,
+                regions = regions != null,
+                region = regions?.notice,
+                searchThisArea = search != null && search.state.canSearchThisArea && page == null,
+                missing = chipParts,
+                dismissedParts = dismissedParts,
+                update = update != null,
+            )
+        val noticeActions =
+            NoticeActions(
+                onRetryMap = onRetryMap,
+                onOpenOfflineMaps = regions?.onOpenOfflineMaps ?: {},
+                onRegionTap = regions?.onNoticeTap ?: {},
+                onDismissRegion = regions?.onDismissNotice ?: {},
+                onSearchThisArea = search?.actions?.onSearchThisArea ?: {},
+                onOpenMissing = { missingOpen = true },
+                onDismissMissing = { dismissedParts = dismissedParts + chipParts },
+                onInstallUpdate = update?.onInstall ?: {},
+                onDismissUpdate = update?.onDismiss ?: {},
+            )
         val roomTop = uncoveredMapTop(WindowInsets.safeDrawing.asPaddingValues().calculateTopPadding(), bannersHeight, barHeight)
         // The phone sheet's room is known only once the sheet is placed (it reports it then).
         val panelRoom =
@@ -349,12 +382,8 @@ fun MapScreen(
         // not the stop: a short place page's top stop ends low on the screen, under the notices. In the
         // root's pixels; the sheet's is infinite while no sheet is there.
         var sheetTop by remember { mutableFloatStateOf(Float.POSITIVE_INFINITY) }
-        var unavailableTop by remember { mutableFloatStateOf(0f) }
-        var bannerTop by remember { mutableFloatStateOf(0f) }
         var chipTop by remember { mutableFloatStateOf(0f) }
         var pillTop by remember { mutableFloatStateOf(0f) }
-        val unavailableCovered by remember { derivedStateOf { sheetTop.isFinite() && sheetTop <= unavailableTop } }
-        val bannerCovered by remember { derivedStateOf { sheetTop.isFinite() && sheetTop <= bannerTop } }
         val chipCovered by remember { derivedStateOf { sheetTop.isFinite() && sheetTop <= chipTop } }
         val pillCovered by remember { derivedStateOf { sheetTop.isFinite() && sheetTop <= pillTop } }
         // Given only to the sheet that stays: one that fades out after its state is gone is laid out once
@@ -381,7 +410,8 @@ fun MapScreen(
         // On a sheet the column rides without Layers: its panel does not open over a sheet.
         val ridingButtons = MapButtons(shown, controls, zoomShown, onMyLocation, layers = null, onOpenLayers = {})
         // Under the open Map data panel nothing else is in TalkBack's reach, as under a modal sheet.
-        Box(Modifier.fillMaxSize().then(if (mapDataOpen) Modifier.clearAndSetSemantics {} else Modifier)) {
+        // The list of missing parts covers guidance too: nothing under it is in TalkBack's reach.
+        Box(Modifier.fillMaxSize().then(if (mapDataOpen || missingOpen) Modifier.clearAndSetSemantics {} else Modifier)) {
             if (areaPicker != null) {
                 AreaPickerOverlay(areaPicker, attribution, onOpenMapData = openMapData)
             } else {
@@ -446,7 +476,7 @@ fun MapScreen(
                                 .fillMaxSize()
                                 // Under an open panel the controls are out of TalkBack's reach, as under a modal sheet.
                                 .then(
-                                    if (layersShown || offlineShown || mapDataOpen || pageOverMap) {
+                                    if (layersShown || offlineShown || mapDataOpen || missingOpen || pageOverMap) {
                                         Modifier.clearAndSetSemantics {}
                                     } else {
                                         Modifier
@@ -539,73 +569,42 @@ fun MapScreen(
                                 )
                             }
                             val panelShown = searchPanel || pagePanel
-                            Column(
+                            // The notices at the top centre of the map: under the bar, beside a wide screen's panel.
+                            Box(
                                 modifier =
                                     Modifier
-                                        .align(if (panelShown) Alignment.TopEnd else Alignment.TopCenter)
+                                        .align(Alignment.TopStart)
+                                        .fillMaxWidth()
                                         .padding(top = underBar)
-                                        .padding(start = if (panelShown) panelWidth + MapControlMargin else 0.dp)
-                                        .widthIn(max = 480.dp)
-                                        .onSizeChanged { bannersHeight = with(density) { it.height.toDp() } },
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.spacedBy(Space.sm),
+                                        .padding(start = if (panelShown) panelWidth + MapControlMargin else 0.dp),
+                                contentAlignment = Alignment.TopCenter,
                             ) {
-                                if (mapUnavailable) {
-                                    FadingControl(shown.urgentNotice) {
-                                        MapUnavailableNotice(
-                                            onRetry = onRetryMap,
-                                            modifier =
-                                                Modifier.underSheet(unavailableCovered) {
-                                                    unavailableTop =
-                                                        it
-                                                },
-                                        )
-                                    }
-                                }
-                                // "The map could not load" already says why the map is blank: the two never show together.
-                                regions?.notice?.takeUnless { mapUnavailable && it == RegionNotice.NoMap }?.let { notice ->
-                                    // "No map of this area" says why the map is blank, as "The map could not load": it
-                                    // stays in the map alone. The download chip fades with the buttons. A sheet raised
-                                    // over it covers it: TalkBack does not reach it there either.
-                                    FadingControl(if (notice == RegionNotice.NoMap) shown.urgentNotice else shown.notice) {
-                                        RegionNoticeChip(
-                                            notice,
-                                            onTap = regions.onNoticeTap,
-                                            onDismiss = regions.onDismissNotice,
-                                            modifier = Modifier.underSheet(chipCovered) { chipTop = it },
-                                        )
-                                    }
-                                }
-                                // In Offline mode or without a connection the offline icon says it once: no list of missing parts.
-                                // A route that fails says so in the route sheet, and only there.
-                                val missingParts = if (routeBar != null) missing - ServicePart.Routing else missing
-                                if (missingParts.isNotEmpty() && !offline) {
-                                    FadingControl(shown.notice) {
-                                        DegradedBanner(missingParts, Modifier.underSheet(bannerCovered) { bannerTop = it })
-                                    }
-                                }
-                            }
-                            // Under the bar and the notices, in the middle of the map left in view (beside a wide
-                            // screen's panel); not over a place's card or page, which are about one place.
-                            if (search != null && search.state.canSearchThisArea && page == null) {
-                                SearchThisAreaButton(
-                                    onClick = search.actions.onSearchThisArea,
+                                Column(
                                     modifier =
                                         Modifier
-                                            .align(Alignment.TopCenter)
-                                            .padding(start = if (searchPanel) panelWidth + MapControlMargin else 0.dp)
-                                            .padding(
-                                                top =
-                                                    SearchBarHeight + Space.sm +
-                                                        if (bannersHeight >
-                                                            0.dp
-                                                        ) {
-                                                            bannersHeight + Space.sm
-                                                        } else {
-                                                            0.dp
-                                                        },
-                                            ).underSheet(pillCovered) { pillTop = it },
-                                )
+                                            .widthIn(max = 480.dp)
+                                            .onSizeChanged { bannersHeight = with(density) { it.height.toDp() } },
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                ) {
+                                    // The one chip: the notice of the highest priority, with "Search this area" under a
+                                    // priority 1 one. A priority 1 chip says why the map is blank: it stays in the map
+                                    // alone. A sheet raised over a chip covers it: TalkBack does not reach it there either.
+                                    FadingControl(if (notices.chip?.priority == 1) shown.urgentNotice else shown.notice) {
+                                        NoticePlace(
+                                            notices.chip,
+                                            noticeActions,
+                                            Modifier.underSheet(chipCovered) { chipTop = it },
+                                        )
+                                    }
+                                    FadingControl(shown.notice) {
+                                        NoticePlace(
+                                            MapNotice.SearchThisArea.takeIf { notices.searchThisAreaUnder },
+                                            noticeActions,
+                                            Modifier.underSheet(pillCovered) { pillTop = it },
+                                            gapAbove = Space.sm,
+                                        )
+                                    }
+                                }
                             }
                             // The one panel beside the map of a wide screen: search, its results and the place's
                             // page change inside it. As high as its content, at most down to the screen's margin
@@ -669,7 +668,7 @@ fun MapScreen(
                                         snackbarHostState = snackbarHostState,
                                         creditsStart = if (pagePanel || searchPanel) panelWidth + MapControlMargin else 0.dp,
                                         // The open layers panel shows them over itself, where they are seen and TalkBack reaches them.
-                                        snackbars = !layersShown && !mapDataOpen,
+                                        snackbars = !layersShown && !mapDataOpen && !missingOpen,
                                     )
                                 }
                             }
@@ -819,11 +818,25 @@ fun MapScreen(
                 if (guidance != null) SideEffect { report(null) }
             }
             // Over the map alone: the banner and the bar slide in when a route starts guiding, and out when it ends.
-            if (areaPicker == null) GuidanceOverlay(guidance, attribution, missing, snackbarHostState, onOpenMapData = openMapData)
+            if (areaPicker == null) {
+                // Under the banner, the one notice guidance has: what is missing (a route that fails says so in the banner).
+                val guidanceNotice = guidanceNotice(offline, chipParts, dismissedParts)
+                GuidanceOverlay(guidance, attribution, snackbarHostState, onOpenMapData = openMapData) {
+                    NoticePlace(guidanceNotice, noticeActions, gapAbove = Space.sm)
+                }
+            }
         }
-        if (mapDataOpen) SystemBack { mapDataOpen = false }
         // Guidance and the place sheet keep their own snackbar host in sight: one host at a time.
         val ownHost = guidance != null || (page != null && !wide && areaPicker == null)
+        if (missingOpen) SystemBack { missingOpen = false }
+        MissingServicesPanel(
+            visible = missingOpen,
+            parts = chipParts,
+            onTryAgain = onTryAgain,
+            onClose = { missingOpen = false },
+            snackbars = { if (!ownHost) PanelSnackbars(snackbarHostState) },
+        )
+        if (mapDataOpen) SystemBack { mapDataOpen = false }
         MapDataPanel(
             visible = mapDataOpen,
             ui = dataUi,
@@ -1240,41 +1253,6 @@ private fun ZoomButtons(
             IconButton(onClick = onZoomIn, enabled = enabled) { Icon(AppIcons.Add, contentDescription = "Zoom in") }
             IconButton(onClick = onZoomOut, enabled = enabled) { Icon(AppIcons.Remove, contentDescription = "Zoom out") }
         }
-    }
-}
-
-/**
- * Says that no map style could load, with Retry beside the text when the text fits on one line beside
- * it (a tablet at the normal font), else under it at the end: beside a wrapped text, 'connection.'
- * would go alone on a second line on a phone, and at 200 % font the text would get three lines of two
- * words. See [NoteWithAction].
- */
-@Composable
-private fun MapUnavailableNotice(
-    onRetry: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    Surface(
-        modifier = modifier,
-        shape = MaterialTheme.shapes.large,
-        color = MapSurfaces.notice,
-        border = MapSurfaces.edge,
-        shadowElevation = Elevation.raised,
-    ) {
-        NoteWithAction(
-            note = {
-                // The end padding keeps the text 16 dp from the notice's end edge, as from its start, when
-                // it takes the whole width; beside Retry it is the gap between them. The same padding
-                // above and below keeps the text centred on Retry's line when they share one.
-                Text(
-                    text = "The map could not load. Check your connection.",
-                    style = MaterialTheme.typography.bodyMedium,
-                    modifier = Modifier.padding(top = Space.sm, bottom = Space.sm, end = Space.sm),
-                )
-            },
-            action = { TextButton(onClick = onRetry) { Text("Retry") } },
-            modifier = Modifier.padding(start = Space.lg, end = Space.sm, top = Space.xs, bottom = Space.xs),
-        )
     }
 }
 
