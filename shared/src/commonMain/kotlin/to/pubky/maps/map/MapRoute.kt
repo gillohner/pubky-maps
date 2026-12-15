@@ -35,6 +35,7 @@ import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
@@ -295,6 +296,9 @@ fun MapRoute(
         )
     // Saved, so a trip to Settings does not start again from a style that already failed.
     var fallbackIndex by rememberSaveable(sources) { mutableIntStateOf(0) }
+    // An automatic try of the list (MapRetry) runs under "The map could not load" until a style
+    // loads: the blank map keeps saying why, and Retry stays where the user's finger may be.
+    var autoTrying by rememberSaveable(sources) { mutableStateOf(false) }
     val fallback = StyleFallback(sources, fallbackIndex)
     val locationState = rememberLocationState(provider = rememberDefaultLocationProvider())
     // A point of interest or Pubky place tapped on the map, or a pin dropped by a long-press; kept on rotation.
@@ -496,7 +500,24 @@ fun MapRoute(
                 if (loadState is StyleLoadState.Failed && style is BaseStyle.Uri) {
                     fallbackIndex = StyleFallback(sources, fallbackIndex).failed(style.uri).index
                 }
+                if (loadState is StyleLoadState.Ready && style is BaseStyle.Uri) autoTrying = false
             }
+    }
+    // Once every style failed, the list starts again by itself while the map is on screen and the
+    // phone has a connection (MapRetry): a map opened before the phone had a signal draws once it
+    // has one, without a tap on Retry. With regions the list itself changes with the connection.
+    val connectedNow by rememberUpdatedState(connected)
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    LaunchedEffect(sources, lifecycle) {
+        retryUnavailableMap(
+            unavailable = snapshotFlow { StyleFallback(sources, fallbackIndex).allFailed },
+            connected = snapshotFlow { connectedNow },
+            started = lifecycle.currentStateFlow.map { it.isAtLeast(Lifecycle.State.STARTED) },
+            retry = {
+                autoTrying = true
+                fallbackIndex = StyleFallback(sources, fallbackIndex).retry().index
+            },
+        )
     }
 
     // The first whole view of the map, for the start time (once per map: Android takes the first
@@ -1050,8 +1071,11 @@ fun MapRoute(
     MapScreen(
         regions = regionsUi,
         attribution = mapCredits,
-        mapUnavailable = fallback.allFailed,
-        onRetryMap = { fallbackIndex = fallback.retry().index },
+        mapUnavailable = fallback.allFailed || autoTrying,
+        onRetryMap = {
+            autoTrying = false
+            fallbackIndex = fallback.retry().index
+        },
         onMyLocation = myLocation,
         onOpenSettings = onOpenSettings,
         updateReady = updateReady,

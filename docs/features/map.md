@@ -232,6 +232,19 @@ on a short screen (a phone in landscape, the largest font) its rows scroll under
 The results, the route sheet and guidance show no credits of their own; the route sheet's **More**
 opens Map data too. A search page that covers the whole map names its results' sources under them.
 
+## When the map cannot load
+
+The map tries the styles of its list in order (Settings → Map → map styles). When every one of them
+fails, the map is blank and shows "The map could not load. Check your connection." with **Retry**.
+
+- You do not have to tap Retry: the map tries the list again by itself, after 2 s, 5 s, 15 s and
+  30 s, then once a minute, until a style loads. A map opened before the phone had a signal draws
+  once it has one. The notice stays while it tries.
+- It tries only while the map is on screen and the phone has a connection. When the connection
+  comes back, or you come back to the map from another page or app, the next try is 2 s later.
+- With downloaded regions, a phone without a connection draws them instead (see
+  [Offline maps](offline.md#the-maps-style-without-a-network)).
+
 ## The status line
 
 When a service is missing because every server of its list failed, the map names it in a line at
@@ -254,7 +267,8 @@ Paths are under `shared/src/commonMain/kotlin/to/pubky/maps/`.
 - `map/MapPoiDensity.kt`, `map/PoiDensity.kt`: point-of-interest zooms per style.
 - `map/MapPlacesLayer.kt`, `map/MapPubkyPois.kt`, `map/StyleIcons.kt`: Pubky places and highlights.
 - `map/MapTap.kt`: which place a tap opens.
-- `map/MapLayers.kt`, `map/StyleFallback.kt`: layers panel, style list fallback.
+- `map/MapLayers.kt`, `map/StyleFallback.kt`, `map/MapRetry.kt`: layers panel, style list fallback,
+  the list tried again by itself.
 
 ## Decisions
 
