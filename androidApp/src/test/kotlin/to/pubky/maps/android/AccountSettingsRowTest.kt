@@ -66,7 +66,7 @@ class AccountSettingsRowTest {
     @Test
     fun offlineSignedInRowSaysTheHomeserverIsUnreachable() {
         showAtLargeFont(AccountState.SignedIn(user, cached, Connection.Offline))
-        assertShownWhole("Ada Lovelace", "pubky8pin…5ewo · homeserver unreachable")
+        assertShownWhole("Ada Lovelace", "8pin…5ewo · homeserver unreachable")
     }
 
     @Test

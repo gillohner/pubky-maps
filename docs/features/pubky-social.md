@@ -63,8 +63,11 @@ See [Architecture](../architecture.md#the-rust-core) for how the Rust core does 
 ## The Account page
 
 The Account page shows your Profile name, Tags and Bookmarks. They are kept on the phone, so they
-stay readable offline. A Tag or Bookmark row opens its place on the map, as a row of the Bookmarks
-page does. A row's place and Tag take up to two lines each before they end in "…".
+stay readable offline. Under the name, and wherever the app shows a person without a Profile name
+(the Settings account row, who wrote a Post or Tag on a place page), it shows the pubky shortened to
+its first and last four characters, `8pin…mfye`, without a `pubky` prefix. A Tag or Bookmark row
+opens its place on the map, as a row of the Bookmarks page does. A row's place and Tag take up to
+two lines each before they end in "…".
 
 On a screen wider than 720 dp (a tablet, a phone in landscape) the page is a 720 dp column in the
 middle, its bar too: the back arrow sits over the text's start and Refresh ends where the rows do.
