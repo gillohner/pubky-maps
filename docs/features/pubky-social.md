@@ -67,7 +67,8 @@ stay readable offline. Under the name, and wherever the app shows a person witho
 (the Settings account row, who wrote a Post or Tag on a place page), it shows the pubky shortened to
 its first and last four characters, `8pin…mfye`, without a `pubky` prefix. A Tag or Bookmark row
 opens its place on the map, as a row of the Bookmarks page does. A row's place and Tag take up to
-two lines each before they end in "…".
+two lines each before they end in "…". "Your tags" and "Your bookmarks" are the list pages' group
+titles, with no line between them and the name.
 
 On a screen wider than 720 dp (a tablet, a phone in landscape) the page is a 720 dp column in the
 middle, its bar too: the back arrow sits over the text's start and Refresh ends where the rows do.
@@ -204,7 +205,14 @@ The **Bookmarks** screen opens from the search page.
 - It has one **Bookmarked places** row (how many, how many not sent yet) above the collections, as
   pubky.app's collections page has its Bookmarks card first. So a long run of Bookmarks never pushes
   the collections away.
-- The row opens the Bookmarked places as their own page.
+- The row opens the Bookmarked places as their own page. It and each collection end in a chevron;
+  without Bookmarks the row only says how to make one, without a chevron or a tap.
+- A page says once where its rows are kept, at its top: a badge and a sentence ("Kept on your
+  homeserver, not public."), when more than half of its rows are kept there. Only a row kept
+  elsewhere carries its own badge, and only a row not sent yet its clock and "Not sent yet"
+  (`pageKept` in `write/SavedScreen.kt`). Where no place holds most rows (one public collection and
+  one on the phone), each row keeps its badge. A collection's own page shows its badge once, under
+  its description.
 - A collection opens as its own page with all of its description and its places. Back returns to
   Bookmarks.
 - The screen shows each place's summary under its name, also for the places in collections. Two

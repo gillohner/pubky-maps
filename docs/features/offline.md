@@ -136,7 +136,8 @@ From top to bottom:
 3. **All regions**: the continents. A tap opens a page of its countries, and a country with parts a
    page of its parts. A page with regions left to download has **Download all · 3 regions · 1.2 GB**
    in its menu.
-4. **Custom area**, "Frame a small area on the map (up to 50 MB)", which opens the area picker.
+4. **Custom area**, "Frame a small area on the map (up to 50 MB)", which opens the area picker. It
+   ends in nothing: it opens the map, not a page.
 
 The search icon in the bar searches every region by name: each word you type must start a word of
 the name, without regard to accents or case ("thu" finds Thüringen, "ba wu" Baden-Württemberg). A result
@@ -258,18 +259,33 @@ each time the picker opens, on the volume of the map database.
 
 ### The list of areas
 
-The areas are listed under **Custom areas** on Offline maps.
+The areas are listed under **Custom areas** on Offline maps. An area's row is a region's row: two
+lines, one control at its end, and the share of a download shown once, as the ring
+(`OfflineMapsScreen.kt`). MapLibre does not know an area's whole size ahead, so a download names
+what it has fetched so far.
 
-- Each area shows its progress and what it takes on the phone, also while its download is paused
-  or stopped ("Paused · 64% · 9.1 MB"); a paused update names no size. Progress shows at most 99 %
-  until the area reads "Ready".
+| State | Line | At the end | A tap on the row |
+| --- | --- | --- | --- |
+| Downloading | "6.3 MB so far"; "Trying again:" and the reason while a server fails | The ring with the share done and Pause in it | Menu: Pause, Cancel download |
+| Updating | "Updating · 6.3 MB so far" | The ring with Pause in it | Menu: Pause, Show on map, Delete |
+| Paused | "Paused · 9.1 MB so far" | The ring, grey, with Resume in it | Menu: Resume, Cancel download |
+| Update paused | "Update paused: parts may be missing offline" | The ring, grey and empty, with Resume in it | Menu: Resume, Show on map, Delete |
+| Ready | "18.4 MB · December 2026" (the month of its last update that fetched tiles, else of its download) | Menu: Show on map, Delete | Shows it on the map |
+| Stopped at the limit | "Stopped at 50.2 MB: too large for one download", in red | Menu: Show on map, Delete | Shows it on the map |
+
+- Progress stays at most 99 % until the area is Ready. The ring follows a new share with the
+  effects spring instead of stepping (`RegionViews.kt`'s `ProgressRing`, the regions' ring too).
 - A download that was paused, or that was running when the app was closed, resumes from where it
-  stopped. Its bar stays where it stopped. A paused update shows no bar, as MapLibre may count it
+  stopped, its ring where it stopped. A paused update's ring is empty: MapLibre may count it
   complete.
-- Tapping an area goes back to the map and frames the area, under the search bar and above the
-  map's credits, or above a track's sheet when a track is open. Search and an open place close. TalkBack names the tap "Show on map". An area whose
-  bounds MapLibre lost takes no tap.
-- An area can be deleted.
+- **Show on map** goes back to the map and frames the area, under the search bar and above the
+  map's credits, or above a track's sheet when a track is open. Search and an open place close.
+  TalkBack names the tap "Show on map". An area whose bounds MapLibre lost has no Show on map: a tap
+  on its row opens its menu.
+- **Cancel download** drops a first download without asking. **Delete** asks first; an update is
+  deleted, not cancelled, as it would take the area with it.
+- With TalkBack a row says its name, its state ("Downloading", "On this phone") and its line, and
+  the ring its action with the area's name ("Pause the download of Bern").
 
 ### Keeping areas up to date
 

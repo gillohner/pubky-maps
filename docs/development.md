@@ -456,7 +456,7 @@ artifact `frame-timing-api35`.
 - **Gate.** A path's P99 is at most 32 ms (two frames of a 60 Hz screen) plus its baseline's P99
   spread, the spread counting for 4 ms at most. A path whose baseline P99 is already over 32 ms must
   instead not get worse at P90 by more than 30 % of the baseline, nor at P99 if its baseline P99 is
-  steady (a spread of at most 15 % of it, today `mapPan` and `placeSheet`) and the path drew at least
+  steady (a spread of at most 15 % of it, today `mapPan`, `placeSheet` and `settingsLists`) and the path drew at least
   300 frames in this run or in the baseline's runs (both draw about 480 to 850); else its P99 is
   reported. The baseline's count keeps P99 gated when a slowdown also costs the path frames (its
   animations last a set time, so slower frames are fewer). On CI's emulator every path is

@@ -5,20 +5,56 @@ opens in, the theme, offline maps, and information about the app.
 
 ## What you can do
 
-| Setting | What it does | Details |
-| --- | --- | --- |
-| Account | Sign in with Pubky Ring or Pubky Passport, see your Profile, Tags and Bookmarks, sign out | [Pubky social](pubky-social.md#the-account-page) |
-| Server lists | Add, remove, reorder and reset the servers of each service | [Server lists](#server-lists) |
-| What is stored online | Choose where Bookmarks, Collections and photo locations go | [Privacy](privacy.md#what-is-stored-online) |
-| Privacy → Clear search history | Delete recent searches | [Search](search.md#recent-searches) |
-| Open in other apps | Choose which apps the Open in menu lists | [Open in other apps](#open-in-other-apps) |
-| Map → Theme | Same as the phone, Light or Dark | [Map](#map) |
-| Map → Zoom buttons | Zoom in and out buttons on the map, off by default | [Map](#map) |
-| Offline maps | Download and manage regions and custom areas | [Offline maps](offline.md) |
-| Notes waiting | Map notes not sent yet (shown only while some wait) | [Report a map problem](map-notes.md#notes-waiting-in-settings) |
-| About | Version, updates, licence, source code, open-source licences | [About](#about) |
-| Experimental | Typed posts (experimental), off by default, and the Experimental Nexus server list | [Typed posts](typed-posts.md) |
-| Map data | The credits of every map source | [Data sources](../data-sources.md) |
+Settings has five groups. Each row has an icon, a title and one line under it, and its end says
+what a tap does: a chevron opens a page, `open_in_new` opens a link in the browser, a switch flips,
+and a row without an end opens a dialog (its line shows the current choice) or only informs.
+
+| Group | Row | What it does | Details |
+| --- | --- | --- | --- |
+| Account | Your name, or **Sign in with Pubky Ring** | Sign in with Pubky Ring or Pubky Passport, see your Profile, Tags and Bookmarks, sign out | [Pubky social](pubky-social.md#the-account-page) |
+| Map | Theme | Same as the phone, Light or Dark (a dialog) | [Map](#map) |
+| Map | Zoom buttons | Zoom in and out buttons on the map, off by default (a switch) | [Map](#map) |
+| Map | Offline maps | Download and manage regions and custom areas | [Offline maps](offline.md) |
+| Map | Open in other apps | Choose which apps the Open in menu lists | [Open in other apps](#open-in-other-apps) |
+| Map | Map data | Opens the map's own **Map data** sheet over Settings, with the credits of every server list and **Report a map error** | [Map](map.md#controls), [Data sources](../data-sources.md) |
+| Privacy | What is stored online | Choose where Bookmarks, Collections and photo locations go | [Privacy](privacy.md#what-is-stored-online) |
+| Privacy | Clear search history | Delete recent searches (asks first). With none, the row only says so | [Search](search.md#recent-searches) |
+| Privacy | Notes waiting | Map notes not sent yet (shown only while some wait) | [Report a map problem](map-notes.md#notes-waiting-in-settings) |
+| Servers | Server lists | Add, remove, reorder and reset the servers of each service | [Server lists](#server-lists) |
+| Servers | Experimental | Typed posts (experimental), off by default, and the Experimental Nexus server list | [Typed posts](typed-posts.md) |
+| About | Pubky Maps, Check for updates, Check automatically, Licence, Source code, Open-source licences | Version, updates, licence, source code, open-source licences | [About](#about) |
+
+An update ready to install shows as a card above the groups, with **Install**.
+
+### The rows
+
+Settings and its pages, Offline maps, Bookmarks, Account and the write pages are made of the same
+parts (`ui/ListParts.kt`):
+
+- **The row** (`ListRow`): a 24 dp icon in `onSurfaceVariant`, the title in `bodyLarge`, one line in
+  `bodyMedium`, 16 dp padding, the text starting at 56 dp. Only the signed-in Account row has its
+  40 dp avatar in the icon's place, so its text starts at 72 dp. A page that lists one kind of thing
+  (the regions, the servers of a list, the apps, a collection's places) has no icons, or the kind's
+  icon on every row. The end is one of the four above; the chevron and the link mark are not read
+  by TalkBack, the row's action is ("Double-tap to open", "Double-tap to open in the browser"). A
+  switch row is one switch with its state; a row that only informs is read as one text and takes no
+  tap.
+- **The group title** (`SectionHeader`): `titleSmall` in `primary`, 24 dp over it and 8 dp under it,
+  a heading for TalkBack.
+- **The intro paragraph** (`PageIntro`): `bodyMedium` in `onSurfaceVariant`, for what explains a page
+  or stands in for an empty list.
+- **The badge** (`Badge`): `labelMedium` on `secondaryContainer` ("Synonym", "Private", "On this
+  phone"), or on `tertiaryContainer` for "Public", with an icon for where something is kept.
+- **The radio row** (`RadioRow`): the button, a `bodyLarge` title and an optional line, 12 dp above
+  and below; Theme, a kind of data's place and a new collection's place use it.
+
+### Moving between screens
+
+A screen opened from another (Settings and its pages, Offline maps, Bookmarks, Account, the write
+pages) slides in from the end by a tenth of the width and fades in, while the screen it leaves
+fades out; Back is the reverse (`ui/ScreenTransitions.kt`, about 300 ms). The end is the right on a
+phone that reads from the left and the left on one that reads from the right. With Android's
+"Remove animations", the next screen is there at once.
 
 On a screen wider than 720 dp (a tablet, a phone in landscape) Settings and each of its pages are a
 720 dp column in the middle, the bar too: the back arrow sits over the rows' start and the title
@@ -171,6 +207,8 @@ Paths are under `shared/src/commonMain/kotlin/to/pubky/maps/`.
 - `settings/SettingsScreen.kt`, `settings/ServersScreen.kt`, `settings/ServerListScreen.kt`,
   `settings/AddServerScreen.kt`, `settings/StoredOnlineScreen.kt`, `settings/OpenInAppsScreen.kt`,
   `settings/ExperimentalScreen.kt`.
+- `ui/ListParts.kt` (the rows, group titles, intro paragraphs, badges and radio rows of every list
+  page), `ui/ScreenTransitions.kt` (how one screen gives way to the next).
 - `config/ServerDefaults.kt`, `config/ServerUrl.kt`, `config/SynonymHosts.kt`.
 - `config/ServerCheck.kt` (asking an address before it is added), `search/PinakesInfo.kt` (Pinakes'
   `/v1/info`), `search/PinakesCardShapes.kt` (the list's servers in another card shape, left out).
