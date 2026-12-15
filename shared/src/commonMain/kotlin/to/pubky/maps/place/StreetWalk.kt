@@ -31,11 +31,15 @@ import kotlin.time.Duration.Companion.seconds
 
 /** The photos street view walks through: one photo by its id, and the photos around a point. */
 interface StreetWalkSource {
-    /** The photo [id] with its sequence's steps; answered with null when no server holds it. */
+    /** The photo [id] with its sequence's steps; answered with null when the first server that answers does not hold it. */
     suspend fun photo(id: String): SourceAnswer<StreetPhoto?>
 
-    /** The photos within [JUNCTION_RADIUS_M] of [point], of every sequence. */
-    suspend fun around(point: GeoPoint): SourceAnswer<List<StreetPhoto>>
+    /** The photos within [radiusM] of [point]: of every sequence, or only of [sequence]. */
+    suspend fun around(
+        point: GeoPoint,
+        radiusM: Double = JUNCTION_RADIUS_M,
+        sequence: String? = null,
+    ): SourceAnswer<List<StreetPhoto>>
 }
 
 /**
@@ -57,8 +61,11 @@ class HttpStreetWalk(
             }
         }
 
-    override suspend fun around(point: GeoPoint): SourceAnswer<List<StreetPhoto>> =
-        ask { server -> ask(panoramaxAroundUrl(server, point), server) }
+    override suspend fun around(
+        point: GeoPoint,
+        radiusM: Double,
+        sequence: String?,
+    ): SourceAnswer<List<StreetPhoto>> = ask { server -> ask(panoramaxAroundUrl(server, point, radiusM, sequence), server) }
 
     private suspend fun <T> ask(block: suspend (String) -> T): SourceAnswer<T> = fallback.first(servers(), block)
 
@@ -87,18 +94,24 @@ fun panoramaxPhotoUrl(
             parameters.append("ids", id)
         }.buildString()
 
-/** Panoramax' search for the photos in a box [JUNCTION_RADIUS_M] around [point] (its search by distance needs a place to look at). */
+/**
+ * Panoramax' search for the photos in a box [radiusM] each way around [point] (its search by distance
+ * needs a place to look at), only of [sequence] when given.
+ */
 fun panoramaxAroundUrl(
     server: String,
     point: GeoPoint,
+    radiusM: Double = JUNCTION_RADIUS_M,
+    sequence: String? = null,
 ): String {
-    val dLat = JUNCTION_RADIUS_M / METRES_PER_DEGREE
+    val dLat = radiusM / METRES_PER_DEGREE
     val dLon = dLat / cos(point.lat * PI / 180).coerceAtLeast(0.01)
     val box = listOf(point.lon - dLon, point.lat - dLat, point.lon + dLon, point.lat + dLat).joinToString(",") { it.roundTo(6) }
     return URLBuilder(server)
         .apply {
             appendPathSegments("api", "search")
             parameters.append("bbox", box)
+            sequence?.let { parameters.append("collections", it) }
             parameters.append("limit", "$AROUND_ASKED")
         }.buildString()
 }
@@ -185,8 +198,8 @@ class StreetWalk(
     private val mutableState = MutableStateFlow<StreetWalkState?>(null)
     val state: StateFlow<StreetWalkState?> = mutableState.asStateFlow()
 
-    /** Hands a picture's address to the image loader ahead of a step; set by the screen. */
-    var preloadImage: (String) -> Unit = {}
+    /** Hands a picture's address to the image loader ahead of a step; the screen's while it shows ([attach]). */
+    private var preloadImage: (String) -> Unit = {}
 
     /** Where the user looks, in degrees from north: kept across steps, a trip to another app and a turn of the phone. */
     var yaw: Double = 0.0
@@ -200,6 +213,9 @@ class StreetWalk(
     /** The photos being asked for ahead, so each is asked once. */
     private val asking = HashSet<String>()
     private var job: Job? = null
+
+    /** The questions asked ahead of the user: cancelled by [close]. */
+    private val aheadJobs = ArrayList<Job>()
 
     /** What [retry] asks again. */
     private var lastAsk: (() -> Unit)? = null
@@ -222,19 +238,22 @@ class StreetWalk(
         go(id)
     }
 
-    /** Opens street view at the photo nearest to [point], of [sequence] when it has one close by (a tap on a sequence's line). */
+    /**
+     * Opens street view at the photo nearest to [point] within [radiusM]: of [sequence] when given (a
+     * tap on a sequence's line, which a tap hits from as far as the map's tap slop at its zoom).
+     */
     fun openNear(
         point: GeoPoint,
         sequence: String?,
+        radiusM: Double = JUNCTION_RADIUS_M,
     ) {
         facing = null
         job?.cancel()
-        val ask = { openNear(point, sequence) }
-        lastAsk = ask
+        lastAsk = { openNear(point, sequence, radiusM) }
         mutableState.value = StreetWalkState()
         job =
             scope.launch {
-                when (val answer = safely { source.around(point) }) {
+                when (val answer = safely { source.around(point, radiusM, sequence) }) {
                     is SourceAnswer.Answered -> {
                         health?.recovered(ServicePart.StreetPhotos)
                         val nearest = nearestTo(point, answer.value, sequence)
@@ -265,9 +284,32 @@ class StreetWalk(
         lastAsk?.invoke()
     }
 
+    /**
+     * The screen shows the walk: pictures go to [preload] ahead of a step, starting with the steps of
+     * the photo shown (known before the screen was there). [detach] when it leaves, so the walk
+     * holds nothing of the screen.
+     */
+    fun attach(preload: (String) -> Unit) {
+        preloadImage = preload
+        for (link in mutableState.value
+            ?.photo
+            ?.links
+            .orEmpty()) {
+            photos.peek(link.id)?.let { preload(it.photoUrl) }
+        }
+    }
+
+    fun detach() {
+        preloadImage = {}
+    }
+
+    /** Street view closed: nothing more is asked, and what was being asked is dropped. */
     fun close() {
         job?.cancel()
         job = null
+        aheadJobs.forEach { it.cancel() }
+        aheadJobs.clear()
+        asking.clear()
         lastAsk = null
         mutableState.value = null
     }
@@ -324,9 +366,9 @@ class StreetWalk(
                 continue
             }
             if (!asking.add(link.id)) continue
-            scope.launch {
+            launchAhead {
                 try {
-                    val next = (safely { source.photo(link.id) } as? SourceAnswer.Answered)?.value ?: return@launch
+                    val next = (safely { source.photo(link.id) } as? SourceAnswer.Answered)?.value ?: return@launchAhead
                     photos.put(next.id, next)
                     preloadImage(next.photoUrl)
                 } finally {
@@ -336,9 +378,9 @@ class StreetWalk(
         }
         val at = photo.point ?: return
         if (junctions.get(photo.id) != null || !asking.add(AROUND_PREFIX + photo.id)) return
-        scope.launch {
+        launchAhead {
             try {
-                val around = (safely { source.around(at) } as? SourceAnswer.Answered)?.value ?: return@launch
+                val around = (safely { source.around(at) } as? SourceAnswer.Answered)?.value ?: return@launchAhead
                 val found = junctionsOf(photo, around)
                 junctions.put(photo.id, found)
                 // Photos of other sequences with their steps: a turn into one shows at once.
@@ -349,6 +391,11 @@ class StreetWalk(
                 asking.remove(AROUND_PREFIX + photo.id)
             }
         }
+    }
+
+    private fun launchAhead(block: suspend kotlinx.coroutines.CoroutineScope.() -> Unit) {
+        aheadJobs.removeAll { !it.isActive }
+        aheadJobs += scope.launch(block = block)
     }
 
     private suspend fun <T> safely(block: suspend () -> SourceAnswer<T>): SourceAnswer<T> =
@@ -369,6 +416,9 @@ class StreetWalk(
         val size: Int get() = map.size
 
         fun get(id: String): T? = map.remove(id)?.also { map[id] = it }
+
+        /** Without counting as used. */
+        fun peek(id: String): T? = map[id]
 
         fun put(
             id: String,
@@ -430,10 +480,11 @@ sealed interface StreetViewStart {
         val id: String,
     ) : StreetViewStart
 
-    /** At the photo nearest to [point], of [sequence] when given: a tapped line of the map's coverage. */
+    /** At the photo nearest to [point] within [radiusM], of [sequence] when given: a tapped line of the map's coverage. */
     data class Near(
         val point: GeoPoint,
         val sequence: String?,
+        val radiusM: Double = JUNCTION_RADIUS_M,
     ) : StreetViewStart
 }
 
@@ -442,6 +493,6 @@ fun StreetWalk.start(start: StreetViewStart) {
     when (start) {
         is StreetViewStart.AtPhoto -> open(start.photo.id, start.face, known = start.photo)
         is StreetViewStart.AtId -> open(start.id)
-        is StreetViewStart.Near -> openNear(start.point, start.sequence)
+        is StreetViewStart.Near -> openNear(start.point, start.sequence, start.radiusM)
     }
 }

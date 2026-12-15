@@ -242,8 +242,11 @@ class StreetViewRouteTest {
                 return SourceAnswer.Answered(id.removePrefix("p").toIntOrNull()?.let { Street.photo(it) }, "https://x.test")
             }
 
-            override suspend fun around(point: GeoPoint): SourceAnswer<List<StreetPhoto>> =
-                SourceAnswer.Answered(emptyList(), "https://x.test")
+            override suspend fun around(
+                point: GeoPoint,
+                radiusM: Double,
+                sequence: String?,
+            ): SourceAnswer<List<StreetPhoto>> = SourceAnswer.Answered(emptyList(), "https://x.test")
         }
 
     @Test

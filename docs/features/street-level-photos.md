@@ -41,11 +41,12 @@ Street view fills the screen with one photo on a dark stage, using the instance'
   the previous photo of the sequence, and the nearest photo of each other sequence within 15 m (at
   most four, and none within 25° of an arrow already there, so two drives along one street show one
   arrow). An arrow outside the view stands at the edge of its side, and one behind you under the
-  others. A tap on an arrow, or on the road (the lower half of the photo) within 30° of an arrow's
+  others; arrows that share such a spot stand side by side behind, or one over the other at an
+  edge. A tap on an arrow, or on the road (the lower half of the photo) within 30° of an arrow's
   direction, steps there. The old photo fades out as it grows a little, the new one fades in.
 - **Where you are.** A 112 dp minimap at the bottom start shows the map the main map draws, north
-  up at zoom 17, with a dot where the photo was taken and a cone where you look. It moves along
-  with each step.
+  up at zoom 17, with a dot where the photo was taken and a cone as wide as the view (20° to 120°)
+  where you look. It moves along with each step.
 - **Credits.** A card beside the minimap names who took the photo, the month, "360° photo" for one,
   and its licence ("Panoramax, CC BY-SA 4.0"), which opens the licence's text. Its flag button,
   **Report**, opens the photo on the Panoramax instance that holds it, where it is reported.
@@ -53,9 +54,9 @@ Street view fills the screen with one photo on a dark stage, using the instance'
   yet keeps the current photo until the new one is there.
 - **When it fails.** No server answered for the first photo: "No Panoramax server could be reached."
   with **Try again**. A step that fails keeps the photo and shows "Couldn't reach Panoramax" with
-  **Try again** at the top. A photo no server holds: "Panoramax has no photo here.", or over the
-  current photo "That photo is gone".
-- **Back** returns to the page or the map it was opened from.
+  **Try again** at the top. A photo the first server that answers does not hold: "Panoramax has no
+  photo here.", or over the current photo "That photo is gone".
+- **Back** returns to the page or the map it was opened from, and stops what street view was asking.
 
 ### Steps without waiting
 
@@ -89,8 +90,8 @@ OpenStreetMap France and IGN instances.
 
 - A place's photos are asked once while the app runs. The answers for the last 32 places are kept;
   after an outage the next opening asks again.
-- The server learns the point of each place opened, each photo street view shows or asks ahead, and
-  a 30 m box around each photo shown (for the turns).
+- The server learns the point of each place opened, each photo street view shows or asks ahead, a
+  30 m box around each photo shown (for the turns), and the box around a tapped line.
 - A page without its own point (a map view, a search centre) asks nothing.
 - A point of your own asks nothing: typed coordinates, a dropped pin, or such a point bookmarked.
 - When every server fails, the map's line of missing parts names street-level photos.
@@ -108,8 +109,10 @@ When the layer is on:
   - from zoom 16, each photo's point: a dot for a 360° photo, a dot with a cone towards where the
     camera looked for a flat one.
 - The layer is over the base map's roads and areas but under its labels, the route and pins.
-- A tap on a line opens street view at the nearest photo of that sequence; a tap on a point at that
-  photo. A tap within 16 dp counts. A tap elsewhere goes through to the map.
+- A tap on a line opens street view at the nearest photo of that sequence, looked for as far from
+  the tap as the 16 dp a tap may miss by cover on the ground at the map's zoom, half again (at
+  least 15 m, at most 2 km); a tap on a point opens that photo. A place under the tap (a Pubky
+  place or a point of interest) opens first. A tap on neither goes through to the map.
 - The credits name Panoramax.
 
 The lines start at zoom 7 because Panoramax' tiles have them from zoom 6 only, and one such tile over

@@ -25,6 +25,18 @@ class StreetViewerRulesTest {
     }
 
     @Test
+    fun arrowsOnOneSpotSpreadOverItInTheOrderOfTheirDirection() {
+        // Two behind (170° and -170°), two off the left edge of a 70° view (-60°, -100°), one ahead.
+        val placed = spreadArrows(listOf(170.0, -170.0, -60.0, -100.0, 0.0), 70.0)
+        assertEquals(listOf(true, true, false, false, false), placed.map { it.place.behind })
+        // Behind, side by side around the middle: 170° (pointing down to the left) on the left.
+        assertEquals(listOf(-0.5f, 0.5f), listOf(placed[0].spread, placed[1].spread))
+        // At the left edge, the nearer to the view lowest, the other one arrow above.
+        assertEquals(listOf(0f, 1f), listOf(placed[2].spread, placed[3].spread))
+        assertEquals(0f, placed[4].spread)
+    }
+
+    @Test
     fun anArrowSaysWhichStepItIsHowFarAndWhichWay() {
         val at = GeoPoint(47.0, 8.0)
         assertEquals("Next photo, 6 m ahead", stepLabel(StreetLink("a", at, StreetLinkKind.Next), 6.4, 10.0))

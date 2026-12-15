@@ -68,6 +68,52 @@ class StreetWalkTest {
     }
 
     @Test
+    fun aTappedLineAsksOnlyForItsSequenceInABoxOfTheTapsReach() {
+        val url = panoramaxAroundUrl("https://api.panoramax.xyz", GeoPoint(47.0, 8.0), radiusM = 300.0, sequence = "s-1")
+        assertTrue("collections=s-1" in url, url)
+        val box =
+            url
+                .substringAfter("bbox=")
+                .substringBefore("&")
+                .replace("%2C", ",")
+                .split(",")
+                .map { it.toDouble() }
+        assertTrue(abs(box[3] - box[1] - 600 / 111_320.0) < 0.00001, box.toString())
+        assertTrue("collections" !in panoramaxAroundUrl("https://api.panoramax.xyz", GeoPoint(47.0, 8.0)))
+    }
+
+    @Test
+    fun closingStopsWhatIsAskedAheadAndAttachingPreloadsTheKnownSteps() =
+        runTest {
+            val source = FakeSource()
+            val walk = StreetWalk(source, backgroundScope)
+            walk.open("p5")
+            runCurrent()
+            // The screen came after the photo: the steps asked ahead meanwhile are handed to it at once.
+            val preloaded = ArrayList<String>()
+            walk.attach { preloaded += it }
+            assertEquals(setOf("https://x.test/p4.jpg", "https://x.test/p6.jpg"), preloaded.toSet())
+            walk.detach()
+            walk.step(
+                walk.state.value!!
+                    .links
+                    .first { it.kind == StreetLinkKind.Next },
+            )
+            runCurrent()
+            // Nothing reached the detached screen.
+            assertEquals(2, preloaded.size)
+            source.holding = true
+            walk.step(
+                walk.state.value!!
+                    .links
+                    .first { it.kind == StreetLinkKind.Next },
+            )
+            walk.close()
+            runCurrent()
+            assertNull(walk.state.value)
+        }
+
+    @Test
     fun aJunctionIsTheNearestPhotoOfEachOtherSequenceNotOverAnArrowAlreadyShown() {
         val here = GeoPoint(47.0, 8.0)
         val ahead = here.moved(north = 8.0)
@@ -117,7 +163,7 @@ class StreetWalkTest {
             val source = FakeSource()
             val walk = StreetWalk(source, backgroundScope)
             val preloaded = ArrayList<String>()
-            walk.preloadImage = { preloaded += it }
+            walk.attach { preloaded += it }
             val place = source.start.point!!.moved(east = 20.0)
             walk.open(source.start.id, face = place, known = source.start)
             // Known from the place page: shown at once, turned to the place (east).
@@ -237,21 +283,25 @@ class StreetWalkTest {
         }
 
     @Test
-    fun aTappedLineOpensTheNearestPhotoOfItsSequence() =
+    fun aTappedLineOpensTheNearestPhotoOfItsSequenceWithinTheTapsReach() =
         runTest {
             val source = FakeSource()
             val walk = StreetWalk(source, backgroundScope)
             val tap = source.numbered(3).point!!.moved(east = 2.0)
-            walk.openNear(tap, "other")
+            walk.openNear(tap, "s", radiusM = 40.0)
             runCurrent()
-            // No photo of that sequence close by: the nearest of any.
             assertEquals(
                 "p3",
                 walk.state.value
                     ?.photo
                     ?.id,
             )
+            assertEquals(40.0 to "s", source.arounds.first())
             assertEquals(source.numbered(3).heading, walk.yaw)
+            // None of that sequence within reach: no photo here.
+            walk.openNear(tap, "other")
+            runCurrent()
+            assertTrue(walk.state.value!!.gone)
             walk.openNear(source.numbered(1).point!!, null)
             runCurrent()
             assertEquals(
@@ -318,14 +368,20 @@ class StreetWalkTest {
             return SourceAnswer.Answered(n?.let { numbered(it) }, "https://x.test")
         }
 
-        override suspend fun around(point: GeoPoint): SourceAnswer<List<StreetPhoto>> {
+        val arounds = ArrayList<Pair<Double, String?>>()
+
+        override suspend fun around(
+            point: GeoPoint,
+            radiusM: Double,
+            sequence: String?,
+        ): SourceAnswer<List<StreetPhoto>> {
             if (down) return SourceAnswer.Unreachable
             around++
+            arounds += radiusM to sequence
             return SourceAnswer.Answered(
                 (0 until length)
-                    .map {
-                        numbered(it)
-                    }.filter { distanceM(it.point!!, point) <= JUNCTION_RADIUS_M },
+                    .map { numbered(it) }
+                    .filter { distanceM(it.point!!, point) <= radiusM && (sequence == null || it.sequence == sequence) },
                 "https://x.test",
             )
         }

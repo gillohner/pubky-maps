@@ -1263,16 +1263,15 @@ fun MapRoute(
                                         val highlighted = poiTiles.split(pubkyPlaces).highlights
                                         val coverage = photoTiles != null
                                         scope.launch {
-                                            // A tap on street view's coverage opens street view there, before a place under it.
-                                            if (coverage) {
-                                                mapState
-                                                    .streetViewAt(
-                                                        event.screenOffset,
-                                                    )?.let { return@launch openStreetView(it) }
-                                            }
-                                            // A tap where there is no place takes the controls away (or brings them back).
+                                            // A place at the tap opens; else street view's coverage opens street view there;
+                                            // a tap on neither takes the controls away (or brings them back).
                                             val place = mapState.tappedAt(event.screenOffset, highlighted)
-                                            if (place != null) openTapped(place) else chrome.onEmptyMapTap()
+                                            val street = if (place == null && coverage) mapState.streetViewAt(event.screenOffset) else null
+                                            when {
+                                                place != null -> openTapped(place)
+                                                street != null -> openStreetView(street)
+                                                else -> chrome.onEmptyMapTap()
+                                            }
                                         }
                                     }
                                     ClickResult.Pass

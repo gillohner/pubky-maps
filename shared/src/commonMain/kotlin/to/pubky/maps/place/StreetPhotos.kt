@@ -248,23 +248,6 @@ private fun parsePanoramaxFeature(
     )
 }
 
-/**
- * Where across a 360° [photo] the place at [place] is, as a share of the photo's width from its left
- * edge: the middle of an equirectangular photo looks where the camera looked ([StreetPhoto.heading]),
- * its edges behind the camera. The middle when the photo does not say where it was taken or which way
- * it looked, or was taken on the place's point.
- */
-fun panoramaFacing(
-    photo: StreetPhoto,
-    place: GeoPoint,
-): Double {
-    val from = photo.point ?: return 0.5
-    val heading = photo.heading ?: return 0.5
-    if (from == place) return 0.5
-    val offset = ((bearingOf(from, place) - heading) % 360 + 540) % 360 - 180
-    return 0.5 + offset / 360
-}
-
 /** The initial great-circle bearing from [from] to [to], in degrees from north (0 to 360). */
 internal fun bearingOf(
     from: GeoPoint,

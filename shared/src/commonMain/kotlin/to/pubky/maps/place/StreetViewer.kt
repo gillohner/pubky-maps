@@ -37,7 +37,9 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableDoubleStateOf
 import androidx.compose.runtime.mutableFloatStateOf
@@ -91,6 +93,7 @@ import to.pubky.maps.ui.MapColors
 import to.pubky.maps.ui.MapSurfaces
 import to.pubky.maps.ui.Motion
 import to.pubky.maps.ui.Space
+import to.pubky.maps.ui.SystemBack
 import to.pubky.maps.ui.TouchTarget
 import kotlin.math.abs
 import kotlin.math.roundToInt
@@ -129,9 +132,11 @@ fun StreetViewer(
     var bottomPx by remember { mutableIntStateOf(0) }
     // The row's height and the screen's edge under it; the arrows keep the system bars' room themselves.
     val bottom = with(LocalDensity.current) { bottomPx.toDp() } + Space.lg
+    // How wide the stage's view is, for the minimap's cone: measured by the stage.
+    var viewDegrees by remember { mutableDoubleStateOf(FLAT_VIEW_DEGREES) }
     Box(Modifier.fillMaxSize().background(MapColors.PhotoStage)) {
         if (photo != null) {
-            Stage(photo, state.links, state.stepping, looking, bottom, onYaw, onStep)
+            Stage(photo, state.links, state.stepping, looking, bottom, onYaw, onStep) { viewDegrees = it }
         } else {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 when {
@@ -170,7 +175,7 @@ fun StreetViewer(
                     verticalAlignment = Alignment.Bottom,
                     horizontalArrangement = Arrangement.spacedBy(Space.sm),
                 ) {
-                    photo.point?.let { point -> Minimap(point, looking, fieldOfView(photo, 1f), minimap) }
+                    photo.point?.let { point -> Minimap(point, looking, viewDegrees, minimap) }
                     PhotoCard(photo, onOpenLink, Modifier.weight(1f, fill = false).widthIn(max = CARD_MAX_WIDTH))
                 }
             }
@@ -188,6 +193,7 @@ private fun Stage(
     bottom: Dp,
     onYaw: (Double) -> Unit,
     onStep: (StreetLink) -> Unit,
+    onViewDegrees: (Double) -> Unit,
 ) {
     var zoom by remember(photo.id) { mutableFloatStateOf(1f) }
     val currentYaw by rememberUpdatedState(yaw)
@@ -199,6 +205,10 @@ private fun Stage(
         val turnWidth = max(maxWidth, maxHeight * 2) * zoom
         val turnPx = with(LocalDensity.current) { turnWidth.toPx() }
         val fov = if (photo.panorama) 360.0 * widthPx / turnPx else fieldOfView(photo, zoom)
+        // Read by the gestures as they are now: a pinch changes both while a drag goes on.
+        val currentTurnPx by rememberUpdatedState(turnPx)
+        val currentFov by rememberUpdatedState(fov)
+        SideEffect { onViewDegrees(fov) }
         val description = streetViewDescription(photo, yaw)
         val actions =
             buildList {
@@ -217,13 +227,13 @@ private fun Stage(
                 }.pointerInput(photo.id, photo.panorama) {
                     detectTransformGestures { _, pan, zoomChange, _ ->
                         zoom = (zoom * zoomChange).coerceIn(1f, MAX_ZOOM)
-                        if (photo.panorama) onYaw(normalised(currentYaw - pan.x / turnPx * 360))
+                        if (photo.panorama) onYaw(normalised(currentYaw - pan.x / currentTurnPx * 360))
                     }
                 }.pointerInput(photo.id) {
                     detectTapGestures { tap ->
                         // A tap on the road (the lower half) steps to the arrow in that direction.
                         if (tap.y < size.height * ROAD_FROM || from == null) return@detectTapGestures
-                        val direction = currentYaw + (tap.x - size.width / 2f) / size.width * fov
+                        val direction = currentYaw + (tap.x - size.width / 2f) / size.width * currentFov
                         currentLinks
                             .map { it to angleBetween(bearingOf(from, it.point), direction) }
                             .filter { it.second <= ROAD_TAP_DEGREES }
@@ -345,11 +355,13 @@ private fun RoadArrows(
         // The road's arrows at seven tenths of the room, the one behind a row under them, both in the room.
         val behindY = maxHeight - TouchTarget
         val roadY = minOf(maxHeight * ROAD_ARROWS_AT, behindY - BEHIND_BELOW)
-        for (link in links) {
-            val delta = normalisedSigned(bearingOf(from, link.point) - yaw)
-            val place = arrowPlace(delta, fov)
-            val x = maxWidth * place.x - TouchTarget / 2
-            val y = if (place.behind) minOf(roadY + BEHIND_BELOW, behindY) else roadY
+        val placed = spreadArrows(links.map { link -> normalisedSigned(bearingOf(from, link.point) - yaw) }, fov)
+        for ((index, link) in links.withIndex()) {
+            val (delta, place, spread) = placed[index]
+            // Arrows on one spot (two steps out of view on one side, two behind) stand side by side
+            // behind, or one over the other at an edge.
+            val x = maxWidth * place.x - TouchTarget / 2 + if (place.behind) ARROW_SPACING * spread else 0.dp
+            val y = (if (place.behind) minOf(roadY + BEHIND_BELOW, behindY) else roadY) - if (place.behind) 0.dp else ARROW_SPACING * spread
             val label = stepLabel(link, distanceM(from, link.point), delta)
             Surface(
                 onClick = { onStep(link) },
@@ -396,6 +408,38 @@ internal fun arrowPlace(
         delta < 0 -> ArrowPlace(EDGE_SHARE)
         else -> ArrowPlace(1 - EDGE_SHARE)
     }
+}
+
+/** An arrow's direction ([delta]), its [place], and its share of a spot it shares with others ([spread], in arrows from the spot). */
+internal data class PlacedArrow(
+    val delta: Double,
+    val place: ArrowPlace,
+    val spread: Float,
+)
+
+/**
+ * The places of the arrows for steps [deltas] degrees from the view's middle: as [arrowPlace] says,
+ * and arrows on one spot (out of view on one side, or behind) spread over it in the order of their
+ * direction: behind, centred side by side; at an edge, the nearest to the view lowest, the others
+ * above it.
+ */
+internal fun spreadArrows(
+    deltas: List<Double>,
+    fov: Double,
+): List<PlacedArrow> {
+    val places = deltas.map { arrowPlace(it, fov) }
+    val spread = FloatArray(deltas.size)
+    for ((place, members) in deltas.indices.groupBy { places[it] }) {
+        if (members.size < 2 || (!place.behind && place.x != EDGE_SHARE && place.x != 1 - EDGE_SHARE)) continue
+        val ordered =
+            if (place.behind) {
+                members.sortedBy { normalised(deltas[it]) }
+            } else {
+                members.sortedBy { abs(deltas[it]) }
+            }
+        ordered.forEachIndexed { rank, i -> spread[i] = if (place.behind) rank - (members.size - 1) / 2f else rank.toFloat() }
+    }
+    return deltas.indices.map { PlacedArrow(deltas[it], places[it], spread[it]) }
 }
 
 /** "Next photo, 8 m ahead": what TalkBack says of a step's arrow. */
@@ -577,7 +621,14 @@ private fun StageText(
     onRetry: (() -> Unit)? = null,
 ) {
     Column(Modifier.padding(Space.xl), horizontalAlignment = Alignment.CenterHorizontally) {
-        Text(text, color = Color.White, textAlign = TextAlign.Center, style = MaterialTheme.typography.bodyLarge)
+        // Loading, then what failed: TalkBack says the change.
+        Text(
+            text,
+            color = Color.White,
+            textAlign = TextAlign.Center,
+            style = MaterialTheme.typography.bodyLarge,
+            modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+        )
         if (onRetry != null) {
             TextButton(onClick = onRetry) { Text("Try again", color = Color.White) }
         }
@@ -616,7 +667,17 @@ fun StreetViewRoute(
     // The walk sets the first photo's view (facing the place, or where the camera looked).
     LaunchedEffect(state?.photo == null) { yaw = walk.yaw }
     val preload = LocalImagePreload.current()
-    LaunchedEffect(walk, preload) { walk.preloadImage = preload }
+    // The walk holds the screen's loader only while the screen is there.
+    DisposableEffect(walk, preload) {
+        walk.attach(preload)
+        onDispose { walk.detach() }
+    }
+    // Leaving street view stops what it asks; a turn of the phone does not.
+    val close = {
+        walk.close()
+        onBack()
+    }
+    SystemBack(onBack = close)
     StreetViewer(
         state = state,
         yaw = yaw,
@@ -627,7 +688,7 @@ fun StreetViewRoute(
         onStep = walk::step,
         onRetry = walk::retry,
         onOpenLink = onOpenLink,
-        onBack = onBack,
+        onBack = close,
         minimap = minimap,
     )
 }
@@ -651,6 +712,9 @@ private const val ROAD_TAP_DEGREES = 30.0
 
 /** The road's arrows stand at this share of the room above the minimap and the card. */
 private const val ROAD_ARROWS_AT = 0.7f
+
+/** Arrows that share a spot stand this far apart. */
+private val ARROW_SPACING = 56.dp
 
 /** The arrow behind stands this far under the road's arrows. */
 private val BEHIND_BELOW = 56.dp

@@ -37,11 +37,15 @@ import org.maplibre.compose.sources.rememberVectorTileSource
 import to.pubky.maps.config.AttributionLink
 import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.place.GRID_LAYER
+import to.pubky.maps.place.JUNCTION_RADIUS_M
 import to.pubky.maps.place.PICTURES_LAYER
 import to.pubky.maps.place.SEQUENCES_LAYER
 import to.pubky.maps.place.StreetPhotoTiles
 import to.pubky.maps.place.StreetViewStart
 import to.pubky.maps.ui.MapColors
+import kotlin.math.PI
+import kotlin.math.cos
+import kotlin.math.pow
 
 /**
  * Lines start at this zoom, as in Panoramax' viewer: its tiles have the lines from zoom 6, but one
@@ -171,7 +175,8 @@ private val ViewConeSize =
 
 /**
  * Where street view opens for a tap at [offset] on the coverage: at a photo's point the photo, on a
- * sequence's line the photo of that sequence nearest to the tap. Null when the tap hit neither.
+ * sequence's line the photo of that sequence nearest to the tap ([lineTapRadiusM]). Null when the
+ * tap hit neither.
  */
 internal suspend fun MapState.streetViewAt(offset: DpOffset): StreetViewStart? {
     val area = DpRect(offset.x - COVERAGE_SLOP, offset.y - COVERAGE_SLOP, offset.x + COVERAGE_SLOP, offset.y + COVERAGE_SLOP)
@@ -179,8 +184,28 @@ internal suspend fun MapState.streetViewAt(offset: DpOffset): StreetViewStart? {
     points.firstNotNullOfOrNull { it.properties.text("id") }?.let { return StreetViewStart.AtId(it) }
     val line = queryRenderedFeatures(area, setOf(SEQUENCES_ID)).firstOrNull() ?: return null
     val at = positionFromScreenLocation(offset) ?: return null
-    return StreetViewStart.Near(GeoPoint(at.latitude, at.longitude), line.properties.text("id"))
+    return StreetViewStart.Near(
+        GeoPoint(at.latitude, at.longitude),
+        line.properties.text("id"),
+        lineTapRadiusM(at.latitude, cameraPosition.zoom),
+    )
 }
+
+/**
+ * How far from a tap on a line its sequence's photos are looked for, in metres: the ground the tap's
+ * slop covers at [zoom] (MapLibre's 512 dp tiles), half again for the lines' simplified shape at low
+ * zooms, at least [JUNCTION_RADIUS_M] and at most 2 km.
+ */
+internal fun lineTapRadiusM(
+    latitude: Double,
+    zoom: Double,
+): Double {
+    val metresPerDp = EARTH_CIRCUMFERENCE_M * cos(latitude * PI / 180) / (512 * 2.0.pow(zoom))
+    return (COVERAGE_SLOP.value * metresPerDp * 1.5).coerceIn(JUNCTION_RADIUS_M, MAX_LINE_TAP_RADIUS_M)
+}
+
+private const val EARTH_CIRCUMFERENCE_M = 40_075_016.686
+private const val MAX_LINE_TAP_RADIUS_M = 2_000.0
 
 private fun JsonObject?.text(key: String): String? = (this?.get(key) as? JsonPrimitive)?.contentOrNull?.takeIf { it.isNotBlank() }
 

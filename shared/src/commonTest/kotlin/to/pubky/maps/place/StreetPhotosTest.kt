@@ -123,36 +123,6 @@ class StreetPhotosTest {
     }
 
     @Test
-    fun a360PhotoOpensTurnedToThePlace() {
-        val at = GeoPoint(0.0, 0.0)
-
-        fun facing(
-            heading: Double?,
-            place: GeoPoint,
-            point: GeoPoint? = at,
-        ) = panoramaFacing(
-            StreetPhoto("p", "https://x.test/t.jpg", "https://x.test/#p", null, null, null, null, point = point, heading = heading),
-            place,
-        )
-        val east = GeoPoint(0.0, 0.001)
-        // The middle looks where the camera looked; the place to its right is right of the middle.
-        assertEquals(0.5, facing(90.0, east), 1e-6)
-        assertEquals(0.75, facing(0.0, east), 1e-6)
-        assertEquals(0.25, facing(180.0, east), 1e-6)
-        // Behind the camera: the photo's left edge (its right edge is the same direction).
-        assertEquals(0.0, facing(270.0, east), 1e-6)
-        assertEquals(0.5, facing(null, east))
-        assertEquals(0.5, facing(90.0, east, point = null))
-        assertEquals(0.5, facing(90.0, at))
-        // The Nantes photo looks west-south-west (250°); the place is north of it, 110° to its right.
-        val nantes = parsePanoramaxSearch(nantes, "https://api.panoramax.xyz").first()
-        assertEquals(0.5 + 110.0 / 360, panoramaFacing(nantes, GeoPoint(47.2184, -1.5536)), 0.002)
-        assertEquals(0.0, bearingOf(at, GeoPoint(0.001, 0.0)), 1e-9)
-        assertEquals(90.0, bearingOf(at, east), 1e-9)
-        assertEquals(270.0, bearingOf(east, at), 1e-9)
-    }
-
-    @Test
     fun anInstancesOwnPhotosOpenInItsViewer() {
         val answer = """{"features":[${feature("4b0c1f6e-0000-4000-8000-000000000001", via = null)}]}"""
         assertEquals(
