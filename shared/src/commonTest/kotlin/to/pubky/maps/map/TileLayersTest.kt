@@ -101,6 +101,49 @@ class TileLayersTest {
         }
 
     @Test
+    fun theNoticesTryAgainAsksTheListsNoServerAnsweredForAndTheLineWaitsForTheAnswer() =
+        runTest {
+            val health = ServiceHealth()
+            var up = false
+            val asked = mutableListOf<String>()
+            val layers =
+                TileLayers({ template ->
+                    asked += template
+                    check(up)
+                }, backgroundScope, health)
+            up = true
+            layers.show(Service.Cycling, listOf(aws))
+            runCurrent()
+            up = false
+            layers.show(Service.Hiking, terrain)
+            layers.show(Service.Transit, listOf(mapterhorn))
+            runCurrent()
+            assertEquals(setOf(ServicePart.MapLayers), health.missing.value)
+            asked.clear()
+            up = true
+            health.tryAgain()
+            // Asked again: only the lists that had no answer (not Cycling); the part stays missing while they are asked.
+            assertEquals(setOf(ServicePart.MapLayers), health.missing.value)
+            assertEquals(setOf(ServicePart.MapLayers), health.retrying.value)
+            runCurrent()
+            assertEquals(listOf(aws.url, mapterhorn.url), asked)
+            assertEquals(emptySet(), health.missing.value)
+            assertEquals(emptySet(), health.retrying.value)
+            assertEquals(TileLayerState.Shown(aws), layers.state.value[Service.Hiking])
+        }
+
+    @Test
+    fun aTryAgainWithNothingToAskTakesTheLineBack() =
+        runTest {
+            val health = ServiceHealth()
+            TileLayers({ }, backgroundScope, health)
+            // Missing from an earlier run of the layers, none of them unreachable now.
+            health.failed(ServicePart.MapLayers)
+            health.tryAgain()
+            assertEquals(emptySet(), health.missing.value)
+        }
+
+    @Test
     fun aLayerThatIsOffAsksNothing() =
         runTest {
             var asked = 0

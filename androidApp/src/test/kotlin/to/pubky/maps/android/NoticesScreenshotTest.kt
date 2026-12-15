@@ -22,6 +22,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import to.pubky.maps.config.MapLayerChoice
 import to.pubky.maps.config.ServerDefaults
 import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.links.OsmId
@@ -94,7 +95,7 @@ class NoticesScreenshotTest {
                         onOpenSettings = {},
                         missing = missing,
                         search = MapSearch(search, recents = emptyList(), userLocation = null, actions = SearchActions()),
-                        layers = MapLayersUi(streetPhotos = false, onStreetPhotosChange = {}),
+                        layers = MapLayersUi(MapLayerChoice.atStart()),
                         controls = MapControlsUi(connected = connected),
                         regions = regions,
                     ) { Placeholder() }

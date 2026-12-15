@@ -80,7 +80,9 @@ class HttpTileProbe(
  * the same, also while the layer is off; [hide] forgets only the state. MapLibre loads the tiles and
  * does not tell when one fails, so a server that answered keeps the layer while the app runs. While a
  * layer that is on has no server answering, [health] names [ServicePart.MapLayers] (the map's status
- * line), until it is shown or switched off. Call it on the main thread.
+ * line), until it is shown or switched off; the notice's Try again asks those lists again
+ * ([ServiceHealth.whenTriedAgain]), and the part stays missing until they answer. Call it on the main
+ * thread.
  */
 class TileLayers(
     private val probe: TileProbe,
@@ -96,6 +98,20 @@ class TileLayers(
     private val jobs = HashMap<Service, Job>()
     private val asked = HashMap<Service, List<ServerEntry>>()
     private val found = HashMap<Service, Pair<List<ServerEntry>, ServerEntry>>()
+
+    /** The lists asked again after none answered, until they answer: the outage stands meanwhile. */
+    private val askedAgain = HashSet<Service>()
+
+    init {
+        health?.whenTriedAgain(ServicePart.MapLayers) { retryUnreachable() }
+    }
+
+    /** Asks every list no server answered for again; false when there was none. */
+    private fun retryUnreachable(): Boolean {
+        val lists = mutableState.value.filterValues { it == TileLayerState.Unreachable }.keys
+        for (service in lists) asked[service]?.let { servers -> ask(service, servers, again = true) }
+        return lists.isNotEmpty()
+    }
 
     /** Draws [service]'s layer from the first server of [servers] that answers. */
     fun show(
@@ -117,13 +133,14 @@ class TileLayers(
         service: Service,
         servers: List<ServerEntry>,
     ) {
-        if (mutableState.value[service] == TileLayerState.Unreachable) ask(service, servers)
+        if (mutableState.value[service] == TileLayerState.Unreachable) ask(service, servers, again = true)
     }
 
     /** Stops drawing [service]'s layer. */
     fun hide(service: Service) {
         jobs.remove(service)?.cancel()
         asked.remove(service)
+        askedAgain.remove(service)
         mutableState.update { it - service }
         reportHealth()
     }
@@ -131,9 +148,11 @@ class TileLayers(
     private fun ask(
         service: Service,
         servers: List<ServerEntry>,
+        again: Boolean = false,
     ) {
         jobs.remove(service)?.cancel()
         asked[service] = servers
+        if (again) askedAgain += service else askedAgain -= service
         set(service, TileLayerState.Finding)
         jobs[service] =
             scope.launch {
@@ -146,6 +165,7 @@ class TileLayers(
                         SourceAnswer.Unreachable
                     }
                 val server = (answer as? SourceAnswer.Answered)?.let { a -> servers.firstOrNull { it.url == a.server } }
+                askedAgain -= service
                 if (server != null) {
                     found[service] = servers to server
                     set(service, TileLayerState.Shown(server))
@@ -167,7 +187,7 @@ class TileLayers(
     private var reportedOutage = false
 
     private fun reportHealth() {
-        val outage = mutableState.value.values.any { it == TileLayerState.Unreachable }
+        val outage = askedAgain.isNotEmpty() || mutableState.value.values.any { it == TileLayerState.Unreachable }
         if (outage && !reportedOutage) {
             reportedOutage = true
             health?.failed(ServicePart.MapLayers)

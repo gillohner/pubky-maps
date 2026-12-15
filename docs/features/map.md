@@ -241,7 +241,7 @@ sheet:
   servers](settings-and-servers.md)). Its credit shows in **Map data** while it is drawn. A layer
   that is off asks nothing. Pubky places off also stops asking Pinakes for the places in view.
 - When no server of a layer's list answers, one line under the toggles names every such layer
-  ("Can't reach the terrain map and the hiking layer") with **Try again**, and the map's status line
+  ("Can't reach the terrain map and the hiking layer") with **Try again**, and the map's notice
   says "Can't reach map layers" (street-level photos keep their own "Can't reach street-level
   photos") until a server answers or the layer is switched off.
 - In Offline mode or without a connection, what needs a connection (Terrain, Satellite,
@@ -317,15 +317,16 @@ missing parts, Offline maps) ends with a chevron, and the update chip with **Ins
   that goes missing raises it again, and so does a part that answers and later goes missing again.
 - In Offline mode or without a connection, no missing service is named: the offline icon in the
   search bar says it once.
-- The chip names three parts: "Can't reach your homeserver", "Can't reach Pubky places" and "Can't
-  reach street-level photos". A failed search says so in its results, a failed route in the route
+- The chip names four parts: "Can't reach your homeserver", "Can't reach Pubky places", "Can't
+  reach street-level photos" and "Can't reach map layers" (a [map layer](#layers) you chose). A failed search says so in its results, a failed route in the route
   sheet, a stop's missing departures on its page, and each only there. While the open results say
   that Pubky places do not answer, the chip leaves them out too.
 - The list of missing parts is a sheet like Layers: each part in its own words and **Try again**,
   which asks each part's servers again at once: your homeserver (as when the connection comes back),
   the Pubky places of the view (further out than zoom 12, or before the map has rested anywhere, one
   small area at the view's centre, drawn nowhere, only to hear whether Pinakes answers), and the
-  street-level photos of the open place or of the map's layer. While they are asked the button says
+  street-level photos of the open place or of the map's layer, and each map layer whose list had no
+  server answering (the part stays in the list until those answer). While they are asked the button says
   "Trying again…" (30 s at most). A part that answers leaves the list, and once none is left the
   sheet closes; a part still missing after its answer leaves the line "Still no answer" under the
   button.
