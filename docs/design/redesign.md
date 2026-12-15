@@ -9,8 +9,9 @@ in [Look and motion](../features/theme.md), the frame timing in
 [Frame timing in CI](../development.md#frame-timing-in-ci), the map's controls, their fades,
 the map alone, the credits chip and the camera moves in [Map](../features/map.md#controls), the
 one sheet with the place page on it in [Place pages](../features/places.md#layout), the search
-page, the results and their sheet in [Search](../features/search.md#the-search-page), and route
-planning and guidance in [Directions and guidance](../features/directions.md).
+page, the results and their sheet in [Search](../features/search.md#the-search-page), route
+planning and guidance in [Directions and guidance](../features/directions.md), and the list pages'
+rows and groups in [Settings and servers](../features/settings-and-servers.md#the-rows).
 
 Paths are under `shared/src/commonMain/kotlin/to/pubky/maps/` unless they start with another folder.
 Sizes are in dp, on a phone in portrait (412 x 915) unless a wide screen is named. A wide screen is
@@ -455,29 +456,28 @@ stop in the time's place, and **More** opens **Map data** for the credits.
 
 ### 6. Settings, Offline maps and Bookmarks lists
 
-Files: `settings/SettingsComponents.kt` and every `settings/*Screen.kt`,
-`offline/OfflineMapsScreen.kt`, `write/SavedScreen.kt`, `account/AccountScreen.kt`,
-`write/WriteComponents.kt`, `write/ListPage.kt`, `ui/PageBar.kt`, `App.kt` (screen transitions),
-and the files that hold the other copies of a section title, badge or radio row
-(`place/PlacePage.kt`, `place/TypedPostsSection.kt`, `place/DeparturesSection.kt`,
-`search/SearchViews.kt`).
+Built ([Settings and servers](../features/settings-and-servers.md#the-rows),
+[Offline maps](../features/offline.md#the-list-of-areas),
+[Pubky social](../features/pubky-social.md#the-bookmarks-screen)): one row family, group title,
+intro paragraph, badge and radio row for every list page (`ui/ListParts.kt`); Settings in five
+groups with an icon on each row and an end that says what a tap does, and Map data opening the
+map's own sheet; a custom area's row as a region's row, with the download's ring following its
+share; the Bookmarks page saying once where its rows are kept; screens that slide
+(`ui/ScreenTransitions.kt`). Tap targets, counted by `ListTapTargetsTest` on the same fixtures before
+and after: Settings 20 → 16, Offline maps 19 → 21 (each custom area's row now has its one control
+and a tap that opens its menu), Bookmarks 4 → 4 and its Bookmarked places 6 → 6, with 5 → 3 badges.
+Details that changed while building it, each with its decision line:
 
-- Before: rows that open a page, a dialog or a link, clear data or do nothing look the same.
-  After: one row family (leading icon 24 in `onSurfaceVariant`, `bodyLarge` headline, one
-  supporting line, 16 padding, text starting at 56; only the signed-in Account row, with its
-  avatar, starts at 72): a chevron for a page, `open_in_new` for a link, a switch, or nothing for a
-  row that only informs.
-- Before: 9 section titles for 15 Settings rows. After: 5 groups. Account. Map: Theme, Zoom buttons,
-  Offline maps, Open in other apps, Map data (opens the same sheet). Privacy: What is stored online,
-  Clear search history, Notes waiting. Servers: Server lists, Experimental. About.
-- Before: an area row with four heights, the progress as text and as a bar, a text button pulled
-  left. After: the row of [Settings → Offline maps](#settings--offline-maps), for today's areas.
-- Before: every Bookmarks row has a badge line. After: the page says once where its rows are kept;
-  a row shows a mark only when it differs or waits.
-- One section title, one intro paragraph, one badge and one radio row, in place of the 8, 4, 5 and
-  3 copies. Screens slide.
-
-Checks: a screenshot of each page; unit tests for the row states' texts. Benchmark `settingsLists`.
+- A row that opens a dialog (Theme, Map data, Clear search history) ends in nothing, as Android's
+  own Settings does: a chevron promises a page.
+- A page that lists one kind of thing (the regions, the servers, the apps) has no icons; only
+  Settings' own rows have one each.
+- The Bookmarks page says where its rows are kept only when more than half of them are kept there;
+  without such a majority each row keeps its badge.
+- A custom area's line names what it fetched so far ("6.3 MB so far"): MapLibre does not know an
+  area's whole size ahead.
+- A sheet's and a place page's section titles stay `titleMedium`; the one title is a list page's.
+  The licence list keeps AboutLibraries' tinted badges, and a departure keeps its line's badge.
 
 ### 7. Notices
 
@@ -535,8 +535,16 @@ Baseline on CI's emulator (API 35, software GPU), three runs of one commit befor
 | `placeSheet` | Open a place at half; drag to lowest, half, full, half, lowest; drag down to close | 3 | 77.2 / 125.6 / 347.3 | 20.2 / 38.7 |
 | `searchOpen` | Tap search, type "kunsthaus", wait for results, drag the sheet, Back (since slice 4 also: pick a result and go back to the results) | 4 | 108.9 / 167.3 / 439.8 | 23.0 / 208.2 |
 | `routePlan` | Directions on a place, each mode, the steps, Start, 10 s of a replayed drive, End | 5 | 97.9 / 171.9 / 462.3 | 18.4 / 163.8 |
-| `settingsLists` | Settings, scroll, Offline maps, Back, Back | 6 | 28.9 / 130.0 / 231.2 | 7.6 / 78.8 |
+| `settingsLists` | Settings, scroll, Offline maps, Back, Back | 6 | 32.1 / 124.8 / 235.5, recorded again in slice 6 (see below) | 15.8 / 22.7 |
 | `notices` | A search no server answers on the map ("Search is offline"), then leaving search; twice | 7 | 113.5 / 200.5 / 265.4 | 39.3 / 56.1 |
+
+`settingsLists`' first baseline (28.9 / 130.0 / 231.2, spread 7.6 / 78.8) predated the region list
+on Offline maps. Slice 6 recorded it again, not from one commit but from three runs of three main
+commits whose Settings and Offline maps code is the same, after the region list came (573 frames).
+Those runners were slower than the first baseline's (each at 1.18 by the other paths' P50), so each
+run's numbers were divided by its runner's factor before the medians were taken: unscaled, the
+gate would count the runner twice. The page with the region list is then no slower than before it
+(P90 124.8 against 130.0 ms). What changed is the spread: P99's is now under 15 %, so P99 is gated.
 
 Each slice's description also gives the tap-target counts of [Today, measured](#today-measured) for
 the screens it changes, counted by a test, with the before and after screenshots.

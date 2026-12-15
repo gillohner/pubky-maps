@@ -364,7 +364,7 @@ class OfflineMapsTest {
             advanceTimeBy(QUIET_CHECK)
             runCurrent()
             assertEquals(OfflineMapStatus.Downloading(60, update = true), offline.maps().single().status)
-            assertEquals("Updating · 60% · 3.1\u00A0MB", statusText(offline.maps().single()))
+            assertEquals("Updating · 3.1\u00A0MB so far", areaLine(offline.maps().single()))
             assertEquals(listOf(light), store.resumed)
             assertTrue(offline.downloading)
 
@@ -392,7 +392,7 @@ class OfflineMapsTest {
             // MapLibre still reports the dark pack Complete from before its walk: the update is not
             // paused, and Resume would do nothing.
             assertEquals(OfflineMapStatus.Downloading(99, update = true), offline.maps().single().status)
-            assertEquals("Updating · 99% · 3.1 MB", statusText(offline.maps().single()))
+            assertEquals("Updating · 3.1\u00A0MB so far", areaLine(offline.maps().single()))
             store.progress(dark, PackProgress(PackState.Downloading, 30, 100, 300_000, 25, 250_000))
             assertEquals(OfflineMapStatus.Downloading(65, update = true), offline.maps().single().status)
             store.progress(dark, PackProgress(PackState.Complete, 100, 100, 2_600_000, 80, 2_500_000))
@@ -1057,10 +1057,7 @@ class OfflineMapsTest {
             // MapLibre counts the release before's tiles too, so it reports a paused update complete.
             store.progress(light, PackProgress(PackState.Complete, 100, 100, 3_000_000, 80, 2_500_000))
             assertEquals(OfflineMapStatus.Paused(99, update = true), offline.maps().single().status)
-            assertEquals(
-                "Update paused. Until it finishes, parts of this map may not show without a connection.",
-                statusText(offline.maps().single()),
-            )
+            assertEquals("Update paused: parts may be missing offline", areaLine(offline.maps().single()))
             assertFalse(offline.downloading)
             // The user paused it: later checks leave it.
             advanceTimeBy(CHECK_INTERVAL)
@@ -1394,32 +1391,6 @@ class OfflineMapsTest {
             assertEquals(emptyList(), offline.maps())
             assertFalse(offline.downloading)
         }
-
-    @Test
-    fun theRowSaysWhatTheDownloadDoes() {
-        fun text(
-            status: OfflineMapStatus,
-            bytes: Long = 6_300_000,
-        ) = statusText(OfflineMap("a", "Map", 1, status, bytes))
-        assertEquals("Ready · 6.3\u00A0MB", text(OfflineMapStatus.Ready))
-        assertEquals(
-            "Downloading · 42% · 6.3\u00A0MB\nTrying again: No connection",
-            text(OfflineMapStatus.Downloading(42, "No connection")),
-        )
-        // A paused or stopped download names what it takes on the phone too; a pause changes only the first word.
-        assertEquals("Paused · 64% · 6.3\u00A0MB", text(OfflineMapStatus.Paused(64)))
-        // A paused update names no size: MapLibre counts only the new release's tiles fetched so far.
-        assertEquals(
-            "Update paused. Until it finishes, parts of this map may not show without a connection.",
-            text(OfflineMapStatus.Paused(64, update = true)),
-        )
-        assertEquals(
-            "Stopped · 49.8\u00A0MB\nThis area has more map data than one download may take. Delete it and download a smaller area.",
-            text(OfflineMapStatus.TooLarge, bytes = 49_800_000),
-        )
-        val two = OfflineMapsState.Ready(List(2) { OfflineMap("$it", "Map", 1, OfflineMapStatus.Ready, 0) })
-        assertEquals("2 areas on this phone.", offlineMapsSummary(two))
-    }
 
     @Test
     fun anAreaTooLargeForOneDownloadIsRefused() =

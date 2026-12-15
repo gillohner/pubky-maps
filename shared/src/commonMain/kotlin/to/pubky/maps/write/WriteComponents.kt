@@ -4,9 +4,9 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.imePadding
@@ -21,23 +21,25 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.AlignmentLine
+import androidx.compose.ui.layout.FirstBaseline
+import androidx.compose.ui.layout.LastBaseline
 import androidx.compose.ui.layout.Layout
-import androidx.compose.ui.semantics.heading
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.constrainHeight
 import androidx.compose.ui.unit.constrainWidth
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import to.pubky.maps.ui.AppIcons
+import to.pubky.maps.ui.Badge
+import to.pubky.maps.ui.BadgeTone
 import to.pubky.maps.ui.PageBar
-import to.pubky.maps.ui.TextIcon
+import to.pubky.maps.ui.PageIntro
+import to.pubky.maps.ui.SectionHeader
 
 /**
  * Write pages are capped at this width and centred on wide screens, as the settings pages are;
@@ -80,33 +82,23 @@ internal fun countText(
     max: Int,
 ): String = "$count\u00A0/\u00A0$max"
 
-/** A small label saying where something is kept, with its icon. Public is drawn in the tertiary colour, so it stands out. */
+/** A small label saying where something is kept, with its icon. Public stands out in the badge's public tone. */
 @Composable
 fun KeptBadge(
     kept: Kept,
     modifier: Modifier = Modifier,
 ) {
-    val public = kept == Kept.Public
-    Surface(
-        color = if (public) MaterialTheme.colorScheme.tertiaryContainer else MaterialTheme.colorScheme.secondaryContainer,
-        contentColor = if (public) MaterialTheme.colorScheme.onTertiaryContainer else MaterialTheme.colorScheme.onSecondaryContainer,
-        shape = MaterialTheme.shapes.small,
+    Badge(
+        text = kept.badgeText,
         modifier = modifier,
-    ) {
-        Row(Modifier.padding(horizontal = 8.dp, vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
-            TextIcon(
-                when (kept) {
-                    Kept.Public -> AppIcons.Public
-                    Kept.Private -> AppIcons.Lock
-                    Kept.Phone -> AppIcons.PhoneOnly
-                },
-                contentDescription = null,
-                size = 14.sp,
-            )
-            Spacer(Modifier.width(4.dp))
-            Text(kept.badgeText, style = MaterialTheme.typography.labelLarge)
-        }
-    }
+        icon =
+            when (kept) {
+                Kept.Public -> AppIcons.Public
+                Kept.Private -> AppIcons.Lock
+                Kept.Phone -> AppIcons.PhoneOnly
+            },
+        tone = if (kept == Kept.Public) BadgeTone.Public else BadgeTone.Neutral,
+    )
 }
 
 /**
@@ -189,7 +181,19 @@ private fun BadgeWithText(
             constraints.constrainHeight(
                 if (beside) maxOf(badge.height, placed.height) else badge.height + underGap + placed.height,
             )
-        layout(width, height) {
+        val textTop =
+            when {
+                !beside -> badge.height + underGap
+                centred -> Alignment.CenterVertically.align(placed.height, maxOf(badge.height, placed.height))
+                else -> 0
+            }
+        // The text's baselines are the line's: the badge's smaller type has baselines of its own, and a
+        // list item that saw two would take the line for two and grow to three lines' height.
+        val baselines =
+            listOf<AlignmentLine>(FirstBaseline, LastBaseline)
+                .filter { placed[it] != AlignmentLine.Unspecified }
+                .associateWith { placed[it] + textTop }
+        layout(width, height, baselines) {
             if (!beside) {
                 badge.placeRelative(0, 0)
                 placed.placeRelative(0, badge.height + underGap)
@@ -216,7 +220,7 @@ fun NoteText(
     text: String,
     modifier: Modifier = Modifier,
 ) {
-    Text(text, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = modifier)
+    PageIntro(text, modifier, padding = PaddingValues(0.dp))
 }
 
 /**
@@ -314,10 +318,5 @@ internal fun WriteSectionTitle(
     title: String,
     modifier: Modifier = Modifier,
 ) {
-    Text(
-        title,
-        style = MaterialTheme.typography.titleSmall,
-        color = MaterialTheme.colorScheme.primary,
-        modifier = modifier.semantics { heading() },
-    )
+    SectionHeader(title, modifier, padding = PaddingValues(0.dp))
 }

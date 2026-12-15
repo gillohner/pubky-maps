@@ -6,11 +6,15 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
+import androidx.compose.ui.test.hasScrollAction
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollToNode
 import com.github.takahirom.roborazzi.ExperimentalRoborazziApi
 import com.github.takahirom.roborazzi.RoborazziComposeOptions
 import com.github.takahirom.roborazzi.captureRoboImage
@@ -20,6 +24,7 @@ import com.github.takahirom.roborazzi.size
 import com.github.takahirom.roborazzi.uiMode
 import kotlinx.datetime.TimeZone
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -149,28 +154,30 @@ class NotesWaitingTest {
     }
 
     @Test
-    fun settingsHasAnOfflineGroupForWaitingNotesAlsoWithoutOfflineMaps() {
+    fun settingsListsWaitingNotesUnderPrivacyAlsoWithoutOfflineMaps() {
         var notes by mutableStateOf<String?>(null)
         compose.setContent {
             PubkyMapsTheme { Settings(notes, offlineMaps = null) }
         }
         compose.onNodeWithText("Notes waiting").assertDoesNotExist()
-        compose.onNodeWithText("Offline").assertDoesNotExist()
         notes = notesWaitingSummary(NotesWaiting(listOf(schober)))
-        compose.onNodeWithText("Offline").assertExists()
-        compose.onNodeWithText("Notes waiting").assertExists()
+        compose.onNode(hasScrollAction()).performScrollToNode(hasText("Notes waiting"))
+        val privacy = compose.onNodeWithText("Privacy").getUnclippedBoundsInRoot()
+        val row = compose.onNodeWithText("Notes waiting").getUnclippedBoundsInRoot()
+        assertTrue("Notes waiting is in the Privacy group", row.top > privacy.bottom)
     }
 
     @Test
     fun settingsListsTheWaitingNotesOnlyWhileSomeWait() {
         assertEquals(null, notesWaitingSummary(null))
         assertEquals(null, notesWaitingSummary(NotesWaiting(emptyList())))
-        assertEquals("1 note to OpenStreetMap waits on this phone for a connection.", notesWaitingSummary(NotesWaiting(listOf(schober))))
+        assertEquals("1 note waits for a connection", notesWaitingSummary(NotesWaiting(listOf(schober))))
         var opened = 0
         compose.setContent {
             PubkyMapsTheme { Settings(notesWaitingSummary(NotesWaiting(listOf(schober, pin))), onOpen = { opened++ }) }
         }
-        compose.onNodeWithText("2 notes to OpenStreetMap wait on this phone for a connection.").performClick()
+        compose.onNode(hasScrollAction()).performScrollToNode(hasText("Notes waiting"))
+        compose.onNodeWithText("2 notes wait for a connection").performClick()
         assertEquals(1, opened)
     }
 
@@ -178,7 +185,7 @@ class NotesWaitingTest {
     private fun Settings(
         notesWaiting: String?,
         onOpen: () -> Unit = {},
-        offlineMaps: String? = "2 areas on this phone.",
+        offlineMaps: String? = "2 areas on this phone",
     ) = SettingsScreen(
         appInfo = AppInfo(versionName = "0.1.0-edge.11", versionCode = 1_000_011),
         settings = AppSettings(),

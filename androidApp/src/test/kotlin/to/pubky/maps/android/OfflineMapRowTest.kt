@@ -1,12 +1,9 @@
 package to.pubky.maps.android
 
-import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
-import androidx.compose.ui.test.assertHasClickAction
-import androidx.compose.ui.test.assertHasNoClickAction
-import androidx.compose.ui.test.hasProgressBarRangeInfo
+import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
@@ -17,7 +14,6 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
-import org.robolectric.annotation.GraphicsMode
 import to.pubky.maps.offline.AreaBounds
 import to.pubky.maps.offline.OfflineMap
 import to.pubky.maps.offline.OfflineMapStatus
@@ -26,14 +22,12 @@ import to.pubky.maps.offline.OfflineMapsState
 import to.pubky.maps.ui.PubkyMapsTheme
 
 /**
- * A row of Offline maps: a tap shows its area on the map (not a tap on its buttons, not without a
- * known area); Pause and Resume start where the row's status text starts, and a paused download
- * keeps its progress bar where it stopped; a paused
- * update shows none, as MapLibre may count its pack complete.
+ * A custom area's row of Offline maps, the region rows' own: one control at its end (the ring with
+ * Pause or Resume, or the menu of a done area), a tap that shows a done area on the map and opens
+ * the menu otherwise, Cancel download without a question and Delete with one, and the row's state
+ * for TalkBack.
  */
 @RunWith(RobolectricTestRunner::class)
-// Real text measuring: a label narrower than the button's minimum width would be centred in it.
-@GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(qualifiers = "w412dp-h915dp")
 class OfflineMapRowTest {
     @get:Rule
@@ -42,6 +36,7 @@ class OfflineMapRowTest {
     private val paused = mutableListOf<String>()
     private val resumed = mutableListOf<String>()
     private val shown = mutableListOf<String>()
+    private val deleted = mutableListOf<String>()
 
     private fun list(vararg maps: OfflineMap) {
         compose.setContent {
@@ -50,7 +45,7 @@ class OfflineMapRowTest {
                     OfflineMapsState.Ready(maps.toList()),
                     onDownloadArea = {},
                     onResume = { resumed += it },
-                    onDelete = {},
+                    onDelete = { deleted += it },
                     onBack = {},
                     onPause = { paused += it },
                     onShow = { shown += it },
@@ -59,89 +54,94 @@ class OfflineMapRowTest {
         }
     }
 
-    private fun left(
-        text: String,
-        substring: Boolean = false,
-    ): Float =
+    private fun tapLabel(text: String) =
         compose
-            .onNodeWithText(text, substring = substring, useUnmergedTree = true)
+            .onNodeWithText(text, substring = true)
             .fetchSemanticsNode()
-            .boundsInRoot.left
+            .config[SemanticsActions.OnClick]
+            .label
 
-    private val anyBar = SemanticsMatcher.keyIsDefined(SemanticsProperties.ProgressBarRangeInfo)
+    private val zurich = AreaBounds(west = 8.448, south = 47.32, east = 8.625, north = 47.435)
 
-    private fun bar(percent: Int) = hasProgressBarRangeInfo(ProgressBarRangeInfo(percent / 100f, 0f..1f))
+    private val anyRange = SemanticsMatcher.keyIsDefined(SemanticsProperties.ProgressBarRangeInfo)
 
     @Test
-    fun pauseStartsUnderTheStatusTextAndPausesThatDownload() {
+    fun aDownloadEndsInItsRingWithPauseAndSaysItsShareOnceInItsState() {
         list(OfflineMap("d", "Bern", 1, OfflineMapStatus.Downloading(42), 6_300_000))
-        assertEquals(left("Downloading", substring = true), left("Pause"), 1f)
-        compose.onNodeWithText("Pause").performClick()
+        // TalkBack hears the share with the row's state; the ring adds no range beside it.
+        compose
+            .onNodeWithText("Bern")
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Downloading, 42 %"))
+        compose.onNode(anyRange, useUnmergedTree = true).assertDoesNotExist()
+        compose.onNodeWithText("6.3 MB so far", substring = true).assertExists()
+        compose.onNodeWithContentDescription("Pause the download of Bern").performClick()
         assertEquals(listOf("d"), paused)
     }
 
     @Test
-    fun resumeStartsUnderTheStatusTextAndResumesThatDownload() {
+    fun aPausedDownloadEndsInItsRingWithResume() {
         list(OfflineMap("b", "Lugano", 1, OfflineMapStatus.Paused(64), 9_100_000))
-        assertEquals(left("Paused", substring = true), left("Resume"), 1f)
-        compose.onNodeWithText("Resume").performClick()
+        compose.onNodeWithText("Paused · 9.1 MB so far").assertExists()
+        compose.onNodeWithContentDescription("Resume the download of Lugano").performClick()
         assertEquals(listOf("b"), resumed)
     }
 
     @Test
-    fun aPausedDownloadKeepsItsBarWhereItStopped() {
-        list(OfflineMap("b", "Lugano", 1, OfflineMapStatus.Paused(64), 9_100_000))
-        compose.onNode(bar(64), useUnmergedTree = true).assertExists()
+    fun aTapOnADownloadOpensItsMenuAndCancelDropsItWithoutAQuestion() {
+        list(OfflineMap("d", "Bern", 1, OfflineMapStatus.Downloading(42), 6_300_000, bounds = zurich))
+        assertEquals("Options", tapLabel("Bern"))
+        compose.onNodeWithText("Bern").performClick()
+        compose.onNodeWithText("Pause").assertExists()
+        compose.onNodeWithText("Cancel download").performClick()
+        assertEquals(listOf("d"), deleted)
     }
 
     @Test
-    fun aPausedUpdateShowsNoBarAsMapLibreMayCountItComplete() {
-        list(OfflineMap("c", "Zürich", 1, OfflineMapStatus.Paused(99, update = true), 18_400_000))
-        compose.onNode(anyBar, useUnmergedTree = true).assertDoesNotExist()
-        compose.onNodeWithText("Resume").assertExists()
+    fun aPausedUpdateIsDeletedWithAQuestionNotCancelled() {
+        list(OfflineMap("c", "Zürich", 1, OfflineMapStatus.Paused(99, update = true), 18_400_000, bounds = zurich))
+        compose.onNodeWithText("Update paused: parts may be missing offline").assertExists()
+        // No share for TalkBack either: MapLibre may count the update's pack complete.
+        compose.onNode(anyRange, useUnmergedTree = true).assertDoesNotExist()
+        compose.onNodeWithText("Zürich").assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.StateDescription))
+        compose.onNodeWithContentDescription("Resume the download of Zürich").assertExists()
+        compose.onNodeWithText("Zürich").performClick()
+        compose.onNodeWithText("Cancel download").assertDoesNotExist()
+        compose.onNodeWithText("Show on map").assertExists()
+        compose.onNodeWithText("Delete").performClick()
+        assertEquals(emptyList<String>(), deleted)
+        compose.onNodeWithText("Delete this offline map?").assertExists()
     }
 
     @Test
-    fun aReadyAreaHasNoBarAndNoButton() {
-        list(OfflineMap("c", "Zürich", 1, OfflineMapStatus.Ready, 18_400_000))
-        compose.onNode(anyBar, useUnmergedTree = true).assertDoesNotExist()
-        compose.onNodeWithText("Pause").assertDoesNotExist()
-        compose.onNodeWithText("Resume").assertDoesNotExist()
-    }
-
-    private val zurich = AreaBounds(west = 8.448, south = 47.32, east = 8.625, north = 47.435)
-
-    @Test
-    fun aTapOnTheRowShowsThatAreaOnTheMap() {
-        list(
-            OfflineMap("c", "Zürich", 1, OfflineMapStatus.Ready, 18_400_000, bounds = zurich),
-            OfflineMap("d", "Bern", 1, OfflineMapStatus.Downloading(42), 6_300_000, bounds = zurich),
-        )
-        compose.onNodeWithText("Zürich").assertHasClickAction()
-        // TalkBack reads "Double-tap to show on map".
-        assertEquals(
-            "Show on map",
-            compose
-                .onNodeWithText("Zürich")
-                .fetchSemanticsNode()
-                .config[SemanticsActions.OnClick]
-                .label,
-        )
+    fun aTapOnADoneAreaShowsItOnTheMapAndItsMenuDeletesAfterAsking() {
+        list(OfflineMap("c", "Zürich", 1, OfflineMapStatus.Ready, 18_400_000, bounds = zurich))
+        // TalkBack reads "Double-tap to show on map", and the row's state.
+        assertEquals("Show on map", tapLabel("Zürich"))
+        compose
+            .onNodeWithText("Zürich")
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "On this phone"))
         compose.onNodeWithText("Zürich").performClick()
         assertEquals(listOf("c"), shown)
-        // The row's own buttons keep their taps.
-        compose.onNodeWithText("Pause").performClick()
-        compose.onNodeWithContentDescription("Delete Bern").performClick()
-        compose.onNodeWithText("Cancel").performClick()
-        assertEquals(listOf("c"), shown)
-        assertEquals(listOf("d"), paused)
-        compose.onNodeWithText("Bern").performClick()
-        assertEquals(listOf("c", "d"), shown)
+        compose.onNodeWithContentDescription("More for Zürich").performClick()
+        compose.onNodeWithText("Delete").performClick()
+        compose.onNodeWithText("Delete this offline map?").assertExists()
+        compose.onNodeWithText("Delete").performClick()
+        assertEquals(listOf("c"), deleted)
     }
 
     @Test
-    fun aRowWithoutAKnownAreaTakesNoTap() {
+    fun aDoneAreaWithoutAKnownAreaOpensItsMenuWithoutShowOnMap() {
         list(OfflineMap("c", "Zürich", 1, OfflineMapStatus.Ready, 18_400_000))
-        compose.onNodeWithText("Zürich").assertHasNoClickAction()
+        assertEquals("Options", tapLabel("Zürich"))
+        compose.onNodeWithText("Zürich").performClick()
+        compose.onNodeWithText("Show on map").assertDoesNotExist()
+        compose.onNodeWithText("Delete").assertExists()
+    }
+
+    @Test
+    fun anAreaStoppedAtTheLimitSaysWhy() {
+        list(OfflineMap("a", "Genève", 1, OfflineMapStatus.TooLarge, 50_200_000))
+        compose.onNodeWithText("Stopped at 50.2 MB: too large for one download").assertExists()
+        compose.onNodeWithContentDescription("More for Genève").assertExists()
     }
 }

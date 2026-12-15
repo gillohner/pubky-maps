@@ -2,6 +2,7 @@ package to.pubky.maps.place
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -18,9 +19,6 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.semantics.heading
-import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import kotlinx.datetime.toLocalDateTime
@@ -30,6 +28,8 @@ import to.pubky.maps.typed.TypedPostView
 import to.pubky.maps.typed.TypedSummary
 import to.pubky.maps.typed.toDraftSummary
 import to.pubky.maps.ui.AppIcons
+import to.pubky.maps.ui.SectionHeader
+import to.pubky.maps.ui.Space
 import to.pubky.maps.write.ConditionIs
 import to.pubky.maps.write.OwnTypedPost
 import to.pubky.maps.write.pendingText
@@ -219,13 +219,11 @@ private fun SentRow(
 
 @Composable
 private fun Group(title: String) {
-    Text(
-        title,
-        style = MaterialTheme.typography.titleSmall,
-        fontWeight = FontWeight.SemiBold,
-        modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 2.dp).semantics { heading() },
-    )
+    SectionHeader(title, padding = GroupPadding)
 }
+
+/** A group of facts inside the typed posts' section: the list pages' title, closer to its facts. */
+private val GroupPadding = PaddingValues(start = Space.lg, end = Space.lg, top = Space.md, bottom = Space.xs)
 
 @Composable
 private fun Fact(

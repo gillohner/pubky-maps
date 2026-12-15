@@ -2,7 +2,7 @@
 # Offline maps on a running emulator, against two tiny map styles served on the runner
 # (scripts/ci/offline_fixture_server.py through adb reverse; no public network): Settings > Offline
 # maps > Custom area opens the area picker on the map; Download fetches the area in the light
-# and the dark style until the list says Ready under the name of the town the map labels in it, with
+# and the dark style until its row is done (it ends in its menu) under the name of the town the map labels in it, with
 # the app's User-Agent, never more than 4 tile requests at once and no tile twice. Then the server
 # moves its tiles to a new release and the app, started far from the area, updates the area by
 # itself and replaces its packs, so no tile of the old release stays linked to it. With the server
@@ -12,7 +12,7 @@
 # instances for StrictMode), and search, whose servers are gone too, finds the area's places in the
 # offline maps, each saying whether it is open now from the opening hours the app kept for the area
 # from Overpass (the server's fixture), as soon as the download began, and the place page of one shows
-# those hours and its phone number. Delete removes it.
+# those hours and its phone number. Delete, in the row's menu and after its question, removes it.
 # Usage: emulator-offline.sh <apk> <out dir>
 set -euo pipefail
 
@@ -98,12 +98,13 @@ open_offline_maps() {
     tap_to "$xy" "Offline maps" "Custom area" 15 > /dev/null || fail "Offline maps did not open (no Custom area)"
 }
 
-# Waits up to $2 seconds until the list says the area is Ready.
+# Waits up to $2 seconds until the list shows the area done: its row ends in its menu ("More for
+# Fixture Town") where a download's ends in its ring with Pause or Resume.
 wait_ready() {
     local deadline=$((SECONDS + $2)) dump
     while ((SECONDS < deadline)); do
         dump=$(dump_ui "$1") || exit 1
-        if grep -q 'text="Ready · ' "$dump"; then return 0; fi
+        if grep -q 'content-desc="More for Fixture Town"' "$dump" && ! grep -q 'text="Stopped at ' "$dump"; then return 0; fi
         sleep 3
     done
     return 1
@@ -374,16 +375,19 @@ dump=$(dump_ui offline-delete) || exit 1
 xy=$(python3 -I - "$dump" <<'PY'
 import re, sys, xml.etree.ElementTree as ET
 for node in ET.parse(sys.argv[1]).getroot().iter("node"):
-    if (node.get("content-desc") or "").startswith("Delete Fixture Town"):
+    if (node.get("content-desc") or "") == "More for Fixture Town":
         x1, y1, x2, y2 = map(int, re.findall(r"\d+", node.get("bounds")))
         print((x1 + x2) // 2, (y1 + y2) // 2)
         break
 else:
     sys.exit(1)
 PY
-) || fail "no Delete button on the offline map"
-adb shell input tap $xy  # not tap_to: the row is found by the start of its label, which tap_to cannot find again
-xy=$(wait_for "Delete" 5) || fail "no confirmation to delete"
+) || fail "no menu on the offline map's row"
+adb shell input tap $xy  # not tap_to: a second tap would close the menu
+xy=$(wait_for "Delete" 5) || fail "no Delete in the offline map's menu"
+adb shell input tap $xy  # not tap_to: it asks to delete
+wait_for "Delete this offline map?" 5 > /dev/null || fail "no confirmation to delete"
+xy=$(wait_for "Delete" 5) || fail "no Delete button in the confirmation"
 adb shell input tap $xy  # not tap_to: it deletes
 wait_for "No regions on this phone yet." 20 > /dev/null || fail "the offline map was not deleted"
 check_alive "offline map deleted"

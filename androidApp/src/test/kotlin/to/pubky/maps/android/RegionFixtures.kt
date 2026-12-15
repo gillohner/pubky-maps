@@ -132,3 +132,6 @@ internal object RegionFixtures {
             downloads = listOf(download("austria", DownloadPhase.Downloading, share = 0.41)),
         )
 }
+
+/** When the custom areas of the screenshots were downloaded: 2026-12-14T12:00Z, so a done area's row reads "December 2026". */
+internal const val DOWNLOADED_DEC_2026 = 1_797_249_600_000L

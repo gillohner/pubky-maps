@@ -6,6 +6,8 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import to.pubky.maps.config.AppSettings
 import to.pubky.maps.config.Service
+import to.pubky.maps.ui.PageIntro
+import to.pubky.maps.ui.SectionHeader
 
 /**
  * Whether the signed-in user's sign-in lets the app write typed posts, for Settings > Experimental:

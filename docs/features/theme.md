@@ -157,6 +157,12 @@ camera move, the fades and the map alone, the Layers and Map data panels: see
 ([Search](search.md#motion-and-talkback)) and route planning and guidance
 ([Directions](directions.md)) use them.
 
+A screen opened from another (Settings and its pages, Offline maps, Bookmarks, Account, the write
+pages) slides in from the end by a tenth of its width with `spatial()` and fades with `effects()`;
+Back is the reverse (`ui/ScreenTransitions.kt`, see
+[Settings](settings-and-servers.md#moving-between-screens)). A download's ring follows its share
+with `effects()`.
+
 | Token | Spring | Feels like |
 | --- | --- | --- |
 | `Motion.spatial()` | damping 0.9, stiffness 700 | about 300 ms |
@@ -207,6 +213,9 @@ Two checks tell a screen when not to move things by itself:
   `rememberAssistiveService()`.
 - `MapSheetWithoutAnimationsTest`, `SearchWithoutAnimationsTest`: with animations removed, each
   state shows at once.
+- `ScreenTransitionsTest`: a screen slides in from the end (from the left where the phone reads from
+  the right) by a tenth of the width and out again on Back, and is in place at once with animations
+  removed.
 
 ## Decisions
 

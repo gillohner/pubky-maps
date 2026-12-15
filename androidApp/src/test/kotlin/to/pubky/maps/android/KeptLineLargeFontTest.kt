@@ -84,7 +84,13 @@ class KeptLineLargeFontTest {
             state =
                 SavedScreenState(
                     places = emptyList(),
-                    lists = listOf(OwnList("phone:1", Kept.Phone, "Sunday walks", emptyList())),
+                    // Most are kept on the homeserver: the one on this phone carries its badge.
+                    lists =
+                        listOf(
+                            OwnList("phone:1", Kept.Phone, "Sunday walks", emptyList()),
+                            OwnList("pubky://$me/priv/social/v1/posts/L1", Kept.Private, "Cafés", listOf("geo:1,1")),
+                            OwnList("pubky://$me/priv/social/v1/posts/L2", Kept.Private, "Bakeries", listOf("geo:2,2")),
+                        ),
                     signedIn = true,
                 ),
             onOpen = { _, _ -> },
@@ -96,7 +102,13 @@ class KeptLineLargeFontTest {
         SavedScreen(
             state =
                 SavedScreenState(
-                    places = listOf(SavedRow("geo:47.36667,8.55", "Lindenhof", Kept.Phone, pending = true)),
+                    // Most are kept on the homeserver: the one on this phone carries its badge.
+                    places =
+                        listOf(
+                            SavedRow("geo:47.36667,8.55", "Lindenhof", Kept.Phone, pending = true),
+                            SavedRow("geo:47.37,8.54", "Café", Kept.Private),
+                            SavedRow("geo:47.38,8.53", "Bakery", Kept.Private),
+                        ),
                     lists = emptyList(),
                     signedIn = true,
                 ),
@@ -126,7 +138,8 @@ class KeptLineLargeFontTest {
         val badge = bounds(badgeText)
         val text = bounds(line)
         assertTrue("'$line' at ${text.left} beside the badge ending at ${badge.right}", text.left > badge.right)
-        assertTrue("'$line' is one line, ${height(text)} beside the badge's ${height(badge)}", height(text) <= height(badge) + 2.dp)
+        // One line of bodyMedium (20 sp): the badge's labelMedium is a line of 16.
+        assertTrue("'$line' is one line, ${height(text)} beside the badge's ${height(badge)}", height(text) <= ONE_LINE + 2.dp)
         val textMiddle = (text.top + text.bottom) / 2
         val badgeMiddle = (badge.top + badge.bottom) / 2
         assertTrue("'$line' centred on the badge: $textMiddle vs $badgeMiddle", (textMiddle - badgeMiddle).value in -1f..1f)
@@ -181,5 +194,10 @@ class KeptLineLargeFontTest {
         compose.onNodeWithText("Bookmarked places").performClick()
         compose.waitForIdle()
         assertBesideOnOneLine("On this phone", "Not sent yet")
+    }
+
+    private companion object {
+        /** A line of bodyMedium at the normal font. */
+        val ONE_LINE = 20.dp
     }
 }

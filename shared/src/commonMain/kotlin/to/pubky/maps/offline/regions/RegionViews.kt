@@ -1,5 +1,6 @@
 package to.pubky.maps.offline.regions
 
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.heightIn
@@ -25,12 +26,15 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.progressBarRangeInfo
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.dp
 import to.pubky.maps.net.NetworkKind
 import to.pubky.maps.ui.AppIcons
+import to.pubky.maps.ui.Motion
 import to.pubky.maps.ui.TouchTarget
 
 /** What Offline maps shows of the regions: the list, what is on the phone, and what a download has to ask first. */
@@ -314,7 +318,7 @@ private fun RowEnd(
 }
 
 @Composable
-private fun EndButton(
+internal fun EndButton(
     icon: ImageVector,
     label: String,
     onClick: () -> Unit,
@@ -322,19 +326,33 @@ private fun EndButton(
     IconButton(onClick = onClick) { Icon(icon, contentDescription = label) }
 }
 
-/** The download's share as a ring around its pause or resume button; a paused ring is grey. */
+/**
+ * The download's share as a ring around its pause or resume button; a paused ring is grey. The ring
+ * follows a new share with the effects spring, so it moves on instead of stepping (ending at once
+ * with animations removed). Also a custom area's row (`OfflineMapsScreen.kt`). TalkBack gets the
+ * share with the row, as a range, only while it is known ([progress] not null: a paused update's
+ * ring is empty and tells none) and only where the row does not say it itself ([tellsShare]: a
+ * custom area's row says it in its state).
+ */
 @Composable
-private fun ProgressRing(
+internal fun ProgressRing(
     progress: Float?,
     icon: ImageVector,
     label: String,
     paused: Boolean,
+    tellsShare: Boolean = true,
     onClick: () -> Unit,
 ) {
+    val shown by animateFloatAsState(progress ?: 0f, Motion.effects(), label = "downloadProgress")
+    val known = tellsShare && progress != null
     Box(Modifier.size(TouchTarget), contentAlignment = Alignment.Center) {
         CircularProgressIndicator(
-            progress = { progress ?: 0f },
-            modifier = Modifier.size(RING).clearAndSetSemantics { },
+            progress = { shown },
+            // The share for TalkBack, read with the row; the ring itself is not a stop of its own.
+            modifier =
+                Modifier.size(RING).clearAndSetSemantics {
+                    if (known) progressBarRangeInfo = ProgressBarRangeInfo(shown, 0f..1f)
+                },
             color = if (paused) MaterialTheme.colorScheme.outline else MaterialTheme.colorScheme.primary,
             strokeWidth = RING_STROKE,
             trackColor = MaterialTheme.colorScheme.surfaceVariant,

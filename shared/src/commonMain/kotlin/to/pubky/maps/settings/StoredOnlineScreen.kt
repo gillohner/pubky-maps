@@ -2,17 +2,12 @@ package to.pubky.maps.settings
 
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ListItem
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -20,14 +15,17 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.unit.dp
 import to.pubky.maps.config.AppSettings
 import to.pubky.maps.config.DataKind
 import to.pubky.maps.config.StorageChoice
+import to.pubky.maps.ui.AppIcons
+import to.pubky.maps.ui.BadgeTone
+import to.pubky.maps.ui.PageIntro
+import to.pubky.maps.ui.RadioRow
+import to.pubky.maps.ui.SectionHeader
+import to.pubky.maps.ui.Space
 
 /**
  * "What is stored online": for each kind of data the app has ([DataKind.inApp]), where it is kept.
@@ -50,7 +48,7 @@ fun StoredOnlineScreen(
                 val choice = settings.storage(kind)
                 ListItem(
                     headlineContent = {
-                        if (choice == StorageChoice.Public) TitleWithBadge(kind.title, PUBLIC_BADGE) else Text(kind.title)
+                        if (choice == StorageChoice.Public) PublicTitle(kind.title) else Text(kind.title)
                     },
                     supportingContent = { Text("${choice.title}. ${choice.explanation}") },
                     modifier = Modifier.clickable(onClickLabel = "Change") { choosingKey = kind.key },
@@ -61,7 +59,7 @@ fun StoredOnlineScreen(
         for (kind in DataKind.entries.filter { it.inApp && !it.hasChoice }) {
             item {
                 ListItem(
-                    headlineContent = { TitleWithBadge(kind.title, PUBLIC_BADGE) },
+                    headlineContent = { PublicTitle(kind.title) },
                     supportingContent = { Text(PUBLIC_BY_NATURE) },
                     modifier = Modifier.semantics(mergeDescendants = true) {},
                 )
@@ -95,30 +93,24 @@ fun StorageChoiceDialog(
         title = { Text(kind.title) },
         text = {
             Column(Modifier.selectableGroup().verticalScroll(rememberScrollState())) {
-                Text(kind.description, modifier = Modifier.padding(bottom = 8.dp))
+                Text(kind.description, modifier = Modifier.padding(bottom = Space.sm))
                 for (choice in kind.choices) {
-                    Row(
-                        verticalAlignment = Alignment.Top,
-                        modifier =
-                            Modifier
-                                .fillMaxWidth()
-                                .selectable(selected = choice == selected, role = Role.RadioButton) { onSelect(choice) }
-                                .padding(vertical = 8.dp),
-                    ) {
-                        RadioButton(selected = choice == selected, onClick = null)
-                        Column(Modifier.padding(start = 16.dp)) {
-                            Text(choice.title, style = MaterialTheme.typography.bodyLarge)
-                            Text(
-                                choice.explanation,
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                    }
+                    RadioRow(
+                        selected = choice == selected,
+                        title = choice.title,
+                        summary = choice.explanation,
+                        onSelect = { onSelect(choice) },
+                    )
                 }
             }
         },
         confirmButton = {},
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
     )
+}
+
+/** A kind's title with the "Public" badge, as the write pages and Bookmarks show it. */
+@Composable
+private fun PublicTitle(title: String) {
+    TitleWithBadge(title, PUBLIC_BADGE, badgeIcon = AppIcons.Public, badgeTone = BadgeTone.Public)
 }

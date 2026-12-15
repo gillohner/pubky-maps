@@ -1,19 +1,11 @@
 package to.pubky.maps.settings
 
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
-import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.ListItem
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.RadioButton
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -22,10 +14,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.unit.dp
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import to.pubky.maps.AppInfo
 import to.pubky.maps.account.AccountSettingsRow
 import to.pubky.maps.account.AccountState
@@ -34,6 +24,15 @@ import to.pubky.maps.config.OpenInApp
 import to.pubky.maps.config.Service
 import to.pubky.maps.config.SynonymHosts
 import to.pubky.maps.config.ThemeChoice
+import to.pubky.maps.map.MapDataPanel
+import to.pubky.maps.map.MapDataUi
+import to.pubky.maps.ui.AppIcons
+import to.pubky.maps.ui.ListRow
+import to.pubky.maps.ui.RadioRow
+import to.pubky.maps.ui.RowEnd
+import to.pubky.maps.ui.SectionHeader
+import to.pubky.maps.ui.Space
+import to.pubky.maps.ui.SystemBack
 import to.pubky.maps.ui.rememberSafeLinkOpener
 import to.pubky.maps.update.UpdateDialog
 import to.pubky.maps.update.UpdateReadyCard
@@ -45,13 +44,15 @@ private const val SOURCE_URL = "https://github.com/gillohner/pubky-maps"
 private const val LICENCE_URL = "$SOURCE_URL/blob/main/LICENSE"
 
 /**
- * Settings: a grouped list, one group per topic (the [account] where there is one, offline maps
- * where there are ([offlineMaps], their summary, not null) and the notes to OpenStreetMap waiting on
- * the phone while some do ([notesWaiting], their summary, not null), servers, privacy, other apps,
- * display, about, experimental, map data). Groups with more to set open their own page. About shows
- * the update rows in builds that update themselves ([updates] not null); an update ready to install
- * also shows as a card above every group, with Install ([onInstallUpdate]). Privacy has "Clear search
- * history" where search keeps one ([recentSearchCount] not null).
+ * Settings: five groups. Account (the [account] where there is one); Map (Theme, Zoom buttons, the
+ * offline maps where there are ([offlineMaps], their line, not null), Open in other apps and Map
+ * data, which opens the map's own Map data sheet); Privacy (What is stored online, "Clear search
+ * history" where search keeps one ([recentSearchCount] not null) and the notes to OpenStreetMap
+ * waiting on the phone while some do ([notesWaiting], their line, not null)); Servers (Server lists,
+ * Experimental); About, with the update rows in builds that update themselves ([updates] not null).
+ * An update ready to install also shows as a card above every group, with Install
+ * ([onInstallUpdate]). Every row is a [ListRow]: its end says whether a tap opens a page, a link,
+ * flips a switch or (nothing) opens a dialog or only informs.
  */
 @Composable
 fun SettingsScreen(
@@ -81,145 +82,138 @@ fun SettingsScreen(
     val openLink = rememberSafeLinkOpener()
     var confirmClear by remember { mutableStateOf(false) }
     var choosingTheme by rememberSaveable { mutableStateOf(false) }
+    var showingMapData by rememberSaveable { mutableStateOf(false) }
     val withSynonym = Service.listed.count { service -> settings.servers[service].any { SynonymHosts.isSynonymServer(it.url) } }
     val appsOn = OpenInApp.entries.count { settings.isOpenInEnabled(it) }
-    SettingsPage(title = "Settings", onBack = onBack) {
-        // First, as Android's own Settings shows a waiting system update: one tap installs it.
-        updates?.readyToInstall?.let { update ->
-            item {
-                UpdateReadyCard(
-                    update = update,
-                    installedVersionName = appInfo.versionName,
-                    downloading = updates.dialog is UpdateDialog.Downloading,
-                    onInstall = onInstallUpdate,
-                    modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 8.dp),
-                )
-            }
-        }
-        if (account != null) {
-            item { SectionHeader("Account") }
-            item { AccountSettingsRow(state = account, onOpen = onOpenAccount) }
-        }
-        if (offlineMaps != null || notesWaiting != null) item { SectionHeader("Offline") }
-        if (offlineMaps != null) {
-            item { LinkRow(title = "Offline maps", summary = offlineMaps, onClick = onOpenOfflineMaps) }
-        }
-        if (notesWaiting != null) {
-            item { LinkRow(title = "Notes waiting", summary = notesWaiting, onClick = onOpenNotesWaiting) }
-        }
-        item { SectionHeader("Servers") }
-        item {
-            LinkRow(
-                title = "Server lists",
-                summary =
-                    "Map styles, search, places and Pubky services. " +
-                        "$withSynonym of ${Service.listed.size} lists use Synonym servers.",
-                onClick = onOpenServers,
-            )
-        }
-        item { SectionHeader("Privacy") }
-        item {
-            LinkRow(
-                title = "What is stored online",
-                summary = "Phone only, on your homeserver or public, for each kind of data.",
-                onClick = onOpenStoredOnline,
-            )
-        }
-        if (recentSearchCount != null) {
-            item {
-                ListItem(
-                    headlineContent = { Text("Clear search history") },
-                    supportingContent = {
-                        Text(
-                            when (recentSearchCount) {
-                                0 -> "No recent searches. They are kept on this phone only."
-                                1 -> "1 recent search, kept on this phone only."
-                                else -> "$recentSearchCount recent searches, kept on this phone only."
-                            },
+    // Back closes the sheet first, as on the map.
+    SystemBack(enabled = showingMapData) { showingMapData = false }
+    Box(Modifier.fillMaxSize()) {
+        // Under the sheet the page is out of TalkBack's reach, as the map is under its sheets.
+        val under = if (showingMapData) Modifier.clearAndSetSemantics { } else Modifier
+        Box(under) {
+            SettingsPage(title = "Settings", onBack = onBack) {
+                // First, as Android's own Settings shows a waiting system update: one tap installs it.
+                updates?.readyToInstall?.let { update ->
+                    item {
+                        UpdateReadyCard(
+                            update = update,
+                            installedVersionName = appInfo.versionName,
+                            downloading = updates.dialog is UpdateDialog.Downloading,
+                            onInstall = onInstallUpdate,
+                            modifier = Modifier.padding(start = Space.lg, end = Space.lg, top = Space.sm),
                         )
-                    },
-                    modifier = Modifier.clickable(enabled = recentSearchCount > 0) { confirmClear = true },
-                )
+                    }
+                }
+                if (account != null) {
+                    item { SectionHeader("Account") }
+                    item { AccountSettingsRow(state = account, onOpen = onOpenAccount) }
+                }
+                item { SectionHeader("Map") }
+                item {
+                    // A dialog, not a page: the row ends in nothing and its line says the choice, as Android's own Settings does.
+                    ListRow(
+                        title = "Theme",
+                        summary = settings.theme.title,
+                        end = RowEnd.None,
+                        icon = AppIcons.Palette,
+                        onClick = { choosingTheme = true },
+                        onClickLabel = "Change",
+                    )
+                }
+                item {
+                    SwitchRow(
+                        title = "Zoom buttons",
+                        summary = ZOOM_BUTTONS_SUMMARY,
+                        checked = settings.zoomButtons,
+                        onCheckedChange = onZoomButtonsChange,
+                        icon = AppIcons.ZoomIn,
+                    )
+                }
+                if (offlineMaps != null) {
+                    item { LinkRow("Offline maps", offlineMaps, onOpenOfflineMaps, AppIcons.DownloadForOffline) }
+                }
+                item { LinkRow("Open in other apps", openInSummary(appsOn, OpenInApp.entries.size), onOpenOpenIn, AppIcons.Apps) }
+                item {
+                    // The map's own Map data sheet, with every credit of the server lists.
+                    ListRow(
+                        title = "Map data",
+                        summary = "Who made the map and its data",
+                        end = RowEnd.None,
+                        icon = AppIcons.Copyright,
+                        onClick = { showingMapData = true },
+                        onClickLabel = "Show",
+                    )
+                }
+                item { SectionHeader("Privacy") }
+                item {
+                    LinkRow("What is stored online", "Phone, homeserver or public, for each kind", onOpenStoredOnline, AppIcons.Cloud)
+                }
+                if (recentSearchCount != null) {
+                    item {
+                        ListRow(
+                            title = "Clear search history",
+                            summary = recentSearchesSummary(recentSearchCount),
+                            end = RowEnd.None,
+                            icon = AppIcons.History,
+                            // With none, the row only says so.
+                            onClick = if (recentSearchCount > 0) ({ confirmClear = true }) else null,
+                            onClickLabel = "Clear",
+                        )
+                    }
+                }
+                if (notesWaiting != null) {
+                    item { LinkRow("Notes waiting", notesWaiting, onOpenNotesWaiting, AppIcons.Schedule) }
+                }
+                item { SectionHeader("Servers") }
+                item {
+                    LinkRow("Server lists", serverListsSummary(withSynonym, Service.listed.size), onOpenServers, AppIcons.Dns)
+                }
+                item {
+                    LinkRow(
+                        title = "Experimental",
+                        summary = if (settings.typedPosts) "Typed posts are on" else "Features still being tried out",
+                        onClick = onOpenExperimental,
+                        icon = AppIcons.Science,
+                    )
+                }
+                item { SectionHeader("About") }
+                item {
+                    ListRow(
+                        title = "Pubky Maps",
+                        summary = "Version ${appInfo.versionName} (${appInfo.versionCode})",
+                        end = RowEnd.None,
+                        icon = AppIcons.Info,
+                    )
+                }
+                if (updates != null) {
+                    item { UpdateSettingsRows(updates, onCheckForUpdates, onAutoCheckUpdatesChange) }
+                }
+                item {
+                    ListRow(
+                        "Licence",
+                        "MIT: the source code is open",
+                        RowEnd.Link,
+                        icon = AppIcons.License,
+                        onClick = { openLink(LICENCE_URL) },
+                    )
+                }
+                item {
+                    ListRow(
+                        title = "Source code",
+                        summary = SOURCE_URL.removePrefix("https://"),
+                        end = RowEnd.Link,
+                        icon = AppIcons.Code,
+                        onClick = { openLink(SOURCE_URL) },
+                    )
+                }
+                item { LinkRow("Open-source licences", "The libraries in this app", onOpenLicences, AppIcons.LibraryBooks) }
             }
         }
-        item { SectionHeader("Other apps") }
-        item {
-            LinkRow(
-                title = "Open in other apps",
-                summary = "$appsOn of ${OpenInApp.entries.size} apps are offered for a place.",
-                onClick = onOpenOpenIn,
-            )
-        }
-        // No Local rules group: no feature has a rule a country sets yet, and a switch that changes
-        // nothing is not shown.
-        item { SectionHeader("Map") }
-        item {
-            ListItem(
-                headlineContent = { Text("Theme") },
-                supportingContent = { Text(settings.theme.title) },
-                modifier = Modifier.clickable(onClickLabel = "Change") { choosingTheme = true },
-            )
-        }
-        item {
-            ListItem(
-                headlineContent = { Text("Zoom buttons") },
-                supportingContent = {
-                    Text(
-                        "Zoom in and out on the map. Always shown while TalkBack, Switch Access or Voice Access is on.",
-                    )
-                },
-                trailingContent = { Switch(checked = settings.zoomButtons, onCheckedChange = null) },
-                modifier = Modifier.toggleable(value = settings.zoomButtons, role = Role.Switch, onValueChange = onZoomButtonsChange),
-            )
-        }
-        item { SectionHeader("About") }
-        item {
-            ListItem(
-                headlineContent = { Text("Pubky Maps") },
-                supportingContent = { Text("Version ${appInfo.versionName} (${appInfo.versionCode})") },
-            )
-        }
-        if (updates != null) {
-            item { UpdateSettingsRows(updates, onCheckForUpdates, onAutoCheckUpdatesChange) }
-        }
-        item {
-            ListItem(
-                headlineContent = { Text("Licence") },
-                supportingContent = { Text("MIT. The source code is open.") },
-                modifier = Modifier.clickable { openLink(LICENCE_URL) },
-            )
-        }
-        item {
-            ListItem(
-                headlineContent = { Text("Source code") },
-                supportingContent = { Text(SOURCE_URL.removePrefix("https://")) },
-                modifier = Modifier.clickable { openLink(SOURCE_URL) },
-            )
-        }
-        item {
-            ListItem(
-                headlineContent = { Text("Open-source licences") },
-                supportingContent = { Text("The libraries in this app and their licences") },
-                modifier = Modifier.clickable(onClick = onOpenLicences),
-            )
-        }
-        // After About, as Android's own Developer options: out of the way of everyday settings.
-        item { SectionHeader("Experimental") }
-        item {
-            LinkRow(
-                title = "Experimental",
-                summary = if (settings.typedPosts) "Typed posts are on." else "Features still being tried out. All off.",
-                onClick = onOpenExperimental,
-            )
-        }
-        item { SectionHeader("Map data") }
-        items(settings.servers.allAttribution()) { link ->
-            ListItem(
-                headlineContent = { Text(link.label) },
-                supportingContent = { Text(link.url.removePrefix("https://").removeSuffix("/")) },
-                modifier = Modifier.clickable { openLink(link.url) },
-            )
-        }
+        MapDataPanel(
+            visible = showingMapData,
+            ui = MapDataUi(map = settings.servers.allAttribution()),
+            onClose = { showingMapData = false },
+        )
     }
     if (choosingTheme) {
         ThemeChoiceDialog(
@@ -247,6 +241,29 @@ fun SettingsScreen(
     }
 }
 
+/** The Zoom buttons switch's line. */
+internal const val ZOOM_BUTTONS_SUMMARY = "Always shown with assistive apps"
+
+/** The Open in other apps row's line: how many of the apps a place offers. */
+internal fun openInSummary(
+    on: Int,
+    all: Int,
+): String = "$on of $all apps offered for a place"
+
+/** The Server lists row's line: how many lists name a Synonym server. */
+internal fun serverListsSummary(
+    withSynonym: Int,
+    all: Int,
+): String = if (withSynonym == 0) "No list uses a Synonym server" else "$withSynonym of $all lists use Synonym servers"
+
+/** The Clear search history row's line. */
+internal fun recentSearchesSummary(count: Int): String =
+    when (count) {
+        0 -> "No recent searches"
+        1 -> "1 recent search, on this phone only"
+        else -> "$count recent searches, on this phone only"
+    }
+
 /** Light or dark for the app and its map, or as the phone is; a tap picks one and closes the dialog. */
 @Composable
 private fun ThemeChoiceDialog(
@@ -260,17 +277,7 @@ private fun ThemeChoiceDialog(
         text = {
             Column(Modifier.selectableGroup()) {
                 for (choice in ThemeChoice.entries) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier =
-                            Modifier
-                                .fillMaxWidth()
-                                .selectable(selected = choice == selected, role = Role.RadioButton) { onSelect(choice) }
-                                .padding(vertical = 12.dp),
-                    ) {
-                        RadioButton(selected = choice == selected, onClick = null)
-                        Text(choice.title, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.padding(start = 16.dp))
-                    }
+                    RadioRow(selected = choice == selected, title = choice.title, onSelect = { onSelect(choice) })
                 }
             }
         },

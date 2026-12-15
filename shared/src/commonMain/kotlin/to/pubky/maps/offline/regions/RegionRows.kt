@@ -229,7 +229,10 @@ private val MONTHS =
     listOf("January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December")
 
 /** The month of [pack]'s map data ("October 2026"), else of the list that named it. */
-internal fun monthOf(pack: RegionPack): String {
-    val date = Instant.fromEpochMilliseconds(pack.mapData ?: pack.built).toLocalDateTime(TimeZone.UTC)
+internal fun monthOf(pack: RegionPack): String = monthOf(pack.mapData ?: pack.built)
+
+/** The month of a time ([epochMillis]) in words, "October 2026": a region's map data, or a custom area's. */
+internal fun monthOf(epochMillis: Long): String {
+    val date = Instant.fromEpochMilliseconds(epochMillis).toLocalDateTime(TimeZone.UTC)
     return "${MONTHS[date.month.number - 1]} ${date.year}"
 }
