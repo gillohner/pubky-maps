@@ -3,11 +3,15 @@
 
 The folder holds a list of regions (`regions.json`) signed with an Ed25519 key made for the run
 (OpenSSL; its public half in `regions-key.pub`, which the debug build trusts from its files), and
-the files it names: Liechtenstein's map (a Planetiler OpenMapTiles build of the pipeline), the
-world map at zoom 0 to 6 and the regions' boundaries, each downloaded from the pipeline's releases
-and checked against the SHA-256 pinned here. Switzerland is listed too, with a file that is not in
-the folder, for the download chip on a view without a region. The files' addresses are
-http://127.0.0.1:<port>/, the runner's server through `adb reverse`.
+the files it names: Liechtenstein's map (a Planetiler OpenMapTiles build of the pipeline) and its
+search file, the world map at zoom 0 to 6 and the regions' boundaries, each downloaded from the
+pipeline's releases and checked against the SHA-256 pinned here. Switzerland is listed too, with a
+file that is not in the folder, for the download chip on a view without a region. The files'
+addresses are http://127.0.0.1:<port>/, the runner's server through `adb reverse`.
+
+Beside the folder it puts Switzerland's search file (`switzerland.search.db`, pinned as the others)
+and `switzerland-pack.json`, the region as the app keeps one on the phone: the test copies both
+into the app to time searches in a country's worth of places, without downloading its map.
 
 Usage: regions_fixture.py <folder> <port>
 """
@@ -15,12 +19,15 @@ Usage: regions_fixture.py <folder> <port>
 import base64
 import hashlib
 import json
+import shutil
 import subprocess
 import sys
 import urllib.request
 from pathlib import Path
 
 RELEASES = "https://github.com/gillohner/pubky-maps-regions/releases/download"
+# The pipeline's test build whose search files the test reads.
+SEARCH_BUILD = "2026-12-15-europe-test"
 FILES = {
     "liechtenstein.openmaptiles.pmtiles": (
         f"{RELEASES}/2026-12-13-europe-openmaptiles-test/liechtenstein.openmaptiles.pmtiles",
@@ -37,16 +44,34 @@ FILES = {
         562737,
         "2dbbe5b8c36a00bf966995278e0087a99c8bb54ed59a72b65e644957055a9565",
     ),
+    "liechtenstein.search.db": (
+        f"{RELEASES}/{SEARCH_BUILD}/liechtenstein.search.db",
+        802816,
+        "9f6695c7465f88d2656fc377901d52bc14c8a054bd2efe12e2e48fb4a0ad8751",
+    ),
 }
+# Not served: copied into the app by the test, for the search times.
+SWITZERLAND_SEARCH = (
+    f"{RELEASES}/{SEARCH_BUILD}/switzerland.search.db",
+    136400896,
+    "8f349685ed660ac739aa895621547e396af10127d2c53125918f02868faad77c",
+)
+
+
+def digest(path: Path) -> str:
+    sha = hashlib.sha256()
+    with path.open("rb") as file:
+        for block in iter(lambda: file.read(1 << 20), b""):
+            sha.update(block)
+    return sha.hexdigest()
 
 
 def fetch(url: str, size: int, sha256: str, target: Path) -> None:
-    if not (target.exists() and hashlib.sha256(target.read_bytes()).hexdigest() == sha256):
+    if not (target.exists() and digest(target) == sha256):
         request = urllib.request.Request(url, headers={"User-Agent": "PubkyMaps-ci"})
-        with urllib.request.urlopen(request, timeout=300) as answer:
-            target.write_bytes(answer.read())
-    data = target.read_bytes()
-    if len(data) != size or hashlib.sha256(data).hexdigest() != sha256:
+        with urllib.request.urlopen(request, timeout=300) as answer, target.open("wb") as out:
+            shutil.copyfileobj(answer, out)
+    if target.stat().st_size != size or digest(target) != sha256:
         sys.exit(f"regions_fixture: {url} is not the pinned file")
 
 
@@ -69,7 +94,11 @@ def main() -> None:
         "format": 1,
         "type": "pubky-maps-regions",
         "built": "2026-12-13T21:40:00Z",
-        "sources": {"tiles": {"schema": "openmaptiles@3.16.0", "tool": "planetiler@0.11.2"}, "boundaries": {"release": "2026-12-13"}},
+        "sources": {
+            "tiles": {"schema": "openmaptiles@3.16.0", "tool": "planetiler@0.11.2"},
+            "search": {"schema": "pubky-maps-search@1", "tool": "pyosmium@4.4.0"},
+            "boundaries": {"release": "2026-12-13"},
+        },
         "boundaries": file("boundaries-europe.geojson.gz"),
         "world": {
             "maxzoom": 6,
@@ -84,7 +113,7 @@ def main() -> None:
                 "parent": "europe",
                 "bbox": [9.471078, 47.04774, 9.636217, 47.27128],
                 "data": "2026-12-12T21:21:21Z",
-                "files": {"tiles": file("liechtenstein.openmaptiles.pmtiles")},
+                "files": {"tiles": file("liechtenstein.openmaptiles.pmtiles"), "search": file("liechtenstein.search.db")},
             },
             {
                 "id": "switzerland",
@@ -105,7 +134,25 @@ def main() -> None:
     (folder / "regions.json").write_text(json.dumps({"manifest": text, "signature": base64.b64encode(signature).decode()}))
     (folder.parent / "regions-key.pub").write_text(base64.b64encode(public).decode())
     key.unlink()
-    print(f"regions_fixture: {len(FILES)} files and a list signed with a key made for this run in {folder}")
+
+    url, size, sha = SWITZERLAND_SEARCH
+    fetch(url, size, sha, folder.parent / "switzerland.search.db")
+    # As the app writes a region into its regions.json (RegionPack): only the search file, no map.
+    pack = {
+        "id": "switzerland",
+        "name": "Switzerland",
+        "ancestors": ["Europe"],
+        "west": 5.9544,
+        "south": 45.8164,
+        "east": 10.4958,
+        "north": 47.8113,
+        "files": [{"kind": "search", "name": "switzerland.search.db", "url": url, "size": size, "sha256": sha}],
+        "built": 1797196859000,  # 2026-12-13T21:20:59Z, the time of the file's data
+        "mapData": 1797196859000,
+    }
+    (folder.parent / "switzerland-pack.json").write_text(json.dumps(pack))
+    print(f"regions_fixture: {len(FILES)} files and a list signed with a key made for this run in {folder}, "
+          f"and Switzerland's search file ({size / 1e6:.0f} MB) beside it")
 
 
 if __name__ == "__main__":

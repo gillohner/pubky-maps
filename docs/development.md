@@ -305,7 +305,7 @@ Runs in the `region-pack` job after the region pack, on the same emulator:
    them with Switzerland (whose file is not there) in a list signed with an Ed25519 key made for the
    run (OpenSSL), and serves the folder on the runner through `adb reverse`. The debug build trusts
    the run's key from `files/region-probe/regions-key.pub` (`RegionsTestKey.kt`; release builds
-   trust only their own keys). It also downloads Switzerland's search file (137 MB, pinned), which
+   trust only their own keys). It also downloads Switzerland's search file (136 MB, pinned), which
    is not served.
 2. The map opens online at Vaduz, zoom 14 (its time to the first whole view is logged).
 3. Settings → Offline maps → Europe → Liechtenstein downloads the region (its map and its search

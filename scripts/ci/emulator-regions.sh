@@ -2,8 +2,8 @@
 # Offline regions on a running emulator: a region downloaded from a signed list, then drawn in
 # Offline mode without a network. scripts/ci/regions_fixture.py makes the list (signed with a key
 # made for the run, which the debug build trusts from its files) and the files it names, served on
-# the runner through `adb reverse`: Liechtenstein's map (OpenMapTiles), the world map at zoom 0 to 6
-# and the boundaries. Switzerland is listed with a file that is not there.
+# the runner through `adb reverse`: Liechtenstein's map (OpenMapTiles) and its search file, the
+# world map at zoom 0 to 6 and the boundaries. Switzerland is listed with a file that is not there.
 #
 # 1. The map opens online at Vaduz, zoom 14 (the time to its first whole view is "online").
 # 2. Settings > Offline maps > Europe > Liechtenstein downloads the region (and the world map) until
@@ -11,8 +11,17 @@
 # 3. Offline mode goes on, the phone into flight mode, and the map opens at Vaduz at zoom 8, 14 and
 #    18 from the regions' style: each view must draw, with no "could not load" notice (zoom 14's
 #    time to its first whole view is "offline").
-# 4. On Zürich, zoom 10, where no region is on the phone, the map offers "Download Switzerland".
-# The screenshots are <out dir>/regions-z<zoom>.png and chip.png; timings in timings.txt.
+# 4. Still without a network, search finds a museum of the region with its street address and a
+#    house by its street and number, both from the region's search file, and the museum's page
+#    shows the phone number the file keeps for it.
+# 5. On Zürich, zoom 10, where no region is on the phone, the map offers "Download Switzerland".
+# 6. Switzerland's search file (the pipeline's, 136 MB, a country's worth of places and addresses)
+#    is copied into the app as a region on the phone, and 15 searches are typed over Zürich, each
+#    into an emptied bar, each of which must find a place: the app logs how long each search of the
+#    regions took (debug builds, never the text), and the median and the 90th percentile go into
+#    timings.txt. The median must stay under $search_median_ms.
+# The screenshots are <out dir>/regions-z<zoom>.png, region-search.png, region-place.png and
+# chip.png; timings in timings.txt.
 # Usage: emulator-regions.sh <apk> <out dir>
 set -euo pipefail
 
@@ -33,6 +42,9 @@ adb reverse tcp:$port tcp:$port > /dev/null
 
 vaduz_lat=47.1410
 vaduz_lon=9.5209
+# The most the median search of Switzerland's file may take on the emulator, in ms: far above what
+# it takes, so only a search that misses its index fails here.
+search_median_ms=300
 : > "$out/timings.txt"
 
 adb install -r "$apk" > /dev/null
@@ -123,8 +135,10 @@ adb shell input tap $xy  # not tap_to: a second tap would open the row's menu
 if xy=$(wait_for "Download now" 3); then adb shell input tap $xy; fi  # not tap_to: it downloads
 wait_text "December 2026" 300 || fail "Liechtenstein did not finish downloading; see wait-text.xml"
 took=$((SECONDS - start))
-bytes=$(python3 -I -c "import os,sys; print(sum(os.path.getsize(os.path.join(sys.argv[1], f)) for f in ('liechtenstein.openmaptiles.pmtiles', 'world.osm-vector.pmtiles')))" "$out/fixture/serve")
-echo "download: $bytes bytes (Liechtenstein and the world map) fetched, checked and in place in ${took}s" | tee -a "$out/timings.txt"
+bytes=$(python3 -I -c "import os,sys; print(sum(os.path.getsize(os.path.join(sys.argv[1], f)) for f in ('liechtenstein.openmaptiles.pmtiles', 'liechtenstein.search.db', 'world.osm-vector.pmtiles')))" "$out/fixture/serve")
+echo "download: $bytes bytes (Liechtenstein's map and search file, and the world map) fetched, checked and in place in ${took}s" | tee -a "$out/timings.txt"
+adb shell run-as "$pkg" ls no_backup/regions > "$out/regions-folder.txt"
+grep -q "liechtenstein.search.db" "$out/regions-folder.txt" || fail "the region's search file is not on the phone; see regions-folder.txt"
 screenshot downloaded
 check_alive "region downloaded"
 
@@ -156,9 +170,94 @@ for zoom in 8 14 18; do
     check_strict_mode "regions zoom $zoom"
 done
 
-# 4. A view without a region: the download chip.
+# Opens the search bar of the map on screen and types $1 (ASCII: adb types nothing else).
+type_search() {
+    local xy
+    xy=$(wait_for "Search offline" 20) || fail "no search bar that says Search offline"
+    tap_to "$xy" "Search offline" "Back" 10 > /dev/null || fail "the search bar did not open (no Back)"
+    # The field takes the keyboard a moment after the tap; earlier keys are lost.
+    sleep 1
+    adb shell input text "$1"
+}
+
+# 4. Search and a place page from the region's search file, still in Offline mode and flight mode.
+open_map "$vaduz_lat" "$vaduz_lon" 14
+type_search kunstmuseum
+wait_for "Kunstmuseum Liechtenstein" 30 > /dev/null || fail "search did not find the museum in the region's search file"
+wait_for "Museum · Städtle 32, 9490 Vaduz" 5 > /dev/null || fail "the region's result does not show its street address"
+wait_for "Search is offline: these places are from your offline maps." 5 > /dev/null ||
+    fail "search does not say its results come from the offline maps (with their addresses)"
+screenshot region-search
+check_alive "search in the region"
+xy=$(wait_for "Kunstmuseum Liechtenstein" 5) || fail "no result of the region to open"
+# The phone number is only on the page: the list leaves the screen once a result is picked.
+tap_to "$xy" "Kunstmuseum Liechtenstein" "+423 2350300" 20 > /dev/null ||
+    fail "the place page does not show the phone number the region's search file keeps"
+screenshot region-place
+check_alive "place page with the region's details"
+check_strict_mode "search and place page of a region"
+# A house by its street and number ("Städtle" typed without its accent).
+open_map "$vaduz_lat" "$vaduz_lon" 14
+type_search "stadtle%s32"
+wait_for "Städtle 32" 30 > /dev/null || fail "search did not find the house by its street and number"
+wait_for "9490 Vaduz" 5 > /dev/null || fail "the house's row does not show its postcode and town"
+check_alive "house search in the region"
+
+# 5. A view without a region: the download chip.
 open_map 47.3769 8.5417 10
 wait_text "Download Switzerland" 30 || fail "no download chip on Zürich"
 screenshot chip
 check_alive "download chip"
+
+# 6. Search times in Switzerland's search file.
+adb shell am force-stop "$pkg"
+adb shell run-as "$pkg" cat no_backup/regions/regions.json > "$out/regions-state.json"
+python3 -I - "$out/regions-state.json" "$out/fixture/switzerland-pack.json" <<'PY'
+import json, sys
+state = json.load(open(sys.argv[1]))
+state["installed"] = [pack for pack in state.get("installed", []) if pack["id"] != "switzerland"] + [json.load(open(sys.argv[2]))]
+json.dump(state, open(sys.argv[1], "w"))
+PY
+put "$out/fixture/switzerland.search.db" no_backup/regions/switzerland.search.db
+put "$out/regions-state.json" no_backup/regions/regions.json
+open_map 47.3769 8.5417 14
+adb logcat -c || true
+# How many searches of the regions the app has logged.
+logged() { adb logcat -d -s PubkyMapsRegionSearch:D | grep -c "searched the regions in" || true; }
+xy=$(wait_for "Search offline" 20) || fail "no search bar that says Search offline over Zürich"
+tap_to "$xy" "Search offline" "Back" 10 > /dev/null || fail "the search bar did not open (no Back)"
+sleep 1
+searches=0
+for query in bahnhofstrasse "zurich%shb" cafe "restaurant%skrone" migros "bahnhofstrasse%s12" sprungli "st%sgallen" \
+    "rue%sde%sberne%s5" matterhorn apotheke "coop%sbern" "hauptstrasse%s1%sbern" kunsthaus "pizzeria%swinterthur"; do
+    searches=$((searches + 1))
+    # The bar keeps the text before: each search starts from an empty bar, so it is the text meant.
+    if xy=$(wait_for "Clear search" 3); then adb shell input tap $xy; fi  # not tap_to: it empties the bar, it opens no page
+    before=$(logged)
+    adb shell input text "$query"
+    for _ in $(seq 1 15); do
+        [ "$(logged)" -gt "$before" ] && break
+        sleep 1
+    done
+    [ "$(logged)" -gt "$before" ] || fail "the app logged no search of the regions for search $searches"
+    # Typing is searched as it pauses: the last search logged is the whole text's.
+    sleep 1
+    places=$(adb logcat -d -s PubkyMapsRegionSearch:D | sed -n 's/.*searched the regions in [0-9]* ms: \([0-9]*\) places.*/\1/p' | tail -1)
+    [ "${places:-0}" -gt 0 ] || fail "search $searches found nothing in Switzerland's search file"
+done
+adb logcat -d -s PubkyMapsRegionSearch:D > "$out/search-times.txt" || true
+python3 -I - "$out/search-times.txt" "$searches" "$search_median_ms" <<'PY' | tee -a "$out/timings.txt"
+import re, sys
+times = sorted(int(ms) for ms in re.findall(r"searched the regions in (\d+) ms", open(sys.argv[1]).read()))
+typed, limit = int(sys.argv[2]), int(sys.argv[3])
+if len(times) < typed:
+    sys.exit(f"only {len(times)} searches of the regions were logged for {typed} typed; see search-times.txt")
+median, p90 = times[len(times) // 2], times[min(len(times) - 1, int(len(times) * 0.9))]
+print(f"offline search in Switzerland's search file: {len(times)} searches, median {median} ms, 90th percentile {p90} ms, "
+      f"slowest {times[-1]} ms")
+if median > limit:
+    sys.exit(f"the median search took {median} ms, over {limit} ms")
+PY
+check_alive "search times"
+check_strict_mode "searches in Switzerland's search file"
 echo "emulator-regions: ok"

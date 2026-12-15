@@ -162,6 +162,7 @@ describes every name and the rules for changing the format
   "built": "2026-12-13T21:40:00Z",
   "sources": {
     "tiles": {"schema": "openmaptiles@3.16.0", "tool": "planetiler@0.11.2", "inputs": {"…": "…"}},
+    "search": {"schema": "pubky-maps-search@1", "tool": "pyosmium@4.4.0"},
     "boundaries": {"release": "2026-12-13"}
   },
   "boundaries": {
@@ -195,7 +196,7 @@ describes every name and the rules for changing the format
           "size": 348605906,
           "sha256": "…"
         },
-        "search": {"url": "…/switzerland.search.db", "size": 64000000, "sha256": "…"},
+        "search": {"url": "…/switzerland.search.db", "size": 136400896, "sha256": "…"},
         "valhalla": {"url": "…/switzerland.valhalla.tar", "size": 258590720, "sha256": "…"}
       }
     }
