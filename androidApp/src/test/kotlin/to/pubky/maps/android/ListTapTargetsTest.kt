@@ -152,7 +152,6 @@ class ListTapTargetsTest {
         compose.waitForIdle()
         val bookmarked = tapTargets()
         val bookmarkedBadges = badges()
-        println("BADGES bookmarks $overviewBadges bookmarked-places $bookmarkedBadges")
         // The page's line says once where its rows are kept; a row is marked only where it differs.
         assertEquals(2, overviewBadges)
         assertEquals(3, bookmarkedBadges)

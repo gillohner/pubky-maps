@@ -63,9 +63,16 @@ class OfflineMapRowTest {
 
     private val zurich = AreaBounds(west = 8.448, south = 47.32, east = 8.625, north = 47.435)
 
+    private val anyRange = SemanticsMatcher.keyIsDefined(SemanticsProperties.ProgressBarRangeInfo)
+
     @Test
-    fun aDownloadEndsInItsRingWithPause() {
+    fun aDownloadEndsInItsRingWithPauseAndSaysItsShareOnceInItsState() {
         list(OfflineMap("d", "Bern", 1, OfflineMapStatus.Downloading(42), 6_300_000))
+        // TalkBack hears the share with the row's state; the ring adds no range beside it.
+        compose
+            .onNodeWithText("Bern")
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Downloading, 42 %"))
+        compose.onNode(anyRange, useUnmergedTree = true).assertDoesNotExist()
         compose.onNodeWithText("6.3 MB so far", substring = true).assertExists()
         compose.onNodeWithContentDescription("Pause the download of Bern").performClick()
         assertEquals(listOf("d"), paused)
@@ -93,6 +100,10 @@ class OfflineMapRowTest {
     fun aPausedUpdateIsDeletedWithAQuestionNotCancelled() {
         list(OfflineMap("c", "Zürich", 1, OfflineMapStatus.Paused(99, update = true), 18_400_000, bounds = zurich))
         compose.onNodeWithText("Update paused: parts may be missing offline").assertExists()
+        // No share for TalkBack either: MapLibre may count the update's pack complete.
+        compose.onNode(anyRange, useUnmergedTree = true).assertDoesNotExist()
+        compose.onNodeWithText("Zürich").assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.StateDescription))
+        compose.onNodeWithContentDescription("Resume the download of Zürich").assertExists()
         compose.onNodeWithText("Zürich").performClick()
         compose.onNodeWithText("Cancel download").assertDoesNotExist()
         compose.onNodeWithText("Show on map").assertExists()

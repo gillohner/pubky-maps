@@ -329,7 +329,10 @@ internal fun EndButton(
 /**
  * The download's share as a ring around its pause or resume button; a paused ring is grey. The ring
  * follows a new share with the effects spring, so it moves on instead of stepping (ending at once
- * with animations removed). Also a custom area's row (`OfflineMapsScreen.kt`).
+ * with animations removed). Also a custom area's row (`OfflineMapsScreen.kt`). TalkBack gets the
+ * share with the row, as a range, only while it is known ([progress] not null: a paused update's
+ * ring is empty and tells none) and only where the row does not say it itself ([tellsShare]: a
+ * custom area's row says it in its state).
  */
 @Composable
 internal fun ProgressRing(
@@ -337,14 +340,19 @@ internal fun ProgressRing(
     icon: ImageVector,
     label: String,
     paused: Boolean,
+    tellsShare: Boolean = true,
     onClick: () -> Unit,
 ) {
     val shown by animateFloatAsState(progress ?: 0f, Motion.effects(), label = "downloadProgress")
+    val known = tellsShare && progress != null
     Box(Modifier.size(TouchTarget), contentAlignment = Alignment.Center) {
         CircularProgressIndicator(
             progress = { shown },
             // The share for TalkBack, read with the row; the ring itself is not a stop of its own.
-            modifier = Modifier.size(RING).clearAndSetSemantics { progressBarRangeInfo = ProgressBarRangeInfo(shown, 0f..1f) },
+            modifier =
+                Modifier.size(RING).clearAndSetSemantics {
+                    if (known) progressBarRangeInfo = ProgressBarRangeInfo(shown, 0f..1f)
+                },
             color = if (paused) MaterialTheme.colorScheme.outline else MaterialTheme.colorScheme.primary,
             strokeWidth = RING_STROKE,
             trackColor = MaterialTheme.colorScheme.surfaceVariant,

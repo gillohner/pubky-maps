@@ -16,36 +16,51 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
-import to.pubky.maps.offline.OfflineMap
-import to.pubky.maps.offline.OfflineMapStatus
 import to.pubky.maps.offline.OfflineMapsScreen
 import to.pubky.maps.offline.OfflineMapsState
+import to.pubky.maps.offline.regions.DownloadPhase
+import to.pubky.maps.offline.regions.RegionDownload
+import to.pubky.maps.offline.regions.RegionsState
+import to.pubky.maps.offline.regions.RegionsUi
 import to.pubky.maps.ui.PubkyMapsTheme
 
-/** A custom area downloading, whose share the test moves on; the ring's share as TalkBack reads it. */
+/** A region downloading, whose share the test moves on; its ring's share as TalkBack gets it with the row. */
 private class Downloading(
     private val compose: ComposeContentTestRule,
 ) {
-    private var percent by mutableStateOf(20)
+    private val pack = RegionFixtures.pack("austria")
+    private var share by mutableStateOf(0.2)
 
     init {
         compose.setContent {
             PubkyMapsTheme {
                 OfflineMapsScreen(
-                    OfflineMapsState.Ready(listOf(OfflineMap("d", "Bern", 1, OfflineMapStatus.Downloading(percent), 6_300_000))),
+                    OfflineMapsState.Ready(emptyList()),
                     onDownloadArea = {},
                     onResume = {},
                     onDelete = {},
                     onBack = {},
+                    regions =
+                        RegionsUi(
+                            catalog = RegionFixtures.catalog,
+                            phone =
+                                RegionsState(
+                                    loaded = true,
+                                    downloads =
+                                        listOf(
+                                            RegionDownload(pack, DownloadPhase.Downloading, (pack.bytes * share).toLong(), auto = false),
+                                        ),
+                                ),
+                        ),
                 )
             }
         }
         compose.waitForIdle()
     }
 
-    fun moveTo(next: Int) =
+    fun moveTo(next: Double) =
         compose.runOnUiThread {
-            percent = next
+            share = next
             Snapshot.sendApplyNotifications()
         }
 
@@ -71,7 +86,7 @@ class DownloadRingTest {
         val area = Downloading(compose)
         assertEquals(0.2f, area.share(), 0.001f)
         compose.mainClock.autoAdvance = false
-        area.moveTo(60)
+        area.moveTo(0.6)
         area.frames(3)
         val between = area.share()
         assertTrue("the ring moves on instead of stepping: $between", between > 0.2f && between < 0.6f)
@@ -95,7 +110,7 @@ class DownloadRingWithoutAnimationsTest {
     fun theRingIsAtTheNewShareOnItsFirstFrames() {
         val area = Downloading(compose)
         compose.mainClock.autoAdvance = false
-        area.moveTo(60)
+        area.moveTo(0.6)
         area.frames(3)
         assertEquals(0.6f, area.share(), 0.001f)
     }

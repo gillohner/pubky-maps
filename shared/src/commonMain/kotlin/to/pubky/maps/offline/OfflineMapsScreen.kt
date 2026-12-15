@@ -34,7 +34,6 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextOverflow
@@ -431,13 +430,27 @@ private fun OfflineMapRow(
             Box {
                 when (status) {
                     is OfflineMapStatus.Downloading -> {
-                        ProgressRing(status.percent / 100f, AppIcons.Pause, "Pause the download of ${map.name}", paused = false, onPause)
+                        ProgressRing(
+                            status.percent / 100f,
+                            AppIcons.Pause,
+                            "Pause the download of ${map.name}",
+                            paused = false,
+                            tellsShare = false,
+                            onClick = onPause,
+                        )
                     }
 
                     is OfflineMapStatus.Paused -> {
                         // A paused update names no share: MapLibre may count its pack complete.
                         val share = if (status.update) null else status.percent / 100f
-                        ProgressRing(share, AppIcons.Resume, "Resume the download of ${map.name}", paused = true, onResume)
+                        ProgressRing(
+                            share,
+                            AppIcons.Resume,
+                            "Resume the download of ${map.name}",
+                            paused = true,
+                            tellsShare = false,
+                            onClick = onResume,
+                        )
                     }
 
                     OfflineMapStatus.Ready, OfflineMapStatus.TooLarge -> {
