@@ -254,6 +254,15 @@ fun unreachableLayers(
     return listOfNotNull(type) + details.map { it.reachName }
 }
 
+/**
+ * Whether the Layers panel says the Bitcoin layer needs a connection once: it is on, the phone has none
+ * of its places ([needsConnection], BTC Map's state) and there is no connection or Offline mode is on.
+ */
+fun bitcoinNeedsList(
+    choice: MapLayerChoice,
+    needsConnection: Boolean,
+): Boolean = needsConnection && !choice.usable && MapDetail.Bitcoin in choice.shownDetails
+
 /** A detail's name in "Can't reach …". */
 internal val MapDetail.reachName: String
     get() =

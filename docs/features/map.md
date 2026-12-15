@@ -244,9 +244,11 @@ sheet:
   that is off asks nothing. Pubky places off also stops asking Pinakes for the places in view.
 - **Bitcoin** shows the places that [BTC Map](https://btcmap.org) lists as taking bitcoin (the
   OpenStreetMap places tagged for it, some 30,000 worldwide). The first time you turn it on, the
-  app fetches the whole list (about 1.2 MB) and keeps it on the phone; after that it asks only for
-  what changed, once the list is a day old, while the layer is on and you are online (a try that
-  failed is made again the next time the layer is shown or the connection comes back). The request names no
+  app fetches the whole list (about 4 MB) and keeps it on the phone; after that it asks only for
+  what changed (some 20 kB a day). It checks whether the list is a day old when the map shows the
+  layer: when you turn it on, open the map, change its servers or the connection comes back (also
+  after a try that failed). Without a connection and with no list on the phone yet, the Layers
+  panel says "The Bitcoin layer needs a connection once to get its places." The request names no
   place or area, so the server never learns where you look. The map draws from the phone, so the
   layer works in Offline mode and without a connection once the list is in. A tap on a badge opens
   the place's page; a tap on a dot zooms in. The list on the phone is kept when you turn the layer

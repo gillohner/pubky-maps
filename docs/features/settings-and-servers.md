@@ -151,7 +151,7 @@ do not fit on one line), and on a list page the server has the badge under its a
 | A place page's street-level photos | Panoramax | The same way |
 | A stop's [departures](departures.md) | Departures | The same way |
 | The [Layers panel](map.md#layers)'s Terrain, Satellite, Transit, Cycling and Hiking | Terrain map, Satellite map, Transit layer, Cycling layer, Hiking layer | While the layer is on: the first server that serves a tile (zoom 2 over Europe) draws it for the rest of the run, or until its list changes; none answering is said in the panel with Try again |
-| The Layers panel's Bitcoin | Bitcoin layer | While the layer is on and online, once the list on the phone is a day old: the first server that answers with a list of places; none answering, with no list on the phone yet, is said in the panel with Try again |
+| The Layers panel's Bitcoin | Bitcoin layer | When the map shows the layer online and the list on the phone is a day old: the first server that answers with a list of places; none answering, with no list on the phone yet, is said in the panel with Try again |
 
 The update feeds are a server list too (`ServerDefaults.updateFeeds`), but they are fixed per
 build and not part of your settings (see [Updates](updates.md)).

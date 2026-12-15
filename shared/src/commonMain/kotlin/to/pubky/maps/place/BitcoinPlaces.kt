@@ -81,8 +81,9 @@ fun osmIdOfBtcMap(osm: String): OsmId? {
 
 /**
  * BTC Map's places API (`/v4/places`), asked for what the map draws only. Without [since] it lists
- * every place it has now; with it, every place changed after it, deleted ones too (with `deleted_at`),
- * so the copy on the phone can be brought up to date.
+ * every place it has now; with it, every place changed after it, deleted ones too, so the copy on the
+ * phone can be brought up to date. Only the changes ask for `deleted_at`: BTC Map lists its deleted
+ * places whenever that field is asked for, which would add 13,776 dead entries (2.5 MB) to the whole set.
  */
 fun btcMapPlacesUrl(
     server: String,
@@ -91,8 +92,12 @@ fun btcMapPlacesUrl(
     URLBuilder(server)
         .apply {
             appendPathSegments("v4", "places")
-            parameters.append("fields", BTC_MAP_FIELDS)
-            if (since != null) parameters.append("updated_since", since.toString())
+            if (since == null) {
+                parameters.append("fields", BTC_MAP_FIELDS)
+            } else {
+                parameters.append("fields", "$BTC_MAP_FIELDS,deleted_at")
+                parameters.append("updated_since", since.toString())
+            }
         }.buildString()
 
 /**
@@ -137,7 +142,8 @@ fun interface BitcoinPlacesSource {
 /**
  * BTC Map over HTTP: asks the servers of the list in order; one that fails (no connection, timeout,
  * error status, an answer that is no list of places) hands over to the next, a 429 is skipped until
- * its Retry-After. The whole set is about 1.2 MB compressed, so a request may take a minute.
+ * its Retry-After. The whole set is about 4.3 MB (BTC Map compresses only with Brotli, which Android's
+ * HTTP client does not ask for), so that request may take minutes; the changes take one.
  */
 class HttpBtcMap(
     private val client: HttpClient,
@@ -151,7 +157,8 @@ class HttpBtcMap(
         fallback.first(servers) { server ->
             // Off the caller's thread: the whole set is a 4 MB text before it is read.
             withContext(Dispatchers.Default) {
-                val response = client.get(btcMapPlacesUrl(server, since)) { timeout { requestTimeoutMillis = BTC_MAP_TIMEOUT_MS } }
+                val timeoutMillis = if (since == null) WHOLE_SET_TIMEOUT_MS else CHANGES_TIMEOUT_MS
+                val response = client.get(btcMapPlacesUrl(server, since)) { timeout { requestTimeoutMillis = timeoutMillis } }
                 if (!response.status.isSuccess()) {
                     val retryAfter = response.headers[HttpHeaders.RetryAfter]?.trim()?.toLongOrNull()
                     throw SearchHttpException(response.status.value, retryAfter?.seconds)
@@ -192,7 +199,7 @@ sealed interface BitcoinLayerState {
         val places: List<BitcoinPlace>,
     ) : BitcoinLayerState
 
-    /** Switched on with no places on the phone and no connection (or Offline mode): nothing to draw, nobody asked. */
+    /** Switched on with no places on the phone and no connection, Offline mode or no server in the list: nothing to draw, nobody asked. */
     data object NeedsConnection : BitcoinLayerState
 
     /** Switched on with no places on the phone, and no server of the list answered. */
@@ -202,7 +209,7 @@ sealed interface BitcoinLayerState {
 /**
  * Runs the map's Bitcoin layer. BTC Map's whole set of places is fetched once and kept on the phone
  * ([file]); from then on only what changed since BTC Map's latest change is asked, at most once a
- * [refreshEvery] and only while the layer is shown with a connection. The request names no place
+ * [refreshEvery], checked each time [show] runs with a connection (no timer). The request names no place
  * and no area, so the servers never learn where the user looks; the map draws from the phone, in
  * Offline mode too. When no server answers and the phone has no places, the layer names the outage
  * in [health] (the map's one line) and is asked again at the next [show] or Try again; with places
@@ -370,7 +377,7 @@ private data class BtcMapPlaceJson(
 )
 
 /** What the map needs of a place: where it is, its name, and its OpenStreetMap element for the page. */
-private const val BTC_MAP_FIELDS = "id,lat,lon,name,osm_id,updated_at,deleted_at"
+private const val BTC_MAP_FIELDS = "id,lat,lon,name,osm_id,updated_at"
 
 /**
  * Changes are asked from an hour before BTC Map's latest one: a change saved late with an earlier time
@@ -378,7 +385,12 @@ private const val BTC_MAP_FIELDS = "id,lat,lon,name,osm_id,updated_at,deleted_at
  */
 private val SINCE_OVERLAP = 1.hours
 
-/** The whole set is about 1.2 MB compressed (30,005 places, 2026-12-15): a slow connection gets a minute. */
-private const val BTC_MAP_TIMEOUT_MS = 60_000L
+/**
+ * The whole set is about 4.3 MB uncompressed (30,005 places, 2026-12-15): three minutes take it in at
+ * 0.2 Mbit/s, a slow mobile connection. The changes of a day are some 20 kB, of a week some 130 kB.
+ */
+private const val WHOLE_SET_TIMEOUT_MS = 180_000L
+
+private const val CHANGES_TIMEOUT_MS = 60_000L
 
 private val BtcMapJson = Json { ignoreUnknownKeys = true }

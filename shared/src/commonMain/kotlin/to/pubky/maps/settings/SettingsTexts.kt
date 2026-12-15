@@ -107,7 +107,7 @@ internal val Service.description: String
             }
 
             Service.BtcMap -> {
-                "BTC Map servers: the places that take bitcoin, while the Bitcoin layer is on. The whole list (about 1 MB) " +
+                "BTC Map servers: the places that take bitcoin, while the Bitcoin layer is on. The whole list (about 4 MB) " +
                     "comes once and is brought up to date when a day old, so they never learn which part of the map you look at."
             }
 

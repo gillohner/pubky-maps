@@ -272,5 +272,11 @@ class TileLayersTest {
             cantReachLine(unreachableLayers(offline, streetPhotosUnreachable = false, tileStates = emptyMap(), bitcoinUnreachable = true)),
         )
         assertEquals(emptyList(), unreachableLayers(offline, streetPhotosUnreachable = false, tileStates = emptyMap()))
+        // With no list on the phone and no connection, the panel says why the map shows none.
+        assertEquals(true, bitcoinNeedsList(offline, needsConnection = true))
+        assertEquals(false, bitcoinNeedsList(offline, needsConnection = false))
+        // Online (an empty server list also leaves the phone without places), or with the layer off: no line.
+        assertEquals(false, bitcoinNeedsList(offline.copy(usable = true), needsConnection = true))
+        assertEquals(false, bitcoinNeedsList(offline.copy(details = emptySet()), needsConnection = true))
     }
 }

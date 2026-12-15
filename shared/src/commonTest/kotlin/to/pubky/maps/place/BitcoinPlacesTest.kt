@@ -47,10 +47,12 @@ class BitcoinPlacesTest {
 
     @Test
     fun theWholeSetIsAskedWithoutAnAreaAndChangesSinceBtcMapsLatest() {
-        val fields = "fields=id%2Clat%2Clon%2Cname%2Cosm_id%2Cupdated_at%2Cdeleted_at"
+        // The whole set leaves deleted_at out: asked for, it lists BTC Map's deleted places too.
+        val fields = "fields=id%2Clat%2Clon%2Cname%2Cosm_id%2Cupdated_at"
         assertEquals("https://api.btcmap.org/v4/places?$fields", btcMapPlacesUrl(server, since = null))
+        // The changes ask for it, so the deleted places come and leave the copy on the phone.
         assertEquals(
-            "https://api.btcmap.org/v4/places?$fields&updated_since=2026-12-14T11%3A42%3A12.555Z",
+            "https://api.btcmap.org/v4/places?$fields%2Cdeleted_at&updated_since=2026-12-14T11%3A42%3A12.555Z",
             btcMapPlacesUrl(server, Instant.parse("2026-12-14T11:42:12.555Z")),
         )
         // A mirror behind a path keeps it.

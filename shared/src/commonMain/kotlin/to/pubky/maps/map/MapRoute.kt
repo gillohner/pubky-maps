@@ -1235,6 +1235,7 @@ fun MapRoute(
                         if (bitcoinState == BitcoinLayerState.Unreachable) bitcoinLayer.show(btcMapServers, online = layerChoice.usable)
                         for (service in tileServices) tileLayers.retry(service, servers[service])
                     },
+                    bitcoinNeedsList = bitcoinNeedsList(layerChoice, needsConnection = bitcoinState == BitcoinLayerState.NeedsConnection),
                     offlineMode = offlineMode.takeIf { regions != null },
                     onOfflineModeChange = onOfflineModeChange,
                 )
