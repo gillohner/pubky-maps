@@ -69,6 +69,8 @@ fun ServerListScreen(
     onUpdate: ((AppSettings) -> AppSettings) -> Unit,
     onAddServer: () -> Unit,
     onBack: () -> Unit,
+    /** What to say under a server the app leaves out, by address: why it is not used. */
+    notes: Map<String, String> = emptyMap(),
 ) {
     val list = settings.servers[service]
     var confirmingReset by rememberSaveable { mutableStateOf(false) }
@@ -115,6 +117,7 @@ fun ServerListScreen(
                         ServerRow(
                             position = index + 1,
                             entry = entry,
+                            note = notes[entry.url],
                             dragging = dragging,
                             canMoveUp = index > 0,
                             canMoveDown = index < shown.lastIndex,
@@ -175,7 +178,7 @@ fun ServerListScreen(
 const val DRAG_HANDLE = "server-drag-handle"
 
 /**
- * One server: its place in the list, name, address and badge, the options menu (Remove) and, when
+ * One server: its place in the list, name, address, badge and [note] (why the app leaves it out), the options menu (Remove) and, when
  * [handle] is given, the drag handle. [rowDrag] makes the whole row draggable after a long press.
  * A [dragging] row is lifted above the others.
  */
@@ -183,6 +186,7 @@ const val DRAG_HANDLE = "server-drag-handle"
 private fun ServerRow(
     position: Int,
     entry: ServerEntry,
+    note: String?,
     dragging: Boolean,
     canMoveUp: Boolean,
     canMoveDown: Boolean,
@@ -212,6 +216,7 @@ private fun ServerRow(
             Column {
                 Text(entry.url.removePrefix("https://"))
                 if (isSynonym) Badge(SYNONYM_BADGE, Modifier.padding(top = 4.dp))
+                if (note != null) Text(note, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(top = 4.dp))
             }
         },
         trailingContent = {
@@ -246,7 +251,7 @@ private fun ServerRow(
                 ListItemDefaults.colors()
             },
         shadowElevation = lift,
-        // One TalkBack stop per server (position, name, address, badge), with the actions on it; the
+        // One TalkBack stop per server (position, name, address, badge, note), with the actions on it; the
         // options button stays a stop of its own.
         modifier = rowDrag.semantics(mergeDescendants = true) { customActions = actions },
     )

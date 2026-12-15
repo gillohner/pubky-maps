@@ -111,4 +111,22 @@ class PinakesInfoTest {
                 )
             }
         }
+
+    @Test
+    fun theInfoReadSaysWhatTheServerAnswered() =
+        runTest {
+            val other = readPinakesInfo(client { respond(infoWith(3), HttpStatusCode.OK, json) }, "https://pinakes.test")
+            assertEquals(PinakesInfoRead.Read(PinakesInfo("0.2.0", 3)), other)
+            assertEquals(listOf("GET https://pinakes.test/v1/info application/json"), requests)
+
+            assertEquals(PinakesInfoRead.NotPinakes, readPinakesInfo(client { respondError(HttpStatusCode.NotFound) }, "https://old.test"))
+            assertEquals(
+                PinakesInfoRead.Unreachable(status = 503),
+                readPinakesInfo(client { respondError(HttpStatusCode.ServiceUnavailable) }, "https://busy.test"),
+            )
+            assertEquals(
+                PinakesInfoRead.Unreachable(status = null),
+                readPinakesInfo(client { throw okio.IOException("connection refused") }, "https://down.test"),
+            )
+        }
 }

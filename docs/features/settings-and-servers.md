@@ -57,6 +57,19 @@ button says "Checking…":
   while. Add asks again, and a refusal then hides Add anyway. Changing the address or leaving the
   page stops a running check: its answer adds nothing.
 
+Each server already on the Places list is asked for its `/v1/info` once per run too, in the
+background, when search first starts and for a server new to the list after a change (the built-in
+list while the settings file cannot be read); nothing waits
+for the answers. A server that answers as a Pinakes in another card shape is not used for the rest of
+the run: search, place pages, the map's Pubky places, naming Bookmarks and Tags, and opened links
+skip it and ask the next server of the list. Its row on the list says why under its address, in red
+("Not used. This Pinakes (version 0.3.0) sends places in a form Pubky Maps cannot read (card shape
+3, not 2)."). A server that does not answer is asked again at the next change of the list, and one
+that answers as no Pinakes (no `/v1/info`) stays in use; both are tried in their place, as before.
+When every server of the list is in another card shape, search, place pages and the map's Pubky
+places say Pinakes is unreachable, and an opened link shows what its text holds. A server removed and
+added again is asked again.
+
 Servers of the other lists are added as typed. Servers run by Synonym are marked: on Server lists a
 service that uses one has a Synonym badge at the end of its title's line (under the title when both
 do not fit on one line), and on a list page the server has the badge under its address.
@@ -160,7 +173,7 @@ Paths are under `shared/src/commonMain/kotlin/to/pubky/maps/`.
   `settings/ExperimentalScreen.kt`.
 - `config/ServerDefaults.kt`, `config/ServerUrl.kt`, `config/SynonymHosts.kt`.
 - `config/ServerCheck.kt` (asking an address before it is added), `search/PinakesInfo.kt` (Pinakes'
-  `/v1/info`).
+  `/v1/info`), `search/PinakesCardShapes.kt` (the list's servers in another card shape, left out).
 - `status/ServiceHealth.kt`.
 
 ## Decisions

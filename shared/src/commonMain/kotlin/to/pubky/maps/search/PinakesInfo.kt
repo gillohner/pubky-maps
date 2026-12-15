@@ -37,6 +37,56 @@ fun parsePinakesInfo(json: String): PinakesInfo {
     return PinakesInfo(version = info.version.trim(), apiShape = info.apiShape)
 }
 
+/** What a server answered when asked for its `/v1/info`. */
+sealed interface PinakesInfoRead {
+    /** It answered as a Pinakes, with [info]. */
+    data class Read(
+        val info: PinakesInfo,
+    ) : PinakesInfoRead
+
+    /** It answered, but not as a Pinakes: a page that is no Pinakes info, or a refusal (404, 403). */
+    data object NotPinakes : PinakesInfoRead
+
+    /**
+     * It did not answer: no connection or a timeout ([status] null), a server error or "too many
+     * requests" ([status] its HTTP status). That says nothing about the address.
+     */
+    data class Unreachable(
+        val status: Int?,
+    ) : PinakesInfoRead
+}
+
+/** Asks [server] for its `/v1/info`. */
+suspend fun readPinakesInfo(
+    client: HttpClient,
+    server: String,
+): PinakesInfoRead {
+    val (status, body) =
+        try {
+            val response = client.get(pinakesInfoUrl(server)) { header(HttpHeaders.Accept, "application/json") }
+            response.status to response.bodyAsText()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            return PinakesInfoRead.Unreachable(status = null)
+        }
+    if (status.value >= 500 || status == HttpStatusCode.TooManyRequests || status == HttpStatusCode.RequestTimeout) {
+        return PinakesInfoRead.Unreachable(status.value)
+    }
+    val info =
+        try {
+            if (status.isSuccess()) parsePinakesInfo(body) else null
+        } catch (e: IllegalArgumentException) {
+            // Not JSON, or JSON without a version and a card shape (SerializationException is one too).
+            null
+        } ?: return PinakesInfoRead.NotPinakes
+    return PinakesInfoRead.Read(info)
+}
+
+/** Why a Pinakes that sends cards in another shape than [PINAKES_API_SHAPE] is of no use to the app. */
+fun otherCardShape(info: PinakesInfo): String =
+    "This Pinakes (version ${info.version}) sends places in a form Pubky Maps cannot read (card shape ${info.apiShape}, not $PINAKES_API_SHAPE)."
+
 /**
  * Asks [server] for its `/v1/info` before it joins the Pinakes list: accepted when it answers as a
  * Pinakes in the card shape the app reads; refused when it answers otherwise (a page that is no
@@ -46,33 +96,24 @@ fun parsePinakesInfo(json: String): PinakesInfo {
 suspend fun checkPinakesServer(
     client: HttpClient,
     server: String,
-): ServerCheck {
-    val (status, body) =
-        try {
-            val response = client.get(pinakesInfoUrl(server)) { header(HttpHeaders.Accept, "application/json") }
-            response.status to response.bodyAsText()
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            return ServerCheck.Unreachable("No answer from this address. Check it, or add it anyway.")
+): ServerCheck =
+    when (val read = readPinakesInfo(client, server)) {
+        is PinakesInfoRead.Unreachable -> {
+            if (read.status == null) {
+                ServerCheck.Unreachable("No answer from this address. Check it, or add it anyway.")
+            } else {
+                ServerCheck.Unreachable("This server answered with an error (HTTP ${read.status}). Try again later, or add it anyway.")
+            }
         }
-    if (status.value >= 500 || status == HttpStatusCode.TooManyRequests || status == HttpStatusCode.RequestTimeout) {
-        return ServerCheck.Unreachable("This server answered with an error (HTTP ${status.value}). Try again later, or add it anyway.")
+
+        PinakesInfoRead.NotPinakes -> {
+            ServerCheck.Refused("This address does not answer as a Pinakes server.")
+        }
+
+        is PinakesInfoRead.Read -> {
+            if (read.info.apiShape == PINAKES_API_SHAPE) ServerCheck.Accepted else ServerCheck.Refused(otherCardShape(read.info))
+        }
     }
-    val info =
-        try {
-            if (status.isSuccess()) parsePinakesInfo(body) else null
-        } catch (e: IllegalArgumentException) {
-            // Not JSON, or JSON without a version and a card shape (SerializationException is one too).
-            null
-        } ?: return ServerCheck.Refused("This address does not answer as a Pinakes server.")
-    if (info.apiShape != PINAKES_API_SHAPE) {
-        return ServerCheck.Refused(
-            "This Pinakes (version ${info.version}) sends places in a form Pubky Maps cannot read (card shape ${info.apiShape}, not $PINAKES_API_SHAPE).",
-        )
-    }
-    return ServerCheck.Accepted
-}
 
 @Serializable
 private data class PinakesInfoAnswer(

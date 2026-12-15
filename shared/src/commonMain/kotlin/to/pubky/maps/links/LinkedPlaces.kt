@@ -49,6 +49,8 @@ class LinkedPlaces(
     private val links: MapLinks,
     private val scope: CoroutineScope,
     private val clock: Clock = Clock.System,
+    /** The Pinakes servers of a list the app can read (see [to.pubky.maps.search.PinakesCardShapes]). */
+    private val readablePinakes: (List<String>) -> List<String> = { it },
     private val onPinakesReachable: (Boolean) -> Unit = {},
 ) {
     private val _state = MutableStateFlow(LinkedPlaceState())
@@ -62,12 +64,13 @@ class LinkedPlaces(
 
     private var job: Job? = null
 
-    /** Opens the map link in [text] with the user's Pinakes servers (in order). */
+    /** Opens the map link in [text] with the user's Pinakes servers (in order), but those the app cannot read. */
     fun open(
         text: String,
-        pinakesServers: List<String>,
+        list: List<String>,
     ) {
         job?.cancel()
+        val pinakesServers = readablePinakes(list)
         val generation = _state.updateAndGet { it.copy(opening = true, generation = it.generation + 1) }.generation
         job =
             scope.launch {

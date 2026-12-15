@@ -56,6 +56,7 @@ import to.pubky.maps.offline.startOfflinePubkyPlaces
 import to.pubky.maps.place.PlaceServices
 import to.pubky.maps.place.TypedPostsInputs
 import to.pubky.maps.place.androidPlaceServices
+import to.pubky.maps.search.PinakesCardShapes
 import to.pubky.maps.search.SearchServices
 import to.pubky.maps.search.androidSearchServices
 import to.pubky.maps.search.openingHours
@@ -99,6 +100,12 @@ class PubkyMapsApplication : Application() {
     private val offlinePlacesDriver by lazy { androidOfflinePlacesDriver(this) }
 
     /**
+     * The Pinakes servers of the list that send cards in a shape the app cannot read, which search,
+     * place pages and links leave out; search asks the list's servers once it starts.
+     */
+    private val pinakesShapes = PinakesCardShapes()
+
+    /**
      * Search and the recent searches, kept while the process lives (rotation keeps the results).
      * Pinakes ranks what the signed-in user's follows referenced higher.
      */
@@ -112,6 +119,7 @@ class PubkyMapsApplication : Application() {
             health = serviceHealth,
             offline = offlinePlaces,
             hours = offlineDetails.openingHours(),
+            pinakesShapes = pinakesShapes,
         )
     }
 
@@ -138,6 +146,7 @@ class PubkyMapsApplication : Application() {
                     flow { emitAll(writes.own.map { it.sentTypedPostDeletes }.distinctUntilChanged()) },
                 ),
             localMapFiles = { regions.mapFiles },
+            readablePinakes = pinakesShapes::readable,
         )
     }
 
@@ -160,9 +169,14 @@ class PubkyMapsApplication : Application() {
 
     /** The place a link from another app opened; kept for the whole process like the map's other state. */
     val linkedPlaces =
-        LinkedPlaces(mapLinks, scope) { reachable ->
-            if (reachable) serviceHealth.recovered(ServicePart.Pinakes) else serviceHealth.failed(ServicePart.Pinakes)
-        }
+        LinkedPlaces(
+            mapLinks,
+            scope,
+            onPinakesReachable = { reachable ->
+                if (reachable) serviceHealth.recovered(ServicePart.Pinakes) else serviceHealth.failed(ServicePart.Pinakes)
+            },
+            readablePinakes = pinakesShapes::readable,
+        )
 
     /**
      * The track of a GPX file another app sent; kept for the whole process like the map's other state,
@@ -281,6 +295,7 @@ class PubkyMapsApplication : Application() {
                 webPages = webPages,
                 // A web page's card is read once for its check and its name ([PinakesWebPagePlaces.card]).
                 cards = webPages,
+                pinakesShapes = pinakesShapes,
             )
         // With the app closed too: a job Android runs when the phone has a network starts the process.
         followOutbox(this, outboxWaiting, scope)
