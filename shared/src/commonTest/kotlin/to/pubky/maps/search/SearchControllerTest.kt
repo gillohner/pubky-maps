@@ -100,7 +100,6 @@ class SearchControllerTest {
     private val offlineQueries = ArrayList<String>()
 
     /** Whether the offline maps that answer hold street addresses (a downloaded region's search file does). */
-    private var offlineHasAddresses = false
     private val offline =
         object : OfflinePlaceSearch {
             override suspend fun search(
@@ -110,8 +109,6 @@ class SearchControllerTest {
                 offlineQueries += query
                 return offlinePlaces
             }
-
-            override val hasAddresses: Boolean get() = offlineHasAddresses
         }
 
     /** The opening hours the offline areas keep, by element; the elements each look-up asked for. */
@@ -345,7 +342,6 @@ class SearchControllerTest {
         runTest {
             search.photonDown = true
             search.pinakesDown = true
-            offlineHasAddresses = true
             val centre = area.centre
             offlinePlaces =
                 listOf(
@@ -376,25 +372,22 @@ class SearchControllerTest {
             c.onQueryChange("heimplatz 1", area)
             advanceUntilIdle()
             val s = c.state.value
-            assertTrue(s.offlineAddresses)
             val house = s.results.first { it.place.name == "Heimplatz 1" }
             assertEquals("8001 Zürich", house.place.address)
-            assertEquals("8001 Zürich", resultDetail(house), "the postcode and town where Photon's rows have them")
+            assertEquals("8001 Zürich", resultAddress(house), "the postcode and town where Photon's rows have them")
             assertEquals(PlaceKind.Street, house.kind)
             assertEquals(17.0, house.place.zoom)
             assertEquals("https://www.openstreetmap.org/way/77", house.place.uri)
             val bar = s.results.first { it.place.name == "Kunsthaus Bar" }
-            assertEquals("Bar · Heimplatz 1, 8001 Zürich", resultDetail(bar), "a street address before the district and town")
-            assertEquals("Search is offline: these places are from your offline maps.", statusLine(s))
+            assertEquals("Heimplatz 1, 8001 Zürich", resultAddress(bar), "a street address before the district and town")
+            assertEquals("Bar", resultFacts(bar, distance = null))
+            assertEquals("Search is offline: places from your offline maps", statusLine(s))
 
-            // With Pinakes answering, only Photon is missing: its addresses are not.
+            // With Pinakes answering, only Photon is missing: the offline maps stand in for it.
             search.pinakesDown = false
             c.onQueryChange("heimplatz 1a", area)
             advanceUntilIdle()
-            assertEquals(
-                "Photon is not answering: places, streets and addresses come from your offline maps.",
-                statusLine(c.state.value),
-            )
+            assertEquals("Search is not answering: places from your offline maps", statusLine(c.state.value))
         }
 
     @Test

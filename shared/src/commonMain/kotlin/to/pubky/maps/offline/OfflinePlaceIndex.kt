@@ -29,12 +29,6 @@ fun interface OfflinePlaceSearch {
         query: String,
         area: SearchArea,
     ): List<OfflinePlace>?
-
-    /**
-     * Whether the places last searched hold street addresses: a downloaded region's search file
-     * does, an offline area's map tiles do not. Read after [search]; reads no disk.
-     */
-    val hasAddresses: Boolean get() = false
 }
 
 /**

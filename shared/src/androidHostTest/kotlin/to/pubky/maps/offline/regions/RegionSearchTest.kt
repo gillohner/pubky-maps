@@ -326,7 +326,6 @@ class RegionSearchTest {
         assertTrue(runCatching { runBlocking { both.search("stubli", seldwyla) } }.exceptionOrNull() is IOException)
         phone.value = RegionsState(loaded = true, installed = listOf(region("seldwyla")))
         assertEquals(listOf(node(10), node(19)), runBlocking { both.search("stubli", seldwyla) }?.map { it.osm })
-        assertTrue(both.hasAddresses)
     }
 
     @Test
@@ -370,7 +369,6 @@ class RegionSearchTest {
         val area = listOf(OfflinePlace("Stübli", node(10), "amenity", "cafe", "Café", GeoPoint(47.0012, 8.0012)))
         areaPlaces = area
         assertSame(area, both("stubli"))
-        assertFalse(sources.hasAddresses, "an area's rows have no addresses")
         areaDetails = KeptDetails(mapOf("phone" to "1"), fetchedAt = 5)
         assertEquals(areaDetails, sources.detailsOf(node(10)))
         assertEquals("From the area's labels", sources.localityOf(null, GeoPoint(47.0013, 8.0011), null))
@@ -380,19 +378,15 @@ class RegionSearchTest {
     fun withoutAnAreaTheRegionsAnswer() {
         phone.value = RegionsState(loaded = true, installed = listOf(region("seldwyla")))
         assertEquals(listOf(node(10), node(19)), both("stubli")?.map { it.osm })
-        assertTrue(sources.hasAddresses)
     }
 
     @Test
-    fun theAddressesNoteFollowsWhoAnsweredTheSearch() {
+    fun aSearchOnlyTheAreasAnswerIsTheirs() {
         phone.value = RegionsState(loaded = true, installed = listOf(region("seldwyla")))
         areaPlaces =
             listOf(OfflinePlace("Berliner Dom", node(900), "amenity", "place_of_worship", "Place of worship", GeoPoint(52.519, 13.401)))
         assertEquals(listOf(node(10), node(19), node(900)), both("stubli")?.map { it.osm }, "the region's cafés and what the area hands in")
-        assertTrue(sources.hasAddresses)
-        // A search only the custom area answers: its rows have no street addresses, whatever regions are open.
         assertEquals(listOf(node(900)), both("xyzzy")?.map { it.osm })
-        assertFalse(sources.hasAddresses)
     }
 
     @Test

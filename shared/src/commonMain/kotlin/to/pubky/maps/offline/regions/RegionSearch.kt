@@ -255,7 +255,6 @@ class OfflineSources(
                 if (fromRegions == null) throw e
                 null
             }
-        regionAnswered = !fromRegions.isNullOrEmpty()
         if (fromRegions == null || fromAreas == null) return fromRegions ?: fromAreas
         val streets = fromRegions.filter { it.key == "highway" }
         val others =
@@ -265,12 +264,6 @@ class OfflineSources(
             }
         return ordered(fromRegions + others, normalizeForMatch(query), area)
     }
-
-    /** Whether a region had places for the last search: its rows have addresses; an area's alone have none. */
-    @Volatile
-    private var regionAnswered = false
-
-    override val hasAddresses: Boolean get() = regionAnswered
 
     override fun detailsOf(osm: OsmId): KeptDetails? {
         val region = regions.detailsOf(osm)

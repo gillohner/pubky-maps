@@ -189,9 +189,12 @@ type_search() {
 open_map "$vaduz_lat" "$vaduz_lon" 14
 type_search kunstmuseum
 wait_for "Kunstmuseum Liechtenstein" 30 > /dev/null || fail "search did not find the museum in the region's search file"
-wait_for "Museum · Städtle 32, 9490 Vaduz" 5 > /dev/null || fail "the region's result does not show its street address"
-wait_for "Search is offline: these places are from your offline maps." 5 > /dev/null ||
-    fail "search does not say its results come from the offline maps (with their addresses)"
+wait_for "Städtle 32, 9490 Vaduz" 5 > /dev/null || fail "the region's result does not show its street address"
+# What it is stands on a line of its own, with whether it is open now after it.
+dump=$(dump_ui "region-row") || exit 1
+grep -qE 'text="Museum( · [^"]+)?"' "$dump" || fail "the region's result does not say what it is (region-row.xml)"
+wait_for "Search is offline: places from your offline maps" 5 > /dev/null ||
+    fail "search does not say its results come from the offline maps"
 screenshot region-search
 check_alive "search in the region"
 xy=$(wait_for "Kunstmuseum Liechtenstein" 5) || fail "no result of the region to open"

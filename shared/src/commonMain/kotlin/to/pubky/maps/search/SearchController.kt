@@ -51,8 +51,6 @@ data class SearchState(
     val pinakes: SourceState = SourceState.Idle,
     /** The offline maps' places: asked when Photon cannot be reached; Idle when not asked or none can be searched. */
     val offlineMaps: SourceState = SourceState.Idle,
-    /** The offline maps that answered hold street addresses (a downloaded region does, a custom area does not). */
-    val offlineAddresses: Boolean = false,
     val selected: SearchResult? = null,
     /** Counts the times search itself set [query] (not typing), so the bar takes the new text. */
     val textSetBySearch: Int = 0,
@@ -840,7 +838,6 @@ class SearchController(
                     photon = a.photon.state,
                     pinakes = a.pinakes.state,
                     offlineMaps = a.offlineState,
-                    offlineAddresses = a.offlineState == SourceState.Answered && offline?.hasAddresses == true,
                     resultsViewKnown = area.view != null,
                 )
             }

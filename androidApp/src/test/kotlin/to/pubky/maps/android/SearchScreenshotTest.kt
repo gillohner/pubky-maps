@@ -601,7 +601,6 @@ class SearchScreenshotTest {
                     photon = SourceState.Unreachable,
                     pinakes = SourceState.Unreachable,
                     offlineMaps = SourceState.Answered,
-                    offlineAddresses = true,
                 )
             } finally {
                 phone.value = RegionsState(loaded = true)

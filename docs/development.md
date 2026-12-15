@@ -315,9 +315,8 @@ Runs in the `region-pack` job after the region pack, on the same emulator:
    18: each view must draw, with "Search offline" in the bar and no "could not load" notice;
    StrictMode is read after each view.
 5. Still in flight mode, "kunstmuseum" typed into the bar must list "Kunstmuseum Liechtenstein"
-   with "Museum · Städtle 32, 9490 Vaduz" and the note that the places are from the offline maps
-   (without "Street addresses need a connection"); its page must show the phone number the search
-   file keeps. "stadtle 32" must list the house "Städtle 32" with "9490 Vaduz". StrictMode is read
+   as a museum at "Städtle 32, 9490 Vaduz", with the note that the places are from the offline
+   maps; its page, raised by its handle, must show the phone number the search file keeps. "stadtle 32" must list the house "Städtle 32" with "9490 Vaduz". StrictMode is read
    after the page.
 6. On Zürich at zoom 10, with no region there on the phone, the map must offer "Download
    Switzerland".
