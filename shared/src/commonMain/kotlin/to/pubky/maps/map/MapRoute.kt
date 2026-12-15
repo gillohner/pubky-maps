@@ -1175,8 +1175,9 @@ fun MapRoute(
                     )
                 },
             ),
+        // Only where both runners are, so every toggle of the panel draws what it says.
         layers =
-            places?.let {
+            if (photoLayer != null && tileLayers != null) {
                 MapLayersUi(
                     choice = layerChoice,
                     onMapTypeChange = onMapTypeChange,
@@ -1189,11 +1190,13 @@ fun MapRoute(
                         ),
                     onRetry = {
                         if (photoLayerState == StreetPhotoLayerState.Unreachable) photoLayer.show(panoramaxServers)
-                        for (service in tileServices) tileLayers?.retry(service, servers[service])
+                        for (service in tileServices) tileLayers.retry(service, servers[service])
                     },
                     offlineMode = offlineMode.takeIf { regions != null },
                     onOfflineModeChange = onOfflineModeChange,
                 )
+            } else {
+                null
             },
         track =
             trackCard?.takeIf { placePage == null }?.let { open ->

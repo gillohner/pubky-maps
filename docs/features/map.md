@@ -246,13 +246,15 @@ sheet:
   Street-level photos, Transit, Cycling, Hiking) is greyed out, asks nothing and is not drawn, and
   one line says why: "Greyed-out layers need a connection." The choice stays, and the map draws it
   again with the connection. Pubky places (of your regions and areas) and Bookmarks stay.
-- The Layers button is tinted while the map differs from how it starts (another map type, or a
-  layer that is off by default switched on). TalkBack reads that state: "Terrain, Hiking on".
+- The Layers button is tinted while the map draws differently from how it starts (another map
+  type, or a layer that is off by default switched on and drawn). TalkBack reads that state:
+  "Terrain, Hiking on".
 - A picked map type's frame and name turn to the accent colour; a toggle that is on fills with its
   layer's colour, its icon turning white with a cross-fade and a scale from 0.8. New tiles fade in
   over 300 ms. With animations removed every change shows at once and tiles do not fade.
 - TalkBack reads a map type as a radio button and a detail as a switch, the panel by its title,
-  "Map type" and "Map details" as headings, a greyed-out layer as "Needs a connection", and the
+  "Map type" and "Map details" as headings, a greyed-out layer with its choice and why ("On, needs a
+  connection"), and the
   line of layers it cannot reach as it appears.
 
 ## Credits and Map data

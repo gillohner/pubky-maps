@@ -253,23 +253,24 @@ class MapLayersTest {
             .assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Terrain, Street-level photos, Hiking on"))
     }
 
+    private fun stateIs(state: String) = SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, state)
+
     @Test
     fun inOfflineModeWhatNeedsAConnectionIsGreyedOutWithOneLineWhy() {
+        type = MapType.Terrain
+        details = details + MapDetail.Hiking
         show()
         openLayers()
         compose.onNodeWithText("Greyed-out layers need a connection.").assertDoesNotExist()
         compose.onNode(isToggleable() and hasText("Offline mode")).performClick()
         compose.onNodeWithText("Greyed-out layers need a connection.").assertIsDisplayed()
-        for (name in listOf("Terrain", "Satellite")) {
-            mapType(
-                name,
-            ).assertIsNotEnabled().assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Needs a connection"))
-        }
+        // TalkBack hears the kept choice and why it is greyed out.
+        mapType("Terrain").assertIsNotEnabled().assert(stateIs("Selected, needs a connection"))
+        mapType("Satellite").assertIsNotEnabled().assert(stateIs("Not selected, needs a connection"))
         mapType("Default").assertIsEnabled()
-        for (name in listOf("Street-level photos", "Transit", "Cycling", "Hiking")) {
-            detail(
-                name,
-            ).assertIsNotEnabled().assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Needs a connection"))
+        detail("Hiking").assertIsNotEnabled().assert(stateIs("On, needs a connection"))
+        for (name in listOf("Street-level photos", "Transit", "Cycling")) {
+            detail(name).assertIsNotEnabled().assert(stateIs("Off, needs a connection"))
         }
         // What the phone holds stays: the Pubky places of the regions, the bookmarks.
         detail("Pubky places").assertIsEnabled()
@@ -456,9 +457,10 @@ class MapLayersTest {
 }
 
 /**
- * With Android's "Remove animations" (duration scale 0) the Layers panel is open as soon as its button
- * is tapped, a picked map type and a switched layer show their end state at once, and the panel is
- * gone as soon as it closes.
+ * With Android's "Remove animations" (duration scale 0) the Layers panel is risen to its stop as soon
+ * as its button is tapped and gone as soon as it closes, with a pick and a switch made in between. The
+ * tiles' colours and icon move with `animate*AsState` and `AnimatedContent`, which Compose ends on
+ * their first frame at this scale.
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [36], qualifiers = "w412dp-h915dp-notnight-mdpi")

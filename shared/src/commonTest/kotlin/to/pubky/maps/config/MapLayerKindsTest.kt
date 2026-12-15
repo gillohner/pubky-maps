@@ -90,6 +90,8 @@ class MapLayerKindsTest {
         )
         // Turning off what is on by default adds nothing.
         assertNull(MapLayerChoice(MapType.Default, emptySet(), true).changedFromDefault)
+        // Without a connection the map draws as it starts: the button says nothing was added.
+        assertNull(MapLayerChoice(MapType.Terrain, setOf(MapDetail.Hiking), usable = false).changedFromDefault)
     }
 
     @Test

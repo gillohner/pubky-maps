@@ -133,8 +133,8 @@ internal const val MAP_LAYERS_TITLE = "Map layers"
 /** Why a layer is greyed out: the one line over the map types while there is no connection or Offline mode is on. */
 internal const val NEEDS_CONNECTION_LINE = "Greyed-out layers need a connection."
 
-/** What TalkBack says for a greyed-out layer. */
-internal const val NEEDS_CONNECTION_STATE = "Needs a connection"
+/** What TalkBack says for a greyed-out layer: its kept choice ("On", "Selected"), and why it is greyed out. */
+internal fun needsConnectionState(choice: String): String = "$choice, needs a connection"
 
 /** "Can't reach street-level photos", or several names joined ("the terrain map and the hiking layer"): one line for every layer no server answered for. */
 internal fun cantReachLine(names: List<String>): String {
@@ -191,7 +191,7 @@ private fun MapTypeTile(
         modifier
             .clip(MaterialTheme.shapes.large)
             .selectable(selected = picked, enabled = available, role = Role.RadioButton, onClick = onPick)
-            .semantics { if (!available) stateDescription = NEEDS_CONNECTION_STATE }
+            .semantics { if (!available) stateDescription = needsConnectionState(if (picked) "Selected" else "Not selected") }
             .alpha(if (available) 1f else DISABLED_ALPHA)
             .padding(Space.xs),
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -260,7 +260,7 @@ private fun DetailToggle(
         modifier
             .clip(MaterialTheme.shapes.large)
             .toggleable(value = on, enabled = available, role = Role.Switch, onValueChange = onChange)
-            .semantics { if (!available) stateDescription = NEEDS_CONNECTION_STATE }
+            .semantics { if (!available) stateDescription = needsConnectionState(if (on) "On" else "Off") }
             .alpha(if (available) 1f else DISABLED_ALPHA)
             .padding(vertical = Space.xs),
         horizontalAlignment = Alignment.CenterHorizontally,

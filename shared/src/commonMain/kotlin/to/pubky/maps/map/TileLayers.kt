@@ -184,6 +184,5 @@ internal val MapDetail.reachName: String
     get() =
         when (this) {
             MapDetail.StreetPhotos -> "street-level photos"
-            MapDetail.PubkyPlaces -> "Pubky places"
             else -> "the ${title.lowercase()} layer"
         }

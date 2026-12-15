@@ -98,15 +98,15 @@ data class MapLayerChoice(
     fun available(detail: MapDetail): Boolean = usable || !detail.needsConnection
 
     /**
-     * What the Layers button says to TalkBack, and whether its icon is tinted: a map type other than
-     * the default and each detail switched on that is off by default ("Terrain, Hiking on"); null
-     * when the map is as it starts.
+     * What the Layers button says to TalkBack, and whether its icon is tinted: the map type drawn if
+     * not the default and each detail drawn that is off by default ("Terrain, Hiking on"); null when
+     * the map draws as it starts (also when what was added needs a connection the phone lacks).
      */
     val changedFromDefault: String?
         get() {
             val names =
-                listOfNotNull(type.takeIf { it != MapType.Default }?.title) +
-                    MapDetail.entries.filter { !it.onByDefault && it in details }.map { it.title }
+                listOfNotNull(shownType.takeIf { it != MapType.Default }?.title) +
+                    shownDetails.filter { !it.onByDefault }.map { it.title }
             return names.takeIf { it.isNotEmpty() }?.joinToString(", ", postfix = " on")
         }
 }
