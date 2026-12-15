@@ -23,6 +23,7 @@ and a row without an end opens a dialog (its line shows the current choice) or o
 | Servers | Server lists | Add, remove, reorder and reset the servers of each service | [Server lists](#server-lists) |
 | Servers | Experimental | Typed posts (experimental), off by default, and the Experimental Nexus server list | [Typed posts](typed-posts.md) |
 | About | Pubky Maps, Check for updates, Check automatically, Licence, Source code, Open-source licences | Version, updates, licence, source code, open-source licences | [About](#about) |
+| About | Reset settings | Every setting back to its default (asks first, then offers Undo). Its line says how many are changed; with none, the row only says so | [Reset settings](#reset-settings) |
 
 An update ready to install shows as a card above the groups, with **Install**.
 
@@ -207,6 +208,27 @@ file is read at start-up is in the phone's theme.
   links are shown, and each link with the library's name ("Website of pubky"). See
   [Architecture](../architecture.md#licence-list).
 
+## Reset settings
+
+The last row of Settings, **Reset settings**, puts every setting back to its default, as on a new
+phone. Its line says how many settings you changed ("3 settings changed"); when every setting is at
+its default it says so and takes no tap.
+
+A tap asks first. The dialog lists what goes back, and only what is not at its default: Theme, Zoom buttons, the map's type and layers, Offline mode, Download on Wi-Fi only,
+Keep new regions on the SD card, Open in other apps, What is stored online (naming where each kind
+goes, "Bookmarks to Homeserver, private"), Voice guidance, the server lists you changed ("2 server
+lists"), Typed posts (experimental) and Check for updates automatically (About's Check automatically). It also says what stays:
+your sign-in, Bookmarks, Collections, Tags and Posts, downloaded maps, recent searches and what waits
+to be sent. **Reset** resets, **Cancel** changes nothing.
+
+After a reset, "Settings reset" shows at the bottom for 10 s with **Undo**, which puts back the
+settings you had. Leaving Settings or changing a setting ends the offer, so Undo never takes back a
+change made after the reset.
+
+A kind of data whose place you had chosen on What is stored online keeps today's default as your
+choice, so a later version's default cannot change where it goes. A kind the app does not make yet
+(home and work, check-ins) goes back to Phone only.
+
 ## How settings are stored
 
 Settings are one JSON file with a schema version, written by AndroidX DataStore
@@ -232,7 +254,7 @@ Settings are one JSON file with a schema version, written by AndroidX DataStore
 
 Paths are under `shared/src/commonMain/kotlin/to/pubky/maps/`.
 
-- `settings/SettingsScreen.kt`, `settings/ServersScreen.kt`, `settings/ServerListScreen.kt`,
+- `settings/SettingsScreen.kt`, `settings/SettingsReset.kt`, `settings/ServersScreen.kt`, `settings/ServerListScreen.kt`,
   `settings/AddServerScreen.kt`, `settings/StoredOnlineScreen.kt`, `settings/OpenInAppsScreen.kt`,
   `settings/ExperimentalScreen.kt`.
 - `ui/ListParts.kt` (the rows, group titles, intro paragraphs, badges and radio rows of every list

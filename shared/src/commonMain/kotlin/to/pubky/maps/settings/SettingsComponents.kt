@@ -33,9 +33,10 @@ import to.pubky.maps.ui.Space
 internal fun SettingsPage(
     title: String,
     onBack: () -> Unit,
+    snackbarHost: @Composable () -> Unit = {},
     content: LazyListScope.() -> Unit,
 ) {
-    SettingsScaffold(title, onBack) { barsPadding -> SettingsList(barsPadding, rememberLazyListState(), content) }
+    SettingsScaffold(title, onBack, snackbarHost) { barsPadding -> SettingsList(barsPadding, rememberLazyListState(), content) }
 }
 
 /**
@@ -48,9 +49,11 @@ internal fun SettingsPage(
 internal fun SettingsScaffold(
     title: String,
     onBack: () -> Unit,
+    snackbarHost: @Composable () -> Unit = {},
     body: @Composable (barsPadding: PaddingValues) -> Unit,
 ) {
     Scaffold(
+        snackbarHost = snackbarHost,
         topBar = {
             PageBar(
                 maxWidth = PageWidth,
