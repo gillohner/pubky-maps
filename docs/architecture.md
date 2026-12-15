@@ -88,7 +88,7 @@ in an Android backup.
 | `offline-places.db` | The offline place index and the OSM details of offline areas | Kept |
 | `offline-pubky-places.db` | Pubky places of offline areas and their Tags from Nexus | Kept |
 | `note-outbox.db` | Map notes waiting to be sent | Kept |
-| `regions/` | The signed list of offline regions as fetched (`manifest.json`), when it was last fetched, the regions on the phone and their downloads (`regions.json`), the region packs, the parts being downloaded and the regions' boundaries (`boundaries-<sha256>.geojson.gz`) | Kept |
+| `regions/` | The signed list of offline regions as fetched (`manifest.json`), when it was last fetched, the regions on the phone and their downloads (`regions.json`), the region packs, the regions' search files (`<region>.search.db`, SQLite, opened read-only), the parts being downloaded and the regions' boundaries (`boundaries-<sha256>.geojson.gz`) | Kept |
 | `typed-posts.json` | The app index of [typed posts](features/typed-posts.md#where-they-come-from) (experimental): yours and those of the people you follow | Deleted |
 | `open-track.txt` | The GPX file of the track shown, under a line with its name, until the track is closed | Kept |
 
@@ -142,6 +142,12 @@ edited on Settings → Experimental and left out of Server lists (`Service.liste
   files on the phone (`offline/LocalMapFiles.kt`) without the network; region packs are read by
   `offline/regions/PmtilesArchive.kt`. Today only the debug build has such files, for the
   [region-pack emulator test](development.md#region-pack-scriptsciemulator-region-packsh).
+- A region's search file is read where it lies (`offline/regions/RegionSearchFile.kt`), through
+  Android's SQLite opened read-only (`AndroidRegionSearch.kt`), not through SQLDelight: the app
+  neither creates nor migrates the file, and its tables are the pipeline's
+  ([format](https://github.com/gillohner/pubky-maps-regions/blob/main/docs/search.md)). Search,
+  place details and district and town ask `OfflineSources`, which asks the regions' files and the
+  custom areas' `offline-places.db`.
 - Offline mode (`net/OfflineMode.kt`): the clients of search, places, routing, Overpass and notes
   carry `OfflineModeGate`, which refuses a request off the phone while the mode is on; the map's
   resource provider answers every map request as a failed connection then. The app sets the mode

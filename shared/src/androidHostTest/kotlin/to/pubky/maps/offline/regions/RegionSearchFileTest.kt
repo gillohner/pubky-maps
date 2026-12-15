@@ -1,0 +1,431 @@
+package to.pubky.maps.offline.regions
+
+import okio.Path.Companion.toOkioPath
+import to.pubky.maps.links.GeoPoint
+import to.pubky.maps.links.OsmId
+import to.pubky.maps.links.OsmType
+import to.pubky.maps.offline.Localities
+import to.pubky.maps.offline.OfflinePlace
+import to.pubky.maps.offline.WordSearch
+import to.pubky.maps.offline.wordsOf
+import to.pubky.maps.place.GeoBox
+import to.pubky.maps.search.SearchArea
+import java.io.File
+import java.nio.file.Files
+import java.sql.DriverManager
+import kotlin.test.AfterTest
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+/**
+ * A region's search file as the pipeline writes it (the made-up region Seldwyla, built by the
+ * pipeline's tool), read on this machine's SQLite: search by the words of names, kinds and towns,
+ * houses by street and number, details and district and town.
+ */
+class RegionSearchFileTest {
+    private val dir: File = Files.createTempDirectory("region-search").toFile()
+    private val reader = JdbcSqliteReader(SELDWYLA)
+    private val file = RegionSearchFile.open(reader)
+
+    @AfterTest
+    fun cleanUp() {
+        runCatching { file.close() }
+        dir.deleteRecursively()
+    }
+
+    /** The map on Seldwyla's old town; the village Unterwil, 6 km east, is out of view. */
+    private val seldwyla =
+        SearchArea(
+            GeoPoint(47.0005, 8.0005),
+            zoom = 15.0,
+            halfDiagonalMeters = 1_500.0,
+            view = GeoBox(west = 7.985, south = 46.99, east = 8.02, north = 47.012),
+        )
+    private val unterwil = SearchArea(GeoPoint(47.0001, 8.0800), zoom = 15.0, halfDiagonalMeters = 1_500.0)
+
+    private fun search(
+        query: String,
+        area: SearchArea = seldwyla,
+    ): List<OfflinePlace> = WordSearch(file).search(query, area)
+
+    private fun node(id: Long) = OsmId(OsmType.Node, id)
+
+    private fun way(id: Long) = OsmId(OsmType.Way, id)
+
+    @Test
+    fun aPlaceIsFoundByTheWordsOfItsName() {
+        val found = search("stubli")
+        assertEquals(listOf(node(10), node(19)), found.map { it.osm }, "the one in view first")
+        val cafe = found.first()
+        assertEquals("Café Zürcher Stübli", cafe.name)
+        assertEquals(listOf("amenity", "cafe", "Café"), listOf(cafe.key, cafe.value, cafe.category))
+        assertEquals(GeoPoint(47.0012, 8.0012), cafe.point)
+        assertEquals("Altstadt, Seldwyla", cafe.locality)
+        assertEquals("Bahnhofstrasse 12, 8999 Seldwyla", cafe.address)
+        assertEquals("Hinterwil, Unterwil", found[1].locality)
+        assertNull(found[1].address)
+        assertEquals(found, search("STÜBLI  zürcher"), "accents, case and the order of the words do not matter")
+        assertEquals(found, search("Stüb zur"), "a word may be typed in part")
+        assertEquals(emptyList(), search("tubli"), "but from its start")
+        assertEquals(emptyList(), search("stubli krone"), "and every word must match")
+    }
+
+    @Test
+    fun theNearestComeFirstFromWhereTheMapIs() {
+        assertEquals(listOf(node(19), node(10)), search("stubli", unterwil).map { it.osm })
+    }
+
+    @Test
+    fun aPlaceIsFoundByItsOtherNames() {
+        assertEquals(listOf("Zum Löwen"), search("lion").map { it.name })
+        assertEquals(listOf("Zum Löwen"), search("the lion").map { it.name })
+        assertEquals("Seldwyla", search("seldvile").single().name)
+        assertEquals(listOf("place", "town"), search("seldwyl town").first().let { listOf(it.key, it.value) })
+    }
+
+    @Test
+    fun aPlaceIsFoundByItsKindInTheAppsWords() {
+        assertEquals(listOf(node(10), node(19)), search("cafe").map { it.osm })
+        assertEquals(listOf("Gasthaus Krone"), search("restaurant").map { it.name })
+        assertEquals(listOf("Bäckerei Weiß"), search("bakery").map { it.name })
+        assertEquals(listOf("Zum Löwen"), search("pub").map { it.name })
+        assertEquals(listOf("Museum Seldwyla"), search("museum").map { it.name })
+        assertEquals(listOf("Seldwyla, Bahnhof"), search("bus stop").map { it.name })
+        assertEquals(listOf("Gasthaus Krone"), search("krone restaurant").map { it.name }, "a name and a kind together")
+        assertEquals(listOf(way(100)), search("restaurant").map { it.osm }, "a place drawn as a building is its way")
+        assertEquals(listOf(OsmId(OsmType.Relation, 200)), search("museum").map { it.osm })
+    }
+
+    @Test
+    fun aStreetIsOnePlaceInEachTown() {
+        val found = search("bahnhofstrasse")
+        assertEquals(listOf(way(111), way(113)), found.map { it.osm })
+        assertEquals(listOf("Altstadt, Seldwyla", "Hinterwil, Unterwil"), found.map { it.locality })
+        assertEquals(listOf("Street", "Street"), found.map { it.category })
+        assertEquals(listOf("street", "street"), found.map { it.photonType })
+        assertEquals(setOf("Bahnhofstrasse", "Hauptstrasse", "Uferweg"), search("street").map { it.name }.toSet())
+        assertEquals(6, search("street").size)
+        assertEquals(listOf("River"), search("wyl").map { it.category })
+    }
+
+    @Test
+    fun aTownsNameNarrowsTheSearchToIt() {
+        assertEquals(listOf(node(19)), search("stubli unterwil").map { it.osm })
+        assertEquals(listOf(way(113)), search("bahnhofstrasse unterwil").map { it.osm })
+        assertEquals(listOf(node(10)), search("cafe altstadt").map { it.osm })
+    }
+
+    @Test
+    fun aPlaceNamedAsTypedComesFirstAndATownsLabelIsFound() {
+        val found = search("seldwyla")
+        assertEquals(setOf(node(1), node(17)), found.take(2).map { it.osm }.toSet(), "the town and its station are named so")
+        assertTrue(found.size >= 5, "and the places with the town in their name follow: $found")
+        assertTrue(found.all { place -> wordsOf(place).any { it.startsWith("seldwyl") } })
+        val town = found.first { it.osm == node(1) }
+        assertEquals("city", town.photonType)
+        assertNull(town.locality, "a town is not in itself")
+    }
+
+    @Test
+    fun nothingMatchesNothing() {
+        assertEquals(emptyList(), search("xyzzy"))
+        assertEquals(emptyList(), search("   "))
+        assertEquals(emptyList(), search("?!"))
+    }
+
+    /** The houses alone; what comes with them (the places at their address, their street) is [withHouses]. */
+    private fun houses(vararg words: String) = file.houses(words.toList(), seldwyla.centre, 10).filter { it.house }
+
+    private fun withHouses(vararg words: String) = file.houses(words.toList(), seldwyla.centre, 10).filterNot { it.house }
+
+    @Test
+    fun theHousesComeWithThePlacesAtTheirAddressAndTheirStreet() {
+        // "Bahnhofstrasse 12" is also the café there and the street: a person who types an address means them too.
+        val found = withHouses("bahnhofstrasse", "12")
+        assertEquals(listOf("Café Zürcher Stübli", "Bahnhofstrasse"), found.map { it.name })
+        assertEquals(node(10), found[0].osm)
+        assertEquals("Bahnhofstrasse 12, 8999 Seldwyla", found[0].address)
+        assertEquals(listOf("highway", "Altstadt, Seldwyla"), listOf(found[1].key, found[1].locality), "the street nearest the first house")
+        assertEquals(found, withHouses("12", "bahnhofstr"), "however the address is typed")
+        // The inn whose address the house is; Seldwyla's Kirchgasse is no street of its own in the file.
+        assertEquals(listOf("Gasthaus Krone"), withHouses("kirchgasse", "3").map { it.name })
+        // Another number of the street: its houses, the street, and no place of number 12.
+        assertEquals(listOf("Bahnhofstrasse"), withHouses("bahnhofstrasse", "10").map { it.name })
+        assertEquals(emptyList(), withHouses("bahnhofstrasse", "99"), "no house, nothing with it")
+        assertEquals(emptyList(), withHouses("bahnhofstrasse"))
+    }
+
+    @Test
+    fun aHouseIsFoundByItsStreetAndNumber() {
+        val found = houses("bahnhofstrasse", "12")
+        // The nearest first. The first is the café's address and no element of its own: the café is
+        // listed under its name, and a house's row must not open the café's page.
+        assertEquals(listOf(null, node(34)), found.map { it.osm })
+        val house = found.first()
+        assertEquals("Bahnhofstrasse 12", house.name)
+        assertEquals("8999 Seldwyla", house.address)
+        assertEquals("Altstadt, Seldwyla", house.locality)
+        assertEquals(GeoPoint(47.0012, 8.0012), house.point)
+        assertTrue(house.house)
+        assertEquals("house", house.photonType)
+        assertNull(house.category)
+        assertEquals("8998 Unterwil", found[1].address)
+        assertEquals(found, houses("12", "bahnhofstrasse"), "the number may come first")
+        assertEquals(found, houses("bahnhofstr", "12"), "and the street be typed in part")
+    }
+
+    @Test
+    fun aTownOrPostcodeNarrowsTheHouses() {
+        assertEquals(listOf(node(34)), houses("bahnhofstrasse", "12", "unterwil").map { it.osm })
+        assertEquals(listOf(node(34)), houses("8998", "bahnhofstrasse", "12").map { it.osm }, "a postcode is no house number here")
+        assertEquals(listOf("8999 Seldwyla"), houses("bahnhofstrasse", "12", "altstadt").map { it.address }, "the district the labels give")
+        // "Hinterwil" is a hamlet and, in addresses, a street of its own: either word may be the street.
+        assertEquals(listOf(node(34)), houses("bahnhofstrasse", "12", "hinterwil").map { it.osm })
+        assertEquals(listOf(node(34)), houses("hinterwil", "bahnhofstrasse", "12").map { it.osm })
+        assertEquals(emptyList(), houses("bahnhofstrasse", "12", "oberdorf").map { it.osm })
+    }
+
+    @Test
+    fun housesOfEveryKindOfAddress() {
+        assertEquals(listOf(node(31)), houses("bahnhofstrasse", "12a").map { it.osm })
+        assertEquals(listOf(node(30)), houses("bahnhofstrasse", "10").map { it.osm })
+        assertEquals(listOf(way(130)), houses("kirchgasse", "5").map { it.osm }, "the building before its entrance")
+        assertEquals(listOf("Kirchgasse 3"), houses("kirchgasse", "3").map { it.name }, "a named place's address")
+        assertEquals(listOf(null), houses("kirchgasse", "3").map { it.osm })
+        assertEquals(listOf("Kirchgasse 7"), houses("kirch", "7").map { it.name })
+        assertEquals(listOf(node(33)), houses("kirchgasse", "9").map { it.osm }, "one of several numbers of an element")
+        assertEquals("Seldwyla", houses("kirchgasse", "9").single().address)
+        assertEquals(listOf(node(35)), houses("hinterwil", "2").map { it.osm }, "a place in the street's stead")
+        assertNull(houses("hinterwil", "2").single().address)
+    }
+
+    @Test
+    fun aNumberIsFoundAsItIsTyped() {
+        // "12 A" in OpenStreetMap is 12a in the file; typed either way.
+        assertEquals(listOf(node(31)), houses("bahnhofstrasse", "12a").map { it.osm })
+        // Typed apart, "12 a" is 12a first; it is also number 12 in a district that starts with "a".
+        assertEquals(node(31), houses("bahnhofstrasse", "12", "a").first().osm)
+        assertEquals(listOf("Bahnhofstrasse 12a", "Bahnhofstrasse 12"), houses("bahnhofstrasse", "12", "a").map { it.name })
+        // A dot or a dash in a number is typed, and read by search, as a break between two words.
+        assertEquals(listOf("Kirchgasse 11.1"), houses("kirchgasse", "11", "1").map { it.name })
+        assertEquals(listOf("Kirchgasse 4-6"), houses("kirchgasse", "4", "6").map { it.name })
+        assertEquals(listOf(node(39)), houses("4", "6", "kirchgasse").map { it.osm })
+        assertEquals(emptyList(), houses("kirchgasse", "11"), "a part of a number is not the number")
+        assertEquals(emptyList(), houses("kirchgasse", "4"))
+        assertEquals(emptyList(), houses("11", "1"), "a number alone names no street")
+    }
+
+    /** The houses of "Kirchgasse Hinterwil", a street among thousands ([crowdedSeldwyla]). */
+    private fun amongThousands(vararg words: String): List<OfflinePlace> {
+        val crowded = RegionSearchFile.open(JdbcSqliteReader(crowdedSeldwyla(File(dir, "crowded.search.db")).toOkioPath()))
+        try {
+            return crowded.houses(words.toList(), seldwyla.centre, 10).filter { it.house }
+        } finally {
+            crowded.close()
+        }
+    }
+
+    @Test
+    fun theStreetNamedByEveryTypedWordIsReadAlsoAmongThousands() {
+        // 152 streets have the word "kirchgasse" and thousands "hinterwil", which is too many to look
+        // up: the one street with both is read, though 150 others come before it in the file.
+        assertEquals(listOf("Kirchgasse Hinterwil 41"), amongThousands("kirchgasse", "hinterwil", "41").map { it.name })
+        assertEquals(listOf(node(500)), amongThousands("41", "hinterwil", "kirchgasse").map { it.osm })
+        // The street of the one word alone is still found among them.
+        assertEquals(listOf(way(130)), amongThousands("kirchgasse", "5").map { it.osm })
+    }
+
+    @Test
+    fun aStreetTypedInPartIsReadBesideATownHundredsOfStreetsAreNamedAfter() {
+        // 152 streets have the whole word "hinterwil", the hamlet the house lies in; the street is typed in part.
+        val crowded = RegionSearchFile.open(JdbcSqliteReader(crowdedSeldwyla(File(dir, "town.search.db"), hinterwil = 150).toOkioPath()))
+        try {
+            assertEquals(
+                listOf(node(34)),
+                crowded
+                    .houses(listOf("bahnhofstr", "12", "hinterwil"), seldwyla.centre, 10)
+                    .filter {
+                        it.house
+                    }.map { it.osm },
+            )
+            // A short word that starts another typed word ("b. Bern") does not count the town's streets twice.
+            assertEquals(
+                listOf(node(34)),
+                crowded.houses(listOf("bahnhofstr", "12", "h", "hinterwil"), seldwyla.centre, 10).filter { it.house }.map { it.osm },
+            )
+        } finally {
+            crowded.close()
+        }
+    }
+
+    @Test
+    fun aNumberWithADotIsNotTheNumberWithoutIt() {
+        // 4.1 is typed as "4 1": it is not house 41, and 41 is not 4.1.
+        assertEquals(listOf(node(501)), amongThousands("kirchgasse", "hinterwil", "4", "1").map { it.osm })
+        assertEquals(listOf(node(500)), amongThousands("kirchgasse", "hinterwil", "41").map { it.osm })
+        // 1.1 is typed as the same word twice.
+        assertEquals(listOf("Kirchgasse Hinterwil 1.1"), amongThousands("kirchgasse", "hinterwil", "1", "1").map { it.name })
+        assertEquals(listOf(node(503)), amongThousands("kirchgasse", "hinterwil", "1").map { it.osm })
+        // "12 bis" and "12 ter" are typed as two words and kept as one in the file.
+        assertEquals(listOf(node(504)), amongThousands("kirchgasse", "hinterwil", "12", "bis").map { it.osm })
+        assertEquals(listOf(node(504)), amongThousands("12bis", "kirchgasse", "hinterwil").map { it.osm })
+        assertEquals(emptyList(), amongThousands("kirchgasse", "hinterwil", "12"), "12 is not 12bis")
+        assertEquals("12a", RegionSearchFile.joined("12 a"))
+        assertEquals("12a", RegionSearchFile.joined("12a"))
+        assertEquals("4 1", RegionSearchFile.joined("4 1"))
+        assertEquals("11 1a", RegionSearchFile.joined("11 1 a"))
+    }
+
+    @Test
+    fun twoHousesOfOneNumberThatAreNoElementsAreBothListed() {
+        val found = amongThousands("kirchgasse", "hinterwil", "9")
+        assertEquals(List(3) { "Kirchgasse Hinterwil 9" }, found.map { it.name })
+        assertEquals(listOf(null, null, null), found.map { it.osm })
+        // The one 70 m from the first, with the same street, number and town, is the same address and
+        // listed once; the one 320 m from it is another, as is the one 2 km away.
+        assertEquals(
+            listOf(GeoPoint(47.0034, 8.003), GeoPoint(47.00628, 8.003), GeoPoint(47.0034, 8.03)),
+            found.map { it.point },
+            "the nearest first",
+        )
+    }
+
+    @Test
+    fun aNumberBeforeAStreetWithANumberInItsNameAndAPostcode() {
+        // "12 Bahnhofstrasse 8998 Unterwil" has two words that may be the number; so has a street named after a date.
+        assertEquals(listOf(node(34)), houses("12", "bahnhofstrasse", "8998", "unterwil").map { it.osm })
+        assertEquals(listOf(node(34)), houses("12", "bahnhofstrasse", "8998", "unterwil", "8998").map { it.osm }, "three such words")
+    }
+
+    @Test
+    fun whatNamesNoHouseFindsNone() {
+        assertEquals(emptyList(), houses("bahnhofstrasse"))
+        assertEquals(emptyList(), houses("12"))
+        assertEquals(emptyList(), houses("bahnhofstrasse", "99"))
+        assertEquals(emptyList(), houses("unterwil", "12"), "a town is no street")
+        assertEquals(emptyList(), houses("xyzzy", "12"))
+        assertEquals(emptyList(), houses("bahnhofstrasse", "1"), "a number is not completed: 1 is not 10 or 12")
+    }
+
+    @Test
+    fun theDetailsOfAnElement() {
+        assertEquals(
+            mapOf(
+                "opening_hours" to "Mo-Fr 07:00-18:30; Sa 08:00-16:00",
+                "phone" to "+41 44 000 00 01",
+                "website" to "https://stuebli.example",
+                "wheelchair" to "yes",
+                "cuisine" to "coffee_shop;cake",
+                "level" to "0",
+                "payment:lightning" to "yes",
+            ),
+            file.detailsOf(node(10)),
+        )
+        assertEquals("+41 44 000 00 02", file.detailsOf(way(100))?.get("contact:phone"))
+        assertEquals("info@museum.example", file.detailsOf(OsmId(OsmType.Relation, 200))?.get("email"))
+        assertEquals(mapOf("website" to "https://name.example"), file.detailsOf(node(12)), "a named element that is no place")
+        assertNull(file.detailsOf(node(19)), "a place without any")
+        assertNull(file.detailsOf(way(10)), "another element with the id")
+        assertNull(file.detailsOf(node(999)))
+    }
+
+    @Test
+    fun theDistrictAndTownOfAPoint() {
+        assertEquals("Altstadt, Seldwyla", file.localityOf(GeoPoint(47.0013, 8.0011), "Some pin")?.name)
+        assertEquals("Altstadt, Seldwyla", file.localityOf(GeoPoint(47.0013, 8.0011), null)?.name)
+        assertEquals("Hinterwil, Unterwil", file.localityOf(GeoPoint(47.0002, 8.0801), null)?.name)
+        val town = file.localityOf(GeoPoint(47.0, 8.0), "Seldwyla")
+        assertTrue(town != null && town.name == null, "the town's own page: the region answers, with no district and town")
+        assertEquals("Seldwyla", file.localityOf(GeoPoint(47.001, 8.001), "Altstadt")?.name, "a district's page names its town")
+        assertNull(file.localityOf(GeoPoint(47.035, 8.07), null), "no place of the region within 500 m: outside its data")
+        // The old town's places lie in the same cell of the grid, the nearest 600 m away.
+        assertNull(file.localityOf(GeoPoint(47.0050, 8.0115), null), "places in the grid's cell, none within 500 m")
+        assertNull(file.localityOf(GeoPoint(46.0, 7.0), null), "far outside the region")
+        assertTrue(file.covers(GeoPoint(47.0, 8.0)))
+        assertTrue(!file.covers(GeoPoint(46.0, 7.0)))
+    }
+
+    @Test
+    fun theFilesWordsAreTheAppsWords() {
+        // What the pipeline stored for each place is what the app's own folding makes of its names.
+        val stored =
+            reader.query(
+                "SELECT p.name, p.alt, " +
+                    "(SELECT group_concat(t.word, ' ') FROM place_word w JOIN term t ON t.id = w.term WHERE w.place = p.id) FROM place p",
+            ) { Triple(it.text(0).orEmpty(), it.text(1), it.text(2).orEmpty()) }
+        assertEquals(25, stored.size)
+        for ((name, alt, words) in stored) {
+            val place = OfflinePlace(name, null, "amenity", "cafe", null, GeoPoint(0.0, 0.0), otherWords = alt)
+            assertEquals(wordsOf(place), words.split(' ').toSet(), name)
+        }
+    }
+
+    @Test
+    fun theFilesDistrictsAndTownsAreTheApps() {
+        data class Stored(
+            val place: OfflinePlace,
+            val locality: String?,
+        )
+        val stored =
+            reader.query(
+                "SELECT p.name, k.tag_key, k.tag_value, p.lat, p.lon, l.name FROM place p JOIN kind k ON k.id = p.kind " +
+                    "LEFT JOIN locality l ON l.id = p.locality",
+            ) { row ->
+                val point = GeoPoint((row.long(3) ?: 0) / 1e7, (row.long(4) ?: 0) / 1e7)
+                Stored(OfflinePlace(row.text(0).orEmpty(), null, row.text(1).orEmpty(), row.text(2).orEmpty(), null, point), row.text(5))
+            }
+        val localities = Localities(stored.map { it.place }.filter { it.key == "place" })
+        for (row in stored) assertEquals(localities.of(row.place), row.locality, row.place.name)
+        assertTrue(stored.count { it.locality != null } >= 18)
+    }
+
+    @Test
+    fun anotherFileOrAnotherFormatIsRefusedAndClosed() {
+        fun fileWith(vararg statements: String): JdbcSqliteReader {
+            val path = File(dir, "other-${statements.size}-${statements.hashCode()}.db")
+            DriverManager.getConnection("jdbc:sqlite:${path.path}").use { db ->
+                db.createStatement().use { statement -> statements.forEach(statement::execute) }
+            }
+            return JdbcSqliteReader(path.toOkioPath())
+        }
+        val notOurs = fileWith("CREATE TABLE meta (key TEXT, value TEXT)")
+        assertFailsWith<RegionSearchFormatException> { RegionSearchFile.open(notOurs) }
+        assertTrue(notOurs.closed)
+
+        val newer =
+            fileWith(
+                "PRAGMA application_id = ${RegionSearchFile.APPLICATION_ID}",
+                "PRAGMA user_version = 2",
+                "CREATE TABLE meta (key TEXT, value TEXT)",
+            )
+        assertEquals(
+            "The search file has format 2, not 1",
+            assertFailsWith<RegionSearchFormatException> { RegionSearchFile.open(newer) }.message,
+        )
+        assertTrue(newer.closed)
+
+        val empty = fileWith("PRAGMA application_id = ${RegionSearchFile.APPLICATION_ID}", "PRAGMA user_version = 1")
+        assertFailsWith<RegionSearchFormatException> { RegionSearchFile.open(empty) }
+        assertTrue(empty.closed)
+
+        val noBox =
+            fileWith(
+                "PRAGMA application_id = ${RegionSearchFile.APPLICATION_ID}",
+                "PRAGMA user_version = 1",
+                "CREATE TABLE meta (key TEXT, value TEXT)",
+                "CREATE TABLE kind (id INTEGER, tag_key TEXT, tag_value TEXT, line INTEGER, places INTEGER)",
+            )
+        assertEquals("The search file names no west", assertFailsWith<RegionSearchFormatException> { RegionSearchFile.open(noBox) }.message)
+    }
+
+    @Test
+    fun aSearchAsksTheFileAFewTimesOnly() {
+        val before = reader.queries
+        search("cafe seldwyla")
+        val asked = reader.queries - before
+        assertTrue(asked in 1..60, "a search ran $asked statements")
+    }
+}

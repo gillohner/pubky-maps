@@ -16,7 +16,11 @@ import com.github.takahirom.roborazzi.captureRoboImage
 import com.github.takahirom.roborazzi.fontScale
 import com.github.takahirom.roborazzi.size
 import com.github.takahirom.roborazzi.uiMode
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.runBlocking
 import kotlinx.datetime.LocalDateTime
+import okio.Path.Companion.toOkioPath
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -31,6 +35,12 @@ import to.pubky.maps.map.MapSearch
 import to.pubky.maps.map.PlacePageSlot
 import to.pubky.maps.map.StartSearch
 import to.pubky.maps.offline.OfflinePlace
+import to.pubky.maps.offline.regions.AndroidSqliteReader
+import to.pubky.maps.offline.regions.Lock
+import to.pubky.maps.offline.regions.PackFile
+import to.pubky.maps.offline.regions.RegionPack
+import to.pubky.maps.offline.regions.RegionSearch
+import to.pubky.maps.offline.regions.RegionsState
 import to.pubky.maps.place.PlaceClock
 import to.pubky.maps.place.PlacePageState
 import to.pubky.maps.place.PlaceRef
@@ -48,6 +58,8 @@ import to.pubky.maps.search.SearchState
 import to.pubky.maps.search.SourceState
 import to.pubky.maps.search.distanceMeters
 import to.pubky.maps.search.distanceText
+import java.io.File
+import java.nio.file.Files
 
 /**
  * Screenshots of search (phone 412x915 dp, tablet 1280x800 dp, light and dark): the empty bar with
@@ -531,6 +543,90 @@ class SearchScreenshotTest {
     @Test
     fun offlineMapsLargeFontPhoneLight() =
         capture("search-offline-maps", Device.Phone, dark = false, largeFont = true) { OfflineMapsResults() }
+
+    /**
+     * Without a connection, a street and a number typed in the made-up region of the pipeline's
+     * tests: what its search file answers, read with Android's SQLite as on a phone, and ranked as
+     * the app ranks it. The rows are the search's own, none written here: the house, the house of
+     * the same address in the next town, the café at that address with its hours, and the street.
+     */
+    private val fromARegion: SearchState
+        get() {
+            val dir = Files.createTempDirectory("region-shot").toFile()
+            val name = "seldwyla.search.db"
+            val file = File("../shared/src/commonTest/fixtures/regions-search/$name").copyTo(File(dir, name))
+            val pack =
+                RegionPack(
+                    "seldwyla",
+                    "Seldwyla",
+                    emptyList(),
+                    7.9,
+                    46.9,
+                    8.2,
+                    47.1,
+                    listOf(PackFile("search", name, "https://example.org/$name", file.length(), "a".repeat(64))),
+                    built = 500,
+                    mapData = 1_000,
+                    schema = "openmaptiles@3.16.0",
+                )
+            val phone = MutableStateFlow(RegionsState(loaded = true, installed = listOf(pack)))
+            val regions =
+                RegionSearch(
+                    phone = phone,
+                    pathOf = { _, packFile -> File(dir, packFile.name).toOkioPath() },
+                    open = ::AndroidSqliteReader,
+                    lock =
+                        object : Lock {
+                            override fun <T> withLock(block: () -> T): T = synchronized(this, block)
+                        },
+                    io = Dispatchers.Unconfined,
+                )
+            val area = SearchArea(GeoPoint(47.0005, 8.0005), zoom = 15.0, halfDiagonalMeters = 1_500.0)
+            val query = "bahnhofstrasse 12"
+            try {
+                val found = runBlocking { regions.search(query, area) }.orEmpty()
+                return SearchState(
+                    mode = SearchMode.Editing,
+                    query = query,
+                    resultsQuery = query,
+                    results =
+                        SearchRanking.rank(query, area, emptyList(), emptyList(), found).map { result ->
+                            val hours =
+                                result.place.osm
+                                    ?.let(regions::detailsOf)
+                                    ?.facts
+                                    ?.get("opening_hours")
+                            if (hours == null) result else result.copy(openingHours = hours)
+                        },
+                    photon = SourceState.Unreachable,
+                    pinakes = SourceState.Unreachable,
+                    offlineMaps = SourceState.Answered,
+                )
+            } finally {
+                phone.value = RegionsState(loaded = true)
+                regions.closeGone()
+                dir.deleteRecursively()
+            }
+        }
+
+    @Composable
+    private fun RegionResults() = Map(fromARegion, credits = ServerDefaults.lists.mapAttribution(), now = wednesdayNoon)
+
+    @Test
+    fun offlineRegionPhoneLight() = capture("search-offline-region", Device.Phone, dark = false) { RegionResults() }
+
+    @Test
+    fun offlineRegionPhoneDark() = capture("search-offline-region", Device.Phone, dark = true) { RegionResults() }
+
+    @Test
+    fun offlineRegionTabletLight() = capture("search-offline-region", Device.Tablet, dark = false) { RegionResults() }
+
+    @Test
+    fun offlineRegionTabletDark() = capture("search-offline-region", Device.Tablet, dark = true) { RegionResults() }
+
+    @Test
+    fun offlineRegionLargeFontPhoneLight() =
+        capture("search-offline-region", Device.Phone, dark = false, largeFont = true) { RegionResults() }
 
     @Test
     fun pinakesMissingPhoneLight() =

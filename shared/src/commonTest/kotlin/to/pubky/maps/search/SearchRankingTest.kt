@@ -4,6 +4,7 @@ import kotlinx.serialization.Serializable
 import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.links.OsmId
 import to.pubky.maps.links.OsmType
+import to.pubky.maps.offline.OfflinePlace
 import to.pubky.maps.place.PlaceSource
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -105,6 +106,40 @@ class SearchRankingTest {
     fun normalizationIgnoresCaseAccentsAndPunctuation() {
         assertEquals("strasse 1 zurich", normalizeForMatch("  Straße  1,Zürich "))
         assertEquals("eth zurich zentrum", normalizeForMatch("ETH Zürich, Zentrum"))
+    }
+
+    @Test
+    fun aPlaceFoundByAnotherNameRanksAsOneFoundByItsName() {
+        val here = Fixtures.zurich.centre
+        // As a downloaded region's search file gives them: Genève with its names in other languages.
+        val city = OfflinePlace("Genève", OsmId(OsmType.Node, 1), "place", "city", "City", here, otherWords = "geneva genf ginevra")
+        val street = OfflinePlace("Genevastrasse", OsmId(OsmType.Way, 2), "highway", "residential", "Street", here)
+        val lake = OfflinePlace("Lac de Genève", OsmId(OsmType.Way, 3), "natural", "water", "Water", here)
+        val rows = SearchRanking.rank("geneva", Fixtures.zurich, emptyList(), emptyList(), listOf(street, lake, city))
+        assertEquals(listOf("Genève", "Genevastrasse", "Lac de Genève"), rows.map { it.place.title })
+        // A word typed in part matches the other names as it matches a name.
+        assertEquals(
+            "Genève",
+            SearchRanking
+                .rank("ginev", Fixtures.zurich, emptyList(), emptyList(), listOf(lake, city))
+                .first()
+                .place.title,
+        )
+        // Without other names nothing changes: the name alone is compared.
+        val plain =
+            SearchRanking.rank(
+                "geneva",
+                Fixtures.zurich,
+                emptyList(),
+                emptyList(),
+                listOf(street, lake, city.copy(otherWords = null)),
+            )
+        assertEquals("Genevastrasse", plain.first().place.title)
+        // A card kept for the element does not take the other names from its row.
+        val card =
+            PinakesPlace("https://www.openstreetmap.org/node/1", "Genève", here, "City", OsmId(OsmType.Node, 1), collections = 0, rank = 0)
+        val withCard = SearchRanking.rank("geneva", Fixtures.zurich, emptyList(), listOf(card), listOf(street, lake, city))
+        assertEquals(listOf("Genève", "Genevastrasse", "Lac de Genève"), withCard.map { it.place.title })
     }
 
     @Test

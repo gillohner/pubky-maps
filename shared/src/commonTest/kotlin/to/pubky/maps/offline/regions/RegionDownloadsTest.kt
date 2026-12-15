@@ -582,6 +582,58 @@ class RegionDownloadsTest {
         }
 
     @Test
+    fun aRegionsSearchFileDownloadsWithItsMapAndComesAsAnUpdateToARegionWithoutOne() =
+        runTest(StandardTestDispatcher()) {
+            val downloads = engine()
+            // As a list with search files names a region: its map and its search file.
+            val index = content(7, 300)
+            server.files["$base/bern.search.db"] = index
+            val search = PackFile("search", "bern.search.db", "$base/bern.search.db", 300, sha256(index))
+            val map = pack("bern").files[0]
+            val bern = pack("bern").copy(files = listOf(map, search))
+            downloads.download(bern, null, anyNetwork = false)
+            advanceUntilIdle()
+            assertEquals(listOf(bern), downloads.state.value.installed)
+            assertEquals(index.toByteString(), fileSystem.read(folder / "bern.search.db") { readByteString() })
+            assertEquals(downloads.pathOf(bern, search), folder / "bern.search.db")
+
+            // A region downloaded from a list before search files gets its search file as an update, and only that.
+            val before = pack("thun").copy(files = listOf(pack("thun").files[0]))
+            downloads.download(before, null, anyNetwork = false)
+            advanceUntilIdle()
+            val thunIndex = content(8, 200)
+            server.files["$base/thun.search.db"] = thunIndex
+            val newer =
+                before.copy(
+                    files = before.files + PackFile("search", "thun.search.db", "$base/thun.search.db", 200, sha256(thunIndex)),
+                    built = 2_000,
+                )
+            assertEquals(listOf(newer.files[1]), changedFiles(before, newer))
+            server.requests.clear()
+            downloads.checkUpdates(listOf(newer))
+            advanceUntilIdle()
+            assertEquals(listOf("$base/thun.search.db" to 0L), server.requests)
+            assertEquals(thunIndex.toByteString(), fileSystem.read(folder / "thun.search.db") { readByteString() })
+
+            // A search file that is not the list's is not put in place, and the region does not take the update.
+            val wrong = newer.copy(files = listOf(newer.files[0], newer.files[1].copy(sha256 = sha(9))), built = 3_000)
+            downloads.checkUpdates(listOf(wrong))
+            advanceUntilIdle()
+            assertEquals(thunIndex.toByteString(), fileSystem.read(folder / "thun.search.db") { readByteString() })
+            assertEquals(
+                2_000,
+                downloads.state.value
+                    .installed("thun")
+                    ?.built,
+            )
+
+            // Deleting the region deletes its search file with its map.
+            downloads.delete("bern")
+            advanceUntilIdle()
+            assertFalse(fileSystem.exists(folder / "bern.search.db"))
+        }
+
+    @Test
     fun onWifiARegionFetchesOnlyTheFilesANewerListChanged() =
         runTest(StandardTestDispatcher()) {
             val downloads = engine()

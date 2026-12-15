@@ -2,8 +2,8 @@
 
 The search bar at the top of the map finds places, addresses, streets and towns as you type. It
 asks [Photon](https://github.com/komoot/photon) (OpenStreetMap data) and Pinakes (places people
-referenced on Pubky). Without a connection it answers from your
-[offline maps](offline.md).
+referenced on Pubky). Without a connection, and in Offline mode, it answers from your
+[offline maps](offline.md): a downloaded region is searched whole, with its addresses.
 
 ## What you can do
 
@@ -275,9 +275,67 @@ and Pubky collections. The ranking is checked against a fixed Zürich query set 
 
 ## Search without a connection
 
-When Photon cannot be reached, search answers from the named places of your downloaded areas.
+When Photon cannot be reached, and in [Offline mode](offline.md#offline-mode), search answers from
+what is on the phone: the search files of your downloaded regions, and the named places of your
+custom areas.
+
+| | A downloaded region | A custom area |
+| --- | --- | --- |
+| Where the places come from | The region's search file, built with its map from the same OpenStreetMap data | The area's zoom 14 map tiles, read on the phone |
+| Named places | Every named place of the region | Those the tiles draw |
+| Streets | One row for a street in each town it passes through | A piece per tile, the pieces near each other as one row |
+| Addresses | By street and house number | None |
+| Other names | "Geneva" and "Genf" find Genève | The name on the map only |
+| A place's address line | Its street address where OpenStreetMap has one, else its district and town | Its district and town |
+
+### A region's search file
+
+A region's search file (`<region>.search.db`) downloads with the region and is checked, updated and
+deleted with it ([Downloading a region](offline.md#downloading-a-region)). The app opens it
+read-only at the first search or place page that needs it.
+
+- **Places:** every named place of the region with what it is ("Café", "Peak", "Street"), its
+  point, the district and town it lies in, and its street address where OpenStreetMap has one.
+- **Kinds:** "cafe", "pharmacy" or "bus stop" find the places of that kind, by the app's own words
+  for the kinds; the file holds the OpenStreetMap tag.
+- **Other names:** a place is also found by its short, official, alternative and English names, and
+  a town or district by its name in every language. A place found so ranks as one whose name has
+  the words: "geneva" lists Genève before a street that only starts with the word.
+- **Houses:** a street and a house number ("Bahnhofstrasse 12", "12 rue de Berne") find the house,
+  the nearest first, up to 10 from a region. A town, district or postcode with them
+  ("Hauptstrasse 5 Olten", "4600 Hauptstrasse 5") narrows the houses to it. The number must be
+  whole: "1" does not find "10". A number with a dot, a dash or letters is found as typed
+  ("11.1", "4-6", "12a" or "12 a", "12bis" or "12 bis"), and "4.1" does not find 41. A house whose number takes more
+  of the typed words comes first: "Hauptstrasse 5 a" lists 5a before a house 5 in a town that
+  starts with "a". A street without a number lists the street, as before. Any typed word may be
+  the street: each word that is not in thousands of street names is looked up, and the 100 streets
+  that fit best are read. A street fits by the typed words that start a word of its name, a rare
+  word more than a common one. So "Grand-Rue 5" reads Grand-Rue and not the first hundred of the
+  streets that start with "Grand", and "Hofstr 1 Küssnacht am Rigi" reads Hofstrasse and not the
+  streets named after the Rigi.
+  A house opens with its OpenStreetMap element. A house that OpenStreetMap has only as the address
+  of a named place (a museum) opens as a pin there, and is listed once however many places have
+  that address (the nearest within 300 m).
+- **With the houses:** the named places whose own address is that of one of the first 3 houses
+  ("Heimplatz 1" lists the house and the museum there, the museum's page being the museum's), and
+  the street of the first house. So an address typed in full lists what stands there, not the
+  house alone.
+- A file in a format the app does not read, or one SQLite finds damaged, is left out until its
+  region changes: the region still draws, and search answers from the other regions and areas. A
+  file that cannot be opened or read for another reason (its SD card is out of the phone) is tried
+  again at a search or place page 10 seconds later or more. The app never deletes or changes a
+  region's file by reading it, also not one SQLite finds damaged.
+
+Regions and custom areas answer together:
+
+- A place both have is listed once, as the region's row.
+- A custom area's piece of a street gives way to the region's street of that name within 1.5 km.
+- Places in view come first, then those elsewhere, each part with the places named exactly as
+  typed first and the others nearest the map's centre first, up to 30 each.
 
 ### The offline place index
+
+The custom areas' places are read from their map tiles on the phone.
 
 Once an area is ready, and again after every update that fetched tiles (the area's `newDataAt`,
 kept with its places), the app reads the named places of its zoom 14 tiles into its own database
@@ -305,8 +363,10 @@ So a place near a boundary can be named after the neighbour.
 
 ### How offline search matches
 
+These rules hold for regions and custom areas alike.
+
 - Every typed word starts a word of the name, the category or the district and town
-  ("bahnhofstrasse winterthur").
+  ("bahnhofstrasse winterthur"); in a region also a word of the place's other names.
 - At least one word must match the name or category, so a town's name finds the town and its
   streets, not every shop in it.
 - The rarest word, and every other word that is not in thousands of places, looks them up nearest
@@ -314,9 +374,18 @@ So a place near a boundary can be named after the neighbour.
 - A word in more than 5,000 places ("s" as you start typing "street") is looked up within a box
   around the point. The box grows until it holds the nearest few hundred, while it holds fewer
   places than the word. So it does not read every place with the word: under 100 ms for a word of
-  all 60,000 places of `OfflinePlaceIndexDatabaseTest`, where reading them took more.
+  all 60,000 places of `OfflinePlaceIndexDatabaseTest`, where reading them took more. While a box
+  has no place with the word, it grows by the largest step (eight times): in the mountains the
+  next street is kilometres away. A region's file keeps its places in the order of a grid, so a
+  box reads only the places in it, however large the region.
 - When the query names a town or district, the other words are looked up around it too ("cafe
-  uster" from Zürich).
+  uster" from Zürich). The town is the label whose whole name is typed: "coop bern" is the Coops
+  of Bern. A city or a town is also told by one whole word of its name or, in a region, of its
+  other names, of 4 letters or more: "coop biel" is the Coops of Biel/Bienne. A word of another
+  name stands for the town only when no place has the words as typed: "coop genf" is the Coops
+  of Genève, whose rows say "Genève", while "restaurant felix" stays the restaurant named Felix
+  and not the restaurants of Arbon (Arbor Felix). Alone, "berne" or "geneva" finds the city
+  itself, listed with the places named exactly as typed.
 - The map in view is read as well, up to a region's size (as the online sources are asked for it):
   its places nearest the centre first, the same way, with the boxes cut to the view. A view that
   holds all of the nearest few hundred has them as its own and reads nothing more.
@@ -329,8 +398,9 @@ So a place near a boundary can be named after the neighbour.
 
 ### How offline results show
 
-- A result shows its district and town where an address goes, and so does its page until its
-  Pinakes card gives the street address.
+- A result shows its street address where it has one (a region's place with an address, a house),
+  else its district and town; so does its page until its Pinakes card gives the street address.
+- A house's row is its street and number ("Bahnhofstrasse 12") over its postcode and town.
 - The list says under them that the places are from your offline maps. The map's credits stand
   under that on a search page; on the map, Map data names them.
 
@@ -338,13 +408,17 @@ So a place near a boundary can be named after the neighbour.
 
 A place opened from the map (a tapped point of interest, a Pubky pin, a bookmarked place, a link),
 a dropped pin or typed coordinates without an address get the same line on their page, unless a
-card kept on the phone gives the street address. The line is:
+card kept on the phone gives the street address.
 
-- the district and town stored with its OpenStreetMap element, else
-- those the labels around its point give (a town's page is not named after the town),
+Where a downloaded region has places around the point (within 500 m), the line is the district
+and town the region's place labels give it. Elsewhere, also under the part of a region's box that
+reaches over a neighbouring country, it is:
 
-when the areas have a place within 500 m north, south, east or west of it. Farther out, a nearer
-label may lie outside their tiles.
+- the district and town a custom area stored with its OpenStreetMap element, else
+- those the areas' labels around its point give (a town's page is not named after the town),
+
+when the region or the areas have a place within 500 m north, south, east or west of it. Farther
+out, a nearer label may lie outside their data.
 
 ## Code
 
@@ -363,7 +437,10 @@ Paths are under `shared/src/commonMain/kotlin/to/pubky/maps/`.
 - `ui/SharedBounds.kt`: what grows into what it opens.
 - `search/RecentSearches.kt`: recent searches (`recent-searches.json`, no-backup folder).
 - `offline/OfflinePlaceIndex.kt`, `offline/OfflinePlaceIndexer.kt`, `offline/Localities.kt`:
-  offline index and district and town.
+  the custom areas' index and district and town.
+- `offline/WordSearch.kt`: how offline search matches, for areas and regions.
+- `offline/regions/RegionSearchFile.kt`, `offline/regions/RegionSearch.kt`: a region's search file,
+  the files of the regions on the phone, and regions and areas together (`OfflineSources`).
 
 ## Decisions
 

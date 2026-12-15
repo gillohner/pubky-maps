@@ -3,9 +3,10 @@
 You can download whole regions (a country, or a part of a large one) and use them in **Offline
 mode**, where the app uses only what is on the phone. The online map stays the normal map: with
 Offline mode off it draws, searches and routes online as before, and falls back to your regions by
-itself only when the phone has no connection. Small custom areas of the map can be downloaded too;
-a custom area keeps its map in light and dark, a search index of its named places, the
-OpenStreetMap details of those places, and the Pubky places in it with their Tags.
+itself only when the phone has no connection. A region brings its map and its search file: every
+named place, the addresses, and the details a place page shows. Small custom areas of the map can
+be downloaded too; a custom area keeps its map in light and dark, a search index of its named
+places, the OpenStreetMap details of those places, and the Pubky places in it with their Tags.
 
 ## What you can do
 
@@ -20,8 +21,11 @@ OpenStreetMap details of those places, and the Pubky places in it with their Tag
   offline icon in the search bar.
 - In Offline mode or without a connection, see the map of your regions at every zoom, and
   "Download Zürich · 180 MB" where the map shows a region that is not on the phone.
-- Use the map, [search](search.md#search-without-a-connection) and
-  [place pages](places.md) of downloaded custom areas without a connection.
+- Search a downloaded region without a connection: places, streets, addresses by street and
+  house number, and kinds of place ([Search](search.md#search-without-a-connection)).
+- Open a place of a downloaded region and see its opening hours, phone and website without a
+  connection ([Place details](#place-details-without-a-connection)).
+- Use the map, search and [place pages](places.md) of downloaded custom areas without a connection.
 
 ## Offline mode
 
@@ -170,7 +174,9 @@ region's name ("Download Zürich", "Pause the download of Zürich").
   kept on the phone, so the page works without a connection.
 - The list is taken only when it is signed with the app's key (the update feed's key) and names its
   type; a list older than the one kept is not taken. **Try again** fetches it when it could not be.
-- A region is the files the list names for it: its map, and its land cover where the list has one.
+- A region is the files the list names for it: its map, its search file where the list has one
+  (the builds from December 2026 on), and its land cover where the list has one. A region
+  downloaded from an earlier list gets its search file as an update.
   The first region also brings the map of the whole world at zoom 0 to 6 (34 MB), which draws
   around the regions; the world's land cover is not downloaded.
 - A row's month is that of the region's OpenStreetMap data, which the list names for each region
@@ -362,14 +368,25 @@ does.
 
 ## Search without a connection
 
-Each area's named places are indexed for offline search. See
+A downloaded region is searched through its search file, with its addresses; each custom area's
+named places are indexed on the phone. See
 [Search without a connection](search.md#search-without-a-connection).
 
 ## Place details without a connection
 
-Once an area is listed, the app asks the Overpass list for the OpenStreetMap details of its named
-places: opening hours, phone, website, email, wheelchair access, cuisine, operator, floor and bitcoin
-payments (the tags a place page shows).
+A place page shows the OpenStreetMap details of its place without a connection: opening hours,
+phone, website, email, wheelchair access, cuisine, operator, floor and bitcoin payments (the tags a
+place page shows).
+
+### Of a region
+
+A region's search file holds these details for every named element of the region, from the same
+OpenStreetMap data as its map. Nothing is fetched for them: no Overpass server is asked about a
+region. They are as old as the region's map data, and a page's offline note names that date.
+
+### Of a custom area
+
+Once an area is listed, the app asks the Overpass list for the details of its named places.
 
 How the query works:
 
@@ -390,11 +407,14 @@ How the details are kept:
 - An area that fails is asked again after 30 minutes, then twice as long after each failure, up to a
   day.
 
-How a place page uses them:
+### On a place page
 
 - A page whose Pinakes card has no OSM details shows the details kept for its element. This is when
   no card could be loaded, Pinakes has none for the place, or its card brings none.
-- The offline note then says when they were fetched.
+- When a region and a custom area both have details of the element, the ones fetched last show: an
+  area's Overpass answer of this week before a region's data of last month, and the other way
+  round. The two are never mixed.
+- The offline note then says when they were fetched (for a region's: the date of its data).
 - A card with OSM details shows only its own.
 
 Search results use the kept opening hours too (see [Search](search.md#results)).
@@ -408,7 +428,10 @@ Paths are under `shared/src/commonMain/kotlin/to/pubky/maps/`.
 - `offline/OfflineMapsScreen.kt`, `map/AreaPicker.kt`: the list and the picker.
 - `offline/OfflinePubkyPlaces.kt`: Pubky places and Tags of each area.
 - `offline/OfflinePlaceDetails.kt`: OSM details from Overpass (`OverpassPlaceDetails`).
-- `offline/OfflinePlaceIndexer.kt`, `offline/OfflinePlaceIndex.kt`: the offline search index.
+- `offline/OfflinePlaceIndexer.kt`, `offline/OfflinePlaceIndex.kt`: the custom areas' search index.
+- `offline/regions/RegionSearchFile.kt`, `offline/regions/RegionSearch.kt`: a region's search file
+  (places, houses, details, district and town), and regions and areas together;
+  `offline/regions/AndroidRegionSearch.kt`: the file opened read-only with Android's SQLite.
 - `offline/regions/RegionManifest.kt`, `offline/regions/RegionCatalog.kt`: reading and checking the
   signed list of regions, and keeping it.
 - `offline/regions/RegionDownloads.kt`, `offline/regions/RegionHttp.kt`, `offline/regions/Regions.kt`:

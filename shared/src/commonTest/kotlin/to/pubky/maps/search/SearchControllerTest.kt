@@ -98,10 +98,17 @@ class SearchControllerTest {
     /** The offline maps' places: [offlinePlaces] for every query, null as when no area can be searched. */
     private var offlinePlaces: List<OfflinePlace>? = null
     private val offlineQueries = ArrayList<String>()
+
+    /** Whether the offline maps that answer hold street addresses (a downloaded region's search file does). */
     private val offline =
-        OfflinePlaceSearch { query, _ ->
-            offlineQueries += query
-            offlinePlaces
+        object : OfflinePlaceSearch {
+            override suspend fun search(
+                query: String,
+                area: SearchArea,
+            ): List<OfflinePlace>? {
+                offlineQueries += query
+                return offlinePlaces
+            }
         }
 
     /** The opening hours the offline areas keep, by element; the elements each look-up asked for. */
@@ -328,6 +335,59 @@ class SearchControllerTest {
                 "Search is offline: places from your offline maps",
                 statusLine(s),
             )
+        }
+
+    @Test
+    fun aRegionsPlacesComeWithTheirAddressesAndTheListSaysSo() =
+        runTest {
+            search.photonDown = true
+            search.pinakesDown = true
+            val centre = area.centre
+            offlinePlaces =
+                listOf(
+                    // A house found by its street and number, and a café with its own address.
+                    OfflinePlace(
+                        "Heimplatz 1",
+                        OsmId(OsmType.Way, 77),
+                        "building",
+                        "yes",
+                        null,
+                        centre,
+                        locality = "Hottingen, Zürich",
+                        address = "8001 Zürich",
+                        house = true,
+                    ),
+                    OfflinePlace(
+                        "Kunsthaus Bar",
+                        OsmId(OsmType.Node, 78),
+                        "amenity",
+                        "bar",
+                        "Bar",
+                        centre,
+                        locality = "Hottingen, Zürich",
+                        address = "Heimplatz 1, 8001 Zürich",
+                    ),
+                )
+            val c = controller()
+            c.onQueryChange("heimplatz 1", area)
+            advanceUntilIdle()
+            val s = c.state.value
+            val house = s.results.first { it.place.name == "Heimplatz 1" }
+            assertEquals("8001 Zürich", house.place.address)
+            assertEquals("8001 Zürich", resultAddress(house), "the postcode and town where Photon's rows have them")
+            assertEquals(PlaceKind.Street, house.kind)
+            assertEquals(17.0, house.place.zoom)
+            assertEquals("https://www.openstreetmap.org/way/77", house.place.uri)
+            val bar = s.results.first { it.place.name == "Kunsthaus Bar" }
+            assertEquals("Heimplatz 1, 8001 Zürich", resultAddress(bar), "a street address before the district and town")
+            assertEquals("Bar", resultFacts(bar, distance = null))
+            assertEquals("Search is offline: places from your offline maps", statusLine(s))
+
+            // With Pinakes answering, only Photon is missing: the offline maps stand in for it.
+            search.pinakesDown = false
+            c.onQueryChange("heimplatz 1a", area)
+            advanceUntilIdle()
+            assertEquals("Search is not answering: places from your offline maps", statusLine(c.state.value))
         }
 
     @Test

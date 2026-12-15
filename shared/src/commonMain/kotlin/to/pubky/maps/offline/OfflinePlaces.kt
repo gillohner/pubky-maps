@@ -17,7 +17,11 @@ import kotlin.math.roundToLong
  * street, a peak or a lake. [key] and [value] are the OpenStreetMap tag it stands for as far as the
  * tile says (`amenity`/`cafe`, `place`/`village`, `highway`/`primary`); [category] is the label the
  * map gives it when tapped; [locality] the district and town it lies in ([Localities]), set once the
- * area's places are stored.
+ * area's places are stored. A place of a downloaded region's search file
+ * ([to.pubky.maps.offline.regions.RegionSearch]) can also have [otherWords], the words of its other
+ * names ("geneva genf" for Genève) as search compares them, and its street [address]
+ * ("Bahnhofstrasse 12, 8001 Zürich"). A [house] is an address found by its street and number: its
+ * name is "Bahnhofstrasse 12" and its [address] the postcode and town.
  */
 data class OfflinePlace(
     val name: String,
@@ -27,11 +31,15 @@ data class OfflinePlace(
     val category: String?,
     val point: GeoPoint,
     val locality: String? = null,
+    val otherWords: String? = null,
+    val address: String? = null,
+    val house: Boolean = false,
 ) {
-    /** The kind of place in Photon's words, for its zoom and icon: `city`, `district`, `locality`, `street`, or null. */
+    /** The kind of place in Photon's words, for its zoom and icon: `house`, `city`, `district`, `locality`, `street`, or null. */
     internal val photonType: String?
         get() =
             when {
+                house -> "house"
                 key == "place" && value in CITIES -> "city"
                 key == "place" && value in DISTRICTS -> "district"
                 key == "place" -> "locality"

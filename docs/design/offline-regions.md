@@ -150,8 +150,8 @@ so the documents themselves keep the two apart:
 {"manifest": "{\"format\":1,\"type\":\"pubky-maps-regions\", ...}", "signature": "<base64>"}
 ```
 
-The manifest, shortened to one region. The addresses, the dates and the search and routing files
-with their sizes are examples; no search or routing file exists yet. The pipeline's repository
+The manifest, shortened to one region. The addresses, the dates and the routing file with its size
+are examples; no routing file exists yet. The pipeline's repository
 describes every name and the rules for changing the format
 ([The manifest](https://github.com/gillohner/pubky-maps-regions/blob/main/docs/manifest.md)):
 
@@ -162,6 +162,7 @@ describes every name and the rules for changing the format
   "built": "2026-12-13T21:40:00Z",
   "sources": {
     "tiles": {"schema": "openmaptiles@3.16.0", "tool": "planetiler@0.11.2", "inputs": {"…": "…"}},
+    "search": {"schema": "pubky-maps-search@1", "tool": "pyosmium@4.4.0"},
     "boundaries": {"release": "2026-12-13"}
   },
   "boundaries": {
@@ -195,7 +196,7 @@ describes every name and the rules for changing the format
           "size": 348605906,
           "sha256": "…"
         },
-        "search": {"url": "…/switzerland.search.db", "size": 64000000, "sha256": "…"},
+        "search": {"url": "…/switzerland.search.db", "size": 136400896, "sha256": "…"},
         "valhalla": {"url": "…/switzerland.valhalla.tar", "size": 258590720, "sha256": "…"}
       }
     }
@@ -213,7 +214,7 @@ describes every name and the rules for changing the format
   FeatureCollection with the same ids, so the manifest stays small.
 - Each file has its address, its size in bytes and its SHA-256. `sources` names, for each kind of
   file, the schema a style must draw and the tool that made it; the app picks the style by the
-  schema. A kind the pipeline does not build (`search` and `valhalla` until they exist) is left out.
+  schema. A kind the pipeline does not build (`valhalla` until it exists) is left out.
 - `data` is the time of the region's OpenStreetMap data, and `extract` the size and SHA-256 of the
   extract its files were built from. Regions of one build hold extracts of different days.
 - `world` is the pack of the whole world at zoom 0 to `maxzoom`, with `sources` of its own, as it is
@@ -526,13 +527,14 @@ The pipeline is built: the workflow, the checks per file, the unsigned manifest 
 script are in `gillohner/pubky-maps-regions`, for Europe first. The app lists, downloads, checks and
 updates regions, and draws them in Offline mode and without a connection, with the Liberty and Dark
 styles, their sprite and fonts, the Shortbread world pack below zoom 7 and each border tile from the
-pack whose polygon holds its centre ([Offline maps](../features/offline.md)). Still to build:
+pack whose polygon holds its centre ([Offline maps](../features/offline.md)). The pipeline builds
+one search file per region in the same job from the same extract as the region's tiles, and the
+app searches a region and shows its places' details from it
+([Search without a connection](../features/search.md#search-without-a-connection)). Still to build:
 
-1. **Search and place details:** one search file per region, built in the same job from the same
-   extract as the region's tiles.
-2. **Routing:** routing tiles per region, from the same extract, and a router on the phone
+1. **Routing:** routing tiles per region, from the same extract, and a router on the phone
    ([Routing on the phone](#routing-on-the-phone)).
-3. **The rest of the world:** the pipeline builds one continent per release; a manifest that lists
+2. **The rest of the world:** the pipeline builds one continent per release; a manifest that lists
    several continents' releases is not built yet.
-4. **Writes in Offline mode:** Tags, Posts and Bookmarks waiting as without a connection (the Rust
+3. **Writes in Offline mode:** Tags, Posts and Bookmarks waiting as without a connection (the Rust
    core is not held back by Offline mode yet).

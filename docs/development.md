@@ -300,22 +300,45 @@ fails at its start, while it makes the pack, before the app is installed: run th
 
 Runs in the `region-pack` job after the region pack, on the same emulator:
 
-1. `scripts/ci/regions_fixture.py` downloads Liechtenstein's OpenMapTiles pack, the world map and
-   the boundaries from the region packs' releases (each pinned by SHA-256), lists them with
-   Switzerland (whose file is not there) in a list signed with an Ed25519 key made for the run
-   (OpenSSL), and serves the folder on the runner through `adb reverse`. The debug build trusts the
-   run's key from `files/region-probe/regions-key.pub` (`RegionsTestKey.kt`; release builds trust
-   only their own keys).
+1. `scripts/ci/regions_fixture.py` downloads Liechtenstein's OpenMapTiles pack and its search file,
+   the world map and the boundaries from the region packs' releases (each pinned by SHA-256), lists
+   them with Switzerland (whose file is not there) in a list signed with an Ed25519 key made for the
+   run (OpenSSL), and serves the folder on the runner through `adb reverse`. The debug build trusts
+   the run's key from `files/region-probe/regions-key.pub` (`RegionsTestKey.kt`; release builds
+   trust only their own keys). It also downloads Switzerland's search file (136 MB, pinned), which
+   is not served.
 2. The map opens online at Vaduz, zoom 14 (its time to the first whole view is logged).
-3. Settings → Offline maps → Europe → Liechtenstein downloads the region and the world map until the
-   row names its month; the time and the bytes are logged.
+3. Settings → Offline maps → Europe → Liechtenstein downloads the region (its map and its search
+   file) and the world map until the row names its month; the time and the bytes are logged, and
+   the search file must be in the regions' folder.
 4. Offline mode goes on, the phone into flight mode, and the map opens at Vaduz at zoom 8, 14 and
    18: each view must draw, with "Search offline" in the bar and no "could not load" notice;
    StrictMode is read after each view.
-5. On Zürich at zoom 10, with no region there on the phone, the map must offer "Download
+5. Still in flight mode, "kunstmuseum" typed into the bar must list "Kunstmuseum Liechtenstein"
+   as a museum at "Städtle 32, 9490 Vaduz", with the note that the places are from the offline
+   maps; its page, raised by its handle, must show the phone number the search file keeps. "stadtle 32" must list the house "Städtle 32" with "9490 Vaduz". StrictMode is read
+   after the page.
+6. On Zürich at zoom 10, with no region there on the phone, the map must offer "Download
    Switzerland".
+7. Switzerland's search file is copied into the app as a region on the phone (its search file
+   alone, written into the app's `regions.json`), and 15 searches are typed over Zürich, each into
+   an emptied bar: names, kinds, towns and houses. The debug build logs how long each search of the
+   regions took and how many places it found (`PubkyMapsRegionSearch`, never the text); each typed
+   search must be logged and find a place. The same 15 are then typed once more: the first time a
+   search also runs code the debug build has not run yet. The median and the 90th percentile of
+   the first and of the second time go into `timings.txt`. The median of the first time must stay
+   under 600 ms: three runs measured 159, 181 and 280 ms, the last two for the same code on two
+   runners, so the bound is twice the slowest of them. A search that misses its index fails the
+   test; a slow runner does not.
+8. The map is opened on Berlin, far outside both regions, and "str" is typed: there a common
+   word's places are all read, because no box around the map holds any. Its time goes into
+   `timings.txt` and is held to nothing.
 
-The screenshots (`regions-z<zoom>.png`, `downloaded.png`, `chip.png`) and `timings.txt` are in the
+The search files are those of the pipeline's test build `2026-12-15-europe-test`; when the search
+file's format changes, build them again there and pin the new files in `regions_fixture.py`.
+
+The screenshots (`regions-z<zoom>.png`, `downloaded.png`, `region-search.png`, `region-place.png`,
+`chip.png`) and `timings.txt` are in the
 artifact `region-pack-api35`. The build job checks the bundled style against its pins
 (`scripts/regions/regions_style.py --check`).
 

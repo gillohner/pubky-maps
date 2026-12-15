@@ -2,8 +2,8 @@
 # Offline regions on a running emulator: a region downloaded from a signed list, then drawn in
 # Offline mode without a network. scripts/ci/regions_fixture.py makes the list (signed with a key
 # made for the run, which the debug build trusts from its files) and the files it names, served on
-# the runner through `adb reverse`: Liechtenstein's map (OpenMapTiles), the world map at zoom 0 to 6
-# and the boundaries. Switzerland is listed with a file that is not there.
+# the runner through `adb reverse`: Liechtenstein's map (OpenMapTiles) and its search file, the
+# world map at zoom 0 to 6 and the boundaries. Switzerland is listed with a file that is not there.
 #
 # 1. The map opens online at Vaduz, zoom 14 (the time to its first whole view is "online").
 # 2. Settings > Offline maps > Europe > Liechtenstein downloads the region (and the world map) until
@@ -11,8 +11,20 @@
 # 3. Offline mode goes on, the phone into flight mode, and the map opens at Vaduz at zoom 8, 14 and
 #    18 from the regions' style: each view must draw, with no "could not load" notice (zoom 14's
 #    time to its first whole view is "offline").
-# 4. On Zürich, zoom 10, where no region is on the phone, the map offers "Download Switzerland".
-# The screenshots are <out dir>/regions-z<zoom>.png and chip.png; timings in timings.txt.
+# 4. Still without a network, search finds a museum of the region with its street address and a
+#    house by its street and number, both from the region's search file, and the museum's page
+#    shows the phone number the file keeps for it.
+# 5. On Zürich, zoom 10, where no region is on the phone, the map offers "Download Switzerland".
+# 6. Switzerland's search file (the pipeline's, 136 MB, a country's worth of places and addresses)
+#    is copied into the app as a region on the phone, and 15 searches are typed over Zürich, each
+#    into an emptied bar, each of which must find a place, and then the same 15 once more: the app
+#    logs how long each search of the regions took (debug builds, never the text), and the median
+#    and the 90th percentile of the first and of the second time go into timings.txt. The median of
+#    the first time must stay under $search_median_ms. Then one search is typed over Berlin, far
+#    outside both regions, where a common word reads all its places: its time goes into
+#    timings.txt too, and is held to nothing.
+# The screenshots are <out dir>/regions-z<zoom>.png, region-search.png, region-place.png and
+# chip.png; timings in timings.txt.
 # Usage: emulator-regions.sh <apk> <out dir>
 set -euo pipefail
 
@@ -33,6 +45,11 @@ adb reverse tcp:$port tcp:$port > /dev/null
 
 vaduz_lat=47.1410
 vaduz_lon=9.5209
+# The most the median of the searches typed for the first time in Switzerland's file may take on the
+# emulator, in ms. Three runs measured 159, 181 and 280 ms (debug build, 15 searches; the last two
+# the same code on two runners): twice the slowest of them, so a search that misses its index
+# fails here, and a slow runner does not.
+search_median_ms=600
 : > "$out/timings.txt"
 
 adb install -r "$apk" > /dev/null
@@ -123,8 +140,10 @@ adb shell input tap $xy  # not tap_to: a second tap would open the row's menu
 if xy=$(wait_for "Download now" 3); then adb shell input tap $xy; fi  # not tap_to: it downloads
 wait_text "December 2026" 300 || fail "Liechtenstein did not finish downloading; see wait-text.xml"
 took=$((SECONDS - start))
-bytes=$(python3 -I -c "import os,sys; print(sum(os.path.getsize(os.path.join(sys.argv[1], f)) for f in ('liechtenstein.openmaptiles.pmtiles', 'world.osm-vector.pmtiles')))" "$out/fixture/serve")
-echo "download: $bytes bytes (Liechtenstein and the world map) fetched, checked and in place in ${took}s" | tee -a "$out/timings.txt"
+bytes=$(python3 -I -c "import os,sys; print(sum(os.path.getsize(os.path.join(sys.argv[1], f)) for f in ('liechtenstein.openmaptiles.pmtiles', 'liechtenstein.search.db', 'world.osm-vector.pmtiles')))" "$out/fixture/serve")
+echo "download: $bytes bytes (Liechtenstein's map and search file, and the world map) fetched, checked and in place in ${took}s" | tee -a "$out/timings.txt"
+adb shell run-as "$pkg" ls no_backup/regions > "$out/regions-folder.txt"
+grep -q "liechtenstein.search.db" "$out/regions-folder.txt" || fail "the region's search file is not on the phone; see regions-folder.txt"
 screenshot downloaded
 check_alive "region downloaded"
 
@@ -156,9 +175,153 @@ for zoom in 8 14 18; do
     check_strict_mode "regions zoom $zoom"
 done
 
-# 4. A view without a region: the download chip.
+# Opens the search bar of the map on screen and types $1 (ASCII: adb types nothing else).
+type_search() {
+    local xy
+    xy=$(wait_for "Search offline" 20) || fail "no search bar that says Search offline"
+    tap_to "$xy" "Search offline" "Back" 10 > /dev/null || fail "the search bar did not open (no Back)"
+    # The field takes the keyboard a moment after the tap; earlier keys are lost.
+    sleep 1
+    adb shell input text "$1"
+}
+
+# 4. Search and a place page from the region's search file, still in Offline mode and flight mode.
+open_map "$vaduz_lat" "$vaduz_lon" 14
+type_search kunstmuseum
+wait_for "Kunstmuseum Liechtenstein" 30 > /dev/null || fail "search did not find the museum in the region's search file"
+wait_for "Städtle 32, 9490 Vaduz" 5 > /dev/null || fail "the region's result does not show its street address"
+# What it is stands on a line of its own, with whether it is open now after it.
+dump=$(dump_ui "region-row") || exit 1
+grep -qE 'text="Museum( · [^"]+)?"' "$dump" || fail "the region's result does not say what it is (region-row.xml)"
+wait_for "Search is offline: places from your offline maps" 5 > /dev/null ||
+    fail "search does not say its results come from the offline maps"
+screenshot region-search
+check_alive "search in the region"
+xy=$(wait_for "Kunstmuseum Liechtenstein" 5) || fail "no result of the region to open"
+tap_to "$xy" "Kunstmuseum Liechtenstein" "Drag handle" 20 > /dev/null || fail "the region's result opened no place page"
+# The phone number is among the page's details, which the sheet shows in full once raised: the
+# handle raises it a stop at a tap.
+shown=""
+for _ in 1 2 3; do
+    if wait_for "+423 2350300" 6 > /dev/null; then
+        shown=1
+        break
+    fi
+    xy=$(wait_for "Drag handle" 3) || fail "no handle on the place sheet"
+    adb shell input tap $xy  # not tap_to: it raises the sheet a stop
+    sleep 2
+done
+[ -n "$shown" ] || fail "the place page does not show the phone number the region's search file keeps"
+screenshot region-place
+check_alive "place page with the region's details"
+check_strict_mode "search and place page of a region"
+# The next search starts from the map, whatever stop the sheet was left at.
+adb shell am force-stop "$pkg"
+# A house by its street and number ("Städtle" typed without its accent).
+open_map "$vaduz_lat" "$vaduz_lon" 14
+type_search "stadtle%s32"
+wait_for "Städtle 32" 30 > /dev/null || fail "search did not find the house by its street and number"
+wait_for "9490 Vaduz" 5 > /dev/null || fail "the house's row does not show its postcode and town"
+check_alive "house search in the region"
+
+# 5. A view without a region: the download chip.
 open_map 47.3769 8.5417 10
 wait_text "Download Switzerland" 30 || fail "no download chip on Zürich"
 screenshot chip
 check_alive "download chip"
+
+# 6. Search times in Switzerland's search file.
+adb shell am force-stop "$pkg"
+adb shell run-as "$pkg" cat no_backup/regions/regions.json > "$out/regions-state.json"
+python3 -I - "$out/regions-state.json" "$out/fixture/switzerland-pack.json" <<'PY'
+import json, sys
+state = json.load(open(sys.argv[1]))
+state["installed"] = [pack for pack in state.get("installed", []) if pack["id"] != "switzerland"] + [json.load(open(sys.argv[2]))]
+json.dump(state, open(sys.argv[1], "w"))
+PY
+put "$out/fixture/switzerland.search.db" no_backup/regions/switzerland.search.db
+put "$out/regions-state.json" no_backup/regions/regions.json
+open_map 47.3769 8.5417 14
+# Room for every search's line until the end: the app's other lines must not push the first ones out.
+adb logcat -G 16M || true
+adb logcat -c || true
+# How many searches of the regions the app has logged.
+logged() { adb logcat -d -s PubkyMapsRegionSearch:D | grep -c "searched the regions in" || true; }
+xy=$(wait_for "Search offline" 20) || fail "no search bar that says Search offline over Zürich"
+tap_to "$xy" "Search offline" "Back" 10 > /dev/null || fail "the search bar did not open (no Back)"
+sleep 1
+searches=0
+first_time=0
+# Twice: the first time a search runs code the phone has not run yet, the second time it is the search itself.
+for pass in first second; do
+[ "$pass" = first ] || first_time=$(logged)
+for query in bahnhofstrasse "zurich%shb" cafe "restaurant%skrone" migros "bahnhofstrasse%s12" sprungli "st%sgallen" \
+    "rue%sde%sberne%s5" matterhorn apotheke "coop%sbern" "hauptstrasse%s1%sbern" kunsthaus "pizzeria%swinterthur"; do
+    searches=$((searches + 1))
+    # The bar keeps the text before: each search starts from an empty bar, so it is the text meant.
+    if xy=$(wait_for "Clear search" 3); then adb shell input tap $xy; fi  # not tap_to: it empties the bar, it opens no page
+    before=$(logged)
+    adb shell input text "$query"
+    for _ in $(seq 1 15); do
+        [ "$(logged)" -gt "$before" ] && break
+        sleep 1
+    done
+    [ "$(logged)" -gt "$before" ] || fail "the app logged no search of the regions for search $searches"
+    # Typing is searched as it pauses: the last search logged is the whole text's, once no more are logged.
+    seen=$(logged)
+    for _ in $(seq 1 10); do
+        sleep 2
+        now=$(logged)
+        [ "$now" -eq "$seen" ] && break
+        seen=$now
+    done
+    places=$(adb logcat -d -s PubkyMapsRegionSearch:D | sed -n 's/.*searched the regions in [0-9]* ms: \([0-9]*\) places.*/\1/p' | tail -1)
+    [ "${places:-0}" -gt 0 ] || fail "search $searches found nothing in Switzerland's search file"
+done
+done
+# Far outside the regions: the word's places are not near the map, so a box around it finds none.
+# The map is opened anew, which empties the log: the searches so far are kept first.
+adb logcat -d -s PubkyMapsRegionSearch:D > "$out/search-times.txt" || true
+inside=$(logged)
+open_map 52.5200 13.4050 12
+xy=$(wait_for "Search offline" 20) || fail "no search bar that says Search offline over Berlin"
+tap_to "$xy" "Search offline" "Back" 10 > /dev/null || fail "the search bar did not open over Berlin (no Back)"
+sleep 1
+adb shell input text "str"
+for _ in $(seq 1 30); do
+    [ "$(logged)" -gt 0 ] && break
+    sleep 1
+done
+[ "$(logged)" -gt 0 ] || fail "the app logged no search of the regions from outside them"
+seen=$(logged)
+for _ in $(seq 1 10); do
+    sleep 2
+    now=$(logged)
+    [ "$now" -eq "$seen" ] && break
+    seen=$now
+done
+adb logcat -d -s PubkyMapsRegionSearch:D >> "$out/search-times.txt" || true
+python3 -I - "$out/search-times.txt" "$searches" "$search_median_ms" "$first_time" "$inside" <<'PY' | tee -a "$out/timings.txt"
+import re, sys
+logged = [int(ms) for ms in re.findall(r"searched the regions in (\d+) ms", open(sys.argv[1]).read())]
+typed, limit, first_time, inside = int(sys.argv[2]), int(sys.argv[3]), int(sys.argv[4]), int(sys.argv[5])
+if len(logged) <= typed or not 0 < first_time < inside < len(logged):
+    sys.exit(f"only {len(logged)} searches of the regions were logged for {typed + 1} typed; see search-times.txt")
+
+
+def said(times):
+    times = sorted(times)
+    return (f"{len(times)} searches, median {times[len(times) // 2]} ms, "
+            f"90th percentile {times[min(len(times) - 1, int(len(times) * 0.9))]} ms, slowest {times[-1]} ms")
+
+
+print(f"offline search in Switzerland's search file, each search for the first time: {said(logged[:first_time])}")
+print(f"offline search in Switzerland's search file, each search once more: {said(logged[first_time:inside])}")
+print(f"offline search from Berlin, outside the regions, for a word in thousands of places: {logged[-1]} ms")
+median = sorted(logged[:first_time])[first_time // 2]
+if median > limit:
+    sys.exit(f"the median of the searches typed for the first time took {median} ms, over {limit} ms")
+PY
+check_alive "search times"
+check_strict_mode "searches in Switzerland's search file"
 echo "emulator-regions: ok"
