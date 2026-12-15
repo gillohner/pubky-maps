@@ -39,3 +39,64 @@ subprojects {
         if (!name.contains("Test")) compilerOptions.allWarningsAsErrors.set(true)
     }
 }
+
+// `downloadDependencies` fetches, in every project, the libraries of the configurations CI's Gradle
+// runs resolve, picked by kind (isResolvedByCi): the build job's check, the release builds and the
+// emulator benchmarks' test runs (android.yml, baseline-profile.yml). Maven Central answers GitHub's runners with 429 at times; in a step of its
+// own the download is tried again after a pause, where a 429 inside `check` or an emulator test
+// failed the job. The emulator tests resolve the benchmark's tested app (`*TestedApks`) only when
+// they run, so without this the build job's Gradle cache never held its libraries. Kotlin/Native
+// and metadata configurations are left out: no CI job builds for iOS.
+allprojects {
+    tasks.register("downloadDependencies") {
+        description = "Downloads the libraries that CI's builds and emulator tests resolve."
+        val selected = configurations.filter { it.isCanBeResolved && isResolvedByCi(it.name) }
+        val graphs = selected.map { it.name to it.incoming.resolutionResult.rootComponent }
+        val files =
+            selected.map { conf ->
+                conf.incoming
+                    .artifactView {
+                        componentFilter { it is org.gradle.api.artifacts.component.ModuleComponentIdentifier }
+                    }.artifacts.resolvedArtifacts
+            }
+        doLast {
+            val missing = graphs.flatMap { (name, root) -> unresolvedIn(root.get()).map { "$name: $it" } }
+            if (missing.isNotEmpty()) {
+                throw GradleException("Could not resolve:\n" + missing.distinct().joinToString("\n"))
+            }
+            // Each throws when a file could not be downloaded.
+            files.forEach { it.get() }
+        }
+    }
+}
+
+fun isResolvedByCi(name: String): Boolean {
+    val kind =
+        name.endsWith("Classpath") ||
+            name.endsWith("TestedApks") ||
+            name == "androidLintTool" ||
+            name.startsWith("ktlint") ||
+            name.startsWith("unified-test-platform")
+    val leftOut =
+        listOf("ios", "apple", "native", "Metadata", "swiftExport", "kotlinAbiValidation", "composeMapping")
+            .any { name.contains(it, ignoreCase = true) }
+    return kind && !leftOut
+}
+
+fun unresolvedIn(root: org.gradle.api.artifacts.result.ResolvedComponentResult): List<String> {
+    val seen = HashSet<org.gradle.api.artifacts.component.ComponentIdentifier>()
+    val queue = ArrayDeque(listOf(root))
+    val missing = mutableListOf<String>()
+    while (queue.isNotEmpty()) {
+        val component = queue.removeFirst()
+        if (!seen.add(component.id)) continue
+        component.dependencies.forEach { dependency ->
+            when (dependency) {
+                is org.gradle.api.artifacts.result.ResolvedDependencyResult -> queue.add(dependency.selected)
+                is org.gradle.api.artifacts.result.UnresolvedDependencyResult ->
+                    missing += "${dependency.attempted.displayName}: ${dependency.failure.message}"
+            }
+        }
+    }
+    return missing
+}

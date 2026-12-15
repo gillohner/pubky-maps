@@ -43,7 +43,7 @@ jobs:
         include:
           - job: generate
             build: :androidApp:assembleDirectNonMinifiedRelease :baselineprofile:assembleDirectNonMinifiedRelease
-            run: ./gradlew :androidApp:generateDirectReleaseBaselineProfile
+            run: ./gradlew --offline :androidApp:generateDirectReleaseBaselineProfile
           # The emulator's timings are what is measured, so Macrobenchmark's refusal of an emulator
           # is suppressed. The baselineprofile plugin runs only Macrobenchmark rules on this variant,
           # so the generator's tests are left out; FrameTimingBenchmark needs the fixture servers
@@ -51,7 +51,7 @@ jobs:
           - job: measure
             build: :androidApp:assembleDirectBenchmarkRelease :baselineprofile:assembleDirectBenchmarkRelease
             run: >-
-              ./gradlew :baselineprofile:connectedDirectBenchmarkReleaseAndroidTest
+              ./gradlew --offline :baselineprofile:connectedDirectBenchmarkReleaseAndroidTest
               -Pandroid.testInstrumentationRunnerArguments.androidx.benchmark.suppressErrors=EMULATOR
               -Pandroid.testInstrumentationRunnerArguments.class=to.pubky.maps.baselineprofile.StartupBenchmark
     env:
@@ -82,17 +82,20 @@ jobs:
             gradle-android-build-
             gradle-
       - uses: gradle/actions/wrapper-validation@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
-      # The app and the tests, built before the emulator starts. Maven Central answers GitHub's
-      # runners with 429 at times (run 47227904189), so the build is tried again after a pause.
+      # The app and the tests, built before the emulator starts, and every library the test run
+      # resolves (build.gradle.kts, downloadDependencies). Maven Central answers GitHub's runners
+      # with 429 at times (runs 47227904189, 49216654752), so the build is tried again after a pause
+      # that grows: 1, 2, 3 and 4 minutes. The run on the emulator is then offline: a library it
+      # would fetch fails it at once, not on a busy day.
       - name: build
         env:
           TASKS: ${{ matrix.build }}
         run: |
-          for i in 1 2 3; do
+          for i in 1 2 3 4 5; do
             # shellcheck disable=SC2086 # TASKS is a list of Gradle tasks.
-            ./gradlew $TASKS && break
-            [ "$i" = 3 ] && exit 1
-            sleep 60
+            ./gradlew downloadDependencies $TASKS && break
+            [ "$i" = 5 ] && exit 1
+            sleep $((i * 60))
           done
       - name: enable KVM
         run: |

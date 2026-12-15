@@ -18,7 +18,14 @@ runners get "429 Too Many Requests". So:
   every run under an old one; it has no restore key, which would carry every older jar into each new
   key;
 - no test asks Robolectric for another Android version than robolectric.properties (@Config sdk,
-  minSdk, maxSdk), and no other robolectric.properties exists, since the key would not see either.
+  minSdk, maxSdk), and no other robolectric.properties exists, since the key would not see either;
+- the job that saves a Gradle cache runs `./gradlew downloadDependencies` (build.gradle.kts) in a
+  step that is tried again after a pause (a `for` loop with `sleep`), before any step that runs
+  check or the tests: a 429 inside check failed the job, and the emulator tests resolve libraries
+  check never does;
+- a job that runs an emulator test through Gradle (connected...AndroidTest, generate...Profile),
+  also from a scripts/ci/*.sh it runs, downloads them the same way and runs that test with
+  --offline, so a library the test would fetch fails every run, not only a busy one.
 
 Usage: cache-keys-check.py [workflow.yml ...]   (default: every file in .github/workflows)
 """
@@ -91,21 +98,56 @@ def value(step, name):
     return lines[0] if lines else None
 
 
-def gradle_tasks(job_text):
-    """The arguments of every ./gradlew command in a job's run steps, continuation lines joined."""
-    joined = re.sub(r"\\[ \t]*\n", " ", job_text)
+def uncommented(text):
+    """The text without its comment lines (a line whose first character other than a space is #)."""
+    return re.sub(r"(?m)^[ \t]*#.*\n?", "", text)
+
+
+def gradle_tasks(job_text, scripts=None):
+    """The arguments of every ./gradlew command in a job's run steps, continuation lines joined,
+    and in each script of `scripts` ({path: text}) that the job names."""
+    job_text = uncommented(job_text)
+    texts = [job_text] + [uncommented(text) for path, text in sorted((scripts or {}).items()) if path in job_text]
+    joined = re.sub(r"\\[ \t]*\n", " ", "\n".join(texts))
     return [re.sub(r"#.*", "", m) for m in re.findall(r"\./gradlew\b([^\n]*)", joined)]
 
 
-def check(workflows):
-    """Problems found in {workflow name: text}."""
+EMULATOR_TEST = r"(?<![\w-])(:?[\w-]+:)*(connected\w*AndroidTest|generate\w*BaselineProfile)(?![\w-])"
+TESTS = r"(?<![\w:-])(:?[\w-]+:)*(check|test\w*)(?![\w-])"
+
+
+def downloads(job_steps):
+    """(index of the step that runs ./gradlew downloadDependencies in a loop with a pause, or None,
+    index of the first other step that runs check or the tests, or None)."""
+    retried = tests = None
+    for i, step in enumerate(job_steps):
+        step = uncommented(step)
+        commands = gradle_tasks(step)
+        if retried is None and any(re.search(r"(?<![\w:-])downloadDependencies(?![\w-])", c) for c in commands) \
+                and re.search(r"\bfor\b.*\bdo\b", step, re.S) and re.search(r"\bsleep\b", step):
+            retried = i
+        if tests is None and any(re.search(TESTS, c) for c in commands):
+            tests = i
+    return retried, tests
+
+
+def check(workflows, scripts=None):
+    """Problems found in {workflow name: text}, with the scripts/ci/*.sh the jobs run ({path: text})."""
     problems = []
     cargo = {}
     for workflow, text in workflows.items():
         for job, job_text in jobs(text):
             where = f"{workflow}.yml job {job}"
-            runs_tests = any(re.search(r"(?<![\w:-])(:?[\w-]+:)*(check|test\w*)(?![\w-])", args)
-                             for args in gradle_tasks(job_text))
+            runs_tests = any(re.search(TESTS, args) for args in gradle_tasks(job_text))
+            retried, tests = downloads(steps(job_text))
+            emulator = [args for args in gradle_tasks(job_text, scripts) if re.search(EMULATOR_TEST, args)]
+            if emulator and retried is None:
+                problems.append(f"{where}: runs an emulator test but no step downloads its libraries "
+                                "(./gradlew downloadDependencies, tried again after a pause)")
+            for args in emulator:
+                if not re.search(r"(?<!\S)--offline(?!\S)", args):
+                    problems.append(f"{where}: runs an emulator test without --offline: ./gradlew{args}")
+            saves_gradle = False
             cached = []
             for step in steps(job_text):
                 uses = value(step, "uses") or ""
@@ -123,6 +165,7 @@ def check(workflows):
                     paths = field(step, "path")
                     cached += paths
                     if any(".gradle" in p for p in paths):
+                        saves_gradle = True
                         prefix = f"gradle-{workflow}-{job}-"
                         key = value(step, "key") or ""
                         if not key.startswith(prefix):
@@ -141,6 +184,11 @@ def check(workflows):
                     cargo.setdefault(name, []).append(where)
             if runs_tests and not any(ROBOLECTRIC_JARS.startswith(p.rstrip("/")) for p in cached):
                 problems.append(f"{where}: runs the tests but does not cache {ROBOLECTRIC_JARS}")
+            if saves_gradle and retried is None:
+                problems.append(f"{where}: saves the Gradle cache but no step downloads the libraries "
+                                "(./gradlew downloadDependencies, tried again after a pause)")
+            elif saves_gradle and tests is not None and tests < retried:
+                problems.append(f"{where}: runs check or the tests before it downloads the libraries")
     for name, users in sorted(cargo.items()):
         if len(users) > 1:
             problems.append(f"the cargo cache {name!r} is saved by {', '.join(users)}")
@@ -199,6 +247,11 @@ jobs:
           key: robolectric-${{ hashFiles('gradle/libs.versions.toml') }}
           restore-keys: robolectric-
       - run: ./gradlew --continue check
+      - run: |
+          for i in 1 2 3; do
+            ./gradlew downloadDependencies && break
+            sleep 60
+          done
   release: # the release APKs
     steps:
     - name: cargo
@@ -222,6 +275,22 @@ jobs:
       - run: |
           ./gradlew \\
             :androidApp:testDirectDebugUnitTest
+  bench:
+    strategy:
+      matrix:
+        include:
+          - run: ./gradlew :baselineprofile:connectedDirectBenchmarkReleaseAndroidTest
+    steps:
+      # for i in 1 2; do ./gradlew downloadDependencies && break; sleep 60; done
+      - run: ./gradlew downloadDependencies assembleRelease
+      - uses: emulator-runner@v2
+        with:
+          script: ${{ matrix.run }}
+  frames:
+    steps:
+      - run: |
+          for i in 1 2; do ./gradlew downloadDependencies && break; sleep 60; done
+      - run: scripts/ci/f.sh out
 """
 
 OWN = """on: push
@@ -242,6 +311,13 @@ jobs: # one saver per cache
           key: >-
             m2-${{ hashFiles('gradle/libs.versions.toml',
             'androidApp/src/test/resources/robolectric.properties') }}
+      - name: libraries
+        run: |
+          for i in 1 2 3; do
+            ./gradlew downloadDependencies && break
+            [ "$i" = 3 ] && exit 1
+            sleep $((i * 60))
+          done
       - run: ./gradlew --continue check verifyRoborazziDirectDebug  # all of it
       - uses: Swatinem/rust-cache@v2
         with:
@@ -262,24 +338,55 @@ jobs: # one saver per cache
             ~/.gradle/caches/modules-2
           key: gradle-a-build-${{ hashFiles('x') }}
       - run: ./gradlew assembleRelease -Pnot-a-check=1
+  bench:
+    strategy:
+      matrix:
+        include:
+          - run: >-
+              ./gradlew --offline :androidApp:generateDirectReleaseBaselineProfile
+    steps:
+      - run: |
+          for i in 1 2; do
+            ./gradlew downloadDependencies $TASKS && break
+            sleep 60
+          done
+      - uses: emulator-runner@v2
+        with:
+          script: ${{ matrix.run }}
+  frames:
+    steps:
+      - run: |
+          for i in 1 2; do ./gradlew downloadDependencies && break; sleep 60; done
+      # ./gradlew :baselineprofile:connectedDirectBenchmarkReleaseAndroidTest runs in the script
+      - run: scripts/ci/f.sh out
 """
+
+SCRIPTS = {"scripts/ci/f.sh": "(cd x && ./gradlew :baselineprofile:connectedDirectBenchmarkReleaseAndroidTest \\\n"
+                              "    -Pa=b) || status=$?\n"}
+OFFLINE = {"scripts/ci/f.sh": "(cd x && ./gradlew --offline :baselineprofile:connectedDirectBenchmarkReleaseAndroidTest \\\n"
+                              "    -Pa=b) || status=$?\n"}
 
 
 def self_check():
     """The check finds each problem in SHARED, written in several YAML forms, and none in OWN."""
-    found = check({"a": SHARED})
+    found = check({"a": SHARED}, SCRIPTS)
     failures = []
     for expected in ("a.yml job build: saves the Gradle cache", "a.yml job release: saves the Gradle cache",
                      "a.yml job build: the first restore key", "a.yml job tests: runs the tests but does not cache",
                      f"a.yml job build: the Robolectric cache key does not hash {ROBOLECTRIC_PROPERTIES}",
                      "a.yml job build: the Robolectric cache has restore keys",
                      "a.yml job release: the Robolectric cache has restore keys",
-                     "the cargo cache 'android-app' is saved by a.yml job build, a.yml job release"):
+                     "the cargo cache 'android-app' is saved by a.yml job build, a.yml job release",
+                     "a.yml job build: runs check or the tests before it downloads the libraries",
+                     "a.yml job release: saves the Gradle cache but no step downloads the libraries",
+                     "a.yml job bench: runs an emulator test but no step downloads its libraries",
+                     "a.yml job bench: runs an emulator test without --offline: ./gradlew :baselineprofile:",
+                     "a.yml job frames: runs an emulator test without --offline: ./gradlew :baselineprofile:"):
         if not any(expected in p for p in found):
             failures.append(f"self-check: not found: {expected} (found {found})")
-    if len(found) != 8:
-        failures.append(f"self-check: expected 8 problems, found {found}")
-    wrong = check({"a": OWN})
+    if len(found) != 13:
+        failures.append(f"self-check: expected 13 problems, found {found}")
+    wrong = check({"a": OWN}, OFFLINE)
     if wrong:
         failures.append(f"self-check: a correct workflow was refused: {wrong}")
     sources = {
@@ -310,7 +417,8 @@ def main(args):
     properties = Path(ROBOLECTRIC_PROPERTIES)
     sources = {str(f): f.read_text() for pattern in TEST_SOURCES for f in sorted(Path(".").glob(pattern))}
     others = [str(f) for f in sorted(Path("androidApp/src").glob("**/robolectric.properties")) if f != properties]
-    failures = (self_check() + check({f.stem: f.read_text() for f in files})
+    scripts = {str(f): f.read_text() for f in sorted(Path("scripts/ci").glob("*.sh"))}
+    failures = (self_check() + check({f.stem: f.read_text() for f in files}, scripts)
                 + sdk_problems(properties.read_text() if properties.exists() else None, sources, others))
     for f in failures:
         print("FAIL " + f)

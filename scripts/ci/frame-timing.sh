@@ -10,8 +10,8 @@
 # (18495). The emulator's GPS moves along the fixture route the whole time
 # (scripts/ci/frame_timing_gps.py), for the routePlan path. The benchmark itself prepares each start
 # (the settings, the map view, location access).
-# Build both APKs before the emulator starts:
-#   ./gradlew :androidApp:assembleDirectBenchmarkRelease :baselineprofile:assembleDirectBenchmarkRelease
+# Build both APKs and download the libraries before the emulator starts; the test run is offline:
+#   ./gradlew downloadDependencies :androidApp:assembleDirectBenchmarkRelease :baselineprofile:assembleDirectBenchmarkRelease
 # Usage: frame-timing.sh <out dir>
 set -euo pipefail
 
@@ -53,7 +53,8 @@ adb logcat -c || true
 
 status=0
 # Only FrameTimingBenchmark: StartupBenchmark, in the same module, runs in baseline-profile.yml.
-(cd "$root" && ./gradlew :baselineprofile:connectedDirectBenchmarkReleaseAndroidTest \
+# Offline: the job's build step downloaded every library the run resolves (downloadDependencies).
+(cd "$root" && ./gradlew --offline :baselineprofile:connectedDirectBenchmarkReleaseAndroidTest \
     -Pandroid.testInstrumentationRunnerArguments.class=to.pubky.maps.baselineprofile.FrameTimingBenchmark) || status=$?
 adb logcat -d > "$out/logcat.txt" 2> /dev/null || true
 # The result file of the run, and on a failure the app's last log lines in the job log.
