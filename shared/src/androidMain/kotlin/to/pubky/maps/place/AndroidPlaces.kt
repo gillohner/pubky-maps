@@ -8,8 +8,10 @@ import to.pubky.maps.config.AppSettings
 import to.pubky.maps.config.Service
 import to.pubky.maps.config.SettingsRepository
 import to.pubky.maps.core.mayBeMapPlace
+import to.pubky.maps.map.HttpTileProbe
 import to.pubky.maps.map.MapPlacesLayer
 import to.pubky.maps.map.StyleIcons
+import to.pubky.maps.map.TileLayers
 import to.pubky.maps.offline.KeptPubkyPlaces
 import to.pubky.maps.offline.LocalMapFiles
 import to.pubky.maps.osm.SqlNoteOutbox
@@ -122,6 +124,7 @@ fun androidPlaceServices(
         styleIcons = StyleIcons(client, localMapFiles),
         streetPhotos = StreetPhotosController(HttpPanoramax(client, servers = { servers(Service.Panoramax) }), main, health),
         streetPhotoLayer = StreetPhotoLayer(HttpStreetPhotoTiles(client), main, health),
+        tileLayers = TileLayers(HttpTileProbe(client), main),
         departures = DeparturesController(HttpTransportApi(client, servers = { servers(Service.Departures) }), main, health),
         typed = typed?.let { androidTypedServices(context, main, it.core, it.account, it.deleted, settings, client) },
     )

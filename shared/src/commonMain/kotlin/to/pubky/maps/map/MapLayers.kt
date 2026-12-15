@@ -1,37 +1,39 @@
 package to.pubky.maps.map
 
-import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
-import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.layout.windowInsetsPadding
-import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.selection.toggleable
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.ListItem
-import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -43,34 +45,48 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.heading
-import androidx.compose.ui.semantics.paneTitle
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import to.pubky.maps.config.MapDetail
+import to.pubky.maps.config.MapLayerChoice
+import to.pubky.maps.config.MapType
 import to.pubky.maps.ui.AppIcons
-import to.pubky.maps.ui.Elevation
 import to.pubky.maps.ui.MapColors
 import to.pubky.maps.ui.MapSheet
 import to.pubky.maps.ui.Motion
 import to.pubky.maps.ui.PanelSheetMaxWidth
 import to.pubky.maps.ui.SheetHeights
-import to.pubky.maps.ui.SheetShape
 import to.pubky.maps.ui.SheetStop
 import to.pubky.maps.ui.Space
 
-/** The layers the map can draw over its base map, as the user switched them: plain state, for screenshots. */
+/**
+ * The Layers panel as plain state, for screenshots: the map type and details the user chose
+ * ([choice], which also says whether layers that need a connection can be drawn now), the layers
+ * switched on whose servers did not answer, and Offline mode's switch.
+ */
 data class MapLayersUi(
-    /** Where Panoramax has street-level photos. */
-    val streetPhotos: Boolean,
-    /** The street-level photo layer is on, but no Panoramax server of the list answered. */
-    val streetPhotosUnreachable: Boolean = false,
-    val onStreetPhotosChange: (Boolean) -> Unit,
-    /** Asks the Panoramax servers again after none answered. */
-    val onRetryStreetPhotos: () -> Unit = {},
+    val choice: MapLayerChoice,
+    val onMapTypeChange: (MapType) -> Unit = {},
+    val onDetailChange: (MapDetail, Boolean) -> Unit = { _, _ -> },
+    /** The names of the layers switched on that no server of their list answered for, in the panel's order. */
+    val unreachable: List<String> = emptyList(),
+    /** Asks the servers of [unreachable] again. */
+    val onRetry: () -> Unit = {},
     /** Offline mode's switch, first in the sheet; null where there is none. */
     val offlineMode: Boolean? = null,
     val onOfflineModeChange: (Boolean) -> Unit = {},
@@ -78,7 +94,10 @@ data class MapLayersUi(
 
 /**
  * The map's layers, as Google Maps' Layers sheet: a panel at the bottom over a shaded map (a tap on
- * the shade, Back or TalkBack's Close on its handle closes it), one switch per layer. See [MapPanel].
+ * the shade, Back or TalkBack's Close on its handle closes it) with Offline mode's switch, the **Map
+ * type** as three little maps (one picked) and the **Map details** as toggles, one per [MapDetail],
+ * so a new layer needs no work here. What needs a connection is greyed out while there is none or
+ * Offline mode is on, with one line why. See [MapPanel].
  */
 @Composable
 internal fun MapLayersPanel(
@@ -89,11 +108,294 @@ internal fun MapLayersPanel(
     /** The map's snackbars, drawn above the panel while it is open so they stay in sight and in TalkBack's reach. */
     snackbars: @Composable () -> Unit = {},
 ) {
-    MapPanel(visible = visible, title = "Map layers", onClose = onClose, modifier = modifier, snackbars = snackbars) {
+    MapPanel(visible = visible, title = MAP_LAYERS_TITLE, onClose = onClose, modifier = modifier, snackbars = snackbars) {
         ui.offlineMode?.let { OfflineModeRow(it, ui.onOfflineModeChange) }
-        StreetPhotosLayerRow(ui)
+        if (!ui.choice.usable) {
+            Text(
+                NEEDS_CONNECTION_LINE,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = Space.xl, vertical = Space.sm),
+            )
+        }
+        SectionTitle("Map type")
+        MapTypeRow(ui.choice, ui.onMapTypeChange)
+        SectionTitle("Map details")
+        DetailGrid(ui.choice, ui.onDetailChange)
+        if (ui.unreachable.isNotEmpty()) UnreachableLine(ui.unreachable, ui.onRetry)
+        Spacer(Modifier.height(Space.lg))
     }
 }
+
+/** The title of the Layers panel, and the Layers button's label. */
+internal const val MAP_LAYERS_TITLE = "Map layers"
+
+/** Why a layer is greyed out: the one line over the map types while there is no connection or Offline mode is on. */
+internal const val NEEDS_CONNECTION_LINE = "Greyed-out layers need a connection."
+
+/** What TalkBack says for a greyed-out layer. */
+internal const val NEEDS_CONNECTION_STATE = "Needs a connection"
+
+/** "Can't reach street-level photos", or several names joined ("the terrain map and the hiking layer"): one line for every layer no server answered for. */
+internal fun cantReachLine(names: List<String>): String {
+    val joined = if (names.size <= 1) names.joinToString() else names.dropLast(1).joinToString(", ") + " and " + names.last()
+    return "Can't reach $joined"
+}
+
+@Composable
+private fun SectionTitle(text: String) {
+    Text(
+        text,
+        style = MaterialTheme.typography.titleMedium,
+        modifier = Modifier.padding(start = Space.xl, end = Space.xl, top = Space.lg, bottom = Space.md).semantics { heading() },
+    )
+}
+
+/** The three map types side by side, one picked: TalkBack reads each as a radio button. */
+@Composable
+private fun MapTypeRow(
+    choice: MapLayerChoice,
+    onPick: (MapType) -> Unit,
+) {
+    Row(
+        Modifier.fillMaxWidth().padding(horizontal = Space.xl).selectableGroup(),
+        horizontalArrangement = Arrangement.spacedBy(Space.md),
+    ) {
+        for (type in MapType.entries) {
+            val available = choice.available(type)
+            MapTypeTile(
+                type = type,
+                picked = type == choice.type,
+                available = available,
+                onPick = { onPick(type) },
+                // A third of a phone's width; on a wide panel no larger than a thumbnail.
+                modifier = Modifier.weight(1f, fill = false).widthIn(max = MAP_TYPE_MAX_WIDTH).fillMaxWidth(),
+            )
+        }
+    }
+}
+
+@Composable
+private fun MapTypeTile(
+    type: MapType,
+    picked: Boolean,
+    available: Boolean,
+    onPick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val colors = MaterialTheme.colorScheme
+    val ring by animateColorAsState(if (picked) colors.primary else colors.outlineVariant, Motion.effects(), label = "ring")
+    val ringWidth by animateDpAsState(if (picked) 2.dp else 1.dp, Motion.spatialFast(), label = "ringWidth")
+    val label by animateColorAsState(if (picked) colors.primary else colors.onSurface, Motion.effects(), label = "label")
+    Column(
+        modifier
+            .clip(MaterialTheme.shapes.large)
+            .selectable(selected = picked, enabled = available, role = Role.RadioButton, onClick = onPick)
+            .semantics { if (!available) stateDescription = NEEDS_CONNECTION_STATE }
+            .alpha(if (available) 1f else DISABLED_ALPHA)
+            .padding(Space.xs),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        MapTypePreview(
+            type,
+            Modifier
+                .fillMaxWidth()
+                .aspectRatio(PREVIEW_ASPECT)
+                .clip(MaterialTheme.shapes.medium)
+                .border(ringWidth, ring, MaterialTheme.shapes.medium),
+        )
+        Text(
+            type.title,
+            style = MaterialTheme.typography.labelLarge,
+            color = label,
+            textAlign = TextAlign.Center,
+            modifier = Modifier.padding(top = Space.sm),
+        )
+    }
+}
+
+/** The map details as toggles, as many to a row as fit their names: TalkBack reads each as a switch. */
+@Composable
+private fun DetailGrid(
+    choice: MapLayerChoice,
+    onChange: (MapDetail, Boolean) -> Unit,
+) {
+    BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal = Space.xl)) {
+        val fontScale = LocalDensity.current.fontScale
+        val least = DETAIL_TILE_WIDTH * fontScale.coerceIn(1f, 2f)
+        val columns = ((maxWidth + Space.md) / (least + Space.md)).toInt().coerceIn(2, 4)
+        val width = (maxWidth - Space.md * (columns - 1)) / columns
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(Space.md),
+            verticalArrangement = Arrangement.spacedBy(Space.md),
+            maxItemsInEachRow = columns,
+        ) {
+            for (detail in MapDetail.entries) {
+                DetailToggle(
+                    detail = detail,
+                    on = detail in choice.details,
+                    available = choice.available(detail),
+                    onChange = { onChange(detail, it) },
+                    modifier = Modifier.width(width),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun DetailToggle(
+    detail: MapDetail,
+    on: Boolean,
+    available: Boolean,
+    onChange: (Boolean) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val look = detail.look
+    val colors = MaterialTheme.colorScheme
+    val fill by animateColorAsState(if (on) look.color else colors.surfaceContainerHighest, Motion.effects(), label = "fill")
+    val ring by animateColorAsState(if (on) colors.primary else Color.Transparent, Motion.effects(), label = "ring")
+    val label by animateColorAsState(if (on) colors.primary else colors.onSurface, Motion.effects(), label = "label")
+    Column(
+        modifier
+            .clip(MaterialTheme.shapes.large)
+            .toggleable(value = on, enabled = available, role = Role.Switch, onValueChange = onChange)
+            .semantics { if (!available) stateDescription = NEEDS_CONNECTION_STATE }
+            .alpha(if (available) 1f else DISABLED_ALPHA)
+            .padding(vertical = Space.xs),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Box(
+            Modifier
+                .size(DETAIL_ICON_BOX)
+                .border(2.dp, ring, MaterialTheme.shapes.large)
+                .padding(Space.xs)
+                .background(fill, MaterialTheme.shapes.medium),
+            contentAlignment = Alignment.Center,
+        ) {
+            // The icon turns white on the layer's colour, scaling in from 0.8 as a value that changes in place.
+            AnimatedContent(
+                targetState = on,
+                transitionSpec = {
+                    (scaleIn(Motion.spatialFast(), initialScale = 0.8f) + fadeIn(Motion.effects())) togetherWith
+                        fadeOut(Motion.effectsFast())
+                },
+                label = "detailIcon",
+            ) { shown ->
+                Icon(
+                    look.icon,
+                    contentDescription = null,
+                    tint = if (shown) Color.White else colors.onSurfaceVariant,
+                    modifier = Modifier.size(24.dp),
+                )
+            }
+        }
+        Text(
+            detail.title,
+            style = MaterialTheme.typography.labelMedium,
+            color = label,
+            textAlign = TextAlign.Center,
+            modifier = Modifier.padding(top = Space.xs),
+        )
+    }
+}
+
+/** One line for every layer that is on but whose servers did not answer, and Try again. */
+@Composable
+private fun UnreachableLine(
+    names: List<String>,
+    onRetry: () -> Unit,
+) {
+    Row(
+        Modifier.fillMaxWidth().padding(start = Space.xl, end = Space.md, top = Space.sm),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            cantReachLine(names),
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.error,
+            modifier = Modifier.weight(1f).semantics { liveRegion = LiveRegionMode.Polite },
+        )
+        TextButton(onClick = onRetry) { Text("Try again") }
+    }
+}
+
+/** How a map detail looks in the panel: its icon, and the colour its toggle takes while on. */
+internal data class DetailLook(
+    val icon: ImageVector,
+    val color: Color,
+)
+
+internal val MapDetail.look: DetailLook
+    get() =
+        when (this) {
+            MapDetail.PubkyPlaces -> DetailLook(AppIcons.Place, MapColors.PubkyPlace)
+            MapDetail.Bookmarks -> DetailLook(AppIcons.Bookmark, MapColors.Bookmark)
+            MapDetail.StreetPhotos -> DetailLook(AppIcons.Camera, MapColors.StreetPhoto)
+            MapDetail.Transit -> DetailLook(AppIcons.Train, MapColors.TransitLayer)
+            MapDetail.Cycling -> DetailLook(AppIcons.Bike, MapColors.CyclingLayer)
+            MapDetail.Hiking -> DetailLook(AppIcons.Hiking, MapColors.HikingLayer)
+        }
+
+/**
+ * A little map of [type], drawn by the app: streets and a river for Default, shaded hills for
+ * Terrain, fields and forest for Satellite. A picture: TalkBack reads the tile's name instead.
+ */
+@Composable
+private fun MapTypePreview(
+    type: MapType,
+    modifier: Modifier = Modifier,
+) {
+    Canvas(modifier) {
+        val w = size.width
+        val h = size.height
+        when (type) {
+            MapType.Default -> {
+                drawRect(MapColors.PreviewLand)
+                drawOval(MapColors.PreviewPark, topLeft = Offset(w * 0.55f, h * 0.08f), size = Size(w * 0.38f, h * 0.36f))
+                val river =
+                    Path().apply {
+                        moveTo(0f, h * 0.72f)
+                        cubicTo(w * 0.3f, h * 0.55f, w * 0.55f, h * 0.95f, w, h * 0.78f)
+                    }
+                drawPath(river, MapColors.PreviewWater, style = Stroke(width = h * 0.12f))
+                drawLine(MapColors.PreviewRoad, Offset(w * 0.18f, 0f), Offset(w * 0.42f, h), strokeWidth = h * 0.06f)
+                drawLine(MapColors.PreviewRoad, Offset(0f, h * 0.32f), Offset(w, h * 0.5f), strokeWidth = h * 0.06f)
+                drawLine(MapColors.PreviewRoadMajor, Offset(w * 0.7f, 0f), Offset(w * 0.6f, h), strokeWidth = h * 0.08f)
+            }
+
+            MapType.Terrain -> {
+                drawRect(MapColors.PreviewHillLight)
+                drawOval(MapColors.PreviewHillMid, topLeft = Offset(-w * 0.1f, h * 0.35f), size = Size(w * 0.75f, h * 0.9f))
+                drawOval(MapColors.PreviewHillDark, topLeft = Offset(w * 0.08f, h * 0.55f), size = Size(w * 0.4f, h * 0.6f))
+                drawOval(MapColors.PreviewHillMid, topLeft = Offset(w * 0.5f, -h * 0.25f), size = Size(w * 0.6f, h * 0.75f))
+                drawOval(MapColors.PreviewHillDark, topLeft = Offset(w * 0.68f, -h * 0.1f), size = Size(w * 0.3f, h * 0.42f))
+                drawLine(MapColors.PreviewRoad, Offset(0f, h * 0.2f), Offset(w, h * 0.62f), strokeWidth = h * 0.05f)
+            }
+
+            MapType.Satellite -> {
+                drawRect(MapColors.PreviewFieldDark)
+                drawRect(MapColors.PreviewFieldLight, topLeft = Offset(0f, 0f), size = Size(w * 0.45f, h * 0.4f))
+                drawRect(MapColors.PreviewBare, topLeft = Offset(w * 0.5f, h * 0.05f), size = Size(w * 0.5f, h * 0.3f))
+                drawOval(MapColors.PreviewForest, topLeft = Offset(w * 0.35f, h * 0.45f), size = Size(w * 0.7f, h * 0.7f))
+                drawRect(MapColors.PreviewFieldLight, topLeft = Offset(0f, h * 0.5f), size = Size(w * 0.3f, h * 0.5f))
+                drawLine(MapColors.PreviewHillLight, Offset(0f, h * 0.44f), Offset(w, h * 0.38f), strokeWidth = h * 0.04f)
+            }
+        }
+    }
+}
+
+private const val DISABLED_ALPHA = 0.38f
+
+/** A map type's little map: wider than high, as Google Maps' tiles. */
+private const val PREVIEW_ASPECT = 1.3f
+
+/** A detail toggle's square, and the width its name needs at the normal font. */
+private val DETAIL_ICON_BOX = 56.dp
+
+/** A map type's tile at most: about a third of a phone's sheet. */
+private val MAP_TYPE_MAX_WIDTH = 120.dp
+private val DETAIL_TILE_WIDTH = 76.dp
 
 /**
  * A sheet of one height at the bottom of the map over a shaded map, with [title]: the Layers and the
@@ -140,33 +442,4 @@ internal fun MapPanel(
         },
         body = { Column(content = content) },
     )
-}
-
-/** The street-level photo layer's switch: TalkBack reads it as the switch "Street-level photos", on or off. */
-@Composable
-private fun StreetPhotosLayerRow(ui: MapLayersUi) {
-    val unreachable = ui.streetPhotos && ui.streetPhotosUnreachable
-    ListItem(
-        leadingContent = {
-            Box(
-                Modifier.size(40.dp).background(MapColors.StreetPhoto, CircleShape),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(AppIcons.Camera, contentDescription = null, tint = Color.White, modifier = Modifier.size(22.dp))
-            }
-        },
-        headlineContent = { Text("Street-level photos") },
-        supportingContent = {
-            Text(if (unreachable) "Can't reach Panoramax" else "Where Panoramax has photos of the streets")
-        },
-        trailingContent = { Switch(checked = ui.streetPhotos, onCheckedChange = null) },
-        colors = ListItemDefaults.colors(containerColor = Color.Transparent),
-        modifier =
-            Modifier
-                .padding(horizontal = Space.sm)
-                .toggleable(value = ui.streetPhotos, role = Role.Switch, onValueChange = ui.onStreetPhotosChange),
-    )
-    if (unreachable) {
-        TextButton(onClick = ui.onRetryStreetPhotos, modifier = Modifier.padding(start = 76.dp)) { Text("Try again") }
-    }
 }

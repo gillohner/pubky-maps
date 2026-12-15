@@ -14,6 +14,7 @@ import kotlinx.datetime.LocalDate
 import kotlinx.datetime.LocalDateTime
 import kotlinx.datetime.LocalTime
 import kotlinx.datetime.TimeZone
+import to.pubky.maps.config.MapLayerChoice
 import to.pubky.maps.config.ServerDefaults
 import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.map.MapDataUi
@@ -175,7 +176,7 @@ internal fun RouteScreen(
         onOpenSettings = {},
         missing = missing,
         search = MapSearch(SearchState(), recents = emptyList(), userLocation = null, actions = SearchActions()),
-        layers = MapLayersUi(streetPhotos = false, onStreetPhotosChange = {}),
+        layers = MapLayersUi(MapLayerChoice.atStart()),
         startSearch = startSearch,
         guidance = guidance,
         mapData = MapDataUi(credits, routing = routeCredits(ServerDefaults.lists, RouteFixtures.found.server)),

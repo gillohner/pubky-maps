@@ -31,6 +31,7 @@ import to.pubky.maps.cache.CachedBookmark
 import to.pubky.maps.cache.CachedTag
 import to.pubky.maps.config.AppSettings
 import to.pubky.maps.config.DataKind
+import to.pubky.maps.config.MapLayerChoice
 import to.pubky.maps.config.OpenInApp
 import to.pubky.maps.config.ServerDefaults
 import to.pubky.maps.config.Service
@@ -131,7 +132,7 @@ class ScreenshotTest {
             missing = missing,
             update = if (updateReady) UpdateNotice(onInstall = {}, onDismiss = {}) else null,
             search = MapSearch(SearchState(), recents = emptyList(), userLocation = null, actions = SearchActions()),
-            layers = MapLayersUi(streetPhotos = false, onStreetPhotosChange = {}),
+            layers = MapLayersUi(MapLayerChoice.atStart()),
         ) { MapPlaceholder() }
     }
 

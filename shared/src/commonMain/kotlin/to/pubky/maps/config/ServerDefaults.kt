@@ -25,6 +25,18 @@ object ServerDefaults {
     val fossgisRouting =
         AttributionLink("Routing: Valhalla by FOSSGIS", "https://www.fossgis.de/arbeitsgruppen/osm-server/nutzungsbedingungen")
 
+    // The Layers panel's tiles. Each credit shows in Map data while its layer is drawn.
+    private val terrainTiles =
+        AttributionLink("Terrain Tiles (Mapzen, AWS)", "https://github.com/tilezen/joerd/blob/master/docs/attribution.md")
+    private val mapterhorn = AttributionLink("© Mapterhorn", "https://mapterhorn.com/attribution")
+    private val sentinel2 =
+        AttributionLink(
+            "Sentinel-2 cloudless 2016 by EOX (modified Copernicus Sentinel data 2016 & 2017)",
+            "https://s2maps.eu",
+        )
+    private val openRailwayMap = AttributionLink("OpenRailwayMap", "https://www.openrailwaymap.org")
+    private val waymarkedTrails = AttributionLink("Waymarked Trails", "https://waymarkedtrails.org")
+
     /** Where users report a wrong road or a missing path in OpenStreetMap. */
     val fixTheMap = AttributionLink("Report a map error", "https://www.openstreetmap.org/fixthemap")
 
@@ -100,6 +112,55 @@ object ServerDefaults {
                         ServerEntry("Panoramax (all instances)", "https://api.panoramax.xyz"),
                         ServerEntry("Panoramax OpenStreetMap France", "https://panoramax.openstreetmap.fr"),
                         ServerEntry("Panoramax IGN", "https://panoramax.ign.fr"),
+                    ),
+                // The Terrain map type: elevation as Terrarium tiles, which MapLibre shades into hills.
+                // AWS' Terrain Tiles are open data (Registry of Open Data, keyless, to zoom 15);
+                // Mapterhorn serves the same encoding from its own open sources when AWS does not answer.
+                Service.Terrain to
+                    listOf(
+                        ServerEntry(
+                            "Terrain Tiles (AWS Open Data)",
+                            "https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png",
+                            listOf(terrainTiles),
+                        ),
+                        ServerEntry("Mapterhorn", "https://tiles.mapterhorn.com/{z}/{x}/{y}.webp", listOf(mapterhorn)),
+                    ),
+                // The Satellite map type: EOX's Sentinel-2 cloudless mosaic of 2016, the one year under
+                // CC BY 4.0 (the later ones are for non-commercial use only). Keyless; no other server
+                // serves it.
+                Service.Satellite to
+                    listOf(
+                        ServerEntry(
+                            "Sentinel-2 cloudless 2016 (EOX)",
+                            "https://tiles.maps.eox.at/wmts/1.0.0/s2cloudless_3857/default/g/{z}/{y}/{x}.jpg",
+                            listOf(sentinel2),
+                        ),
+                    ),
+                // The Layers panel's overlays, keyless volunteer tile servers drawing OpenStreetMap data:
+                // OpenRailwayMap for transit, Waymarked Trails for signed cycle routes and hiking trails.
+                Service.Transit to
+                    listOf(
+                        ServerEntry(
+                            "OpenRailwayMap",
+                            "https://tiles.openrailwaymap.org/standard/{z}/{x}/{y}.png",
+                            listOf(openRailwayMap, openStreetMap),
+                        ),
+                    ),
+                Service.Cycling to
+                    listOf(
+                        ServerEntry(
+                            "Waymarked Trails cycling",
+                            "https://tile.waymarkedtrails.org/cycling/{z}/{x}/{y}.png",
+                            listOf(waymarkedTrails, openStreetMap),
+                        ),
+                    ),
+                Service.Hiking to
+                    listOf(
+                        ServerEntry(
+                            "Waymarked Trails hiking",
+                            "https://tile.waymarkedtrails.org/hiking/{z}/{x}/{y}.png",
+                            listOf(waymarkedTrails, openStreetMap),
+                        ),
                     ),
                 // Departures from public transport stops: Opendata.ch's Transport API, keyless, the Swiss
                 // national timetable and its real-time data (opentransportdata.swiss, credited under the

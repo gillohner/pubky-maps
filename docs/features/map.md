@@ -214,10 +214,46 @@ end state on their first frame.
 ## Layers
 
 The **Layers** button sits above My location wherever My location does not ride on a results,
-place or track sheet: on the map alone, or beside a wide screen's panel. It opens a sheet of one
-height at the bottom with two switches, **Offline mode** ([Offline maps](offline.md#offline-mode)) and
-**Street-level photos**. See
-[Street-level photos](street-level-photos.md#map-layer).
+place or track sheet: on the map alone, or beside a wide screen's panel. It opens **Map layers**, a
+sheet of one height at the bottom (a panel at most 640 wide on a wide screen), as Google Maps' Layers
+sheet:
+
+1. **Offline mode** ([Offline maps](offline.md#offline-mode)).
+2. **Map type**: three little maps side by side, one picked. **Default** is the base map alone.
+   **Terrain** shades the hills over it. **Satellite** shows Sentinel-2 cloudless imagery of 2016.
+   Both draw under the base map's labels, so street and place names stay readable.
+3. **Map details**: one toggle per layer, four to a row on a phone (fewer at a large font).
+   **Pubky places** and **Bookmarks** are on until you turn them off; **Street-level photos**,
+   **Transit** (railways, trams, subways and stations), **Cycling** (signed cycle routes) and
+   **Hiking** (signed hiking trails) are off until you turn them on.
+
+| Layer | Drawn | Source (server list) |
+| --- | --- | --- |
+| Terrain | Hillshade from elevation tiles, to zoom 15, drawn larger beyond | Terrain map: AWS Terrain Tiles, then Mapterhorn |
+| Satellite | Imagery to zoom 15, drawn larger beyond | Satellite map: Sentinel-2 cloudless 2016 by EOX |
+| Pubky places, Bookmarks | Their pins, as before | Pinakes, and the phone |
+| Street-level photos | [Street-level photos](street-level-photos.md#map-layer) | Street-level photos (Panoramax) |
+| Transit | Tiles at 90 % opacity, to zoom 18 | Transit layer: OpenRailwayMap |
+| Cycling, Hiking | Tiles at 90 % opacity, to zoom 18 | Cycling layer, Hiking layer: Waymarked Trails |
+
+- The choice is kept in the settings, and the map opens with it the next time.
+- Each layer is drawn from the first server of its list that serves a tile ([Settings and
+  servers](settings-and-servers.md)). Its credit shows in **Map data** while it is drawn. A layer
+  that is off asks nothing. Pubky places off also stops asking Pinakes for the places in view.
+- When no server of a layer's list answers, one line under the toggles names every such layer
+  ("Can't reach the terrain map and the hiking layer") with **Try again**.
+- In Offline mode or without a connection, what needs a connection (Terrain, Satellite,
+  Street-level photos, Transit, Cycling, Hiking) is greyed out, asks nothing and is not drawn, and
+  one line says why: "Greyed-out layers need a connection." The choice stays, and the map draws it
+  again with the connection. Pubky places (of your regions and areas) and Bookmarks stay.
+- The Layers button is tinted while the map differs from how it starts (another map type, or a
+  layer that is off by default switched on). TalkBack reads that state: "Terrain, Hiking on".
+- A picked map type's frame and name turn to the accent colour; a toggle that is on fills with its
+  layer's colour, its icon turning white with a cross-fade and a scale from 0.8. New tiles fade in
+  over 300 ms. With animations removed every change shows at once and tiles do not fade.
+- TalkBack reads a map type as a radio button and a detail as a switch, the panel by its title,
+  "Map type" and "Map details" as headings, a greyed-out layer as "Needs a connection", and the
+  line of layers it cannot reach as it appears.
 
 ## Credits and Map data
 

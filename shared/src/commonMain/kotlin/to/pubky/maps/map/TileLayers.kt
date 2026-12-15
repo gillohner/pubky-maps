@@ -1,0 +1,189 @@
+package to.pubky.maps.map
+
+import io.ktor.client.HttpClient
+import io.ktor.client.request.get
+import io.ktor.http.HttpHeaders
+import io.ktor.http.isSuccess
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import to.pubky.maps.config.MapDetail
+import to.pubky.maps.config.MapLayerChoice
+import to.pubky.maps.config.MapType
+import to.pubky.maps.config.ServerEntry
+import to.pubky.maps.config.Service
+import to.pubky.maps.search.SearchHttpException
+import to.pubky.maps.search.ServerFallback
+import to.pubky.maps.search.SourceAnswer
+import kotlin.time.Duration.Companion.seconds
+
+/** A tile address of a layer's list, with `{z}`, `{x}` and `{y}` filled in. */
+fun tileUrl(
+    template: String,
+    z: Int,
+    x: Int,
+    y: Int,
+): String = template.replace("{z}", "$z").replace("{x}", "$x").replace("{y}", "$y")
+
+/** The tile asked to find out whether a server of a layer's list answers: zoom 2 over Europe and Africa. */
+internal const val PROBE_Z = 2
+internal const val PROBE_X = 2
+internal const val PROBE_Y = 1
+
+/** The state of one tile layer the user switched on. */
+sealed interface TileLayerState {
+    /** Its servers are being asked. */
+    data object Finding : TileLayerState
+
+    /** The map draws the tiles of [server], the first of the list that answered. */
+    data class Shown(
+        val server: ServerEntry,
+    ) : TileLayerState
+
+    /** No server of its list answered: nothing is drawn until [TileLayers.retry]. */
+    data object Unreachable : TileLayerState
+}
+
+/** Whether a tile address answers with a tile; throws when it does not, so the next server is asked. */
+fun interface TileProbe {
+    suspend fun probe(template: String)
+}
+
+/**
+ * Asks a server of a layer's list for one tile ([PROBE_Z]/[PROBE_X]/[PROBE_Y]) and takes any image
+ * as an answer: a tile in view may still be empty, but a server that serves this one is up.
+ */
+class HttpTileProbe(
+    private val client: HttpClient,
+) : TileProbe {
+    override suspend fun probe(template: String) {
+        val response = client.get(tileUrl(template, PROBE_Z, PROBE_X, PROBE_Y))
+        if (!response.status.isSuccess()) {
+            val retryAfter = response.headers[HttpHeaders.RetryAfter]?.trim()?.toLongOrNull()
+            throw SearchHttpException(response.status.value, retryAfter?.seconds)
+        }
+        val type = response.headers[HttpHeaders.ContentType].orEmpty()
+        require(type.startsWith("image/") || type.startsWith("application/octet-stream")) { "Not a tile: $type" }
+    }
+}
+
+/**
+ * The tile layers of the Layers panel (a map type's tiles and the overlays), each from the first server
+ * of its list that serves a tile. [show] asks the list once and keeps the answer while the list stays
+ * the same, also while the layer is off; [hide] forgets only the state. MapLibre loads the tiles and
+ * does not tell when one fails, so a server that answered keeps the layer while the app runs. Call it
+ * on the main thread.
+ */
+class TileLayers(
+    private val probe: TileProbe,
+    private val scope: CoroutineScope,
+) {
+    private val mutableState = MutableStateFlow<Map<Service, TileLayerState>>(emptyMap())
+
+    /** The state of each layer switched on; a layer that is off has none. */
+    val state: StateFlow<Map<Service, TileLayerState>> = mutableState.asStateFlow()
+
+    private val fallback = ServerFallback()
+    private val jobs = HashMap<Service, Job>()
+    private val asked = HashMap<Service, List<ServerEntry>>()
+    private val found = HashMap<Service, Pair<List<ServerEntry>, ServerEntry>>()
+
+    /** Draws [service]'s layer from the first server of [servers] that answers. */
+    fun show(
+        service: Service,
+        servers: List<ServerEntry>,
+    ) {
+        found[service]?.takeIf { it.first == servers }?.let { (_, server) ->
+            jobs.remove(service)?.cancel()
+            set(service, TileLayerState.Shown(server))
+            return
+        }
+        if (mutableState.value[service] == TileLayerState.Finding && jobs[service]?.isActive == true && asked[service] == servers) return
+        if (mutableState.value[service] == TileLayerState.Unreachable && asked[service] == servers) return
+        ask(service, servers)
+    }
+
+    /** Asks [service]'s list again after no server answered. */
+    fun retry(
+        service: Service,
+        servers: List<ServerEntry>,
+    ) {
+        if (mutableState.value[service] == TileLayerState.Unreachable) ask(service, servers)
+    }
+
+    /** Stops drawing [service]'s layer. */
+    fun hide(service: Service) {
+        jobs.remove(service)?.cancel()
+        asked.remove(service)
+        mutableState.update { it - service }
+    }
+
+    private fun ask(
+        service: Service,
+        servers: List<ServerEntry>,
+    ) {
+        jobs.remove(service)?.cancel()
+        asked[service] = servers
+        set(service, TileLayerState.Finding)
+        jobs[service] =
+            scope.launch {
+                val answer =
+                    try {
+                        fallback.first(servers.map { it.url }) { template -> probe.probe(template) }
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        SourceAnswer.Unreachable
+                    }
+                val server = (answer as? SourceAnswer.Answered)?.let { a -> servers.firstOrNull { it.url == a.server } }
+                if (server != null) {
+                    found[service] = servers to server
+                    set(service, TileLayerState.Shown(server))
+                } else {
+                    set(service, TileLayerState.Unreachable)
+                }
+            }
+    }
+
+    private fun set(
+        service: Service,
+        value: TileLayerState,
+    ) = mutableState.update { it + (service to value) }
+}
+
+/** The lists whose layers [TileLayers] runs: street-level photos have their own ([to.pubky.maps.place.StreetPhotoLayer]). */
+val TILE_LAYER_SERVICES: List<Service> =
+    (MapType.entries.mapNotNull { it.service } + MapDetail.entries.mapNotNull { it.service }).filter { it != Service.Panoramax }
+
+/** The tile lists the map asks now: the map type's and the overlays' that are shown. */
+fun MapLayerChoice.tileServices(): Set<Service> =
+    (listOfNotNull(shownType.service) + shownDetails.mapNotNull { it.service }).filter { it in TILE_LAYER_SERVICES }.toSet()
+
+/** The names of the layers shown whose servers did not answer, in the panel's order, for its one line. */
+fun unreachableLayers(
+    choice: MapLayerChoice,
+    streetPhotosUnreachable: Boolean,
+    tileStates: Map<Service, TileLayerState>,
+): List<String> {
+    fun unreachable(service: Service?) = service != null && tileStates[service] == TileLayerState.Unreachable
+    val type = choice.shownType.takeIf { unreachable(it.service) }?.let { "the ${it.title.lowercase()} map" }
+    val details =
+        choice.shownDetails.filter { detail ->
+            if (detail == MapDetail.StreetPhotos) streetPhotosUnreachable else unreachable(detail.service)
+        }
+    return listOfNotNull(type) + details.map { it.reachName }
+}
+
+/** A detail's name in "Can't reach …". */
+internal val MapDetail.reachName: String
+    get() =
+        when (this) {
+            MapDetail.StreetPhotos -> "street-level photos"
+            MapDetail.PubkyPlaces -> "Pubky places"
+            else -> "the ${title.lowercase()} layer"
+        }

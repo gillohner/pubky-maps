@@ -48,6 +48,17 @@ enum class Service(
     Valhalla("valhalla"),
     OsmApi("osm_api"),
     Panoramax("panoramax"),
+
+    /** Elevation tiles (Terrarium PNG or WebP) the Terrain map type shades hills from. */
+    Terrain("terrain"),
+
+    /** Imagery tiles of the Satellite map type. */
+    Satellite("satellite"),
+
+    /** Raster overlays of the Layers panel's details: railways and stations, cycle routes, hiking trails. */
+    Transit("transit"),
+    Cycling("cycling"),
+    Hiking("hiking"),
     Departures("departures"),
     PkarrRelay("pkarr_relay"),
     AuthRelay("auth_relay"),
@@ -65,6 +76,12 @@ enum class Service(
      */
     ExperimentalNexus("experimental_nexus"),
     ;
+
+    /**
+     * A list of tile addresses with `{z}`, `{x}` and `{y}` in them (a map layer's tiles), not of
+     * servers: an address added to it must have the three.
+     */
+    val isTileTemplate: Boolean get() = this == Terrain || this == Satellite || this == Transit || this == Cycling || this == Hiking
 
     /** Shown on Experimental, not on Server lists, and not counted there. */
     val experimental: Boolean get() = this == ExperimentalNexus

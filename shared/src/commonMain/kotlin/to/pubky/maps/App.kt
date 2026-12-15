@@ -41,6 +41,8 @@ import to.pubky.maps.config.AppSettings
 import to.pubky.maps.config.Service
 import to.pubky.maps.config.SettingsRepository
 import to.pubky.maps.config.ThemeChoice
+import to.pubky.maps.config.detailsOn
+import to.pubky.maps.config.withDetail
 import to.pubky.maps.links.AppLinks
 import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.links.LinkTarget
@@ -546,8 +548,10 @@ private fun AppNavigation(
                 onViewRested = { lastMapView?.save(it) },
                 voiceGuidance = settings.voiceGuidance,
                 onVoiceGuidanceChange = { on -> update { it.copy(voiceGuidance = on) } },
-                streetPhotosLayer = settings.streetPhotosLayer,
-                onStreetPhotosLayerChange = { on -> update { it.copy(streetPhotosLayer = on) } },
+                mapType = settings.mapType,
+                mapDetails = settings.detailsOn,
+                onMapTypeChange = { type -> update { it.copy(mapType = type) } },
+                onMapDetailChange = { detail, on -> update { it.withDetail(detail, on) } },
                 track = openTrack,
                 onCloseTrack = { tracks?.files?.close() },
                 onShareTrack =

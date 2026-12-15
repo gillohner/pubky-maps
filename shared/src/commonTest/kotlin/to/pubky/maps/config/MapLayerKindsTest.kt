@@ -1,0 +1,134 @@
+package to.pubky.maps.config
+
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertIs
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+/** The Layers panel's choices: what is kept, what the map draws of them, and what each list holds. */
+class MapLayerKindsTest {
+    private val codec = SettingsCodec()
+
+    @Test
+    fun theMapStartsWithTheBaseMapPubkyPlacesAndBookmarks() {
+        val settings = AppSettings()
+        assertEquals(MapType.Default, settings.mapType)
+        assertEquals(setOf(MapDetail.PubkyPlaces, MapDetail.Bookmarks), settings.detailsOn)
+        assertEquals(MapLayerChoice.DEFAULT_DETAILS, settings.detailsOn)
+        assertNull(MapLayerChoice.atStart().changedFromDefault)
+    }
+
+    @Test
+    fun aDetailSwitchedBackToItsDefaultIsNotKept() {
+        val off = AppSettings().withDetail(MapDetail.PubkyPlaces, false)
+        assertEquals(mapOf(MapDetail.PubkyPlaces to false), off.mapDetails)
+        assertEquals(AppSettings(), off.withDetail(MapDetail.PubkyPlaces, true))
+        val hiking = AppSettings().withDetail(MapDetail.Hiking, true)
+        assertTrue(hiking.isDetailOn(MapDetail.Hiking))
+        assertEquals(AppSettings(), hiking.withDetail(MapDetail.Hiking, false))
+    }
+
+    @Test
+    fun streetPhotosKeepTheirOwnSettingSoAnEarlierChoiceStays() {
+        val on = AppSettings().withDetail(MapDetail.StreetPhotos, true)
+        assertTrue(on.streetPhotosLayer)
+        assertTrue(on.mapDetails.isEmpty())
+        assertTrue(AppSettings(streetPhotosLayer = true).isDetailOn(MapDetail.StreetPhotos))
+    }
+
+    @Test
+    fun theChoiceIsRemembered() {
+        val chosen =
+            AppSettings()
+                .copy(
+                    mapType = MapType.Terrain,
+                ).withDetail(MapDetail.Cycling, true)
+                .withDetail(MapDetail.Bookmarks, false)
+        val text = codec.encode(chosen)
+        assertTrue("\"mapType\": \"terrain\"" in text, text)
+        assertEquals(chosen, codec.decode(text))
+        // As the map starts, nothing is written.
+        val plain = codec.encode(AppSettings())
+        assertFalse("mapType" in plain, plain)
+        assertFalse("cycling" in plain, plain)
+    }
+
+    @Test
+    fun anUnknownMapTypeOrDetailReadsAsTheDefault() {
+        val read =
+            codec.decode(
+                """{"schemaVersion": $SETTINGS_SCHEMA_VERSION, "mapType": "hybrid3d", "mapDetails": {"traffic": true, "hiking": true, "transit": false}}""",
+            )
+        assertEquals(MapType.Default, read.mapType)
+        // A known detail at its default ("transit": false) is not kept either.
+        assertEquals(mapOf(MapDetail.Hiking to true), read.mapDetails)
+    }
+
+    @Test
+    fun withoutAConnectionTheMapDrawsOnlyWhatThePhoneHolds() {
+        val all = MapLayerChoice(MapType.Satellite, MapDetail.entries.toSet(), usable = true)
+        assertEquals(MapType.Satellite, all.shownType)
+        assertEquals(MapDetail.entries, all.shownDetails)
+        val offline = all.copy(usable = false)
+        assertEquals(MapType.Default, offline.shownType)
+        assertEquals(listOf(MapDetail.PubkyPlaces, MapDetail.Bookmarks), offline.shownDetails)
+        assertTrue(offline.available(MapType.Default))
+        assertFalse(offline.available(MapType.Terrain))
+        assertFalse(offline.available(MapDetail.StreetPhotos))
+        // The choice stays: it is drawn again with the connection.
+        assertEquals(MapType.Satellite, offline.type)
+    }
+
+    @Test
+    fun theLayersButtonNamesWhatWasAddedToTheMap() {
+        assertEquals("Terrain on", MapLayerChoice(MapType.Terrain, MapLayerChoice.DEFAULT_DETAILS, true).changedFromDefault)
+        assertEquals(
+            "Satellite, Transit, Hiking on",
+            MapLayerChoice(MapType.Satellite, setOf(MapDetail.Hiking, MapDetail.Transit), true).changedFromDefault,
+        )
+        // Turning off what is on by default adds nothing.
+        assertNull(MapLayerChoice(MapType.Default, emptySet(), true).changedFromDefault)
+    }
+
+    @Test
+    fun everyLayerTileListIsAServerListWithCreditsAndTileAddresses() {
+        for (service in listOf(Service.Terrain, Service.Satellite, Service.Transit, Service.Cycling, Service.Hiking)) {
+            assertTrue(service.isTileTemplate)
+            val list = ServerDefaults.lists[service]
+            assertTrue(list.isNotEmpty(), "$service")
+            for (entry in list) {
+                assertTrue(listOf("{z}", "{x}", "{y}").all { it in entry.url }, entry.url)
+                assertTrue(entry.attribution.isNotEmpty(), "${entry.name} has no credit")
+                assertIs<ServerUrl.Valid>(ServerUrl.parse(entry.url))
+            }
+        }
+        // Terrain has a fallback; the satellite list holds only the CC BY 4.0 year of EOX's mosaic.
+        assertEquals(2, ServerDefaults.lists[Service.Terrain].size)
+        assertTrue("s2cloudless_3857" in ServerDefaults.lists[Service.Satellite].single().url)
+        // Each layer that needs a server names its list.
+        for (type in MapType.entries) assertEquals(type != MapType.Default, type.service != null)
+        for (detail in MapDetail.entries) assertEquals(detail.needsConnection, detail.service != null, "$detail")
+    }
+
+    @Test
+    fun aTileAddressAddedToALayerListNeedsItsPlaceholders() {
+        val refused = AppSettings().withServerAdded(Service.Hiking, "https://tiles.example.org/hiking.png")
+        assertEquals("A tile address has {z}, {x} and {y} in it.", assertIs<AppSettings.AddServerResult.Refused>(refused).reason)
+        val added = AppSettings().withServerAdded(Service.Hiking, "https://tiles.example.org/{z}/{x}/{y}.png", "Mine")
+        val list = assertIs<AppSettings.AddServerResult.Added>(added).settings.servers[Service.Hiking]
+        assertEquals("https://tiles.example.org/{z}/{x}/{y}.png", list.last().url)
+        assertEquals(listOf("Mine", ServerDefaults.openStreetMap.label), list.last().attribution.map { it.label })
+        // An elevation or imagery source draws no OpenStreetMap data: only its host is credited.
+        val terrain = AppSettings().withServerAdded(Service.Terrain, "https://dem.example.org/{z}/{x}/{y}.png", "DEM")
+        assertEquals(
+            listOf(
+                "DEM",
+            ),
+            assertIs<AppSettings.AddServerResult.Added>(terrain).settings.servers[Service.Terrain].last().attribution.map {
+                it.label
+            },
+        )
+    }
+}

@@ -1,0 +1,113 @@
+package to.pubky.maps.map
+
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
+import to.pubky.maps.config.MapDetail
+import to.pubky.maps.config.MapLayerChoice
+import to.pubky.maps.config.MapType
+import to.pubky.maps.config.ServerEntry
+import to.pubky.maps.config.Service
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
+
+/** The Layers panel's tile layers: each from the first server of its list that serves a tile. */
+class TileLayersTest {
+    private val aws = ServerEntry("AWS", "https://aws.test/terrarium/{z}/{x}/{y}.png")
+    private val mapterhorn = ServerEntry("Mapterhorn", "https://mapterhorn.test/{z}/{x}/{y}.webp")
+    private val terrain = listOf(aws, mapterhorn)
+
+    @Test
+    fun aTileAddressIsFilledInWhereverItsPlaceholdersAre() {
+        assertEquals("https://t.test/2/2/1.png", tileUrl("https://t.test/{z}/{x}/{y}.png", 2, 2, 1))
+        // EOX's address has y before x.
+        assertEquals("https://eox.test/g/5/7/3.jpg", tileUrl("https://eox.test/g/{z}/{y}/{x}.jpg", 5, 3, 7))
+    }
+
+    @Test
+    fun theFirstServerThatServesATileIsDrawnAndKept() =
+        runTest {
+            val asked = mutableListOf<String>()
+            val layers =
+                TileLayers({ template ->
+                    asked += template
+                    if ("aws" in template) error("down")
+                }, backgroundScope)
+            layers.show(Service.Terrain, terrain)
+            assertEquals(TileLayerState.Finding, layers.state.value[Service.Terrain])
+            runCurrent()
+            assertEquals(TileLayerState.Shown(mapterhorn), layers.state.value[Service.Terrain])
+            assertEquals(listOf(aws.url, mapterhorn.url), asked)
+            // Off and on again: the answer is kept, nothing is asked.
+            layers.hide(Service.Terrain)
+            assertFalse(Service.Terrain in layers.state.value)
+            layers.show(Service.Terrain, terrain)
+            assertEquals(TileLayerState.Shown(mapterhorn), layers.state.value[Service.Terrain])
+            assertEquals(2, asked.size)
+            // An edited list is asked again.
+            layers.show(Service.Terrain, listOf(mapterhorn))
+            runCurrent()
+            assertEquals(3, asked.size)
+        }
+
+    @Test
+    fun noServerAnsweringIsSaidUntilTryAgain() =
+        runTest {
+            var up = false
+            var asked = 0
+            val layers =
+                TileLayers({
+                    asked++
+                    check(up)
+                }, backgroundScope)
+            layers.show(Service.Hiking, terrain)
+            runCurrent()
+            assertEquals(TileLayerState.Unreachable, layers.state.value[Service.Hiking])
+            // Shown again (a recomposition) does not ask again by itself.
+            layers.show(Service.Hiking, terrain)
+            runCurrent()
+            assertEquals(2, asked)
+            up = true
+            layers.retry(Service.Hiking, terrain)
+            runCurrent()
+            assertEquals(TileLayerState.Shown(aws), layers.state.value[Service.Hiking])
+        }
+
+    @Test
+    fun aLayerThatIsOffAsksNothing() =
+        runTest {
+            var asked = 0
+            val layers = TileLayers({ asked++ }, backgroundScope)
+            val choice = MapLayerChoice(MapType.Default, MapLayerChoice.DEFAULT_DETAILS + MapDetail.StreetPhotos, usable = true)
+            // Street-level photos have their own layer; the base map, Pubky places and bookmarks need no tiles.
+            assertEquals(emptySet(), choice.tileServices())
+            for (service in TILE_LAYER_SERVICES) layers.hide(service)
+            runCurrent()
+            assertEquals(0, asked)
+            assertTrue(layers.state.value.isEmpty())
+        }
+
+    @Test
+    fun withoutAConnectionNoTileListIsAsked() {
+        val chosen = MapLayerChoice(MapType.Terrain, setOf(MapDetail.Hiking, MapDetail.Transit), usable = true)
+        assertEquals(setOf(Service.Terrain, Service.Hiking, Service.Transit), chosen.tileServices())
+        assertEquals(emptySet(), chosen.copy(usable = false).tileServices())
+    }
+
+    @Test
+    fun theLayersNoServerAnsweredForAreNamedInThePanelsOrder() {
+        val chosen = MapLayerChoice(MapType.Satellite, setOf(MapDetail.Hiking, MapDetail.StreetPhotos), usable = true)
+        val states = mapOf(Service.Satellite to TileLayerState.Unreachable, Service.Hiking to TileLayerState.Unreachable)
+        assertEquals(
+            listOf("the satellite map", "street-level photos", "the hiking layer"),
+            unreachableLayers(chosen, streetPhotosUnreachable = true, tileStates = states),
+        )
+        assertEquals(listOf("the hiking layer"), unreachableLayers(chosen, false, states - Service.Satellite))
+        assertEquals(
+            "Can't reach the satellite map, street-level photos and the hiking layer",
+            cantReachLine(unreachableLayers(chosen, true, states)),
+        )
+        assertEquals("Can't reach street-level photos", cantReachLine(listOf("street-level photos")))
+    }
+}

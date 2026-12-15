@@ -176,6 +176,13 @@ data class AppSettings(
      * requests); switched on Offline maps, the map's Layers sheet and its offline icon's sheet.
      */
     val offlineMode: Boolean = false,
+    /** The map's base look, picked in the Layers panel; the base map alone until the user picks another. */
+    val mapType: MapType = MapType.Default,
+    /**
+     * The Layers panel's details the user switched away from their default (all but street-level
+     * photos, kept in [streetPhotosLayer]); read through [isDetailOn].
+     */
+    val mapDetails: Map<MapDetail, Boolean> = emptyMap(),
 ) {
     companion object {
         /**
@@ -242,16 +249,29 @@ data class AppSettings(
         val parsed = ServerUrl.parse(url)
         if (parsed is ServerUrl.Invalid) return AddServerResult.Refused(parsed.reason)
         parsed as ServerUrl.Valid
+        if (service.isTileTemplate && listOf("{z}", "{x}", "{y}").any { it !in parsed.url }) {
+            return AddServerResult.Refused("A tile address has {z}, {x} and {y} in it.")
+        }
         val list = servers[service]
         if (list.any { ServerUrl.parse(it.url) == parsed }) return AddServerResult.Refused("This server is already in the list.")
         val shownName = name.trim().ifEmpty { parsed.host }
         // Search and routing servers are credited like a map style: Photon indexes OpenStreetMap,
         // Valhalla routes over its roads.
+        // A layer's tiles credit their host; the overlays draw OpenStreetMap data too.
         val attribution =
-            if (service.isMapStyle || service == Service.Photon || service == Service.Valhalla) {
-                listOf(AttributionLink(shownName, parsed.origin), ServerDefaults.openStreetMap)
-            } else {
-                emptyList()
+            when {
+                service.isMapStyle || service == Service.Photon || service == Service.Valhalla ||
+                    service == Service.Transit || service == Service.Cycling || service == Service.Hiking -> {
+                    listOf(AttributionLink(shownName, parsed.origin), ServerDefaults.openStreetMap)
+                }
+
+                service == Service.Terrain || service == Service.Satellite -> {
+                    listOf(AttributionLink(shownName, parsed.origin))
+                }
+
+                else -> {
+                    emptyList()
+                }
             }
         return AddServerResult.Added(withServerList(service, list + ServerEntry(shownName, parsed.url, attribution)))
     }
