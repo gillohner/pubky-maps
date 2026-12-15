@@ -79,6 +79,9 @@ import org.maplibre.spatialk.geojson.Point
 import org.maplibre.spatialk.geojson.Position
 import org.maplibre.spatialk.units.extensions.inMeters
 import to.pubky.maps.config.AttributionLink
+import to.pubky.maps.config.MapDetail
+import to.pubky.maps.config.MapLayerChoice
+import to.pubky.maps.config.MapType
 import to.pubky.maps.config.ServerDefaults
 import to.pubky.maps.config.ServerEntry
 import to.pubky.maps.config.ServerLists
@@ -155,6 +158,7 @@ import to.pubky.maps.ui.SidePanelMinWidth
 import to.pubky.maps.ui.SystemBack
 import to.pubky.maps.ui.isAppDark
 import to.pubky.maps.ui.makeRoom
+import to.pubky.maps.ui.reducedMotion
 import to.pubky.maps.ui.rememberSafeLinkOpener
 import to.pubky.maps.ui.sidePanelWidth
 import to.pubky.maps.update.AvailableUpdate
@@ -255,9 +259,11 @@ fun MapRoute(
     /** Whether a route guiding the user speaks, as the user last switched it (kept in the settings). */
     voiceGuidance: Boolean = true,
     onVoiceGuidanceChange: (Boolean) -> Unit = {},
-    /** Whether the map draws where Panoramax has street-level photos, as the user last switched it (kept in the settings). */
-    streetPhotosLayer: Boolean = false,
-    onStreetPhotosLayerChange: (Boolean) -> Unit = {},
+    /** The map type and the details the user switched on in the Layers panel (kept in the settings). */
+    mapType: MapType = MapType.Default,
+    mapDetails: Set<MapDetail> = MapLayerChoice.DEFAULT_DETAILS,
+    onMapTypeChange: (MapType) -> Unit = {},
+    onMapDetailChange: (MapDetail, Boolean) -> Unit = { _, _ -> },
     /** The track a GPX file opened, drawn on the map with its card; null when none is open. */
     track: OpenTrack? = null,
     onCloseTrack: () -> Unit = {},
@@ -286,6 +292,11 @@ fun MapRoute(
             ?.value
     // "Without a connection" is one state (net/Connection.kt): the map's styles, the offline icon and the download chip read it.
     val connected = rememberConnected()
+    // What the Layers panel chose, and what of it the map can draw: a layer that needs a connection
+    // keeps its choice in Offline mode and without a connection, but asks nothing and draws nothing.
+    val layerChoice = MapLayerChoice(mapType, mapDetails, usable = connected && !offlineMode)
+    val shownDetails = layerChoice.shownDetails
+    val streetPhotosLayer = MapDetail.StreetPhotos in shownDetails
     val hasRegions = phone != null && (phone.installed.isNotEmpty() || phone.world != null)
     // The custom areas on the phone whose map is whole: their map is the online style's kept copy, from
     // MapLibre's database. An area still downloading, paused or stopped would draw with holes.
@@ -323,7 +334,8 @@ fun MapRoute(
             ?.state
             ?.collectAsStateWithLifecycle()
             ?.value
-    val pubkyPlaces by rememberUpdatedState(layerState?.takeUnless { it.hidden }?.places.orEmpty())
+    val pubkyPlacesOn = MapDetail.PubkyPlaces in shownDetails
+    val pubkyPlaces by rememberUpdatedState(layerState?.takeUnless { it.hidden || !pubkyPlacesOn }?.places.orEmpty())
     val saved =
         writes
             ?.own
@@ -331,7 +343,8 @@ fun MapRoute(
             ?.value
             ?.saved
             .orEmpty()
-    val savedPins by rememberUpdatedState(remember(saved) { savedPins(saved) })
+    val bookmarksOn = MapDetail.Bookmarks in shownDetails
+    val savedPins by rememberUpdatedState(remember(saved, bookmarksOn) { if (bookmarksOn) savedPins(saved) else emptyList() })
     var clusterTarget by remember { mutableStateOf<Position?>(null) }
     val poiTiles = remember { PoiTiles() }
     val scope = rememberCoroutineScope()
@@ -393,6 +406,30 @@ fun MapRoute(
         if (streetPhotosLayer) photoLayer?.show(panoramaxServers) else photoLayer?.hide()
     }
     val photoTiles by rememberUpdatedState((photoLayerState as? StreetPhotoLayerState.Shown)?.tiles)
+    // The map type's tiles and the overlays, each from the first server of its list that answers.
+    val tileLayers = places?.tileLayers
+    val tileStates =
+        tileLayers
+            ?.state
+            ?.collectAsStateWithLifecycle()
+            ?.value
+            .orEmpty()
+    val tileServices = remember(layerChoice) { layerChoice.tileServices() }
+    LaunchedEffect(tileLayers, tileServices, servers) {
+        if (tileLayers == null) return@LaunchedEffect
+        for (service in TILE_LAYER_SERVICES) {
+            if (service in tileServices) tileLayers.show(service, servers[service]) else tileLayers.hide(service)
+        }
+    }
+
+    fun shownServer(service: Service?): ServerEntry? = service?.let { (tileStates[it] as? TileLayerState.Shown)?.server }
+    val typeTiles by rememberUpdatedState(shownServer(layerChoice.shownType.service)?.let { layerChoice.shownType to it })
+    val overlayTiles by rememberUpdatedState(
+        shownDetails.filter { it.service in TILE_LAYER_SERVICES }.mapNotNull { detail ->
+            shownServer(detail.service)?.let { detail to it }
+        },
+    )
+    val noMotion = reducedMotion()
     // Pins while search is open; the picked result also when its card shows.
     val searchPins by rememberUpdatedState(searchState?.takeIf { it.mode != SearchMode.Idle })
     // A phone's search page covers the map while you type; beside a wide screen's panel the pins are in view all along.
@@ -408,6 +445,9 @@ fun MapRoute(
             // Read once: later views are kept by the map's own saved state (rotation, Settings).
             initialCameraPosition = remember { startView?.toCameraPosition() ?: WorldCamera },
         ) {
+            // The map type over the base map's roads and areas, the overlays over it, all under its labels.
+            typeTiles?.let { (type, server) -> MapTypeTiles(type, server, labels = poiTiles.base?.labels, reducedMotion = noMotion) }
+            for ((detail, server) in overlayTiles) DetailTiles(detail, server, labels = poiTiles.base?.labels, reducedMotion = noMotion)
             // Over the base map's roads and areas, under its labels, the route and every pin.
             photoTiles?.let { StreetPhotoCoverage(it, labels = poiTiles.base?.labels) }
             // Under a route, the location dot and every pin.
@@ -576,7 +616,7 @@ fun MapRoute(
     // The Pubky places layer asks Pinakes when the camera rests.
     // Held while the page of typed coordinates or a dropped pin is open and the user has not moved the map (see layerMayAsk).
     val layerHeld = remember { mutableStateOf(false) }
-    if (places != null) {
+    if (places != null && pubkyPlacesOn) {
         LaunchedEffect(mapState, places) {
             snapshotFlow { if (mapState.isCameraMoving) null else mapState.viewport }
                 .filterNotNull()
@@ -1061,7 +1101,11 @@ fun MapRoute(
         keepTrackMarkInView(snapshotFlow { trackMarkPoint(openTrack, trackMark) }, mapState.keepInViewMap(moves)) { cardCover }
     }
 
-    val mapCredits = (fallback.current ?: sources.first()).attribution + listOfNotNull(photoTiles?.let { streetPhotoCredit(it) })
+    val mapCredits =
+        (fallback.current ?: sources.first()).attribution +
+            typeTiles?.second?.attribution.orEmpty() +
+            overlayTiles.flatMap { it.second.attribution } +
+            listOfNotNull(photoTiles?.let { streetPhotoCredit(it) })
     // A download from the chip that does not fit says so here, as on Offline maps.
     if (regions != null) RegionMessages(regions.messages, snackbarHostState)
     val regionsUi =
@@ -1131,16 +1175,32 @@ fun MapRoute(
                     )
                 },
             ),
+        // Only where both runners are, so every toggle of the panel draws what it says.
         layers =
-            photoLayer?.let { layer ->
+            if (photoLayer != null && tileLayers != null) {
                 MapLayersUi(
-                    streetPhotos = streetPhotosLayer,
-                    streetPhotosUnreachable = photoLayerState == StreetPhotoLayerState.Unreachable,
-                    onStreetPhotosChange = onStreetPhotosLayerChange,
-                    onRetryStreetPhotos = { layer.show(panoramaxServers) },
+                    // The button counts a layer only once its tiles are on the map.
+                    choice =
+                        layerChoice.copy(
+                            notDrawn = notDrawnLists(layerChoice, tileStates, streetPhotosDrawn = photoTiles != null),
+                        ),
+                    onMapTypeChange = onMapTypeChange,
+                    onDetailChange = onMapDetailChange,
+                    unreachable =
+                        unreachableLayers(
+                            layerChoice,
+                            streetPhotosUnreachable = photoLayerState == StreetPhotoLayerState.Unreachable,
+                            tileStates = tileStates,
+                        ),
+                    onRetry = {
+                        if (photoLayerState == StreetPhotoLayerState.Unreachable) photoLayer.show(panoramaxServers)
+                        for (service in tileServices) tileLayers.retry(service, servers[service])
+                    },
                     offlineMode = offlineMode.takeIf { regions != null },
                     onOfflineModeChange = onOfflineModeChange,
                 )
+            } else {
+                null
             },
         track =
             trackCard?.takeIf { placePage == null }?.let { open ->

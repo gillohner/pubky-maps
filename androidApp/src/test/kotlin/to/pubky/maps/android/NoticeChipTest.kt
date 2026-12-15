@@ -40,6 +40,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import to.pubky.maps.config.MapLayerChoice
 import to.pubky.maps.config.ServerDefaults
 import to.pubky.maps.map.MapControlsUi
 import to.pubky.maps.map.MapLayersUi
@@ -105,7 +106,7 @@ class NoticeChipTest {
                         retrying = retrying,
                         update = if (offered) UpdateNotice(onInstall = { installs++ }, onDismiss = { offered = false }) else null,
                         search = MapSearch(SearchState(), recents = emptyList(), userLocation = null, actions = SearchActions()),
-                        layers = MapLayersUi(streetPhotos = false, onStreetPhotosChange = {}),
+                        layers = MapLayersUi(MapLayerChoice.atStart()),
                         controls = MapControlsUi(connected = connected),
                         regions = regions,
                     ) { Box(Modifier.fillMaxSize()) }
@@ -450,7 +451,7 @@ class NoticesTapTargetsTest {
                     missing = setOf(ServicePart.Homeserver, ServicePart.Pinakes),
                     update = UpdateNotice(onInstall = {}, onDismiss = {}),
                     search = MapSearch(SearchState(), recents = emptyList(), userLocation = null, actions = SearchActions()),
-                    layers = MapLayersUi(streetPhotos = false, onStreetPhotosChange = {}),
+                    layers = MapLayersUi(MapLayerChoice.atStart()),
                 ) { Box(Modifier.fillMaxSize()) }
             }
         }

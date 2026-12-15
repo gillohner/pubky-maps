@@ -28,6 +28,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import to.pubky.maps.config.MapLayerChoice
 import to.pubky.maps.config.ServerDefaults
 import to.pubky.maps.map.MapChromeState
 import to.pubky.maps.map.MapControlsUi
@@ -77,7 +78,7 @@ class MapRegionsChromeTest {
                     onOpenSettings = {},
                     search = MapSearch(SearchState(), recents = emptyList(), userLocation = null, actions = SearchActions()),
                     layers =
-                        MapLayersUi(streetPhotos = false, onStreetPhotosChange = {}, offlineMode = mode, onOfflineModeChange = {
+                        MapLayersUi(MapLayerChoice.atStart(usable = connected && !mode), offlineMode = mode, onOfflineModeChange = {
                             mode =
                                 it
                         }),

@@ -59,8 +59,9 @@ OpenStreetMap France and IGN instances.
 
 ## Map layer
 
-The **Layers** button (see [Map](map.md#layers)) opens a panel with one switch, **Street-level
-photos**. It is off until you turn it on, and the choice is kept in the settings.
+The **Layers** button (see [Map](map.md#layers)) opens a panel whose **Map details** have a
+**Street-level photos** toggle. It is off until you turn it on, and the choice is kept in the
+settings. In Offline mode or without a connection it is greyed out and the layer is not drawn.
 
 When the layer is on:
 
@@ -68,7 +69,7 @@ When the layer is on:
   sequence from zoom 7, and each photo's point from zoom 16.
 - The layer is over the base map's roads and areas but under its labels, the route and pins.
 - The credits name Panoramax.
-- The Layers button says "Street-level photos on".
+- The Layers button says "Street-level photos on" (with any other layer you added).
 - Taps on the lines go through to the map.
 
 While the panel is open, the controls behind it are out of TalkBack's reach and the map's messages
@@ -83,8 +84,8 @@ tiles fail, so a server whose style answered keeps the layer.
 
 The server learns the tiles the map shows, as the map style's server does.
 
-When no server answers, the map's line names street-level photos, and the panel says so with
-**Try again**. Switched off, nothing is asked and the line goes.
+When no server answers, the map's line names street-level photos, and the panel's line of layers
+it cannot reach names them with **Try again**. Switched off, nothing is asked and the line goes.
 
 ## Code
 

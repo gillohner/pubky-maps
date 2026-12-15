@@ -72,6 +72,26 @@ Android has no default network, or its default network lacks `NET_CAPABILITY_INT
 Android has not validated counts as a connection. `rememberConnected()` in `net/Connection.kt`
 (built in slice 2) gives it; the notices, the download chip and the region downloads read it too.
 
+### Layers
+
+Built, an owner ask after the slices ([Map](../features/map.md#layers)). The Layers sheet is Google
+Maps' panel on the one-height sheet: **Offline mode**, then **Map type** (Default, Terrain,
+Satellite: three little maps drawn by the app, each a third of the row less 12, 1.3 wide for 1 high,
+corner 12, the name under it in `labelLarge`) and **Map details** (a 56 square per layer, corner 16,
+its name under it in `labelMedium`, four to a row on a phone and fewer from a 76 dp tile times the
+font scale). Both rows are at most 384 wide, a phone's, so on a wide panel they line up at its start. Section titles are `titleMedium`. Every tile is a tap target of at least 48.
+
+| State | Look | Motion |
+| --- | --- | --- |
+| A map type picked | A 2 dp `primary` frame, the name in `primary`; others a 1 dp `outlineVariant` frame | Frame colour and name: effects; frame width: spatial fast |
+| A detail on | Filled with its layer's colour, a white icon, a 2 dp `primary` ring, the name in `primary` | Icon cross-fade and scale from 0.8 (spatial fast), fill and ring: effects |
+| Needs a connection (Offline mode, no connection) | 38 % opacity, not tappable; one line above the map types: "Greyed-out layers need a connection." | None |
+| A layer's servers do not answer | One line in `error` under the toggles, "Can't reach …", with **Try again** | Polite live region |
+
+New tiles of a layer fade in over 300 ms on the map (MapLibre's raster fade); with animations
+removed they show at once. The panel has 10 tap targets besides its handle: 2 before (Offline mode,
+Street-level photos), now Offline mode, 3 map types and 6 details, counted by `MapLayersTest`.
+
 ### Landscape and tablets
 
 | Screen | Layout |
@@ -250,7 +270,7 @@ the list of missing parts with **Try again**, and the update chip
 line in [UI and UX](../decisions/ui-ux.md#redesign):
 
 - The chip names only the parts about the app at large (your homeserver, Pubky places, street-level
-  photos). Search, routing and departures fail where they are shown and are said only there, so
+  photos, and the map layers you chose: "Can't reach map layers"). Search, routing and departures fail where they are shown and are said only there, so
   "Search is offline" is no chip's text any more.
 - **Try again** asks each missing part's owner to ask its servers again; the list follows the parts
   as they answer.
@@ -504,6 +524,7 @@ Baseline on CI's emulator (API 35, software GPU), three runs of one commit befor
 | `routePlan` | Directions on a place, each mode, the steps, Start, 10 s of a replayed drive, End | 5 | 97.9 / 171.9 / 462.3 | 18.4 / 163.8 |
 | `settingsLists` | Settings, scroll, Offline maps, Back, Back | 6 | 32.1 / 124.8 / 235.5, recorded again in slice 6 (see below) | 15.8 / 22.7 |
 | `notices` | Before slice 7: a search no server answers on the map ("Search is offline"), then leaving search; twice. Since slice 7: no Pinakes answers ("Can't reach Pubky places"); twice the chip's list, Try again, Back; then a swipe puts the chip away. The baseline is the old path's | 7 | 113.5 / 200.5 / 265.4 | 39.3 / 56.1 |
+| `layersPanel` | Open Map layers, switch street-level photos on and off, Back; three times | Layers | none: one run on the old panel gave 122.1 / 159.2 / 273.1 (700 frames), the new panel 114.9 / 147.1 / 247.8 (738 frames); reported, not gated | |
 
 `settingsLists`' first baseline (28.9 / 130.0 / 231.2, spread 7.6 / 78.8) predated the region list
 on Offline maps. Slice 6 recorded it again, not from one commit but from three runs of three main

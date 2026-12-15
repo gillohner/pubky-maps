@@ -60,4 +60,31 @@ object MapColors {
 
     /** Behind a street-level photo in its viewer: near black in both themes, as a photo viewer's stage. */
     val PhotoStage = Color(0xFF111111)
+
+    /** The Terrain map type's hillshade: a warm grey shadow and a soft light, readable under both styles' labels. */
+    val HillShadow = Color(0xFF473B24)
+    val HillHighlight = Color(0x66FFFFFF)
+
+    /** The Layers panel's details, each in the colour its lines have on the map. */
+    val TransitLayer = Color(0xFF1565C0)
+    val CyclingLayer = Color(0xFF6A1B9A)
+    val HikingLayer = Color(0xFFC62828)
+
+    /**
+     * The little maps of the Layers panel's map types, drawn by the app (no screenshot of a map):
+     * land, water, a park and roads for Default; shaded hills for Terrain; fields and forest for
+     * Satellite. One set for both themes, as a map's thumbnail is a picture.
+     */
+    val PreviewLand = Color(0xFFF2EFE9)
+    val PreviewWater = Color(0xFFA9D3F2)
+    val PreviewPark = Color(0xFFCDE8C0)
+    val PreviewRoad = Color(0xFFFFFFFF)
+    val PreviewRoadMajor = Color(0xFFF6CF65)
+    val PreviewHillLight = Color(0xFFE9E3D2)
+    val PreviewHillMid = Color(0xFFC9BE9F)
+    val PreviewHillDark = Color(0xFF9C8E6C)
+    val PreviewFieldLight = Color(0xFF8A9A5B)
+    val PreviewFieldDark = Color(0xFF4F6B3A)
+    val PreviewForest = Color(0xFF2F4A2A)
+    val PreviewBare = Color(0xFFA48E6A)
 }

@@ -51,6 +51,7 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import to.pubky.maps.config.MapLayerChoice
 import to.pubky.maps.config.ServerDefaults
 import to.pubky.maps.map.MapChromeState
 import to.pubky.maps.map.MapControlsUi
@@ -100,7 +101,7 @@ class MapChromeTest {
                     onMyLocation = { myLocationTaps++ },
                     onOpenSettings = {},
                     search = MapSearch(SearchState(), recents = emptyList(), userLocation = null, actions = SearchActions()),
-                    layers = MapLayersUi(streetPhotos = false, onStreetPhotosChange = {}),
+                    layers = MapLayersUi(MapLayerChoice.atStart()),
                     snackbarHostState = SnackbarHostState(),
                     controls = controls,
                     chrome = chrome,
@@ -314,7 +315,7 @@ class MapChromeAnimationsRemovedTest {
                     onMyLocation = {},
                     onOpenSettings = {},
                     search = MapSearch(SearchState(), recents = emptyList(), userLocation = null, actions = SearchActions()),
-                    layers = MapLayersUi(streetPhotos = false, onStreetPhotosChange = {}),
+                    layers = MapLayersUi(MapLayerChoice.atStart()),
                     chrome = chrome,
                 ) { Box(Modifier.fillMaxSize().background(Color.Gray)) }
             }
@@ -381,7 +382,7 @@ class MapChromeScreenshotTest {
                     onMyLocation = {},
                     onOpenSettings = {},
                     search = MapSearch(SearchState(), recents = emptyList(), userLocation = null, actions = SearchActions()),
-                    layers = MapLayersUi(streetPhotos = false, onStreetPhotosChange = {}),
+                    layers = MapLayersUi(MapLayerChoice.atStart()),
                     controls = controls,
                     chrome = chrome,
                 ) {

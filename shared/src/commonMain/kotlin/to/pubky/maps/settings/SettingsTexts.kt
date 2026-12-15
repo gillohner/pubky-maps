@@ -21,6 +21,11 @@ internal val Service.title: String
             Service.OsmApi -> "Map notes"
             Service.Panoramax -> "Street-level photos"
             Service.Departures -> "Departures"
+            Service.Terrain -> "Terrain map"
+            Service.Satellite -> "Satellite map"
+            Service.Transit -> "Transit layer"
+            Service.Cycling -> "Cycling layer"
+            Service.Hiking -> "Hiking layer"
             Service.PkarrRelay -> "Finding homeservers"
             Service.AuthRelay -> "Sign-in relay"
             Service.Passport -> "Pubky Passport"
@@ -73,6 +78,31 @@ internal val Service.description: String
             Service.Panoramax -> {
                 "Panoramax servers: street-level photos of the places you open. They learn where each place you open is; " +
                     "each photo loads from the Panoramax instance that holds it."
+            }
+
+            Service.Terrain -> {
+                "Elevation tiles the Terrain map shades hills from, while you show it. " +
+                    "Each address has {z}, {x} and {y} in it. They learn which part of the map you look at."
+            }
+
+            Service.Satellite -> {
+                "Imagery tiles of the Satellite map, while you show it. " +
+                    "Each address has {z}, {x} and {y} in it. They learn which part of the map you look at."
+            }
+
+            Service.Transit -> {
+                "Tiles of railways, trams, subways and their stations, while the Transit layer is on. " +
+                    "Each address has {z}, {x} and {y} in it. They learn which part of the map you look at."
+            }
+
+            Service.Cycling -> {
+                "Tiles of signed cycle routes, while the Cycling layer is on. " +
+                    "Each address has {z}, {x} and {y} in it. They learn which part of the map you look at."
+            }
+
+            Service.Hiking -> {
+                "Tiles of signed hiking trails, while the Hiking layer is on. " +
+                    "Each address has {z}, {x} and {y} in it. They learn which part of the map you look at."
             }
 
             Service.Departures -> {

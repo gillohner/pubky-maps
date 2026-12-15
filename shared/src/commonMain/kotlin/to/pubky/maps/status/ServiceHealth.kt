@@ -26,6 +26,9 @@ enum class ServicePart(
 
     /** No timetable server answered for the public transport stop opened last. */
     Departures("Can't reach departures"),
+
+    /** No server of the list of a map type or overlay the user chose answered (Terrain, Satellite, Transit, Cycling, Hiking). */
+    MapLayers("Can't reach map layers"),
 }
 
 /**

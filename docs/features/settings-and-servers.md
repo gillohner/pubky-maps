@@ -75,12 +75,14 @@ Every service has an ordered list of servers:
 - Valhalla
 - OpenStreetMap API
 - Panoramax
+- Terrain map, Satellite map, Transit layer, Cycling layer, Hiking layer (the Layers panel's tiles)
 - Departures (Transport API)
 - Pkarr relays
 - sign-in relay
 - Pubky Passport (the web page that approves a sign-in without Ring)
 
-You can add, remove, reorder and reset them. A server you add to the Places (Pinakes) list is
+Server lists shows them in groups: Map, Map layers (the five lists of the Layers panel's tiles),
+Search and places, Directions, OpenStreetMap and Pubky. You can add, remove, reorder and reset them. A server you add to the Places (Pinakes) list is
 asked for its `/v1/info` first, with the search timeouts (5 s to connect, 8 s in all), while the
 button says "Checking…":
 
@@ -123,8 +125,11 @@ only is skipped for these reads, and the next server of the list is asked. A ser
 empty reads none and is skipped. When no server of the list
 reads them, the page asks nothing and shows no card.
 
-Servers of the other lists are added as typed. Servers run by Synonym are marked: on Server lists a
-service that uses one has a Synonym badge right after its title (under the title when both
+Servers of the other lists are added as typed. An address added to a list of the Layers panel's
+tiles must have `{z}`, `{x}` and `{y}` in it ("A tile address has {z}, {x} and {y} in it."); it is
+credited by its host, and the Transit, Cycling and Hiking ones by OpenStreetMap too. Servers run by
+Synonym are marked: on Server lists a service that uses one has a Synonym badge right after its
+title (under the title when both
 do not fit on one line), and on a list page the server has the badge under its address.
 
 ### How each list is used
@@ -143,12 +148,13 @@ do not fit on one line), and on a list page the server has the badge under its a
 | Map notes | OpenStreetMap API | The same way |
 | A place page's street-level photos | Panoramax | The same way |
 | A stop's [departures](departures.md) | Departures | The same way |
+| The [Layers panel](map.md#layers)'s Terrain, Satellite, Transit, Cycling and Hiking | Terrain map, Satellite map, Transit layer, Cycling layer, Hiking layer | While the layer is on: the first server that serves a tile (zoom 2 over Europe) draws it for the rest of the run, or until its list changes; none answering is said in the panel with Try again |
 
 The update feeds are a server list too (`ServerDefaults.updateFeeds`), but they are fixed per
 build and not part of your settings (see [Updates](updates.md)).
 
 The Experimental Nexus list (for [typed posts](typed-posts.md#servers)) is on Settings →
-Experimental, not under Server lists, and not counted in Server lists' "5 of 14 lists use Synonym
+Experimental, not under Server lists, and not counted in Server lists' "5 of 19 lists use Synonym
 servers". It is asked only while typed posts are on.
 
 The defaults live in `shared/src/commonMain/kotlin/to/pubky/maps/config/ServerDefaults.kt`. The

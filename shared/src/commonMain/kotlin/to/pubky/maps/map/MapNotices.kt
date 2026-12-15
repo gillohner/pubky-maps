@@ -218,7 +218,7 @@ internal val PartsSaver: Saver<MutableState<Set<ServicePart>>, List<String>> =
     )
 
 /**
- * The missing parts the chip names: those about the app at large. A search that fails says so in its
+ * The missing parts the chip names: those about the app at large (and the map layers the user chose). A search that fails says so in its
  * results, a route in its sheet, a stop's departures on its page, and each only there; so does Pubky
  * places while the open results say it ([resultsSayPubkyPlaces]).
  */
@@ -227,7 +227,8 @@ fun partsOnTheChip(
     resultsSayPubkyPlaces: Boolean = false,
 ): Set<ServicePart> = missing.filterTo(mutableSetOf()) { it in ChipParts && !(it == ServicePart.Pinakes && resultsSayPubkyPlaces) }
 
-private val ChipParts = setOf(ServicePart.Homeserver, ServicePart.Pinakes, ServicePart.StreetPhotos)
+// The map layers too: a layer the user chose stays chosen after the Layers panel closed.
+private val ChipParts = setOf(ServicePart.Homeserver, ServicePart.Pinakes, ServicePart.StreetPhotos, ServicePart.MapLayers)
 
 /** The chip's text for [parts]: one part's own, else one line for all (a tap lists them). */
 fun missingChipText(parts: Set<ServicePart>): String = parts.singleOrNull()?.missingText ?: SOME_SERVICES

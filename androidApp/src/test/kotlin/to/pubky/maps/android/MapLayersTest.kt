@@ -10,36 +10,50 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.MotionDurationScale
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isSelectable
 import androidx.compose.ui.test.isToggleable
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
+import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.text.TextLayoutResult
 import com.github.takahirom.roborazzi.ExperimentalRoborazziApi
 import com.github.takahirom.roborazzi.captureScreenRoboImage
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -48,10 +62,14 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import to.pubky.maps.config.MapDetail
+import to.pubky.maps.config.MapLayerChoice
+import to.pubky.maps.config.MapType
 import to.pubky.maps.config.ServerDefaults
 import to.pubky.maps.map.MapLayersUi
 import to.pubky.maps.map.MapScreen
 import to.pubky.maps.map.MapSearch
+import to.pubky.maps.map.OFFLINE_MODE_SUMMARY
 import to.pubky.maps.search.SearchActions
 import to.pubky.maps.search.SearchMode
 import to.pubky.maps.search.SearchState
@@ -59,9 +77,10 @@ import to.pubky.maps.ui.PubkyMapsTheme
 import to.pubky.maps.ui.SHEET_HANDLE
 
 /**
- * The map's layers: a Layers button above my location opens a panel at the bottom whose switch turns
- * the street-level photo layer on and off; Close, Back or a tap on the shaded map closes it. While no
- * Panoramax server answers for a layer that is on, the panel says so and offers Try again.
+ * The map's Layers panel: a Layers button above my location opens a panel at the bottom with the
+ * **Map type** (three little maps, one picked) and the **Map details** (one toggle per layer); Back, a
+ * tap on the shaded map or the handle's Close closes it. Without a connection or in Offline mode what
+ * needs one is greyed out with one line why; a layer whose servers do not answer is named with Try again.
  */
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
@@ -71,9 +90,12 @@ class MapLayersTest {
     @get:Rule
     val compose = createAndroidComposeRule<ComponentActivity>()
 
-    private var streetPhotos by mutableStateOf(false)
-    private var unreachable by mutableStateOf(false)
-    private val switched = mutableListOf<Boolean>()
+    private var type by mutableStateOf(MapType.Default)
+    private var details by mutableStateOf(MapLayerChoice.DEFAULT_DETAILS)
+    private var usable by mutableStateOf(true)
+    private var offlineMode by mutableStateOf<Boolean?>(false)
+    private var unreachable by mutableStateOf(emptyList<String>())
+    private val changes = mutableListOf<String>()
     private var retries = 0
     private val snackbars = SnackbarHostState()
     private var searchState by mutableStateOf(SearchState())
@@ -97,13 +119,22 @@ class MapLayersTest {
                     layers =
                         if (layers) {
                             MapLayersUi(
-                                streetPhotos = streetPhotos,
-                                streetPhotosUnreachable = unreachable,
-                                onStreetPhotosChange = {
-                                    switched += it
-                                    streetPhotos = it
+                                choice = MapLayerChoice(type, details, usable),
+                                onMapTypeChange = {
+                                    changes += "type ${it.key}"
+                                    type = it
                                 },
-                                onRetryStreetPhotos = { retries++ },
+                                onDetailChange = { detail, on ->
+                                    changes += "${detail.key} $on"
+                                    details = if (on) details + detail else details - detail
+                                },
+                                unreachable = unreachable,
+                                onRetry = { retries++ },
+                                offlineMode = offlineMode,
+                                onOfflineModeChange = {
+                                    offlineMode = it
+                                    usable = !it
+                                },
                             )
                         } else {
                             null
@@ -122,30 +153,81 @@ class MapLayersTest {
         compose.waitForIdle()
     }
 
-    private val layerSwitch get() = compose.onNode(isToggleable() and hasText("Street-level photos"), useUnmergedTree = false)
+    private fun detail(name: String) = compose.onNode(isToggleable() and hasText(name))
+
+    private fun mapType(name: String) = compose.onNode(isSelectable() and hasText(name))
+
+    private val inPanel = hasAnyAncestor(SemanticsMatcher.expectValue(SemanticsProperties.PaneTitle, "Map layers"))
+
+    /** The tap targets inside the open panel: every node TalkBack or a finger can click. */
+    private fun tapTargets(): List<String> =
+        compose
+            .onAllNodes(hasClickAction() and inPanel)
+            .fetchSemanticsNodes()
+            .filter { it.boundsInRoot.height > 0f && it.boundsInRoot.width > 0f }
+            .map { node ->
+                node.config.getOrNull(SemanticsProperties.ContentDescription)?.joinToString()
+                    ?: node.config
+                        .getOrNull(SemanticsProperties.Text)
+                        ?.joinToString()
+                        .orEmpty()
+            }
 
     @Test
-    fun theLayersButtonOpensThePanelAndItsSwitchTurnsStreetPhotosOnAndOff() {
+    fun thePanelHasTheMapTypesAndADetailPerLayerEachATapTarget() {
         show()
         compose.onNodeWithText("Map layers").assertDoesNotExist()
         openLayers()
-        compose.onNodeWithText("Map layers").assertIsDisplayed()
-        compose.onNodeWithText("Where Panoramax has photos of the streets").assertIsDisplayed()
-        layerSwitch.assertIsOff()
-        captureScreenRoboImage("screenshots/map-layers-off-phone-light.png")
-        layerSwitch.performClick()
-        layerSwitch.assertIsOn()
-        layerSwitch.performClick()
-        layerSwitch.assertIsOff()
-        assertEquals(listOf(true, false), switched)
+        compose.onNodeWithText("Map type").assertIsDisplayed()
+        compose.onNodeWithText("Map details").assertIsDisplayed()
+        // Offline mode, three map types and one toggle per layer: 10. Before, 2 (Offline mode and the
+        // street-level photos switch), counted by the same rule on main (the handle is not in the pane).
+        assertEquals(
+            listOf("Offline mode, $OFFLINE_MODE_SUMMARY", "Default", "Terrain", "Satellite") + MapDetail.entries.map { it.title },
+            tapTargets(),
+        )
+        for (name in listOf("Default", "Terrain", "Satellite")) mapType(name).assertTouchTargetAtLeast48Dp()
+        for (layer in MapDetail.entries) detail(layer.title).assertTouchTargetAtLeast48Dp()
     }
 
     @Test
-    fun talkBackReadsTheLayerAsASwitchAndThePanelByItsTitle() {
+    fun aMapTypeIsPickedOneAtATime() {
         show()
         openLayers()
-        layerSwitch.assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Switch))
+        mapType("Default").assertIsSelected()
+        mapType("Terrain").assertIsNotSelected().performClick()
+        mapType("Terrain").assertIsSelected()
+        mapType("Default").assertIsNotSelected()
+        mapType("Satellite").performClick()
+        mapType("Satellite").assertIsSelected()
+        mapType("Terrain").assertIsNotSelected()
+        assertEquals(listOf("type terrain", "type satellite"), changes)
+    }
+
+    @Test
+    fun eachDetailSwitchesOnAndOffAndPubkyPlacesAndBookmarksStartOn() {
+        show()
+        openLayers()
+        detail("Pubky places").assertIsOn()
+        detail("Bookmarks").assertIsOn()
+        for (name in listOf("Street-level photos", "Transit", "Cycling", "Hiking")) detail(name).assertIsOff()
+        detail("Hiking").performClick()
+        detail("Hiking").assertIsOn()
+        detail("Pubky places").performClick()
+        detail("Pubky places").assertIsOff()
+        detail("Hiking").performClick()
+        assertEquals(listOf("hiking true", "pubky_places false", "hiking false"), changes)
+    }
+
+    @Test
+    fun talkBackReadsMapTypesAsRadioButtonsDetailsAsSwitchesAndThePanelByItsTitle() {
+        show()
+        openLayers()
+        mapType("Terrain").assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.RadioButton))
+        detail("Hiking").assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Switch))
         compose.onNode(SemanticsMatcher.expectValue(SemanticsProperties.PaneTitle, "Map layers")).assertIsDisplayed()
+        compose.onNode(SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading) and hasText("Map type")).assertIsDisplayed()
+        compose.onNode(SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading) and hasText("Map details")).assertIsDisplayed()
         // Its handle closes it, for TalkBack too.
         assertTrue(handleActions().contains("Close"))
         // As under a modal sheet, the map's controls behind the shade are out of TalkBack's reach.
@@ -158,14 +240,46 @@ class MapLayersTest {
     }
 
     @Test
-    fun talkBackHearsWhetherALayerIsOnFromTheLayersButton() {
+    fun theLayersButtonSaysWhatIsNotAsTheMapStarts() {
         show()
         compose.onNodeWithContentDescription("Map layers").assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.StateDescription))
-        streetPhotos = true
+        // Pubky places off is not "on": the button names only what was added.
+        details = details - MapDetail.PubkyPlaces
+        compose.waitForIdle()
+        compose.onNodeWithContentDescription("Map layers").assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.StateDescription))
+        type = MapType.Terrain
+        details = details + MapDetail.Hiking + MapDetail.StreetPhotos
         compose.waitForIdle()
         compose
             .onNodeWithContentDescription("Map layers")
-            .assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Street-level photos on"))
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Terrain, Street-level photos, Hiking on"))
+    }
+
+    private fun stateIs(state: String) = SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, state)
+
+    @Test
+    fun inOfflineModeWhatNeedsAConnectionIsGreyedOutWithOneLineWhy() {
+        type = MapType.Terrain
+        details = details + MapDetail.Hiking
+        show()
+        openLayers()
+        compose.onNodeWithText("Greyed-out layers need a connection.").assertDoesNotExist()
+        compose.onNode(isToggleable() and hasText("Offline mode")).performClick()
+        compose.onNodeWithText("Greyed-out layers need a connection.").assertIsDisplayed()
+        // TalkBack hears the kept choice and why it is greyed out.
+        mapType("Terrain").assertIsNotEnabled().assert(stateIs("Selected, needs a connection"))
+        mapType("Satellite").assertIsNotEnabled().assert(stateIs("Not selected, needs a connection"))
+        mapType("Default").assertIsEnabled()
+        detail("Hiking").assertIsNotEnabled().assert(stateIs("On, needs a connection"))
+        for (name in listOf("Street-level photos", "Transit", "Cycling")) {
+            detail(name).assertIsNotEnabled().assert(stateIs("Off, needs a connection"))
+        }
+        // What the phone holds stays: the Pubky places of the regions, the bookmarks.
+        detail("Pubky places").assertIsEnabled()
+        detail("Bookmarks").assertIsEnabled()
+        captureScreenRoboImage("screenshots/map-layers-offline-greyed-phone-light.png")
+        detail("Hiking").performClick()
+        assertEquals(emptyList<String>(), changes)
     }
 
     @Test
@@ -179,25 +293,25 @@ class MapLayersTest {
         compose.waitForIdle()
         compose.onNodeWithText("Map layers").assertDoesNotExist()
         openLayers()
-        compose.onRoot().performTouchInput { click(Offset(centerX, height * 0.3f)) }
+        compose.onRoot().performTouchInput { click(Offset(centerX, height * 0.15f)) }
         compose.waitForIdle()
         compose.onNodeWithText("Map layers").assertDoesNotExist()
-        assertEquals(emptyList<Boolean>(), switched)
+        assertEquals(emptyList<String>(), changes)
     }
 
     @Test
-    fun aLayerNoServerAnswersForSaysSoAndTriesAgain() {
-        streetPhotos = true
-        unreachable = true
+    fun layersNoServerAnswersForAreNamedOnceWithTryAgain() {
+        details = details + MapDetail.StreetPhotos + MapDetail.Hiking
+        type = MapType.Terrain
+        unreachable = listOf("the terrain map", "street-level photos", "the hiking layer")
         show()
         openLayers()
-        compose.onNodeWithText("Can't reach Panoramax").assertIsDisplayed()
+        compose.onNodeWithText("Can't reach the terrain map, street-level photos and the hiking layer").assertIsDisplayed()
         captureScreenRoboImage("screenshots/map-layers-unreachable-phone-light.png")
         compose.onNodeWithText("Try again").performClick()
         assertEquals(1, retries)
-        // Switched off, nothing is missing: no Try again.
-        layerSwitch.performClick()
-        compose.onNodeWithText("Can't reach Panoramax").assertDoesNotExist()
+        unreachable = emptyList()
+        compose.waitForIdle()
         compose.onNodeWithText("Try again").assertDoesNotExist()
     }
 
@@ -254,27 +368,50 @@ class MapLayersTest {
         compose.onNodeWithContentDescription("Show my location").assertIsDisplayed()
     }
 
+    private fun someChosen() {
+        type = MapType.Terrain
+        details = details + MapDetail.StreetPhotos + MapDetail.Hiking
+    }
+
     @Test
     fun theLayersPhoneLight() {
-        streetPhotos = true
+        someChosen()
         show()
         openLayers()
         captureScreenRoboImage("screenshots/map-layers-phone-light.png")
     }
 
     @Test
+    fun theLayersAsTheMapStartsPhoneLight() {
+        show()
+        openLayers()
+        captureScreenRoboImage("screenshots/map-layers-off-phone-light.png")
+    }
+
+    @Test
     @Config(qualifiers = "+night")
     fun theLayersPhoneDark() {
-        streetPhotos = true
+        someChosen()
         show()
         openLayers()
         captureScreenRoboImage("screenshots/map-layers-phone-dark.png")
     }
 
     @Test
+    @Config(qualifiers = "+night")
+    fun theLayersGreyedOutPhoneDark() {
+        offlineMode = true
+        usable = false
+        someChosen()
+        show()
+        openLayers()
+        captureScreenRoboImage("screenshots/map-layers-offline-greyed-phone-dark.png")
+    }
+
+    @Test
     @Config(qualifiers = "w1280dp-h800dp-notnight-mdpi")
     fun theLayersTabletLight() {
-        streetPhotos = true
+        someChosen()
         show()
         openLayers()
         captureScreenRoboImage("screenshots/map-layers-tablet-light.png")
@@ -283,22 +420,47 @@ class MapLayersTest {
     @Test
     @Config(qualifiers = "w1280dp-h800dp-night-mdpi")
     fun theLayersTabletDark() {
-        streetPhotos = true
+        someChosen()
         show()
         openLayers()
         captureScreenRoboImage("screenshots/map-layers-tablet-dark.png")
     }
 
     @Test
-    fun theLargestFontKeepsTheSwitchAndItsWords() {
+    fun theLargestFontKeepsEveryNameWhole() {
         RuntimeEnvironment.setFontScale(2f)
-        streetPhotos = true
-        unreachable = true
+        someChosen()
+        unreachable = listOf("the hiking layer")
         show()
         openLayers()
-        layerSwitch.assertIsDisplayed()
+        for (layer in MapDetail.entries) detail(layer.title).assertExists()
+        captureScreenRoboImage("screenshots/map-layers-large-font-phone-light.png")
+        // No text of the panel is cut or ellipsized: each wraps to the lines it needs and every line fits its box.
+        val texts =
+            compose
+                .onAllNodes(inPanel and SemanticsMatcher.keyIsDefined(SemanticsActions.GetTextLayoutResult), useUnmergedTree = true)
+                .fetchSemanticsNodes()
+        assertTrue("only ${texts.size} texts in the panel", texts.size >= 12)
+        for (node in texts) {
+            val layouts = mutableListOf<TextLayoutResult>()
+            node.config[SemanticsActions.GetTextLayoutResult].action?.invoke(layouts)
+            val layout = layouts.single()
+            val text = layout.layoutInput.text
+            assertFalse("\"$text\" is cut at its bottom", layout.didOverflowHeight)
+            for (line in 0 until layout.lineCount) {
+                assertFalse("\"$text\" is ellipsized", layout.isLineEllipsized(line))
+                val width = layout.getLineRight(line) - layout.getLineLeft(line)
+                assertTrue("\"$text\" line $line is ${width}px in ${layout.size.width}px", width <= layout.size.width + 1f)
+            }
+        }
+        // The panel scrolls to its end: the last details and the line of layers it cannot reach.
+        compose.onNodeWithText("Can't reach the hiking layer").performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("Try again").assertIsDisplayed()
-        captureScreenRoboImage("screenshots/map-layers-unreachable-large-font-phone-light.png")
+        detail("Hiking").assertIsDisplayed()
+        // Wholly in view: the line's bottom is above the screen's.
+        val line = compose.onNodeWithText("Can't reach the hiking layer").getUnclippedBoundsInRoot()
+        assertTrue(line.bottom <= compose.onRoot().getUnclippedBoundsInRoot().bottom)
+        captureScreenRoboImage("screenshots/map-layers-large-font-end-phone-light.png")
     }
 
     private fun handleActions(): List<String> =
@@ -313,5 +475,84 @@ class MapLayersTest {
         val handle = compose.onNodeWithContentDescription(SHEET_HANDLE).fetchSemanticsNode()
         compose.runOnIdle { handle.config[SemanticsActions.CustomActions].single { it.label == "Close" }.action() }
         compose.waitForIdle()
+    }
+
+    private fun androidx.compose.ui.test.SemanticsNodeInteraction.assertTouchTargetAtLeast48Dp() {
+        val touch = fetchSemanticsNode().touchBoundsInRoot
+        assertTrue("touch target ${touch.width} x ${touch.height} px", touch.width >= 48f && touch.height >= 48f)
+    }
+}
+
+/**
+ * With Android's "Remove animations" (duration scale 0) the Layers panel is risen to its stop as soon
+ * as its button is tapped and gone as soon as it closes, with a pick and a switch made in between. The
+ * tiles' colours and icon move with `animate*AsState` and `AnimatedContent`, which Compose ends on
+ * their first frame at this scale.
+ */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [36], qualifiers = "w412dp-h915dp-notnight-mdpi")
+class MapLayersWithoutAnimationsTest {
+    private class Scale(
+        override val scaleFactor: Float,
+    ) : MotionDurationScale
+
+    @get:Rule
+    val compose = createComposeRule(effectContext = Scale(0f))
+
+    private var details by mutableStateOf(MapLayerChoice.DEFAULT_DETAILS)
+    private var type by mutableStateOf(MapType.Default)
+
+    private fun twoFrames() = repeat(2) { compose.mainClock.advanceTimeByFrame() }
+
+    /**
+     * The frames opening or closing takes without animations: the tap's recomposition, the panel's
+     * first composition, the measure of its content (the sheet's stop), the move that ends on its first
+     * frame, and the layout where it ended (as MapSheetTest's opening).
+     */
+    private fun panelFrames() = repeat(5) { compose.mainClock.advanceTimeByFrame() }
+
+    @Test
+    fun thePanelAndItsChoicesAreThereAtOnce() {
+        compose.mainClock.autoAdvance = false
+        compose.setContent {
+            PubkyMapsTheme(darkTheme = false) {
+                MapScreen(
+                    attribution =
+                        ServerDefaults.lists
+                            .mapStyles(darkTheme = false)
+                            .first()
+                            .attribution,
+                    mapUnavailable = false,
+                    onRetryMap = {},
+                    onMyLocation = {},
+                    onOpenSettings = {},
+                    layers =
+                        MapLayersUi(
+                            MapLayerChoice(type, details, usable = true),
+                            onMapTypeChange = { type = it },
+                            onDetailChange = { d, on -> details = if (on) details + d else details - d },
+                        ),
+                ) {}
+            }
+        }
+        twoFrames()
+        compose.onNodeWithContentDescription("Map layers").performClick()
+        panelFrames()
+        val panel = compose.onNode(SemanticsMatcher.expectValue(SemanticsProperties.PaneTitle, "Map layers")).assertIsDisplayed()
+        // Risen to its stop: its bottom on the screen's bottom edge, not on its way up.
+        val root = compose.onRoot().getUnclippedBoundsInRoot()
+        assertEquals(root.bottom.value, panel.getUnclippedBoundsInRoot().bottom.value, 1f)
+        compose.onNode(isSelectable() and hasText("Terrain")).performClick()
+        compose.onNode(isToggleable() and hasText("Hiking")).performClick()
+        compose.runOnUiThread { Snapshot.sendApplyNotifications() }
+        twoFrames()
+        compose.onNode(isSelectable() and hasText("Terrain")).assertIsSelected()
+        compose.onNode(isToggleable() and hasText("Hiking")).assertIsOn()
+        compose.onNodeWithContentDescription(SHEET_HANDLE).fetchSemanticsNode().let { handle ->
+            compose.runOnUiThread { handle.config[SemanticsActions.CustomActions].single { it.label == "Close" }.action() }
+        }
+        panelFrames()
+        compose.onNodeWithText("Map type").assertDoesNotExist()
+        assertFalse(details.isEmpty())
     }
 }

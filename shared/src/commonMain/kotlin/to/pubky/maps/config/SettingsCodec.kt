@@ -110,6 +110,10 @@ private data class StoredSettings(
     /** Written only when on (its default is off), as [streetPhotosLayer]. */
     val zoomButtons: Boolean? = null,
     val offlineMode: Boolean? = null,
+    /** A [MapType] key, written only when not [MapType.Default]; a key this version does not know reads as it. */
+    val mapType: String? = null,
+    /** The Layers panel's details switched away from their default, by [MapDetail] key; unknown keys are dropped. */
+    val mapDetails: Map<String, Boolean> = emptyMap(),
 )
 
 private fun AppSettings.toStored(schemaVersion: Int) =
@@ -134,6 +138,8 @@ private fun AppSettings.toStored(schemaVersion: Int) =
         regionsOnRemovable = if (regionsOnRemovable) true else null,
         zoomButtons = if (zoomButtons) true else null,
         offlineMode = if (offlineMode) true else null,
+        mapType = mapType.takeUnless { it == MapType.Default }?.key,
+        mapDetails = mapDetails.mapKeys { it.key.key },
     )
 
 private fun StoredSettings.toSettings(): AppSettings {
@@ -177,5 +183,13 @@ private fun StoredSettings.toSettings(): AppSettings {
         regionsOnRemovable ?: false,
         zoomButtons ?: false,
         offlineMode ?: false,
+        mapType?.let { MapType.fromKey(it) } ?: MapType.Default,
+        mapDetails.entries
+            .mapNotNull { (key, on) ->
+                MapDetail.fromKey(key)?.takeIf { it != MapDetail.StreetPhotos && on != it.onByDefault }?.let {
+                    it to
+                        on
+                }
+            }.toMap(),
     )
 }

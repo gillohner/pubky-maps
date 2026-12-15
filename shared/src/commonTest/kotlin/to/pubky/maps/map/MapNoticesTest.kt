@@ -118,9 +118,15 @@ class MapNoticesTest {
     fun aFailureIsSaidWhereItHappens() {
         val all = ServicePart.entries.toSet()
         // Search in its results, routing in the route sheet, departures on the stop's page.
-        assertEquals(setOf(ServicePart.Homeserver, ServicePart.Pinakes, ServicePart.StreetPhotos), partsOnTheChip(all))
+        assertEquals(
+            setOf(ServicePart.Homeserver, ServicePart.Pinakes, ServicePart.StreetPhotos, ServicePart.MapLayers),
+            partsOnTheChip(all),
+        )
         // Open results that say Pubky places do not answer.
-        assertEquals(setOf(ServicePart.Homeserver, ServicePart.StreetPhotos), partsOnTheChip(all, resultsSayPubkyPlaces = true))
+        assertEquals(
+            setOf(ServicePart.Homeserver, ServicePart.StreetPhotos, ServicePart.MapLayers),
+            partsOnTheChip(all, resultsSayPubkyPlaces = true),
+        )
         assertEquals(emptySet(), partsOnTheChip(setOf(ServicePart.Search, ServicePart.Routing, ServicePart.Departures)))
     }
 

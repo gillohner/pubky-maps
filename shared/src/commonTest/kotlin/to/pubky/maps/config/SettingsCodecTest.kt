@@ -20,6 +20,9 @@ class SettingsCodecTest {
             .withOpenIn(OpenInApp.Waze, false)
             .copy(followLocalRules = false, voiceGuidance = false, streetPhotosLayer = true, theme = ThemeChoice.Dark, typedPosts = true)
             .copy(regionsWifiOnly = false, regionsOnRemovable = true)
+            .copy(mapType = MapType.Satellite)
+            .withDetail(MapDetail.Hiking, true)
+            .withDetail(MapDetail.PubkyPlaces, false)
 
     private fun assertAdded(result: AppSettings.AddServerResult) = (result as AppSettings.AddServerResult.Added).settings
 

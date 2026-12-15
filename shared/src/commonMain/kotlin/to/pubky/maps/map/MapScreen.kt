@@ -988,13 +988,15 @@ private fun BottomControls(
                 }
                 buttons.layers?.let { layers ->
                     FadingControl(shown.buttons) {
-                        // Tinted while a layer is on, as the voice switch is while it speaks.
+                        // Tinted while the map is not as it starts (another map type, a layer that is off by
+                        // default switched on), as the voice switch is while it speaks; TalkBack names them.
+                        val changed = layers.choice.changedFromDefault
                         MapButton(
                             icon = AppIcons.Layers,
                             contentDescription = "Map layers",
                             onClick = buttons.onOpenLayers,
-                            tinted = layers.streetPhotos,
-                            stateDescription = if (layers.streetPhotos) "Street-level photos on" else null,
+                            tinted = changed != null,
+                            stateDescription = changed,
                             enabled = riding,
                         )
                     }

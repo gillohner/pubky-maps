@@ -30,6 +30,8 @@ class PlaceServices(
     val styleIcons: StyleIcons? = null,
     val streetPhotos: StreetPhotosController? = null,
     val streetPhotoLayer: StreetPhotoLayer? = null,
+    /** The Layers panel's tile layers (Terrain, Satellite, the overlays), each from the first server of its list that answers. */
+    val tileLayers: to.pubky.maps.map.TileLayers? = null,
     val departures: DeparturesController? = null,
     /** Typed posts (experimental) of the open place and the app index; they ask nothing while their switch is off. */
     val typed: to.pubky.maps.typed.TypedServices? = null,

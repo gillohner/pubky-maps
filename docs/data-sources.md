@@ -17,6 +17,14 @@ The app uses only public sources that need no key. Each one is credited where it
   timetable on [opentransportdata.swiss](https://opentransportdata.swiss), credited under a stop's
   departures.
 - Street-level photos: Panoramax (CC BY-SA 4.0, Etalab 2.0), credited under each photo.
+- The Layers panel's tiles, each credited in Map data while drawn: elevation for Terrain from
+  [AWS Terrain Tiles](https://registry.opendata.aws/terrain-tiles/) (Mapzen and its
+  [sources](https://github.com/tilezen/joerd/blob/master/docs/attribution.md)), then
+  [Mapterhorn](https://mapterhorn.com/attribution); Satellite imagery from
+  [Sentinel-2 cloudless 2016](https://s2maps.eu) by EOX IT Services (CC BY 4.0, modified Copernicus
+  Sentinel data 2016 and 2017); Transit from [OpenRailwayMap](https://www.openrailwaymap.org)
+  (CC BY-SA 2.0, OpenStreetMap data); Cycling and Hiking from
+  [Waymarked Trails](https://waymarkedtrails.org) (OpenStreetMap data).
 - Pubky data: Pinakes (place cards with their own credits) and Nexus (Tags, Posts, counts).
 - Icons: [Material icons](https://github.com/google/material-design-icons) (Apache-2.0).
 

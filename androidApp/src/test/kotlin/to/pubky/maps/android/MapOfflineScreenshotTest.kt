@@ -30,6 +30,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import to.pubky.maps.config.MapLayerChoice
 import to.pubky.maps.config.ServerDefaults
 import to.pubky.maps.map.MapControlsUi
 import to.pubky.maps.map.MapLayersUi
@@ -80,7 +81,7 @@ class MapOfflineScreenshotTest {
         onOpenSettings = {},
         search = MapSearch(SearchState(), recents = emptyList(), userLocation = null, actions = SearchActions()),
         layers =
-            MapLayersUi(streetPhotos = false, onStreetPhotosChange = {}, offlineMode = offlineMode, onOfflineModeChange = {
+            MapLayersUi(MapLayerChoice.atStart(usable = false), offlineMode = offlineMode, onOfflineModeChange = {
                 calls +=
                     "mode $it"
             }),
