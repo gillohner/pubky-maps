@@ -7,7 +7,9 @@ covers Synonym's homeservers, Pkarr relays and sign-in relay; in the `openfreema
 blocks tiles.openfreemap.org, the first map style. This script first waits until the phone's network
 has stayed up for a while (NETWORK_SETTLE_S; the log says how long that took, how many checks missed and
 the phone's Wi-Fi state, which a failed wait names too) and checks from inside the phone that the block
-works, then:
+works (with `--boot-again-without-network`, a wait that fails instead writes `network=missing` to the
+step's outputs and ends the run without a failure, so the workflow runs the case once more on a new
+boot), then:
 
 - seeds a signed-in account (debug builds read files/ci-fixture.json): a stored session made by
   core/examples/offline_session_fixture.rs, a cached profile name, two tags and a saved place;
@@ -24,9 +26,10 @@ works, then:
   once more and runs the job: at once (Android restarts the crashed job service itself, on some
   runs) or for the run's guard job, which schedules the outbox job anew (on the others).
 
-Usage: synonym-blocked.py <apk> <session fixture json> <synonym|openfreemap> <out dir>
+Usage: synonym-blocked.py <apk> <session fixture json> <synonym|openfreemap> <out dir> [--boot-again-without-network]
 """
 import json
+import os
 import re
 import sys
 import time
@@ -152,6 +155,33 @@ def wifi_state(status):
     return "; ".join(said or lines[:1]) or "cmd wifi status said nothing"
 
 
+# What a run with `--boot-again-without-network` writes to its step's outputs ($GITHUB_OUTPUT) when the
+# phone had no network: android.yml then runs the case once more on a new boot.
+BOOT_AGAIN = "network=missing"
+
+
+def boot_again_output(args, environ):
+    """The step's output file ($GITHUB_OUTPUT) when `args` (the script's arguments after the out
+    directory) ask for a new boot on a boot without network, else None: that boot fails."""
+    return (environ.get("GITHUB_OUTPUT") or None) if "--boot-again-without-network" in args else None
+
+
+def without_network(dev, problem, output):
+    """Ends a run whose phone had no network (`problem`, the wait's message). With `output` (the step's
+    $GITHUB_OUTPUT file, given when the workflow boots the emulator again for the case), saves the boot's
+    log, writes BOOT_AGAIN there and warns, and the run ends without a failure. Else `dev.fail(problem)`.
+
+    Such a boot proves nothing and a new one has the network: in run 49628998510 the phone's DNS server
+    (10.0.2.3) refused every query of the first boot for 120 s, none of them reached dnsmasq, and the
+    next boot of the same job, with the same dnsmasq and emulator, resolved within seconds."""
+    if not output:
+        dev.fail(problem)
+    dev.save_logcat()
+    with open(output, "a") as outputs:
+        outputs.write(BOOT_AGAIN + "\n")
+    print(f"::warning::{problem}; the case runs once more on a new boot", flush=True)
+
+
 def main():
     apk, fixture_file, case, out = sys.argv[1], Path(sys.argv[2]), sys.argv[3], sys.argv[4]
     dev = Device(out)
@@ -166,8 +196,10 @@ def main():
     except Exception as e:  # The state only adds to the log: a failing adb must not hide the wait's problem.
         wifi = f"cmd wifi status failed: {e}"
     if network.problem:
-        dev.fail(f"{network.problem}, missed checks: {network.misses} (Wi-Fi: {wifi}): "
-                 "no network, the test would prove nothing")
+        problem = (f"{network.problem}, missed checks: {network.misses} (Wi-Fi: {wifi}): "
+                   "no network, the test would prove nothing")
+        without_network(dev, problem, boot_again_output(sys.argv[5:], os.environ))
+        return
     log(f"the phone's network is up: {', '.join(allowed)} kept resolving for {NETWORK_SETTLE_S} s, "
         f"after a wait of {network.seconds:.1f} s, missed checks: {network.misses} (Wi-Fi: {wifi})")
     for host in blocked:

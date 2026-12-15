@@ -340,6 +340,7 @@ jobs:
       - name: block Synonym hosts
         run: bash scripts/ci/block-hosts.sh start "$RUNNER_TEMP/dns" $SYNONYM_DOMAINS
       - name: Synonym blocked
+        id: synonym
         uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
         with:
           api-level: ${{ env.API_LEVEL }}
@@ -350,13 +351,30 @@ jobs:
           ram-size: 4096M
           emulator-options: -no-snapshot-save -dns-server 127.0.0.2 ${{ env.EMULATOR_OPTIONS }}
           disable-animations: true
-          script: python3 -I scripts/ci/synonym-blocked.py apk/androidApp-direct-debug.apk "$RUNNER_TEMP/session.json" synonym /tmp/blocked/synonym
+          script: python3 -I scripts/ci/synonym-blocked.py apk/androidApp-direct-debug.apk "$RUNNER_TEMP/session.json" synonym /tmp/blocked/synonym --boot-again-without-network
+      # A boot whose phone got no network proves nothing (its emulator once passed no DNS query on to
+      # dnsmasq, run 49628998510): the step ends with the output network=missing and the case runs once
+      # more on a new boot, which must pass.
+      - name: Synonym blocked, on a new boot
+        if: ${{ !cancelled() && steps.synonym.outputs.network == 'missing' }}
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
+        with:
+          api-level: ${{ env.API_LEVEL }}
+          target: ${{ env.TARGET }}
+          arch: x86_64
+          profile: ${{ env.PROFILE }}
+          force-avd-creation: false
+          ram-size: 4096M
+          emulator-options: -no-snapshot-save -dns-server 127.0.0.2 ${{ env.EMULATOR_OPTIONS }}
+          disable-animations: true
+          script: python3 -I scripts/ci/synonym-blocked.py apk/androidApp-direct-debug.apk "$RUNNER_TEMP/session.json" synonym /tmp/blocked/synonym-new-boot
       - name: block Synonym hosts and the first map style
         if: always()
         run: |
           bash scripts/ci/block-hosts.sh stop "$RUNNER_TEMP/dns"
           bash scripts/ci/block-hosts.sh start "$RUNNER_TEMP/dns" $SYNONYM_DOMAINS tiles.openfreemap.org
       - name: Synonym and OpenFreeMap blocked
+        id: openfreemap
         if: always()
         uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
         with:
@@ -368,7 +386,20 @@ jobs:
           ram-size: 4096M
           emulator-options: -no-snapshot-save -dns-server 127.0.0.2 ${{ env.EMULATOR_OPTIONS }}
           disable-animations: true
-          script: python3 -I scripts/ci/synonym-blocked.py apk/androidApp-direct-debug.apk "$RUNNER_TEMP/session.json" openfreemap /tmp/blocked/openfreemap
+          script: python3 -I scripts/ci/synonym-blocked.py apk/androidApp-direct-debug.apk "$RUNNER_TEMP/session.json" openfreemap /tmp/blocked/openfreemap --boot-again-without-network
+      - name: Synonym and OpenFreeMap blocked, on a new boot
+        if: ${{ !cancelled() && steps.openfreemap.outputs.network == 'missing' }}
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
+        with:
+          api-level: ${{ env.API_LEVEL }}
+          target: ${{ env.TARGET }}
+          arch: x86_64
+          profile: ${{ env.PROFILE }}
+          force-avd-creation: false
+          ram-size: 4096M
+          emulator-options: -no-snapshot-save -dns-server 127.0.0.2 ${{ env.EMULATOR_OPTIONS }}
+          disable-animations: true
+          script: python3 -I scripts/ci/synonym-blocked.py apk/androidApp-direct-debug.apk "$RUNNER_TEMP/session.json" openfreemap /tmp/blocked/openfreemap-new-boot
       - if: always()
         run: |
           bash scripts/ci/block-hosts.sh stop "$RUNNER_TEMP/dns"

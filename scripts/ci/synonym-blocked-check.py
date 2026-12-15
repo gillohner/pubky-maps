@@ -14,8 +14,12 @@ CI: android.yml, build job.
 
 Usage: synonym-blocked-check.py
 """
+import contextlib
 import importlib.util
+import io
+import re
 import sys
+import tempfile
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -221,8 +225,81 @@ SOME = ET.fromstring('<hierarchy><node text="Some services can\'t be reached" bo
 expect(blocked.notice_chip(list(SOME.iter("node"))).get("text"), "Some services can't be reached", "several parts")
 expect(blocked.notice_chip(nodes[2:]), None, "no notice")
 
+
+# A boot without a network (run 49628998510): with the step's output file the run saves the boot's log,
+# writes network=missing there (after what the step wrote before) and warns instead of failing; without
+# one it fails as before.
+class Failed(Exception):
+    pass
+
+
+class NoNetworkPhone:
+    def __init__(self):
+        self.failed = None
+        self.saved = 0
+
+    def fail(self, msg):
+        self.failed = msg
+        raise Failed(msg)
+
+    def save_logcat(self):
+        self.saved += 1
+
+
+PROBLEM = "tiles.versatiles.org does not resolve on the phone after 120 s, missed checks: 61"
+with tempfile.TemporaryDirectory() as tmp:
+    output = Path(tmp) / "github-output"
+    output.write_text("earlier=1\n")
+    phone = NoNetworkPhone()
+    printed = io.StringIO()
+    with contextlib.redirect_stdout(printed):
+        blocked.without_network(phone, PROBLEM, str(output))
+    expect(output.read_text(), "earlier=1\nnetwork=missing\n", "the step's outputs after a boot without network")
+    expect((phone.failed, phone.saved), (None, 1), "a boot without network, to be booted again: failed, logs saved")
+    expect(printed.getvalue(), f"::warning::{PROBLEM}; the case runs once more on a new boot\n", "the warning")
+phone = NoNetworkPhone()
+try:
+    blocked.without_network(phone, PROBLEM, None)
+except Failed:
+    pass
+expect(phone.failed, PROBLEM, "a boot without network and no new boot to come fails")
+# Where the run writes network=missing: the step's output file, only when the step asked for a new boot.
+FLAG = "--boot-again-without-network"
+expect(blocked.boot_again_output([FLAG], {"GITHUB_OUTPUT": "/o"}), "/o", "the flag, in a workflow step")
+expect(blocked.boot_again_output([], {"GITHUB_OUTPUT": "/o"}), None, "no flag: the boot must pass")
+expect(blocked.boot_again_output([FLAG], {}), None, "the flag outside a workflow (no GITHUB_OUTPUT)")
+
+# android.yml: each case runs first with --boot-again-without-network under an id, then on a new boot
+# only when that step's output says network=missing, without the flag (that boot must pass) and into its
+# own out directory; no other step runs the script.
+WORKFLOW = (HERE.parent.parent / ".github/workflows/android.yml").read_text()
+job = re.split(r"\n  [a-z-]+:\n", WORKFLOW.split("\n  synonym-blocked:\n", 1)[1], maxsplit=1)[0]
+steps = [step for step in job.split("\n      - ") if "synonym-blocked.py" in step]
+
+
+def field(step, name):
+    found = re.search(rf"^\s*{name}: (.*)$", step, re.M)
+    return found.group(1).strip() if found else None
+
+
+key, value = blocked.BOOT_AGAIN.split("=")
+# main() ends a run without network through without_network, with the output file from its arguments.
+MAIN = (HERE / "synonym-blocked.py").read_text().split("\ndef main():\n", 1)[1]
+expect("        without_network(dev, problem, boot_again_output(sys.argv[5:], os.environ))\n        return\n" in MAIN,
+       True, "main() hands a wait without network to without_network and ends there")
+cases = [field(step, "script").split()[5] for step in steps]
+expect(cases, ["synonym", "synonym", "openfreemap", "openfreemap"], "the steps that run synonym-blocked.py, by case")
+for first, again in zip(steps[::2], steps[1::2]):
+    first_script, again_script = field(first, "script"), field(again, "script")
+    expect(first_script.endswith(" --boot-again-without-network"), True, f"first boot asks for a new boot: {first_script}")
+    expect(field(again, "if"), f"${{{{ !cancelled() && steps.{field(first, 'id')}.outputs.{key} == '{value}' }}}}",
+           f"the new boot runs on the first boot's {blocked.BOOT_AGAIN}")
+    expect("--boot-again-without-network" in again_script, False, f"the new boot must pass: {again_script}")
+    expect(again_script.split()[6] != first_script.split()[6], True, f"the new boot writes into the first's out directory: {again_script}")
+
 if failures:
     print("FAIL synonym-blocked.py:\n  " + "\n  ".join(failures))
     sys.exit(1)
 print("synonym-blocked.py waits for a network that stays up, says how long it took, names the Wi-Fi state, "
-      "reads the job states as Android 15 writes them, and finds the notice chip")
+      "reads the job states as Android 15 writes them, finds the notice chip, and on a boot without network "
+      "has android.yml run the case on a new boot")
