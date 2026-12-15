@@ -188,7 +188,7 @@ class FrameTimingBenchmark {
                 waitFor(LAYERS_TITLE, "the Map layers panel did not open")
                 settle(PANEL_SETTLE_MS)
                 repeat(2) {
-                    waitFor(STREET_PHOTOS, "the Map layers panel has no street-level photos").click()
+                    waitFor(STREET_PHOTOS, "the Map layers panel has no Street view").click()
                     settle(PANEL_SETTLE_MS)
                 }
                 device.pressBack()
@@ -196,6 +196,50 @@ class FrameTimingBenchmark {
                 settle(PANEL_SETTLE_MS)
             }
         }
+
+    /**
+     * Street view from a place's photo: the place's page scrolled to its street-level photos, the first
+     * opened in street view (a 360° photo), turned by drags both ways and zoomed by a pinch, a step to
+     * the next photo along its sequence and a turn there, back to the page and the map.
+     */
+    @Test
+    fun streetView() =
+        measure(Servers.PLACES) {
+            openPlaceLink()
+            dragSheet(SHEET_HANDLE, up = true)
+            dragSheet(SHEET_HANDLE, up = true)
+            var photo = device.findObject(STREET_PHOTO)
+            repeat(STREET_SCROLLS) {
+                if (photo != null) return@repeat
+                swipeList(up = true)
+                photo = device.findObject(STREET_PHOTO)
+            }
+            checkNotNull(photo) { "the place page has no street-level photo" }.click()
+            waitFor(REPORT, "the photo did not open street view")
+            settle(STREET_SETTLE_MS)
+            repeat(STREET_TURNS) { turn(towardsStart = it % 2 == 0) }
+            val stage = waitFor(STREET_STAGE, "street view does not name its view")
+            stage.pinchOpen(PINCH_PERCENT)
+            settle(SWIPE_SETTLE_MS)
+            stage.pinchClose(PINCH_PERCENT)
+            settle(SWIPE_SETTLE_MS)
+            waitFor(NEXT_PHOTO, "street view has no arrow to the next photo").click()
+            settle(STREET_SETTLE_MS)
+            repeat(STREET_TURNS / 2) { turn(towardsStart = it % 2 == 0) }
+            device.pressBack()
+            waitForLabel(PLACE_NAME, "Back from street view did not return to the place", LONG_WAIT_MS)
+            device.pressBack()
+            waitFor(MY_LOCATION, "Back from the place did not return to the map")
+        }
+
+    /** One drag across the upper half of street view's photo, three fifths of its width: a turn. */
+    private fun MacrobenchmarkScope.turn(towardsStart: Boolean) {
+        val y = device.displayHeight / 3
+        val from = device.displayWidth * (if (towardsStart) 4 else 1) / 5
+        val to = device.displayWidth * (if (towardsStart) 1 else 4) / 5
+        device.swipe(from, y, to, y, SWIPE_STEPS)
+        settle(SWIPE_SETTLE_MS)
+    }
 
     /**
      * Measures [path] from the idle map, drawn at Zürich with the server lists [servers]; with
@@ -397,7 +441,17 @@ class FrameTimingBenchmark {
         /** The round Layers button, the panel's title, and the street-level photo layer's switch in it. */
         val LAYERS_BUTTON: BySelector = By.desc("Map layers")
         val LAYERS_TITLE: BySelector = By.text("Map layers")
-        val STREET_PHOTOS: BySelector = By.text("Street-level photos")
+        val STREET_PHOTOS: BySelector = By.text("Street view")
+
+        /** The place's first street-level photo (the recorded Panoramax answer), street view's Report, its view and its next step. */
+        val STREET_PHOTO: BySelector = By.desc("Street-level photo by Koreller taken Jul 2025")
+        val REPORT: BySelector = By.desc("Report")
+        val STREET_STAGE: BySelector = By.descStartsWith("Street view, ")
+        val NEXT_PHOTO: BySelector = By.descStartsWith("Next photo, ")
+        const val STREET_SCROLLS = 6
+        const val STREET_TURNS = 4
+        const val STREET_SETTLE_MS = 1_500L
+        const val PINCH_PERCENT = 0.5f
 
         val LOCATION_PERMISSIONS =
             listOf("android.permission.ACCESS_FINE_LOCATION", "android.permission.ACCESS_COARSE_LOCATION")

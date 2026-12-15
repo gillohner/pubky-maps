@@ -230,8 +230,9 @@ and in the list, a badge and a row each opening their place, crowded badges givi
 
 Against recorded Pinakes and Nexus answers and a fixture Valhalla: the place page, route planning
 (the route panel's ends, the Walk tab, the swap, the steps on the raised sheet, a step on the map,
-Back to the place), a dropped pin, Start here, Your location in the search for the start, and
-guidance with rerouting as the GPS moves. The place
+Back to the place), street view from the place's first photo (its Report, its arrow to the next
+photo, a step that asks for the photo after it ahead, Back to the page), a dropped pin, Start here,
+Your location in the search for the start, and guidance with rerouting as the GPS moves. The place
 sheet is found by its handle ("Drag handle"); its stop is told by what it shows, as uiautomator
 does not read a state description: More only over the lowest stop, my location riding on it only
 under the top. A slow drag from half to the lowest stop leaves the map above the sheet where it was
@@ -439,7 +440,8 @@ times on the API 35 emulator, with animations on:
 | `routePlan` | Directions to a place (the route panel slides in, the route takes the sheet), each mode's tab, the sheet dragged up to the steps, Start, 10 s of guidance along a moving GPS, End |
 | `settingsLists` | Settings, a scroll down and up, Offline maps, back twice |
 | `notices` | No Pinakes answers, so the map's notice chip says "Can't reach Pubky places"; twice a tap on it opens the list of missing parts, Try again, Back; then a swipe puts the chip away |
-| `layersPanel` | Opens the Map layers panel from its round button, switches street-level photos on and off, closes it by Back; three times |
+| `layersPanel` | Opens the Map layers panel from its round button, switches Street view on and off, closes it by Back; three times |
+| `streetView` | Opens a place's first street-level photo in street view (a 360° photo), turns it by four drags, pinches in and out, steps to the next photo, turns twice there, Back to the place and the map |
 
 - **The build** is `benchmarkRelease`, which the `androidx.baselineprofile` plugin makes from the
   release build: shrunk by R8, not debuggable, profileable, with the committed Baseline Profile

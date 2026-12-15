@@ -92,6 +92,36 @@ New tiles of a layer fade in over 300 ms on the map (MapLibre's raster fade); wi
 removed they show at once. The panel has 10 tap targets besides its handle: 2 before (Offline mode,
 Street-level photos), now Offline mode, 3 map types and 6 details, counted by `MapLayersTest`.
 
+### Street view
+
+Built, an owner ask after the slices ([Street view](../features/street-level-photos.md#street-view)):
+a walk through Panoramax' photos in the app, opened from a place's photo or a tap on the blue
+coverage of the Layers detail **Street view**. A full-screen page on the dark `MapColors.PhotoStage`,
+nothing over the photo but what walking needs:
+
+| Part | Where | Look |
+| --- | --- | --- |
+| Back | Top start, 16 in | The map's 48 round button |
+| Arrows | On the road: 7 tenths down the room above the bottom row, at their direction across the view; out of view at the edge of their side (8 % in); behind a row 56 under | 48 circles, 60 % black with a 1.5 white edge, a white `Navigation` arrow turned the way the step lies; `primary` while its step loads |
+| Minimap | Bottom start, 16 in | 112 square, corner `large`, the map's style north up at zoom 17, a `primary` cone at 35 % and a dot with a white ring |
+| Card | Beside the minimap, at most 360 wide | `MapSurfaces.control`, corner `large`: the author in `titleSmall`, the month (and "360° photo") in `bodySmall`, the licence as a 48 high link in `labelLarge` `primary`, a flag **Report** button at its end |
+| A failed step | Beside Back | A chip in `surfaceContainerHighest`, "Couldn't reach Panoramax" with **Try again** |
+
+| Transition | Motion |
+| --- | --- |
+| A step | The new photo fades in (effects); the old fades out (effects) as it grows to 1.08 (spatial): the walk forward |
+| The minimap after a step | The camera eases to the new point (`Motion.cameraToPlace`) |
+| An arrow tapped | Its circle turns `primary` until the photo is there |
+| A failed step's chip | In: effects; out: effects fast |
+
+With animations removed a step shows on the next frame and the minimap jumps. TalkBack: the photo is
+one stop ("Street view, photo by Koreller, Jul 2025, looking north-east"), a polite live region with
+the actions Turn left and Turn right; each arrow names its step, its distance and its side ("Next
+photo, 6 m ahead"); the minimap is left out, the photo saying the direction. Tap targets: Back, one
+per step (2 to 6) and the licence and Report: 6 with three steps (`StreetViewerTest`), against 7 in
+the one-photo viewer before (Back, the licence, Open in Panoramax and four photos), which could not
+walk.
+
 ### Landscape and tablets
 
 | Screen | Layout |
@@ -525,6 +555,7 @@ Baseline on CI's emulator (API 35, software GPU), three runs of one commit befor
 | `settingsLists` | Settings, scroll, Offline maps, Back, Back | 6 | 32.1 / 124.8 / 235.5, recorded again in slice 6 (see below) | 15.8 / 22.7 |
 | `notices` | Before slice 7: a search no server answers on the map ("Search is offline"), then leaving search; twice. Since slice 7: no Pinakes answers ("Can't reach Pubky places"); twice the chip's list, Try again, Back; then a swipe puts the chip away. The baseline is the old path's | 7 | 113.5 / 200.5 / 265.4 | 39.3 / 56.1 |
 | `layersPanel` | Open Map layers, switch street-level photos on and off, Back; three times | Layers | none: one run on the old panel gave 122.1 / 159.2 / 273.1 (700 frames), the new panel 114.9 / 147.1 / 247.8 (738 frames); reported, not gated | |
+| `streetView` | A place's photo opened in street view, four turns, a pinch, a step, two turns, Back twice | Street view | new with street view: the viewer before could not walk (see the pull request) | |
 
 `settingsLists`' first baseline (28.9 / 130.0 / 231.2, spread 7.6 / 78.8) predated the region list
 on Offline maps. Slice 6 recorded it again, not from one commit but from three runs of three main

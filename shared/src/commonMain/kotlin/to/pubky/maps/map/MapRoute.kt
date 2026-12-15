@@ -121,6 +121,7 @@ import to.pubky.maps.place.PlaceSheet
 import to.pubky.maps.place.PlaceSource
 import to.pubky.maps.place.PlaceWriteActions
 import to.pubky.maps.place.StreetPhotoLayerState
+import to.pubky.maps.place.StreetViewStart
 import to.pubky.maps.place.TransitStop
 import to.pubky.maps.place.inTransportApiArea
 import to.pubky.maps.place.isTransitStop
@@ -244,8 +245,8 @@ fun MapRoute(
     typedPostsGrant: TypedPostsGrant = TypedPostsGrant.Unknown,
     /** Opens a note to OpenStreetMap about a place; null where notes are not available. */
     onReportProblem: ((NoteTarget) -> Unit)? = null,
-    /** Opens a place's street-level photo (its id) in the photo viewer, the place's point first. */
-    onOpenStreetPhoto: (GeoPoint, String) -> Unit = { _, _ -> },
+    /** Opens street view: at a place's photo facing the place, or where the map's coverage was tapped. */
+    onOpenStreetView: (StreetViewStart) -> Unit = {},
     /** Offline maps: the map shows the area picker while they ask for one; null where there are none. */
     offline: OfflineMaps? = null,
     /** Shows the offline maps once a download started from the picker. */
@@ -406,6 +407,10 @@ fun MapRoute(
         if (streetPhotosLayer) photoLayer?.show(panoramaxServers) else photoLayer?.hide()
     }
     val photoTiles by rememberUpdatedState((photoLayerState as? StreetPhotoLayerState.Shown)?.tiles)
+    // Street view's minimap draws the style the map draws.
+    val walk = places?.streetWalk
+    SideEffect { walk?.mapStyle = fallback.current?.url }
+    val openStreetView by rememberUpdatedState(onOpenStreetView)
     // The map type's tiles and the overlays, each from the first server of its list that answers.
     val tileLayers = places?.tileLayers
     val tileStates =
@@ -929,7 +934,7 @@ fun MapRoute(
                 startDirections,
                 directionsUi,
                 onReportProblem,
-                onOpenStreetPhoto,
+                onOpenStreetView,
                 typedPosts,
                 typedPostsGrant,
                 opening = linkedPlace.opening,
@@ -1256,7 +1261,15 @@ fun MapRoute(
                                     if (places != null && !guiding) {
                                         // Read now: the highlights the map is about to draw count as drawn.
                                         val highlighted = poiTiles.split(pubkyPlaces).highlights
+                                        val coverage = photoTiles != null
                                         scope.launch {
+                                            // A tap on street view's coverage opens street view there, before a place under it.
+                                            if (coverage) {
+                                                mapState
+                                                    .streetViewAt(
+                                                        event.screenOffset,
+                                                    )?.let { return@launch openStreetView(it) }
+                                            }
                                             // A tap where there is no place takes the controls away (or brings them back).
                                             val place = mapState.tappedAt(event.screenOffset, highlighted)
                                             if (place != null) openTapped(place) else chrome.onEmptyMapTap()
@@ -1578,7 +1591,7 @@ private fun rememberPlacePage(
     startDirections: StartDirections?,
     directions: DirectionsUi?,
     onReportProblem: ((NoteTarget) -> Unit)?,
-    onOpenStreetPhoto: (GeoPoint, String) -> Unit,
+    onOpenStreetView: (StreetViewStart) -> Unit,
     typedPosts: Boolean,
     typedPostsGrant: TypedPostsGrant,
     opening: Boolean,
@@ -1682,7 +1695,7 @@ private fun rememberPlacePage(
             onReportProblem = page.noteTarget?.let { target -> onReportProblem?.let { open -> { open(target) } } },
             routeStart = routeStartChoice(places.directions.takeIf { startDirections != null }, chosenStart, page),
             streetPhotos = streetPhotos?.takeIf { it.point == page.streetPhotoPoint }?.photos.orEmpty(),
-            onOpenStreetPhoto = { photo -> streetPhotos?.point?.let { onOpenStreetPhoto(it, photo.id) } },
+            onOpenStreetPhoto = { photo -> onOpenStreetView(StreetViewStart.AtPhoto(photo, streetPhotos?.point)) },
             departures = departures?.takeIf { it.stop == page.departureStop },
             typed = typedUi,
         )

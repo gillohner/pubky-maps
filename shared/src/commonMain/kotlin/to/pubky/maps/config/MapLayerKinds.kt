@@ -50,8 +50,8 @@ enum class MapDetail(
     /** The user's own bookmarked places, from the phone. */
     Bookmarks("bookmarks", "Bookmarks", onByDefault = true, service = null, needsConnection = false),
 
-    /** Where Panoramax has photos of the streets (its own server list, Panoramax). */
-    StreetPhotos("street_photos", "Street-level photos", onByDefault = false, service = Service.Panoramax, needsConnection = true),
+    /** Street view: where Panoramax has photos of the streets, a tap opening them (its own server list, Panoramax). */
+    StreetPhotos("street_photos", "Street view", onByDefault = false, service = Service.Panoramax, needsConnection = true),
 
     /** Railways, trams, subways and their stations (OpenRailwayMap). */
     Transit("transit", "Transit", onByDefault = false, service = Service.Transit, needsConnection = true),

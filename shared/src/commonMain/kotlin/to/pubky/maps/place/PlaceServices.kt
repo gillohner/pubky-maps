@@ -30,6 +30,8 @@ class PlaceServices(
     val styleIcons: StyleIcons? = null,
     val streetPhotos: StreetPhotosController? = null,
     val streetPhotoLayer: StreetPhotoLayer? = null,
+    /** Street view's walk through Panoramax' photos. */
+    val streetWalk: StreetWalk? = null,
     /** The Layers panel's tile layers (Terrain, Satellite, the overlays), each from the first server of its list that answers. */
     val tileLayers: to.pubky.maps.map.TileLayers? = null,
     val departures: DeparturesController? = null,

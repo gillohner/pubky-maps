@@ -63,6 +63,12 @@ class StreetPhotosTest {
                 panorama = true,
                 point = GeoPoint(47.218295565, -1.553600284),
                 heading = 250.0,
+                sequence = "92c4b6d9-3c64-437c-bc09-b031c94612de",
+                links =
+                    listOf(
+                        StreetLink("9d541ac4-36f4-4ada-aeb9-89416d46ae23", GeoPoint(47.218293306, -1.553493674), StreetLinkKind.Previous),
+                        StreetLink("aae716c7-1c2c-4cca-b8cf-cdd068885cd6", GeoPoint(47.218263711, -1.553712429), StreetLinkKind.Next),
+                    ),
             ),
             first,
         )

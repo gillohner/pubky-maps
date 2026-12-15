@@ -322,15 +322,28 @@ wait_for "Street-level photo by Koreller taken Jul 2025" 5 > /dev/null || fail "
 wait_for "Photos: Panoramax, CC BY-SA 4.0" 5 > /dev/null || fail "no CC BY-SA licence under the street-level photos"
 screenshot place-street-photos
 check_alive "street-level photos"
-# A photo opens in the app's viewer (the place's photos known already: Panoramax not asked again),
-# with its credits, Open in Panoramax and the place's other photos; Back returns to the place page.
+# A photo opens street view at it (the place's photo known already: not asked again), with its
+# credits, Report and an arrow for each step; the next photo of its sequence (asked ahead, from the
+# recorded answer) is one tap away, and the step asks for the photo after it ahead. Back returns to
+# the place page.
 xy=$(wait_for "Street-level photo by Koreller taken Jul 2025" 5) || fail "no street-level photo to tap"
-tap_to "$xy" "Street-level photo by Koreller taken Jul 2025" "Open in Panoramax" 10 > /dev/null ||
-    fail "the street-level photo did not open in the viewer"
-wait_for "1 of 4" 5 > /dev/null || fail "the viewer does not count the place's photos"
-wait_for "Photo 2 of 4, street-level photo by immergis taken Apr 2026" 5 > /dev/null || fail "no other photos to switch to in the viewer"
-screenshot street-photo-viewer
-check_alive "street-level photo viewer"
+tap_to "$xy" "Street-level photo by Koreller taken Jul 2025" "Report" 10 > /dev/null ||
+    fail "the street-level photo did not open street view"
+wait_for_desc_start "Street view, photo by Koreller, Jul 2025, looking " 5 > /dev/null || fail "street view does not name the photo and its direction"
+xy=$(wait_for_desc_start "Next photo, " 10) || fail "street view has no arrow to the next photo"
+screenshot street-view
+check_alive "street view"
+adb shell input tap $xy
+# The step shows the next photo, which has its own next photo ahead (0ea6104a… in the recorded answer).
+stepped=""
+for _ in 1 2 3 4 5 6; do
+    if grep -q '"ids": "0ea6104a-e45d-4f2c-bf92-9b08e7f90ac2"' "$log"; then stepped=1; break; fi
+    sleep 2
+done
+[ -n "$stepped" ] || fail "a step in street view did not show the next photo (no photo after it asked ahead)"
+wait_for_desc_start "Previous photo, " 5 > /dev/null || fail "after a step street view has no arrow back"
+screenshot street-view-step
+check_alive "street view step"
 adb shell input keyevent KEYCODE_BACK
 # The map is drawn anew under the page: wait for the page (at its photos or its top) to be back.
 back=""
@@ -343,10 +356,10 @@ for _ in 1 2 3 4 5 6; do
     fi
     sleep 2
 done
-[ -n "$back" ] || fail "Back from the photo viewer did not return to the place page"
+[ -n "$back" ] || fail "Back from street view did not return to the place page"
 sleep 1
 dump=$(dump_ui viewer-gone) || exit 1
-centre_of "$dump" "Open in Panoramax" > /dev/null && fail "the photo viewer is still open after Back"
+centre_of "$dump" "Report" > /dev/null && fail "street view is still open after Back"
 
 adb shell input keyevent KEYCODE_BACK
 sleep 2
@@ -548,8 +561,13 @@ assert all(l["ua"].startswith("PubkyMaps/") for l in lines if l["path"].startswi
 # Street-level photos: Panoramax asked once for the Schober, for the card's point, with the app's
 # User-Agent (the link opened again shows the kept answer); the dropped pin's point asked of no
 # server; the thumbnails and the viewer's larger copy loaded. The tram stop's page asks for its own.
-photos = [l for l in lines if l["path"] == "/api/search"]
-assert all(l["ua"].startswith("PubkyMaps/") for l in photos), photos
+searches = [l for l in lines if l["path"] == "/api/search"]
+assert all(l["ua"].startswith("PubkyMaps/") for l in searches), searches
+# Street view asks photos by id and the photos around one (its junctions); the page asks by place.
+photos = [l for l in searches if "place_position" in l]
+walk = [l for l in searches if "place_position" not in l]
+assert walk and all(("ids" in l) or ("bbox" in l) for l in walk), walk
+assert any("bbox" in l for l in walk), walk
 assert photos[0]["place_position"] == "8.5418241,47.3708689", photos[0]
 assert [l["place_position"] for l in photos] in (["8.5418241,47.3708689"], ["8.5418241,47.3708689", "8.53951,47.37717"]), photos
 assert any(l["path"].startswith("/panoramax/thumb/") for l in lines), paths
