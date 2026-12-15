@@ -162,6 +162,8 @@ describes every name and the rules for changing the format
   "built": "2026-12-13T21:40:00Z",
   "sources": {
     "tiles": {"schema": "openmaptiles@3.16.0", "tool": "planetiler@0.11.2", "inputs": {"…": "…"}},
+    "search": {"schema": "pubky-maps-search@1", "tool": "pyosmium@4.4.0"},
+    "valhalla": {"schema": "valhalla-tiles@3.9", "tool": "pyvalhalla@3.9.3"},
     "boundaries": {"release": "2026-12-13"}
   },
   "boundaries": {
@@ -195,7 +197,7 @@ describes every name and the rules for changing the format
           "size": 348605906,
           "sha256": "…"
         },
-        "search": {"url": "…/switzerland.search.db", "size": 64000000, "sha256": "…"},
+        "search": {"url": "…/switzerland.search.db", "size": 137576448, "sha256": "…"},
         "valhalla": {"url": "…/switzerland.valhalla.tar", "size": 258590720, "sha256": "…"}
       }
     }
@@ -313,8 +315,8 @@ Offline mode says "Routes need a connection" ([Directions](../features/direction
   349 MB map pack. Only tiles gzipped one by one are smaller than the map (258 MB), and Valhalla
   reads those only from a folder, so the app has to unpack them, which it does for no other file.
 - **The phone's speed is unknown.** On a desktop machine, a long bike or walking route from the
-  gzipped tiles takes up to 1.7 s (1.9 s the first time); the plan's limit is 2 s on a phone. Only an emulator run in
-  CI can tell.
+  gzipped tiles takes up to 1.7 s (1.9 s the first time); the target is 2 s on a phone. An emulator
+  run in CI gives a first bound, and a slow phone the real one.
 - **It is several pull requests.** The download overlaps the search file's download, the router
   is a new native library, and the proof is a new emulator test whose CI round takes 60 to 90
   minutes.
@@ -329,9 +331,12 @@ gzipped (level 6), packed in one uncompressed tar.
 | --- | --- | --- | --- | --- | --- | --- |
 | Liechtenstein | 3.5 MB | 2.4 MB | 4.7 MB | 1.8 MB | 1 s | 0.6 GB |
 | Switzerland | 553 MB | 349 MB | 661 MB | 258 MB | 80 s | 4.5 GB |
-| Baden-Württemberg | 656 MB | 421 MB (VersaTiles cut) | 750 MB | 287 MB | 81 s | 5.0 GB |
+| Baden-Württemberg | 656 MB | 402 MB (its four parts) | 750 MB | 287 MB | 81 s | 5.0 GB |
 
-- The plain tiles are 1.14 to 1.20 times the extract, the gzipped ones 0.44 to 0.47 times. The tar
+- Baden-Württemberg was built as one extract; the app downloads it as its four Geofabrik parts,
+  whose map packs are 402 MB together.
+- For Switzerland and Baden-Württemberg, the plain tiles are 1.14 to 1.20 times the extract and the
+  gzipped ones 0.44 to 0.47 times (Liechtenstein, a small extract: 1.34 and 0.51). The tar
   of plain tiles is the size of the tiles, and gzip of the whole tar (256 MB for Switzerland)
   saves no more than gzip per tile.
 - Leaving data out does not bring the plain tiles under the map: Switzerland without driveways is
@@ -352,6 +357,11 @@ Valhalla's default 1 GB cache):
 | Zürich to Geneva, 277 km | 44 ms | 727 ms | 831 ms |
 | The three long routes from gzipped tiles, 256 MB LRU cache | 23 to 74 ms | 0.9 to 1.7 s | 0.5 to 1.3 s |
 
+The process that routed (Python with Valhalla) peaked at 0.86 GB resident from the plain tar,
+most of it pages of the mapped file that the system can drop, and at 1.1 GB from gzipped tiles
+with the 256 MB cache, all of it the process's own memory. The 256 MB cache is the smallest that
+kept the long routes under 2 s here; a phone's figure comes from the emulator test.
+
 The first route after opening gzipped tiles takes up to 0.8 s more. With a 128 MB cache that is
 emptied when full (Valhalla's default kind of cache), the long bike and walking routes from
 gzipped tiles took 1.1 to 2.3 s.
@@ -362,13 +372,15 @@ gzipped tiles took 1.1 to 2.3 s.
 | --- | --- | --- | --- |
 | **Valhalla, through [valhalla-mobile](https://github.com/Rallista/valhalla-mobile) 0.6.6** | MIT | An AAR on Maven Central (`io.github.rallista:valhalla-mobile`), Valhalla 3.9.2, minSdk 24, released 2026-11-16 | **Chosen.** The online list is Valhalla, so the request (`valhallaRouteBody`), the answer's reader (`parseValhallaRoute`), the error codes and the spoken sentences stay the same. Its `routeRaw(json)` takes and returns Valhalla's JSON. |
 | Ferrostar | BSD-3-Clause | A navigation SDK | Has no router: offline it calls a route provider the app writes. The app's guidance is its own ([decisions](../decisions/directions.md#guidance)). |
-| GraphHopper | Apache-2.0 | Offline on Android unsupported since 1.0; version 11 needs Java 25 | Another engine than the online one, and no maintained Android build. |
+| GraphHopper | Apache-2.0 | Offline on Android unsupported; the last Android build is of version 1.0 | Another engine than the online one, and no maintained Android build. |
 | BRouter | MIT | A separate app that other apps call | Bike first, own data format (`.rd5`); the user would install a second app. |
 | OSRM | BSD-2-Clause | None | Built for servers; one data set per mode. |
 | OsmAnd's router | GPLv3 | Inside OsmAnd | The licence does not fit an MIT app. |
 
 The AAR is 133 MB, because its native library keeps its debug information; packaged and stripped,
-the library is 7.6 MB for arm64-v8a and 8.0 MB for x86_64. The APK stores native libraries
+the library is about 7.6 MB for arm64-v8a and 8.0 MB for x86_64. The Android Gradle plugin strips
+it only where an NDK is installed, as it is for the Rust core's build; without one, the APK would
+carry the 133 MB libraries as they are. The APK stores native libraries
 uncompressed, so the direct APK (both ABIs, 51.6 MB today) grows by about 15.6 MB, and an install
 from a store split by ABI by about 8 MB. It also brings Moshi and three small model libraries (`valhalla-models`,
 `valhalla-models-config`, `osrm-openapi`).
@@ -387,18 +399,25 @@ from a store split by ABI by about 8 MB. It also brings Moshi and three small mo
    schema whose Valhalla version its library reads, and leaves the kind out otherwise.
 3. **Downloaded with the region.** One download gives a region's map, search and routes, as in
    maps.me; the region's size in the list includes it (Switzerland: 349 + 138 + 258 MB). The tar's
-   size and SHA-256 are checked as every file's, then it is unpacked into the region's folder
-   (`valhalla/`, regular files only, each path checked to stay inside it) and deleted. An update
-   unpacks beside the old folder and swaps it in, so a failed unpack leaves the old routes.
+   size and SHA-256 are checked as every file's, then it is unpacked into a folder of its own beside the
+   region's files (`<region id>.valhalla/`: the regions' files share one folder, told apart by
+   name), regular files only, each path checked to stay inside it, and the tar is deleted. An
+   update unpacks beside the old folder and swaps it in, so a failed unpack leaves the old routes.
+   Delete, update and following a changed list remove the folder with everything in it; today
+   they delete single files.
 4. **One router at a time, for one region.** Valhalla reads one set of tiles, and two regions' tiles
    of a border hold different data under the same tile ids, so they cannot be read together. The
    phone routes when one downloaded region's polygon holds both ends, with that region's folder as
-   `mjolnir.tile_dir`, and an LRU cache of 256 MB (`use_lru_mem_cache`, `max_cache_size`).
+   `mjolnir.tile_dir` and `mjolnir.tile_extract` empty (valhalla-mobile's default config names a
+   tar, and a tar named there is read instead of the folder), and an LRU cache of 256 MB (`use_lru_mem_cache`, `max_cache_size`).
    The router is opened at the first route and kept until a route needs another region, the region
    changes, or the app's memory runs low.
 5. **Online first.** Offline mode routes only on the phone. Otherwise the Valhalla list is asked
    first, as today, and the phone routes only when every server failed (`Unreachable`); a server's
-   "no route" stays the answer. Guidance's reroutes go the same way.
+   "no route" stays the answer. Guidance's reroutes go the same way. Without a network (Android
+   reports none) the list is skipped; on a network that does not answer, a server can take up to
+   20 s (5 s to connect, 15 s per request), so the phone's route starts once the list has had
+   5 s and the first answer of the two is used.
 6. **What the user sees.** A route from the phone is drawn, listed and guided as any other. Map
    data names Valhalla and OpenStreetMap for it, without FOSSGIS. With ends outside one
    downloaded region, Offline mode says "Download a region with both ends for routes offline"
@@ -409,9 +428,11 @@ from a store split by ABI by about 8 MB. It also brings Moshi and three small mo
 Each step is one pull request, in this order.
 
 1. **Pipeline** (`gillohner/pubky-maps-regions`): `requirements-routing.txt` pins `pyvalhalla`
-   with its hash; a builder in `scripts/regionpacks/` makes the tar after the search file and
-   before the extract is deleted; the size check (under 2 GiB), the SHA-256 and the kind
-   `valhalla` with its `sources` in the manifest; `docs/manifest.md`, `docs/pipeline.md` and
+   with its hash, installed where the search file's requirements are (`build.yml`'s rehearsal and
+   packs jobs, `test.yml`); a builder in `scripts/regionpacks/` makes the tar after the search file
+   and before the extract is deleted, and a failed build fails the region as the search file's
+   does; the size check (under 2 GiB), the SHA-256 and the kind
+   `valhalla` with its `sources` in the manifest and in `scripts/verify_manifest.py`; `docs/manifest.md`, `docs/pipeline.md` and
    `docs/decisions.md`. Tests on the small fixture extract (`tests/fixtures/search/`); the pull
    request's rehearsal builds Liechtenstein, and a test build of `liechtenstein,switzerland` gives
    the runner's time. Until the app's step 3 is released, a build may hold the kind: no released
@@ -432,13 +453,17 @@ Each step is one pull request, in this order.
 
 - **Speed on a phone.** Long bike and walking routes from gzipped tiles took 0.9 to 1.7 s on a
   desktop; a phone may be slower. If the emulator test is over 2 s, the ways out are a larger
-  cache, plain tiles in a tar (661 MB, read in place without unpacking) or limits on bike and
-  walking distance.
+  cache, plain tiles in a tar (661 MB, read in place without unpacking; a kind of its own, as a
+  kind keeps its format) or limits on bike and walking distance.
 - **Memory.** The cache and the router's working memory are native memory, outside the app's Java
   heap; a phone with little memory may end the app in the background sooner.
 - **Two Valhalla versions.** The pipeline's (3.9.3) and the AAR's (3.9.2) must read the same tile
   format; the `schema` check guards against a later mismatch.
-- **Borders.** No offline route between two downloaded regions, such as Germany's parts.
+- **Borders.** No offline route between two downloaded regions, such as Germany's parts. A route
+  inside one region whose best way crosses the border (Basel to Schaffhausen through Germany)
+  takes a longer way, or none, as the extract ends a few kilometres past the border. Where two
+  downloaded regions' polygons overlap and both hold both ends, either can route; the router keeps
+  the one it has open.
 - **One maintainer.** valhalla-mobile is one company's wrapper; the licence allows a fork.
 - **Room during install.** Unpacking needs the tar and the folder at once, twice the routing data
   for a moment.
