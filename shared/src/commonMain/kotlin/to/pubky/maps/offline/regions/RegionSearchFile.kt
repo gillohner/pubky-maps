@@ -621,7 +621,7 @@ internal class RegionSearchFile private constructor(
     /**
      * What of [words] may be a house number, each with the words left beside it: a word that starts
      * with a digit ("12", "12a"), alone and with the one or two short words after it ("11 1" for
-     * 11.1, "4 6" for 4-6, "12 a"); of several such words the last [MAX_NUMBER_WORDS] ("8400
+     * 11.1, "4 6" for 4-6, "12 a", "12 bis"); of several such words the last [MAX_NUMBER_WORDS] ("8400
      * Bahnhofstrasse 12": the postcode and the number). Nothing when no word is left beside it.
      */
     private fun numbersIn(words: List<String>): List<Pair<String, List<String>>> {
@@ -632,10 +632,8 @@ internal class RegionSearchFile private constructor(
                     val end = start + parts
                     if (end > words.size) return@mapNotNull null
                     val more = words.subList(start + 1, end)
-                    if (more.any {
-                            it.length > MAX_NUMBER_PART_LETTERS || !(it.first().isDigit() || it.length == 1)
-                        }
-                    ) {
+                    // A further part starts with a digit ("11 1") or is a few letters ("12 a", "12 bis").
+                    if (more.any { it.length > MAX_NUMBER_PART_LETTERS || !(it.first().isDigit() || it.all(Char::isLetter)) }) {
                         return@mapNotNull null
                     }
                     val others = words.subList(0, start) + words.subList(end, words.size)

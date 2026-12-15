@@ -547,8 +547,8 @@ class SearchScreenshotTest {
     /**
      * Without a connection, a street and a number typed in the made-up region of the pipeline's
      * tests: what its search file answers, read with Android's SQLite as on a phone, and ranked as
-     * the app ranks it. The rows are the search's own, none written here: the house, the café at
-     * that address with its hours, the street, and the house of the same address in the next town.
+     * the app ranks it. The rows are the search's own, none written here: the house, the house of
+     * the same address in the next town, the café at that address with its hours, and the street.
      */
     private val fromARegion: SearchState
         get() {

@@ -300,6 +300,36 @@ class RegionSearchTest {
     }
 
     @Test
+    fun theRegionsAnswerAlsoWhenTheAreasIndexCannotBeRead() {
+        val broken =
+            object : OfflinePlaceSearch {
+                override suspend fun search(
+                    query: String,
+                    area: SearchArea,
+                ): List<OfflinePlace>? = throw IOException("The areas' index cannot be read")
+            }
+        val both =
+            OfflineSources(
+                regions,
+                broken,
+                areaDetails = KeptPlaceDetails { null },
+                areaLocalities =
+                    OfflineLocality {
+                        _,
+                        _,
+                        _,
+                        ->
+                        null
+                    },
+            )
+        // No region on the phone: nothing can answer, and the failure is the caller's to show.
+        assertTrue(runCatching { runBlocking { both.search("stubli", seldwyla) } }.exceptionOrNull() is IOException)
+        phone.value = RegionsState(loaded = true, installed = listOf(region("seldwyla")))
+        assertEquals(listOf(node(10), node(19)), runBlocking { both.search("stubli", seldwyla) }?.map { it.osm })
+        assertTrue(both.hasAddresses)
+    }
+
+    @Test
     fun aHouseNumberOfTheSameWordTwiceIsFound() {
         val crowded = crowdedSeldwyla(File(dir, "crowded.db")).readBytes()
         phone.value = RegionsState(loaded = true, installed = listOf(region("seldwyla", content = crowded)))

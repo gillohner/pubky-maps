@@ -14,8 +14,9 @@ internal val SELDWYLA: Path = "src/commonTest/fixtures/regions-search/seldwyla.s
  * The made-up region with a street among thousands, written to [copy] as the pipeline would write
  * it: 150 more address streets with the word "kirchgasse", [hinterwil] with the word "hinterwil"
  * (2,100 are more than a search looks up for one word), and after them all "Kirchgasse Hinterwil", whose houses are
- * 41 (node 500), 4.1 (node 501), 1.1 (node 502), 1 (node 503) and three houses 9 that are no elements
- * of their own: two 70 m apart and one 2 km away.
+ * 41 (node 500), 4.1 (node 501), 1.1 (node 502), 1 (node 503), 12bis (node 504) and four houses 9
+ * that are no elements of their own: the first, one 70 m north of it, one 320 m north of it and
+ * one 2 km east.
  */
 internal fun crowdedSeldwyla(
     copy: File,
@@ -55,7 +56,10 @@ internal fun crowdedSeldwyla(
     house("1", 33_000, 30_000, 503)
     house("9", 34_000, 30_000, null)
     house("9", 34_000, 300_000, null)
-    house("9", 34_500, 30_500, null)
+    // A unit is 1e-7 degrees, 11 mm to the north: 6,300 units are 70 m, 28,800 units 320 m.
+    house("9", 40_300, 30_000, null)
+    house("9", 62_800, 30_000, null)
+    house("12bis", 36_000, 30_000, 504)
     DriverManager.getConnection("jdbc:sqlite:${copy.absolutePath}").use { db ->
         db.autoCommit = false
         val kirchgasse = 12L

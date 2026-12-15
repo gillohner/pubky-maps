@@ -245,7 +245,16 @@ class OfflineSources(
         area: SearchArea,
     ): List<OfflinePlace>? {
         val fromRegions = regions.search(query, area)
-        val fromAreas = areas.search(query, area)
+        val fromAreas =
+            try {
+                areas.search(query, area)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                // The areas' index cannot be read: a region's answer is the answer; without one the failure is the caller's.
+                if (fromRegions == null) throw e
+                null
+            }
         regionAnswered = !fromRegions.isNullOrEmpty()
         if (fromRegions == null || fromAreas == null) return fromRegions ?: fromAreas
         val streets = fromRegions.filter { it.key == "highway" }

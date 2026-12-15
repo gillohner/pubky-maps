@@ -304,8 +304,8 @@ read-only at the first search or place page that needs it.
 - **Houses:** a street and a house number ("Bahnhofstrasse 12", "12 rue de Berne") find the house,
   the nearest first, up to 10 from a region. A town, district or postcode with them
   ("Hauptstrasse 5 Olten", "4600 Hauptstrasse 5") narrows the houses to it. The number must be
-  whole: "1" does not find "10". A number with a dot, a dash or a letter is found as typed
-  ("11.1", "4-6", "12a" or "12 a"), and "4.1" does not find 41. A house whose number takes more
+  whole: "1" does not find "10". A number with a dot, a dash or letters is found as typed
+  ("11.1", "4-6", "12a" or "12 a", "12bis" or "12 bis"), and "4.1" does not find 41. A house whose number takes more
   of the typed words comes first: "Hauptstrasse 5 a" lists 5a before a house 5 in a town that
   starts with "a". A street without a number lists the street, as before. Any typed word may be
   the street: each word that is not in thousands of street names is looked up, and the 100 streets

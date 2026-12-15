@@ -269,6 +269,10 @@ class RegionSearchFileTest {
         // 1.1 is typed as the same word twice.
         assertEquals(listOf("Kirchgasse Hinterwil 1.1"), amongThousands("kirchgasse", "hinterwil", "1", "1").map { it.name })
         assertEquals(listOf(node(503)), amongThousands("kirchgasse", "hinterwil", "1").map { it.osm })
+        // "12 bis" and "12 ter" are typed as two words and kept as one in the file.
+        assertEquals(listOf(node(504)), amongThousands("kirchgasse", "hinterwil", "12", "bis").map { it.osm })
+        assertEquals(listOf(node(504)), amongThousands("12bis", "kirchgasse", "hinterwil").map { it.osm })
+        assertEquals(emptyList(), amongThousands("kirchgasse", "hinterwil", "12"), "12 is not 12bis")
         assertEquals("12a", RegionSearchFile.joined("12 a"))
         assertEquals("12a", RegionSearchFile.joined("12a"))
         assertEquals("4 1", RegionSearchFile.joined("4 1"))
@@ -278,10 +282,15 @@ class RegionSearchFileTest {
     @Test
     fun twoHousesOfOneNumberThatAreNoElementsAreBothListed() {
         val found = amongThousands("kirchgasse", "hinterwil", "9")
-        assertEquals(listOf("Kirchgasse Hinterwil 9", "Kirchgasse Hinterwil 9"), found.map { it.name })
-        assertEquals(listOf(null, null), found.map { it.osm })
-        assertEquals(listOf(GeoPoint(47.0034, 8.003), GeoPoint(47.0034, 8.03)), found.map { it.point }, "the nearest first")
-        // A third one, 70 m from the first, with the same street, number and town is the same address: listed once.
+        assertEquals(List(3) { "Kirchgasse Hinterwil 9" }, found.map { it.name })
+        assertEquals(listOf(null, null, null), found.map { it.osm })
+        // The one 70 m from the first, with the same street, number and town, is the same address and
+        // listed once; the one 320 m from it is another, as is the one 2 km away.
+        assertEquals(
+            listOf(GeoPoint(47.0034, 8.003), GeoPoint(47.00628, 8.003), GeoPoint(47.0034, 8.03)),
+            found.map { it.point },
+            "the nearest first",
+        )
     }
 
     @Test
