@@ -471,7 +471,7 @@ internal class RegionSearchFile private constructor(
         ) {
             val distance = (house.lat - lat).toDouble() * (house.lat - lat) + (house.lon - lon).toDouble() * (house.lon - lon)
         }
-        val streets = Streets()
+        val streets = Streets(numbers.map { joined(it.first) }.toSet())
         val found = ArrayList<Found>()
         for ((typed, others) in numbers) {
             val number = joined(typed)
@@ -549,7 +549,10 @@ internal class RegionSearchFile private constructor(
     }
 
     /** The address streets and houses one search reads, each read once however many numbers the query may hold. */
-    private inner class Streets {
+    private inner class Streets(
+        /** The house numbers looked for, as [joined] writes them. */
+        private val wanted: Set<String>,
+    ) {
         private val counts = HashMap<String, Long>()
         private val rows = HashMap<String, List<Long>>()
         private val read = HashMap<Long, Street?>()
@@ -627,25 +630,22 @@ internal class RegionSearchFile private constructor(
                 (term(word)?.let { streets(it..it) }.orEmpty() + streets(terms)).distinct()
             }
 
-        /** Every house of the address street [street], each with its number as [joined] writes it. */
+        /**
+         * The houses of the address street [street] with one of the numbers [wanted], each with its
+         * number as [joined] writes it. A street of a country has tens of thousands of houses: the
+         * others are passed over in the file's bytes, without a house made of them.
+         */
         fun housesOf(street: Long): List<Pair<House, String>> =
             houses.getOrPut(street) {
-                this@RegionSearchFile.housesOf(street).map { house ->
-                    // Most numbers are digits and a small letter, which search compares as they are.
-                    val plain = house.number.all { it in '0'..'9' || it in 'a'..'z' }
-                    house to if (plain) house.number else joined(normalizeForMatch(house.number))
-                }
+                db
+                    .query(
+                        "SELECT id, houses FROM address WHERE id BETWEEN ? AND ?",
+                        listOf(street * ADDRESS_STREET, street * ADDRESS_STREET + ADDRESS_STREET - 1),
+                    ) { row -> unpackHouses((row.long(0) ?: 0) % ADDRESS_STREET, row.bytes(1) ?: ByteArray(0), wanted) }
+                    .flatten()
+                    .map { it to joined(normalizeForMatch(it.number)) }
             }
     }
-
-    /** Every house of the address street [street], unpacked. */
-    private fun housesOf(street: Long): List<House> =
-        db
-            .query(
-                "SELECT id, houses FROM address WHERE id BETWEEN ? AND ?",
-                listOf(street * ADDRESS_STREET, street * ADDRESS_STREET + ADDRESS_STREET - 1),
-            ) { row -> unpackHouses((row.long(0) ?: 0) % ADDRESS_STREET, row.bytes(1) ?: ByteArray(0)) }
-            .flatten()
 
     // Details and locality
 
@@ -816,6 +816,25 @@ internal class RegionSearchFile private constructor(
                 OsmType.Relation -> 2
             }
 
+        /**
+         * Whether the house number in [length] bytes of [data] from [start] is one of [wanted]
+         * ([joined]). Most numbers are digits and a small letter, which search compares as they
+         * are: those are compared byte by byte, and only another one ("11.1", "12 A") is read as text.
+         */
+        private fun numbered(
+            data: ByteArray,
+            start: Int,
+            length: Int,
+            wanted: Set<String>,
+        ): Boolean {
+            for (index in start until start + length) {
+                val byte = data[index].toInt()
+                val plain = byte in '0'.code..'9'.code || byte in 'a'.code..'z'.code
+                if (!plain) return joined(normalizeForMatch(data.decodeToString(start, start + length))) in wanted
+            }
+            return wanted.any { number -> number.length == length && number.indices.all { number[it].code == data[start + it].toInt() } }
+        }
+
         /** "Bahnhofstrasse 12, 8001 Zürich", from what of it the place has. */
         internal fun addressLine(
             street: String?,
@@ -830,10 +849,12 @@ internal class RegionSearchFile private constructor(
          * cell's south-west corner, its element's id times 4 plus its type (0 for none), and the row of its
          * postcode and town (0 for none), every number a varint (7 bits a byte, the lowest first,
          * the high bit set on every byte but the last). A row cut short gives the houses before the cut.
+         * With [wanted], only the houses whose number, as [joined] writes it, is one of them.
          */
         internal fun unpackHouses(
             cell: Long,
             data: ByteArray,
+            wanted: Set<String>? = null,
         ): List<House> {
             val south = cell / ADDRESS_CELL_COLUMNS * ADDRESS_CELL - SOUTH_POLE
             val west = cell % ADDRESS_CELL_COLUMNS * ADDRESS_CELL - DATE_LINE
@@ -855,13 +876,21 @@ internal class RegionSearchFile private constructor(
             while (position < data.size) {
                 val length = varint()?.toInt() ?: break
                 if (length < 0 || length > data.size - position) break
-                val number = data.decodeToString(position, position + length)
+                val number = position
                 position += length
                 val lat = varint() ?: break
                 val lon = varint() ?: break
                 val element = varint() ?: break
                 val area = varint() ?: break
-                houses += House(number, south + lat, west + lon, if (element == 0L) null else osmOf(element % 4, element / 4), area)
+                if (wanted != null && !numbered(data, number, length, wanted)) continue
+                houses +=
+                    House(
+                        data.decodeToString(number, number + length),
+                        south + lat,
+                        west + lon,
+                        if (element == 0L) null else osmOf(element % 4, element / 4),
+                        area,
+                    )
             }
             return houses
         }
