@@ -360,7 +360,7 @@ class PubkyPoisTest {
         }
 
     /**
-     * [poiBasesOf] on a map whose style reads fail while [failing] is true; its answers and reads by
+     * [eachStyleRead] of [PoiBase]s on a map whose style reads fail while [failing] is true; its answers and reads by
      * style URL. A read made while [held] is set waits for [held] and fails (once).
      */
     private class StyleBases(
@@ -375,7 +375,7 @@ class PubkyPoisTest {
 
         init {
             scope.backgroundScope.launch(UnconfinedTestDispatcher(scope.testScheduler)) {
-                poiBasesOf(styles, idle) { url ->
+                eachStyleRead(styles, idle) { url ->
                     reads += url
                     val wait = held?.also { held = null }
                     if (wait != null) {

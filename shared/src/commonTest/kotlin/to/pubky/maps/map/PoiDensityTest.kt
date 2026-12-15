@@ -1,5 +1,12 @@
 package to.pubky.maps.map
 
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
@@ -41,6 +48,41 @@ class PoiDensityTest {
 
     private val liberty = specs(style("liberty.style.json"))
     private val edits = poiDensityEdits(liberty).associateBy { it.id }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun editsThatFailedAreMadeAgainWhenTheMapNextRestsUntilTheyAreMade() =
+        runTest {
+            val styles = MutableStateFlow<Any?>(null)
+            val idle = MutableSharedFlow<Unit>()
+            var failing = true
+            var tries = 0
+            backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
+                densePoiEditsOf(styles, idle) {
+                    tries++
+                    if (failing) null else Unit
+                }.collect()
+            }
+            // No style in place: nothing to edit.
+            idle.emit(Unit)
+            assertEquals(0, tries)
+            // The style is ready: edited at once; the map cannot list its layers yet.
+            val light = Any()
+            styles.value = light
+            assertEquals(1, tries)
+            // Still failing on the next rest: tried again.
+            idle.emit(Unit)
+            assertEquals(2, tries)
+            // The map can list the layers now: the edits are made on its next rest, and only once.
+            failing = false
+            idle.emit(Unit)
+            idle.emit(Unit)
+            assertEquals(3, tries)
+            // The same style loading again (not ready in between): edited again at once.
+            styles.value = null
+            styles.value = light
+            assertEquals(4, tries)
+        }
 
     /** A point of OpenMapTiles' `poi` layer. */
     private fun poi(

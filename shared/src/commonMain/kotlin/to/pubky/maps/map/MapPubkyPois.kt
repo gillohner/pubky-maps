@@ -112,7 +112,7 @@ internal class PoiTiles {
 
 /**
  * Keeps [tiles] up to date for [places]: the style's sources each time a style from the list is in
- * place ([poiBasesOf]), and from [POI_HIGHLIGHT_MIN_ZOOM], each time the map is idle (its tiles drawn) or the places
+ * place, by its URL ([eachStyleRead]), and from [POI_HIGHLIGHT_MIN_ZOOM], each time the map is idle (its tiles drawn) or the places
  * change, which of the places the tiles hold as a point of interest ([poisFoundOf]). Below that
  * zoom, or before a style is in place, none (every place is a dot). Once a place is highlighted, the style's own icons
  * of its points of interest are read through [styleIcons] (none without it).
@@ -126,7 +126,7 @@ internal fun TrackPubkyPois(
 ) {
     LaunchedEffect(tiles, mapState) {
         // By the style's URL: another style (the other theme, the next server) has other sources.
-        poiBasesOf(
+        eachStyleRead(
             styles =
                 snapshotFlow {
                     (mapState.style.baseStyle as? BaseStyle.Uri)?.uri?.takeIf { mapState.style.loadState is StyleLoadState.Ready }
@@ -203,29 +203,30 @@ internal fun poisFoundOf(
     }
 
 /**
- * The [PoiBase] of each style in place ([styles]: its URL once it is ready, null while none is),
- * read through [read]; null while no style is in place. A style that changes or loads again is
- * read again anyway ([styles] passes through null or another URL); a read that fails while the
- * style stays in place (null: the map could not list its layers) is read again each time the map is
- * next [idle], until one succeeds or another style comes. One read at a bad moment would otherwise
- * leave that style without highlights and added points of interest, and its street-level photo
- * lines over its labels, until the next style. [idle] is listened to before the first read: a read
- * waits on the map (a layer's properties come through its render loop), so the map can come to
- * rest while it runs, and a read that fails then is made again at once ([nowAndOnEach]) rather than
- * after the user next moves the map.
+ * What [read] reads of each style in place ([styles]: its key once it is ready, null while none is):
+ * null while no style is in place. A style that changes or loads again is read again anyway
+ * ([styles] passes through null or another key); a read that fails while the style stays in place
+ * (null: the map could not list its layers) is made again each time the map is next [idle], until
+ * one succeeds or another style comes. One read at a bad moment would otherwise leave that style
+ * without what the read gives until the next style: its [PoiBase] (highlights, added points of
+ * interest, street-level photo lines under its labels) or its points of interest from lower zooms
+ * ([DensePois]). [idle] is listened to before the first read: a read waits on the map (a layer's
+ * properties come through its render loop), so the map can come to rest while it runs, and a read
+ * that fails then is made again at once ([nowAndOnEach]) rather than after the user next moves the
+ * map.
  */
 @OptIn(ExperimentalCoroutinesApi::class)
-internal fun poiBasesOf(
-    styles: Flow<String?>,
+internal fun <S : Any, T : Any> eachStyleRead(
+    styles: Flow<S?>,
     idle: Flow<Unit>,
-    read: suspend (String) -> PoiBase?,
-): Flow<PoiBase?> =
-    styles.transformLatest { url ->
-        if (url == null) {
+    read: suspend (S) -> T?,
+): Flow<T?> =
+    styles.transformLatest { style ->
+        if (style == null) {
             emit(null)
             return@transformLatest
         }
-        idle.nowAndOnEach().first { read(url).also { emit(it) } != null }
+        idle.nowAndOnEach().first { read(style).also { emit(it) } != null }
     }
 
 /**
@@ -291,7 +292,7 @@ private suspend fun MapState.poiBase(styleUrl: String?): PoiBase? =
     } catch (e: CancellationException) {
         throw e
     } catch (_: Exception) {
-        // The map could not list the style's layers: read again when another style is ready, or the map is next idle (poiBasesOf).
+        // The map could not list the style's layers: read again when another style is ready, or the map is next idle (eachStyleRead).
         null
     }
 

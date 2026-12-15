@@ -9,7 +9,10 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.flow.filter
+import kotlinx.coroutines.flow.map
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.doubleOrNull
 import org.maplibre.compose.expressions.dsl.const
@@ -21,6 +24,7 @@ import org.maplibre.compose.expressions.value.StringValue
 import org.maplibre.compose.expressions.value.SymbolAnchor
 import org.maplibre.compose.layers.Anchor
 import org.maplibre.compose.layers.SymbolLayer
+import org.maplibre.compose.map.MapEvent
 import org.maplibre.compose.map.MapState
 import org.maplibre.compose.map.StyleLoadState
 import org.maplibre.compose.sources.VectorSource
@@ -31,17 +35,33 @@ import to.pubky.maps.ui.MapColors
  * Draws the base map's points of interest from lower zooms ([poiDensityEdits], [shortbreadPoiEdits]) each time a style is in
  * place: the edits last as long as that style, so the other theme or the next server of the list
  * gets its own. A style the edits do not fit (another schema, a filter the map cannot read) is left
- * as it is.
+ * as it is. Edits that fail while the style stays in place (the map could not list its layers) are
+ * made again when the map next comes to rest ([densePoiEditsOf]).
  */
 @Composable
 internal fun DensePois(mapState: MapState) {
     LaunchedEffect(mapState) {
-        snapshotFlow { (mapState.style.loadState is StyleLoadState.Ready) to mapState.style.baseStyle }
-            .collectLatest { (ready, _) -> if (ready) mapState.drawPoisSooner() }
+        densePoiEditsOf(
+            styles = snapshotFlow { mapState.style.baseStyle.takeIf { mapState.style.loadState is StyleLoadState.Ready } },
+            idle = mapState.events.filter { it == MapEvent.Idle }.map { },
+        ) { mapState.drawPoisSooner() }.collect()
     }
 }
 
-private suspend fun MapState.drawPoisSooner() {
+/**
+ * The edits [edit] makes to each style in place ([styles]: the style once it is ready, null while
+ * none is): made at once, and while they fail (null) again each time the map is next [idle]
+ * ([eachStyleRead]), until they are made or another style comes. One failed try would otherwise
+ * leave the style with its own zooms (no café or shop at 16 in a town) until the next style.
+ */
+internal fun densePoiEditsOf(
+    styles: Flow<Any?>,
+    idle: Flow<Unit>,
+    edit: suspend () -> Unit?,
+): Flow<Unit?> = eachStyleRead(styles, idle) { edit() }
+
+/** Makes the edits of the style in place; null when the map could not list or edit its layers. */
+private suspend fun MapState.drawPoisSooner(): Unit? =
     try {
         // The handles of this style: one of a style replaced meanwhile writes nothing.
         val layers =
@@ -69,9 +89,9 @@ private suspend fun MapState.drawPoisSooner() {
     } catch (e: CancellationException) {
         throw e
     } catch (_: Exception) {
-        // A style changing under the read: it keeps its own zooms, the next one is edited when ready.
+        // The map could not list or edit the style's layers: made again on its next rest, or for the next style.
+        null
     }
-}
 
 /**
  * The base map's points of interest drawn by the map ([addedPoiLayers]) where its style draws none
