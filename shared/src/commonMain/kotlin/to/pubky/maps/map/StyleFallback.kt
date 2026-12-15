@@ -38,10 +38,4 @@ data class StyleFallback(
 
     /** Starts again from the first style. */
     fun retry(): StyleFallback = copy(index = 0)
-
-    /**
-     * The state once the phone is [connected] again: from the first style when every style had failed
-     * (without a connection, as each does), else null (nothing to change).
-     */
-    fun retriedOnConnection(connected: Boolean): StyleFallback? = retry().takeIf { connected && allFailed }
 }

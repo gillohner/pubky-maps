@@ -308,8 +308,6 @@ fun MapRoute(
     // loads: the blank map keeps saying why, and Retry stays where the user's finger may be.
     var autoTrying by rememberSaveable(sources) { mutableStateOf(false) }
     val fallback = StyleFallback(sources, fallbackIndex)
-    // A map that could not load without a connection comes back by itself with the connection.
-    LaunchedEffect(connected) { fallback.retriedOnConnection(connected)?.let { fallbackIndex = it.index } }
     val locationState = rememberLocationState(provider = rememberDefaultLocationProvider())
     // A point of interest or Pubky place tapped on the map, or a pin dropped by a long-press; kept on rotation.
     var tapped by rememberSaveable(stateSaver = PlaceRefSaver) { mutableStateOf<PlaceRef?>(null) }
