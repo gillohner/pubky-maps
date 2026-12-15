@@ -210,7 +210,7 @@ class MapLayersTest {
         openLayers()
         detail("Pubky places").assertIsOn()
         detail("Bookmarks").assertIsOn()
-        for (name in listOf("Street-level photos", "Transit", "Cycling", "Hiking")) detail(name).assertIsOff()
+        for (name in listOf("Street view", "Transit", "Cycling", "Hiking")) detail(name).assertIsOff()
         detail("Hiking").performClick()
         detail("Hiking").assertIsOn()
         detail("Pubky places").performClick()
@@ -252,7 +252,7 @@ class MapLayersTest {
         compose.waitForIdle()
         compose
             .onNodeWithContentDescription("Map layers")
-            .assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Terrain, Street-level photos, Hiking on"))
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Terrain, Street view, Hiking on"))
     }
 
     private fun stateIs(state: String) = SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, state)
@@ -271,7 +271,7 @@ class MapLayersTest {
         mapType("Satellite").assertIsNotEnabled().assert(stateIs("Not selected, needs a connection"))
         mapType("Default").assertIsEnabled()
         detail("Hiking").assertIsNotEnabled().assert(stateIs("On, needs a connection"))
-        for (name in listOf("Street-level photos", "Transit", "Cycling")) {
+        for (name in listOf("Street view", "Transit", "Cycling")) {
             detail(name).assertIsNotEnabled().assert(stateIs("Off, needs a connection"))
         }
         // What the phone holds stays: the Pubky places of the regions, the bookmarks.

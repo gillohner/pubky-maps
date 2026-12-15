@@ -51,6 +51,7 @@ import to.pubky.maps.links.OpenIn
 import to.pubky.maps.map.LastMapViewStore
 import to.pubky.maps.map.MapRoute
 import to.pubky.maps.map.StartView
+import to.pubky.maps.map.StreetMinimap
 import to.pubky.maps.offline.OfflineMaps
 import to.pubky.maps.offline.OfflineMapsScreen
 import to.pubky.maps.offline.RegionPageScreen
@@ -67,7 +68,9 @@ import to.pubky.maps.osm.routeText
 import to.pubky.maps.place.OpenInApps
 import to.pubky.maps.place.PlaceRef
 import to.pubky.maps.place.PlaceServices
-import to.pubky.maps.place.StreetPhotoRoute
+import to.pubky.maps.place.StreetViewRoute
+import to.pubky.maps.place.StreetViewStart
+import to.pubky.maps.place.start
 import to.pubky.maps.search.SearchServices
 import to.pubky.maps.search.pinakesServerNotes
 import to.pubky.maps.search.searchHttpClient
@@ -85,6 +88,7 @@ import to.pubky.maps.tracks.AppTracks
 import to.pubky.maps.ui.PubkyMapsTheme
 import to.pubky.maps.ui.ScreenTransitions
 import to.pubky.maps.ui.SystemBack
+import to.pubky.maps.ui.rememberSafeLinkOpener
 import to.pubky.maps.update.UpdateController
 import to.pubky.maps.update.UpdateDialogHost
 import to.pubky.maps.update.UpdatesUiState
@@ -186,18 +190,44 @@ private data class NoteDestination(
 }
 
 /**
- * The street-level photo [photo] (its Panoramax id) of the place at [lat], [lon], in the app's photo
- * viewer, with the place's other photos to switch to. As text, like [NoteDestination]'s point.
+ * Street view, opened at a photo (its Panoramax id) or at the photo nearest to a point ([lat], [lon],
+ * as text like [NoteDestination]'s point; [sequence] when a line of the map was tapped). The walk
+ * opens before the page does; the page opens it again only when the app was closed meanwhile.
  */
 @Serializable
-private data class StreetPhotoDestination(
-    val lat: String,
-    val lon: String,
-    val photo: String,
+private data class StreetViewDestination(
+    val photo: String? = null,
+    val lat: String? = null,
+    val lon: String? = null,
+    val sequence: String? = null,
 ) {
-    constructor(place: GeoPoint, photo: String) : this(place.lat.toString(), place.lon.toString(), photo)
+    /** Where the walk opens again after the app was closed: the photo it started at, looking where its camera looked. */
+    fun start(): StreetViewStart? {
+        photo?.let { return StreetViewStart.AtId(it) }
+        val point = GeoPoint(lat?.toDoubleOrNull() ?: return null, lon?.toDoubleOrNull() ?: return null)
+        return StreetViewStart.Near(point, sequence)
+    }
 
-    val place: GeoPoint get() = GeoPoint(lat.toDouble(), lon.toDouble())
+    companion object {
+        fun of(start: StreetViewStart): StreetViewDestination =
+            when (start) {
+                is StreetViewStart.AtPhoto -> {
+                    StreetViewDestination(photo = start.photo.id)
+                }
+
+                is StreetViewStart.AtId -> {
+                    StreetViewDestination(photo = start.id)
+                }
+
+                is StreetViewStart.Near -> {
+                    StreetViewDestination(
+                        lat = start.point.lat.toString(),
+                        lon = start.point.lon.toString(),
+                        sequence = start.sequence,
+                    )
+                }
+            }
+    }
 }
 
 /**
@@ -540,7 +570,12 @@ private fun AppNavigation(
                 typedPosts = settings.typedPosts,
                 typedPostsGrant = typedPostsGrant(accountState),
                 onReportProblem = places?.notes?.let { { target -> navController.open(NoteDestination(target)) } },
-                onOpenStreetPhoto = { place, photo -> navController.open(StreetPhotoDestination(place, photo)) },
+                onOpenStreetView = { start ->
+                    places?.streetWalk?.let { walk ->
+                        walk.start(start)
+                        navController.open(StreetViewDestination.of(start))
+                    }
+                },
                 offline = offline,
                 onDownloadStarted = { navController.open(OfflineMapsDestination) },
                 onMapDrawn = onMapDrawn,
@@ -823,10 +858,16 @@ private fun AppNavigation(
             }
             composable<NotesWaitingDestination> { NotesWaitingRoute(notes, onBack = back) }
         }
-        places?.streetPhotos?.let { photos ->
-            composable<StreetPhotoDestination> { entry ->
-                val route = entry.toRoute<StreetPhotoDestination>()
-                StreetPhotoRoute(photos, route.place, route.photo, onBack = back)
+        places?.streetWalk?.let { walk ->
+            composable<StreetViewDestination> { entry ->
+                val route = entry.toRoute<StreetViewDestination>()
+                LaunchedEffect(walk) { if (walk.state.value == null) route.start()?.let(walk::start) }
+                StreetViewRoute(
+                    walk,
+                    onOpenLink = rememberSafeLinkOpener(),
+                    onBack = back,
+                    minimap = { point, modifier -> StreetMinimap(walk.mapStyle, point, modifier) },
+                )
             }
         }
         composable<ServersDestination> {

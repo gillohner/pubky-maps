@@ -38,8 +38,8 @@ object MapColors {
     /** The track's height profile on a dark card, where [Track] is too dark. */
     val TrackProfileDark = Color(0xFFCE93D8)
 
-    /** Where street-level photos were taken. */
-    val StreetPhoto = Color(0xFFFF6F00)
+    /** Where street-level photos were taken: street view's blue, as Google Maps draws its coverage. */
+    val StreetPhoto = Color(0xFF1E88E5)
 
     /** The dots of a place's condition: open or fine, and closed or a problem. */
     val ConditionOk = Color(0xFF188038)
@@ -57,6 +57,10 @@ object MapColors {
 
     /** The halo of the added names on OpenFreeMap Dark, whose land is darker still. */
     val PoiNameHaloDark = Color(0xFF0C0C0C)
+
+    /** Street view's arrows on the road: dark glass with a light edge, readable on any photo in both themes. */
+    val StreetArrow = Color(0x99000000)
+    val StreetArrowEdge = Color(0xCCFFFFFF)
 
     /** Behind a street-level photo in its viewer: near black in both themes, as a photo viewer's stage. */
     val PhotoStage = Color(0xFF111111)

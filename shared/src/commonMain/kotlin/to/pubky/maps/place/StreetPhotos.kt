@@ -65,7 +65,24 @@ data class StreetPhoto(
     val point: GeoPoint? = null,
     /** Where the camera looked (a 360° photo's middle), in degrees from north; null when the answer does not say. */
     val heading: Double? = null,
+    /** The sequence (one walk or drive) the photo is part of; null when the answer does not say. */
+    val sequence: String? = null,
+    /** The photos before and after it in its sequence, with where they were taken: the street view's steps. */
+    val links: List<StreetLink> = emptyList(),
+    /** How wide a flat photo sees, in degrees; null when the answer does not say. */
+    val fieldOfView: Double? = null,
+    /** Its width over its height, from the camera's sensor; null when the answer does not say. */
+    val aspect: Double? = null,
 )
+
+/** A photo one step away from the one shown: before or after it in its sequence, or on another sequence close by. */
+data class StreetLink(
+    val id: String,
+    val point: GeoPoint,
+    val kind: StreetLinkKind,
+)
+
+enum class StreetLinkKind { Next, Previous, Other }
 
 /** What the Panoramax servers answered for one place. */
 sealed interface StreetPhotosAnswer {
@@ -136,9 +153,7 @@ fun panoramaxSearchUrl(
 /**
  * Reads Panoramax' search answer from [server]: at most [MAX_STREET_PHOTOS] photos in the server's
  * order, one per sequence (the frames of one walk or drive past the place look nearly the same),
- * leaving out a photo without an id or a web address for its thumbnail. A photo opens in the viewer of
- * the instance that holds it (the federation's answer names it as `via`; an instance holds its own
- * photos).
+ * leaving out a photo without an id or a web address for its thumbnail ([parsePanoramaxFeature]).
  */
 fun parsePanoramaxSearch(
     json: String,
@@ -151,65 +166,89 @@ fun parsePanoramaxSearch(
     val photos = ArrayList<StreetPhoto>()
     for (element in features) {
         if (photos.size == MAX_STREET_PHOTOS) break
-        val feature = element as? JsonObject ?: continue
-        // Ids are UUIDs; anything else would not be safe in the viewer's address.
-        val id = feature.string("id")?.takeIf { PhotoId.matches(it) } ?: continue
-        val properties = feature["properties"] as? JsonObject ?: JsonObject(emptyMap())
-        val assets = feature["assets"] as? JsonObject
-        val thumbnail =
-            ((assets?.get("thumb") as? JsonObject)?.string("href") ?: properties.string("geovisio:thumbnail"))
-                ?.takeIf(::isWebAddress)
-                ?: continue
-        val photo = (assets?.get("sd") as? JsonObject)?.string("href")?.takeIf(::isWebAddress) ?: thumbnail
-        val sequence = feature.string("collection")
-        if (sequence != null && !sequences.add(sequence)) continue
-        val links = (feature["links"] as? JsonArray).orEmpty().mapNotNull { it as? JsonObject }
-        val via = links.firstOrNull { it.string("rel") == "via" }?.string("href")?.let(::originOf)
-        val viewer = via ?: origin ?: continue
-        val producer =
-            (feature["providers"] as? JsonArray)
-                .orEmpty()
-                .mapNotNull { it as? JsonObject }
-                .firstOrNull { provider ->
-                    (provider["roles"] as? JsonArray).orEmpty().any {
-                        (it as? JsonPrimitive)?.contentOrNull ==
-                            "producer"
-                    }
-                }?.string("name")
-        photos +=
-            StreetPhoto(
-                id = id,
-                thumbnailUrl = thumbnail,
-                viewerUrl = "$viewer/#focus=pic&pic=$id",
-                author = (producer ?: properties.string("geovisio:producer"))?.trim()?.takeIf { it.isNotEmpty() },
-                taken = properties.string("datetime")?.let(::monthOf),
-                licence = properties.string("license"),
-                licenceUrl = links.firstOrNull { it.string("rel") == "license" }?.string("href")?.takeIf(::isWebAddress),
-                photoUrl = photo,
-                // Without its larger copy a 360° photo has only its thumbnail, a crop of its front: shown flat.
-                panorama = photo != thumbnail && (properties["pers:interior_orientation"] as? JsonObject)?.number("field_of_view") == 360.0,
-                point = pointOf(feature["geometry"]),
-                heading = properties.number("view:azimuth")?.takeIf { it.isFinite() },
-            )
+        val photo = parsePanoramaxFeature(element as? JsonObject ?: continue, origin) ?: continue
+        if (photo.sequence != null && !sequences.add(photo.sequence)) continue
+        photos += photo
     }
     return photos
 }
 
 /**
- * Where across a 360° [photo] the place at [place] is, as a share of the photo's width from its left
- * edge: the middle of an equirectangular photo looks where the camera looked ([StreetPhoto.heading]),
- * its edges behind the camera. The middle when the photo does not say where it was taken or which way
- * it looked, or was taken on the place's point.
+ * Every photo of a Panoramax answer from [server] (a search by ids, or around a point), in the
+ * server's order, each with its sequence's steps; a photo without an id or a thumbnail is left out.
  */
-fun panoramaFacing(
-    photo: StreetPhoto,
-    place: GeoPoint,
-): Double {
-    val from = photo.point ?: return 0.5
-    val heading = photo.heading ?: return 0.5
-    if (from == place) return 0.5
-    val offset = ((bearingOf(from, place) - heading) % 360 + 540) % 360 - 180
-    return 0.5 + offset / 360
+fun parsePanoramaxPhotos(
+    json: String,
+    server: String,
+): List<StreetPhoto> {
+    val root = PanoramaxJson.parseToJsonElement(json).jsonObject
+    val features = root["features"]?.jsonArray ?: throw IllegalArgumentException("Not a Panoramax search answer")
+    val origin = originOf(server)
+    return features.mapNotNull { (it as? JsonObject)?.let { feature -> parsePanoramaxFeature(feature, origin) } }
+}
+
+/**
+ * One photo of a Panoramax answer, from the server at [origin]; null without a safe id or a web
+ * address for its thumbnail. A photo opens in the viewer of the instance that holds it (the
+ * federation's answer names it as `via`; an instance holds its own photos).
+ */
+private fun parsePanoramaxFeature(
+    feature: JsonObject,
+    origin: String?,
+): StreetPhoto? {
+    // Ids are UUIDs; anything else would not be safe in an address.
+    val id = feature.string("id")?.takeIf { PhotoId.matches(it) } ?: return null
+    val properties = feature["properties"] as? JsonObject ?: JsonObject(emptyMap())
+    val assets = feature["assets"] as? JsonObject
+    val thumbnail =
+        ((assets?.get("thumb") as? JsonObject)?.string("href") ?: properties.string("geovisio:thumbnail"))
+            ?.takeIf(::isWebAddress)
+            ?: return null
+    val photo = (assets?.get("sd") as? JsonObject)?.string("href")?.takeIf(::isWebAddress) ?: thumbnail
+    val links = (feature["links"] as? JsonArray).orEmpty().mapNotNull { it as? JsonObject }
+    val via = links.firstOrNull { it.string("rel") == "via" }?.string("href")?.let(::originOf)
+    val viewer = via ?: origin ?: return null
+    val producer =
+        (feature["providers"] as? JsonArray)
+            .orEmpty()
+            .mapNotNull { it as? JsonObject }
+            .firstOrNull { provider ->
+                (provider["roles"] as? JsonArray).orEmpty().any {
+                    (it as? JsonPrimitive)?.contentOrNull ==
+                        "producer"
+                }
+            }?.string("name")
+    val orientation = properties["pers:interior_orientation"] as? JsonObject
+    val steps =
+        links.mapNotNull { link ->
+            val kind =
+                when (link.string("rel")) {
+                    "next" -> StreetLinkKind.Next
+                    "prev" -> StreetLinkKind.Previous
+                    else -> return@mapNotNull null
+                }
+            val stepId = link.string("id")?.takeIf { PhotoId.matches(it) } ?: return@mapNotNull null
+            val at = pointOf(link["geometry"]) ?: return@mapNotNull null
+            StreetLink(stepId, at, kind)
+        }
+    return StreetPhoto(
+        id = id,
+        thumbnailUrl = thumbnail,
+        viewerUrl = "$viewer/#focus=pic&pic=$id",
+        author = (producer ?: properties.string("geovisio:producer"))?.trim()?.takeIf { it.isNotEmpty() },
+        taken = properties.string("datetime")?.let(::monthOf),
+        licence = properties.string("license"),
+        licenceUrl = links.firstOrNull { it.string("rel") == "license" }?.string("href")?.takeIf(::isWebAddress),
+        photoUrl = photo,
+        // Without its larger copy a 360° photo has only its thumbnail, a crop of its front: shown flat.
+        panorama = photo != thumbnail && orientation?.number("field_of_view") == 360.0,
+        point = pointOf(feature["geometry"]),
+        heading = properties.number("view:azimuth")?.takeIf { it.isFinite() },
+        sequence = feature.string("collection")?.takeIf { PhotoId.matches(it) },
+        links = steps,
+        fieldOfView = orientation?.number("field_of_view")?.takeIf { it > 0 && it < 360 },
+        aspect = aspectOf(orientation?.get("sensor_array_dimensions")),
+    )
 }
 
 /** The initial great-circle bearing from [from] to [to], in degrees from north (0 to 360). */
@@ -356,7 +395,7 @@ internal fun monthOf(datetime: String): String? {
 private fun isWebAddress(url: String): Boolean = url.startsWith("https://") || url.startsWith("http://")
 
 /** The scheme, host and port of a web address; null for anything else. */
-private fun originOf(url: String): String? =
+internal fun originOf(url: String): String? =
     runCatching { Url(url) }
         .getOrNull()
         ?.takeIf { isWebAddress(url) && it.host.isNotEmpty() }
@@ -367,7 +406,7 @@ private fun JsonObject.string(key: String): String? = (get(key) as? JsonPrimitiv
 private fun JsonObject.number(key: String): Double? = (get(key) as? JsonPrimitive)?.takeIf { !it.isString }?.doubleOrNull
 
 /** A GeoJSON point's place; null for anything else. */
-private fun pointOf(geometry: JsonElement?): GeoPoint? {
+internal fun pointOf(geometry: JsonElement?): GeoPoint? {
     val point = geometry as? JsonObject ?: return null
     if (point.string("type") != "Point") return null
     val coordinates = (point["coordinates"] as? JsonArray)?.mapNotNull { (it as? JsonPrimitive)?.doubleOrNull } ?: return null
@@ -378,6 +417,13 @@ private fun pointOf(geometry: JsonElement?): GeoPoint? {
 }
 
 private fun JsonArray?.orEmpty(): List<JsonElement> = this ?: emptyList()
+
+/** A photo's width over its height from its sensor's `[width, height]` in pixels; null for anything else. */
+private fun aspectOf(dimensions: JsonElement?): Double? {
+    val sizes = (dimensions as? JsonArray)?.mapNotNull { (it as? JsonPrimitive)?.doubleOrNull } ?: return null
+    if (sizes.size != 2 || sizes.any { it <= 0 || !it.isFinite() }) return null
+    return sizes[0] / sizes[1]
+}
 
 private val PhotoId = Regex("[A-Za-z0-9-]{1,64}")
 

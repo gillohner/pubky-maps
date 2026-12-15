@@ -224,6 +224,9 @@ const val SEQUENCES_LAYER = "sequences"
 /** The tile layer Panoramax' single photos are in. */
 const val PICTURES_LAYER = "pictures"
 
+/** The tile layer of Panoramax' coverage grid (a cell per point, `coef` 0 to 1 for how many photos), below zoom 7. */
+const val GRID_LAYER = "grid"
+
 /** Panoramax instances serve tiles up to zoom 15. */
 private const val DEFAULT_MAX_ZOOM = 15
 

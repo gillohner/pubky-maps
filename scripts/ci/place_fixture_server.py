@@ -4,12 +4,14 @@ place) on 127.0.0.1 for the emulator place test, so it needs no public network: 
 Schober's card, its lists, tags, posts and people, and the places in Zürich's old town. Other links
 are unknown (404), as on a real Pinakes. Valhalla's /route answers FOSSGIS' recorded route from
 Zürich HB for any request. Panoramax' /api/search answers the federation's recorded answer for a
-place in Nantes (fixtures/panoramax) for any place, its thumbnails and viewer copies served here as one small PNG.
+place in Nantes (fixtures/panoramax) for any place, any ids (street view takes the one it asked for)
+and any box, its thumbnails and viewer copies served here as one small PNG.
 Pinakes knows the tram stop Bahnhofplatz/HB too (pinakes-card-bahnhofplatz.json), and the Transport
 API's /v1/locations answers its recorded stops near it (fixtures/transport) for any point, its
 /v1/stationboard the stop's recorded departures moved to leave from a minute from now on.
 Every request is logged as one JSON line (method, path, uri or uris, Pinakes' referenced filter, a
-route's costing and locations, Panoramax' place_position, the Transport API's x, y and id, User-Agent).
+route's costing and locations, Panoramax' place_position, ids and bbox, the Transport API's x, y and id,
+User-Agent).
 
 Usage: place_fixture_server.py <port> <fixture dir> <request log>
 """
@@ -94,7 +96,7 @@ class Handler(BaseHTTPRequestHandler):
         extra = {"uri": uri, "referenced": query.get("referenced", [None])[0]}
         if "place_position" in query:
             extra["place_position"] = query["place_position"][0]
-        for key in ("x", "y", "id"):
+        for key in ("x", "y", "id", "ids", "bbox"):
             if key in query:
                 extra[key] = query[key][0]
         self.log_request_line(extra)

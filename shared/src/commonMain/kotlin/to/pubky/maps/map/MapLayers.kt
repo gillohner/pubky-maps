@@ -347,7 +347,7 @@ internal val MapDetail.look: DetailLook
         when (this) {
             MapDetail.PubkyPlaces -> DetailLook(AppIcons.Place, MapColors.PubkyPlace)
             MapDetail.Bookmarks -> DetailLook(AppIcons.Bookmark, MapColors.Bookmark)
-            MapDetail.StreetPhotos -> DetailLook(AppIcons.Camera, MapColors.StreetPhoto)
+            MapDetail.StreetPhotos -> DetailLook(AppIcons.StreetView, MapColors.StreetPhoto)
             MapDetail.Transit -> DetailLook(AppIcons.Train, MapColors.TransitLayer)
             MapDetail.Cycling -> DetailLook(AppIcons.Bike, MapColors.CyclingLayer)
             MapDetail.Hiking -> DetailLook(AppIcons.Hiking, MapColors.HikingLayer)

@@ -13,7 +13,7 @@ points of interest and the places people referenced on Pubky, and switch on extr
 - Tap a point of interest or a Pubky place to open its [place page](places.md).
 - Long-press anywhere to drop a pin (see [Place pages](places.md#dropped-pins)).
 - Tap the empty map to see the map alone; tap again or press Back for the controls.
-- Open the **Layers** panel to switch on street-level photo coverage.
+- Open the **Layers** panel to switch on [street view](street-level-photos.md) coverage, and tap it to walk the street.
 - Tap the credits to see every source of what the map shows in **Map data**.
 
 ## Opening view
@@ -223,7 +223,7 @@ sheet:
    **Terrain** shades the hills over it. **Satellite** shows Sentinel-2 cloudless imagery of 2016.
    Both draw under the base map's labels, so street and place names stay readable.
 3. **Map details**: one toggle per layer, four to a row on a phone (fewer at a large font).
-   **Pubky places** and **Bookmarks** are on until you turn them off; **Street-level photos**,
+   **Pubky places** and **Bookmarks** are on until you turn them off; **Street view**,
    **Transit** (railways, trams, subways and stations), **Cycling** (signed cycle routes) and
    **Hiking** (signed hiking trails) are off until you turn them on.
 
@@ -232,7 +232,7 @@ sheet:
 | Terrain | Hillshade from elevation tiles, to zoom 15, drawn larger beyond | Terrain map: AWS Terrain Tiles, then Mapterhorn |
 | Satellite | Imagery to zoom 15, drawn larger beyond | Satellite map: Sentinel-2 cloudless 2016 by EOX |
 | Pubky places, Bookmarks | Their pins, as before | Pinakes, and the phone |
-| Street-level photos | [Street-level photos](street-level-photos.md#map-layer) | Street-level photos (Panoramax) |
+| Street view | [Street view](street-level-photos.md#map-layer): blue coverage, a tap opens street view | Street-level photos (Panoramax) |
 | Transit | Tiles at 90 % opacity, to zoom 18 | Transit layer: OpenRailwayMap |
 | Cycling, Hiking | Tiles at 90 % opacity, to zoom 18 | Cycling layer, Hiking layer: Waymarked Trails |
 
@@ -245,7 +245,7 @@ sheet:
   says "Can't reach map layers" (street-level photos keep their own "Can't reach street-level
   photos") until a server answers or the layer is switched off.
 - In Offline mode or without a connection, what needs a connection (Terrain, Satellite,
-  Street-level photos, Transit, Cycling, Hiking) is greyed out, asks nothing and is not drawn, and
+  Street view, Transit, Cycling, Hiking) is greyed out, asks nothing and is not drawn, and
   one line says why: "Greyed-out layers need a connection." The choice stays, and the map draws it
   again with the connection. Pubky places (of your regions and areas) and Bookmarks stay.
 - The Layers button is tinted while the map draws differently from how it starts (another map

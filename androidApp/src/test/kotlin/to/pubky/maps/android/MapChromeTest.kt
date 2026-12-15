@@ -336,17 +336,17 @@ class MapChromeAnimationsRemovedTest {
             compose.mainClock.advanceTimeByFrame()
             compose.waitForIdle()
         }
-        compose.onNodeWithText("Street-level photos").assertIsDisplayed()
+        compose.onNodeWithText("Street view").assertIsDisplayed()
         val bottom =
             compose
-                .onNodeWithText("Street-level photos")
+                .onNodeWithText("Street view")
                 .fetchSemanticsNode()
                 .boundsInRoot.bottom
         compose.mainClock.advanceTimeBy(1_000)
         assertEquals(
             bottom,
             compose
-                .onNodeWithText("Street-level photos")
+                .onNodeWithText("Street view")
                 .fetchSemanticsNode()
                 .boundsInRoot.bottom,
         )

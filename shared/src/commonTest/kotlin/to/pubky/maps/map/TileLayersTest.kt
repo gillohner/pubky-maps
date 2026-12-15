@@ -227,13 +227,13 @@ class TileLayersTest {
         )
         val notDrawn = notDrawnLists(chosen, states, streetPhotosDrawn = true)
         assertEquals(setOf(Service.Terrain, Service.Hiking), notDrawn)
-        assertEquals("Street-level photos, Transit on", chosen.copy(notDrawn = notDrawn).changedFromDefault)
+        assertEquals("Street view, Transit on", chosen.copy(notDrawn = notDrawn).changedFromDefault)
         // A list with no state yet (its question not started) is not drawn either.
         assertEquals(setOf(Service.Terrain, Service.Hiking, Service.Transit), notDrawnLists(chosen, emptyMap(), true))
         // Everything shown: the button names it all.
         val all = notDrawnLists(chosen, states.mapValues { shown }, streetPhotosDrawn = true)
         assertEquals(emptySet(), all)
-        assertEquals("Terrain, Street-level photos, Transit, Hiking on", chosen.copy(notDrawn = all).changedFromDefault)
+        assertEquals("Terrain, Street view, Transit, Hiking on", chosen.copy(notDrawn = all).changedFromDefault)
         // Street photos off or unusable are not counted as missing.
         assertEquals(emptySet(), notDrawnLists(chosen.copy(usable = false), emptyMap(), streetPhotosDrawn = false))
     }

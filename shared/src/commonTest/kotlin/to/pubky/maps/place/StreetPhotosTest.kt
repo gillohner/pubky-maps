@@ -63,6 +63,12 @@ class StreetPhotosTest {
                 panorama = true,
                 point = GeoPoint(47.218295565, -1.553600284),
                 heading = 250.0,
+                sequence = "92c4b6d9-3c64-437c-bc09-b031c94612de",
+                links =
+                    listOf(
+                        StreetLink("9d541ac4-36f4-4ada-aeb9-89416d46ae23", GeoPoint(47.218293306, -1.553493674), StreetLinkKind.Previous),
+                        StreetLink("aae716c7-1c2c-4cca-b8cf-cdd068885cd6", GeoPoint(47.218263711, -1.553712429), StreetLinkKind.Next),
+                    ),
             ),
             first,
         )
@@ -114,36 +120,6 @@ class StreetPhotosTest {
         assertNull(refused.point)
         assertNull(refused.heading)
         assertEquals(false, refused.panorama)
-    }
-
-    @Test
-    fun a360PhotoOpensTurnedToThePlace() {
-        val at = GeoPoint(0.0, 0.0)
-
-        fun facing(
-            heading: Double?,
-            place: GeoPoint,
-            point: GeoPoint? = at,
-        ) = panoramaFacing(
-            StreetPhoto("p", "https://x.test/t.jpg", "https://x.test/#p", null, null, null, null, point = point, heading = heading),
-            place,
-        )
-        val east = GeoPoint(0.0, 0.001)
-        // The middle looks where the camera looked; the place to its right is right of the middle.
-        assertEquals(0.5, facing(90.0, east), 1e-6)
-        assertEquals(0.75, facing(0.0, east), 1e-6)
-        assertEquals(0.25, facing(180.0, east), 1e-6)
-        // Behind the camera: the photo's left edge (its right edge is the same direction).
-        assertEquals(0.0, facing(270.0, east), 1e-6)
-        assertEquals(0.5, facing(null, east))
-        assertEquals(0.5, facing(90.0, east, point = null))
-        assertEquals(0.5, facing(90.0, at))
-        // The Nantes photo looks west-south-west (250°); the place is north of it, 110° to its right.
-        val nantes = parsePanoramaxSearch(nantes, "https://api.panoramax.xyz").first()
-        assertEquals(0.5 + 110.0 / 360, panoramaFacing(nantes, GeoPoint(47.2184, -1.5536)), 0.002)
-        assertEquals(0.0, bearingOf(at, GeoPoint(0.001, 0.0)), 1e-9)
-        assertEquals(90.0, bearingOf(at, east), 1e-9)
-        assertEquals(270.0, bearingOf(east, at), 1e-9)
     }
 
     @Test

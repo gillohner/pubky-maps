@@ -297,11 +297,11 @@ street_photos_shown() {
 switch_street_photos() {
     local xy state dump
     xy=$(wait_for "Map layers" 15) || fail "no Map layers button"
-    xy=$(tap_to "$xy" "Map layers" "Street-level photos" 10) || fail "the layers panel did not open"
+    xy=$(tap_to "$xy" "Map layers" "Street view" 10) || fail "the layers panel did not open"
     adb shell input tap $xy  # not tap_to: a switch
     sleep 1
     dump=$(dump_ui "layers-$1") || exit 1
-    state=$(checked_of "$dump" "Street-level photos") || true
+    state=$(checked_of "$dump" "Street view") || true
     [ "$state" = "$1" ] || fail "the switch did not turn street-level photos to $1 (it is ${state:-not found})"
     screenshot "layers-$1"
     adb shell input keyevent KEYCODE_BACK
@@ -309,7 +309,7 @@ switch_street_photos() {
     # reach while the panel is open); a Back that left the app would show neither.
     wait_for "Show my location" 10 > /dev/null || fail "Back did not close the layers panel back to the map"
     # The panel slides out before it leaves.
-    wait_gone "Street-level photos" 5 || fail "Back did not close the layers panel"
+    wait_gone "Street view" 5 || fail "Back did not close the layers panel"
     check_alive "layers panel closed"
 }
 # The street-level photo layer on the live map, over Paris, where Panoramax has many photos: once a
