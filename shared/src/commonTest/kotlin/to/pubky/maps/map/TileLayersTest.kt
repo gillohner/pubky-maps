@@ -1,5 +1,6 @@
 package to.pubky.maps.map
 
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import to.pubky.maps.config.MapDetail
@@ -130,6 +131,51 @@ class TileLayersTest {
             assertEquals(emptySet(), health.missing.value)
             assertEquals(emptySet(), health.retrying.value)
             assertEquals(TileLayerState.Shown(aws), layers.state.value[Service.Hiking])
+        }
+
+    @Test
+    fun aTryAgainWhoseListsAreStillDownIsAnsweredAtOnce() =
+        runTest {
+            val health = ServiceHealth()
+            val layers = TileLayers({ error("down") }, backgroundScope, health)
+            layers.show(Service.Hiking, terrain)
+            runCurrent()
+            health.tryAgain()
+            assertEquals(setOf(ServicePart.MapLayers), health.retrying.value)
+            runCurrent()
+            // Answered: still missing, no longer waiting (the list says "Still no answer" now, not in 30 s).
+            assertEquals(setOf(ServicePart.MapLayers), health.missing.value)
+            assertEquals(emptySet(), health.retrying.value)
+            assertEquals(TileLayerState.Unreachable, layers.state.value[Service.Hiking])
+        }
+
+    @Test
+    fun aTryAgainThatOneListAnswersWaitsForTheOtherThenSaysTheRestIsDown() =
+        runTest {
+            val health = ServiceHealth()
+            // One gate per question: the test says when each server answers, and how.
+            val gates = mutableMapOf<String, CompletableDeferred<Unit>>()
+            val layers =
+                TileLayers({ template -> CompletableDeferred<Unit>().also { gates[template] = it }.await() }, backgroundScope, health)
+            layers.show(Service.Hiking, listOf(aws))
+            layers.show(Service.Transit, listOf(mapterhorn))
+            runCurrent()
+            gates.getValue(aws.url).completeExceptionally(IllegalStateException("down"))
+            gates.getValue(mapterhorn.url).completeExceptionally(IllegalStateException("down"))
+            runCurrent()
+            assertEquals(setOf(ServicePart.MapLayers), health.missing.value)
+            health.tryAgain()
+            runCurrent()
+            // Transit answers first: the part waits for Hiking.
+            gates.getValue(mapterhorn.url).complete(Unit)
+            runCurrent()
+            assertEquals(TileLayerState.Shown(mapterhorn), layers.state.value[Service.Transit])
+            assertEquals(setOf(ServicePart.MapLayers), health.retrying.value)
+            // Hiking still down: the part stays missing and the wait ends.
+            gates.getValue(aws.url).completeExceptionally(IllegalStateException("down"))
+            runCurrent()
+            assertEquals(setOf(ServicePart.MapLayers), health.missing.value)
+            assertEquals(emptySet(), health.retrying.value)
         }
 
     @Test

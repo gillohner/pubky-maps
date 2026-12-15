@@ -326,7 +326,8 @@ missing parts, Offline maps) ends with a chevron, and the update chip with **Ins
   the Pubky places of the view (further out than zoom 12, or before the map has rested anywhere, one
   small area at the view's centre, drawn nowhere, only to hear whether Pinakes answers), and the
   street-level photos of the open place or of the map's layer, and each map layer whose list had no
-  server answering (the part stays in the list until those answer). While they are asked the button says
+  server answering (the part waits until every one of those lists has answered, then leaves or
+  stays with "Still no answer"). While they are asked the button says
   "Trying again…" (30 s at most). A part that answers leaves the list, and once none is left the
   sheet closes; a part still missing after its answer leaves the line "Still no answer" under the
   button.

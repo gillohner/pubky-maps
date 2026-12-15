@@ -168,9 +168,9 @@ class TileLayers(
                 askedAgain -= service
                 if (server != null) {
                     found[service] = servers to server
-                    set(service, TileLayerState.Shown(server))
+                    set(service, TileLayerState.Shown(server), answered = true)
                 } else {
-                    set(service, TileLayerState.Unreachable)
+                    set(service, TileLayerState.Unreachable, answered = true)
                 }
             }
     }
@@ -178,17 +178,23 @@ class TileLayers(
     private fun set(
         service: Service,
         value: TileLayerState,
+        answered: Boolean = false,
     ) {
         mutableState.update { it + (service to value) }
-        reportHealth()
+        reportHealth(answered)
     }
 
     /** Whether this runner named the outage in [health], so it takes back only its own line. */
     private var reportedOutage = false
 
-    private fun reportHealth() {
+    /**
+     * Names the outage while a layer has no server answering, and takes it back when none is left.
+     * Once the last list asked again has [answered] and one is still unreachable, it says so again, so
+     * the notice's Try again hears its answer at once ([ServiceHealth.retrying]), as for every part.
+     */
+    private fun reportHealth(answered: Boolean = false) {
         val outage = askedAgain.isNotEmpty() || mutableState.value.values.any { it == TileLayerState.Unreachable }
-        if (outage && !reportedOutage) {
+        if (outage && (!reportedOutage || (answered && askedAgain.isEmpty()))) {
             reportedOutage = true
             health?.failed(ServicePart.MapLayers)
         } else if (!outage && reportedOutage) {
