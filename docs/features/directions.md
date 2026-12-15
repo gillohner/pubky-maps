@@ -67,7 +67,7 @@ sheet moves to the route's stop and height. TalkBack announces it as "Directions
   **Map data** (the map's panel of credits, which names the routing server) and **Report a map
   error** (OpenStreetMap's page for a wrong road).
 - While a route is asked for, grey bars stand for its time and arrival; TalkBack hears "Loading…".
-  A new route's time is read out.
+  A new route's time is read out; the arrival, which moves on with the clock, is not.
 - At a large font **Start** and **More** go under the route's time when they do not fit beside it.
 - On a wide screen the route is in the side panel under the route panel: its time, **Start** and
   **More** at the top, the steps under them.
@@ -81,7 +81,9 @@ how far the route then goes.
   the panel and the sheet leave in view). The step is highlighted in the list.
 - On a phone the sheet goes down to its lowest stop for a tapped step. There the step takes the
   place of the route's time, with buttons to the previous and the next one ("Step 2 of 9 · 50 m");
-  a new step slides in and is read out. Raised again, the sheet says the route's time over the list.
+  a new step slides in and is read out. From a font size of 130 % the buttons go
+  under the step, so a street's name is not broken to make room for them. Raised again, the sheet says the
+  route's time over the list.
 - A new route (another mode, the swap, another start) marks no step.
 
 ### Swap
@@ -120,6 +122,7 @@ missing.
   from your position again.
 - For the place's own end: the place picked opens in the place's stead, with directions the same
   way round and from the same other end.
+- On a wide screen the panels under the search fade out, so their shadows do not show past its edge.
 - The place itself picked as its own start changes nothing. A result with no point (a web page) is
   no end: the list stays for another pick.
 - **Back** or the bar's arrow closes the search with the route as it was. Directions that close
@@ -160,7 +163,8 @@ the one action that helps beside it (under it at a large font):
 | Offline mode is on | "Routes need a connection" | **Turn off Offline mode**; the route is then asked for again by itself |
 
 Where the phone cannot open a setting, the action is left out, or is **Try again** for the phone's
-location. Such a sheet has one height: its handle takes no tap.
+location. A sheet without steps (a route asked for, or none found) has one height, that of a found
+route's lowest stop, so it stays where it is when the route comes; its handle takes no tap.
 
 When no route comes (none found, or no server answers), the map shows the start and the place
 together once, in the part the panel and the sheet leave in view, so a far start's dot is not out
@@ -174,8 +178,8 @@ does. It is not offered on a route from a chosen start or back to you.
 
 ### What the screen shows
 
-The banner slides in from the top and the bar from the bottom when guidance starts, and out again
-when it ends; route planning is back under them.
+The banner slides in from the top and the bar from the bottom when guidance starts, while route
+planning fades out under them; when it ends they slide out again and route planning fades back in.
 
 - A banner on top with the next turn's icon, how far it is ("150 m", "Now" under 10 m) and
   Valhalla's sentence for it. A new turn slides up into place as the old one fades; the distance to

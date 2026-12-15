@@ -77,7 +77,7 @@ sealed interface RouteStatus {
 
 /**
  * A place the user chose to start directions from ("Start here" on its page, as CoMaps' "Route from"
- * and OsmAnd's "Directions from"): the place [placeUri] at [point], named [name] in the route card,
+ * and OsmAnd's "Directions from"): the place [placeUri] at [point], named [name] in the route panel,
  * the OpenStreetMap element [osm] when its page knew one.
  */
 data class RouteStart(
@@ -281,7 +281,7 @@ class DirectionsController(
     }
 
     /**
-     * The user picked [start] in the route card's start search ([DirectionsUi.onChooseStart]): the
+     * The user picked [start] in the route panel's search for the start ([DirectionsUi.onChooseOther]): the
      * open directions route from it, the same way round and by the same mode, and it is the chosen
      * start of the places opened next, as Start here on its page makes it. The place itself is no
      * start of its own directions (from a hotel to the hotel): picking it changes nothing.

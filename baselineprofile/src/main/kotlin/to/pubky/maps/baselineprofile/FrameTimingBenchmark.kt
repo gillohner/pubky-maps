@@ -98,8 +98,8 @@ class FrameTimingBenchmark {
 
     /**
      * Directions to a place: the route panel takes the search bar's place and the route the place's
-     * sheet; each mode's tab, the sheet raised to the steps and lowered again, then guidance along the
-     * moving GPS and its end, back to the route.
+     * sheet; each mode's tab, the sheet raised to the steps, then guidance along the moving GPS and
+     * its end, back to the route.
      */
     @Test
     fun routePlan() =
@@ -113,10 +113,11 @@ class FrameTimingBenchmark {
                 waitForLabel(ROUTE_SUMMARY, "no route by $mode", LONG_WAIT_MS)
                 settle(MODE_SETTLE_MS)
             }
-            // The steps are the sheet's page: up to half for them, and down to the lowest stop again.
+            // The steps are the sheet's page: up a stop for them. Start stays in the sheet's header there.
+            // (Not dragged down again: the route's lowest stop is low enough for a drag's release to
+            // end nearer the closed sheet.)
             dragSheet(PLACE_HANDLE, up = true)
             waitForLabel(FIRST_STEP, "the route's steps are not on the raised sheet")
-            dragSheet(PLACE_HANDLE, up = false)
             tapLabel("Start", "no Start on the route")
             waitForLabel("End", "the guidance did not start", LONG_WAIT_MS)
             // scripts/ci/frame-timing.sh moves the GPS along the route meanwhile.

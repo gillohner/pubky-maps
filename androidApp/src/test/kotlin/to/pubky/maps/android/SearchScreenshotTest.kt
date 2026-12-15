@@ -292,7 +292,7 @@ class SearchScreenshotTest {
         )
     }
 
-    // The route card's Choose start: its own page over the place page, the map's search bar idle under it.
+    // The route panel's search for the start: its own page over route planning, the map's search bar idle under it.
     @Test
     fun startRecentPhoneLight() = capture("search-start", Device.Phone, dark = false) { Map(SearchState(), start = emptyBar) }
 

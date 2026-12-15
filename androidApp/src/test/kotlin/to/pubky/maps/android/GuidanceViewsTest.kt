@@ -221,6 +221,33 @@ class GuidanceViewsTest {
     }
 
     @Test
+    fun routePlanningFadesOutUnderTheBannerAndTheBarAndIsBackAfterEnd() {
+        var guidance by mutableStateOf<GuidanceUi?>(null)
+        compose.setContent { PubkyMapsTheme(darkTheme = false) { RouteScreen(RouteFixtures.ui(), guidance = guidance) } }
+        compose.waitForIdle()
+        compose.onNodeWithContentDescription("Swap start and destination").assertIsDisplayed()
+        compose.mainClock.autoAdvance = false
+        compose.runOnUiThread {
+            guidance = GuidanceFixtures.ui(tapped = tapped)
+            Snapshot.sendApplyNotifications()
+        }
+        repeat(3) { compose.mainClock.advanceTimeByFrame() }
+        // Both for a moment: the route's sheet on its way out, the bar on its way in.
+        compose.onNodeWithText("5 min · 1.4 km").assertExists()
+        compose.onNodeWithText("End").assertExists()
+        compose.mainClock.autoAdvance = true
+        compose.waitForIdle()
+        compose.onNodeWithText("5 min · 1.4 km").assertDoesNotExist()
+        compose.onNodeWithContentDescription("Swap start and destination").assertDoesNotExist()
+        assertEquals(3, tapTargets().size)
+        guidance = null
+        compose.waitForIdle()
+        compose.onNodeWithText("End").assertDoesNotExist()
+        compose.onNodeWithContentDescription("Swap start and destination").assertIsDisplayed()
+        compose.onNodeWithText("5 min · 1.4 km").assertIsDisplayed()
+    }
+
+    @Test
     fun arrivedTheBannerNamesThePlace() {
         guiding(GuidanceFixtures.ui(GuidanceFixtures.onTheWay.copy(arrived = true, metersLeft = 5.0, toNextStep = 5.0)))
         compose.onNodeWithText("You have arrived").assertIsDisplayed()

@@ -176,7 +176,7 @@ internal fun directionsAction(
     to: GeoPoint?,
 ): (() -> Unit)? = to?.let { point -> { start(place.uri, point, place.osm, false) } }
 
-/** [directions] asked again (Try again, From your location, back from Settings): the same place, the same way round. */
+/** [directions] asked again (Try again, Your location in the search for the start, back from Settings): the same place, the same way round. */
 internal fun StartDirections.again(directions: Directions) =
     this(directions.placeUri, directions.place, directions.placeOsm, directions.reversed)
 

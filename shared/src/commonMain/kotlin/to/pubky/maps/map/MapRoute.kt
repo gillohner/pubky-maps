@@ -695,8 +695,9 @@ fun MapRoute(
             arrivalText(now.plus(found.route.seconds.seconds), TimeZone.currentSystemDefault())
         }
     // Offline mode turned off while a route waits for a connection: the route is asked for again by
-    // itself, once the app's clients take requests again.
-    var wasOfflineMode by remember { mutableStateOf(offlineMode) }
+    // itself, once the app's clients take requests again. Saved, so the switch on Offline maps or in
+    // Settings counts too, when the map comes back.
+    var wasOfflineMode by rememberSaveable { mutableStateOf(offlineMode) }
     LaunchedEffect(offlineMode) {
         val turnedOff = wasOfflineMode && !offlineMode
         wasOfflineMode = offlineMode
@@ -1883,7 +1884,7 @@ private fun rememberMyLocationAction(
             val result =
                 snackbarHostState.showOnly(
                     message = "Location access is off for Pubky Maps.",
-                    // What the tap is for, as the route card's "Allow location": not the page it opens.
+                    // What the tap is for, as the route sheet's "Allow location": not the page it opens.
                     actionLabel = if (settings.canOpenApplicationSettings) "Allow" else null,
                 )
             if (result == SnackbarResult.ActionPerformed) settings.openApplicationSettings()

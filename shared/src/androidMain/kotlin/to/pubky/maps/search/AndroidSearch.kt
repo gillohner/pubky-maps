@@ -21,7 +21,7 @@ import java.util.Locale
  * Android backup. [viewer] is the signed-in user's pubky id (null when signed out), for Pinakes'
  * friends ranking; [health] gets search's outages for the map's degraded line; [offline] answers
  * from the offline maps' places when Photon cannot be reached; [hours] gives results the opening
- * hours the offline areas keep. The route card's start search asks the same sources. Each Pinakes
+ * hours the offline areas keep. The route panel's search for an end asks the same sources. Each Pinakes
  * of the list is asked for its `/v1/info` once in the run ([pinakesShapes]), and one that sends
  * cards in another shape is left out. Create it once per process.
  */

@@ -38,11 +38,16 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import to.pubky.maps.map.MapSearch
+import to.pubky.maps.map.StartSearch
 import to.pubky.maps.routing.DirectionsUi
 import to.pubky.maps.routing.NoLocationReason
 import to.pubky.maps.routing.NoRouteReason
 import to.pubky.maps.routing.RouteStatus
 import to.pubky.maps.routing.TravelMode
+import to.pubky.maps.search.SearchActions
+import to.pubky.maps.search.SearchMode
+import to.pubky.maps.search.SearchState
 import to.pubky.maps.status.ServicePart
 import to.pubky.maps.ui.LOADING
 import to.pubky.maps.ui.PubkyMapsTheme
@@ -163,12 +168,63 @@ class RoutePlanningTest {
     }
 
     @Test
-    fun theSheetsLowestStopIsAboutAHundredAndThirtyHighAndThePanelAboutAHundredAndTwelve() {
+    fun theSheetsLowestStopIs108DpHighAndThePanel104() {
         show()
-        assertTrue("the sheet is ${sheetHeight()}", sheetHeight().value in 100f..136f)
+        // The handle's 48 dp, the time and arrival in 48 dp, 12 dp under them (no navigation bar here).
+        assertEquals(108f, sheetHeight().value, 1f)
+        // The search bar's 56 dp row and a 48 dp row of tabs: from the top of Back, 40 dp in the middle
+        // of the first, to the bottom of a tab.
         val top = compose.onNodeWithContentDescription("Back").getUnclippedBoundsInRoot().top
         val bottom = compose.onNode(hasText("Car") and hasClickAction()).getUnclippedBoundsInRoot().bottom
-        assertTrue("the panel is about ${bottom - top}", (bottom - top).value in 96f..120f)
+        assertEquals(104f, (bottom - top).value + 8f, 1f)
+    }
+
+    @Test
+    fun theSheetStaysWhereItIsWhenTheRouteComesAndWhileAnotherIsAskedFor() {
+        notice(RouteStatus.Finding)
+        val asking = sheetHeight()
+        assertEquals(108f, asking.value, 1f)
+        // Frame by frame: the sheet does not rise towards the steps' height on the way.
+        compose.mainClock.autoAdvance = false
+        route = RouteFixtures.ui(tapped = tapped)
+        repeat(40) {
+            compose.mainClock.advanceTimeByFrame()
+            assertEquals("frame $it", asking.value, sheetHeight().value, 1f)
+        }
+        compose.mainClock.autoAdvance = true
+        compose.waitForIdle()
+        compose.onNodeWithText("5 min · 1.4 km").assertIsDisplayed()
+        assertEquals(listOf(SHEET_HANDLE, "Start", "More"), sheetTargets())
+        // Another mode: asked for again, the sheet as high as before.
+        route = RouteFixtures.ui(RouteFixtures.directions(RouteStatus.Finding, TravelMode.Walk), tapped = tapped)
+        compose.waitForIdle()
+        assertEquals(asking.value, sheetHeight().value, 1f)
+        route = RouteFixtures.ui(RouteFixtures.directions(RouteStatus.Unreachable), tapped = tapped)
+        compose.waitForIdle()
+        assertEquals(asking.value, sheetHeight().value, 1f)
+    }
+
+    @Test
+    fun aNewRoutesTimeIsReadOutButNotTheArrivalThatMovesWithTheClock() {
+        show()
+        val live = SemanticsMatcher.keyIsDefined(SemanticsProperties.LiveRegion)
+        compose.onNode(hasText("5 min · 1.4 km") and live).assertExists()
+        compose.onNode(hasText("Arrive at 12:05") and live).assertDoesNotExist()
+        compose.onNode(hasText("Arrive at 12:05")).assertIsDisplayed()
+        // What is in the way is read out too.
+        route = RouteFixtures.ui(RouteFixtures.directions(RouteStatus.Unreachable), tapped = tapped)
+        compose.waitForIdle()
+        compose.onNode(hasText("Can't reach routing") and live).assertExists()
+    }
+
+    @Test
+    fun anEndIsATargetOf48DpHoweverShortItsName() {
+        val zoo = RouteFixtures.page.copy(place = RouteFixtures.place.copy(name = "Zoo"))
+        compose.setContent { PubkyMapsTheme { RouteScreen(RouteFixtures.ui(tapped = tapped), page = zoo) } }
+        compose.waitForIdle()
+        val end = compose.onNodeWithContentDescription("Destination: Zoo").getUnclippedBoundsInRoot()
+        assertTrue("the end is ${end.right - end.left} wide", (end.right - end.left).value >= 48f)
+        assertTrue("the end is ${end.bottom - end.top} high", (end.bottom - end.top).value >= 48f)
     }
 
     @Test
@@ -205,10 +261,12 @@ class RoutePlanningTest {
     @Test
     fun withoutASearchTheEndsAreNamedButTakeNoTap() {
         show(RouteFixtures.ui(tapped = tapped, canSearch = false))
-        compose.onNodeWithText("Your location").assertIsDisplayed()
-        compose.onNodeWithText("Kunsthaus Zürich").assertIsDisplayed()
+        compose.onNodeWithContentDescription("Start: Your location").assertIsDisplayed()
+        compose.onNodeWithContentDescription("Destination: Kunsthaus Zürich").assertIsDisplayed()
         val panel = tapTargets() - sheetTargets().toSet() - onTheMap.toSet()
         assertEquals(listOf("Back", "Swap start and destination", "Car", "Bike", "Walk"), panel)
+        // Each end is one thing for TalkBack to read, not a box and its text.
+        assertEquals(0, compose.onAllNodes(hasText("Your location")).fetchSemanticsNodes().size)
     }
 
     @Test
@@ -449,6 +507,7 @@ class RoutePlanningWideTest {
  * after Back.
  */
 @RunWith(RobolectricTestRunner::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(sdk = [36], qualifiers = "w412dp-h915dp-notnight-mdpi")
 class RoutePlanningWithoutAnimationsTest {
     private class Scale(
@@ -460,6 +519,7 @@ class RoutePlanningWithoutAnimationsTest {
 
     private var route by mutableStateOf<DirectionsUi?>(null)
     private var stop by mutableStateOf(SheetStop.Half)
+    private var search by mutableStateOf<StartSearch?>(null)
 
     private fun set(ui: DirectionsUi?) =
         compose.runOnUiThread {
@@ -468,15 +528,25 @@ class RoutePlanningWithoutAnimationsTest {
             Snapshot.sendApplyNotifications()
         }
 
-    /** One frame to compose the change, one for each move (which ends on its first frame), one to lay out where it ended. */
-    private fun fewFrames() = repeat(4) { compose.mainClock.advanceTimeByFrame() }
+    private fun searchFor(startSearch: StartSearch?) =
+        compose.runOnUiThread {
+            search = startSearch
+            Snapshot.sendApplyNotifications()
+        }
+
+    /**
+     * The frames a change takes to show without animations: one to compose it, one to measure the new
+     * header, one each for the stop's new height and the sheet's move (each ends on its first frame),
+     * one to lay out where they ended.
+     */
+    private fun fewFrames() = repeat(5) { compose.mainClock.advanceTimeByFrame() }
 
     private fun sheetHeight() = compose.onNodeWithTag("sheet").getUnclippedBoundsInRoot().let { it.bottom - it.top }
 
     @Test
     fun thePanelAndTheRouteAreThereAtOnceAndSoIsThePlaceAfterBack() {
         compose.mainClock.autoAdvance = false
-        compose.setContent { PubkyMapsTheme { RouteScreen(route, stop, { stop = it }) } }
+        compose.setContent { PubkyMapsTheme { RouteScreen(route, stop, { stop = it }, startSearch = search) } }
         fewFrames()
         compose.onNodeWithContentDescription("Settings").assertIsDisplayed()
         val placeHeight = sheetHeight()
@@ -488,13 +558,39 @@ class RoutePlanningWithoutAnimationsTest {
         compose.onNodeWithContentDescription("Settings").assertDoesNotExist()
         compose.onNodeWithText("5 min · 1.4 km").assertIsDisplayed()
         compose.onNode(hasText("Directions") and hasClickAction()).assertDoesNotExist()
-        assertTrue("the route's sheet is at its lowest stop: ${sheetHeight()}", sheetHeight().value in 100f..136f)
+        assertEquals("the route's sheet is at its lowest stop", 108f, sheetHeight().value, 1f)
 
         // A step shown on the map: the step is in the header at once.
         set(RouteFixtures.ui(RouteFixtures.directions(shownStep = 1)))
         fewFrames()
         compose.onNodeWithText("Step 2 of 9 · 50 m").assertIsDisplayed()
         compose.onNodeWithText("5 min · 1.4 km").assertDoesNotExist()
+
+        // A route asked for again and found again: the sheet stays at its lowest stop's height.
+        set(RouteFixtures.ui(RouteFixtures.directions(RouteStatus.Finding)))
+        fewFrames()
+        assertEquals("a route asked for", 108f, sheetHeight().value, 1f)
+        set(RouteFixtures.ui())
+        fewFrames()
+        assertEquals("the route found", 108f, sheetHeight().value, 1f)
+
+        // The search for an end is there at once, and what is under it out of TalkBack's reach.
+        searchFor(
+            StartSearch(
+                MapSearch(SearchState(mode = SearchMode.Editing), recents = emptyList(), userLocation = null, actions = SearchActions()),
+                hint = "Choose start",
+                onYourLocation = {},
+            ),
+        )
+        fewFrames()
+        compose.onNodeWithText("Choose start").assertIsDisplayed()
+        compose.onNode(hasText("Your location") and hasClickAction()).assertIsDisplayed()
+        compose.onNodeWithContentDescription("Swap start and destination").assertDoesNotExist()
+        compose.onNodeWithContentDescription(SHEET_HANDLE).assertDoesNotExist()
+        searchFor(null)
+        fewFrames()
+        compose.onNodeWithText("Choose start").assertDoesNotExist()
+        compose.onNodeWithContentDescription("Swap start and destination").assertIsDisplayed()
 
         set(null)
         fewFrames()

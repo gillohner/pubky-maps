@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
@@ -48,6 +49,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -207,12 +209,21 @@ private fun RouteEnd(
 ) {
     Box(
         Modifier
-            .heightIn(min = TouchTarget)
+            .sizeIn(minWidth = TouchTarget, minHeight = TouchTarget)
             .clip(MaterialTheme.shapes.small)
-            .then(if (onClick != null) Modifier.clickable(role = Role.Button, onClickLabel = tapLabel, onClick = onClick) else Modifier)
+            .then(
+                if (onClick != null) {
+                    Modifier.clickable(role = Role.Button, onClickLabel = tapLabel, onClick = onClick).semantics {
+                        contentDescription =
+                            spoken
+                    }
+                } else {
+                    // Without a search for it the end is only named: one thing for TalkBack to read.
+                    Modifier.clearAndSetSemantics { contentDescription = spoken }
+                },
+            )
             // Narrow, so "Your location" and a name of two words share a phone's one line.
-            .padding(horizontal = Space.xs)
-            .semantics { contentDescription = spoken },
+            .padding(horizontal = Space.xs),
         contentAlignment = Alignment.CenterStart,
     ) {
         Text(name, style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -312,26 +323,28 @@ fun RouteHeader(
             else -> HeaderPart.Notice
         }
     AnimatedContent(
-        targetState = part,
+        // Each part carries the directions it shows, so the one that leaves fades out as it was.
+        targetState = part to ui,
         modifier = modifier.fillMaxWidth(),
         // The sheet moves to the header's new height itself.
         transitionSpec = { (fadeIn(Motion.effects()) togetherWith fadeOut(Motion.effectsFast())).using(null) },
+        // The same part with other directions (another step, a new arrival time) changes in place.
+        contentKey = { it.first },
         label = "route header",
-    ) { shown ->
+    ) { (shown, shownUi) ->
+        val shownDirections = shownUi.directions
         Box(Modifier.fillMaxWidth().padding(start = Space.lg, end = Space.xs, bottom = Space.md)) {
             when (shown) {
                 HeaderPart.Step -> {
-                    val step = directions.markedStep
-                    val index = directions.shownStep
-                    if (step != null &&
-                        index != null
-                    ) {
-                        StepPreview(step, directions.stepIcon(step.turn), index, directions.steps.size, ui.onStep)
+                    val step = shownDirections.markedStep
+                    val index = shownDirections.shownStep
+                    if (step != null && index != null) {
+                        StepPreview(step, shownDirections.stepIcon(step.turn), index, shownDirections.steps.size, shownUi.onStep)
                     }
                 }
 
                 HeaderPart.Summary -> {
-                    if (found != null) RouteSummary(ui, found.route, placeName)
+                    (shownDirections.status as? RouteStatus.Found)?.let { RouteSummary(shownUi, it.route, placeName) }
                 }
 
                 HeaderPart.Loading -> {
@@ -339,7 +352,7 @@ fun RouteHeader(
                 }
 
                 HeaderPart.Notice -> {
-                    RouteNoticeLine(ui)
+                    RouteNoticeLine(shownUi)
                 }
             }
         }
@@ -359,13 +372,13 @@ private fun RouteSummary(
     val more = gpx != null || ui.onOpenMapData != null || ui.onReportMapError != null
     NoteWithAction(
         note = {
-            Column(
-                Modifier.heightIn(min = TouchTarget).padding(end = Space.sm).semantics(mergeDescendants = true) {
-                    liveRegion = LiveRegionMode.Polite
-                },
-                verticalArrangement = Arrangement.Center,
-            ) {
-                Text(routeSummaryText(route), style = MaterialTheme.typography.titleLarge)
+            Column(Modifier.heightIn(min = TouchTarget).padding(end = Space.sm), verticalArrangement = Arrangement.Center) {
+                // A new route's time is read out; the arrival under it moves on with the clock, unread.
+                Text(
+                    routeSummaryText(route),
+                    style = MaterialTheme.typography.titleLarge,
+                    modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                )
                 ui.arrival?.let {
                     Text(arrivalLine(it), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
@@ -447,7 +460,7 @@ private fun RouteMore(
 
 /**
  * Grey bars in the shape of a route's time and arrival, each in a line of that text's own height, so
- * the sheet does not move when the route comes. TalkBack hears "Loading…" once.
+ * the sheet's lowest stop does not move when the route comes. TalkBack hears "Loading…" once.
  */
 @Composable
 private fun RouteLoading() {
@@ -515,10 +528,10 @@ private fun StepPreview(
     count: Int,
     onStep: (Int) -> Unit,
 ) {
-    Row(verticalAlignment = Alignment.CenterVertically) {
+    val words: @Composable (Modifier) -> Unit = { modifier ->
         AnimatedContent(
             targetState = Triple(index, step, icon),
-            modifier = Modifier.weight(1f),
+            modifier = modifier,
             transitionSpec = { turnSlide() },
             contentKey = { it.first },
             label = "step",
@@ -536,6 +549,8 @@ private fun StepPreview(
                 }
             }
         }
+    }
+    val buttons: @Composable () -> Unit = {
         IconButton(onClick = { onStep(index - 1) }, enabled = index > 0) {
             Icon(AppIcons.ChevronLeft, contentDescription = "Previous step")
         }
@@ -543,7 +558,23 @@ private fun StepPreview(
             Icon(AppIcons.ChevronRight, contentDescription = "Next step")
         }
     }
+    // From a font size of 130 % the buttons go under the step, at the end: beside it they would leave a
+    // street's name a column so narrow that it breaks inside the name.
+    if (LocalDensity.current.fontScale >= LARGE_FONT_SCALE) {
+        Column {
+            words(Modifier.fillMaxWidth())
+            Row(Modifier.align(Alignment.End)) { buttons() }
+        }
+    } else {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            words(Modifier.weight(1f))
+            buttons()
+        }
+    }
 }
+
+/** From this font scale on, a line of words and the buttons beside it are stacked. */
+private const val LARGE_FONT_SCALE = 1.3f
 
 /**
  * The steps of the [directions]' route: each with its icon ([Directions.stepIcon]), its sentence and

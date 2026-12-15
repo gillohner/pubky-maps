@@ -176,7 +176,10 @@ fun MapSheet(
         // The page's column is measured with its bottom padding (the navigation bar and a margin); a sheet
         // of a header alone adds the bar itself.
         val bodyColumn = body != null || headerScrolls
-        val whole = handlePx + headerPx + bodyPx + if (bodyColumn) 0f else insetPx
+        // A sheet whose page has gone (a route that lost its steps) has none to measure: the height
+        // last measured is not its.
+        if (!bodyColumn && bodyPx != 0) SideEffect { bodyPx = 0 }
+        val whole = handlePx + headerPx + (if (bodyColumn) bodyPx.toFloat() else insetPx)
         val lowestWanted = (if (heights == SheetHeights.One) whole else handlePx + headerPx + insetPx).coerceAtMost(maxSheet)
         val halfWanted =
             when (heights) {

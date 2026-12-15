@@ -33,6 +33,7 @@ import to.pubky.maps.place.PlaceSource
 import to.pubky.maps.place.title
 import to.pubky.maps.routing.Directions
 import to.pubky.maps.routing.DirectionsUi
+import to.pubky.maps.routing.GuidanceUi
 import to.pubky.maps.routing.Route
 import to.pubky.maps.routing.RoutePanel
 import to.pubky.maps.routing.RouteStart
@@ -146,7 +147,8 @@ internal object RouteFixtures {
 /**
  * The map screen with the Kunsthaus open and, with [route], route planning on it: the route panel in
  * the search bar's place and the route in the place's sheet (the panel beside the map on a wide
- * screen), over a grey stand-in for the map. The sheet is tagged "sheet".
+ * screen), over a grey stand-in for the map; with [guidance] the route guides the user instead. The
+ * sheet is tagged "sheet".
  */
 @Composable
 internal fun RouteScreen(
@@ -156,6 +158,7 @@ internal fun RouteScreen(
     startSearch: StartSearch? = null,
     missing: Set<ServicePart> = emptySet(),
     page: PlacePageState = RouteFixtures.page,
+    guidance: GuidanceUi? = null,
 ) {
     val dark = isSystemInDarkTheme()
     val actions = RouteFixtures.placeActions(route)
@@ -174,6 +177,7 @@ internal fun RouteScreen(
         search = MapSearch(SearchState(), recents = emptyList(), userLocation = null, actions = SearchActions()),
         layers = MapLayersUi(streetPhotos = false, onStreetPhotosChange = {}),
         startSearch = startSearch,
+        guidance = guidance,
         mapData = MapDataUi(credits, routing = routeCredits(ServerDefaults.lists, RouteFixtures.found.server)),
         placePage =
             PlacePageSlot(

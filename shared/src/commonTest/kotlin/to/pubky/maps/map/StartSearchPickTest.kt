@@ -30,7 +30,7 @@ import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
-/** A place picked in the route card's start search is the route's start, and the search closes. */
+/** A place picked in the route panel's search for an end is the route's start (or its place), and the search closes. */
 class StartSearchPickTest {
     private val kunsthaus = GeoPoint(47.3702, 8.5486)
     private val area = SearchArea(GeoPoint(47.37, 8.54), zoom = 14.0, halfDiagonalMeters = 2_000.0)

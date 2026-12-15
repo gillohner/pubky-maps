@@ -95,6 +95,9 @@ fun PlaceSheet(
     var keptRoute by remember { mutableStateOf(route) }
     if (route != null) keptRoute = route
     val routeShown = route != null && page != null
+    // A route without steps (asked for, or not found) is a sheet of one height, its header's: the
+    // route's lowest stop when the steps come, so the sheet does not move then.
+    val routeAlone = routeShown && route.directions.steps.isEmpty()
     MapSheet(
         stop = stop,
         onStopChange = onStopChange,
@@ -107,7 +110,7 @@ fun PlaceSheet(
         modifier = modifier,
         topSpace = frame.topSpace,
         bottomInset = frame.bottomInset,
-        heights = if (page == null) SheetHeights.One else SheetHeights.Three,
+        heights = if (page == null || routeAlone) SheetHeights.One else SheetHeights.Three,
         // A link being read is no place yet: it leaves when the place comes, or the link fails. A route's
         // sheet dragged off the screen leaves the route, and the place's comes back.
         onClosed = if (routeShown) route.onClose else onClosed.takeIf { page != null },
@@ -139,7 +142,7 @@ fun PlaceSheet(
             }
         },
         body =
-            page?.let {
+            page?.takeUnless { routeAlone }?.let {
                 {
                     PlaceOrRoute(routeShown) { showsRoute ->
                         val ui = route ?: keptRoute
@@ -151,8 +154,8 @@ fun PlaceSheet(
 }
 
 /**
- * The place's part or its route's ([route] true), one cross-fading to the other. The container takes
- * the new part's size at once: the sheet or the panel around it moves to it.
+ * The place's part or its route's ([route] true), one cross-fading to the other. The container's
+ * size is not animated here: the sheet or the panel around it moves to the new part's size.
  */
 @Composable
 private fun PlaceOrRoute(
@@ -226,7 +229,8 @@ fun PlacePanel(
                 PlaceOrRoute(routeShown) { showsRoute ->
                     val ui = route ?: keptRoute
                     if (showsRoute && ui != null) {
-                        RouteHeader(ui, page.title, Modifier.padding(top = Space.lg))
+                        // As far from the panel's top as the content under it leaves it from the bottom.
+                        RouteHeader(ui, page.title, Modifier.padding(top = Space.xl))
                     } else {
                         PlaceHeader(page, context, actions, modifier = Modifier.padding(top = Space.sm), onClose = actions.onClose)
                     }

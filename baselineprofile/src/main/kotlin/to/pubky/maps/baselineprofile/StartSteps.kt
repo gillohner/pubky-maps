@@ -53,7 +53,7 @@ internal fun MacrobenchmarkScope.waitForLabel(
 
 /**
  * Taps the control labelled [label] once it shows within [timeoutMs]; fails with [failure] when none
- * shows. A control found and then redrawn before the tap (the route card recomposes as its route
+ * shows. A control found and then redrawn before the tap (the route sheet recomposes as its route
  * comes in) is found again and tapped.
  */
 internal fun MacrobenchmarkScope.tapLabel(

@@ -442,7 +442,7 @@ swap, the tabs Car, Bike, Walk: 7 tap targets) and the route in the place's shee
 (its time, the arrival time, **Start** and **More** at the lowest stop: 3 tap targets, 12 before,
 counted by `RoutePlanningTest`; the steps as its page); one line and one action for what stands in
 a route's way; a tap on an end searching for that end; guidance with the banner, a bar with the
-time left, the arrival time and **End**, and round Voice and Re-centre buttons (3 tap targets,
+time left, the arrival time and **End** (a tonal button), and round Voice and Re-centre buttons (3 tap targets,
 `GuidanceViewsTest`); the route line drawing in and the turn changing with a slide. Details that
 changed while building it, each with its decision line: the route shares the place's sheet instead
 of a sheet of its own, the panel is 104 dp high and the sheet's lowest stop 108 dp (the panel's

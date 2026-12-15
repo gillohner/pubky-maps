@@ -187,7 +187,7 @@ fun SavedScreen(
                     }
                 },
                 actions = {
-                    // The route card's GPX icon, as OsmAnd and CoMaps export a favourites group as a file
+                    // The file icon, as OsmAnd and CoMaps export a favourites group as a file
                     // from its list: the places for another map app, a watch or a GPS unit. Only on the
                     // Bookmarked places page and a collection's, and only when a place has a point: a
                     // control is shown only when it works.

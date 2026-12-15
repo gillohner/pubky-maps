@@ -27,8 +27,8 @@ import to.pubky.maps.ui.PubkyMapsTheme
 
 /**
  * A row of Offline maps: a tap shows its area on the map (not a tap on its buttons, not without a
- * known area); Pause and Resume start where the row's status text starts (as the route card's
- * buttons under its status), and a paused download keeps its progress bar where it stopped; a paused
+ * known area); Pause and Resume start where the row's status text starts, and a paused download
+ * keeps its progress bar where it stopped; a paused
  * update shows none, as MapLibre may count its pack complete.
  */
 @RunWith(RobolectricTestRunner::class)

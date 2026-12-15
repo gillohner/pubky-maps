@@ -19,9 +19,9 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -259,7 +259,8 @@ fun GuidanceBar(
                     }
                 }
             },
-            action = { OutlinedButton(onClick = ui.onEnd) { Text("End") } },
+            // Tonal: an outlined button's line hardly shows on the bar in dark.
+            action = { FilledTonalButton(onClick = ui.onEnd) { Text("End") } },
             modifier = Modifier.padding(start = Space.lg, end = Space.md, top = Space.md, bottom = Space.md),
         )
     }

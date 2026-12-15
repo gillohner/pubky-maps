@@ -412,7 +412,7 @@ times on the API 35 emulator, with animations on:
 | `mapAlone` | 6 taps on the empty map: the search bar slides up and the buttons fade, and back |
 | `placeSheet` | Opens a place from its link, drags its sheet to each stop, closes it |
 | `searchOpen` | Opens search, types "kunsthaus", shows the results on the map, drags their sheet, goes back |
-| `routePlan` | Directions to a place (the route panel slides in, the route takes the sheet), each mode's tab, the sheet dragged up to the steps and down again, Start, 10 s of guidance along a moving GPS, End |
+| `routePlan` | Directions to a place (the route panel slides in, the route takes the sheet), each mode's tab, the sheet dragged up to the steps, Start, 10 s of guidance along a moving GPS, End |
 | `settingsLists` | Settings, a scroll down and up, Offline maps, back twice |
 | `notices` | A search no server answers, shown on the map, so it says "Search is offline"; leaving search takes the notice away; twice |
 
