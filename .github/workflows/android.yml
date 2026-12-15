@@ -620,10 +620,10 @@ jobs:
           app_paths+='|gradle/|gradle\.properties$|[^/]*\.gradle\.kts$|\.github/(workflows/android\.yml$|actions/))'
           # The region packs' reader and its probe, their emulator test, and the libraries' versions
           # (MapLibre's own PMTiles reader comes with maplibre-compose).
-          region_paths='^(shared/src/[A-Za-z]+/kotlin/to/pubky/maps/offline/(regions/|LocalMapFiles\.kt$|OfflineMapResources\.kt$|AndroidOfflineMaps\.kt$|AndroidOfflinePlaces\.kt$)'
+          region_paths='^(shared/src/[A-Za-z]+/kotlin/to/pubky/maps/offline/(regions/|LocalMapFiles\.kt$|OfflineMapResources\.kt$|AndroidOfflineMaps\.kt$|AndroidOfflinePlaces\.kt$|WordSearch\.kt$|OfflinePlaceIndex\.kt$|OfflinePlaces\.kt$)'
           region_paths+='|androidApp/src/[A-Za-z]+/kotlin/to/pubky/maps/android/(RegionPackProbe[A-Za-z]*\.kt|PubkyMapsApplication\.kt)$'
           region_paths+='|scripts/ci/(region_pack\.py|emulator-region-pack\.sh|regions_fixture\.py|emulator-regions\.sh|png_same\.py|png_stats\.py|emulator-lib\.sh|strict_mode\.py)$'
-          region_paths+='|shared/src/commonMain/kotlin/to/pubky/maps/(map/(MapRoute|MapScreen|MapRegions)\.kt|net/)|androidApp/src/main/assets/regions/'
+          region_paths+='|shared/src/commonMain/kotlin/to/pubky/maps/(map/(MapRoute|MapScreen|MapRegions)\.kt|search/(SearchController|SearchViews|SearchRanking)\.kt|net/)|androidApp/src/main/assets/regions/'
           region_paths+='|androidApp/src/[A-Za-z]+/kotlin/to/pubky/maps/android/RegionsTestKey\.kt$'
           region_paths+='|gradle/libs\.versions\.toml$|\.github/workflows/android\.yml$)'
           if [ "$EVENT" = workflow_dispatch ] || [ "$REF" = refs/heads/main ] || [ -z "$base" ]; then
