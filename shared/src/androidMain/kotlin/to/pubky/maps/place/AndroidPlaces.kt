@@ -124,7 +124,7 @@ fun androidPlaceServices(
         styleIcons = StyleIcons(client, localMapFiles),
         streetPhotos = StreetPhotosController(HttpPanoramax(client, servers = { servers(Service.Panoramax) }), main, health),
         streetPhotoLayer = StreetPhotoLayer(HttpStreetPhotoTiles(client), main, health),
-        streetWalk = StreetWalk(HttpStreetWalk(client, servers = { servers(Service.Panoramax) }), main, health),
+        streetWalk = StreetWalk(HttpStreetWalk(client, servers = { servers(Service.Panoramax) }), main),
         tileLayers = TileLayers(HttpTileProbe(client), main, health),
         departures = DeparturesController(HttpTransportApi(client, servers = { servers(Service.Departures) }), main, health),
         typed = typed?.let { androidTypedServices(context, main, it.core, it.account, it.deleted, settings, client) },

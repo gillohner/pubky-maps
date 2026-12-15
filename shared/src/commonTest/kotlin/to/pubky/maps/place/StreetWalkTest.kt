@@ -13,8 +13,6 @@ import okio.FileSystem
 import okio.Path.Companion.toPath
 import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.search.SourceAnswer
-import to.pubky.maps.status.ServiceHealth
-import to.pubky.maps.status.ServicePart
 import kotlin.math.abs
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -273,11 +271,10 @@ class StreetWalkTest {
         }
 
     @Test
-    fun everyServerFailingKeepsThePhotoNamesTheOutageAndTryAgainAsksAgain() =
+    fun everyServerFailingKeepsThePhotoAndTryAgainAsksAgain() =
         runTest {
             val source = FakeSource()
-            val health = ServiceHealth()
-            val walk = StreetWalk(source, backgroundScope, health)
+            val walk = StreetWalk(source, backgroundScope)
             walk.open("p5")
             runCurrent()
             source.down = true
@@ -290,12 +287,10 @@ class StreetWalkTest {
                     ?.id,
             )
             assertTrue(walk.state.value!!.failed)
-            assertTrue(ServicePart.StreetPhotos in health.missing.value)
             source.down = false
             walk.retry()
             runCurrent()
             assertFalse(walk.state.value!!.failed)
-            assertTrue(ServicePart.StreetPhotos !in health.missing.value)
         }
 
     @Test

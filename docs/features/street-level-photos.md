@@ -95,7 +95,8 @@ OpenStreetMap France and IGN instances.
   30 m box around each photo shown (for the turns), and the box around a tapped line.
 - A page without its own point (a map view, a search centre) asks nothing.
 - A point of your own asks nothing: typed coordinates, a dropped pin, or such a point bookmarked.
-- When every server fails, the map's line of missing parts names street-level photos.
+- When every server fails for a place page, the map's notice names street-level photos. Street view
+  says its own failures on its screen and leaves the map's notice out.
 
 ## Map layer
 
@@ -132,7 +133,7 @@ tiles fail, so a server whose style answered keeps the layer.
 
 The server learns the tiles the map shows, as the map style's server does.
 
-When no server answers, the map's line names street-level photos, and the panel says so with
+When no server answers, the map's notice names street-level photos, and the panel says so with
 **Try again**. Switched off, nothing is asked and the line goes.
 
 ## Code

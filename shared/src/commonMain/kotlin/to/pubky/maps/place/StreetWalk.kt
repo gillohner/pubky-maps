@@ -21,8 +21,6 @@ import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.search.SearchHttpException
 import to.pubky.maps.search.ServerFallback
 import to.pubky.maps.search.SourceAnswer
-import to.pubky.maps.status.ServiceHealth
-import to.pubky.maps.status.ServicePart
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
@@ -188,12 +186,12 @@ data class StreetWalkState(
  * asked for ahead (and their larger copies handed to [preloadImage]), and the photos around it for
  * the junctions, so a step on usually finds its photo known and its picture loaded. The last
  * [KEPT_PHOTOS] photos and junctions are kept, so a long walk does not grow the memory. A failure of
- * every server marks [ServicePart.StreetPhotos] in [health]; an answer clears it. Call it on the main thread.
+ * every server is said by street view itself ([StreetWalkState.failed], with Try again), where it
+ * happened, and not on the map's notice. Call it on the main thread.
  */
 class StreetWalk(
     private val source: StreetWalkSource,
     private val scope: CoroutineScope,
-    private val health: ServiceHealth? = null,
 ) {
     private val mutableState = MutableStateFlow<StreetWalkState?>(null)
     val state: StateFlow<StreetWalkState?> = mutableState.asStateFlow()
@@ -255,7 +253,6 @@ class StreetWalk(
             scope.launch {
                 when (val answer = safely { source.around(point, radiusM, sequence) }) {
                     is SourceAnswer.Answered -> {
-                        health?.recovered(ServicePart.StreetPhotos)
                         val nearest = nearestTo(point, answer.value, sequence)
                         if (nearest == null) {
                             mutableState.value = StreetWalkState(gone = true)
@@ -323,7 +320,6 @@ class StreetWalk(
             scope.launch {
                 when (val answer = safely { source.photo(id) }) {
                     is SourceAnswer.Answered -> {
-                        health?.recovered(ServicePart.StreetPhotos)
                         val photo = answer.value
                         if (photo == null) {
                             mutableState.value = (mutableState.value ?: StreetWalkState()).copy(stepping = null, gone = true)
@@ -342,7 +338,6 @@ class StreetWalk(
 
     private fun failed() {
         mutableState.value = (mutableState.value ?: StreetWalkState()).copy(stepping = null, failed = true)
-        health?.failed(ServicePart.StreetPhotos)
     }
 
     private fun show(photo: StreetPhoto) {
