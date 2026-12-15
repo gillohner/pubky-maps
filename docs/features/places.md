@@ -122,7 +122,9 @@ With Android's animations removed the sheet stands at each stop on the frame aft
    western Poland and Hungary, Slovenia and Croatia. Elsewhere, including Denmark, Sweden, Galicia,
    eastern Poland and Belgrade, it uses the phone's zone.
 6. Pubky Tags with their counts and who tagged. People you follow come first, and your own Tags are
-   marked.
+   marked. They include the Tags on the same place's other links that Pinakes groups with it (its
+   OpenStreetMap element, its Wikidata item, its Wikipedia pages), under each way people wrote
+   those links.
 7. Photos and Posts about the place from Nexus, newest first.
 8. The public collections that hold it, each with how many places it holds. Other apps' objects in
    a collection, such as pubky.app posts, are not counted, and no count is shown when none of its
@@ -187,7 +189,11 @@ public place, read with its card and Tags.
 
 `PlacePageController` loads each part on its own: the Pinakes card (read on demand when Pinakes
 does not know the place yet), then Nexus Tags, Posts and people for every link of the place, then
-the collections. Reads on demand have their own rate limit on Pinakes (30 a minute on the
+the collections. The links of the place are the one the user had, its OpenStreetMap element, the
+card's own link and the spellings people referenced for it, the card's "Also on" links people
+referenced (the other members of its Pinakes group) and the spellings each of those carries, at
+most 100. Pinakes names a group's members and their spellings on the card, so the page reads no
+`/v1/groups/{id}`. Reads on demand have their own rate limit on Pinakes (30 a minute on the
 development server); a server that refuses more of them for a while (429) still answers card reads
 and searches, and one without them (404) hands over to the next server of the list. A card read
 that finds only a read on demand that is still running or came to nothing, for a place nobody

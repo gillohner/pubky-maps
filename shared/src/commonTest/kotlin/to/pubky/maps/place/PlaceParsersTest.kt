@@ -63,6 +63,37 @@ class PlaceParsersTest {
     }
 
     @Test
+    fun aGroupMemberKeepsTheSpellingsPeopleUsedAndTheyAreAskedOfNexus() {
+        // Grossmünster's Wikidata card in a group with its OSM way, which people referenced under two
+        // spellings (Pinakes' member refs); a derived link never carries any.
+        val json =
+            """
+            {"id":"6e15f1d4f2a4a66b1b0eb50140b135e5","uri":"https://www.wikidata.org/wiki/Q684948",
+             "refs":["https://www.wikidata.org/wiki/Q684948"],"group":{"id":"d806da983aacde60b130fbf060cf1882","size":2},
+             "also_on":[
+              {"id":"9237006a33bf5c9f206c5d0b4d3bf233","uri":"https://www.openstreetmap.org/way/36916418","site":"OpenStreetMap",
+               "refs":["https://www.openstreetmap.org/way/36916418","http://openstreetmap.org/way/36916418/"]},
+              {"uri":"https://www.grossmuenster.ch/","site":"Official website","derived":true,"via":"wikidata",
+               "refs":["https://grossmuenster.ch/"]}
+             ]}
+            """.trimIndent()
+        val card = parsePinakesCard(json)
+        val member = card.alsoOn.single { !it.derived }
+        assertEquals(listOf("https://www.openstreetmap.org/way/36916418", "http://openstreetmap.org/way/36916418/"), member.refs)
+        assertEquals(emptyList(), card.alsoOn.single { it.derived }.refs)
+
+        val place = PlaceRef(uri = card.uri, name = null, point = null, osm = null, source = PlaceSource.Pinakes)
+        assertEquals(
+            listOf(
+                "https://www.wikidata.org/wiki/Q684948",
+                "https://www.openstreetmap.org/way/36916418",
+                "http://openstreetmap.org/way/36916418/",
+            ),
+            PlacePageController.placeLinks(place, card),
+        )
+    }
+
+    @Test
     fun aCardKeepsTheLinksPeopleUsed() {
         val card = parsePinakesCard(read("pinakes-card-schober.json"))
         assertEquals("Stegengasse, 8001 Zürich", card.address)
