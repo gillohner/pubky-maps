@@ -305,14 +305,21 @@ read-only at the first search or place page that needs it.
   the nearest first, up to 10 from a region. A town, district or postcode with them
   ("Hauptstrasse 5 Olten", "4600 Hauptstrasse 5") narrows the houses to it. The number must be
   whole: "1" does not find "10". A number with a dot, a dash or a letter is found as typed
-  ("11.1", "4-6", "12a" or "12 a"). A street without a number lists the street, as before. Any
-  typed word may be the street: the streets of the rarer words are read first, up to 100 streets.
+  ("11.1", "4-6", "12a" or "12 a"), and "4.1" does not find 41. A house whose number takes more
+  of the typed words comes first: "Hauptstrasse 5 a" lists 5a before a house 5 in a town that
+  starts with "a". A street without a number lists the street, as before. Any typed word may be
+  the street: each word that is not in thousands of street names is looked up, and the 100 streets
+  that fit best are read. A street fits by the typed words that start a word of its name, a rare
+  word more than a common one. So "Grand-Rue 5" reads Grand-Rue and not the first hundred of the
+  streets that start with "Grand", and "Hofstr 1 Küssnacht am Rigi" reads Hofstrasse and not the
+  streets named after the Rigi.
   A house opens with its OpenStreetMap element. A house that OpenStreetMap has only as the address
   of a named place (a museum) opens as a pin there: the museum's page is the museum's, found by
   its name.
 - A file in a format the app does not read is left out: the region still draws, and search
   answers from the other regions and areas. A file that cannot be opened (its SD card is out of
-  the phone) is tried again at the next search or place page. The app never deletes or changes a
+  the phone) is tried again at a search or place page 10 seconds later or more. The app never
+  deletes or changes a
   region's file by reading it, also not one SQLite finds damaged.
 
 Regions and custom areas answer together:
@@ -368,8 +375,13 @@ These rules hold for regions and custom areas alike.
   next street is kilometres away. A region's file keeps its places in the order of a grid, so a
   box reads only the places in it, however large the region.
 - When the query names a town or district, the other words are looked up around it too ("cafe
-  uster" from Zürich). The town is told by its name: "coop bern" is the Coops of Bern, while
-  "berne", a name the region's file knows Bern by, finds the town itself.
+  uster" from Zürich). The town is the label whose whole name is typed: "coop bern" is the Coops
+  of Bern. A city or a town is also told by one whole word of its name or, in a region, of its
+  other names, of 4 letters or more: "coop biel" is the Coops of Biel/Bienne. A word of another
+  name stands for the town only when no place has the words as typed: "coop genf" is the Coops
+  of Genève, whose rows say "Genève", while "restaurant felix" stays the restaurant named Felix
+  and not the restaurants of Arbon (Arbor Felix). Alone, "berne" or "geneva" finds the city
+  itself, listed with the places named exactly as typed.
 - The map in view is read as well, up to a region's size (as the online sources are asked for it):
   its places nearest the centre first, the same way, with the boxes cut to the view. A view that
   holds all of the nearest few hundred has them as its own and reads nothing more.

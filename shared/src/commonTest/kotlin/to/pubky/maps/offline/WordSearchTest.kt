@@ -120,10 +120,65 @@ class WordSearchTest {
     fun aTownStillNarrowsTheSearchByItsNameAlone() {
         val city = OfflinePlace("Bern", OsmId(OsmType.Node, 1), "place", "city", "City", bern)
         assertEquals(3, WordSearch(Places(chain + city)).search("coop bern", zurich).size)
-        // Its name in another language finds the town itself, but is no name of the places around it.
+    }
+
+    @Test
+    fun aTownTypedByAnotherOfItsNamesNarrowsTheSearch() {
         val named = OfflinePlace("Bern", OsmId(OsmType.Node, 1), "place", "city", "City", bern, otherWords = "berna berne")
+        // Alone, the other name finds the town itself.
         assertEquals(listOf("Bern"), WordSearch(Places(chain + named)).search("berne", zurich).map { it.name })
-        assertEquals(emptyList(), WordSearch(Places(chain + named)).search("coop berne", zurich))
+        // With another word it stands for the town's name in the places around it, which have "Bern" as their town.
+        val found = WordSearch(Places(chain + named)).search("coop berne", zurich)
+        assertEquals(listOf(5_002L, 5_001L, 5_000L), found.map { it.osm?.id })
+        // A village's other name does not: only a city or a town is named by one word of several.
+        val village = named.copy(value = "village")
+        assertEquals(emptyList(), WordSearch(Places(chain + village)).search("coop berne", zurich))
+        // Nor is a word of fewer than four letters taken for a town.
+        val short = named.copy(otherWords = "brn")
+        assertEquals(emptyList(), WordSearch(Places(chain + short)).search("coop brn", zurich))
+        // A place that has the words as typed is the answer alone: the other name stands in only when nothing has them.
+        val own = shop(8_000, "Coop Berne", GeoPoint(47.0, 8.0), "Luzern")
+        assertEquals(listOf(8_000L), WordSearch(Places(chain + named + own)).search("coop berne", zurich).map { it.osm?.id })
+    }
+
+    @Test
+    fun aTownOfTwoNamesNarrowsTheSearchByOneOfThem() {
+        val biel = GeoPoint(47.1368, 7.2468)
+        val city = OfflinePlace("Biel/Bienne", OsmId(OsmType.Node, 2), "place", "city", "City", biel)
+        val shops = (0 until 2).map { shop(6_000L + it, "Coop", GeoPoint(biel.lat + it * 0.001, biel.lon), "Biel/Bienne") }
+        assertEquals(listOf(6_001L, 6_000L), WordSearch(Places(chain + shops + city)).search("coop biel", zurich).map { it.osm?.id })
+        assertEquals(listOf(6_001L, 6_000L), WordSearch(Places(chain + shops + city)).search("coop bienne", zurich).map { it.osm?.id })
+        // A hamlet named by the word alone, nearer the map, does not hide the city's shops.
+        val hamlet = OfflinePlace("Biel", OsmId(OsmType.Node, 3), "place", "hamlet", "Hamlet", GeoPoint(47.30, 8.60))
+        val found = WordSearch(Places(chain + shops + city + hamlet)).search("coop biel", zurich)
+        assertEquals(listOf(6_001L, 6_000L), found.map { it.osm?.id })
+    }
+
+    @Test
+    fun aTownNamedAsTypedInAnotherLanguageIsListedThoughOthersAreNearer() {
+        val geneva = GeoPoint(46.2044, 6.1432)
+        val city = OfflinePlace("Genève", OsmId(OsmType.Node, 4), "place", "city", "City", geneva, otherWords = "geneva genf")
+        assertTrue(city.isNamed("geneva"))
+        assertTrue(city.isNamed("geneve"))
+        assertTrue(!city.isNamed("gen"), "a start of a name is not the name")
+        assertTrue(!city.copy(key = "tourism", value = "hotel").isNamed("geneva"), "a town, not a hotel named after one")
+        assertTrue(!city.copy(otherWords = "an geneva").isNamed("an"), "a short word of another name is no name")
+        assertTrue(!city.copy(value = "village").isNamed("geneva"), "a city or a town")
+        // 40 hotels with the word, all nearer the map than the city: more than a search lists.
+        val hotels =
+            (0 until 40).map {
+                OfflinePlace(
+                    "Hotel Geneva $it",
+                    OsmId(OsmType.Node, 7_000L + it),
+                    "tourism",
+                    "hotel",
+                    "Hotel",
+                    GeoPoint(47.38 + it * 0.001, 8.54),
+                )
+            }
+        val found = WordSearch(Places(hotels + city)).search("geneva", zurich)
+        assertEquals("Genève", found.first().name)
+        assertEquals(30, found.size)
     }
 
     @Test

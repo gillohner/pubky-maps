@@ -135,6 +135,11 @@ class SearchRankingTest {
                 listOf(street, lake, city.copy(otherWords = null)),
             )
         assertEquals("Genevastrasse", plain.first().place.title)
+        // A card kept for the element does not take the other names from its row.
+        val card =
+            PinakesPlace("https://www.openstreetmap.org/node/1", "Genève", here, "City", OsmId(OsmType.Node, 1), collections = 0, rank = 0)
+        val withCard = SearchRanking.rank("geneva", Fixtures.zurich, emptyList(), listOf(card), listOf(street, lake, city))
+        assertEquals(listOf("Genève", "Genevastrasse", "Lac de Genève"), withCard.map { it.place.title })
     }
 
     @Test

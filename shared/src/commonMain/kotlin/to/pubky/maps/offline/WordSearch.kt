@@ -113,28 +113,41 @@ internal class WordSearch(
         // "cafe uster": the other words, common ones too (but not one or two letters still being
         // typed), are looked up around the town or district as well, which can be farther than
         // the nearest few hundred cafés.
-        // A town is told by the words of its name alone: its names in other languages are words it is
-        // found by, not words the query must have.
-        val town =
-            nearCentre
-                .filter { it.key == "place" && Localities.names(it.value) }
-                .filter { nameWordsOf(it).let { own -> own.size < words.size && words.containsAll(own) } }
-                .minByOrNull { distanceMeters(it.point, centre) }
+        // A town is the label all of whose name is typed ("uster"), the nearest of them; and a city
+        // or a town of which one name is typed ("biel" for Biel/Bienne, "genf" for Genève), the one
+        // with the most typed words, then the nearest. Both are looked around: a hamlet named Biel
+        // does not hide the city's shops.
+        val labels = nearCentre.filter { it.key == "place" && Localities.names(it.value) }.distinct()
+        val whole = labels.mapNotNull { Town.byName(it, words) }.minByOrNull { distanceMeters(it.label.point, centre) }
+        val byPart =
+            labels
+                .filter { it != whole?.label }
+                .mapNotNull { Town.byPart(it, words) }
+                .minWithOrNull(compareByDescending<Town> { it.typed.size }.thenBy { distanceMeters(it.label.point, centre) })
         val aroundTown = words.filter { it in asked || it.length >= MIN_COMMON_LETTERS }
         val nearTown =
-            town
-                ?.let { t ->
-                    (aroundTown - nameWordsOf(t)).flatMap { named(it, t.point, counts.getValue(it)) }
-                }.orEmpty()
+            listOfNotNull(whole, byPart).flatMap { town ->
+                (aroundTown - town.typed).flatMap { named(it, town.label.point, counts.getValue(it)) }
+            }
         val found = (nearCentre + nearTown + inView).distinct().sortedBy { distanceMeters(it.point, centre) }
-        val matching =
+        // "coop genf": the places of Genève have "Genève" as their town, so there the word typed for
+        // the town by another of its names stands for the town's own.
+        val townName = byPart?.label?.let(::nameWordsOf).orEmpty()
+        val otherName = byPart?.typed.orEmpty().filter { word -> townName.none { it.startsWith(word) } }
+
+        fun matching(otherName: List<String>) =
             found
                 .filter { place ->
-                    val placeWords = wordsOf(place) + localityWords(place.locality)
-                    words.all { w -> placeWords.any { it.startsWith(w) } }
+                    val where = localityWords(place.locality)
+                    val placeWords = wordsOf(place) + where
+                    val inTown = otherName.isNotEmpty() && where.containsAll(townName)
+                    words.all { w -> placeWords.any { it.startsWith(w) } || (inTown && w in otherName) }
                 }
+        // Only when nothing has the words as typed: a town's other names are a bag of words ("arbor
+        // felix" for Arbon), and "restaurant felix" is the restaurant named Felix, not Arbon's restaurants.
+        val matching = matching(emptyList()).ifEmpty { if (otherName.isEmpty()) emptyList() else matching(otherName) }
         // A place named exactly as typed passes the cut also when farther than the others: the ranking puts it first.
-        val (exact, others) = matching.partition { normalizeForMatch(it.name) == typed }
+        val (exact, others) = matching.partition { it.isNamed(typed) }
 
         fun inView(place: OfflinePlace) = view?.contains(place.point) == true
         val (inside, outside) = (exact + others).partition(::inView)
@@ -205,6 +218,41 @@ internal class WordSearch(
                 }
             }
         return Candidates(starting, labels + others.take(CANDIDATES.toInt() - labels.size))
+    }
+
+    /** A town or district label a query names beside what it looks for ("cafe uster"), with the [typed] words that name it. */
+    private class Town(
+        val label: OfflinePlace,
+        val typed: Set<String>,
+    ) {
+        companion object {
+            /**
+             * [label] as the town [words] name by all the words of its name ("uster", "la chaux de
+             * fonds"), or null. Never by every typed word: a query that is a town's name alone asks
+             * for the town.
+             */
+            fun byName(
+                label: OfflinePlace,
+                words: List<String>,
+            ): Town? =
+                nameWordsOf(label).takeIf { it.isNotEmpty() && it.size < words.size && words.containsAll(it) }?.let { Town(label, it) }
+
+            /**
+             * [label] as the city or town [words] name by a whole word of its name ("biel" for
+             * Biel/Bienne, "yverdon" for Yverdon-les-Bains) or of its other names ("genf" for Genève),
+             * of [MIN_TOWN_LETTERS] letters or more; null for other labels and when every typed word
+             * is such a word.
+             */
+            fun byPart(
+                label: OfflinePlace,
+                words: List<String>,
+            ): Town? {
+                if (label.value !in TOWNS) return null
+                val known = nameWordsOf(label) + label.otherWords.orEmpty().split(' ')
+                val typed = words.filter { it.length >= MIN_TOWN_LETTERS && it in known }.toSet()
+                return if (typed.isEmpty() || typed.size == words.size) null else Town(label, typed)
+            }
+        }
     }
 
     /**
@@ -282,6 +330,10 @@ internal class WordSearch(
         /** A common word shorter than this is not looked up around a town either. */
         const val MIN_COMMON_LETTERS = 3
 
+        /** The labels one word of several names ("biel", "genf"), and how long that word is at least. */
+        val TOWNS = setOf("city", "town")
+        const val MIN_TOWN_LETTERS = 4
+
         /**
          * Reading this many places through a word's index takes a few milliseconds; below it a box
          * that misses would cost more than it can save.
@@ -304,3 +356,14 @@ internal class WordSearch(
 }
 
 private fun squared(x: Double) = x * x
+
+/**
+ * Whether the place is named exactly as [typed] ([normalizeForMatch]): by its name, or a city or a
+ * town by words of its other names ("geneva" for Genève), each of [WordSearch.MIN_TOWN_LETTERS]
+ * letters or more: its other names also hold "an", "bei" and "de".
+ */
+internal fun OfflinePlace.isNamed(typed: String): Boolean {
+    if (normalizeForMatch(name) == typed) return true
+    val other = otherWords?.takeIf { key == "place" && value in WordSearch.TOWNS }?.split(' ') ?: return false
+    return typed.split(' ').all { it.length >= WordSearch.MIN_TOWN_LETTERS && it in other }
+}

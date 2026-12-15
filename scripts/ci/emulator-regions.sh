@@ -240,8 +240,14 @@ for query in bahnhofstrasse "zurich%shb" cafe "restaurant%skrone" migros "bahnho
         sleep 1
     done
     [ "$(logged)" -gt "$before" ] || fail "the app logged no search of the regions for search $searches"
-    # Typing is searched as it pauses: the last search logged is the whole text's.
-    sleep 1
+    # Typing is searched as it pauses: the last search logged is the whole text's, once no more are logged.
+    seen=$(logged)
+    for _ in $(seq 1 10); do
+        sleep 2
+        now=$(logged)
+        [ "$now" -eq "$seen" ] && break
+        seen=$now
+    done
     places=$(adb logcat -d -s PubkyMapsRegionSearch:D | sed -n 's/.*searched the regions in [0-9]* ms: \([0-9]*\) places.*/\1/p' | tail -1)
     [ "${places:-0}" -gt 0 ] || fail "search $searches found nothing in Switzerland's search file"
 done

@@ -15,6 +15,7 @@ import to.pubky.maps.links.OsmId
 import to.pubky.maps.offline.OfflinePlace
 import to.pubky.maps.offline.OfflinePlaceSearch
 import to.pubky.maps.offline.WordSearch
+import to.pubky.maps.offline.isNamed
 import to.pubky.maps.place.KeptDetails
 import to.pubky.maps.place.KeptPlaceDetails
 import to.pubky.maps.place.OfflineLocality
@@ -22,6 +23,9 @@ import to.pubky.maps.search.SearchArea
 import to.pubky.maps.search.distanceMeters
 import to.pubky.maps.search.normalizeForMatch
 import kotlin.concurrent.Volatile
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.seconds
+import kotlin.time.TimeMark
 import kotlin.time.TimeSource
 
 /** Runs a block while no other thread runs one: the platform's lock, as common code has none. */
@@ -39,7 +43,7 @@ interface Lock {
  * region is deleted or an update replaced it ([closeGone] closes those at once). A file in a format
  * this app does not read is left out and not tried again until its region changes: the region then
  * draws but is not searched. A file that could not be opened for another reason (its SD card is out
- * of the phone) is tried again at the next question. [detailsOf] and [localityOf] block on disk.
+ * of the phone) is tried again at a question [retryAfter] later. [detailsOf] and [localityOf] block on disk.
  */
 class RegionSearch(
     private val phone: StateFlow<RegionsState>,
@@ -49,6 +53,8 @@ class RegionSearch(
     private val io: CoroutineDispatcher = Dispatchers.IO,
     /** Told how long a search of the regions took and how many places it found (for the logs of debug builds); never the text. */
     private val searched: ((millis: Long, places: Int) -> Unit)? = null,
+    /** How long a file that could not be opened is left alone: a result row asks for its details as it draws. */
+    private val retryAfter: Duration = 10.seconds,
 ) : OfflinePlaceSearch,
     KeptPlaceDetails,
     OfflineLocality {
@@ -61,6 +67,9 @@ class RegionSearch(
 
     @Volatile
     private var opened: Map<String, Opened> = emptyMap()
+
+    /** The files that could not be opened, by region, with when they were tried last; read and written under [lock]. */
+    private val failed = HashMap<String, Pair<PackFile, TimeMark>>()
 
     /**
      * The search files of the regions on the phone now, opening those not open yet and closing those
@@ -76,6 +85,7 @@ class RegionSearch(
             for ((id, region) in wanted) {
                 if (id in current) continue
                 val (pack, source) = region
+                if (failed[id]?.let { (file, at) -> file == source && at.elapsedNow() < retryAfter } == true) continue
                 val path = pathOf(pack, source) ?: continue
                 val file =
                     try {
@@ -85,11 +95,14 @@ class RegionSearch(
                     } catch (e: RegionSearchFormatException) {
                         null
                     } catch (e: Exception) {
-                        // Not readable now (the storage went, the disk failed): the next question tries again.
+                        // Not readable now (the storage went, the disk failed): a later question tries again.
+                        failed[id] = source to TimeSource.Monotonic.markNow()
                         continue
                     }
+                failed -= id
                 current = current + (id to Opened(pack, source, file))
             }
+            failed.keys.retainAll(wanted.keys)
             opened = current
             current.values.filter { it.file != null }
         }
@@ -128,7 +141,8 @@ class RegionSearch(
             if (files.isEmpty()) return@withContext null
             val started = TimeSource.Monotonic.markNow()
             val typed = normalizeForMatch(query)
-            val words = typed.split(' ').filter { it.isNotEmpty() }.distinct()
+            // Every word, a repeated one too: "1.1" is a house number typed as "1 1".
+            val words = typed.split(' ').filter { it.isNotEmpty() }
             if (words.isEmpty()) return@withContext emptyList()
             val found =
                 coroutineScope {
@@ -198,7 +212,7 @@ internal fun ordered(
 ): List<OfflinePlace> {
     val view = area.viewToAsk
     val once = places.distinctBy { it.osm ?: it }
-    val (exact, others) = once.partition { normalizeForMatch(it.name) == typed }
+    val (exact, others) = once.partition { it.isNamed(typed) }
     val nearest = compareBy<OfflinePlace> { distanceMeters(it.point, area.centre) }
     val (inside, outside) = (exact.sortedWith(nearest) + others.sortedWith(nearest)).partition { view?.contains(it.point) == true }
     return inside.take(WordSearch.RESULTS) + outside.take(WordSearch.RESULTS)

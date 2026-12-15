@@ -198,6 +198,68 @@ class RegionSearchFileTest {
         assertEquals(emptyList(), houses("11", "1"), "a number alone names no street")
     }
 
+    /** The houses of "Kirchgasse Hinterwil", a street among thousands ([crowdedSeldwyla]). */
+    private fun amongThousands(vararg words: String): List<OfflinePlace> {
+        val crowded = RegionSearchFile.open(JdbcSqliteReader(crowdedSeldwyla(File(dir, "crowded.search.db")).toOkioPath()))
+        try {
+            return crowded.houses(words.toList(), seldwyla.centre, 10)
+        } finally {
+            crowded.close()
+        }
+    }
+
+    @Test
+    fun theStreetNamedByEveryTypedWordIsReadAlsoAmongThousands() {
+        // 152 streets have the word "kirchgasse" and thousands "hinterwil", which is too many to look
+        // up: the one street with both is read, though 150 others come before it in the file.
+        assertEquals(listOf("Kirchgasse Hinterwil 41"), amongThousands("kirchgasse", "hinterwil", "41").map { it.name })
+        assertEquals(listOf(node(500)), amongThousands("41", "hinterwil", "kirchgasse").map { it.osm })
+        // The street of the one word alone is still found among them.
+        assertEquals(listOf(way(130)), amongThousands("kirchgasse", "5").map { it.osm })
+    }
+
+    @Test
+    fun aStreetTypedInPartIsReadBesideATownHundredsOfStreetsAreNamedAfter() {
+        // 152 streets have the whole word "hinterwil", the hamlet the house lies in; the street is typed in part.
+        val crowded = RegionSearchFile.open(JdbcSqliteReader(crowdedSeldwyla(File(dir, "town.search.db"), hinterwil = 150).toOkioPath()))
+        try {
+            assertEquals(listOf(node(34)), crowded.houses(listOf("bahnhofstr", "12", "hinterwil"), seldwyla.centre, 10).map { it.osm })
+            // A short word that starts another typed word ("b. Bern") does not count the town's streets twice.
+            assertEquals(listOf(node(34)), crowded.houses(listOf("bahnhofstr", "12", "h", "hinterwil"), seldwyla.centre, 10).map { it.osm })
+        } finally {
+            crowded.close()
+        }
+    }
+
+    @Test
+    fun aNumberWithADotIsNotTheNumberWithoutIt() {
+        // 4.1 is typed as "4 1": it is not house 41, and 41 is not 4.1.
+        assertEquals(listOf(node(501)), amongThousands("kirchgasse", "hinterwil", "4", "1").map { it.osm })
+        assertEquals(listOf(node(500)), amongThousands("kirchgasse", "hinterwil", "41").map { it.osm })
+        // 1.1 is typed as the same word twice.
+        assertEquals(listOf("Kirchgasse Hinterwil 1.1"), amongThousands("kirchgasse", "hinterwil", "1", "1").map { it.name })
+        assertEquals(listOf(node(503)), amongThousands("kirchgasse", "hinterwil", "1").map { it.osm })
+        assertEquals("12a", RegionSearchFile.joined("12 a"))
+        assertEquals("12a", RegionSearchFile.joined("12a"))
+        assertEquals("4 1", RegionSearchFile.joined("4 1"))
+        assertEquals("11 1a", RegionSearchFile.joined("11 1 a"))
+    }
+
+    @Test
+    fun twoHousesOfOneNumberThatAreNoElementsAreBothListed() {
+        val found = amongThousands("kirchgasse", "hinterwil", "9")
+        assertEquals(listOf("Kirchgasse Hinterwil 9", "Kirchgasse Hinterwil 9"), found.map { it.name })
+        assertEquals(listOf(null, null), found.map { it.osm })
+        assertEquals(listOf(GeoPoint(47.0034, 8.003), GeoPoint(47.0034, 8.03)), found.map { it.point }, "the nearest first")
+    }
+
+    @Test
+    fun aNumberBeforeAStreetWithANumberInItsNameAndAPostcode() {
+        // "12 Bahnhofstrasse 8998 Unterwil" has two words that may be the number; so has a street named after a date.
+        assertEquals(listOf(node(34)), houses("12", "bahnhofstrasse", "8998", "unterwil").map { it.osm })
+        assertEquals(listOf(node(34)), houses("12", "bahnhofstrasse", "8998", "unterwil", "8998").map { it.osm }, "three such words")
+    }
+
     @Test
     fun whatNamesNoHouseFindsNone() {
         assertEquals(emptyList(), houses("bahnhofstrasse"))
@@ -239,6 +301,8 @@ class RegionSearchFileTest {
         assertTrue(town != null && town.name == null, "the town's own page: the region answers, with no district and town")
         assertEquals("Seldwyla", file.localityOf(GeoPoint(47.001, 8.001), "Altstadt")?.name, "a district's page names its town")
         assertNull(file.localityOf(GeoPoint(47.035, 8.07), null), "no place of the region within 500 m: outside its data")
+        // The old town's places lie in the same cell of the grid, the nearest 600 m away.
+        assertNull(file.localityOf(GeoPoint(47.0050, 8.0115), null), "places in the grid's cell, none within 500 m")
         assertNull(file.localityOf(GeoPoint(46.0, 7.0), null), "far outside the region")
         assertTrue(file.covers(GeoPoint(47.0, 8.0)))
         assertTrue(!file.covers(GeoPoint(46.0, 7.0)))

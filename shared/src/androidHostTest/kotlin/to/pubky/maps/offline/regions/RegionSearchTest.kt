@@ -16,6 +16,7 @@ import to.pubky.maps.place.KeptPlaceDetails
 import to.pubky.maps.place.OfflineLocality
 import to.pubky.maps.search.SearchArea
 import java.io.File
+import java.io.IOException
 import java.nio.file.Files
 import kotlin.test.AfterTest
 import kotlin.test.Test
@@ -24,6 +25,8 @@ import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertSame
 import kotlin.test.assertTrue
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.hours
 
 /**
  * The search files of the regions on the phone: which are opened and closed as regions come, change
@@ -238,6 +241,45 @@ class RegionSearchTest {
         out.clear()
         assertEquals(2, search("stubli")?.size)
         assertEquals(1_000, regions.detailsOf(node(10))?.fetchedAt)
+    }
+
+    @Test
+    fun aFileThatCannotBeOpenedIsLeftAloneForAWhile() {
+        var tries = 0
+
+        fun failing(retryAfter: Duration) =
+            RegionSearch(
+                phone = phone,
+                pathOf = { _, file -> File(dir, file.name).toOkioPath() },
+                open = {
+                    tries++
+                    throw IOException("The card does not answer")
+                },
+                lock =
+                    object : Lock {
+                        override fun <T> withLock(block: () -> T): T = synchronized(this, block)
+                    },
+                io = Dispatchers.Unconfined,
+                retryAfter = retryAfter,
+            )
+        phone.value = RegionsState(loaded = true, installed = listOf(region("card")))
+        // A list of results asks for each row's details: one try, not one a row.
+        val patient = failing(retryAfter = 1.hours)
+        assertNull(runBlocking { patient.search("stubli", seldwyla) })
+        assertNull(patient.detailsOf(node(10)))
+        assertNull(patient.detailsOf(node(19)))
+        assertEquals(1, tries)
+        val eager = failing(retryAfter = Duration.ZERO)
+        assertNull(eager.detailsOf(node(10)))
+        assertNull(eager.detailsOf(node(10)))
+        assertEquals(3, tries)
+    }
+
+    @Test
+    fun aHouseNumberOfTheSameWordTwiceIsFound() {
+        val crowded = crowdedSeldwyla(File(dir, "crowded.db")).readBytes()
+        phone.value = RegionsState(loaded = true, installed = listOf(region("seldwyla", content = crowded)))
+        assertEquals(listOf("Kirchgasse Hinterwil 1.1"), search("Kirchgasse Hinterwil 1.1")?.map { it.name })
     }
 
     @Test

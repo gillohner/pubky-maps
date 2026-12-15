@@ -173,13 +173,15 @@ internal class RegionSearchFile private constructor(
         view: GeoBox,
         at: GeoPoint,
         limit: Long,
-    ): List<OfflinePlace> =
-        if (countFrom(word) > THROUGH_WORDS) {
-            // The same places, read through the view's cells: a word this common is in more places than the view holds.
+    ): List<OfflinePlace> {
+        val count = countFrom(word)
+        // The same places, read through the view's cells when the word is in more places than the view holds.
+        return if (count > THROUGH_WORDS && countIn(view) < count) {
             inBox(view, termsFrom(word), kindsFor(word), at, limit, labels = true)
         } else {
             byWords(termsFrom(word), kindsFor(word), view, at, limit, labelsFirst = false)
         }
+    }
 
     override fun exact(
         word: String,
@@ -444,11 +446,12 @@ internal class RegionSearchFile private constructor(
 
     /**
      * The houses a query names by street and number ("bahnhofstrasse 12", "12 rue de berne", also
-     * with their town or postcode: "bahnhofstrasse 12 winterthur"), nearest [at] first, up to
-     * [limit]. [words] are the query's words as [normalizeForMatch] writes them. A word that starts
-     * with a digit is the house number; the others must each start a word of the street's name, of
-     * the house's postcode and town, or of the district and town its point lies in, and one of them
-     * a word of the street's name.
+     * with their town or postcode: "bahnhofstrasse 12 winterthur"), up to [limit]: those whose number
+     * takes the most of the typed words first ("5 a" before a house 5 in a town that starts with a),
+     * then nearest [at] first. [words] are all the query's words as [normalizeForMatch] writes them,
+     * a repeated one too ("1.1" is typed as "1 1"). A word that starts with a digit is the house
+     * number; the others must each start a word of the street's name, of the house's postcode and
+     * town, or of the district and town its point lies in, and one of them a word of the street's name.
      */
     fun houses(
         words: List<String>,
@@ -464,25 +467,27 @@ internal class RegionSearchFile private constructor(
             val street: String,
             val house: House,
             val elsewhere: List<String>,
+            val numberWords: Int,
         ) {
             val distance = (house.lat - lat).toDouble() * (house.lat - lat) + (house.lon - lon).toDouble() * (house.lon - lon)
         }
+        val streets = Streets()
         val found = ArrayList<Found>()
-        for ((number, others) in numbers) {
-            for ((street, name) in streetsNamed(others)) {
-                val streetWords = normalizeForMatch(name).split(' ')
+        for ((typed, others) in numbers) {
+            val number = joined(typed)
+            for (street in streets.named(others)) {
                 // What the street's name does not have must be where the house is: its town, its postcode.
-                val elsewhere = others.filterNot { word -> streetWords.any { it.startsWith(word) } }
+                val elsewhere = others.filterNot { word -> street.words.any { it.startsWith(word) } }
                 if (elsewhere.size == others.size) continue
-                // A number is compared as search compares text: "11.1" and "4-6" are typed as two words.
-                housesOf(street)
-                    .filter { normalizeForMatch(it.number).let { n -> n == number || n == number.replace(" ", "") } }
-                    .mapTo(found) { Found(name, it, elsewhere) }
+                streets
+                    .housesOf(street.id)
+                    .filter { it.second == number }
+                    .mapTo(found) { Found(street.name, it.first, elsewhere, typed.count { c -> c == ' ' } + 1) }
             }
         }
         val areas = names("area", found.map { it.house.area })
         return found
-            .sortedBy { it.distance }
+            .sortedWith(compareByDescending<Found> { it.numberWords }.thenBy { it.distance })
             .asSequence()
             .mapNotNull { hit ->
                 val area = areas[hit.house.area]
@@ -503,7 +508,8 @@ internal class RegionSearchFile private constructor(
                     address = area,
                     house = true,
                 )
-            }.distinctBy { it.osm to it.name }
+                // One element once for a number; a house without an element is its own (its point tells it apart).
+            }.distinctBy { place -> place.osm?.let { it to place.name } ?: place }
             .take(limit)
             .toList()
     }
@@ -534,46 +540,102 @@ internal class RegionSearchFile private constructor(
             }.distinct()
     }
 
-    /**
-     * The address streets with a word that starts with one of [words], at most [MAX_STREETS]. Any of
-     * the words may be the street and the others its town, so each is looked up, the rarest first;
-     * a word that starts a word of more than [MAX_STREETS_A_WORD] streets ("rue", "de") is looked up
-     * only when no word is rarer. The streets a rarer word names come first: "Rue de Berne" before
-     * the thousands of "Rue de ...".
-     */
-    private fun streetsNamed(words: List<String>): List<Pair<Long, String>> {
-        val counted =
-            words
-                .mapNotNull { word ->
-                    val streets =
-                        db
-                            .query("SELECT COALESCE(SUM(streets), 0) FROM term WHERE word >= ? AND word < ?", listOf(word, word.until())) {
-                                it.long(0)
-                            }.firstOrNull() ?: 0
-                    if (streets > 0) word to streets else null
-                }.sortedBy { it.second }
-        val weight = HashMap<Long, Double>()
-        for ((index, entry) in counted.withIndex()) {
-            val (word, streets) = entry
-            if (index > 0 && streets > MAX_STREETS_A_WORD) break
-            val terms = termsFrom(word) ?: continue
-            db
-                .query(
-                    "SELECT DISTINCT street FROM street_word WHERE term BETWEEN ? AND ? ORDER BY street LIMIT ?",
-                    listOf(terms.first, terms.last, MAX_STREETS_A_WORD),
-                ) { it.long(0) ?: 0 }
-                .forEach { weight[it] = (weight[it] ?: 0.0) + 1.0 / streets }
-        }
-        val best =
-            weight.entries
+    /** An address street as one search reads it: its row, its name and the words of its name. */
+    private class Street(
+        val id: Long,
+        val name: String,
+    ) {
+        val words: List<String> = normalizeForMatch(name).split(' ').filter { it.isNotEmpty() }
+    }
+
+    /** The address streets and houses one search reads, each read once however many numbers the query may hold. */
+    private inner class Streets {
+        private val counts = HashMap<String, Long>()
+        private val rows = HashMap<String, List<Long>>()
+        private val read = HashMap<Long, Street?>()
+        private val houses = HashMap<Long, List<Pair<House, String>>>()
+
+        /**
+         * The address streets with a word that starts with one of [words], at most [MAX_STREETS]. Any
+         * of the words may be the street and the others its town, so each is looked up, the rarest
+         * first; a word that starts a word of more than [MAX_STREETS_A_WORD] streets ("rue", "de") is
+         * looked up only when no word is rarer. A street counts by the typed words that start a word
+         * of its name, a word the more the fewer streets it starts a word of: "Grand-Rue" before
+         * the hundreds of "Grand ...", "Rue de Berne" before "Rue de ...", and "Hofstr" finds
+         * Hofstrasse beside a town that hundreds of streets are named after. Then those with the most
+         * typed words whole, then those with the fewest words nobody typed.
+         */
+        fun named(words: List<String>): List<Street> {
+            val typed =
+                words
+                    .distinct()
+                    .map { it to count(it) }
+                    .filter { it.second > 0 }
+                    .sortedBy { it.second }
+            val ids = LinkedHashSet<Long>()
+            for ((index, entry) in typed.withIndex()) {
+                if (index > 0 && entry.second > MAX_STREETS_A_WORD) break
+                ids += rowsOf(entry.first)
+            }
+            val unread = ids.filterNot { it in read }
+            if (unread.isNotEmpty()) {
+                val names = names("street", unread)
+                unread.forEach { id -> read[id] = names[id]?.let { Street(id, it) } }
+            }
+
+            class Ranked(
+                val street: Street,
+            ) {
+                val weight = typed.sumOf { (word, streets) -> if (street.words.any { it.startsWith(word) }) 1.0 / streets else 0.0 }
+                val whole = typed.count { it.first in street.words }
+                val untyped = street.words.count { own -> typed.none { own.startsWith(it.first) } }
+            }
+            return ids
+                .mapNotNull { read[it] }
+                .map(::Ranked)
                 .sortedWith(
-                    compareByDescending<Map.Entry<Long, Double>> {
-                        it.value
-                    }.thenBy { it.key },
+                    compareByDescending<Ranked> { it.weight }
+                        .thenByDescending { it.whole }
+                        .thenBy { it.untyped }
+                        .thenBy { it.street.id },
                 ).take(MAX_STREETS)
-                .map { it.key }
-        val names = names("street", best)
-        return best.mapNotNull { street -> names[street]?.let { street to it } }
+                .map { it.street }
+        }
+
+        /** How many address streets have a word that starts with [word]. */
+        private fun count(word: String): Long =
+            counts.getOrPut(word) {
+                db
+                    .query("SELECT COALESCE(SUM(streets), 0) FROM term WHERE word >= ? AND word < ?", listOf(word, word.until())) {
+                        it.long(0)
+                    }.firstOrNull() ?: 0
+            }
+
+        /**
+         * The address streets with a word that starts with [word]: those with the word itself
+         * first, up to [MAX_STREETS_A_WORD] of each.
+         */
+        private fun rowsOf(word: String): List<Long> =
+            rows.getOrPut(word) {
+                val terms = termsFrom(word) ?: return@getOrPut emptyList()
+
+                fun streets(range: LongRange) =
+                    db.query(
+                        "SELECT DISTINCT street FROM street_word WHERE term BETWEEN ? AND ? ORDER BY street LIMIT ?",
+                        listOf(range.first, range.last, MAX_STREETS_A_WORD),
+                    ) { it.long(0) ?: 0 }
+                (term(word)?.let { streets(it..it) }.orEmpty() + streets(terms)).distinct()
+            }
+
+        /** Every house of the address street [street], each with its number as [joined] writes it. */
+        fun housesOf(street: Long): List<Pair<House, String>> =
+            houses.getOrPut(street) {
+                this@RegionSearchFile.housesOf(street).map { house ->
+                    // Most numbers are digits and a small letter, which search compares as they are.
+                    val plain = house.number.all { it in '0'..'9' || it in 'a'..'z' }
+                    house to if (plain) house.number else joined(normalizeForMatch(house.number))
+                }
+            }
     }
 
     /** Every house of the address street [street], unpacked. */
@@ -616,12 +678,20 @@ internal class RegionSearchFile private constructor(
         if (!covers(point)) return null
         val lat = NEAR_METERS / METERS_PER_DEGREE
         val lon = lat / cos(point.lat * PI / 180).coerceAtLeast(0.01)
-        if (countIn(GeoBox(west = point.lon - lon, south = point.lat - lat, east = point.lon + lon, north = point.lat + lat)) ==
-            0L
-        ) {
-            return null
-        }
+        if (!anyIn(GeoBox(west = point.lon - lon, south = point.lat - lat, east = point.lon + lon, north = point.lat + lat))) return null
         return Located(localities.named(name, point.lat, point.lon))
+    }
+
+    /** Whether a place lies in [box] itself: the grid's cells reach up to a kilometre beyond it. */
+    private fun anyIn(box: GeoBox): Boolean {
+        val cells = Cells.of(box, this) ?: return false
+        return db
+            .query(
+                "$BAND SELECT 1 FROM $BAND_CELLS CROSS JOIN place p ON p.id BETWEEN c.first AND c.first + c.places - 1 " +
+                    "WHERE p.lat BETWEEN ? AND ? AND p.lon BETWEEN ? AND ? LIMIT 1",
+                cells.args + viewArgs(box),
+            ) { it.long(0) }
+            .isNotEmpty()
     }
 
     companion object {
@@ -664,11 +734,11 @@ internal class RegionSearchFile private constructor(
 
         /**
          * Streets whose houses are read for one address search, streets looked up for one of its
-         * words, and number words tried ("8400 ... 12": the last two).
+         * words, and number words tried ("25 Rue du 1er-Août, 2300 ...": the last three).
          */
         private const val MAX_STREETS = 100
         private const val MAX_STREETS_A_WORD = 2_000L
-        private const val MAX_NUMBER_WORDS = 2
+        private const val MAX_NUMBER_WORDS = 3
 
         /** The words a house number is typed as at most ("11 1 a"), and the letters of each after the first. */
         private const val MAX_NUMBER_PARTS = 3
@@ -709,6 +779,16 @@ internal class RegionSearchFile private constructor(
         }
 
         private fun e7(degrees: Double): Long = (degrees * E7).roundToLong()
+
+        /**
+         * A house number of several words ([normalizeForMatch]) as numbers are compared: a part that
+         * starts with a letter joins the part before it, so "12 a" is "12a", and "4 1" (4.1) stays
+         * apart from 41.
+         */
+        internal fun joined(number: String): String =
+            number.split(' ').filter { it.isNotEmpty() }.fold("") { whole, part ->
+                if (whole.isEmpty() || part.first().isLetter()) whole + part else "$whole $part"
+            }
 
         private fun point(
             lat: Long,

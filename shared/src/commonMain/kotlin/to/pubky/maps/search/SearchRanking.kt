@@ -275,6 +275,7 @@ object SearchRanking {
                 ),
             prominence = prominenceOf(place.key, place.value),
             kind = placeKindOf(place.key, place.value, place.photonType).takeIf { it != PlaceKind.Other } ?: row.kind,
+            otherWords = place.otherWords,
         )
     }
 
