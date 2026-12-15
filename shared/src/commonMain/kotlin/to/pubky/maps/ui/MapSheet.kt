@@ -42,9 +42,13 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
@@ -86,6 +90,9 @@ internal val SheetContentFadeSpan = 64.dp
 /** Bottom sheets that are panels (Layers, Map data) stop at Material's 640 dp, centred. */
 val PanelSheetMaxWidth = 640.dp
 
+/** A list's share of the lowest stop until its first row is measured: a row of two lines at the normal font. */
+private val ListRowFallback = 72.dp
+
 /** The scrim under a sheet of one height (Layers, Map data). */
 private const val SCRIM_ALPHA = 0.32f
 
@@ -110,7 +117,7 @@ internal const val CLOSE = "Close"
 const val SHEET_HANDLE = "Drag handle"
 
 /**
- * One bottom sheet for everything over the map on a phone (a place, a track, Layers, Map data): its
+ * One bottom sheet for everything over the map on a phone (a place, a track, the results, Layers, Map data): its
  * stops are anchors of an [AnchoredDraggableState] ([SheetStops]): [SheetStop.Hidden], the lowest
  * (the handle and [header], measured), half the screen, and as high as [header] and [body] go, at
  * most under [topSpace]. [heights] says which it has.
@@ -136,6 +143,13 @@ const val SHEET_HANDLE = "Drag handle"
  * - While [lengthUnknown] (a page still loading) the top stop is the whole room, so half does not
  *   move when the page comes.
  * - With [scrim] (a sheet of one height over the map) a shade under it fades with it, and a tap on it closes it.
+ * - With [listBody] (the results), [body] is a list that scrolls itself: it shows at every stop, the
+ *   lowest stop is the handle, [header] and the list's first [lowestBody] px (at most half the room),
+ *   and the top stop is the whole room. The list ends over the navigation bar.
+ * - With [opensAtOnce] (a sheet that takes another's place, its content cross-fading) it shows at
+ *   [stop] as soon as it is measured, without rising from the bottom edge.
+ * - [onPageHidden] hears whether [body] is out of sight and of TalkBack's reach under [header] (at the
+ *   lowest stop), so the header can say what the page would have said ("Loading…").
  */
 @Composable
 fun MapSheet(
@@ -159,6 +173,10 @@ fun MapSheet(
     onDragStart: () -> Unit = {},
     onRestStop: (SheetStop) -> Unit = {},
     onSettledStop: (SheetStop) -> Unit = {},
+    listBody: Boolean = false,
+    lowestBody: Int = 0,
+    opensAtOnce: Boolean = false,
+    onPageHidden: (Boolean) -> Unit = {},
     header: @Composable () -> Unit,
     body: (@Composable () -> Unit)? = null,
 ) {
@@ -171,18 +189,42 @@ fun MapSheet(
         val maxSheet = (room - topPx).coerceAtLeast(handlePx)
         var headerPx by remember { mutableIntStateOf(0) }
         var bodyPx by remember { mutableIntStateOf(0) }
-        val measured = headerPx > 0
+        // A list is measured before the sheet opens (below), so the sheet rises straight to the stop its
+        // first row gives; a list with no row to measure opens after a few frames all the same.
+        var listWaited by remember { mutableStateOf(false) }
+        if (listBody) {
+            LaunchedEffect(Unit) {
+                repeat(LIST_WAIT_FRAMES) { withFrameNanos {} }
+                listWaited = true
+            }
+        }
+        val measured = headerPx > 0 || (listBody && (lowestBody > 0 || listWaited))
         // A header taller than half the room (a large font in split screen) scrolls with the page:
         // kept in place it would leave the page a strip, or no room at all.
-        val headerScrolls = heights == SheetHeights.Three && measured && handlePx + headerPx > maxSheet * 0.5f
+        val headerScrolls = heights == SheetHeights.Three && !listBody && measured && handlePx + headerPx > maxSheet * 0.5f
         // The page's column is measured with its bottom padding (the navigation bar and a margin); a sheet
         // of a header alone adds the bar itself.
-        val bodyColumn = body != null || headerScrolls
+        val bodyColumn = !listBody && (body != null || headerScrolls)
         // A sheet whose page has gone (a route that lost its steps) has none to measure: the height
         // last measured is not its.
         if (!bodyColumn && bodyPx != 0) SideEffect { bodyPx = 0 }
         val whole = handlePx + headerPx + (if (bodyColumn) bodyPx.toFloat() else insetPx)
-        val lowestWanted = (if (heights == SheetHeights.One) whole else handlePx + headerPx + insetPx).coerceAtMost(maxSheet)
+        val lowestWanted =
+            when {
+                heights == SheetHeights.One -> {
+                    whole.coerceAtMost(maxSheet)
+                }
+
+                // Until the list's first row is measured, the handle and a row at the normal font size.
+                listBody -> {
+                    val row = if (lowestBody > 0) lowestBody.toFloat() else with(density) { ListRowFallback.toPx() }
+                    (handlePx + headerPx + row + insetPx).coerceAtMost(maxSheet * 0.5f)
+                }
+
+                else -> {
+                    (handlePx + headerPx + insetPx).coerceAtMost(maxSheet)
+                }
+            }
         val halfWanted =
             when (heights) {
                 SheetHeights.One -> null
@@ -192,7 +234,7 @@ fun MapSheet(
         val fullWanted =
             when {
                 heights != SheetHeights.Three -> null
-                lengthUnknown || (body != null && bodyPx == 0) -> maxSheet
+                lengthUnknown || listBody || (body != null && bodyPx == 0) -> maxSheet
                 else -> whole.coerceAtMost(maxSheet)
             }
         val state = remember { AnchoredDraggableState(SheetStop.Hidden) }
@@ -222,6 +264,8 @@ fun MapSheet(
         // The stop the sheet goes to by the user's own move, so the same stop coming back as [stop] does
         // not start the move again (and lose the finger's speed).
         var userTarget by remember { mutableStateOf<SheetStop?>(null) }
+        // A sheet that takes another's place is put at its stop the first time, not slid there.
+        var shownOnce by remember { mutableStateOf(false) }
         val currentOnRestStop by rememberUpdatedState(onRestStop)
 
         // The stop asked for as the sheet has it now: one left out (the page got shorter) is the next
@@ -238,7 +282,10 @@ fun MapSheet(
             val restored = restoring && wantedStop != SheetStop.Hidden
             restoring = false
             wasOpen = wantedStop != SheetStop.Hidden
-            if (restored) state.snapTo(wantedStop) else state.animateTo(wantedStop, Motion.sheet())
+            // As is a sheet that takes another's place: put at its stop the first time, not slid there.
+            val atOnce = opensAtOnce && !shownOnce && wantedStop != SheetStop.Hidden
+            shownOnce = true
+            if (restored || atOnce) state.snapTo(wantedStop) else state.animateTo(wantedStop, Motion.sheet())
         }
         // Where the sheet rests or goes: told when it changes, not while a finger moves the sheet.
         LaunchedEffect(state) {
@@ -385,14 +432,21 @@ fun MapSheet(
             if (headerScrolls && stop != SheetStop.Full) pageScroll.animateScrollTo(0)
         }
         val scrimShown = scrim && onClosed != null
-        // A page under its header, on a sheet with a stop above its lowest (not one whose header scrolls in
-        // it, nor a sheet of one stop, whose page shows whole there).
-        val pageFades = body != null && !headerScrolls && heights != SheetHeights.One && stops.stops.size > 1
+        // A page under its header, on a sheet with a stop above its lowest (not a sheet of one stop, whose
+        // page shows whole there, nor a list, which is what the lowest stop shows): at the lowest stop it
+        // lies in the room kept for the navigation bar.
+        val pageUnderHeader = body != null && bodyColumn && heights != SheetHeights.One && stops.stops.size > 1
+        // Under a header that stays in place the page fades; one whose header scrolls with it is cut off
+        // at the header's end instead, as the header is in the same column and must stay.
+        val pageFades = pageUnderHeader && !headerScrolls
+        val pageCut = pageUnderHeader && headerScrolls
         val lowestNow by rememberUpdatedState(stops.height(stops.stops.first()))
         val fadeSpanPx = with(density) { SheetContentFadeSpan.toPx() }
 
         fun pageAlpha(): Float = ((height() - lowestNow) / fadeSpanPx).coerceIn(0f, 1f)
-        val pageHidden by remember(pageFades, room) { derivedStateOf { pageFades && pageAlpha() <= 0f } }
+        val pageHidden by remember(pageUnderHeader, room) { derivedStateOf { pageUnderHeader && pageAlpha() <= 0f } }
+        val currentOnPageHidden by rememberUpdatedState(onPageHidden)
+        LaunchedEffect(pageHidden) { currentOnPageHidden(pageHidden) }
         Layout(
             contents =
                 listOf(
@@ -432,7 +486,21 @@ fun MapSheet(
                                     )
                                     if (!headerScrolls) Box(Modifier.onSizeChanged { headerPx = it.height }) { header() }
                                 }
-                                if (bodyColumn) {
+                                if (listBody && body != null) {
+                                    // The list scrolls itself and drags the sheet first; it ends over the
+                                    // navigation bar, so at the lowest stop no second row shows behind it.
+                                    Box(
+                                        Modifier
+                                            .fillMaxWidth()
+                                            .weight(1f)
+                                            .padding(bottom = bottomInset)
+                                            .clipToBounds()
+                                            // Not yet open, the sheet has no height: the list is laid out as
+                                            // high as the lowest stop can get, so its first row is measured.
+                                            .then(if (opened) Modifier else Modifier.measuredAtLeast((maxSheet * 0.5f).roundToInt()))
+                                            .nestedScroll(bodyDrags),
+                                    ) { body() }
+                                } else if (bodyColumn) {
                                     Column(
                                         Modifier
                                             .fillMaxWidth()
@@ -443,10 +511,21 @@ fun MapSheet(
                                             // Hidden, it is not placed either, so a touch in that room (the
                                             // start of a home swipe) reaches nothing of the page.
                                             .graphicsLayer { if (pageFades) alpha = pageAlpha() }
-                                            .then(if (pageHidden) Modifier.clearAndSetSemantics {} else Modifier)
-                                            .layout { measurable, constraints ->
+                                            .then(if (pageHidden && pageFades) Modifier.clearAndSetSemantics {} else Modifier)
+                                            // The page under a header that scrolls with it: nothing of it is
+                                            // drawn in the navigation bar's room at the lowest stop; the room
+                                            // opens over the same 64 dp the fade takes.
+                                            .drawWithContent {
+                                                if (pageCut) {
+                                                    val cut = insetPx * (1f - pageAlpha())
+                                                    clipRect(bottom = size.height - cut) { this@drawWithContent.drawContent() }
+                                                } else {
+                                                    drawContent()
+                                                }
+                                            }.layout { measurable, constraints ->
                                                 val page = measurable.measure(constraints)
-                                                layout(page.width, page.height) { if (!pageHidden) page.place(0, 0) }
+                                                // The header is in this column when it scrolls with the page: that column stays.
+                                                layout(page.width, page.height) { if (!(pageHidden && pageFades)) page.place(0, 0) }
                                             }.nestedScroll(bodyDrags)
                                             .verticalScroll(pageScroll),
                                     ) {
@@ -459,7 +538,19 @@ fun MapSheet(
                                                 .padding(bottom = bottomInset + Space.lg),
                                         ) {
                                             if (headerScrolls) Box(Modifier.onSizeChanged { headerPx = it.height }) { header() }
-                                            body?.invoke()
+                                            // One place for the page, whatever its header does, so it keeps
+                                            // its state when the header starts or stops scrolling with it.
+                                            // Cut off under such a header, it is not placed either: TalkBack
+                                            // and a touch in the navigation bar's room reach nothing of it.
+                                            val cutOff = pageHidden && pageCut
+                                            Box(
+                                                Modifier
+                                                    .then(if (cutOff) Modifier.clearAndSetSemantics {} else Modifier)
+                                                    .layout { measurable, constraints ->
+                                                        val page = measurable.measure(constraints)
+                                                        layout(page.width, page.height) { if (!cutOff) page.place(0, 0) }
+                                                    },
+                                            ) { body?.invoke() }
                                         }
                                     }
                                 }
@@ -518,6 +609,17 @@ private class FingerOnScreen {
     var y = Float.NaN
     var followedTo = Float.NaN
 }
+
+/** Measured at least [min] px high though its room is lower, and drawn from its top: what does not fit is cut off by its parent. */
+private fun Modifier.measuredAtLeast(min: Int): Modifier =
+    layout { measurable, constraints ->
+        val height = maxOf(constraints.maxHeight, min)
+        val placeable = measurable.measure(constraints.copy(minHeight = height, maxHeight = height))
+        layout(placeable.width, constraints.maxHeight) { placeable.place(0, 0) }
+    }
+
+/** How many frames a sheet waits for its list's first row before it opens without one. */
+private const val LIST_WAIT_FRAMES = 3
 
 /** [target] as the sheet's stop height: at once until the sheet has [opened], then with the spatial spring. */
 @Composable
@@ -625,4 +727,6 @@ class SheetFrame(
     val snackbars: (@Composable () -> Unit)? = null,
     val snackbarSpace: Dp = 0.dp,
     val onMapBottom: (Dp) -> Unit = {},
+    /** The sheet takes the place of another one: it shows at its stop at once ([MapSheet]'s `opensAtOnce`). */
+    val opensAtOnce: Boolean = false,
 )

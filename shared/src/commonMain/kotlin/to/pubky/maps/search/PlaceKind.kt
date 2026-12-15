@@ -2,9 +2,9 @@ package to.pubky.maps.search
 
 /**
  * The kind of a place as search shows it: the icon on its row and on its pin. Coarser than its
- * category ("Museum", "Tram stop"), so a handful of icons cover everything; only the places people
- * most often look for to eat or drink have their own ([Cafe], [Bar], [Bakery]), so a map of cafés does
- * not read as one of restaurants.
+ * category ("Museum", "Tram stop"), so a handful of icons cover everything; only the kinds the search
+ * page offers as tiles ([SEARCH_GRID]) have their own, so a map of cafés does not read as one of
+ * restaurants, and a tile, its rows and its marks on the map share one icon.
  */
 enum class PlaceKind {
     /** A place to eat that is none of the kinds below: a restaurant, fast food, an ice cream parlour. */
@@ -18,9 +18,23 @@ enum class PlaceKind {
 
     /** A bakery or a pastry shop. */
     Bakery,
+
+    /** A supermarket. */
+    Supermarket,
+
+    /** A hotel, a hostel, a guest house or a motel. */
+    Hotel,
+
+    /** A pharmacy. */
+    Pharmacy,
+
+    /** A petrol station. */
+    Fuel,
     Transit,
     Culture,
     Education,
+
+    /** A shop that is none of the kinds above. */
     Shop,
     Nature,
 
@@ -39,6 +53,7 @@ private val FOOD_AMENITIES = setOf("restaurant", "fast_food", "ice_cream", "food
 private val BAR_AMENITIES = setOf("bar", "pub", "biergarten")
 private val BAKERY_SHOPS = setOf("bakery", "pastry")
 private val FOOD_SHOPS = setOf("confectionery", "deli", "chocolate")
+private val HOTEL_TOURISM = setOf("hotel", "hostel", "guest_house", "motel")
 internal val TRANSIT_TAGS =
     mapOf(
         "highway" to setOf("bus_stop", "platform"),
@@ -65,6 +80,10 @@ internal fun placeKindOf(
         key == "shop" && value in BAKERY_SHOPS -> PlaceKind.Bakery
         key == "amenity" && value in FOOD_AMENITIES -> PlaceKind.Food
         key == "shop" && value in FOOD_SHOPS -> PlaceKind.Food
+        key == "shop" && value == "supermarket" -> PlaceKind.Supermarket
+        key == "tourism" && value in HOTEL_TOURISM -> PlaceKind.Hotel
+        key == "amenity" && value == "pharmacy" -> PlaceKind.Pharmacy
+        key == "amenity" && value == "fuel" -> PlaceKind.Fuel
         key == "amenity" && value in CULTURE_AMENITIES -> PlaceKind.Culture
         key == "tourism" && value in CULTURE_TOURISM -> PlaceKind.Culture
         key == "historic" -> PlaceKind.Culture
@@ -94,6 +113,22 @@ internal fun placeKindOf(typePath: List<String>): PlaceKind =
 
         "FoodEstablishment" in typePath -> {
             PlaceKind.Food
+        }
+
+        "GroceryStore" in typePath -> {
+            PlaceKind.Supermarket
+        }
+
+        "LodgingBusiness" in typePath -> {
+            PlaceKind.Hotel
+        }
+
+        "Pharmacy" in typePath -> {
+            PlaceKind.Pharmacy
+        }
+
+        "GasStation" in typePath -> {
+            PlaceKind.Fuel
         }
 
         typePath.any { it in setOf("BusStop", "BusStation", "TrainStation", "SubwayStation", "Airport") } -> {

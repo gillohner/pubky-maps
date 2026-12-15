@@ -250,6 +250,41 @@ class MapSheetTest {
         assertEquals(0, closed)
     }
 
+    /**
+     * A header taller than half the room scrolls with its page, so the sheet's lowest height is the
+     * header's: nothing of the page under it is drawn in the navigation bar's room there, nor read by
+     * TalkBack, as under a header that stays in place.
+     */
+    @Test
+    fun underAHeaderThatScrollsWithItThePageIsCutOffFromTheNavigationBarsRoom() {
+        compose.setContent {
+            PubkyMapsTheme {
+                Box(Modifier.fillMaxSize()) {
+                    MapSheet(
+                        stop = stop,
+                        onStopChange = { stop = it },
+                        paneTitle = "Kunsthaus",
+                        topSpace = 115.dp,
+                        bottomInset = 48.dp,
+                        onClosed = { closed++ },
+                        sheetModifier = Modifier.testTag("sheet"),
+                        // Taller than half of the 800 dp under the search bar.
+                        header = { Box(Modifier.fillMaxWidth().height(500.dp)) { Text("Kunsthaus") } },
+                        body = { Column { Text("Heimplatz 1, 8001 Zürich") } },
+                    )
+                }
+            }
+        }
+        compose.waitForIdle()
+        // The handle, the header and the navigation bar's room: the page's first line would lie in that room.
+        assertEquals(596f, sheetHeight().value, 1f)
+        compose.onNodeWithText("Kunsthaus").assertIsDisplayed()
+        compose.onNodeWithText("Heimplatz 1, 8001 Zürich").assertDoesNotExist()
+        ask(SheetStop.Full)
+        compose.waitForIdle()
+        compose.onNodeWithText("Heimplatz 1, 8001 Zürich").assertIsDisplayed()
+    }
+
     @Test
     fun aSlowDragDownOverSlowFramesClosesTheSheet() {
         // As a device under load has it: a navigation bar under the sheet, each move of the finger a

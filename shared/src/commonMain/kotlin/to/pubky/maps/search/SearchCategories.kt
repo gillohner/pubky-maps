@@ -15,6 +15,22 @@ data class SearchCategory(
     val kind: PlaceKind,
 )
 
+/** One tile of the search page's grid: the word it shows, which is also the text its tap searches. */
+data class SearchGridKind(
+    val label: String,
+) {
+    /** The kind of place the tile's search marks on the map: its [label] is a category's word ([searchCategoryOf]). */
+    val category: SearchCategory get() = checkNotNull(searchCategoryOf(label)) { "$label names no category" }
+}
+
+/**
+ * The kinds of place the search page opens on, four in a row: what people most often look for
+ * around them. Each label is a word [searchCategoryOf] knows, so a tile runs the search that typing
+ * its label runs.
+ */
+val SEARCH_GRID: List<SearchGridKind> =
+    listOf("Restaurants", "Cafés", "Bars", "Supermarkets", "Bakeries", "Hotels", "Pharmacies", "Petrol stations").map(::SearchGridKind)
+
 /**
  * The category [text] names as a whole, or null: its words, accents and case ignored, are the label
  * the app gives the tag ([categoryOf]: "Café", "Petrol station", "Bookshop"), the tag's value

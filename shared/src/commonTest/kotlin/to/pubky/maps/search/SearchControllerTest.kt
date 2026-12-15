@@ -122,6 +122,88 @@ class SearchControllerTest {
         for (i in 1..text.length) onQueryChange(text.take(i), area)
     }
 
+    /** A tile of the search page's grid: its word is searched at once and shown on the map, and is no recent search. */
+    @Test
+    fun aTileOfTheGridSearchesItsKindAtOnceAndIsNoRecentSearch() =
+        runTest {
+            val c = controller()
+            c.startEditing()
+            val cafes = SEARCH_GRID.single { it.label == "Cafés" }
+            c.searchKind(cafes, area)
+            // No typing pause: asked before any time has passed.
+            runCurrent()
+            assertEquals(listOf("Cafés"), search.photonQueries.distinct())
+            advanceUntilIdle()
+            val s = c.state.value
+            assertEquals(SearchMode.Results, s.mode)
+            assertEquals("Cafés", s.query)
+            // The bar takes the text search set.
+            assertEquals(1, s.textSetBySearch)
+            assertEquals(cafes.category, s.categoryOnMap)
+            assertEquals(emptyList<RecentSearch>(), recents.entries.value)
+        }
+
+    /** The lines on what is missing name no server software. */
+    @Test
+    fun theStatusLinesNameNoServerSoftware() {
+        val asked = SearchState(mode = SearchMode.Results, query = "kunsthaus", resultsQuery = "kunsthaus")
+        val lines =
+            listOf(
+                asked.copy(photon = SourceState.Unreachable, pinakes = SourceState.Unreachable),
+                asked.copy(photon = SourceState.Unreachable, pinakes = SourceState.Unreachable, offlineMaps = SourceState.Answered),
+                asked.copy(photon = SourceState.Unreachable, pinakes = SourceState.Answered),
+                asked.copy(photon = SourceState.Unreachable, pinakes = SourceState.Answered, offlineMaps = SourceState.Answered),
+                asked.copy(photon = SourceState.Answered, pinakes = SourceState.Unreachable),
+                asked.copy(photon = SourceState.Answered, pinakes = SourceState.Answered),
+                asked.copy(query = "2X32+XJ Lugano", resultsQuery = "2X32+XJ Lugano", photon = SourceState.Unreachable),
+            ).map { checkNotNull(statusLine(it)) }
+        assertEquals(
+            listOf(
+                "Search is offline. Check the server lists in Settings.",
+                "Nothing in your offline maps matches “kunsthaus”",
+                "Search is not answering: no addresses or streets",
+                "Search is not answering: places from your offline maps",
+                "Pubky places are not answering",
+                "No results for “kunsthaus”",
+                "The town “Lugano” cannot be looked up: search is not answering. Search 2X32+XJ alone to place it near the map's centre.",
+            ),
+            lines,
+        )
+        for (line in lines) for (name in listOf("Photon", "Pinakes", "Nexus")) assertTrue(name !in line, line)
+    }
+
+    /** With no server answering, the line says to check the connection only when the phone has none. */
+    @Test
+    fun theOfflineLineBlamesTheConnectionOnlyWhenThePhoneHasNone() {
+        val offline =
+            SearchState(
+                mode = SearchMode.Results,
+                query = "kunsthaus",
+                resultsQuery = "kunsthaus",
+                photon = SourceState.Unreachable,
+                pinakes = SourceState.Unreachable,
+            )
+        assertEquals("Search is offline. Check the server lists in Settings.", statusLine(offline, SearchReach.Online))
+        assertEquals("Search is offline. Check your connection.", statusLine(offline, SearchReach.NoConnection))
+        assertEquals("Search is offline: Offline mode is on", statusLine(offline, SearchReach.OfflineMode))
+        // What the offline maps found is said the same way, whatever the reason.
+        val place = PlaceRef(uri = "geo:1,1", name = "A", point = null, osm = null, source = PlaceSource.Photon)
+        val fromMaps = offline.copy(offlineMaps = SourceState.Answered, results = listOf(SearchResult(place)))
+        for (reach in SearchReach.entries) {
+            assertEquals("Search is offline: places from your offline maps", statusLine(fromMaps, reach))
+        }
+    }
+
+    /** Grey rows hold the results' place only while a search runs with nothing to list yet. */
+    @Test
+    fun greyRowsShowOnlyWhileASearchRunsWithNothingListed() {
+        val running = SearchState(mode = SearchMode.Results, query = "kunsthaus", photon = SourceState.Loading)
+        assertTrue(showsSkeleton(running))
+        assertEquals("skeleton:0", firstRowKey(running, recentsShown = false))
+        val answered = running.copy(photon = SourceState.Answered, resultsQuery = "kunsthaus")
+        assertTrue(!showsSkeleton(answered))
+    }
+
     @Test
     fun typingAsksOnceAfterAPauseAndNeverForShortText() =
         runTest {
@@ -231,7 +313,7 @@ class SearchControllerTest {
             assertEquals("Museum", museum.place.category)
             // The district and town the tiles' labels give it stand as its address.
             assertEquals("Hottingen, Zürich", museum.place.locality)
-            assertEquals("Museum · Hottingen, Zürich", resultDetail(museum))
+            assertEquals("Museum" to "Hottingen, Zürich", resultFacts(museum, distance = null) to resultAddress(museum))
             assertEquals(PlaceKind.Culture, museum.kind)
             assertEquals(Prominence.Landmark, museum.prominence)
             val street = s.results[1]
@@ -239,11 +321,11 @@ class SearchControllerTest {
             assertEquals(16.0, street.place.zoom)
             assertTrue(street.place.uri.startsWith("geo:47.37"), street.place.uri)
             assertEquals(null, street.place.locality)
-            assertEquals("Street", resultDetail(street))
+            assertEquals("Street" to null, resultFacts(street, distance = null) to resultAddress(street))
             // Online search is still missing: the map's line says so.
             assertEquals(setOf(ServicePart.Search), health.missing.value)
             assertEquals(
-                "Search is offline: these places are from your offline maps. Street addresses need a connection.",
+                "Search is offline: places from your offline maps",
                 statusLine(s),
             )
         }
@@ -270,7 +352,7 @@ class SearchControllerTest {
             advanceUntilIdle()
             assertEquals(SourceState.Idle, c.state.value.offlineMaps)
             assertEquals(
-                "Search is offline: neither Photon nor Pinakes is answering. Check your connection or the server lists in Settings.",
+                "Search is offline. Check the server lists in Settings.",
                 statusLine(c.state.value),
             )
             offlinePlaces = emptyList()
@@ -278,7 +360,7 @@ class SearchControllerTest {
             advanceUntilIdle()
             assertEquals(SourceState.Answered, c.state.value.offlineMaps)
             assertEquals(
-                "Search is offline, and nothing in your offline maps matches “kunsthaus museum”.",
+                "Nothing in your offline maps matches “kunsthaus museum”",
                 statusLine(c.state.value),
             )
         }
@@ -300,9 +382,9 @@ class SearchControllerTest {
             assertEquals("Museum", rows.single().place.category)
             // A Pinakes card has no address: the offline place's district and town stand for it.
             assertEquals("Hottingen, Zürich", rows.single().place.locality)
-            assertEquals("Museum · Hottingen, Zürich", resultDetail(rows.single()))
+            assertEquals("Museum" to "Hottingen, Zürich", resultFacts(rows.single(), distance = null) to resultAddress(rows.single()))
             assertEquals(
-                "Photon is not answering: places and streets come from your offline maps, street addresses are missing.",
+                "Search is not answering: places from your offline maps",
                 statusLine(c.state.value),
             )
         }
@@ -450,8 +532,7 @@ class SearchControllerTest {
         }
 
     /** The line that tells to press Search for [text], held as it may be a point being typed. */
-    private fun pressSearchFor(text: String) =
-        "Press Search to look up “$text”. It may be coordinates or a plus code, so it is not searched as you type."
+    private fun pressSearchFor(text: String) = "Press Search to look up “$text”"
 
     @Test
     fun textHeldAsAPointBeingTypedSaysToPressSearchAfterThePause() =
@@ -1543,7 +1624,7 @@ class SearchControllerTest {
             assertEquals(SearchMode.Results, c.state.value.mode)
             assertTrue(c.state.value.offersScope)
             // A kind of place: the map marks those of its tiles in view, so the line does not say there are none.
-            assertEquals("Nothing to list for “cafes”: the map marks any in view.", statusLine(c.state.value))
+            assertEquals("Nothing to list for “cafes”: the map marks any in view", statusLine(c.state.value))
             assertEquals(
                 "Nothing in this area matches “cafes odeon”",
                 statusLine(c.state.value.copy(query = "cafes odeon", resultsQuery = "cafes odeon")),
@@ -1716,10 +1797,10 @@ class SearchControllerTest {
             assertEquals(SearchScope.ThisArea, s.listedScope)
             assertEquals(results + listOf(nearMark, farMark), s.listed)
             assertEquals(listOf(null), resultGroups(s.listed, s.listedScope).map { it.title })
-            // Unpicked: the list's "In this area" ends with them; "Elsewhere" follows.
+            // Unpicked: the places in this area end with them; "Elsewhere" follows.
             c.setScope(SearchScope.AreaFirst)
             val groups = resultGroups(c.state.value.listed, c.state.value.listedScope)
-            assertEquals(IN_THIS_AREA, groups.first().title)
+            assertEquals(null, groups.first().title)
             assertEquals(
                 listOf("Café Nahe", "Café Weiter"),
                 groups
@@ -1782,7 +1863,7 @@ class SearchControllerTest {
             assertEquals(null, firstRowKey(c.state.value, recentsShown = true))
             // Unpicked, the results elsewhere are back under the mark.
             c.setScope(SearchScope.AreaFirst)
-            assertEquals(listOf(IN_THIS_AREA, ELSEWHERE), resultGroups(c.state.value.listed, c.state.value.listedScope).map { it.title })
+            assertEquals(listOf(null, ELSEWHERE), resultGroups(c.state.value.listed, c.state.value.listedScope).map { it.title })
             assertEquals(results + nearMark, c.state.value.listed)
         }
 
@@ -2527,7 +2608,7 @@ class SearchControllerTest {
             advanceUntilIdle()
             assertEquals(emptyList(), c.state.value.results)
             assertEquals(
-                "The town “Lugano” cannot be looked up: Photon is not answering. Search 2X32+XJ alone to place it near the map's centre.",
+                "The town “Lugano” cannot be looked up: search is not answering. Search 2X32+XJ alone to place it near the map's centre.",
                 statusLine(c.state.value),
             )
             offlinePlaces = emptyList()
@@ -2535,7 +2616,7 @@ class SearchControllerTest {
             c.submit(area)
             advanceUntilIdle()
             assertEquals(
-                "“Lugano, Switzerland” is not in your offline maps, and Photon is not answering. Search 2X32+XJ alone to place it near the map's centre.",
+                "“Lugano, Switzerland” is not in your offline maps, and search is not answering. Search 2X32+XJ alone to place it near the map's centre.",
                 statusLine(c.state.value),
             )
             // While the town is looked up the line says nothing yet.

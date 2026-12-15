@@ -9,6 +9,7 @@ import to.pubky.maps.search.SearchResult
 import to.pubky.maps.search.SearchScope
 import to.pubky.maps.search.SearchState
 import to.pubky.maps.search.SourceState
+import to.pubky.maps.ui.SheetStop
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
@@ -42,27 +43,27 @@ class ResultsSheetRestTest {
     fun aKindOfPlaceWithNothingListedRestsLowOverTheMapsMarksOnceTheyAreRead() {
         // Until the map has read its marks, they may still come as rows: the sheet stays where it is.
         assertNull(resultsSheetRest(answered("cafe"), recents = emptyList()))
-        assertEquals(SheetHeight.Peek, resultsSheetRest(answered("cafe").copy(marksRead = true), recents = emptyList()))
+        assertEquals(SheetStop.Lowest, resultsSheetRest(answered("cafe").copy(marksRead = true), recents = emptyList()))
     }
 
     @Test
     fun noResultsRestLow() {
-        assertEquals(SheetHeight.Peek, resultsSheetRest(answered("cafe odeon"), recents = emptyList()))
+        assertEquals(SheetStop.Lowest, resultsSheetRest(answered("cafe odeon"), recents = emptyList()))
         val inArea = answered("cafe odeon").copy(scope = SearchScope.ThisArea, resultsViewKnown = true)
-        assertEquals(SheetHeight.Peek, resultsSheetRest(inArea, recents = emptyList()))
+        assertEquals(SheetStop.Lowest, resultsSheetRest(inArea, recents = emptyList()))
     }
 
     @Test
     fun searchOfflineWithNothingFoundRestsLow() {
         val offline = answered("kunsthaus").copy(photon = SourceState.Unreachable, pinakes = SourceState.Unreachable)
-        assertEquals(SheetHeight.Peek, resultsSheetRest(offline, recents = emptyList()))
+        assertEquals(SheetStop.Lowest, resultsSheetRest(offline, recents = emptyList()))
     }
 
     @Test
     fun resultsRestAtHalfAlsoUnderALine() {
-        assertEquals(SheetHeight.Half, resultsSheetRest(answered("kunsthaus").copy(results = listOf(kunsthaus)), recents = emptyList()))
+        assertEquals(SheetStop.Half, resultsSheetRest(answered("kunsthaus").copy(results = listOf(kunsthaus)), recents = emptyList()))
         val oneMissing = answered("kunsthaus").copy(results = listOf(kunsthaus), pinakes = SourceState.Unreachable)
-        assertEquals(SheetHeight.Half, resultsSheetRest(oneMissing, recents = emptyList()))
+        assertEquals(SheetStop.Half, resultsSheetRest(oneMissing, recents = emptyList()))
     }
 
     @Test
@@ -76,6 +77,6 @@ class ResultsSheetRestTest {
     @Test
     fun recentSearchesRestAtHalf() {
         val blank = SearchState(mode = SearchMode.Results)
-        assertEquals(SheetHeight.Half, resultsSheetRest(blank, recents = listOf(RecentSearch("kunsthaus"))))
+        assertEquals(SheetStop.Half, resultsSheetRest(blank, recents = listOf(RecentSearch("kunsthaus"))))
     }
 }

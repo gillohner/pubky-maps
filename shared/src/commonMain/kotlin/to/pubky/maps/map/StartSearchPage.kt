@@ -38,26 +38,30 @@ import androidx.compose.ui.unit.Dp
 import to.pubky.maps.routing.YOUR_LOCATION
 import to.pubky.maps.search.SearchBar
 import to.pubky.maps.search.SearchBarHeight
-import to.pubky.maps.search.SearchDivider
 import to.pubky.maps.search.SearchList
+import to.pubky.maps.search.SearchReach
 import to.pubky.maps.ui.AppIcons
 import to.pubky.maps.ui.Elevation
 import to.pubky.maps.ui.MapSurfaces
 import to.pubky.maps.ui.Motion
 import to.pubky.maps.ui.Space
+import to.pubky.maps.ui.TouchTarget
 
 /**
  * The search for one end of a route, opened from the route panel ([startSearch]; null while closed):
  * over the whole screen on a phone, in the side panel's place on a wide screen, the route still on
  * the map beside it. Its bar says which end it picks ("Choose start"); with
  * [StartSearch.onYourLocation] its first row is **Your location**. It fades in and rises a little as
- * it opens, and fades out with what it last showed.
+ * it opens, and fades out with what it last showed. It has the search page's look (its fill on a
+ * phone, no divider, rows under the field's text) without the grid of kinds of place: an end of a
+ * route is a place. [reach] is for the list's line when no server answers ([SearchList]).
  */
 @Composable
 internal fun StartSearchOverlay(
     startSearch: StartSearch?,
     wide: Boolean,
     panelWidth: Dp,
+    reach: SearchReach = SearchReach.Online,
 ) {
     var kept by remember { mutableStateOf(startSearch) }
     if (startSearch != null) kept = startSearch
@@ -83,11 +87,12 @@ internal fun StartSearchOverlay(
                     color = MapSurfaces.sheet,
                     border = MapSurfaces.edge,
                     shadowElevation = Elevation.raised,
-                ) { StartSearchContent(shown) }
+                ) { StartSearchContent(shown, reach) }
             }
         } else {
-            Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surface) {
-                Box(Modifier.windowInsetsPadding(WindowInsets.safeDrawing)) { StartSearchContent(shown) }
+            // The bar has no container of its own on a page: the page has the bar's fill, as the search page.
+            Surface(Modifier.fillMaxSize(), color = MapSurfaces.control) {
+                Box(Modifier.windowInsetsPadding(WindowInsets.safeDrawing)) { StartSearchContent(shown, reach) }
             }
         }
     }
@@ -95,17 +100,19 @@ internal fun StartSearchOverlay(
 
 /** The bar, the row for the user's own position, then the list: recent searches, or the results of what is typed. */
 @Composable
-private fun StartSearchContent(startSearch: StartSearch) {
+private fun StartSearchContent(
+    startSearch: StartSearch,
+    reach: SearchReach,
+) {
     val search = startSearch.search
     Column {
         SearchBar(
             state = search.state,
             actions = search.actions,
-            elevated = false,
+            container = false,
             modifier = Modifier.padding(MapControlMargin),
             hint = startSearch.hint,
         )
-        SearchDivider()
         startSearch.onYourLocation?.let { pick ->
             Row(
                 Modifier
@@ -115,8 +122,11 @@ private fun StartSearchContent(startSearch: StartSearch) {
                     .padding(horizontal = Space.lg),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Icon(AppIcons.MyLocation, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                Spacer(Modifier.width(Space.lg))
+                // Where the list's rows have their icon and their text: under the bar's Back arrow and its field.
+                Box(Modifier.width(TouchTarget), contentAlignment = Alignment.Center) {
+                    Icon(AppIcons.MyLocation, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                }
+                Spacer(Modifier.width(Space.sm))
                 Text(YOUR_LOCATION, style = MaterialTheme.typography.bodyLarge)
             }
         }
@@ -128,6 +138,8 @@ private fun StartSearchContent(startSearch: StartSearch) {
             modifier = Modifier.weight(1f).imePadding(),
             credits = search.credits,
             now = search.now,
+            grid = false,
+            reach = reach,
         )
     }
 }

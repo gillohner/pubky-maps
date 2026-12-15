@@ -88,14 +88,14 @@ class SearchInViewTest {
     fun theListTitlesItsPartsOnceSomeAreElsewhere() {
         val rows = SearchRanking.rank("cafe", Fixtures.oldTownArea, oldTownPhoton, emptyList())
         val groups = resultGroups(rows)
-        assertEquals(listOf(IN_THIS_AREA, ELSEWHERE), groups.map { it.title })
+        assertEquals(listOf(null, ELSEWHERE), groups.map { it.title })
         assertEquals(rows, groups.flatMap { it.results })
         // All on screen: no titles.
         val inside = rows.filter { it.inView == true }
         assertEquals(listOf<String?>(null), resultGroups(inside).map { it.title })
-        // None on screen: only "Elsewhere", which says so.
+        // None on screen: one list without a title, so its first row is a result (the map goes to them).
         val outside = rows.filter { it.inView == false }
-        assertEquals(listOf<String?>(ELSEWHERE), resultGroups(outside).map { it.title })
+        assertEquals(listOf<String?>(null), resultGroups(outside).map { it.title })
     }
 
     @Test

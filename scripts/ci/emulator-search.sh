@@ -2,12 +2,12 @@
 # Search on a running emulator, against recorded Photon and Pinakes answers served on the runner
 # (scripts/ci/search_fixture_server.py through adb reverse; no public network). The app's Photon list
 # starts with a server that is down, so the search also shows the fallback to the next server.
-# Types "kunsthaus" and waits for the merged result (Photon's address, Pinakes' "On Pubky"), checks
+# Types "kunsthaus" and waits for the merged result (Photon's address, Pinakes' Pubky mark), checks
 # that typing asked for the whole word once, never for short text and not per keystroke (debounce),
 # always with the app's User-Agent; presses Search, picks the result, goes back twice, opens typed
 # coordinates (no request), sees the picked place and the coordinates as recent searches, and finally
 # searches again from the typed point's view: each source is also asked for the view's box, and the
-# list titles the results outside it "Elsewhere" (no scope chips: none is in view); panning the map
+# list is one list without a title or scope chips, as no result is in view; panning the map
 # then offers "Search this area", whose tap asks each source once more for the new view. Last,
 # "cafe" over the old town marks the base map's cafés in view (png_spots.py counts the red marks)
 # and lists them as rows, a mark's tap and a row's tap each open its café; "restaurants" at zoom 14
@@ -86,8 +86,9 @@ xy=$(wait_for "Search" 10) || fail "no search bar"
 tap_to "$xy" "Search" "Back" 10 > /dev/null || fail "the search bar did not open (no Back)"
 sleep 1
 adb shell input text kunsthaus
-wait_for "Museum · Heimplatz 1, 8001 Zürich" 30 > /dev/null || fail "no merged Kunsthaus result (Photon's address)"
-wait_for "On Pubky" 10 > /dev/null || fail "the Kunsthaus result is not marked On Pubky (Pinakes)"
+wait_for "Heimplatz 1, 8001 Zürich" 30 > /dev/null || fail "no merged Kunsthaus result (Photon's address)"
+wait_for "Museum" 5 > /dev/null || fail "the Kunsthaus result does not say its kind"
+wait_for "On Pubky" 10 > /dev/null || fail "the Kunsthaus result has no Pubky mark (Pinakes)"
 screenshot search-typing
 check_alive "typing"
 [ "$(asked /api kunsthaus)" = 1 ] || fail "Photon was asked $(asked /api kunsthaus) times for kunsthaus, expected once"
@@ -107,9 +108,11 @@ print('requests:', len(lines), 'user agents:', agents)" "$log" || fail "requests
 # Search key: the results on the map, then the place.
 adb shell input keyevent KEYCODE_ENTER
 wait_for "Show my location" 15 > /dev/null || fail "Search did not show the results on the map"
-xy=$(wait_for "Museum · Heimplatz 1, 8001 Zürich" 10) || fail "no results list on the map"
+# The results are a sheet with a handle; its rows say the address too, so the place is found by Directions.
+wait_for "Drag handle" 10 > /dev/null || fail "the results on the map are no sheet with a handle"
+xy=$(wait_for "Heimplatz 1, 8001 Zürich" 10) || fail "no results list on the map"
 screenshot search-results
-tap_to "$xy" "Museum · Heimplatz 1, 8001 Zürich" "Heimplatz 1, 8001 Zürich" 15 > /dev/null || fail "the place card did not open"
+tap_to "$xy" "Heimplatz 1, 8001 Zürich" "Directions" 15 > /dev/null || fail "the place's sheet did not open"
 # The place's sheet, with its handle (Back closes it, as a drag down does).
 wait_for "Drag handle" 5 > /dev/null || fail "the place opened no sheet"
 screenshot search-place
@@ -117,12 +120,13 @@ check_alive "place card"
 
 # Back: the results, then the map with an empty bar.
 adb shell input keyevent KEYCODE_BACK
-wait_for "Museum · Heimplatz 1, 8001 Zürich" 10 > /dev/null || fail "back from the place did not return to the results"
+# "Tram stop" is a row of the results only: the place's page says the address too.
+wait_for "Tram stop" 10 > /dev/null || fail "back from the place did not return to the results"
 adb shell input keyevent KEYCODE_BACK
 sleep 1
 dump=$(dump_ui after-back) || exit 1
 centre_of "$dump" "Search" > /dev/null || fail "back from the results did not empty the bar"
-if centre_of "$dump" "Museum · Heimplatz 1, 8001 Zürich" > /dev/null; then fail "the results stayed after back"; fi
+if centre_of "$dump" "Tram stop" > /dev/null; then fail "the results stayed after back"; fi
 
 # Coordinates: no request, not even for their first half ("47.", "47.37,") when adb pauses between keys
 # longer than the search's typing pause, and a card titled with the point.
@@ -162,14 +166,17 @@ adb shell input keyevent KEYCODE_BACK
 sleep 1
 
 # This area: the map still shows the typed point at zoom 16. Kunsthaus (the fixtures' answer to both
-# requests) is 600 m east of it, outside the view, so its rows come under "Elsewhere".
+# requests) is 600 m east of it, outside the view: with no result in view the list is one list, its
+# first row a result, with no "Elsewhere" title over it (the map goes to them).
 lines_before=$(wc -l < "$log")
 xy=$(wait_for "Search" 10) || fail "no search bar for the area search"
 tap_to "$xy" "Search" "Back" 10 > /dev/null || fail "the search bar did not open (no Back)"
 sleep 1
 adb shell input text kunsthaus
 adb shell input keyevent KEYCODE_ENTER
-wait_for "Elsewhere" 30 > /dev/null || fail "the results outside the view are not titled Elsewhere"
+wait_for "Tram stop" 30 > /dev/null || fail "the area search listed no results"
+dump=$(dump_ui "elsewhere") || exit 1
+if centre_of "$dump" "Elsewhere" > /dev/null; then fail "a list with no result in view is titled Elsewhere"; fi
 screenshot search-elsewhere
 check_alive "area search"
 python3 -I -c "
@@ -246,14 +253,17 @@ adb shell input keyevent KEYCODE_ENTER
 wait_for "Coordinates" 15 > /dev/null || fail "the old town's coordinates did not open a card"
 adb shell input keyevent KEYCODE_BACK
 xy=$(wait_for "Search" 10) || fail "no search bar after the old town's coordinates"
-# The tiles of the view drawn, for the red the map itself has. The marks are search's red #d93025,
-# which the emulator's map draws as #c32b21 (90 %: run 46554763539, every mark's fill).
+# The tiles of the view drawn, for the red the map itself has. The marks are search's red #d93025.
+# The emulator's map draws it as it is, or at 90 % as #c32b21 (run 46554763539, every mark's fill)
+# where the last frames of the map's own fade were not drawn: with the results' pins on the map, whose
+# coming in draws more frames, the marks have the full colour (run 49446926846). Both count.
 sleep 5
 screenshot search-category-before
 # spots NAME: the red marks of screenshot NAME on the map under the bar and over the results' sheet,
 # left of the map's buttons: their count, then one "x y pixels" per spot. An 18 dp mark is ~880 red pixels
-# on the emulator's screen (its glyph and outline white); a red speck of the base map is not one.
-spots() { python3 -I "$here/png_spots.py" "$out/$1.png" 0.03 0.14 0.82 0.5 '#c32b21' 120; }
+# on the emulator's screen with the dot of a kind without an icon, ~780 with a kind's white glyph (its
+# outline white too); a red speck of the base map is not one.
+spots() { python3 -I "$here/png_spots.py" "$out/$1.png" 0.03 0.14 0.82 0.5 '#c32b21,#d93025' 120; }
 spots search-category-before > "$out/spots-before.txt" || fail "png_spots could not read search-category-before.png"
 before=$(head -1 "$out/spots-before.txt")
 tap_to "$xy" "Search" "Back" 10 > /dev/null || fail "the search bar did not open (no Back)"
@@ -263,7 +273,7 @@ adb shell input keyevent KEYCODE_ENTER
 # The marks the map draws are the list's rows, once it has drawn them.
 wait_for "Café" 30 > /dev/null || fail "the category search lists none of the cafés the map marks"
 dump=$(dump_ui "category-list") || exit 1
-if centre_of "$dump" "Nothing to list for “cafe”: the map marks any in view." > /dev/null; then
+if centre_of "$dump" "Nothing to list for “cafe”: the map marks any in view" > /dev/null; then
     fail "the category search lists the cafés the map marks and still says it has nothing to list (category-list.xml)"
 fi
 # The marks' layer comes with the answer and is drawn with the next frames of the software renderer:
@@ -289,11 +299,11 @@ new = [s for s in spots if all(abs(s[0] - b[0]) > 20 or abs(s[1] - b[1]) > 20 fo
 one = sorted(new, key=lambda s: s[2])[len(new) // 2]
 print(one[0], one[1])" "$out/spots-before.txt" "$found") || fail "no café mark to tap"
 adb shell input tap $mark  # not tap_to: a point of the map, with no label to find it by again
-# The list's rows say "Café" too: the place's sheet is the one with the handle.
+# The list's rows say "Café" too, on a sheet with a handle of its own: the place's sheet is the one with Directions.
 deadline=$((SECONDS + 15))
 while true; do
     dump=$(dump_ui "category-card") || exit 1
-    grep -qE 'text="Café( ·[^"]*)?"' "$dump" && centre_of "$dump" "Drag handle" > /dev/null && break
+    grep -qE 'text="Café( ·[^"]*)?"' "$dump" && centre_of "$dump" "Directions" > /dev/null && break
     ((SECONDS < deadline)) || fail "tapping a café's mark did not open its card (category-card.xml)"
     sleep 1
 done
@@ -305,7 +315,7 @@ category_rows() {
     local deadline=$((SECONDS + 10)) dump
     while ((SECONDS < deadline)); do
         dump=$(dump_ui "category-rows") || exit 1
-        if ! centre_of "$dump" "Drag handle" > /dev/null && centre_of "$dump" "Café"; then return 0; fi
+        if ! centre_of "$dump" "Directions" > /dev/null && centre_of "$dump" "Café"; then return 0; fi
         sleep 1
     done
     return 1
@@ -314,7 +324,7 @@ row=$(category_rows) || fail "back from the café did not return to the category
 screenshot search-category-rows
 # A row of a mark opens its café's card, as its mark does.
 adb shell input tap $row  # not tap_to: several rows say "Café", and the card it opens too
-wait_for "Drag handle" 15 > /dev/null || fail "tapping a row of the cafés the map marks did not open its card"
+wait_for "Directions" 15 > /dev/null || fail "tapping a row of the cafés the map marks did not open its card"
 check_alive "category row card"
 adb shell input keyevent KEYCODE_BACK
 category_rows > /dev/null || fail "back from the café's row did not return to the category's rows"

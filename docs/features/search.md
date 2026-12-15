@@ -7,12 +7,40 @@ referenced on Pubky). Without a connection it answers from your
 
 ## What you can do
 
+- Tap the search bar and pick one of eight kinds of place (Restaurants, Cafés, Bars, Supermarkets,
+  Bakeries, Hotels, Pharmacies, Petrol stations) to see them around the map.
 - Type a name, address, street or town and pick a result. Its [place page](places.md) opens.
 - Narrow the list to **This area** or widen it to **Everywhere**.
 - Move the map and tap **Search this area** to search the new view.
 - Type coordinates, a `geo:` URI or a plus code to open a pin without any request. Paste a plus code
   with its town (`9G8F+6X Zürich` or `Zürich 9G8F+6X`) to open it near that town.
 - Clear your recent searches in Settings → Privacy → Clear search history.
+
+## The search page
+
+A tap on the bar opens search. On a phone the bar grows into a page over the map, in the bar's own
+fill, with Back, the field and the clear button where the bar was. On a wide screen the bar stays
+and the list is in the side panel under it.
+
+With an empty field the page shows, in this order:
+
+1. A grid of eight kinds of place, four in a row: Restaurants, Cafés, Bars, Supermarkets, Bakeries,
+   Hotels, Pharmacies, Petrol stations. Each tile is its kind's icon in a tonal circle over its word.
+   Where the longest word ("Supermarkets") does not fit a quarter of the width, as from a font size
+   of about 130 % on a phone, the grid is two tiles wide, and one where it does not fit half: no
+   word is broken.
+2. **Bookmarks**, which opens your Bookmarks and Collections.
+3. **Recent searches**.
+
+- A tile searches its word at once, as if you had typed it and pressed Search, and shows the results
+  on the map ([A kind of place](#a-kind-of-place)). A tile's search is not added to the recent
+  searches: the grid is always there.
+- Typed text takes the grid and Bookmarks away. Under 3 characters the list shows the recent
+  searches that start with the text; from 3 on, the results.
+- The page for a route's start ([Choose start](directions.md#choose-start)) has no grid and no
+  Bookmarks: a start is a place, not a kind of place.
+- Under the page nothing of the map is in reach, for a finger or for TalkBack. The page's field has
+  the focus, so the keyboard stays up while the bar grows into the page.
 
 ## How a search runs
 
@@ -30,34 +58,81 @@ referenced on Pubky). Without a connection it answers from your
 
 - The same OpenStreetMap place from both sources is one result, and a stop's platforms are one
   stop.
-- The list starts with what is on screen ("In this area") and still has what you may have meant
-  further away ("Elsewhere"). "Elsewhere" keeps at least five rows when there are that many. When
-  every result is in view, the list has no titles.
-- Results show in a list and as pins with an icon of their kind. On a phone the list is a sheet
-  that drags between its first row, half and full height.
-  It opens at half height. When there is nothing to list, it holds only the line saying so ("No
-  results for …", or for a kind of place "Nothing to list for “cafe”: the map marks any in view")
-  and the chips over it. Then it sits at its lowest height, so the map above it stays in view.
-  Results that come in later raise it to half. While the search still runs, and for a kind of
-  place until the map has read the places it marks, the sheet stays where it is; a slide already on
-  its way still ends at the height it was going to. Once you drag the
-  sheet or tap its handle, it stays where you put it.
-- Cafés (a cup), bars and pubs (a glass) and bakeries (a croissant) have their own icon; other
-  places to eat (restaurants, fast food, ice cream) share the fork and knife. The map's badges for
-  a kind of place use the same icons, as does a highlighted Pubky place whose map style has no icon
-  for it ([Pubky places on the map](map.md)).
-- Picking a result opens its place page and moves the map so the place is in the middle of the map
-  the page leaves in view.
-- A result whose OpenStreetMap element has opening hours kept by an
-  [offline area](offline.md#place-details-without-a-connection) says under its address whether it is
-  open now and when that changes: "Open · Closes 18:00" in green, "Closed · Opens Thu 10:00" in red.
+- The list starts with a result. The places on screen come first, with no title; what you may have
+  meant further away follows under "Elsewhere", which keeps at least five rows when there are that
+  many. A list wholly on screen, or wholly elsewhere (the map goes to those), has no title.
+- A row is the icon of the place's kind in a 40 dp tonal circle, its name, one line of facts
+  ("Café · 790 m · Open · Closes 18:00": its kind, how far it is from you, and whether it is open),
+  and its address. A place people referenced on Pubky has a small teal mark at the row's end, the
+  badge such a place has on the map; TalkBack says "On Pubky". A name and an address take up to two
+  lines each, so at Android's largest font a row still names the place and its town.
+- The facts line says whether a place is open, and when that changes, when its OpenStreetMap element
+  has opening hours kept by an [offline area](offline.md#place-details-without-a-connection):
+  "Open · Closes 18:00" in green, "Closed · Opens Thu 10:00" in red.
   This works online too, as Photon's and Pinakes' answers carry no hours. Each answer's elements are
   looked up in the kept details before its rows show, so a row has its hours from the start.
   The line turns as the minute it names begins: at 18:00 the row says closed. As on the place
   page, a row is judged at the place's own time, not the phone's
   ([Places](places.md#what-the-page-shows)).
+- While a search runs with nothing listed yet, four grey rows hold the results' place and
+  cross-fade to them; TalkBack says "Loading…" once. Results already listed stay while the next text
+  is asked.
+- What is missing is said once, in one line under the results, or alone when there are none. It
+  names no server software:
+
+  | When | The line |
+  | --- | --- |
+  | Neither source answers | With a connection "Search is offline. Check the server lists in Settings.", without one "Search is offline. Check your connection.", in Offline mode "Search is offline: Offline mode is on" |
+  | Neither answers, your offline maps do | "Search is offline: places from your offline maps" |
+  | Photon does not answer | "Search is not answering: no addresses or streets", or with your offline maps "Search is not answering: places from your offline maps" |
+  | Pinakes does not answer | "Pubky places are not answering" |
+  | Nothing found | "No results for “…”", in **This area** "Nothing in this area matches “…”", in your offline maps "Nothing in your offline maps matches “…”", for a kind of place "Nothing to list for “cafe”: the map marks any in view" |
+
+- Cafés (a cup), bars and pubs (a glass), bakeries (a croissant), supermarkets (a cart), hotels (a
+  bed), pharmacies and petrol stations have their own icon, the one their tile of the search page
+  has; other places to eat (restaurants, fast food, ice cream) share the fork and knife. The map's
+  badges for a kind of place use the same icons, as does a highlighted Pubky place whose map style
+  has no icon for it ([Pubky places on the map](map.md)).
+- Picking a result opens its place page and moves the map so the place is in the middle of the map
+  the page leaves in view.
+
+### The results over the map
+
+Results show in the list and as pins with an icon of their kind.
+
+- On a phone the list is a sheet at the bottom (`ui/MapSheet.kt`, the one sheet of the map) with
+  three stops: its lowest shows the handle and the whole first result, then half the room under the
+  search bar, then all of it. The handle, a 48 dp strip, and the list drag it; a tap on the handle
+  steps it. It does not close by a drag: the search bar's Back closes search.
+- It opens at half. When there is nothing to list, it holds only the line saying so and the chips
+  over it, and sits at its lowest stop, so the map above it stays in view. Results that come in
+  later raise it to half. While the search still runs, and for a kind of place until the map has
+  read the places it marks, the sheet stays where it is; a slide already on its way still ends at
+  the stop it was going to. Once you drag the sheet or tap its handle, it stays where you put it.
+- At the lowest stop the list is put back at its start, so the row shown is the first result.
+- A picked result's row grows into the header of its place page. On a phone the place's sheet takes
+  the results' place where it rests, without rising from the bottom edge again; Back slides it out
+  and the results' sheet rises. On a wide screen search, the results and the place change inside
+  the one panel beside the map.
 - Photon is credited in the map's Map data panel while results are on the map, under the results
   on a search page that covers the map, and in Settings → Map data.
+- The pins fade in and settle 8 dp down into place in 200 ms when the results come on the map
+  (the first pins of a search, and each time a phone's search page uncovers them). The picked
+  result's pin is larger, on a ring that grows in under it in 250 ms.
+
+### Motion and TalkBack
+
+| What changes | How it moves |
+| --- | --- |
+| Search opens or closes on a phone | The bar grows into the page and back (`Motion.spatialSlow()`, about 450 ms) while their contents cross-fade |
+| The page's tiles | Each fades in and grows from 92 %, 20 ms after the one before |
+| Rows join, leave or move | They fade (`Motion.effects()`) and slide into place (`Motion.spatialFast()`) |
+| A result is picked | Its row grows into the place's header (`Motion.spatialSlow()`); the sheets or panels cross-fade |
+| The results' sheet | As every sheet of the map ([Place pages](places.md#layout)) |
+
+With Android's "Remove animations" each of these shows its end state at once. TalkBack announces
+the search page ("Search") and the results ("Search results") as panes; the sheet's handle says
+"Collapsed", "Half open" or "Open" and has the actions Expand and Collapse.
 
 ### This area and Everywhere
 
@@ -93,15 +168,15 @@ place of that kind the map's tiles hold in view, beyond the list's pins.
   stay listed when a slower answer or a badge then finds one in the area.
 - Unpicking **This area** lists those elsewhere too until the text is searched again (also with
   **Search this area**). **Everywhere**, or **This area** tapped, holds as any pick does.
-- The badges in the area searched are also in the list, after the results there (under "In this
-  area" when the list has results elsewhere), nearest the middle of the map first, up to 30. They have
-  no address, as the tiles give none. **Everywhere** lists only the results.
+- The badges in the area searched are also in the list, after the results there (before
+  "Elsewhere" when the list has results elsewhere), nearest the middle of the map first, up to 30.
+  They have no address, as the tiles give none. **Everywhere** lists only the results.
 - The list gains the badges the map draws as it fits the results, until it lists 30, and keeps
   them when you move the map or pick a place; **Search this area** lists the new view's.
 - The text is a kind of place only when it is the whole text: "cafe odeon" searches for one
   place. Kinds that are mostly unnamed (toilets, parking, ATMs) are left out.
 - A search for a kind of place does not open a lone result at once, unlike a search for a name.
-- With nothing to list, not even a badge, the line under the bar says the map marks any in view.
+- With nothing to list, not even a badge, the list's line says the map marks any in view.
 
 ## Coordinates and codes
 
@@ -129,8 +204,8 @@ in a `geo:` URI.
 The town is looked up once it has 3 characters. While you type, the pin shows only for a place named
 exactly as the town typed so far (`Zurich` finds Zürich, `Zür` shows nothing yet); Search takes the
 first town found, else the first answer. With no town found Search says so: "No town “Atlantis”
-found to place the plus code 9G8F+6X.", or, without Photon, that the town cannot be looked up and
-that searching the code alone places it near the map's centre. Photon is the only server a town is
+found to place the plus code 9G8F+6X.", or, when search is not answering, that the town cannot be
+looked up and that searching the code alone places it near the map's centre. Photon is the only server a town is
 asked of, so with Photon not answering the map's degraded line says search is offline, also when
 your offline maps place the code; pressing Search then asks Photon again and opens the point once
 Photon or your offline maps answer.
@@ -177,8 +252,8 @@ Some road names, postcodes and short words are made of plus-code characters (`M2
 until its first letter or `+`.
 
 When you pause on such text as long as a search would wait (300 ms), the list says what to do
-instead of staying empty: "Press Search to look up “WC2H”. It may be coordinates or a plus code, so
-it is not searched as you type." The line goes as soon as you type more than spaces, clear the bar or press Search. A `geo:` URI
+instead of staying empty: "Press Search to look up “WC2H”". The line goes as soon as you type more
+than spaces, clear the bar or press Search. A `geo:` URI
 the app cannot read gets no line, as Search does nothing with it.
 
 ## Recent searches
@@ -188,8 +263,9 @@ The route panel's search for an end of the route
 ([Another start or destination](directions.md#another-start-or-destination)) lists the same recent
 searches, and a place picked there is one of them.
 
-A recent search's row wraps as a result row does: its name takes up to 2 lines and its kind and
-address up to 3, so at Android's largest font a usual address keeps its town.
+A recent search's row has a result row's shape with the history icon: a place's kind and distance,
+then its address; a text alone has one line. Its name and address take up to two lines each, so at
+Android's largest font a usual address keeps its town. A long press removes it.
 
 ## Ranking
 
@@ -255,8 +331,8 @@ So a place near a boundary can be named after the neighbour.
 
 - A result shows its district and town where an address goes, and so does its page until its
   Pinakes card gives the street address.
-- The list says the places are from the offline maps and that street addresses need a connection.
-  The map's credits stand under them on a search page; on the map, Map data names them.
+- The list says under them that the places are from your offline maps. The map's credits stand
+  under that on a search page; on the map, Map data names them.
 
 ### District and town on place pages
 
@@ -279,7 +355,12 @@ Paths are under `shared/src/commonMain/kotlin/to/pubky/maps/`.
 - `search/Photon.kt`, `search/Pinakes.kt`, `search/SearchSources.kt`: the sources.
 - `search/GeoInput.kt`: coordinates, `geo:` and plus codes.
 - `search/KeptHours.kt`: opening hours from offline areas.
-- `search/SearchCategories.kt`, `map/CategoryPins.kt`: kinds of place and their badges.
+- `search/SearchViews.kt`: the bar, the list (grid, rows, grey rows, the line on what is missing).
+- `map/MapScreen.kt`: the search page and panel; `map/ResultsSheet.kt`: the results' sheet.
+- `search/SearchCategories.kt`, `map/CategoryPins.kt`: kinds of place, the grid's eight, their badges.
+- `search/PlaceKind.kt`, `search/KindIcons.kt`: a place's kind and its icon, pin and badge.
+- `map/SearchPins.kt`: the results' pins.
+- `ui/SharedBounds.kt`: what grows into what it opens.
 - `search/RecentSearches.kt`: recent searches (`recent-searches.json`, no-backup folder).
 - `offline/OfflinePlaceIndex.kt`, `offline/OfflinePlaceIndexer.kt`, `offline/Localities.kt`:
   offline index and district and town.

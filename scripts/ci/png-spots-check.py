@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Checks scripts/ci/png_spots.py on PNGs it writes: three red discs on a grey map, one of them over the
 region's edge and one a speck below the size asked, give two spots at the discs' centres; a red of
-another shade and an empty region give none. CI: android.yml, build job.
+another shade and an empty region give none; with two shades asked for, a mark in each counts.
+CI: android.yml, build job.
 
 Usage: png-spots-check.py
 """
@@ -65,6 +66,13 @@ with tempfile.TemporaryDirectory() as tmp:
     expect([f[1:] for f in found] == [(120, 30)], f"only the second disc is in the right part: {found}")
     found = png_spots.spots(str(shot), (0, 0, 0.1, 0.1), "#d93025", 1)
     expect(found == [], f"an empty corner has spots: {found}")
+    # Several shades of one colour: a mark drawn at 90 % and one in full both count, another red does not.
+    dim = (0xC3, 0x2B, 0x21)
+    write_png(shot, 200, 100, map_with(disc(40, 50, 10, RED), disc(120, 30, 8, dim), disc(80, 80, 6, (0xA0, 0x30, 0x25))))
+    found = png_spots.spots(str(shot), (0, 0, 1, 1), "#c32b21,#d93025", 20)
+    expect([f[1:] for f in found] == [(40, 50), (120, 30)], f"a mark in each shade expected: {found}")
+    found = png_spots.spots(str(shot), (0, 0, 1, 1), "#c32b21", 20)
+    expect([f[1:] for f in found] == [(120, 30)], f"one shade alone finds only its mark: {found}")
     # Two discs that touch are one spot.
     write_png(shot, 100, 60, map_with(disc(30, 30, 10, RED), disc(48, 30, 10, RED)))
     found = png_spots.spots(str(shot), (0, 0, 1, 1), "#d93025", 20)

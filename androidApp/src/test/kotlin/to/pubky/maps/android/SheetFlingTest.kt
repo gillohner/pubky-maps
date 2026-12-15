@@ -115,7 +115,7 @@ class SheetFlingTest {
 
     /** A drag down the handle by 60 dp, at [dpPerSecond]. */
     private fun dragHandleDown(dpPerSecond: Int) {
-        compose.onNodeWithContentDescription("Results list, half").performTouchInput {
+        compose.sheetHandle(HALF_OPEN).performTouchInput {
             swipe(center, center + Offset(0f, 60.dp.toPx()), durationMillis = 60L * 1000 / dpPerSecond)
         }
         compose.waitForIdle()
@@ -127,14 +127,14 @@ class SheetFlingTest {
         // where the same release of the list stayed at half.
         showResults()
         dragHandleDown(dpPerSecond = 300)
-        compose.onNodeWithContentDescription("Results list, half").assertExists()
+        compose.sheetHandle(HALF_OPEN).assertExists()
     }
 
     @Test
     fun aFlickOfTheResultsHandleGoesOnToTheNextHeight() {
         showResults()
         dragHandleDown(dpPerSecond = 1000)
-        compose.onNodeWithContentDescription("Results list, peek").assertExists()
+        compose.sheetHandle(COLLAPSED).assertExists()
     }
 
     @Test
@@ -143,10 +143,10 @@ class SheetFlingTest {
         val list = compose.onNode(hasScrollToIndexAction())
         list.performTouchInput { swipe(center, center + Offset(0f, 60.dp.toPx()), durationMillis = 200) }
         compose.waitForIdle()
-        compose.onNodeWithContentDescription("Results list, half").assertExists()
+        compose.sheetHandle(HALF_OPEN).assertExists()
         list.performTouchInput { swipe(center, center + Offset(0f, 60.dp.toPx()), durationMillis = 60) }
         compose.waitForIdle()
-        compose.onNodeWithContentDescription("Results list, peek").assertExists()
+        compose.sheetHandle(COLLAPSED).assertExists()
     }
 
     // The place sheet.

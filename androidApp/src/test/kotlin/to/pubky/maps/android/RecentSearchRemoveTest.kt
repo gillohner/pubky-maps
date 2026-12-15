@@ -90,6 +90,8 @@ class RecentSearchRemoveTest {
                             userLocation = GeoPoint(47.3779, 8.5403),
                             actions =
                                 SearchActions(
+                                    // Signed in: the page offers the user's Bookmarks.
+                                    onOpenSaved = {},
                                     onSelectRecent = { picked += it },
                                     onRemoveRecent = store::remove.takeIf { removable },
                                 ),

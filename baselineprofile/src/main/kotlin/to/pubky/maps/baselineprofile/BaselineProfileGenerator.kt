@@ -3,6 +3,7 @@ package to.pubky.maps.baselineprofile
 import androidx.benchmark.macro.junit4.BaselineProfileRule
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.uiautomator.By
+import androidx.test.uiautomator.Until
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -43,4 +44,30 @@ class BaselineProfileGenerator {
             device.pressBack()
             waitFor(By.desc("Show my location"), "back from Settings did not return to the map")
         }
+
+    /**
+     * The same start, then search opened and closed: the bar growing into the search page, its grid
+     * of kinds of place and its list, which every search starts with. Nothing is typed, so no server
+     * is asked. The Baseline Profile only.
+     */
+    @Test
+    fun search() =
+        rule.collect(packageName = PACKAGE) {
+            startUntilMapDrawn()
+            waitForLabel("Search", "no search bar").click()
+            waitFor(By.text("Restaurants"), "the search page did not open on its grid")
+            // The first Back closes the keyboard, the next one search.
+            val map = By.desc("Show my location")
+            var presses = 0
+            do {
+                check(presses++ < BACK_PRESSES) { "back from search did not return to the map" }
+                device.pressBack()
+            } while (!device.wait(Until.hasObject(map), BACK_WAIT_MS))
+        }
+
+    private companion object {
+        /** One Back for the keyboard, one for search, one to spare. */
+        const val BACK_PRESSES = 3
+        const val BACK_WAIT_MS = 3_000L
+    }
 }

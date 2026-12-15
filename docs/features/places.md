@@ -31,6 +31,9 @@ stops:
   The sheet rises from the bottom edge with the sheet spring (`Motion.sheet()`, about 400 ms, the
   one spring that overshoots, about 1.5 %); the place's pin on the map grows from nothing to its
   size in 250 ms meanwhile.
+- A place picked from the results takes the place of the results' sheet where it rests, without
+  rising again: the two cross-fade while the picked row grows into the page's header
+  ([Search](search.md#the-results-over-the-map)). Back slides it out, and the results' sheet rises.
 - The handle, the header and the page drag it. Let go, it goes to the nearest stop, or after a
   flick of 400 dp/s or faster to the next stop in the flick's direction, never past it; the spring
   starts at the finger's speed. A tap on the handle steps lowest → half → full → half. The page
@@ -42,8 +45,10 @@ stops:
   While the card loads, the top stop is the whole room, so half does not move when it comes.
 - The sheet's content fades in over its first 64 dp. At the lowest stop the page under the header
   is not shown, takes no touch and TalkBack does not reach it: the room under the header there is
-  the navigation bar's. The page fades in over the first 64 dp above that stop. (A sheet with one stop shows its
-  page whole.)
+  the navigation bar's. The page fades in over the first 64 dp above that stop. (A sheet with one
+  stop shows its page whole.) A header taller than half the room (a large font in a small window,
+  the route's card) scrolls with the page; the sheet's lowest height is then the header's, and the
+  page is cut off at the header's end there, the cut opening over the same 64 dp.
 - The handle and the header follow the finger by where it is on the screen, so the sheet stays under
   a finger also when frames are slow.
 - When the map comes back with a place still open (Back from a page opened over it, a turned phone),
