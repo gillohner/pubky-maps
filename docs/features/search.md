@@ -37,8 +37,8 @@ With an empty field the page shows, in this order:
   searches: the grid is always there.
 - Typed text takes the grid and Bookmarks away. Under 3 characters the list shows the recent
   searches that start with the text; from 3 on, the results.
-- The page for a route's start ([Choose start](directions.md#choose-start)) has no grid and no
-  Bookmarks: a start is a place, not a kind of place.
+- The search for an end of a route ([Another start or destination](directions.md#another-start-or-destination))
+  has the same page without the grid and Bookmarks: an end is a place, not a kind of place.
 - Under the page nothing of the map is in reach, for a finger or for TalkBack. The page's field has
   the focus, so the keyboard stays up while the bar grows into the page.
 

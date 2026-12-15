@@ -46,8 +46,8 @@ object Motion {
 
     /**
      * One of a row of things that come in one after the other (the search page's tiles): the effects'
-     * 200 ms, started [STAGGER_MS] after the one before it. A spring cannot wait, so this is the one
-     * timed curve among the tokens.
+     * 200 ms, started [STAGGER_MS] after the one before it. A spring cannot wait for its turn, so this is
+     * a timed curve, as [routeLine] is.
      */
     fun <T> staggered(index: Int): FiniteAnimationSpec<T> =
         tween(durationMillis = 200, delayMillis = index * STAGGER_MS, easing = LinearOutSlowInEasing)

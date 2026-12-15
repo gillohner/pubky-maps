@@ -166,7 +166,7 @@ camera move, the fades and the map alone, the Layers and Map data panels: see
 | `Motion.effectsFast()` | 1.0, 3800 | about 100 ms |
 | `Motion.sheet()` | 0.8, 380 | about 400 ms, 1.5 % overshoot |
 
-`Motion.staggered(index)` is the one timed curve: 200 ms, started 20 ms times `index` late, for
+`Motion.staggered(index)` is a timed curve: 200 ms, started 20 ms times `index` late, for
 things that come in one after the other (the search page's tiles). A spring cannot wait for its turn.
 
 Two things grow into what they open, with `Motion.spatialSlow()` while their contents cross-fade
@@ -180,7 +180,7 @@ frame of the move.
 | `Motion.cameraToFit` | To a fit (results, a route, a track, an area): 500 ms, the same easing |
 | `Motion.cameraFly(far)` | To a place out of view: it zooms out, moves and zooms in, 600 ms within three screens, 1200 ms beyond |
 
-`Motion.routeLine` is the one timed animation of the app's own: a route's line draws in from its
+`Motion.routeLine` is the other timed animation of the app's own: a route's line draws in from its
 start to its end in 600 ms on Material's standard curve (0.2, 0, 0, 1). MapLibre draws the line, and
 a line's gradient has no transition, so an animation moves the gradient's stop
 ([Directions](directions.md#route-planning)).

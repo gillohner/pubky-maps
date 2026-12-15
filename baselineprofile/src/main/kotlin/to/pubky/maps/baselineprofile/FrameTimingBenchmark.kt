@@ -126,7 +126,7 @@ class FrameTimingBenchmark {
             // The steps are the sheet's page: up a stop for them. Start stays in the sheet's header there.
             // (Not dragged down again: the route's lowest stop is low enough for a drag's release to
             // end nearer the closed sheet.)
-            dragSheet(PLACE_HANDLE, up = true)
+            dragSheet(SHEET_HANDLE, up = true)
             waitForLabel(FIRST_STEP, "the route's steps are not on the raised sheet")
             tapLabel("Start", "no Start on the route")
             waitForLabel("End", "the guidance did not start", LONG_WAIT_MS)
