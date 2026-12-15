@@ -5,42 +5,88 @@ the route with a voice.
 
 ## What you can do
 
-- Tap **Directions** on a place page to see the route from your position.
-- Switch between car, bike and on foot, or swap the route to go back.
-- Open **Steps** to see each turn; tap a step to see it on the map.
-- Tap **Start here** to route from this place to other places, or **Choose start** in the route
-  card to search for the start.
+- Tap **Directions** on a place page to plan the route from your position.
+- Switch between Car, Bike and Walk, or swap the route to go back.
+- Raise the route sheet to see each turn; tap a step to see it on the map.
+- Tap an end of the route in the route panel to search for another start or another destination.
+- Tap **Start here** on a place page to route from this place to other places.
 - Tap **Start** to be guided along the route, with voice prompts.
-- Tap the share-file button beside the route's time to send the route as a GPX file to a watch, a
-  bike computer, another map app or a message.
+- Tap **More** → **Share as GPX file** to send the route to a watch, a bike computer, another map
+  app or a message.
 
-## Directions
+## Route planning
 
-**Directions** asks for your position as the my-location button does (the permission only then)
-and routes from there to the place.
+**Directions** changes the map screen to route planning. It asks for your position as the
+my-location button does (the permission only then) and routes from there to the place.
 
 - Mode: car at first, then the mode picked last.
 - Routes come from the Valhalla server list: FOSSGIS' public server by default, at most one request
   a second, the next server taking over when one fails.
-- The page shows the route's time and length. The server's credits and a link to report a map
-  error are in the map's Map data panel while the route is on the map.
-- The map draws the line and fits it into the part the page leaves in view.
+- The map draws the route's line, from its start to its end in 600 ms, and fits it into the part
+  the panel and the sheet leave in view. With Android's "Remove animations" the line is there at
+  once, as it is when the map comes back with the route still open.
+- **Back** in the route panel, the system's Back, or a drag of the route sheet down from its lowest
+  stop leaves route planning: the place's page is back in the sheet, at the stop it had, and the
+  search bar over the map.
+
+### The route panel
+
+The route panel takes the search bar's place, about 104 dp high, as wide as the bar (the side panel's
+width on a wide screen). It slides down from the top and fades in while the bar fades out.
+
+| Control | What it does |
+| --- | --- |
+| **Back** | Leaves route planning for the place's page |
+| The start and the destination ("Your location → Kunsthaus") | A tap on an end opens the search for that end ([Another start or destination](#another-start-or-destination)) |
+| Swap | Routes the other way ([Swap](#swap)) |
+| **Car**, **Bike**, **Walk** | Tabs: the mode picked is in the app's colour over a line that slides to it |
+
+- The two ends share one line. When their names do not fit on it (a long name, a large font), the
+  start is on a first line and the arrow and the destination on a second; a name is cut with an
+  ellipsis only where it does not fit a line of its own.
+- TalkBack reads the ends as "Start: Your location" and "Destination: Kunsthaus", each with what a
+  tap does ("Choose start", "Choose destination"), and each tab as a tab, selected or not.
+- While route planning is open, the map's line of missing parts leaves routing out: a route that
+  fails says so in the route sheet.
+
+### The route sheet
+
+On a phone the route takes the place's sheet; the place's parts and the route's cross-fade, and the
+sheet moves to the route's stop and height. TalkBack announces it as "Directions to Kunsthaus"
+("Directions from Kunsthaus" once swapped).
+
+| Stop | What shows |
+| --- | --- |
+| Lowest | The handle, the route's time and length ("5 min · 1.4 km"), when you get there if you leave now ("Arrive at 14:32"), **Start** and **More**. About 108 dp over the navigation bar |
+| Half | Half the room under the route panel: the steps |
+| Full | Its top 8 dp under the route panel, or the end of a short list |
+
+- The sheet opens at its lowest stop, so the map shows the route.
+- **Start** is there for a route from your position to the place ([Guidance](#guidance)).
+- **More** opens a menu: **Share as GPX file** ([Share as a GPX file](#share-as-a-gpx-file)),
+  **Map data** (the map's panel of credits, which names the routing server) and **Report a map
+  error** (OpenStreetMap's page for a wrong road).
+- While a route is asked for, grey bars stand for its time and arrival; TalkBack hears "Loading…".
+  A new route's time is read out.
+- At a large font **Start** and **More** go under the route's time when they do not fit beside it.
+- On a wide screen the route is in the side panel under the route panel: its time, **Start** and
+  **More** at the top, the steps under them.
 
 ### Steps
 
-**Steps** under the route opens its list of turns under the place's header: Valhalla's English
-sentences, each with its turn's icon and how far the route then goes.
+The steps are the route sheet's page: Valhalla's English sentences, each with its turn's icon and
+how far the route then goes.
 
-- On a phone the sheet rises to the top for them and, lowered again, keeps the map with the route in
-  view.
-- A tapped step is marked on the line, and the map moves to it (zoom 17, in the middle of the map the
-  page leaves in view). The route card shows the step with buttons to the previous and the next one.
-  On a phone the sheet goes down to its lowest stop for it.
-- The list stays open for the other modes. A new route marks no step.
+- A tapped step is marked on the line, and the map moves to it (zoom 17, in the middle of the map
+  the panel and the sheet leave in view). The step is highlighted in the list.
+- On a phone the sheet goes down to its lowest stop for a tapped step. There the step takes the
+  place of the route's time, with buttons to the previous and the next one ("Step 2 of 9 · 50 m");
+  a new step slides in and is read out. Raised again, the sheet says the route's time over the list.
+- A new route (another mode, the swap, another start) marks no step.
 
 ### Swap
 
-The swap button beside the modes routes the other way, from the place back to your position, and
+The swap button in the route panel routes the other way, from the place back to your position, and
 again to the place. The next place starts from you again.
 
 ### Start here
@@ -48,39 +94,41 @@ again to the place. The next place starts from you again.
 **Start here** on a place page (also a dropped pin, as CoMaps' "Route from") makes that place the
 start of the directions to every other place until you clear it, for as long as the app runs.
 
-- Those directions ask for no position, say "By car from" the start's name, and mark the start with
-  a white dot in a dark ring.
-- **From your location** in the route card routes from your position again.
+- Those directions ask for no position, name the start in the route panel, and mark it on the map
+  with a white dot in a dark ring.
 - The start's own page says "Starting here" on its Start here button (a tap clears it) and routes
   from you. A place counts as the start when it has the same link or the same OpenStreetMap
   element (a shop next door is then another place, however near). When either has no element, such
   as a dropped pin, a place within about 5 m counts.
 - Another place, or closing the page, ends those directions.
 
-### Choose start
+### Another start or destination
 
-**Choose start** in the route card searches for the start without leaving the place, as Google
-Maps' start field does. It is there also while your position is missing.
+A tap on an end of the route in the route panel searches for that end without leaving route
+planning, as Google Maps' start and destination fields do. It works also while your position is
+missing.
 
-- It opens a search page over the place page (the whole screen on a phone, the panel's side of a
-  wide screen), with the empty bar saying what the button says and your recent searches under it. It asks
-  the same servers as the map's search, for the map in view, and leaves the map's search as it was.
-- A tapped result, a recent place or the lone result of **Search** is the start: the route comes from
-  it by the same mode and the same way round, and it is the chosen start of the places opened next,
-  as **Start here** on its page makes it.
-- Swapped, the button reads **Choose destination**: the route goes from the place to the one picked,
-  and the places opened next route from it, as from a swapped chosen start.
+- The search opens over route planning (the whole screen on a phone, the side panel's place on a
+  wide screen). It fades in and rises a little. Its empty bar says which end it picks ("Choose
+  start", "Choose destination") and your recent searches are under it. It asks the same servers as
+  the map's search, for the map in view, and leaves the map's search as it was. TalkBack does not
+  reach what is under it.
+- For the end that is not the place (your position, or a start you chose): a tapped result, a recent
+  place or the lone result of **Search** takes that end. The route comes by the same mode and the
+  same way round, and the place picked is the chosen start of the places opened next, as **Start
+  here** on its page makes it. From a chosen start, the first row is **Your location**, which routes
+  from your position again.
+- For the place's own end: the place picked opens in the place's stead, with directions the same
+  way round and from the same other end.
 - The place itself picked as its own start changes nothing. A result with no point (a web page) is
-  no start: the list stays for another pick.
-- **Back** or the bar's arrow closes the page with the start as it was. Directions that close close
-  it too.
+  no end: the list stays for another pick.
+- **Back** or the bar's arrow closes the search with the route as it was. Directions that close
+  close it too.
 
 ### Share as a GPX file
 
-The button beside a found route's time (TalkBack: "Share route as GPX file") hands the route to
-another app through the phone's share sheet, as OsmAnd shares a route as a track. It sits left of
-the swap, or above it when that does not make the card taller: at a large font, where the way line
-would not fit beside both buttons.
+**More** → **Share as GPX file** hands a found route to another app through the phone's share
+sheet, as OsmAnd shares a route as a track.
 
 - The file is one GPX 1.1 track of the route's line, as the map draws it, from its start to its end.
 - It is named after the way the route goes: "To Kunsthaus by car", "From Kunsthaus on foot"
@@ -91,26 +139,33 @@ would not fit beside both buttons.
 - A route from your position starts at your position: whoever gets the file sees where you were.
 - The file is kept in the app's cache for the app you picked to read; files shared over a day ago
   are deleted when the next one is shared. A file that cannot be written says so.
-- There is no button while no route is found, or for a route the server gave no line.
+- The menu has no such item for a route the server gave no line.
 
 ### When something is missing
 
-Without a position, a route or a server, the page says which is missing and why, without asking you
-to guess:
+Without a position, a route or a server, the route sheet says what is in the way on one line, with
+the one action that helps beside it (under it at a large font):
 
-| Situation | What the page offers |
-| --- | --- |
-| Location access is off for good | **Allow location**, which opens the app's settings |
-| Location access was refused in the system's dialog | **Allow location**, which asks again |
-| The phone's location is off | **Turn on location** and **Try again**; asked again when the app comes back from that setting |
-| The position is slow to come | **Try again**; the route still starts once the position comes |
-| The routing server fails | **Try again** |
+| Situation | The line | The action |
+| --- | --- | --- |
+| The position has not come yet | "Finding your location…" | |
+| Location access is off for good | "Location access is off" | **Allow location**, which opens the app's settings |
+| Location access was refused in the system's dialog | "Location access is needed" | **Allow location**, which asks again |
+| The phone's location is off | "Location is off" | **Turn on location**; the position is asked for again when the app comes back from that setting |
+| The position is slow to come | "No location yet" | **Try again**; the route still starts once the position comes |
+| The route is too long for the mode | "Too far for a route on foot" | |
+| No road or path near an end | "No road or path near one of the ends" | |
+| The ends are not connected | "No route by car between these places" | |
+| The routing server fails | "Can't reach routing" | **Try again** |
+| Offline mode is on | "Routes need a connection" | **Turn off Offline mode**; the route is then asked for again by itself |
 
-When every server fails, the map's line of missing parts names routing.
+Where the phone cannot open a setting, the action is left out, or is **Try again** for the phone's
+location. Such a sheet has one height: its handle takes no tap.
 
 When no route comes (none found, or no server answers), the map shows the start and the place
-together once, in the part the page leaves in view, so a far start's dot is not out of sight. It
-does so again for Try again, another mode or the swap, not when you come back from Settings.
+together once, in the part the panel and the sheet leave in view, so a far start's dot is not out
+of sight. It does so again for Try again, another mode or the swap, not when you come back from
+Settings.
 
 ## Guidance
 
@@ -119,15 +174,25 @@ does. It is not offered on a route from a chosen start or back to you.
 
 ### What the screen shows
 
+The banner slides in from the top and the bar from the bottom when guidance starts, and out again
+when it ends; route planning is back under them.
+
 - A banner on top with the next turn's icon, how far it is ("150 m", "Now" under 10 m) and
-  Valhalla's sentence for it.
-- A bar at the bottom with the time and the way left, when you get there, and **End**.
-- The map's credits chip under the bar; its **Map data** names the routing server and **Report a
-  map error**.
+  Valhalla's sentence for it. A new turn slides up into place as the old one fades; the distance to
+  the same turn changes in place.
+- A bar at the bottom with the time and the way left, when you get there ("Arrive at 14:32"), and
+  **End**. The place's name is in the banner when you arrive.
+- Over the bar, at its start, the map's credits chip; its **Map data** names the routing server and
+  **Report a map error**. At its end, the round buttons: the voice's switch, and over it
+  **Re-centre** once you moved the map. There is no search bar, Layers button or compass.
+- On a wide screen the banner and the bar are as wide as the side panel, at the start, with the
+  credits beside the bar and the buttons at the screen's end.
+- While all goes well the screen has three tap targets: the voice, **End** and the credits.
+- A missing part of the app is named in a line under the banner, but not routing: when a new route
+  cannot be had, the banner says so ("No new route", "Can't reach routing").
 - At a larger font size the turn's icon grows with the distance beside it (60 dp instead of 40 dp
-  at 200 %), and the icons of **Re-centre** and **End** grow with their words, as the route card's
-  travel modes', **Start**'s and **Steps**' do. The voice button stays the size of the map's other
-  round buttons.
+  at 200 %), and **End** goes under the time left when it does not fit beside it. The round buttons
+  keep the size of the map's others.
 
 ### Following you
 
@@ -159,8 +224,8 @@ accuracy when that is worse.
 ### Arriving and ending
 
 - Within 25 m of the end, the banner says you have arrived.
-- **Back** or **End** ends the guidance: the route card is back and the map turns north. A new route
-  still asked for comes to the card.
+- **Back** or **End** ends the guidance: route planning is back and the map turns north. A new route
+  still asked for comes to the route sheet.
 
 ### Voice
 
@@ -177,17 +242,23 @@ Guidance speaks through the phone's speech engine, in US English, with Valhalla'
 
 - What was said is kept with the guidance, so a recreated screen does not say it again.
 - Other sound is turned down while it speaks.
-- The round speaker button over the bar switches the voice off and on. The choice is kept for the
-  next route.
+- The round speaker button over the bar switches the voice off and on (TalkBack: the switch "Voice
+  guidance"). The choice is kept for the next route.
 - A phone without a speech engine or an English voice shows no button.
 
 ## Code
 
 Paths are under `shared/src/commonMain/kotlin/to/pubky/maps/`.
 
-- `routing/DirectionsController.kt`, `routing/DirectionsViews.kt`: directions, steps, start here.
+- `routing/DirectionsController.kt`: directions, steps, start here.
+- `routing/DirectionsViews.kt`, `routing/RouteTexts.kt`: the route panel, the route sheet's header
+  and steps, and their texts.
+- `place/PlaceSheet.kt`: the place's sheet and side panel, which the route takes while it is open.
+- `map/StartSearchRoute.kt`, `map/StartSearchPage.kt`: the search for an end of the route.
+- `map/RouteLine.kt`: the route's line and its draw-in.
 - `routing/Valhalla.kt`, `routing/Routing.kt`: the Valhalla client and server list.
-- `routing/Guidance.kt`, `routing/GuidanceViews.kt`, `map/GuidanceRoute.kt`: guidance.
+- `routing/Guidance.kt`, `routing/GuidanceViews.kt`, `map/GuidanceRoute.kt`, `map/GuidanceOverlay.kt`:
+  guidance.
 - `routing/VoicePrompts.kt`, `routing/Speaker.kt`: voice.
 - `routing/RouteGpx.kt`, `tracks/GpxWriter.kt`: a route as a GPX file;
   `androidApp/src/main/kotlin/to/pubky/maps/android/tracks/SharedFiles.kt` writes and shares it.

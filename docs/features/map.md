@@ -174,9 +174,10 @@ a captive portal) counts as a connection; a server that does not answer is a mis
 | --- | --- |
 | You move the map with your fingers for 250 ms or longer (a pan, zoom or turn) | Layers, My location, the zoom buttons and the notices under the search bar fade out. They fade back 400 ms after the map rests. The search bar, the credits and the compass stay. A move the app makes (a search's results, My location) fades nothing |
 | You tap the map where there is no place, with nothing open on it | The search bar slides up and away, and the buttons and notices fade: the map, the credits and "The map could not load" stay. Another tap on the map or Back brings the controls back. Anything that opens over the map brings them back too |
-| A results, place or track sheet is under its top stop | The buttons and the credits ride on the sheet's top edge, 12 dp over it |
+| A results, place, route or track sheet is under its top stop | The buttons and the credits ride on the sheet's top edge, 12 dp over it |
 | The sheet rises over half | They fade over the 64 dp before their top would reach under the search bar, and are left out from there up |
-| Guidance | The banner takes the search bar's place; nothing fades while you move the map |
+| Route planning | The route panel takes the search bar's place; the buttons and the credits ride on the route sheet |
+| Guidance | The banner takes the search bar's place. Over the bar at the bottom: the credits at its start; at its end the voice's round button, and Re-centre over it once you moved the map. No Layers and no compass; nothing fades while you move the map |
 | Area picker | Only the picker's bar and card, and the credits under the card |
 | An assistive service is on, or Android's animations are removed | Nothing fades on a move and a tap on the map hides nothing |
 
@@ -202,6 +203,10 @@ Every move the app makes with the camera has its animation (`map/CameraMoves.kt`
 | To a fit: results, a route, a track, an area | `Motion.cameraToFit`: eased, 500 ms |
 | A step from where the camera is: a zoom button, a cluster, a mark kept in view, north up, following you or the route | `Motion.cameraToPlace` |
 
+Route planning and guidance move with the same tokens ([Directions](directions.md)): the route
+panel slides down into the search bar's place as the bar fades out, the route's line draws in, the
+guidance banner and bar slide in and out, and the next turn slides up as the old one fades.
+
 With Android's animations removed every camera move is a jump, and the controls and panels show their
 end state on their first frame.
 
@@ -224,8 +229,8 @@ route is on it, and last **Report a map error**. The panel reaches at most under
 on a short screen (a phone in landscape, the largest font) its rows scroll under its title. See
 [Data sources](../data-sources.md).
 
-The results, the route card and guidance show no credits of their own. A search page that covers
-the whole map names its results' sources under them.
+The results, the route sheet and guidance show no credits of their own; the route sheet's **More**
+opens Map data too. A search page that covers the whole map names its results' sources under them.
 
 ## The status line
 
