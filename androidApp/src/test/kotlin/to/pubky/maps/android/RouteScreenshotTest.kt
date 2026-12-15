@@ -161,6 +161,13 @@ class RouteScreenshotTest {
     @Test
     fun findingTabletLight() = capture("route-plan-finding", Device.Tablet, dark = false) { RouteScreen(finding) }
 
+    /** Asked for with the sheet raised: grey rows hold the steps' place, so the sheet keeps its stops. */
+    @Test
+    fun findingStepsPhoneLight() = capture("route-plan-finding-steps", Device.Phone, dark = false) { RouteScreen(finding, SheetStop.Half) }
+
+    @Test
+    fun findingStepsPhoneDark() = capture("route-plan-finding-steps", Device.Phone, dark = true) { RouteScreen(finding, SheetStop.Half) }
+
     @Test
     fun locatingPhoneLight() = capture("route-plan-locating", Device.Phone, dark = false) { RouteScreen(locating) }
 

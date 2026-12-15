@@ -397,7 +397,9 @@ fun MapRoute(
             val markPoint = remember(openTrack, trackMark) { trackMarkPoint(openTrack, trackMark) }
             markPoint?.let { TrackProfileMark(it) }
             // Under the location dot and every pin.
-            routePoints?.let { points -> RouteLine(points, drawn = drawnRoute == routeKey, onDrawn = { drawnRoute = routeKey }) }
+            routePoints?.let { points ->
+                RouteLine(points, drawn = routeLineDrawn(drawnRoute, routeKey), onDrawn = { drawnRoute = routeKey })
+            }
             routeStart?.let { RouteStartMark(it) }
             LocationIndicatorLayer(id = "user-location", locationState = locationState)
             // The Pubky places the base map has as points of interest are drawn highlighted; the others are dots.

@@ -47,6 +47,33 @@ internal fun routeLineKey(directions: Directions): String? =
  */
 internal fun routeLineStop(progress: Float): Float? = if (progress >= 1f) null else progress.coerceIn(0.001f, 0.999f)
 
+/** Whether the line of the route [key] ([routeLineKey]) has drawn in before: [drawnKey] is the route whose line last did. */
+internal fun routeLineDrawn(
+    drawnKey: String?,
+    key: String?,
+): Boolean = key != null && drawnKey == key
+
+/**
+ * Where the line through [points] is cut while it draws in ([routeLineStop]): from its start to its
+ * end with [Motion.routeLine], once for these points; null from the first frame on for a line that
+ * had [drawn] before, and as soon as the animation ends (at once with Android's animations removed).
+ * [onDrawn] is told when the line shows whole. Apart from the map's layers, so a test can watch it.
+ */
+@Composable
+fun rememberRouteLineStop(
+    points: List<GeoPoint>,
+    drawn: Boolean,
+    onDrawn: () -> Unit,
+): Float? {
+    val progress = remember(points) { Animatable(if (drawn) 1f else 0f) }
+    val currentOnDrawn by rememberUpdatedState(onDrawn)
+    LaunchedEffect(progress) {
+        if (progress.value < 1f) progress.animateTo(1f, Motion.routeLine)
+        currentOnDrawn()
+    }
+    return routeLineStop(progress.value)
+}
+
 /**
  * The line of a route on the map: a blue line with a darker edge, rounded at its ends and turns. A
  * new route's line draws in from its start to its end ([Motion.routeLine]): MapLibre draws it, and a
@@ -74,13 +101,7 @@ internal fun RouteLine(
         }
     // Line metrics give each point of the line its share of the way, which the gradient cuts at.
     val source = rememberGeoJsonSource(GeoJsonData.Features(features), GeoJsonOptions { lineMetrics = true })
-    val progress = remember(points) { Animatable(if (drawn) 1f else 0f) }
-    val currentOnDrawn by rememberUpdatedState(onDrawn)
-    LaunchedEffect(progress) {
-        if (progress.value < 1f) progress.animateTo(1f, Motion.routeLine)
-        currentOnDrawn()
-    }
-    val stop = routeLineStop(progress.value)
+    val stop = rememberRouteLineStop(points, drawn, onDrawn)
     LineLayer(
         id = "route-casing",
         source = source,

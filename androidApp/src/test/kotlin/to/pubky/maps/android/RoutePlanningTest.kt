@@ -204,6 +204,75 @@ class RoutePlanningTest {
         assertEquals(asking.value, sheetHeight().value, 1f)
     }
 
+    /** The sheet's height on each of [frames] frames from now, the clock stopped meanwhile. */
+    private fun heightsOver(frames: Int): List<Float> {
+        compose.mainClock.autoAdvance = false
+        val heights =
+            (1..frames).map {
+                compose.mainClock.advanceTimeByFrame()
+                sheetHeight().value
+            }
+        compose.mainClock.autoAdvance = true
+        compose.waitForIdle()
+        return heights
+    }
+
+    @Test
+    fun askedForAgainWithTheStepsShowingTheSheetStaysAtItsStop() {
+        for (at in listOf(SheetStop.Half, SheetStop.Full)) {
+            if (at == SheetStop.Half) show(at = at) else stop = at
+            compose.waitForIdle()
+            val found = sheetHeight().value
+            assertTrue("the sheet is up at $at: $found", found > 300f)
+            // Another mode: no steps while the route is asked for. Grey rows hold their place.
+            route = RouteFixtures.ui(RouteFixtures.directions(RouteStatus.Finding, TravelMode.Walk), tapped = tapped)
+            val asked = heightsOver(30)
+            assertTrue("$at, asked for again, frame by frame: $asked", asked.all { kotlin.math.abs(it - found) <= 1f })
+            assertEquals(at, stop)
+            compose.onNodeWithText("Turn right onto Museumstrasse.").assertDoesNotExist()
+            compose.onNode(hasContentDescription(LOADING) and inSheet()).assertExists()
+            // The route comes: the steps take the rows' place, the sheet still where it was.
+            route = RouteFixtures.ui(RouteFixtures.directions(mode = TravelMode.Walk), tapped = tapped)
+            val back = heightsOver(30)
+            assertTrue("$at, found again, frame by frame: $back", back.all { kotlin.math.abs(it - found) <= 1f })
+            compose.onNodeWithText("Turn right onto Museumstrasse.").assertIsDisplayed()
+            assertEquals(at, stop)
+        }
+    }
+
+    @Test
+    fun aRouteThatCannotComeLowersTheRaisedSheetWithItsSpring() {
+        show(at = SheetStop.Half)
+        val half = sheetHeight().value
+        route = RouteFixtures.ui(RouteFixtures.directions(RouteStatus.Finding), tapped = tapped)
+        compose.waitForIdle()
+        route = RouteFixtures.ui(RouteFixtures.directions(RouteStatus.Unreachable), tapped = tapped)
+        val heights = heightsOver(60)
+        // On its way down over several frames, never in one.
+        assertTrue("the first frames are still near half ($half): ${heights.take(3)}", heights[1] > half - 60f)
+        assertTrue(
+            "the sheet passes heights between half and its lowest stop: $heights",
+            heights.count { it > 120f && it < half - 10f } >= 3,
+        )
+        assertEquals(108f, sheetHeight().value, 1f)
+        assertEquals(SheetStop.Lowest, stop)
+        compose.onNodeWithText("Can't reach routing").assertIsDisplayed()
+        assertEquals(listOf("Try again"), sheetTargets())
+    }
+
+    @Test
+    fun directionsOpenedOnARaisedPlaceLowerTheSheetWithItsSpring() {
+        show(ui = null)
+        placeStop = SheetStop.Half
+        compose.waitForIdle()
+        val place = sheetHeight().value
+        assertTrue("the place's sheet is up: $place", place > 200f)
+        route = RouteFixtures.ui(RouteFixtures.directions(RouteStatus.Finding), tapped = tapped)
+        val heights = heightsOver(60)
+        assertTrue("the sheet goes down over several frames: $heights", heights.count { it > 120f && it < place - 10f } >= 3)
+        assertEquals(108f, sheetHeight().value, 1f)
+    }
+
     @Test
     fun aNewRoutesTimeIsReadOutButNotTheArrivalThatMovesWithTheClock() {
         show()
@@ -498,6 +567,25 @@ class RoutePlanningWideTest {
         assertEquals(listOf("step 1", "start"), tapped)
         // A tapped step is marked in the list; the time stays at the panel's top.
         compose.onNodeWithText("5 min · 1.4 km").assertIsDisplayed()
+    }
+
+    @Test
+    fun askedForAgainThePanelKeepsItsHeightWithGreyRowsForTheSteps() {
+        var route by mutableStateOf(RouteFixtures.ui(tapped = tapped))
+        compose.setContent { PubkyMapsTheme { RouteScreen(route) } }
+        compose.waitForIdle()
+        val pane = SemanticsMatcher.expectValue(SemanticsProperties.PaneTitle, "Directions to Kunsthaus Zürich")
+        val found = compose.onNode(pane).getUnclippedBoundsInRoot()
+        route = RouteFixtures.ui(RouteFixtures.directions(RouteStatus.Finding, TravelMode.Bike), tapped = tapped)
+        compose.waitForIdle()
+        compose.onNodeWithText("Turn right onto Museumstrasse.").assertDoesNotExist()
+        val asked = compose.onNode(pane).getUnclippedBoundsInRoot()
+        assertEquals((found.bottom - found.top).value, (asked.bottom - asked.top).value, 1f)
+        // A route that cannot come has no rows to keep.
+        route = RouteFixtures.ui(RouteFixtures.directions(RouteStatus.Unreachable), tapped = tapped)
+        compose.waitForIdle()
+        val failed = compose.onNode(pane).getUnclippedBoundsInRoot()
+        assertTrue("the panel is as high as its line: ${failed.bottom - failed.top}", (failed.bottom - failed.top).value < 120f)
     }
 }
 

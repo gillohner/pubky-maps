@@ -67,6 +67,9 @@ sheet moves to the route's stop and height. TalkBack announces it as "Directions
   **Map data** (the map's panel of credits, which names the routing server) and **Report a map
   error** (OpenStreetMap's page for a wrong road).
 - While a route is asked for, grey bars stand for its time and arrival; TalkBack hears "Loading…".
+  With the sheet raised to the steps (or in the side panel), grey rows hold the place of the last
+  route's steps meanwhile, so the sheet stays at its stop when you pick another mode or swap; a
+  route that cannot come lowers the sheet to its lowest stop.
   A new route's time is read out; the arrival, which moves on with the clock, is not.
 - At a large font **Start** and **More** go under the route's time when they do not fit beside it.
 - On a wide screen the route is in the side panel under the route panel: its time, **Start** and
@@ -163,8 +166,9 @@ the one action that helps beside it (under it at a large font):
 | Offline mode is on | "Routes need a connection" | **Turn off Offline mode**; the route is then asked for again by itself |
 
 Where the phone cannot open a setting, the action is left out, or is **Try again** for the phone's
-location. A sheet without steps (a route asked for, or none found) has one height, that of a found
-route's lowest stop, so it stays where it is when the route comes; its handle takes no tap.
+location. At its lowest stop a sheet without steps (a route asked for, or none found) has one height,
+that of a found route's lowest stop, so it stays where it is when the route comes; its handle takes
+no tap.
 
 When no route comes (none found, or no server answers), the map shows the start and the place
 together once, in the part the panel and the sheet leave in view, so a far start's dot is not out

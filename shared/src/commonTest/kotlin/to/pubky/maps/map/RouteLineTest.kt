@@ -52,6 +52,19 @@ class RouteLineTest {
     }
 
     @Test
+    fun aLineThatHasDrawnInStandsWholeWhenTheMapComesBack() {
+        val key = routeLineKey(directions(RouteStatus.Found(route, "s")))
+        // Never drawn, or another route's line was: this one draws in.
+        assertEquals(false, routeLineDrawn(null, key))
+        assertEquals(false, routeLineDrawn(routeLineKey(directions(RouteStatus.Found(route, "s"), request = 2)), key))
+        // The same route after Settings or a turned phone (the key is kept with the screen's state).
+        assertEquals(true, routeLineDrawn(key, key))
+        // No route, no line to stand.
+        assertEquals(false, routeLineDrawn(null, null))
+        assertEquals(false, routeLineDrawn(key, null))
+    }
+
+    @Test
     fun guidanceLeavesAFailedRouteToItsBanner() {
         assertEquals(emptySet(), missingWhileGuiding(setOf(ServicePart.Routing)))
         assertEquals(

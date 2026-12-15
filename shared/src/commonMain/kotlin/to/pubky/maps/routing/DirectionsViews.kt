@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.selection.selectable
@@ -45,6 +46,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -621,3 +623,44 @@ fun RouteStepList(
         }
     }
 }
+
+/** How many grey rows stand for a route's steps while no earlier route says how many there were. */
+private const val LOADING_STEPS = 6
+
+/**
+ * Grey rows in the place of a route's steps while another route is asked for (another mode, the swap,
+ * another start): one row for each of the [previous] route's steps, as high as that step's row was,
+ * so the sheet or the panel keeps its height and its stops until the new steps come. The route's
+ * header says "Loading…" for both; these rows are silent.
+ */
+@Composable
+fun RouteStepsLoading(
+    previous: List<RouteStep>,
+    modifier: Modifier = Modifier,
+) {
+    val rows: List<RouteStep?> = previous.ifEmpty { List(LOADING_STEPS) { null } }
+    Column(modifier.clearAndSetSemantics {}) {
+        for (step in rows) {
+            Row(Modifier.fillMaxWidth().padding(horizontal = Space.lg, vertical = Space.md), verticalAlignment = Alignment.Top) {
+                Box(Modifier.size(STEP_ICON_SIZE).clip(CircleShape).background(MapSurfaces.skeleton))
+                Spacer(Modifier.width(Space.lg))
+                Column(Modifier.weight(1f)) {
+                    Box(contentAlignment = Alignment.CenterStart) {
+                        // The step's own sentence, unseen, holds the row's height.
+                        Text(step?.instruction ?: " ", style = MaterialTheme.typography.bodyLarge, modifier = Modifier.alpha(0f))
+                        SkeletonBar(Modifier.fillMaxWidth(0.7f))
+                    }
+                    if (step == null || step.meters >= 5) {
+                        Box(contentAlignment = Alignment.CenterStart) {
+                            Text(" ", style = MaterialTheme.typography.bodyMedium)
+                            SkeletonBar(Modifier.width(48.dp))
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** A step's icon in the list, as Material's icons are. */
+private val STEP_ICON_SIZE = 24.dp

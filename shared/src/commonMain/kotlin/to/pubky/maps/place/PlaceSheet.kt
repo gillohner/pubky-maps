@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -27,8 +28,11 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.unit.dp
+import to.pubky.maps.routing.Directions
 import to.pubky.maps.routing.RouteHeader
+import to.pubky.maps.routing.RouteStatus
 import to.pubky.maps.routing.RouteStepList
+import to.pubky.maps.routing.RouteStepsLoading
 import to.pubky.maps.routing.routeTitle
 import to.pubky.maps.ui.LOADING
 import to.pubky.maps.ui.MapSheet
@@ -54,7 +58,9 @@ const val OPENING_LINK = "Opening the link…"
  * While directions to the place are open ([PlacePageActions.directions]) the same sheet is the route
  * sheet: the route's time, **Start** and **More** at its lowest stop ([RouteHeader]), its steps at
  * half and full ([RouteStepList]). The place's parts and the route's cross-fade, and the sheet moves
- * to the stop and the height of what it now shows. A step tapped in the list lowers the sheet to its
+ * to the stop and the height of what it now shows. While another route is asked for with the sheet
+ * above its lowest stop, grey rows hold the steps' place ([RouteStepsLoading]) and the sheet stays; a
+ * route that cannot come lowers it. A step tapped in the list lowers the sheet to its
  * lowest stop, as Google Maps' steps give way to the map, and shows there with the way to the
  * previous and the next one. A drag down from the lowest stop leaves the route for the place.
  *
@@ -95,9 +101,24 @@ fun PlaceSheet(
     var keptRoute by remember { mutableStateOf(route) }
     if (route != null) keptRoute = route
     val routeShown = route != null && page != null
-    // A route without steps (asked for, or not found) is a sheet of one height, its header's: the
-    // route's lowest stop when the steps come, so the sheet does not move then.
-    val routeAlone = routeShown && route.directions.steps.isEmpty()
+    val steps = route?.directions?.steps.orEmpty()
+    // The steps of the route found last, for the grey rows that hold their place while another is asked for.
+    var lastSteps by remember { mutableStateOf(steps) }
+    if (steps.isNotEmpty()) lastSteps = steps
+    if (route == null && lastSteps.isNotEmpty()) lastSteps = emptyList()
+    val noSteps = routeShown && steps.isEmpty()
+    // A route without steps keeps the sheet's stops, with grey rows as its page, while the sheet is or
+    // was asked to be above its lowest stop: another route asked for there (a mode's tab with the list
+    // open) leaves the sheet where it is. A route that cannot come lowers the sheet, with its spring;
+    // the rows stay until it is on its way down.
+    val keepsPage = noSteps && (stop.aboveLowest || rest.aboveLowest)
+    val pending = routeMayCome(route?.directions)
+    LaunchedEffect(noSteps, pending, stop) {
+        if (noSteps && !pending && stop.aboveLowest) currentOnStopChange(SheetStop.Lowest)
+    }
+    // At its lowest stop a route without steps (asked for, or not found) is a sheet of one height, its
+    // header's: the route's lowest stop when the steps come, so the sheet does not move then.
+    val routeAlone = noSteps && !keepsPage
     MapSheet(
         stop = stop,
         onStopChange = onStopChange,
@@ -146,12 +167,23 @@ fun PlaceSheet(
                 {
                     PlaceOrRoute(routeShown) { showsRoute ->
                         val ui = route ?: keptRoute
-                        if (showsRoute && ui != null) RouteStepList(ui.directions, ui.onStep) else PlaceSections(it, context, actions)
+                        when {
+                            showsRoute && keepsPage -> RouteStepsLoading(lastSteps)
+                            showsRoute && ui != null -> RouteStepList(ui.directions, ui.onStep)
+                            else -> PlaceSections(it, context, actions)
+                        }
                     }
                 }
             },
     )
 }
+
+/** Half or full: a stop above a sheet's lowest. */
+private val SheetStop.aboveLowest: Boolean get() = this == SheetStop.Half || this == SheetStop.Full
+
+/** Whether [directions] may still get a route: the position is awaited, or the route asked for. */
+private fun routeMayCome(directions: Directions?): Boolean =
+    directions?.status == RouteStatus.Locating || directions?.status == RouteStatus.Finding
 
 /**
  * The place's part or its route's ([route] true), one cross-fading to the other. The container's
@@ -214,6 +246,13 @@ fun PlacePanel(
     var keptRoute by remember { mutableStateOf(route) }
     if (route != null) keptRoute = route
     val routeShown = route != null && page != null
+    val steps = route?.directions?.steps.orEmpty()
+    // While another route is asked for, grey rows hold the place of the last route's steps, so the
+    // panel keeps its height.
+    var lastSteps by remember { mutableStateOf(steps) }
+    if (steps.isNotEmpty()) lastSteps = steps
+    if (route == null && lastSteps.isNotEmpty()) lastSteps = emptyList()
+    val stepsLoading = routeShown && steps.isEmpty() && lastSteps.isNotEmpty() && routeMayCome(route.directions)
     SidePanel(
         title =
             when {
@@ -241,7 +280,11 @@ fun PlacePanel(
         if (page != null) {
             PlaceOrRoute(routeShown) { showsRoute ->
                 val ui = route ?: keptRoute
-                if (showsRoute && ui != null) RouteStepList(ui.directions, ui.onStep) else PlaceSections(page, context, actions)
+                when {
+                    showsRoute && stepsLoading -> RouteStepsLoading(lastSteps)
+                    showsRoute && ui != null -> RouteStepList(ui.directions, ui.onStep)
+                    else -> PlaceSections(page, context, actions)
+                }
             }
         }
     }

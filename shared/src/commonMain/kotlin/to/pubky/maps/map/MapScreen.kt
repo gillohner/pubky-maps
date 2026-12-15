@@ -302,7 +302,8 @@ fun MapScreen(
         // The route panel of a place's directions takes the search bar's place: what is under the bar
         // (the notices, the side panel, a sheet's top stop) starts under the panel, as high as it is
         // measured. The last one stays while it slides away.
-        val routeBar = page?.bar?.takeIf { areaPicker == null && guidance == null }
+        // (Not taken away for guidance: what the map shows outside it fades out as it is.)
+        val routeBar = page?.bar?.takeIf { areaPicker == null }
         var keptRouteBar by remember { mutableStateOf(routeBar) }
         if (routeBar != null) keptRouteBar = routeBar
         var routeBarHeight by remember { mutableStateOf(0.dp) }
