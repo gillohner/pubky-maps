@@ -346,7 +346,7 @@ class PlaceTextsTest {
         // A label of the user's that Nexus counts but does not list them on: they are not among the unlisted.
         assertEquals("Tagged by Anna", taggersLine(listOf(tag("rainy", "anna", count = 2, mine = true)), people, "me")!!.text)
         // A key without a profile reads as a short key; nobody else than the user: no line.
-        assertEquals("Tagged by pubkybbbb…bbbb", taggersLine(listOf(tag("art", "bbbbbbbbbbbbbbbb")), emptyMap(), null)!!.text)
+        assertEquals("Tagged by bbbb…bbbb", taggersLine(listOf(tag("art", "bbbbbbbbbbbbbbbb")), emptyMap(), null)!!.text)
         assertNull(taggersLine(listOf(tag("rainy", "me", mine = true)), people, "me"))
     }
 

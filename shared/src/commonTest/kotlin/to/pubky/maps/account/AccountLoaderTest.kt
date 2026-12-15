@@ -195,7 +195,17 @@ class AccountLoaderTest {
         }
 
     @Test
-    fun theShortIdShowsTheStartAndTheEndOfTheKey() {
-        assertEquals("pubky8pin…5ewo", shortPubkyId(USER))
+    fun theShortIdShowsTheStartAndTheEndOfTheKeyWithoutAPrefix() {
+        assertEquals("8pin…5ewo", shortPubkyId(USER))
+    }
+
+    @Test
+    fun aKeyWithTheOldPubkyPrefixShowsWithoutIt() {
+        assertEquals("8pin…5ewo", shortPubkyId("pubky$USER"))
+    }
+
+    @Test
+    fun aShortTextShowsWhole() {
+        assertEquals("abcdef", shortPubkyId("abcdef"))
     }
 }
