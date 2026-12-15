@@ -9,8 +9,9 @@ in [Look and motion](../features/theme.md), the frame timing in
 [Frame timing in CI](../development.md#frame-timing-in-ci), the map's controls, their fades,
 the map alone, the credits chip and the camera moves in [Map](../features/map.md#controls), the
 one sheet with the place page on it in [Place pages](../features/places.md#layout), the search
-page, the results and their sheet in [Search](../features/search.md#the-search-page), and route
-planning and guidance in [Directions and guidance](../features/directions.md).
+page, the results and their sheet in [Search](../features/search.md#the-search-page), route
+planning and guidance in [Directions and guidance](../features/directions.md), and the list pages'
+rows and groups in [Settings and servers](../features/settings-and-servers.md#the-rows).
 
 Paths are under `shared/src/commonMain/kotlin/to/pubky/maps/` unless they start with another folder.
 Sizes are in dp, on a phone in portrait (412 x 915) unless a wide screen is named. A wide screen is
