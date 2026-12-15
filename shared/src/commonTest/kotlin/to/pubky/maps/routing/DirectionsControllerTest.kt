@@ -17,6 +17,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import kotlin.time.Clock
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.Instant
 
@@ -268,6 +269,48 @@ class DirectionsControllerTest {
             assertEquals(emptyList(), c.directions.value?.steps)
             advanceUntilIdle()
             assertEquals(steps, c.directions.value?.steps)
+        }
+
+    @Test
+    fun guidanceKeepsTheTimeTheUserFirstArrivedUntilItEnds() =
+        runTest {
+            var time = Instant.parse("2026-11-25T12:04:30Z")
+            val clock =
+                object : Clock {
+                    override fun now() = time
+                }
+            val c = DirectionsController(FakeRouting { RouteAnswer.Found(route, "s") }, this, clock = clock)
+            c.start("osm:node/1", kunsthaus, here)
+            advanceUntilIdle()
+            c.startGuidance(here)
+            assertNull(c.directions.value?.arrivedAt)
+            val first = time
+            c.guide(kunsthaus)
+            assertTrue(
+                c.directions.value!!
+                    .progress!!
+                    .arrived,
+            )
+            assertEquals(first, c.directions.value?.arrivedAt)
+            // A fix back past 25 m and the end again later: the first arrival stays.
+            time = Instant.parse("2026-11-25T12:09:00Z")
+            c.guide(GeoPoint(47.3712, 8.5475))
+            assertEquals(
+                false,
+                c.directions.value!!
+                    .progress!!
+                    .arrived,
+            )
+            assertEquals(first, c.directions.value?.arrivedAt)
+            c.guide(kunsthaus)
+            assertEquals(first, c.directions.value?.arrivedAt)
+            // Guidance ended and started again: a new arrival.
+            c.endGuidance()
+            assertNull(c.directions.value?.arrivedAt)
+            c.startGuidance(here)
+            assertNull(c.directions.value?.arrivedAt)
+            c.guide(kunsthaus)
+            assertEquals(time, c.directions.value?.arrivedAt)
         }
 
     private val steps =

@@ -12,6 +12,7 @@ import to.pubky.maps.links.OsmId
 import to.pubky.maps.status.ServiceHealth
 import to.pubky.maps.status.ServicePart
 import kotlin.math.abs
+import kotlin.time.Clock
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.Instant
@@ -146,6 +147,11 @@ data class Directions(
     /** Where the user is on the route while it guides them, from their last position; null before one is known on this route. */
     val progress: RouteProgress? = null,
     /**
+     * When this guidance first found the user at the route's end ([RouteProgress.arrived]); kept until
+     * it ends, also through a new route and positions past the end again. Null before.
+     */
+    val arrivedAt: Instant? = null,
+    /**
      * While the route guides the user: a new route from where they are is asked for
      * ([DirectionsController.guide]); this one stays on the map and guides them until it comes.
      */
@@ -220,6 +226,7 @@ class DirectionsController(
     private val health: ServiceHealth? = null,
     private val locatingTimeout: Duration = 30.seconds,
     private val timeSource: TimeSource = TimeSource.Monotonic,
+    private val clock: Clock = Clock.System,
 ) {
     private val state = MutableStateFlow<Directions?>(null)
     val directions: StateFlow<Directions?> = state.asStateFlow()
@@ -433,7 +440,7 @@ class DirectionsController(
         offFixes = 0
         rerouted = null
         measured = null
-        val started = current.copy(guiding = true, shownStep = null, routeFitted = true, progress = null)
+        val started = current.copy(guiding = true, shownStep = null, routeFitted = true, progress = null, arrivedAt = null)
         state.value = started
         if (position != null) guide(position, accuracyMeters, measuredAt)
     }
@@ -463,7 +470,14 @@ class DirectionsController(
                 request = null
                 asking = null
             }
-            state.value = current.copy(progress = progress, position = position, rerouting = false, noNewRoute = null)
+            state.value =
+                current.copy(
+                    progress = progress,
+                    arrivedAt = current.arrivedAt(progress),
+                    position = position,
+                    rerouting = false,
+                    noNewRoute = null,
+                )
             return
         }
         val sameFix = measuredAt != null && measuredAt == measured
@@ -473,6 +487,9 @@ class DirectionsController(
         state.value = now
         if (!now.rerouting && offFixes >= REROUTE_AFTER_FIXES && mayRerouteFrom(position)) reroute(now)
     }
+
+    /** [Directions.arrivedAt] with the user at [progress]: the first time they are at the route's end, now. */
+    private fun Directions.arrivedAt(progress: RouteProgress?): Instant? = arrivedAt ?: clock.now().takeIf { progress?.arrived == true }
 
     /**
      * Whether a new route may be asked for by itself from [position]: not within [REROUTE_SPACING] of
@@ -509,6 +526,7 @@ class DirectionsController(
             current.copy(
                 guiding = false,
                 progress = null,
+                arrivedAt = null,
                 status = if (current.rerouting) RouteStatus.Finding else current.status,
                 routeFitted = current.routeFitted && !current.rerouting,
                 rerouting = false,
@@ -609,7 +627,7 @@ class DirectionsController(
                         status is RouteStatus.Found -> {
                             offFixes = 0
                             val progress = now.position?.let { routeProgress(status.route, it, accuracyMeters = accuracy) }
-                            now.copy(status = status, progress = progress, rerouting = false)
+                            now.copy(status = status, progress = progress, arrivedAt = now.arrivedAt(progress), rerouting = false)
                         }
 
                         else -> {

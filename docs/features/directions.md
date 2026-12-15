@@ -233,8 +233,9 @@ accuracy when that is worse.
 ### Arriving and ending
 
 - Within 25 m of the end, the banner says you have arrived and names the place. The bar says the
-  minute you first came there ("Arrived at 14:31") instead of the time and the way left, and keeps it
-  while this guidance lasts, also when a later position is past 25 m again.
+  minute you first came there ("Arrived at 14:31") instead of the time and the way left. A later
+  position past 25 m shows the next step and the time left again; back within 25 m, the bar names
+  the same first minute until the guidance ends.
 - **Back** or **End** ends the guidance: route planning is back and the map turns north. A new route
   still asked for comes to the route sheet.
 

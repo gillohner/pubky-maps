@@ -30,7 +30,6 @@ import to.pubky.maps.routing.Directions
 import to.pubky.maps.routing.DirectionsController
 import to.pubky.maps.routing.GuidanceUi
 import to.pubky.maps.routing.KeepScreenOn
-import to.pubky.maps.routing.RouteProgress
 import to.pubky.maps.routing.rememberSpeaker
 import to.pubky.maps.routing.speakGuidance
 import to.pubky.maps.ui.Motion
@@ -140,15 +139,8 @@ internal fun rememberGuidance(
             value = Clock.System.now()
         }
     }
-    // The minute the user first came to the route's end, kept while this guidance lasts.
-    var arrivedAt by remember(guiding, open?.placeUri) { mutableStateOf<Instant?>(null) }
-    val arrived = open?.progress?.arrived == true
-    LaunchedEffect(arrived, guiding, open?.placeUri) { arrivedAt = arrivedSince(arrived, arrivedAt, Clock.System.now()) }
     if (open == null || !open.guiding) return null
-    // Until the effect keeps it, the clock's minute as the effect will read it, not the tick's up to 15 s old.
-    val arrivedSoFar = arrivedAt ?: Clock.System.now().takeIf { arrived }
-    val arrival =
-        guidanceArrival(open.progress, arrivedSoFar, now)?.let { arrivalText(it, TimeZone.currentSystemDefault()) }
+    val arrival = guidanceArrival(open, now)?.let { arrivalText(it, TimeZone.currentSystemDefault()) }
     return GuidanceUi(
         directions = open,
         placeName = placeName,
@@ -162,28 +154,18 @@ internal fun rememberGuidance(
     )
 }
 
-/** When the user first came to the route's end: [held] once they did, [now] when they just [arrived]. */
-internal fun arrivedSince(
-    arrived: Boolean,
-    held: Instant?,
-    now: Instant,
-): Instant? = held ?: now.takeIf { arrived }
-
 /**
- * The time guidance names in its bar: once the user arrived, when they did ([arrivedAt], or [now]
- * until it is kept); before, [now] and the time left at this pace; null while their place on the
- * route is not known.
+ * The time guidance names in its bar: at the route's end, when the user first came there
+ * ([Directions.arrivedAt]); before, [now] and the time left at this pace; null while their place on
+ * the route is not known.
  */
 internal fun guidanceArrival(
-    progress: RouteProgress?,
-    arrivedAt: Instant?,
+    directions: Directions,
     now: Instant,
-): Instant? =
-    when {
-        progress == null -> null
-        progress.arrived -> arrivedAt ?: now
-        else -> now.plus(progress.secondsLeft.seconds)
-    }
+): Instant? {
+    val progress = directions.progress ?: return null
+    return if (progress.arrived) directions.arrivedAt else now.plus(progress.secondsLeft.seconds)
+}
 
 /** "14:32": the clock time at [at] in [zone], as the app's other times read. */
 internal fun arrivalText(

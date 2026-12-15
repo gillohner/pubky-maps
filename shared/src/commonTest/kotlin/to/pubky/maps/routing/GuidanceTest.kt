@@ -3,7 +3,6 @@ package to.pubky.maps.routing
 import kotlinx.datetime.TimeZone
 import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.map.arrivalText
-import to.pubky.maps.map.arrivedSince
 import to.pubky.maps.map.guidanceArrival
 import to.pubky.maps.search.Fixtures
 import to.pubky.maps.search.formatDistance
@@ -178,20 +177,14 @@ class GuidanceTest {
     }
 
     @Test
-    fun theArrivalIsKeptFromTheMinuteTheUserArrived() {
+    fun theBarsTimeIsWhenTheUserArrivedOrWhenTheyWill() {
         val first = Instant.parse("2026-11-25T12:04:30Z")
         val later = Instant.parse("2026-11-25T12:09:00Z")
-        assertEquals(null, arrivedSince(false, null, first))
-        assertEquals(first, arrivedSince(true, null, first))
-        // Still there, or a fix that wandered past 25 m: the first arrival stays.
-        assertEquals(first, arrivedSince(true, first, later))
-        assertEquals(first, arrivedSince(false, first, later))
-        val p = routeProgress(route, route.points.last(), previousAlong = along[80])
-        assertEquals(first, guidanceArrival(p, first, later))
-        assertEquals(later, guidanceArrival(p, null, later))
-        val start = routeProgress(route, route.points[0])
-        assertEquals(later.plus(start.secondsLeft.seconds), guidanceArrival(start, null, later))
-        assertEquals(null, guidanceArrival(null, first, later))
+        val there = guiding(routeProgress(route, route.points.last(), previousAlong = along[80])).copy(arrivedAt = first)
+        assertEquals(first, guidanceArrival(there, later))
+        val start = guiding(routeProgress(route, route.points[0])).copy(arrivedAt = first)
+        assertEquals(later.plus(start.progress!!.secondsLeft.seconds), guidanceArrival(start, later))
+        assertEquals(null, guidanceArrival(guiding(null), later))
     }
 
     private fun guiding(progress: RouteProgress?) =
