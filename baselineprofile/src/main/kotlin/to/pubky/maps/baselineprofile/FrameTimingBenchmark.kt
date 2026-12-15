@@ -177,6 +177,27 @@ class FrameTimingBenchmark {
         }
 
     /**
+     * The Layers panel opened from its round button (it slides up over a shaded map), the street-level
+     * photo layer switched on and off, closed by Back; three times.
+     */
+    @Test
+    fun layersPanel() =
+        measure(Servers.PLACES) {
+            repeat(LAYERS_ROUNDS) {
+                waitFor(LAYERS_BUTTON, "the map has no Map layers button").click()
+                waitFor(LAYERS_TITLE, "the Map layers panel did not open")
+                settle(PANEL_SETTLE_MS)
+                repeat(2) {
+                    waitFor(STREET_PHOTOS, "the Map layers panel has no street-level photos").click()
+                    settle(PANEL_SETTLE_MS)
+                }
+                device.pressBack()
+                check(device.wait(Until.gone(LAYERS_TITLE), WAIT_MS)) { "Back did not close the Map layers panel" }
+                settle(PANEL_SETTLE_MS)
+            }
+        }
+
+    /**
      * Measures [path] from the idle map, drawn at Zürich with the server lists [servers]; with
      * [location], the app may read the GPS.
      */
@@ -373,12 +394,18 @@ class FrameTimingBenchmark {
         /** The handle of the one sheet on the map: a place's, or the results'. */
         val SHEET_HANDLE: BySelector = By.desc("Drag handle")
 
+        /** The round Layers button, the panel's title, and the street-level photo layer's switch in it. */
+        val LAYERS_BUTTON: BySelector = By.desc("Map layers")
+        val LAYERS_TITLE: BySelector = By.text("Map layers")
+        val STREET_PHOTOS: BySelector = By.text("Street-level photos")
+
         val LOCATION_PERMISSIONS =
             listOf("android.permission.ACCESS_FINE_LOCATION", "android.permission.ACCESS_COARSE_LOCATION")
 
         const val PAN_SWIPES = 6
         const val ALONE_TAPS = 6
         const val NOTICE_ROUNDS = 2
+        const val LAYERS_ROUNDS = 3
 
         /** How far the fingers of a pinch travel, of the way to the middle, and how fast (px/s). */
         const val PINCH_SHARE = 0.5f
@@ -395,6 +422,7 @@ class FrameTimingBenchmark {
         const val START_SETTLE_MS = 2_000L
         const val SWIPE_SETTLE_MS = 1_200L
         const val ALONE_SETTLE_MS = 1_000L
+        const val PANEL_SETTLE_MS = 1_000L
         const val MODE_SETTLE_MS = 2_500L
         const val GUIDANCE_MS = 10_000L
         const val ZOOM_SETTLE_MS = 2_500L

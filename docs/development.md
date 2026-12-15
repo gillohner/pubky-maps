@@ -439,6 +439,7 @@ times on the API 35 emulator, with animations on:
 | `routePlan` | Directions to a place (the route panel slides in, the route takes the sheet), each mode's tab, the sheet dragged up to the steps, Start, 10 s of guidance along a moving GPS, End |
 | `settingsLists` | Settings, a scroll down and up, Offline maps, back twice |
 | `notices` | No Pinakes answers, so the map's notice chip says "Can't reach Pubky places"; twice a tap on it opens the list of missing parts, Try again, Back; then a swipe puts the chip away |
+| `layersPanel` | Opens the Map layers panel from its round button, switches street-level photos on and off, closes it by Back; three times |
 
 - **The build** is `benchmarkRelease`, which the `androidx.baselineprofile` plugin makes from the
   release build: shrunk by R8, not debuggable, profileable, with the committed Baseline Profile
