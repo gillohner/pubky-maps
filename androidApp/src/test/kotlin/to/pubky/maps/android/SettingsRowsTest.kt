@@ -1,0 +1,192 @@
+package to.pubky.maps.android
+
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.state.ToggleableState
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.assertHasClickAction
+import androidx.compose.ui.test.assertHasNoClickAction
+import androidx.compose.ui.test.hasScrollAction
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isHeading
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollToNode
+import com.github.takahirom.roborazzi.captureRoboImage
+import org.junit.Assert.assertEquals
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+import to.pubky.maps.AppInfo
+import to.pubky.maps.account.AccountState
+import to.pubky.maps.config.AppSettings
+import to.pubky.maps.settings.SettingsScreen
+import to.pubky.maps.ui.PubkyMapsTheme
+import to.pubky.maps.update.UpdateChannel
+import to.pubky.maps.update.UpdateStatus
+import to.pubky.maps.update.UpdatesUiState
+
+/**
+ * Settings' rows: five group titles, each row's end says what its tap does (a page, a link, a
+ * switch, a dialog, or nothing for a row that only informs) and TalkBack hears the row as one
+ * control with that action; Map data opens the map's own Map data sheet over Settings.
+ */
+@RunWith(RobolectricTestRunner::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@Config(qualifiers = "w412dp-h2000dp-notnight-mdpi")
+class SettingsRowsTest {
+    @get:Rule
+    val compose = createComposeRule()
+
+    private var themeDialogs = 0
+    private val opened = mutableListOf<String>()
+
+    @Composable
+    private fun Settings(recentSearches: Int = 12) {
+        PubkyMapsTheme {
+            SettingsScreen(
+                appInfo = AppInfo(versionName = "0.1.0-edge.11", versionCode = 1_000_011),
+                settings = AppSettings(),
+                onOpenServers = { opened += "servers" },
+                onOpenStoredOnline = { opened += "stored online" },
+                onOpenOpenIn = { opened += "open in" },
+                onThemeChange = {},
+                onOpenLicences = { opened += "licences" },
+                onBack = {},
+                updates =
+                    UpdatesUiState(
+                        UpdateChannel.Edge,
+                        autoCheck = true,
+                        status = UpdateStatus.UpToDate("0.1.0-edge.11"),
+                        dialog = null,
+                    ),
+                account = AccountState.SignedOut(),
+                recentSearchCount = recentSearches,
+                offlineMaps = "2 areas on this phone",
+                onOpenOfflineMaps = { opened += "offline maps" },
+            )
+        }
+    }
+
+    private fun clickLabel(row: String) =
+        compose
+            .onNodeWithText(row)
+            .fetchSemanticsNode()
+            .config[SemanticsActions.OnClick]
+            .label
+
+    @Test
+    fun fiveGroups() {
+        compose.setContent { Settings() }
+        val titles = compose.onAllNodes(isHeading()).fetchSemanticsNodes().map { it.config[SemanticsProperties.Text].joinToString() }
+        assertEquals(listOf("Account", "Map", "Privacy", "Servers", "About"), titles)
+    }
+
+    @Test
+    fun aPageRowOpensItsPage() {
+        compose.setContent { Settings() }
+        assertEquals("Open", clickLabel("Offline maps"))
+        compose.onNodeWithText("Offline maps").performClick()
+        compose.onNodeWithText("Server lists").performClick()
+        assertEquals(listOf("offline maps", "servers"), opened)
+    }
+
+    @Test
+    fun aLinkRowSaysItOpensTheBrowser() {
+        compose.setContent { Settings() }
+        compose.onNodeWithText("Source code").assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Button))
+        assertEquals("Open in the browser", clickLabel("Source code"))
+    }
+
+    @Test
+    fun aSwitchRowIsOneSwitchWithItsState() {
+        compose.setContent { Settings() }
+        compose
+            .onNodeWithText("Zoom buttons")
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Switch))
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.ToggleableState, ToggleableState.Off))
+    }
+
+    @Test
+    fun aRowThatOnlyInformsTakesNoTap() {
+        compose.setContent { Settings(recentSearches = 0) }
+        compose.onNodeWithText("Pubky Maps").assertHasNoClickAction()
+        compose.onNodeWithText("No recent searches", substring = true).assertHasNoClickAction()
+    }
+
+    @Test
+    fun clearSearchHistoryAsksFirst() {
+        compose.setContent { Settings() }
+        compose.onNodeWithText("Clear search history").assertHasClickAction()
+        assertEquals("Clear", clickLabel("Clear search history"))
+        compose.onNodeWithText("Clear search history").performClick()
+        compose.onNodeWithText("Clear search history?").assertExists()
+    }
+
+    @Test
+    fun mapDataOpensTheMapsSheetWithEveryCredit() {
+        compose.setContent { Settings() }
+        assertEquals("Show", clickLabel("Map data"))
+        compose.onNodeWithText("Map data").performClick()
+        compose.waitForIdle()
+        // The sheet's title, beside the row's.
+        assertEquals(2, compose.onAllNodesWithText("Map data").fetchSemanticsNodes().size)
+        compose.onNodeWithText("Report a map error", substring = true).assertExists()
+    }
+}
+
+/** Settings → Map data: the map's sheet over Settings, phone and tablet, light and dark. */
+@RunWith(RobolectricTestRunner::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+class SettingsMapDataScreenshotTest {
+    @get:Rule
+    val compose = createComposeRule()
+
+    private fun capture(file: String) {
+        compose.setContent {
+            PubkyMapsTheme(darkTheme = file.endsWith("dark")) {
+                SettingsScreen(
+                    appInfo = AppInfo(versionName = "0.1.0-edge.11", versionCode = 1_000_011),
+                    settings = AppSettings(),
+                    onOpenServers = {},
+                    onOpenStoredOnline = {},
+                    onOpenOpenIn = {},
+                    onThemeChange = {},
+                    onOpenLicences = {},
+                    onBack = {},
+                    account = AccountState.SignedOut(),
+                    offlineMaps = "2 areas on this phone",
+                )
+            }
+        }
+        compose.onNode(hasScrollAction()).performScrollToNode(hasText("Map data"))
+        compose.onNodeWithText("Map data").performClick()
+        compose.waitForIdle()
+        compose.onRoot().captureRoboImage("screenshots/$file.png")
+    }
+
+    @Test
+    @Config(qualifiers = "w412dp-h915dp-notnight-mdpi")
+    fun phoneLight() = capture("settings-map-data-phone-light")
+
+    @Test
+    @Config(qualifiers = "w412dp-h915dp-night-mdpi")
+    fun phoneDark() = capture("settings-map-data-phone-dark")
+
+    @Test
+    @Config(qualifiers = "w1280dp-h800dp-notnight-mdpi")
+    fun tabletLight() = capture("settings-map-data-tablet-light")
+
+    @Test
+    @Config(qualifiers = "w1280dp-h800dp-night-mdpi")
+    fun tabletDark() = capture("settings-map-data-tablet-dark")
+}

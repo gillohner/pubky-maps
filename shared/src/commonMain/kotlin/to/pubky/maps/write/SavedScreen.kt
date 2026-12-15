@@ -4,8 +4,11 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
@@ -31,20 +34,28 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.launch
 import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.place.formatCoordinate
 import to.pubky.maps.tracks.SharedFile
 import to.pubky.maps.ui.AppIcons
+import to.pubky.maps.ui.ListRow
 import to.pubky.maps.ui.PageBar
 import to.pubky.maps.ui.PageColumnBox
+import to.pubky.maps.ui.PageIntro
 import to.pubky.maps.ui.PageWidth
+import to.pubky.maps.ui.RowEnd
+import to.pubky.maps.ui.SectionHeader
+import to.pubky.maps.ui.Space
 import to.pubky.maps.ui.SystemBack
+import to.pubky.maps.ui.TextIcon
 
 /** A bookmark or a collection entry on the Bookmarks page: the place as stored, its name when known. */
 data class SavedRow(
@@ -280,45 +291,49 @@ private fun BookmarksOverview(
     onOpenBookmarks: () -> Unit,
     onOpenList: (uri: String) -> Unit,
 ) {
+    val listsKept = pageKept(state.lists.map { it.kept })
     LazyColumn(state = scroll, contentPadding = padding, modifier = Modifier.widthIn(max = PageWidth).fillMaxWidth()) {
         if (state.refreshing) item(key = "refreshing") { LinearProgressIndicator(Modifier.fillMaxWidth()) }
         item(key = "bookmarks") {
             val empty = state.places.isEmpty()
-            ListItem(
-                headlineContent = { Text(BOOKMARKED_PLACES, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                supportingContent = { Text(if (empty) NO_BOOKMARKS_ROW else bookmarksFacts(state.places)) },
-                leadingContent = { Icon(AppIcons.Bookmark, contentDescription = null) },
-                // Read as one by TalkBack either way: a clickable row merges its texts, an empty one is told to.
-                modifier =
-                    if (empty) {
-                        Modifier.semantics(mergeDescendants = true) {}
-                    } else {
-                        Modifier.clickable(onClickLabel = "Open bookmarks", onClick = onOpenBookmarks)
-                    },
+            // Without bookmarks the row only says how to make one: no chevron, no tap.
+            ListRow(
+                title = BOOKMARKED_PLACES,
+                summary = if (empty) NO_BOOKMARKS_ROW else bookmarksFacts(state.places),
+                end = if (empty) RowEnd.None else RowEnd.Page,
+                icon = AppIcons.Bookmark,
+                onClick = if (empty) null else onOpenBookmarks,
+                onClickLabel = "Open bookmarks",
+                titleMaxLines = 1,
             )
         }
-        item(key = "lists-title") { Title("Your collections") }
+        item(key = "lists-title") { SectionHeader("Your collections") }
         if (state.lists.isEmpty()) {
-            item(key = "lists-empty") { Hint("Collections you make show here. Tap Add to collection on a place's page.") }
+            item(key = "lists-empty") { PageIntro("Collections you make show here. Tap Add to collection on a place's page.") }
         }
+        if (listsKept != null) item(key = "lists-kept") { KeptPageLine(listsKept, state.lists.any { it.kept != listsKept }) }
         items(state.lists, key = { "list:${it.uri}" }) { list ->
-            ListItem(
-                headlineContent = { Text(list.name, maxLines = ROW_LINES, overflow = TextOverflow.Ellipsis) },
-                supportingContent = {
+            ListRow(
+                title = list.name,
+                summary = null,
+                end = RowEnd.Page,
+                icon = AppIcons.SavedList,
+                onClick = { onOpenList(list.uri) },
+                onClickLabel = "Open collection",
+                titleMaxLines = ROW_LINES,
+                supporting = {
                     Column {
                         // Under the name, as pubky.app's collection cards show it: two lines here, so a
                         // long one does not push the next collection away; all of it on its page.
                         list.description?.let { Text(it, maxLines = 2, overflow = TextOverflow.Ellipsis) }
-                        CollectionFacts(list)
+                        RowFacts(list.placesText, list.kept.takeIf { it != listsKept }, list.pending)
                     }
                 },
-                leadingContent = { Icon(AppIcons.SavedList, contentDescription = null) },
-                modifier = Modifier.clickable(onClickLabel = "Open collection") { onOpenList(list.uri) },
             )
         }
         if (!state.signedIn) {
             item(key = "signed-out") {
-                Hint("Sign in to see the bookmarks and collections you keep on your homeserver.")
+                PageIntro("Sign in to see the bookmarks and collections you keep on your homeserver.")
             }
         }
     }
@@ -344,17 +359,19 @@ private fun BookmarkedPlacesPage(
 ) {
     val placesToTellApart = rowsToTellApart(state.places.map { RowText(it.place, it.name, it.summary) })
     val points = state.places.mapNotNull { row -> row.point?.let { row.place to it } }.toMap()
+    val kept = pageKept(state.places.map { it.kept })
     LazyColumn(contentPadding = padding, modifier = Modifier.widthIn(max = PageWidth).fillMaxWidth()) {
         if (state.refreshing) item(key = "refreshing") { LinearProgressIndicator(Modifier.fillMaxWidth()) }
         // Removed on another device while the page is open: the page stays and says how to add one.
         if (state.places.isEmpty()) {
-            item(key = "places-empty") { Hint(NO_BOOKMARKS_HINT) }
+            item(key = "places-empty") { PageIntro(NO_BOOKMARKS_HINT) }
         }
+        if (kept != null) item(key = "kept") { KeptPageLine(kept, state.places.any { it.kept != kept }) }
         items(state.places, key = { "place:${it.kept}:${it.place}" }) { row ->
             val where =
                 whereText(row.place, row.point ?: points[row.place])
                     .takeIf { RowText(row.place, row.name, row.summary).key() in placesToTellApart }
-            PlaceRow(row, savedLine(row.summary, where), onOpen)
+            PlaceRow(row, savedLine(row.summary, where), row.kept.takeIf { it != kept }, onOpen)
         }
     }
 }
@@ -377,15 +394,15 @@ private fun CollectionPage(
         if (state.refreshing) item(key = "refreshing") { LinearProgressIndicator(Modifier.fillMaxWidth()) }
         item(key = "about") {
             Column(
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-                modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(Space.sm),
+                modifier = Modifier.padding(horizontal = Space.lg, vertical = Space.sm),
             ) {
                 list.description?.let { Text(it, style = MaterialTheme.typography.bodyLarge) }
                 CollectionFacts(list)
             }
         }
         if (list.items.isEmpty()) {
-            item(key = "empty") { Hint("No places in it yet. Tap Add to collection on a place's page.") }
+            item(key = "empty") { PageIntro("No places in it yet. Tap Add to collection on a place's page.") }
         }
         // Keyed by position: a collection made elsewhere may hold the same link twice, and two equal keys crash the list.
         itemsIndexed(list.items, key = { index, _ -> "item:$index" }) { _, place ->
@@ -400,7 +417,7 @@ private fun CollectionPage(
             ListItem(
                 headlineContent = { Text(name ?: placeText(place), maxLines = ROW_LINES, overflow = TextOverflow.Ellipsis) },
                 supportingContent = line?.let { { Text(it, maxLines = SUMMARY_LINES, overflow = TextOverflow.Ellipsis) } },
-                leadingContent = { Icon(AppIcons.Place, contentDescription = null, tint = MaterialTheme.colorScheme.primary) },
+                leadingContent = { Icon(AppIcons.Place, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant) },
                 modifier = Modifier.clickable { onOpen(place, name) },
             )
         }
@@ -408,7 +425,7 @@ private fun CollectionPage(
         if (list.otherItems > 0) {
             item(key = "others") {
                 val why = if (list.otherItems == 1) "it is not a place" else "they are not places"
-                Hint("${list.otherItemsText} not shown: $why.")
+                PageIntro("${list.otherItemsText} not shown: $why.")
             }
         }
     }
@@ -420,44 +437,110 @@ private fun CollectionFacts(list: OwnList) {
     KeptLine(list.kept) { Text(list.placesText) }
 }
 
+/**
+ * A bookmarked place: its name, what and where it is, and a mark only where it differs from the page:
+ * kept elsewhere than the page's line says ([kept], null when as the page says), or not sent yet.
+ */
 @Composable
 private fun PlaceRow(
     row: SavedRow,
     line: String?,
+    kept: Kept?,
     onOpen: (place: String, name: String?) -> Unit,
 ) {
     ListItem(
         headlineContent = { Text(row.name ?: placeText(row.place), maxLines = ROW_LINES, overflow = TextOverflow.Ellipsis) },
-        supportingContent = {
-            Column {
-                // Above the badge, as a map app's saved list puts what and where a place is under its name.
-                if (line != null) Text(line, maxLines = SUMMARY_LINES, overflow = TextOverflow.Ellipsis)
-                if (row.pending) KeptLine(row.kept) { Text("Not sent yet") } else KeptBadge(row.kept)
-            }
-        },
-        leadingContent = { Icon(AppIcons.Bookmark, contentDescription = null, tint = MaterialTheme.colorScheme.primary) },
+        supportingContent =
+            if (line != null || kept != null || row.pending) {
+                {
+                    Column {
+                        // Above the mark, as a map app's saved list puts what and where a place is under its name.
+                        if (line != null) Text(line, maxLines = SUMMARY_LINES, overflow = TextOverflow.Ellipsis)
+                        if (kept != null || row.pending) RowFacts(null, kept, row.pending)
+                    }
+                }
+            } else {
+                null
+            },
+        leadingContent = { Icon(AppIcons.Bookmark, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant) },
         modifier = Modifier.clickable { onOpen(row.place, row.name) },
     )
 }
 
+/**
+ * A row's facts and marks: [facts] ("2 places"), the badge of where it is kept when that differs
+ * from the page ([kept] not null), and the clock of what waits to be sent ([pending]).
+ */
 @Composable
-private fun Title(text: String) {
-    Text(
-        text,
-        style = MaterialTheme.typography.titleSmall,
-        color = MaterialTheme.colorScheme.primary,
-        modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 20.dp, bottom = 4.dp).semantics { heading() },
-    )
+private fun RowFacts(
+    facts: String?,
+    kept: Kept?,
+    pending: Boolean,
+) {
+    val text: @Composable () -> Unit = {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            if (pending) {
+                TextIcon(AppIcons.Schedule, contentDescription = null, size = PendingIconSize)
+                Spacer(Modifier.width(Space.xs))
+            }
+            Text(rowFactsText(facts, pending))
+        }
+    }
+    when {
+        kept != null && (facts != null || pending) -> KeptLine(kept, text = text)
+        kept != null -> KeptBadge(kept)
+        else -> text()
+    }
 }
 
+/** A row's facts in words: "2 places", "2 places · not sent yet", "Not sent yet". */
+internal fun rowFactsText(
+    facts: String?,
+    pending: Boolean,
+): String = listOfNotNull(facts, "not sent yet".takeIf { pending }).joinToString(" · ").replaceFirstChar { it.uppercase() }
+
+/** The clock beside "Not sent yet", in sp so it grows with the text. */
+private val PendingIconSize = 16.sp
+
+/**
+ * Where a page's rows are kept, said once at its top: the badge and its sentence. With [others],
+ * some rows are kept elsewhere and carry their own badge.
+ */
 @Composable
-private fun Hint(text: String) {
-    Text(
-        text,
-        style = MaterialTheme.typography.bodyMedium,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-        modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
-    )
+private fun KeptPageLine(
+    kept: Kept,
+    others: Boolean,
+) {
+    KeptLine(kept, Modifier.padding(horizontal = Space.lg, vertical = Space.sm)) {
+        PageIntro(keptPageText(kept, others), padding = PaddingValues(0.dp))
+    }
+}
+
+/**
+ * Where more than half of a page's rows are kept ([kept]), which the page then says once
+ * ([keptPageText]) so that only the other rows carry a badge. Null when no kind holds most of them
+ * (two collections, one public and one on the phone: each keeps its own badge) or the page has none.
+ */
+internal fun pageKept(kept: List<Kept>): Kept? =
+    kept
+        .groupingBy { it }
+        .eachCount()
+        .entries
+        .firstOrNull { it.value * 2 > kept.size }
+        ?.key
+
+/** The sentence beside the page's badge; with [others], rows kept elsewhere say so. */
+internal fun keptPageText(
+    kept: Kept,
+    others: Boolean,
+): String {
+    val where =
+        when (kept) {
+            Kept.Phone -> "Kept only on this phone."
+            Kept.Private -> "Kept on your homeserver, not public."
+            Kept.Public -> "Public: anyone can read them."
+        }
+    return if (others) where.removeSuffix(".") + ", unless a row says otherwise." else where
 }
 
 /** A row's place, name and summary, as [rowsToTellApart] compares rows. */

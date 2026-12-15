@@ -79,7 +79,7 @@ class OfflineMapsScreenshotTest {
         OfflineMapsState.Ready(
             listOf(
                 OfflineMap("d", "Bern", 4, OfflineMapStatus.Downloading(42), 6_300_000),
-                OfflineMap("c", "Zürich", 3, OfflineMapStatus.Ready, 18_400_000),
+                OfflineMap("c", "Zürich", DOWNLOADED_DEC_2026, OfflineMapStatus.Ready, 18_400_000),
                 OfflineMap("b", "Lugano", 2, OfflineMapStatus.Paused(64), 9_100_000),
                 // An area the map labels no town in keeps the name of its centre.
                 OfflineMap("a", "Map around 46.20° N, 6.14° E", 1, OfflineMapStatus.TooLarge, 50_200_000),
@@ -172,7 +172,7 @@ class OfflineMapsScreenshotTest {
                 OfflineMapsState.Ready(
                     listOf(
                         OfflineMap("b", "Zürich", 2, OfflineMapStatus.Paused(99, update = true), 18_400_000),
-                        OfflineMap("a", "Bern", 1, OfflineMapStatus.Ready, 6_300_000),
+                        OfflineMap("a", "Bern", DOWNLOADED_DEC_2026, OfflineMapStatus.Ready, 6_300_000),
                     ),
                 ),
                 nothing,

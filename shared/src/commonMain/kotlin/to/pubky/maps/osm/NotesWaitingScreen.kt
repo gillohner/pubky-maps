@@ -23,17 +23,17 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.datetime.TimeZone
 import kotlinx.datetime.toLocalDateTime
 import to.pubky.maps.place.savedText
-import to.pubky.maps.settings.PageIntro
 import to.pubky.maps.settings.SettingsPage
 import to.pubky.maps.ui.AppIcons
+import to.pubky.maps.ui.PageIntro
 import kotlin.time.Instant
 
 /** The Settings row of the notes waiting on the phone; null when none waits, so the row is not shown. */
 fun notesWaitingSummary(waiting: NotesWaiting?): String? =
     when (val count = waiting?.notes?.size ?: 0) {
         0 -> null
-        1 -> "1 note to OpenStreetMap waits on this phone for a connection."
-        else -> "$count notes to OpenStreetMap wait on this phone for a connection."
+        1 -> "1 note to OpenStreetMap waits for a connection"
+        else -> "$count notes to OpenStreetMap wait for a connection"
     }
 
 /** Where a waiting note is about, in words: the place's name, else its point. */

@@ -97,7 +97,14 @@ class RegionsScreenTest {
     private val areas =
         OfflineMapsState.Ready(
             listOf(
-                OfflineMap("c", "Zürich", 3, OfflineMapStatus.Ready, 18_400_000, bounds = AreaBounds(8.448, 47.32, 8.625, 47.435)),
+                OfflineMap(
+                    "c",
+                    "Zürich",
+                    DOWNLOADED_DEC_2026,
+                    OfflineMapStatus.Ready,
+                    18_400_000,
+                    bounds = AreaBounds(8.448, 47.32, 8.625, 47.435),
+                ),
                 OfflineMap("b", "Lugano", 2, OfflineMapStatus.Paused(64), 9_100_000),
             ),
         )
@@ -473,12 +480,12 @@ class RegionsScreenTest {
         // The total counts the regions, the world's map and the areas.
         compose.onNodeWithText("On this phone · 421\u00A0MB").assertExists()
         compose.onNodeWithText("Custom areas").assertExists()
-        compose.onNodeWithText("Ready · 18.4\u00A0MB").assertExists()
+        // An area's row is a region's row: its size once, and one control at its end.
+        compose.onNodeWithText("18.4\u00A0MB", substring = true).assertExists()
         compose.onNodeWithText("Zürich").performClick()
-        compose.onNodeWithText("Resume").performClick()
-        compose.onNodeWithContentDescription("Delete Lugano").performClick()
-        compose.onNodeWithText("Delete this offline map?").assertExists()
-        compose.onNodeWithText("Cancel").performClick()
+        compose.onNodeWithContentDescription("Resume the download of Lugano").performClick()
+        compose.onNodeWithText("Lugano").performClick()
+        compose.onNodeWithText("Cancel download").assertExists()
         // The picker is the page's last row.
         compose.onNodeWithText("Frame a small area on the map (up to 50 MB)").assertExists()
         compose.onNodeWithText("Custom area").performClick()

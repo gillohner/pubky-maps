@@ -46,9 +46,12 @@ import to.pubky.maps.config.ServerEntry
 import to.pubky.maps.config.Service
 import to.pubky.maps.config.SynonymHosts
 import to.pubky.maps.ui.AppIcons
+import to.pubky.maps.ui.Badge
 import to.pubky.maps.ui.Elevation
 import to.pubky.maps.ui.LabelIcon
 import to.pubky.maps.ui.Motion
+import to.pubky.maps.ui.PageIntro
+import to.pubky.maps.ui.Space
 
 /**
  * One service's servers in the order the app tries them: drag a row (by its handle, or anywhere after
@@ -215,8 +218,8 @@ private fun ServerRow(
         supportingContent = {
             Column {
                 Text(entry.url.removePrefix("https://"))
-                if (isSynonym) Badge(SYNONYM_BADGE, Modifier.padding(top = 4.dp))
-                if (note != null) Text(note, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(top = 4.dp))
+                if (isSynonym) Badge(SYNONYM_BADGE, Modifier.padding(top = Space.xs))
+                if (note != null) Text(note, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(top = Space.xs))
             }
         },
         trailingContent = {

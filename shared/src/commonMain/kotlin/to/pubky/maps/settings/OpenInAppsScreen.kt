@@ -3,6 +3,7 @@ package to.pubky.maps.settings
 import androidx.compose.runtime.Composable
 import to.pubky.maps.config.AppSettings
 import to.pubky.maps.config.OpenInApp
+import to.pubky.maps.ui.PageIntro
 
 /** A switch per app that a place can be opened in. */
 @Composable

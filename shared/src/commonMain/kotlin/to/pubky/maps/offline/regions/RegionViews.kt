@@ -1,5 +1,6 @@
 package to.pubky.maps.offline.regions
 
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.heightIn
@@ -31,6 +32,7 @@ import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.dp
 import to.pubky.maps.net.NetworkKind
 import to.pubky.maps.ui.AppIcons
+import to.pubky.maps.ui.Motion
 import to.pubky.maps.ui.TouchTarget
 
 /** What Offline maps shows of the regions: the list, what is on the phone, and what a download has to ask first. */
@@ -314,7 +316,7 @@ private fun RowEnd(
 }
 
 @Composable
-private fun EndButton(
+internal fun EndButton(
     icon: ImageVector,
     label: String,
     onClick: () -> Unit,
@@ -322,18 +324,23 @@ private fun EndButton(
     IconButton(onClick = onClick) { Icon(icon, contentDescription = label) }
 }
 
-/** The download's share as a ring around its pause or resume button; a paused ring is grey. */
+/**
+ * The download's share as a ring around its pause or resume button; a paused ring is grey. The ring
+ * follows a new share with the effects spring, so it moves on instead of stepping (ending at once
+ * with animations removed). Also a custom area's row (`OfflineMapsScreen.kt`).
+ */
 @Composable
-private fun ProgressRing(
+internal fun ProgressRing(
     progress: Float?,
     icon: ImageVector,
     label: String,
     paused: Boolean,
     onClick: () -> Unit,
 ) {
+    val shown by animateFloatAsState(progress ?: 0f, Motion.effects(), label = "downloadProgress")
     Box(Modifier.size(TouchTarget), contentAlignment = Alignment.Center) {
         CircularProgressIndicator(
-            progress = { progress ?: 0f },
+            progress = { shown },
             modifier = Modifier.size(RING).clearAndSetSemantics { },
             color = if (paused) MaterialTheme.colorScheme.outline else MaterialTheme.colorScheme.primary,
             strokeWidth = RING_STROKE,

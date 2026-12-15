@@ -1,37 +1,33 @@
 package to.pubky.maps.settings
 
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.Layout
-import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.heading
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
-import androidx.compose.ui.unit.dp
 import to.pubky.maps.ui.AppIcons
+import to.pubky.maps.ui.Badge
+import to.pubky.maps.ui.BadgeTone
+import to.pubky.maps.ui.ListRow
 import to.pubky.maps.ui.PageBar
 import to.pubky.maps.ui.PageColumnBox
 import to.pubky.maps.ui.PageWidth
+import to.pubky.maps.ui.RowEnd
+import to.pubky.maps.ui.Space
 
 /** A settings page: a top bar with a back arrow and a list, both centred on wide screens. */
 @Composable
@@ -87,43 +83,15 @@ internal fun SettingsList(
     }
 }
 
-/** A group title; TalkBack announces it as a heading. */
-@Composable
-internal fun SectionHeader(title: String) {
-    Text(
-        text = title,
-        style = MaterialTheme.typography.titleSmall,
-        color = MaterialTheme.colorScheme.primary,
-        modifier =
-            Modifier
-                .padding(start = 16.dp, end = 16.dp, top = 24.dp, bottom = 8.dp)
-                .semantics { heading() },
-    )
-}
-
-/** A line of explanation at the top of a settings page. */
-@Composable
-internal fun PageIntro(text: String) {
-    Text(
-        text = text,
-        style = MaterialTheme.typography.bodyMedium,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-        modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 8.dp),
-    )
-}
-
-/** A row that opens another settings page. */
+/** A row that opens another settings page: [icon], title, one line, and a chevron. */
 @Composable
 internal fun LinkRow(
     title: String,
     summary: String,
     onClick: () -> Unit,
+    icon: ImageVector? = null,
 ) {
-    ListItem(
-        headlineContent = { Text(title) },
-        supportingContent = { Text(summary) },
-        modifier = Modifier.clickable(onClickLabel = "Open", onClick = onClick),
-    )
+    ListRow(title = title, summary = summary, end = RowEnd.Page, icon = icon, onClick = onClick, onClickLabel = "Open")
 }
 
 /** A row with a switch. The whole row is one control, so TalkBack reads title, summary and state together. */
@@ -133,33 +101,9 @@ internal fun SwitchRow(
     summary: String?,
     checked: Boolean,
     onCheckedChange: (Boolean) -> Unit,
+    icon: ImageVector? = null,
 ) {
-    ListItem(
-        headlineContent = { Text(title) },
-        supportingContent = if (summary != null) ({ Text(summary) }) else null,
-        trailingContent = { Switch(checked = checked, onCheckedChange = null) },
-        modifier = Modifier.toggleable(value = checked, role = Role.Switch, onValueChange = onCheckedChange),
-    )
-}
-
-/** A small label next to a server or a kind of data: "Synonym", "Public". */
-@Composable
-internal fun Badge(
-    text: String,
-    modifier: Modifier = Modifier,
-) {
-    Surface(
-        color = MaterialTheme.colorScheme.secondaryContainer,
-        contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
-        shape = MaterialTheme.shapes.small,
-        modifier = modifier,
-    ) {
-        Text(
-            text = text,
-            style = MaterialTheme.typography.labelMedium,
-            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
-        )
-    }
+    ListRow(title = title, summary = summary, end = RowEnd.Toggle(checked), icon = icon, onCheckedChange = onCheckedChange)
 }
 
 /**
@@ -173,11 +117,13 @@ internal fun TitleWithBadge(
     title: String,
     badge: String,
     modifier: Modifier = Modifier,
+    badgeIcon: ImageVector? = null,
+    badgeTone: BadgeTone = BadgeTone.Neutral,
 ) {
     Layout(
         content = {
             Text(title)
-            Badge(badge)
+            Badge(badge, icon = badgeIcon, tone = badgeTone)
         },
         modifier = modifier,
     ) { measurables, constraints ->
@@ -210,7 +156,7 @@ internal fun TitleWithBadge(
 }
 
 /** The least room between a title and the badge on its line. */
-private val BadgeGap = 8.dp
+private val BadgeGap = Space.sm
 
 /** The room between a title and the badge under it, as a server row's badge under its address. */
-private val BadgeUnderTitle = 4.dp
+private val BadgeUnderTitle = Space.xs

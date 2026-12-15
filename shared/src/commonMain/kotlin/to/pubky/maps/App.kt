@@ -81,6 +81,7 @@ import to.pubky.maps.settings.StoredOnlineScreen
 import to.pubky.maps.settings.TypedPostsGrant
 import to.pubky.maps.tracks.AppTracks
 import to.pubky.maps.ui.PubkyMapsTheme
+import to.pubky.maps.ui.ScreenTransitions
 import to.pubky.maps.ui.SystemBack
 import to.pubky.maps.update.UpdateController
 import to.pubky.maps.update.UpdateDialogHost
@@ -461,7 +462,14 @@ private fun AppNavigation(
             }
         }
 
-    NavHost(navController = navController, startDestination = MapDestination) {
+    NavHost(
+        navController = navController,
+        startDestination = MapDestination,
+        enterTransition = ScreenTransitions.enter,
+        exitTransition = ScreenTransitions.exit,
+        popEnterTransition = ScreenTransitions.popEnter,
+        popExitTransition = ScreenTransitions.popExit,
+    ) {
         composable<MapDestination> {
             // Read with the settings at start-up (a few milliseconds): the map opens at its view
             // instead of drawing the world first and jumping. Taken once per map, so the saves of

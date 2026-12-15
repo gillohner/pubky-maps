@@ -1,13 +1,13 @@
 package to.pubky.maps.settings
 
-import androidx.compose.foundation.clickable
-import androidx.compose.material3.ListItem
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.ui.Modifier
 import to.pubky.maps.config.AppSettings
 import to.pubky.maps.config.Service
 import to.pubky.maps.config.SynonymHosts
+import to.pubky.maps.ui.ListRow
+import to.pubky.maps.ui.PageIntro
+import to.pubky.maps.ui.RowEnd
+import to.pubky.maps.ui.SectionHeader
 
 private val serviceGroups =
     listOf(
@@ -53,9 +53,12 @@ internal fun ServiceRow(
             if (list.size > 1) append(", then ${list.size - 1} more")
             if (!settings.isDefaultServerList(service)) append(". Changed by you")
         }
-    ListItem(
-        headlineContent = { if (usesSynonym) TitleWithBadge(service.title, SYNONYM_BADGE) else Text(service.title) },
-        supportingContent = { Text(summary) },
-        modifier = Modifier.clickable(onClickLabel = "Open", onClick = onClick),
+    ListRow(
+        title = service.title,
+        summary = summary,
+        end = RowEnd.Page,
+        onClick = onClick,
+        onClickLabel = "Open",
+        headline = if (usesSynonym) ({ TitleWithBadge(service.title, SYNONYM_BADGE) }) else null,
     )
 }

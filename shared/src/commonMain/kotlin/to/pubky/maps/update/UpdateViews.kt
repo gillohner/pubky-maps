@@ -39,6 +39,8 @@ import androidx.compose.ui.window.DialogProperties
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import to.pubky.maps.ui.AppIcons
+import to.pubky.maps.ui.ListRow
+import to.pubky.maps.ui.RowEnd
 import to.pubky.maps.ui.Space
 
 /**
@@ -165,29 +167,32 @@ fun UpdateSettingsRows(
 ) {
     val checking = state.status == UpdateStatus.Checking
     val busy = checking || state.dialog is UpdateDialog.Downloading
-    ListItem(
-        headlineContent = { Text("Check for updates") },
-        supportingContent = { Text(statusText(state)) },
-        trailingContent =
+    // An action, not a page: the row ends in nothing, or in the ring while it checks.
+    ListRow(
+        title = "Check for updates",
+        summary = statusText(state),
+        end = RowEnd.None,
+        icon = AppIcons.SystemUpdate,
+        onClick = if (busy) null else onCheckNow,
+        onClickLabel = "Check now",
+        trailing =
             if (checking) {
-                { CircularProgressIndicator(modifier = Modifier.size(24.dp), strokeWidth = 2.dp) }
+                { CircularProgressIndicator(modifier = Modifier.size(Space.xl), strokeWidth = ProgressStroke) }
             } else {
                 null
             },
-        modifier = Modifier.clickable(enabled = !busy, onClick = onCheckNow),
     )
-    ListItem(
-        headlineContent = { Text("Check automatically") },
-        supportingContent = { Text("Once a day, when the app starts") },
-        trailingContent = { Switch(checked = state.autoCheck, onCheckedChange = null) },
-        modifier =
-            Modifier.toggleable(
-                value = state.autoCheck,
-                role = Role.Switch,
-                onValueChange = onAutoCheckChange,
-            ),
+    ListRow(
+        title = "Check automatically",
+        summary = "Once a day, when the app starts",
+        end = RowEnd.Toggle(state.autoCheck),
+        icon = AppIcons.Update,
+        onCheckedChange = onAutoCheckChange,
     )
 }
+
+/** The stroke of the ring while Settings checks for an update, as Material's small ring. */
+private val ProgressStroke = 2.dp
 
 private fun statusText(state: UpdatesUiState): String =
     when (val status = state.status) {

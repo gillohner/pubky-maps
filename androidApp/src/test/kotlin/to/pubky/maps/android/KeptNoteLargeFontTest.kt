@@ -129,6 +129,7 @@ class KeptNoteLargeFontTest {
         assertBeside()
         val badgeHeight = badge().let { it.bottom - it.top }
         val noteHeight = sentence().let { it.bottom - it.top }
-        assertTrue("one line, $noteHeight tall beside the badge $badgeHeight", noteHeight <= badgeHeight + 2.dp)
+        // One line of bodyMedium (20 sp at the normal font): the badge's labelMedium is a line of 16.
+        assertTrue("one line, $noteHeight tall beside the badge $badgeHeight", noteHeight <= 22.dp)
     }
 }

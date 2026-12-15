@@ -58,6 +58,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.channelFlow
 import kotlinx.coroutines.launch
 import to.pubky.maps.ui.AppIcons
+import to.pubky.maps.ui.RadioRow
 import to.pubky.maps.ui.SystemBack
 
 /** The spec's limit for a list's name. */
@@ -392,23 +393,12 @@ private fun NewCollectionForm(
         )
         Column(Modifier.selectableGroup()) {
             state.keptChoices.forEach { kept ->
-                Row(
-                    Modifier
-                        .fillMaxWidth()
-                        .selectable(selected = kept == state.newKept, onClick = { keptPicked(kept) }, role = Role.RadioButton)
-                        .padding(vertical = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    RadioButton(selected = kept == state.newKept, onClick = null)
-                    Column(Modifier.padding(start = 12.dp)) {
-                        Text(kept.badgeText, style = MaterialTheme.typography.bodyLarge)
-                        Text(
-                            kept.explanation,
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                }
+                RadioRow(
+                    selected = kept == state.newKept,
+                    title = kept.badgeText,
+                    summary = kept.explanation,
+                    onSelect = { keptPicked(kept) },
+                )
             }
         }
         // Where the list goes, once more beside the button that sends it (under it when large text

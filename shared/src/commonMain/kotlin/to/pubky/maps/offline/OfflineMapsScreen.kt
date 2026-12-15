@@ -38,29 +38,35 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emptyFlow
 import to.pubky.maps.map.OFFLINE_MODE_SUMMARY
 import to.pubky.maps.offline.regions.CatalogState
+import to.pubky.maps.offline.regions.EndButton
+import to.pubky.maps.offline.regions.ProgressRing
 import to.pubky.maps.offline.regions.RegionActions
 import to.pubky.maps.offline.regions.RegionQuestionDialogs
 import to.pubky.maps.offline.regions.RegionRowItem
 import to.pubky.maps.offline.regions.RegionsUi
 import to.pubky.maps.offline.regions.downloadAllOf
 import to.pubky.maps.offline.regions.formatRegionSize
+import to.pubky.maps.offline.regions.monthOf
 import to.pubky.maps.offline.regions.onPhoneRows
 import to.pubky.maps.offline.regions.rememberRegionQuestions
 import to.pubky.maps.offline.regions.rowOf
 import to.pubky.maps.offline.regions.updateAllBytes
-import to.pubky.maps.settings.PageIntro
-import to.pubky.maps.settings.SectionHeader
 import to.pubky.maps.settings.SettingsList
 import to.pubky.maps.settings.SwitchRow
 import to.pubky.maps.ui.AppIcons
+import to.pubky.maps.ui.ListRow
 import to.pubky.maps.ui.PageBar
+import to.pubky.maps.ui.PageIntro
 import to.pubky.maps.ui.PageWidth
+import to.pubky.maps.ui.RowEnd
+import to.pubky.maps.ui.SectionHeader
 import to.pubky.maps.ui.Space
 import to.pubky.maps.ui.SystemBack
 import to.pubky.maps.update.formatMegabytes
@@ -180,7 +186,7 @@ fun OfflineMapsScreen(
             }
 
             is OfflineMapsState.Ready -> {
-                if (areas.isNotEmpty()) item { SubHeader("Custom areas") }
+                if (areas.isNotEmpty()) item { SectionHeader("Custom areas") }
                 areas.forEach { map ->
                     item(key = "area:" + map.id) {
                         OfflineMapRow(
@@ -188,6 +194,7 @@ fun OfflineMapsScreen(
                             onShow = { onShow(map.id) }.takeIf { map.bounds != null },
                             onPause = { onPause(map.id) },
                             onResume = { onResume(map.id) },
+                            onCancel = { onDelete(map.id) },
                             onDelete = { deleting = map.id },
                         )
                     }
@@ -205,10 +212,14 @@ fun OfflineMapsScreen(
             }
         }
         item {
-            ListItem(
-                headlineContent = { Text("Custom area") },
-                supportingContent = { Text("Frame a small area on the map (up to 50 MB)") },
-                modifier = Modifier.heightIn(min = 72.dp).clickable(onClickLabel = "Open the map", onClick = onDownloadArea),
+            // It opens the picker on the map, not a page: nothing at its end.
+            ListRow(
+                title = "Custom area",
+                summary = "Frame a small area on the map (up to 50 MB)",
+                end = RowEnd.None,
+                onClick = onDownloadArea,
+                onClickLabel = "Open the map",
+                modifier = Modifier.heightIn(min = AreaRowHeight),
             )
         }
     }
@@ -359,17 +370,6 @@ private fun SearchField(
     }
 }
 
-/** A title inside "On this phone": the custom areas under the regions. */
-@Composable
-private fun SubHeader(title: String) {
-    Text(
-        text = title,
-        style = MaterialTheme.typography.labelLarge,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-        modifier = Modifier.padding(start = Space.lg, end = Space.lg, top = Space.lg, bottom = Space.xs).semantics { heading() },
-    )
-}
-
 /** In the list's place while the phone has none: that it loads, or why it did not come, with a way to ask again. */
 @Composable
 private fun CatalogMissing(
@@ -390,85 +390,165 @@ private fun CatalogMissing(
     }
 }
 
+/**
+ * A custom area's row, the region rows' own (`RegionRowItem`): its name, one line of its state and
+ * size, and one control at its end. A download in progress shows its share once, as the ring around
+ * Pause (Resume once paused), and its size once, in the line; a done area ends in its menu. A tap on
+ * the row shows a done area on the map ([onShow], null when MapLibre lost the area's bounds) and
+ * opens the menu otherwise. [onCancel] drops a first download without asking; [onDelete] asks first.
+ */
 @Composable
 private fun OfflineMapRow(
     map: OfflineMap,
-    /** Null when the map's area is not known (MapLibre lost it): the row then takes no tap. */
     onShow: (() -> Unit)?,
     onPause: () -> Unit,
     onResume: () -> Unit,
+    onCancel: () -> Unit,
     onDelete: () -> Unit,
 ) {
+    var menu by rememberSaveable(map.id) { mutableStateOf(false) }
     val status = map.status
+    val tap: Pair<String, () -> Unit> =
+        if (onShow != null && (status == OfflineMapStatus.Ready || status == OfflineMapStatus.TooLarge)) {
+            "Show on map" to onShow
+        } else {
+            "Options" to { menu = true }
+        }
     ListItem(
-        // The row's own buttons (Pause, Resume, Delete) keep their taps.
-        modifier = if (onShow != null) Modifier.clickable(onClickLabel = "Show on map", onClick = onShow) else Modifier,
         headlineContent = { Text(map.name) },
         supportingContent = {
-            Column {
-                Text(statusText(map))
-                // A paused download keeps its bar where it stopped, as Google Play's and the system's
-                // download lists do: pausing does not make the row jump, and the bar shows how far it got.
-                // Not a paused update: MapLibre may count its pack complete (its text names no percent).
-                val percent =
-                    when {
-                        status is OfflineMapStatus.Downloading -> status.percent
-                        status is OfflineMapStatus.Paused && !status.update -> status.percent
-                        else -> null
-                    }
-                if (percent != null) {
-                    LinearProgressIndicator(
-                        progress = { percent / 100f },
-                        modifier = Modifier.fillMaxWidth().padding(top = Space.sm),
-                    )
-                }
-                // Moved left by the button's own padding, so
-                // the label starts where the text above it starts. (Without padding a label narrower than
-                // the button's minimum width is centred in it: "Pause" would start 8 dp right of the text.)
-                val underText = Modifier.offset(x = (-12).dp)
-                if (status is OfflineMapStatus.Downloading) {
-                    TextButton(onClick = onPause, modifier = underText) { Text("Pause") }
-                }
-                if (status is OfflineMapStatus.Paused) {
-                    TextButton(onClick = onResume, modifier = underText) { Text("Resume") }
-                }
-            }
+            Text(
+                areaLine(map),
+                color =
+                    if (status ==
+                        OfflineMapStatus.TooLarge
+                    ) {
+                        MaterialTheme.colorScheme.error
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    },
+            )
         },
         trailingContent = {
-            IconButton(onClick = onDelete) {
-                Icon(AppIcons.Delete, contentDescription = "Delete ${map.name}")
+            Box {
+                when (status) {
+                    is OfflineMapStatus.Downloading -> {
+                        ProgressRing(status.percent / 100f, AppIcons.Pause, "Pause the download of ${map.name}", paused = false, onPause)
+                    }
+
+                    is OfflineMapStatus.Paused -> {
+                        // A paused update names no share: MapLibre may count its pack complete.
+                        val share = if (status.update) null else status.percent / 100f
+                        ProgressRing(share, AppIcons.Resume, "Resume the download of ${map.name}", paused = true, onResume)
+                    }
+
+                    OfflineMapStatus.Ready, OfflineMapStatus.TooLarge -> {
+                        EndButton(AppIcons.MoreVert, "More for ${map.name}") { menu = true }
+                    }
+                }
+                AreaMenu(map, menu, onDismiss = { menu = false }, onShow, onPause, onResume, onCancel, onDelete)
             }
         },
+        modifier =
+            Modifier
+                .heightIn(min = AreaRowHeight)
+                .semantics { areaStateWord(status)?.let { stateDescription = it } }
+                .clickable(onClickLabel = tap.first, onClick = tap.second),
     )
 }
 
-internal fun statusText(map: OfflineMap): String {
+/** A row of two lines, as the region rows. */
+private val AreaRowHeight = 72.dp
+
+/** A custom area's menu: what its state allows, as a region's menu. */
+@Composable
+private fun AreaMenu(
+    map: OfflineMap,
+    expanded: Boolean,
+    onDismiss: () -> Unit,
+    onShow: (() -> Unit)?,
+    onPause: () -> Unit,
+    onResume: () -> Unit,
+    onCancel: () -> Unit,
+    onDelete: () -> Unit,
+) {
+    val show = onShow?.let { "Show on map" to it }
+    val items: List<Pair<String, () -> Unit>> =
+        when (val status = map.status) {
+            // An update keeps the area it updates: it is deleted, with the question, not cancelled.
+            is OfflineMapStatus.Downloading -> {
+                if (status.update) {
+                    listOfNotNull("Pause" to onPause, show, "Delete" to onDelete)
+                } else {
+                    listOf(
+                        "Pause" to onPause,
+                        "Cancel download" to onCancel,
+                    )
+                }
+            }
+
+            is OfflineMapStatus.Paused -> {
+                if (status.update) {
+                    listOfNotNull("Resume" to onResume, show, "Delete" to onDelete)
+                } else {
+                    listOf(
+                        "Resume" to onResume,
+                        "Cancel download" to onCancel,
+                    )
+                }
+            }
+
+            OfflineMapStatus.Ready, OfflineMapStatus.TooLarge -> {
+                listOfNotNull(show, "Delete" to onDelete)
+            }
+        }
+    DropdownMenu(expanded = expanded, onDismissRequest = onDismiss) {
+        for ((label, action) in items) {
+            DropdownMenuItem(
+                text = { Text(label) },
+                onClick = {
+                    onDismiss()
+                    action()
+                },
+            )
+        }
+    }
+}
+
+/** The state in a word for TalkBack, where the row's line does not start with it. */
+internal fun areaStateWord(status: OfflineMapStatus): String? =
+    when (status) {
+        is OfflineMapStatus.Downloading -> if (status.update) null else "Downloading"
+        OfflineMapStatus.Ready -> "On this phone"
+        else -> null
+    }
+
+/**
+ * A custom area's line: its state and its size, once. A download names what it has fetched so far
+ * (MapLibre does not know a whole area's size ahead); a done one its size and the month of its map
+ * data; one stopped at the limit says why, in the error colour.
+ */
+internal fun areaLine(map: OfflineMap): String {
     // A size never breaks between its number and its unit.
     val size = formatMegabytes(map.bytes).replace(' ', '\u00A0')
     return when (val status = map.status) {
+        // The month of the map data: its last update that fetched tiles, else its download (0: not known).
         OfflineMapStatus.Ready -> {
-            "Ready · $size"
+            listOfNotNull(size, (map.newDataAt.takeIf { it > 0 } ?: map.createdAt).takeIf { it > 0 }?.let(::monthOf)).joinToString(" · ")
         }
 
         is OfflineMapStatus.Downloading -> {
-            "${if (status.update) "Updating" else "Downloading"} · ${status.percent}% · $size" +
-                (status.retrying?.let { "\nTrying again: $it" } ?: "")
+            status.retrying?.let { "Trying again: $it" } ?: "${if (status.update) "Updating · " else ""}$size so far"
         }
 
-        // A paused or stopped download names what it takes on the phone, as Google Maps' and OsmAnd's
-        // lists do: it takes room too, and deleting it is what frees it. A pause changes only the first
-        // word of the download's line. A paused update names none: MapLibre counts only the new
-        // release's tiles fetched so far, while the old release's are still on the phone.
+        // A paused update names no size: MapLibre counts only the new release's tiles fetched so far,
+        // while the old release's are still on the phone.
         is OfflineMapStatus.Paused -> {
-            if (status.update) {
-                "Update paused. Until it finishes, parts of this map may not show without a connection."
-            } else {
-                "Paused · ${status.percent}% · $size"
-            }
+            if (status.update) "Update paused: parts may be missing offline" else "Paused · $size so far"
         }
 
         OfflineMapStatus.TooLarge -> {
-            "Stopped · $size\nThis area has more map data than one download may take. Delete it and download a smaller area."
+            "Stopped at $size: too large for one download"
         }
     }
 }
@@ -488,8 +568,8 @@ internal fun offlineMapsSummary(
             areas.takeIf { it > 0 }?.let { if (it == 1) "1 area" else "$it areas" },
         )
     return when {
-        parts.isNotEmpty() -> parts.joinToString(" and ") + " on this phone."
-        regions != null -> "Download regions to see the map without a connection."
-        else -> "Download areas to see the map without a connection."
+        parts.isNotEmpty() -> parts.joinToString(" and ") + " on this phone"
+        regions != null -> "Download regions to use the map offline"
+        else -> "Download areas to use the map offline"
     }
 }

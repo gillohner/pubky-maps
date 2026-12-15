@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -44,12 +45,17 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import io.github.alexzhirkevich.qrose.rememberQrCodePainter
 import to.pubky.maps.ui.AppIcons
+import to.pubky.maps.ui.ListRow
 import to.pubky.maps.ui.PageBar
 import to.pubky.maps.ui.PageColumnBox
+import to.pubky.maps.ui.PageIntro
 import to.pubky.maps.ui.PageWidth
+import to.pubky.maps.ui.RowEnd
+import to.pubky.maps.ui.SectionHeader
 import to.pubky.maps.ui.Space
 import to.pubky.maps.ui.rememberSafeLinkOpener
 import to.pubky.maps.write.ROW_LINES
@@ -386,7 +392,6 @@ private fun SignedIn(
         },
     )
     ConnectionLine(state)
-    HorizontalDivider(Modifier.padding(vertical = Space.sm))
     ItemSection(
         title = "Your tags",
         count = state.cached.tags.size,
@@ -424,12 +429,16 @@ private fun SignedIn(
     }
 }
 
+/** The user's initial in a circle: [size] 48 dp at the top of the Account page, 40 dp in the Settings row. */
 @Composable
-private fun Avatar(user: AccountUser) {
+private fun Avatar(
+    user: AccountUser,
+    size: Dp = AvatarSize,
+) {
     val initial = user.name?.firstOrNull()?.uppercaseChar()
     Box(
         Modifier
-            .size(48.dp)
+            .size(size)
             .background(MaterialTheme.colorScheme.primaryContainer, CircleShape),
         contentAlignment = Alignment.Center,
     ) {
@@ -489,15 +498,7 @@ private fun ItemSection(
     icon: ImageVector,
     onOpen: ((place: String) -> Unit)?,
 ) {
-    Text(
-        text = if (count > 0) "$title ($count)" else title,
-        style = MaterialTheme.typography.titleSmall,
-        color = MaterialTheme.colorScheme.primary,
-        modifier =
-            Modifier
-                .padding(start = PageMargin, end = PageMargin, top = Space.lg, bottom = Space.xs)
-                .semantics { heading() },
-    )
+    SectionHeader(if (count > 0) "$title ($count)" else title, padding = ItemSectionTitlePadding)
     if (items.isEmpty()) {
         Paragraph(empty)
         return
@@ -506,7 +507,7 @@ private fun ItemSection(
         ListItem(
             headlineContent = { Text(row.headline, maxLines = ROW_LINES, overflow = TextOverflow.Ellipsis) },
             supportingContent = row.supporting?.let { { Text(it, maxLines = ROW_LINES, overflow = TextOverflow.Ellipsis) } },
-            leadingContent = { Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.primary) },
+            leadingContent = { Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant) },
             modifier = if (onOpen != null) Modifier.clickable { onOpen(row.place) } else Modifier,
         )
     }
@@ -515,13 +516,11 @@ private fun ItemSection(
 
 @Composable
 private fun Paragraph(text: String) {
-    Text(
-        text,
-        style = MaterialTheme.typography.bodyMedium,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-        modifier = Modifier.padding(horizontal = PageMargin, vertical = Space.sm),
-    )
+    PageIntro(text, padding = PaddingValues(horizontal = PageMargin, vertical = Space.sm))
 }
+
+/** A section's title on the Account page: the list pages' title, its margins the page's. */
+private val ItemSectionTitlePadding = PaddingValues(start = PageMargin, end = PageMargin, top = Space.xl, bottom = Space.sm)
 
 /** The Settings row of the account: who is signed in, or the way to sign in. */
 @Composable
@@ -550,25 +549,34 @@ fun AccountSettingsRow(
             }
 
             is AccountState.SignedOut -> {
-                "Sign in with Pubky Ring" to "Tag and bookmark places with your Pubky identity"
+                "Sign in with Pubky Ring" to "Tag and bookmark places on Pubky"
             }
 
             is AccountState.Unavailable -> {
                 "Account" to "Sign-in is not available on this phone"
             }
         }
-    ListItem(
-        leadingContent = {
+    // The row family's, with the avatar in the icon's place: 40 dp, so the text starts at 72 dp.
+    ListRow(
+        title = headline,
+        summary = supporting,
+        end = RowEnd.Page,
+        leading =
             if (state is AccountState.SignedIn) {
-                Avatar(state.user)
+                { Avatar(state.user, size = RowAvatarSize) }
             } else {
-                Icon(AppIcons.AccountCircle, contentDescription = null)
-            }
-        },
-        // Both lines wrap like the other Settings rows, so the reason to sign in shows whole at large
-        // font sizes; the headline is capped at two lines because a profile name can be of any length.
-        headlineContent = { Text(headline, maxLines = 2, overflow = TextOverflow.Ellipsis) },
-        supportingContent = { Text(supporting) },
-        modifier = modifier.clickable(onClick = onOpen),
+                { Icon(AppIcons.AccountCircle, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant) }
+            },
+        // The headline is capped at two lines because a profile name can be of any length; the line wraps.
+        titleMaxLines = 2,
+        onClick = onOpen,
+        onClickLabel = "Open",
+        modifier = modifier,
     )
 }
+
+/** The avatar at the top of the Account page. */
+private val AvatarSize = 48.dp
+
+/** The avatar in Settings' Account row: Material's large list item leading size. */
+private val RowAvatarSize = 40.dp
