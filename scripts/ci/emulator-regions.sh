@@ -46,10 +46,10 @@ adb reverse tcp:$port tcp:$port > /dev/null
 vaduz_lat=47.1410
 vaduz_lon=9.5209
 # The most the median of the searches typed for the first time in Switzerland's file may take on the
-# emulator, in ms. It was 159 ms when first measured (debug build, 15 searches): about twice that,
-# so a search that misses its index or reads every house of its streets fails here, and a slow
-# runner does not.
-search_median_ms=300
+# emulator, in ms. Three runs measured 159, 181 and 280 ms (debug build, 15 searches; the last two
+# the same code on two runners): twice the slowest of them, so a search that misses its index
+# fails here, and a slow runner does not.
+search_median_ms=600
 : > "$out/timings.txt"
 
 adb install -r "$apk" > /dev/null

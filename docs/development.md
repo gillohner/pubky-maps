@@ -328,8 +328,9 @@ Runs in the `region-pack` job after the region pack, on the same emulator:
    search must be logged and find a place. The same 15 are then typed once more: the first time a
    search also runs code the debug build has not run yet. The median and the 90th percentile of
    the first and of the second time go into `timings.txt`. The median of the first time must stay
-   under 300 ms: it was 159 ms when first measured, so the bound is about twice that, and a search
-   that misses its index or reads every house of its streets fails the test.
+   under 600 ms: three runs measured 159, 181 and 280 ms, the last two for the same code on two
+   runners, so the bound is twice the slowest of them. A search that misses its index fails the
+   test; a slow runner does not.
 8. The map is opened on Berlin, far outside both regions, and "str" is typed: there a common
    word's places are all read, because no box around the map holds any. Its time goes into
    `timings.txt` and is held to nothing.
