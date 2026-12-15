@@ -241,8 +241,9 @@ sheet:
 | Outdoor essentials | Blue badges from zoom 15 ([below](#outdoor-essentials)) | The base map's own tiles: no server of its own |
 
 - The choice is kept in the settings, and the map opens with it the next time.
-- Each layer is drawn from the first server of its list that serves a tile ([Settings and
-  servers](settings-and-servers.md)). Its credit shows in **Map data** while it is drawn. A layer
+- Each tile layer is drawn from the first server of its list that serves a tile ([Settings and
+  servers](settings-and-servers.md)); Bitcoin draws from the phone and Outdoor essentials from the
+  base map's tiles (below). A layer's credit shows in **Map data** while it is drawn. A layer
   that is off asks nothing. Pubky places off also stops asking Pinakes for the places in view.
 - When no server of a layer's list answers, one line under the toggles names every such layer
   ("Can't reach the terrain map and the hiking layer") with **Try again**, and the map's notice
@@ -256,8 +257,8 @@ sheet:
   again with the connection. Pubky places (of your regions and areas), Bookmarks, Bitcoin (the
   list on the phone) and Outdoor essentials (in your regions and areas) stay.
 - The Layers button is tinted while the map draws differently from how it starts (another map
-  type, or a layer that is off by default switched on, once its tiles are on the map: not while its
-  servers are asked or when none answered). TalkBack reads that state:
+  type, or a layer that is off by default switched on, once it is on the map (its tiles or places
+  drawn): not while its servers are asked or when none answered). TalkBack reads that state:
   "Terrain, Hiking on".
 - A picked map type's frame and name turn to the accent colour; a toggle that is on fills with its
   layer's colour, its icon turning white with a cross-fade and a scale from 0.8. New tiles fade in

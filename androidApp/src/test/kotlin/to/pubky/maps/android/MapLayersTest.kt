@@ -212,7 +212,7 @@ class MapLayersTest {
         openLayers()
         detail("Pubky places").assertIsOn()
         detail("Bookmarks").assertIsOn()
-        for (name in listOf("Street view", "Transit", "Cycling", "Hiking", "Outdoor essentials")) detail(name).assertIsOff()
+        for (name in listOf("Street view", "Transit", "Cycling", "Hiking", "Bitcoin", "Outdoor essentials")) detail(name).assertIsOff()
         detail("Hiking").performClick()
         detail("Hiking").assertIsOn()
         detail("Pubky places").performClick()
