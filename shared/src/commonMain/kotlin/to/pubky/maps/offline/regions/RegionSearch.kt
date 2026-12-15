@@ -36,9 +36,10 @@ interface Lock {
  * Overpass details answer for a custom area.
  *
  * A file is opened read-only ([open]) at the first question that needs it and kept open until its
- * region is deleted or an update replaced it. A file that is missing, damaged or in a format this
- * app does not read is left out (and not tried again until its region changes): the region then
- * draws but is not searched. [detailsOf] and [localityOf] block on disk.
+ * region is deleted or an update replaced it ([closeGone] closes those at once). A file in a format
+ * this app does not read is left out and not tried again until its region changes: the region then
+ * draws but is not searched. A file that could not be opened for another reason (its SD card is out
+ * of the phone) is tried again at the next question. [detailsOf] and [localityOf] block on disk.
  */
 class RegionSearch(
     private val phone: StateFlow<RegionsState>,
@@ -51,7 +52,7 @@ class RegionSearch(
 ) : OfflinePlaceSearch,
     KeptPlaceDetails,
     OfflineLocality {
-    /** A region's search file as opened: [file] is null when it could not be read. */
+    /** A region's search file as opened: [file] is null when it is in a format this app does not read. */
     private class Opened(
         val pack: RegionPack,
         val source: PackFile,
@@ -71,25 +72,48 @@ class RegionSearch(
                 phone.value.installed
                     .mapNotNull { pack -> pack.file(RegionFileKind.Search)?.let { pack to it } }
                     .associateBy { it.first.id }
-            val gone = opened.filter { (id, open) -> wanted[id]?.second != open.source }
-            gone.values.forEach { open -> runCatching { open.file?.close() } }
-            var current = opened - gone.keys
+            var current = withoutGone(wanted.mapValues { it.value.second })
             for ((id, region) in wanted) {
                 if (id in current) continue
                 val (pack, source) = region
+                val path = pathOf(pack, source) ?: continue
                 val file =
                     try {
-                        pathOf(pack, source)?.let { RegionSearchFile.open(open(it)) }
+                        RegionSearchFile.open(open(path))
                     } catch (e: CancellationException) {
                         throw e
-                    } catch (e: Exception) {
+                    } catch (e: RegionSearchFormatException) {
                         null
+                    } catch (e: Exception) {
+                        // Not readable now (the storage went, the disk failed): the next question tries again.
+                        continue
                     }
                 current = current + (id to Opened(pack, source, file))
             }
             opened = current
             current.values.filter { it.file != null }
         }
+
+    /** [opened] without the files of regions that are no longer [wanted] (by id, each with its search file), which are closed. */
+    private fun withoutGone(wanted: Map<String, PackFile>): Map<String, Opened> {
+        val gone = opened.filter { (id, open) -> wanted[id] != open.source }
+        gone.values.forEach { open -> runCatching { open.file?.close() } }
+        return opened - gone.keys
+    }
+
+    /**
+     * Closes the search files of regions that left the phone or were updated since they were opened,
+     * so a deleted region's file is freed when it is deleted, not at the next search. Opens nothing.
+     */
+    fun closeGone() {
+        lock.withLock {
+            val wanted =
+                phone.value.installed
+                    .mapNotNull { pack -> pack.file(RegionFileKind.Search)?.let { pack.id to it } }
+                    .toMap()
+            opened = withoutGone(wanted)
+        }
+    }
 
     /**
      * The places and houses of the regions that match [query], as [OfflinePlaceSearch.search] orders
@@ -136,18 +160,24 @@ class RegionSearch(
                 KeptDetails(facts, fetchedAt = open.pack.mapData ?: open.pack.built)
             }
 
-    /** The district and town of [point] by the labels of the first region whose places reach it. */
+    /** The district and town of [point] by the labels of the first region that has places around it; null when none has. */
     override fun localityOf(
         osm: OsmId?,
         point: GeoPoint,
         name: String?,
-    ): String? = files().firstNotNullOfOrNull { open -> runCatching { open.file?.localityOf(point, name) }.getOrNull() }
+    ): String? = located(point, name)?.name
+
+    /**
+     * What the first region with places around [point] says of where it lies; null when no region
+     * on the phone has places there.
+     */
+    internal fun located(
+        point: GeoPoint,
+        name: String?,
+    ): Located? = files().firstNotNullOfOrNull { open -> runCatching { open.file?.localityOf(point, name) }.getOrNull() }
 
     /** A region's search file holds its addresses: true once one is open. */
     override val hasAddresses: Boolean get() = opened.values.any { it.file != null }
-
-    /** Whether the search file of a region on the phone has places around [point]. */
-    internal fun covers(point: GeoPoint): Boolean = files().any { it.file?.covers(point) == true }
 
     companion object {
         /** Houses one region hands in for a query that names a street and a number. */
@@ -183,8 +213,10 @@ internal fun ordered(
  *   within [SAME_STREET_METERS].
  * - **Details:** of the two, the ones fetched last: an area's Overpass answer of this week before
  *   a region's file of last month, and the other way round.
- * - **District and town:** a region's, whose labels are all of OpenStreetMap's, before an area's,
- *   whose labels are those its map tiles draw.
+ * - **District and town:** where a region has places around the point, the region's, whose labels
+ *   are all of OpenStreetMap's (also when no label reaches the point); elsewhere an area's, whose
+ *   labels are those its map tiles draw. A region's box reaches over its neighbours, where it has no
+ *   places: a custom area there still names its own.
  */
 class OfflineSources(
     private val regions: RegionSearch,
@@ -200,6 +232,7 @@ class OfflineSources(
     ): List<OfflinePlace>? {
         val fromRegions = regions.search(query, area)
         val fromAreas = areas.search(query, area)
+        regionAnswered = !fromRegions.isNullOrEmpty()
         if (fromRegions == null || fromAreas == null) return fromRegions ?: fromAreas
         val streets = fromRegions.filter { it.key == "highway" }
         val others =
@@ -210,7 +243,11 @@ class OfflineSources(
         return ordered(fromRegions + others, normalizeForMatch(query), area)
     }
 
-    override val hasAddresses: Boolean get() = regions.hasAddresses
+    /** Whether a region had places for the last search: its rows have addresses; an area's alone have none. */
+    @Volatile
+    private var regionAnswered = false
+
+    override val hasAddresses: Boolean get() = regionAnswered
 
     override fun detailsOf(osm: OsmId): KeptDetails? {
         val region = regions.detailsOf(osm)
@@ -222,7 +259,10 @@ class OfflineSources(
         osm: OsmId?,
         point: GeoPoint,
         name: String?,
-    ): String? = if (regions.covers(point)) regions.localityOf(osm, point, name) else areaLocalities.localityOf(osm, point, name)
+    ): String? {
+        val located = regions.located(point, name) ?: return areaLocalities.localityOf(osm, point, name)
+        return located.name
+    }
 
     private companion object {
         /** As the pieces of one street in an area's index: nearer than this, two streets of one name are one. */

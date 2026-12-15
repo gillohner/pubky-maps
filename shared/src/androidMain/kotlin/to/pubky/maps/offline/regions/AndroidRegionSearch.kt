@@ -1,42 +1,58 @@
 package to.pubky.maps.offline.regions
 
+import android.database.DatabaseErrorHandler
 import android.database.sqlite.SQLiteCursor
 import android.database.sqlite.SQLiteDatabase
 import android.util.Log
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.launch
 import okio.Path
 
 private const val TAG = "PubkyMapsRegionSearch"
 
 /**
- * The search files of the regions on the phone ([downloads]), read with Android's SQLite. [log]
- * (debug builds) writes how long each search of the regions took and how many places it found, never
- * its text: the emulator test reads the times.
+ * The search files of the regions on the phone ([downloads]), read with Android's SQLite. The file
+ * of a region that is deleted or updated is closed as that happens ([scope] follows the regions).
+ * [log] (debug builds) writes how long each search of the regions took and how many places it
+ * found, never its text: the emulator test reads the times.
  */
 fun androidRegionSearch(
     downloads: RegionDownloads,
+    scope: CoroutineScope,
     log: Boolean,
-): RegionSearch =
-    RegionSearch(
-        phone = downloads.state,
-        pathOf = downloads::pathOf,
-        open = ::AndroidSqliteReader,
-        lock =
-            object : Lock {
-                override fun <T> withLock(block: () -> T): T = synchronized(this, block)
-            },
-        searched = if (log) ({ millis, places -> Log.d(TAG, "searched the regions in $millis ms: $places places") }) else null,
-    )
+): RegionSearch {
+    val search =
+        RegionSearch(
+            phone = downloads.state,
+            pathOf = downloads::pathOf,
+            open = ::AndroidSqliteReader,
+            lock =
+                object : Lock {
+                    override fun <T> withLock(block: () -> T): T = synchronized(this, block)
+                },
+            searched = if (log) ({ millis, places -> Log.d(TAG, "searched the regions in $millis ms: $places places") }) else null,
+        )
+    scope.launch { downloads.state.collect { search.closeGone() } }
+    return search
+}
 
 /**
  * An SQLite file opened read-only: Android then neither changes its journal mode nor writes its
- * locale table into it, so a downloaded file keeps the bytes its SHA-256 was checked for. Android's
- * database object lets any thread ask.
+ * locale table into it, so a downloaded file keeps the bytes its SHA-256 was checked for. A file
+ * SQLite finds damaged is left where it is: Android's own handler would delete it, and a region's
+ * file is the downloads' to replace. Android's database object lets any thread ask.
  */
-internal class AndroidSqliteReader(
+class AndroidSqliteReader(
     path: Path,
 ) : SqliteReader {
     private val db: SQLiteDatabase =
-        SQLiteDatabase.openDatabase(path.toString(), null, SQLiteDatabase.OPEN_READONLY or SQLiteDatabase.NO_LOCALIZED_COLLATORS)
+        SQLiteDatabase.openDatabase(
+            path.toString(),
+            null,
+            SQLiteDatabase.OPEN_READONLY or SQLiteDatabase.NO_LOCALIZED_COLLATORS,
+            // Android's default deletes a database it finds damaged.
+            DatabaseErrorHandler { },
+        )
 
     override fun <T> query(
         sql: String,

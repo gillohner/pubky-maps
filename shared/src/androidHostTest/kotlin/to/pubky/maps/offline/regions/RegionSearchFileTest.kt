@@ -141,7 +141,9 @@ class RegionSearchFileTest {
     @Test
     fun aHouseIsFoundByItsStreetAndNumber() {
         val found = houses("bahnhofstrasse", "12")
-        assertEquals(listOf(node(10), node(34)), found.map { it.osm }, "the nearest first")
+        // The nearest first. The first is the café's address and no element of its own: the café is
+        // listed under its name, and a house's row must not open the café's page.
+        assertEquals(listOf(null, node(34)), found.map { it.osm })
         val house = found.first()
         assertEquals("Bahnhofstrasse 12", house.name)
         assertEquals("8999 Seldwyla", house.address)
@@ -159,7 +161,10 @@ class RegionSearchFileTest {
     fun aTownOrPostcodeNarrowsTheHouses() {
         assertEquals(listOf(node(34)), houses("bahnhofstrasse", "12", "unterwil").map { it.osm })
         assertEquals(listOf(node(34)), houses("8998", "bahnhofstrasse", "12").map { it.osm }, "a postcode is no house number here")
-        assertEquals(listOf(node(10)), houses("bahnhofstrasse", "12", "altstadt").map { it.osm }, "the district the labels give")
+        assertEquals(listOf("8999 Seldwyla"), houses("bahnhofstrasse", "12", "altstadt").map { it.address }, "the district the labels give")
+        // "Hinterwil" is a hamlet and, in addresses, a street of its own: either word may be the street.
+        assertEquals(listOf(node(34)), houses("bahnhofstrasse", "12", "hinterwil").map { it.osm })
+        assertEquals(listOf(node(34)), houses("hinterwil", "bahnhofstrasse", "12").map { it.osm })
         assertEquals(emptyList(), houses("bahnhofstrasse", "12", "oberdorf").map { it.osm })
     }
 
@@ -168,12 +173,29 @@ class RegionSearchFileTest {
         assertEquals(listOf(node(31)), houses("bahnhofstrasse", "12a").map { it.osm })
         assertEquals(listOf(node(30)), houses("bahnhofstrasse", "10").map { it.osm })
         assertEquals(listOf(way(130)), houses("kirchgasse", "5").map { it.osm }, "the building before its entrance")
-        assertEquals(listOf(way(100)), houses("kirchgasse", "3").map { it.osm }, "a named place's address")
+        assertEquals(listOf("Kirchgasse 3"), houses("kirchgasse", "3").map { it.name }, "a named place's address")
+        assertEquals(listOf(null), houses("kirchgasse", "3").map { it.osm })
         assertEquals(listOf("Kirchgasse 7"), houses("kirch", "7").map { it.name })
         assertEquals(listOf(node(33)), houses("kirchgasse", "9").map { it.osm }, "one of several numbers of an element")
         assertEquals("Seldwyla", houses("kirchgasse", "9").single().address)
         assertEquals(listOf(node(35)), houses("hinterwil", "2").map { it.osm }, "a place in the street's stead")
         assertNull(houses("hinterwil", "2").single().address)
+    }
+
+    @Test
+    fun aNumberIsFoundAsItIsTyped() {
+        // "12 A" in OpenStreetMap is 12a in the file; typed either way.
+        assertEquals(listOf(node(31)), houses("bahnhofstrasse", "12a").map { it.osm })
+        // Typed apart, "12 a" is 12a first; it is also number 12 in a district that starts with "a".
+        assertEquals(node(31), houses("bahnhofstrasse", "12", "a").first().osm)
+        assertEquals(listOf("Bahnhofstrasse 12a", "Bahnhofstrasse 12"), houses("bahnhofstrasse", "12", "a").map { it.name })
+        // A dot or a dash in a number is typed, and read by search, as a break between two words.
+        assertEquals(listOf("Kirchgasse 11.1"), houses("kirchgasse", "11", "1").map { it.name })
+        assertEquals(listOf("Kirchgasse 4-6"), houses("kirchgasse", "4", "6").map { it.name })
+        assertEquals(listOf(node(39)), houses("4", "6", "kirchgasse").map { it.osm })
+        assertEquals(emptyList(), houses("kirchgasse", "11"), "a part of a number is not the number")
+        assertEquals(emptyList(), houses("kirchgasse", "4"))
+        assertEquals(emptyList(), houses("11", "1"), "a number alone names no street")
     }
 
     @Test
@@ -210,11 +232,12 @@ class RegionSearchFileTest {
 
     @Test
     fun theDistrictAndTownOfAPoint() {
-        assertEquals("Altstadt, Seldwyla", file.localityOf(GeoPoint(47.0013, 8.0011), "Some pin"))
-        assertEquals("Altstadt, Seldwyla", file.localityOf(GeoPoint(47.0013, 8.0011), null))
-        assertEquals("Hinterwil, Unterwil", file.localityOf(GeoPoint(47.0002, 8.0801), null))
-        assertNull(file.localityOf(GeoPoint(47.0, 8.0), "Seldwyla"), "the town's own page")
-        assertEquals("Seldwyla", file.localityOf(GeoPoint(47.001, 8.001), "Altstadt"), "a district's page names its town")
+        assertEquals("Altstadt, Seldwyla", file.localityOf(GeoPoint(47.0013, 8.0011), "Some pin")?.name)
+        assertEquals("Altstadt, Seldwyla", file.localityOf(GeoPoint(47.0013, 8.0011), null)?.name)
+        assertEquals("Hinterwil, Unterwil", file.localityOf(GeoPoint(47.0002, 8.0801), null)?.name)
+        val town = file.localityOf(GeoPoint(47.0, 8.0), "Seldwyla")
+        assertTrue(town != null && town.name == null, "the town's own page: the region answers, with no district and town")
+        assertEquals("Seldwyla", file.localityOf(GeoPoint(47.001, 8.001), "Altstadt")?.name, "a district's page names its town")
         assertNull(file.localityOf(GeoPoint(47.035, 8.07), null), "no place of the region within 500 m: outside its data")
         assertNull(file.localityOf(GeoPoint(46.0, 7.0), null), "far outside the region")
         assertTrue(file.covers(GeoPoint(47.0, 8.0)))

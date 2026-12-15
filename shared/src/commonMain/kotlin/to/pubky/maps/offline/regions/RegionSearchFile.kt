@@ -46,6 +46,11 @@ class RegionSearchFormatException(
     message: String,
 ) : Exception(message)
 
+/** What a region says of where a point lies: its district and town, or that no label of the region reaches it ([name] null). */
+internal class Located(
+    val name: String?,
+)
+
 /** A house of a street: what a search for "Bahnhofstrasse 12" finds. */
 internal data class House(
     val number: String,
@@ -168,7 +173,13 @@ internal class RegionSearchFile private constructor(
         view: GeoBox,
         at: GeoPoint,
         limit: Long,
-    ): List<OfflinePlace> = byWords(termsFrom(word), kindsFor(word), view, at, limit, labelsFirst = false)
+    ): List<OfflinePlace> =
+        if (countFrom(word) > THROUGH_WORDS) {
+            // The same places, read through the view's cells: a word this common is in more places than the view holds.
+            inBox(view, termsFrom(word), kindsFor(word), at, limit, labels = true)
+        } else {
+            byWords(termsFrom(word), kindsFor(word), view, at, limit, labelsFirst = false)
+        }
 
     override fun exact(
         word: String,
@@ -212,10 +223,15 @@ internal class RegionSearchFile private constructor(
         limit: Long,
     ): List<OfflinePlace> = inBox(box, term(word)?.let { it..it }, kindsFor(word, whole = true), at, limit, labels = false)
 
-    override fun countIn(box: GeoBox): Long {
-        val cells = Cells.of(box, this) ?: return 0
-        return db.query("$BAND SELECT COALESCE(SUM(c.places), 0) FROM $BAND_CELLS", cells.args) { it.long(0) }.firstOrNull() ?: 0
-    }
+    override fun countIn(box: GeoBox): Long = Cells.of(box, this)?.let(::held)?.first ?: 0
+
+    /** How many places the grid cells [cells] hold, and how many of the cells hold any. */
+    private fun held(cells: Cells): Pair<Long, Long> =
+        db
+            .query("$BAND SELECT COALESCE(SUM(c.places), 0), COUNT(*) FROM $BAND_CELLS", cells.args) {
+                (it.long(0) ?: 0) to
+                    (it.long(1) ?: 0)
+            }.firstOrNull() ?: (0L to 0L)
 
     /**
      * The [limit] places nearest [at] with a word of [terms] or of a kind of [ofKinds], in [view] when
@@ -271,7 +287,13 @@ internal class RegionSearchFile private constructor(
 
     /**
      * The [limit] places nearest [at] in [box] with a word of [terms] or of a kind of [ofKinds], read
-     * through the places of the box's grid cells; without the town and district labels unless [labels].
+     * through the box's grid cells; without the town and district labels unless [labels].
+     *
+     * The places with a word are read through the words of the cells' places (`place_word`, two
+     * numbers a row), so a place's own row is read only when it has the word. The places of a kind
+     * are read through the index of kinds, a look-up for each cell and kind, unless that is more
+     * look-ups than the cells have places ("shop" names four hundred kinds): then the cells' places
+     * are read and their kind compared.
      */
     private fun inBox(
         box: GeoBox,
@@ -283,20 +305,34 @@ internal class RegionSearchFile private constructor(
     ): List<OfflinePlace> {
         if (terms == null && ofKinds.isEmpty()) return emptyList()
         val cells = Cells.of(box, this) ?: return emptyList()
-        val matches =
-            listOfNotNull(
-                terms?.let { "EXISTS (SELECT 1 FROM place_word x WHERE x.place = p.id AND x.term BETWEEN ${it.first} AND ${it.last})" },
-                ofKinds.takeIf { it.isNotEmpty() }?.let { "p.kind IN (${it.joinToString(",")})" },
-            ).joinToString(" OR ")
+        val near = Near(at)
         val noLabels = if (labels || labelKinds.isEmpty()) "" else " AND p.kind NOT IN (${labelKinds.joinToString(",")})"
-        return places(
-            db.query(
-                "$BAND SELECT $COLUMNS FROM $BAND_CELLS CROSS JOIN place p ON p.id BETWEEN c.first AND c.first + c.places - 1 " +
-                    "WHERE p.lat BETWEEN ? AND ? AND p.lon BETWEEN ? AND ? AND ($matches)$noLabels ORDER BY $NEAR LIMIT ?",
-                cells.args + viewArgs(box) + Near(at).args + limit,
-                ::row,
-            ),
-        )
+        val where = "WHERE p.lat BETWEEN ? AND ? AND p.lon BETWEEN ? AND ?$noLabels ORDER BY $NEAR LIMIT ?"
+        val args = cells.args + viewArgs(box) + near.args + limit
+        val found = ArrayList<Row>()
+        if (terms != null) {
+            found +=
+                db.query(
+                    "$BAND SELECT DISTINCT $COLUMNS FROM $BAND_CELLS " +
+                        "CROSS JOIN place_word x ON x.place BETWEEN c.first AND c.first + c.places - 1 " +
+                        "AND x.term BETWEEN ${terms.first} AND ${terms.last} CROSS JOIN place p ON p.id = x.place $where",
+                    args,
+                    ::row,
+                )
+        }
+        if (ofKinds.isNotEmpty()) {
+            val (places, withPlaces) = held(cells)
+            // "+" keeps SQLite from the index of kinds: it then reads the cells' places in their order.
+            val kind = if (ofKinds.size * withPlaces <= places) "p.kind" else "+p.kind"
+            found +=
+                db.query(
+                    "$BAND SELECT $COLUMNS FROM $BAND_CELLS CROSS JOIN place p ON $kind IN (${ofKinds.joinToString(",")}) " +
+                        "AND p.id BETWEEN c.first AND c.first + c.places - 1 $where",
+                    args,
+                    ::row,
+                )
+        }
+        return places(found.distinctBy { it.id }.sortedBy(near::of).take(limit.toInt()))
     }
 
     /** The grid cells a box touches, cut to the file's own box: rows from the south pole, columns from 180 degrees west. */
@@ -419,8 +455,8 @@ internal class RegionSearchFile private constructor(
         at: GeoPoint,
         limit: Int,
     ): List<OfflinePlace> {
-        val numbers = words.filter { it.first().isDigit() }.takeLast(MAX_NUMBER_WORDS)
-        if (numbers.isEmpty() || words.size < 2) return emptyList()
+        val numbers = numbersIn(words)
+        if (numbers.isEmpty()) return emptyList()
         val lat = e7(at.lat)
         val lon = e7(at.lon)
 
@@ -432,14 +468,16 @@ internal class RegionSearchFile private constructor(
             val distance = (house.lat - lat).toDouble() * (house.lat - lat) + (house.lon - lon).toDouble() * (house.lon - lon)
         }
         val found = ArrayList<Found>()
-        for (number in numbers) {
-            val others = words - number
+        for ((number, others) in numbers) {
             for ((street, name) in streetsNamed(others)) {
                 val streetWords = normalizeForMatch(name).split(' ')
                 // What the street's name does not have must be where the house is: its town, its postcode.
                 val elsewhere = others.filterNot { word -> streetWords.any { it.startsWith(word) } }
                 if (elsewhere.size == others.size) continue
-                housesOf(street).filter { it.number == number }.mapTo(found) { Found(name, it, elsewhere) }
+                // A number is compared as search compares text: "11.1" and "4-6" are typed as two words.
+                housesOf(street)
+                    .filter { normalizeForMatch(it.number).let { n -> n == number || n == number.replace(" ", "") } }
+                    .mapTo(found) { Found(name, it, elsewhere) }
             }
         }
         val areas = names("area", found.map { it.house.area })
@@ -471,11 +509,40 @@ internal class RegionSearchFile private constructor(
     }
 
     /**
-     * The address streets with a word that starts with one of [words], read through the one of
-     * [words] that the fewest streets have; at most [MAX_STREETS].
+     * What of [words] may be a house number, each with the words left beside it: a word that starts
+     * with a digit ("12", "12a"), alone and with the one or two short words after it ("11 1" for
+     * 11.1, "4 6" for 4-6, "12 a"); of several such words the last [MAX_NUMBER_WORDS] ("8400
+     * Bahnhofstrasse 12": the postcode and the number). Nothing when no word is left beside it.
+     */
+    private fun numbersIn(words: List<String>): List<Pair<String, List<String>>> {
+        val starts = words.indices.filter { words[it].first().isDigit() }.takeLast(MAX_NUMBER_WORDS)
+        return starts
+            .flatMap { start ->
+                (1..MAX_NUMBER_PARTS).mapNotNull { parts ->
+                    val end = start + parts
+                    if (end > words.size) return@mapNotNull null
+                    val more = words.subList(start + 1, end)
+                    if (more.any {
+                            it.length > MAX_NUMBER_PART_LETTERS || !(it.first().isDigit() || it.length == 1)
+                        }
+                    ) {
+                        return@mapNotNull null
+                    }
+                    val others = words.subList(0, start) + words.subList(end, words.size)
+                    if (others.isEmpty()) null else words.subList(start, end).joinToString(" ") to others
+                }
+            }.distinct()
+    }
+
+    /**
+     * The address streets with a word that starts with one of [words], at most [MAX_STREETS]. Any of
+     * the words may be the street and the others its town, so each is looked up, the rarest first;
+     * a word that starts a word of more than [MAX_STREETS_A_WORD] streets ("rue", "de") is looked up
+     * only when no word is rarer. The streets a rarer word names come first: "Rue de Berne" before
+     * the thousands of "Rue de ...".
      */
     private fun streetsNamed(words: List<String>): List<Pair<Long, String>> {
-        val rarest =
+        val counted =
             words
                 .mapNotNull { word ->
                     val streets =
@@ -484,14 +551,29 @@ internal class RegionSearchFile private constructor(
                                 it.long(0)
                             }.firstOrNull() ?: 0
                     if (streets > 0) word to streets else null
-                }.minByOrNull { it.second }
-                ?.first ?: return emptyList()
-        val terms = termsFrom(rarest) ?: return emptyList()
-        return db.query(
-            "SELECT DISTINCT s.id, s.name FROM street_word w CROSS JOIN street s ON s.id = w.street " +
-                "WHERE w.term BETWEEN ? AND ? ORDER BY s.id LIMIT ?",
-            listOf(terms.first, terms.last, MAX_STREETS),
-        ) { (it.long(0) ?: 0) to it.text(1).orEmpty() }
+                }.sortedBy { it.second }
+        val weight = HashMap<Long, Double>()
+        for ((index, entry) in counted.withIndex()) {
+            val (word, streets) = entry
+            if (index > 0 && streets > MAX_STREETS_A_WORD) break
+            val terms = termsFrom(word) ?: continue
+            db
+                .query(
+                    "SELECT DISTINCT street FROM street_word WHERE term BETWEEN ? AND ? ORDER BY street LIMIT ?",
+                    listOf(terms.first, terms.last, MAX_STREETS_A_WORD),
+                ) { it.long(0) ?: 0 }
+                .forEach { weight[it] = (weight[it] ?: 0.0) + 1.0 / streets }
+        }
+        val best =
+            weight.entries
+                .sortedWith(
+                    compareByDescending<Map.Entry<Long, Double>> {
+                        it.value
+                    }.thenBy { it.key },
+                ).take(MAX_STREETS)
+                .map { it.key }
+        val names = names("street", best)
+        return best.mapNotNull { street -> names[street]?.let { street to it } }
     }
 
     /** Every house of the address street [street], unpacked. */
@@ -522,13 +604,15 @@ internal class RegionSearchFile private constructor(
 
     /**
      * The district and town of a place named [name] at [point] by the region's place labels
-     * ([Localities.named]), when the file has a place within [NEAR_METERS] of it: a point farther
-     * from every place lies outside the region. Null when no label reaches it.
+     * ([Localities.named]): [Located] with null when no label reaches it. Null itself when the file
+     * has no place within [NEAR_METERS] of the point: a point farther from every place lies outside
+     * the region's data (the box of a country reaches far over its neighbours), and another source
+     * may know it.
      */
     fun localityOf(
         point: GeoPoint,
         name: String?,
-    ): String? {
+    ): Located? {
         if (!covers(point)) return null
         val lat = NEAR_METERS / METERS_PER_DEGREE
         val lon = lat / cos(point.lat * PI / 180).coerceAtLeast(0.01)
@@ -537,7 +621,7 @@ internal class RegionSearchFile private constructor(
         ) {
             return null
         }
-        return localities.named(name, point.lat, point.lon)
+        return Located(localities.named(name, point.lat, point.lon))
     }
 
     companion object {
@@ -578,9 +662,20 @@ internal class RegionSearchFile private constructor(
         private const val NEAR_METERS = 500.0
         private const val METERS_PER_DEGREE = 111_320.0
 
-        /** Streets read for one address search, and number words tried ("8400 ... 12": the last two). */
-        private const val MAX_STREETS = 200L
+        /**
+         * Streets whose houses are read for one address search, streets looked up for one of its
+         * words, and number words tried ("8400 ... 12": the last two).
+         */
+        private const val MAX_STREETS = 100
+        private const val MAX_STREETS_A_WORD = 2_000L
         private const val MAX_NUMBER_WORDS = 2
+
+        /** The words a house number is typed as at most ("11 1 a"), and the letters of each after the first. */
+        private const val MAX_NUMBER_PARTS = 3
+        private const val MAX_NUMBER_PART_LETTERS = 4
+
+        /** A word in more places than this is read through the cells of a view, not through the words. */
+        private const val THROUGH_WORDS = 5_000L
 
         private val FACTS = MapSerializer(String.serializer(), String.serializer())
 
@@ -652,7 +747,7 @@ internal class RegionSearchFile private constructor(
         /**
          * The houses of one row of the file's `address` table, of grid cell [cell]: for each, the
          * length and the UTF-8 bytes of its number, its latitude and longitude as distances from the
-         * cell's south-west corner, its element's id times 4 plus its type, and the row of its
+         * cell's south-west corner, its element's id times 4 plus its type (0 for none), and the row of its
          * postcode and town (0 for none), every number a varint (7 bits a byte, the lowest first,
          * the high bit set on every byte but the last). A row cut short gives the houses before the cut.
          */
@@ -686,7 +781,7 @@ internal class RegionSearchFile private constructor(
                 val lon = varint() ?: break
                 val element = varint() ?: break
                 val area = varint() ?: break
-                houses += House(number, south + lat, west + lon, osmOf(element % 4, element / 4), area)
+                houses += House(number, south + lat, west + lon, if (element == 0L) null else osmOf(element % 4, element / 4), area)
             }
             return houses
         }

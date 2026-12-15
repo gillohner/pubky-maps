@@ -113,16 +113,18 @@ internal class WordSearch(
         // "cafe uster": the other words, common ones too (but not one or two letters still being
         // typed), are looked up around the town or district as well, which can be farther than
         // the nearest few hundred cafés.
+        // A town is told by the words of its name alone: its names in other languages are words it is
+        // found by, not words the query must have.
         val town =
             nearCentre
                 .filter { it.key == "place" && Localities.names(it.value) }
-                .filter { wordsOf(it.copy(category = null)).let { own -> own.size < words.size && words.containsAll(own) } }
+                .filter { nameWordsOf(it).let { own -> own.size < words.size && words.containsAll(own) } }
                 .minByOrNull { distanceMeters(it.point, centre) }
         val aroundTown = words.filter { it in asked || it.length >= MIN_COMMON_LETTERS }
         val nearTown =
             town
                 ?.let { t ->
-                    (aroundTown - wordsOf(t.copy(category = null))).flatMap { named(it, t.point, counts.getValue(it)) }
+                    (aroundTown - nameWordsOf(t)).flatMap { named(it, t.point, counts.getValue(it)) }
                 }.orEmpty()
         val found = (nearCentre + nearTown + inView).distinct().sortedBy { distanceMeters(it.point, centre) }
         val matching =
@@ -237,8 +239,9 @@ internal class WordSearch(
      * queries measure distances), or everywhere for null, through the word's index, which reads
      * all [count]. A common word's nearest places mostly lie close by, and a box around [at] reads
      * only the places in it: the box grows until its nearest [CANDIDATES] lie within its circle, so
-     * that no place outside is nearer. It reads everywhere instead when the box would hold as many
-     * places as [count], when the first circle has none of the word's places, or after [BOX_STEPS].
+     * that no place outside is nearer (by as much as it can at a step while a circle has none of the
+     * word's places: in the mountains the next street is kilometres away). It reads everywhere instead
+     * when the box would hold as many places as [count], or after [BOX_STEPS].
      * [within] cuts each box to it, and null then reads all of it: once a box holds all of it, what
      * the box holds is the answer.
      */
@@ -258,10 +261,10 @@ internal class WordSearch(
             if (within != null && around.holds(within)) return found
             val inCircle = found.count { squared(it.point.lat - at.lat) + squared(it.point.lon - at.lon) <= half * half }
             if (inCircle >= CANDIDATES) return found
-            // None near: nothing says they are closer than elsewhere ("1" in house numbers of another town).
-            if (inCircle == 0) return find(null)
-            // A box with the places of the word as dense as this circle has them holds the nearest.
-            half *= (sqrt(CANDIDATES.toDouble() / inCircle) * SPARE).coerceIn(MIN_GROWTH, MAX_GROWTH)
+            // A box with the places of the word as dense as this circle has them holds the nearest;
+            // with none in the circle, the largest step. Reading every place of a word that a whole
+            // country has a hundred thousand times costs far more than a few larger boxes.
+            half *= if (inCircle == 0) MAX_GROWTH else (sqrt(CANDIDATES.toDouble() / inCircle) * SPARE).coerceIn(MIN_GROWTH, MAX_GROWTH)
         }
         return find(null)
     }

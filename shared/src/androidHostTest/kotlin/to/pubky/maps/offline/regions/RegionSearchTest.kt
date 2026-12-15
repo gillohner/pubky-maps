@@ -101,8 +101,8 @@ class RegionSearchTest {
         assertNull(search("stubli"), "a region of a build without search files")
         assertNull(regions.detailsOf(node(10)))
         assertNull(regions.localityOf(null, GeoPoint(47.0013, 8.0011), null))
+        assertNull(regions.located(GeoPoint(47.0013, 8.0011), null))
         assertFalse(regions.hasAddresses)
-        assertFalse(regions.covers(GeoPoint(47.0, 8.0)))
         assertEquals(emptyList(), readers)
         assertEquals(emptyList(), took)
     }
@@ -118,7 +118,6 @@ class RegionSearchTest {
         assertEquals(1_700_000_000_000, details?.fetchedAt, "the details are as old as the region's map data")
         assertNull(regions.detailsOf(node(999)))
         assertEquals("Altstadt, Seldwyla", regions.localityOf(null, GeoPoint(47.0013, 8.0011), null))
-        assertTrue(regions.covers(GeoPoint(47.0, 8.0)))
         assertEquals(1, readers.size, "the file is opened once and kept open")
         assertEquals(emptyList(), search("  "))
         assertEquals(listOf(2), took.map { it.second }, "each search of the regions is timed, with what it found")
@@ -140,8 +139,10 @@ class RegionSearchTest {
         // The street alone lists the street, a number alone nothing.
         assertEquals(listOf("Bahnhofstrasse", "Bahnhofstrasse"), search("bahnhofstrasse")?.map { it.name })
         assertEquals(emptyList(), search("12"))
-        // A house and the place at its element are one row: the house, which is what was typed.
+        // The address of a named place (the restaurant) is a house of its own, with no element: the
+        // restaurant is found by its name.
         assertEquals(listOf("Kirchgasse 3"), search("kirchgasse 3")?.map { it.name })
+        assertEquals(listOf(null), search("kirchgasse 3")?.map { it.osm })
     }
 
     @Test
@@ -152,6 +153,23 @@ class RegionSearchTest {
         assertNull(search("stubli"))
         assertTrue(readers.single().closed)
         assertFalse(regions.hasAddresses)
+    }
+
+    @Test
+    fun aDeletedRegionsFileIsClosedWithoutWaitingForASearch() {
+        phone.value = RegionsState(loaded = true, installed = listOf(region("seldwyla"), region("other")))
+        assertEquals(2, search("stubli")?.size)
+        regions.closeGone()
+        assertEquals(listOf(false, false), readers.map { it.closed }, "nothing left: nothing is closed")
+        val deleted =
+            phone.value.installed
+                .last()
+                .id
+        phone.value = RegionsState(loaded = true, installed = phone.value.installed.dropLast(1))
+        regions.closeGone()
+        assertEquals(1, readers.count { it.closed }, "the file of $deleted, and only it")
+        assertEquals(2, readers.size, "closing opens nothing")
+        assertEquals(2, search("stubli")?.size)
     }
 
     @Test
@@ -205,6 +223,21 @@ class RegionSearchTest {
         phone.value = RegionsState(loaded = true, installed = listOf(region("card"), region("seldwyla")))
         assertEquals(2, search("stubli")?.size)
         assertEquals(1, readers.size)
+        // The card is back in the phone: its region answers again, without a restart.
+        out.clear()
+        assertEquals(2, search("stubli")?.size)
+        assertEquals(2, readers.size)
+    }
+
+    @Test
+    fun aRegionWhoseOnlyFileIsOutIsTriedAgainAtTheNextQuestion() {
+        out += "card.search.db"
+        phone.value = RegionsState(loaded = true, installed = listOf(region("card")))
+        assertNull(search("stubli"))
+        assertNull(regions.detailsOf(node(10)))
+        out.clear()
+        assertEquals(2, search("stubli")?.size)
+        assertEquals(1_000, regions.detailsOf(node(10))?.fetchedAt)
     }
 
     @Test
@@ -237,7 +270,7 @@ class RegionSearchTest {
         val area = listOf(OfflinePlace("Stübli", node(10), "amenity", "cafe", "Café", GeoPoint(47.0012, 8.0012)))
         areaPlaces = area
         assertSame(area, both("stubli"))
-        assertFalse(sources.hasAddresses)
+        assertFalse(sources.hasAddresses, "an area's rows have no addresses")
         areaDetails = KeptDetails(mapOf("phone" to "1"), fetchedAt = 5)
         assertEquals(areaDetails, sources.detailsOf(node(10)))
         assertEquals("From the area's labels", sources.localityOf(null, GeoPoint(47.0013, 8.0011), null))
@@ -248,6 +281,18 @@ class RegionSearchTest {
         phone.value = RegionsState(loaded = true, installed = listOf(region("seldwyla")))
         assertEquals(listOf(node(10), node(19)), both("stubli")?.map { it.osm })
         assertTrue(sources.hasAddresses)
+    }
+
+    @Test
+    fun theAddressesNoteFollowsWhoAnsweredTheSearch() {
+        phone.value = RegionsState(loaded = true, installed = listOf(region("seldwyla")))
+        areaPlaces =
+            listOf(OfflinePlace("Berliner Dom", node(900), "amenity", "place_of_worship", "Place of worship", GeoPoint(52.519, 13.401)))
+        assertEquals(listOf(node(10), node(19), node(900)), both("stubli")?.map { it.osm }, "the region's cafés and what the area hands in")
+        assertTrue(sources.hasAddresses)
+        // A search only the custom area answers: its rows have no street addresses, whatever regions are open.
+        assertEquals(listOf(node(900)), both("xyzzy")?.map { it.osm })
+        assertFalse(sources.hasAddresses)
     }
 
     @Test
@@ -316,5 +361,8 @@ class RegionSearchTest {
             "the region's answer also when it is none: a town's own page",
         )
         assertEquals("From the area's labels", sources.localityOf(null, GeoPoint(47.3, 8.5), null))
+        // Inside the box of the region's places, but with none of them within 500 m: a neighbour
+        // country under a country's box. The custom area there names its own.
+        assertEquals("From the area's labels", sources.localityOf(null, GeoPoint(47.035, 8.07), null))
     }
 }

@@ -238,6 +238,9 @@ internal fun wordsOf(place: OfflinePlace): Set<String> =
     ).filter { it.isNotEmpty() }
         .toSet()
 
+/** The words of a place's name alone. */
+internal fun nameWordsOf(place: OfflinePlace): Set<String> = normalizeForMatch(place.name).split(' ').filter { it.isNotEmpty() }.toSet()
+
 /** The words of a place's locality ("Hottingen, Zürich"), which find it too: "bahnhofstrasse winterthur". */
 internal fun localityWords(locality: String?): Set<String> =
     normalizeForMatch(locality.orEmpty()).split(' ').filter { it.isNotEmpty() }.toSet()

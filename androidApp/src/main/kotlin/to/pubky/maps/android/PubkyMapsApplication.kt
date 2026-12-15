@@ -107,7 +107,7 @@ class PubkyMapsApplication : Application() {
      */
     private val offlineSources: OfflineSources by lazy {
         OfflineSources(
-            regions = androidRegionSearch(regions.downloads, log = BuildConfig.DEBUG),
+            regions = androidRegionSearch(regions.downloads, scope, log = BuildConfig.DEBUG),
             areas = offlinePlaces,
             areaDetails = offlineDetails,
             areaLocalities = offlinePlaces,

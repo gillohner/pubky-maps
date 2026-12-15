@@ -63,6 +63,12 @@ data class SearchResult(
      * when the view was not known, and then the results are one list.
      */
     val inView: Boolean? = null,
+    /**
+     * The words of the place's other names (its name in other languages, its short name), as
+     * [normalizeForMatch] writes them, when a downloaded region's search file gave them: "geneva
+     * genf" for Genève, which a search for "geneva" then matches as it would the name.
+     */
+    val otherWords: String? = null,
 ) {
     /** True when people referenced the place on Pubky (Pinakes knows it). */
     val onPubky: Boolean get() = pinakesRank != null
@@ -250,6 +256,7 @@ object SearchRanking {
                 ),
             prominence = prominenceOf(place.key, place.value),
             kind = placeKindOf(place.key, place.value, place.photonType),
+            otherWords = place.otherWords,
         )
 
     /** A Pinakes card with the category and kind the offline map gives its element. */
@@ -300,7 +307,7 @@ object SearchRanking {
         result: SearchResult,
     ): Double {
         val place = result.place
-        val text = textMatch(normalizedQuery, place.title, place.address ?: place.locality)
+        val text = maxOf(textMatch(normalizedQuery, place.title, place.address ?: place.locality), otherNameMatch(normalizedQuery, result))
         val near = place.point?.let { 1.0 / (1.0 + distanceMeters(area.centre, it) / area.proximityScaleMeters) } ?: 0.0
         val order = listOfNotNull(result.photonRank, result.pinakesRank).maxOfOrNull { 1.0 / (1.0 + it) } ?: 0.0
         val social =
@@ -310,6 +317,30 @@ object SearchRanking {
                 0.0
             }
         return (TEXT_WEIGHT * text + NEAR_WEIGHT * near + ORDER_WEIGHT * order) * result.prominence.factor + SOCIAL_WEIGHT * social
+    }
+
+    /**
+     * How well the query matches [result] by the words of its other names together with its name's:
+     * as [textMatch] grades whole words and starts of words of a name (0.8 and 0.7), 0 when it does
+     * not or the result has no other names.
+     */
+    private fun otherNameMatch(
+        normalizedQuery: String,
+        result: SearchResult,
+    ): Double {
+        val other =
+            result.otherWords
+                ?.split(' ')
+                ?.filter { it.isNotEmpty() }
+                .orEmpty()
+        if (other.isEmpty() || normalizedQuery.isEmpty()) return 0.0
+        val queryWords = normalizedQuery.split(' ')
+        val words = other + normalizeForMatch(result.place.title).split(' ')
+        return when {
+            queryWords.all { it in words } -> 0.8
+            queryWords.all { w -> words.any { it.startsWith(w) } } -> 0.7
+            else -> 0.0
+        }
     }
 
     /** How well [title] (and [address]) match the normalized query, 0.2 to 1. */
