@@ -44,7 +44,9 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.text.TextLayoutResult
 import com.github.takahirom.roborazzi.ExperimentalRoborazziApi
 import com.github.takahirom.roborazzi.captureScreenRoboImage
 import kotlinx.coroutines.CoroutineScope
@@ -432,8 +434,33 @@ class MapLayersTest {
         show()
         openLayers()
         for (layer in MapDetail.entries) detail(layer.title).assertExists()
-        compose.onNodeWithText("Try again").assertExists()
         captureScreenRoboImage("screenshots/map-layers-large-font-phone-light.png")
+        // No text of the panel is cut or ellipsized: each wraps to the lines it needs and every line fits its box.
+        val texts =
+            compose
+                .onAllNodes(inPanel and SemanticsMatcher.keyIsDefined(SemanticsActions.GetTextLayoutResult), useUnmergedTree = true)
+                .fetchSemanticsNodes()
+        assertTrue("only ${texts.size} texts in the panel", texts.size >= 12)
+        for (node in texts) {
+            val layouts = mutableListOf<TextLayoutResult>()
+            node.config[SemanticsActions.GetTextLayoutResult].action?.invoke(layouts)
+            val layout = layouts.single()
+            val text = layout.layoutInput.text
+            assertFalse("\"$text\" is cut at its bottom", layout.didOverflowHeight)
+            for (line in 0 until layout.lineCount) {
+                assertFalse("\"$text\" is ellipsized", layout.isLineEllipsized(line))
+                val width = layout.getLineRight(line) - layout.getLineLeft(line)
+                assertTrue("\"$text\" line $line is ${width}px in ${layout.size.width}px", width <= layout.size.width + 1f)
+            }
+        }
+        // The panel scrolls to its end: the last details and the line of layers it cannot reach.
+        compose.onNodeWithText("Can't reach the hiking layer").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("Try again").assertIsDisplayed()
+        detail("Hiking").assertIsDisplayed()
+        // Wholly in view: the line's bottom is above the screen's.
+        val line = compose.onNodeWithText("Can't reach the hiking layer").getUnclippedBoundsInRoot()
+        assertTrue(line.bottom <= compose.onRoot().getUnclippedBoundsInRoot().bottom)
+        captureScreenRoboImage("screenshots/map-layers-large-font-end-phone-light.png")
     }
 
     private fun handleActions(): List<String> =

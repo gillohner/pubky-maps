@@ -186,6 +186,19 @@ val TILE_LAYER_SERVICES: List<Service> =
 fun MapLayerChoice.tileServices(): Set<Service> =
     (listOfNotNull(shownType.service) + shownDetails.mapNotNull { it.service }).filter { it in TILE_LAYER_SERVICES }.toSet()
 
+/**
+ * The lists of the layers shown whose tiles are not on the map, which the Layers button does not
+ * count ([MapLayerChoice.notDrawn]): a tile list until it is [TileLayerState.Shown] (asked, or no
+ * server answered), and Panoramax while street-level photos are on without tiles ([streetPhotosDrawn]).
+ */
+fun notDrawnLists(
+    choice: MapLayerChoice,
+    tileStates: Map<Service, TileLayerState>,
+    streetPhotosDrawn: Boolean,
+): Set<Service> =
+    choice.tileServices().filter { tileStates[it] !is TileLayerState.Shown }.toSet() +
+        listOfNotNull(Service.Panoramax.takeIf { MapDetail.StreetPhotos in choice.shownDetails && !streetPhotosDrawn })
+
 /** The names of the layers shown whose servers did not answer, in the panel's order, for its one line. */
 fun unreachableLayers(
     choice: MapLayerChoice,
