@@ -133,12 +133,20 @@ scroll_to() {
     return 1
 }
 
+# Swipes the page down to its top.
+scroll_top() {
+    adb shell input swipe 540 800 540 2000 300
+    adb shell input swipe 540 800 540 2000 300
+    sleep 1
+}
+
 open_settings
 screenshot settings
 check_alive "settings"
 
-# Every settings page: Server lists and one list, What is stored online, Open in other apps.
-xy=$(wait_for "Server lists" 10) || fail "no Server lists row"
+# Every settings page: Server lists and one list, What is stored online, Open in other apps. Server
+# lists is in the Servers group, at the bottom edge of the first screen: scroll it up first.
+xy=$(scroll_to "Server lists") || fail "no Server lists row"
 tap_to "$xy" "Server lists" "Map style, light" 15 > /dev/null || fail "Server lists did not open"
 screenshot servers
 check_alive "servers"
@@ -157,6 +165,7 @@ adb shell input keyevent KEYCODE_BACK
 wait_for "Map style, dark" 15 > /dev/null || fail "back from the server list did not return to Server lists"
 adb shell input keyevent KEYCODE_BACK
 wait_for "What is stored online" 15 > /dev/null || fail "back from Server lists did not return to Settings"
+scroll_top
 visit "What is stored online" "Bookmarks" stored-online "Open in other apps"
 visit "Open in other apps" "Organic Maps" open-in "What is stored online"
 
@@ -174,9 +183,10 @@ theme_reads() {
 }
 
 # A setting survives a restart: pick Dark in Settings > Theme, restart the app, look again (the map
-# starts in its dark style), and go back to Same as the phone. The Theme row sits at the bottom edge
-# of the first screen, its summary under it (no text off screen is in a dump): scroll it up first.
-# The list keeps its place under the dialog.
+# starts in its dark style), and go back to Same as the phone. The Theme row is the Map group's first,
+# near the top: back at the top, it shows with its summary (no text off screen is in a dump). The
+# list keeps its place under the dialog.
+scroll_top
 xy=$(scroll_to "Theme") || fail "no Theme row"
 dump=$(dump_ui theme-before) || exit 1
 theme_reads "$dump" "Same as the phone" || fail "Theme is not Same as the phone by default"
