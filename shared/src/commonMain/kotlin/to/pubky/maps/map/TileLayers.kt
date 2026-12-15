@@ -20,6 +20,8 @@ import to.pubky.maps.config.Service
 import to.pubky.maps.search.SearchHttpException
 import to.pubky.maps.search.ServerFallback
 import to.pubky.maps.search.SourceAnswer
+import to.pubky.maps.status.ServiceHealth
+import to.pubky.maps.status.ServicePart
 import kotlin.time.Duration.Companion.seconds
 
 /** A tile address of a layer's list, with `{z}`, `{x}` and `{y}` filled in. */
@@ -76,12 +78,14 @@ class HttpTileProbe(
  * The tile layers of the Layers panel (a map type's tiles and the overlays), each from the first server
  * of its list that serves a tile. [show] asks the list once and keeps the answer while the list stays
  * the same, also while the layer is off; [hide] forgets only the state. MapLibre loads the tiles and
- * does not tell when one fails, so a server that answered keeps the layer while the app runs. Call it
- * on the main thread.
+ * does not tell when one fails, so a server that answered keeps the layer while the app runs. While a
+ * layer that is on has no server answering, [health] names [ServicePart.MapLayers] (the map's status
+ * line), until it is shown or switched off. Call it on the main thread.
  */
 class TileLayers(
     private val probe: TileProbe,
     private val scope: CoroutineScope,
+    private val health: ServiceHealth? = null,
 ) {
     private val mutableState = MutableStateFlow<Map<Service, TileLayerState>>(emptyMap())
 
@@ -121,6 +125,7 @@ class TileLayers(
         jobs.remove(service)?.cancel()
         asked.remove(service)
         mutableState.update { it - service }
+        reportHealth()
     }
 
     private fun ask(
@@ -153,7 +158,24 @@ class TileLayers(
     private fun set(
         service: Service,
         value: TileLayerState,
-    ) = mutableState.update { it + (service to value) }
+    ) {
+        mutableState.update { it + (service to value) }
+        reportHealth()
+    }
+
+    /** Whether this runner named the outage in [health], so it takes back only its own line. */
+    private var reportedOutage = false
+
+    private fun reportHealth() {
+        val outage = mutableState.value.values.any { it == TileLayerState.Unreachable }
+        if (outage && !reportedOutage) {
+            reportedOutage = true
+            health?.failed(ServicePart.MapLayers)
+        } else if (!outage && reportedOutage) {
+            reportedOutage = false
+            health?.recovered(ServicePart.MapLayers)
+        }
+    }
 }
 
 /** The lists whose layers [TileLayers] runs: street-level photos have their own ([to.pubky.maps.place.StreetPhotoLayer]). */

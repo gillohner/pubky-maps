@@ -78,6 +78,11 @@ data class MapLayerChoice(
     val details: Set<MapDetail>,
     /** A connection, and Offline mode off: every layer may ask its servers. */
     val usable: Boolean,
+    /**
+     * The server lists of the layers shown that have no tiles on the map yet: their servers are being
+     * asked, or none answered. The Layers button does not count them.
+     */
+    val notDrawn: Set<Service> = emptySet(),
 ) {
     /** The map type drawn. */
     val shownType: MapType get() = if (available(type)) type else MapType.Default
@@ -100,13 +105,15 @@ data class MapLayerChoice(
     /**
      * What the Layers button says to TalkBack, and whether its icon is tinted: the map type drawn if
      * not the default and each detail drawn that is off by default ("Terrain, Hiking on"); null when
-     * the map draws as it starts (also when what was added needs a connection the phone lacks).
+     * the map draws as it starts (also when what was added needs a connection the phone lacks, or its
+     * servers have not answered: see [notDrawn]).
      */
     val changedFromDefault: String?
         get() {
+            fun drawn(service: Service?) = service == null || service !in notDrawn
             val names =
-                listOfNotNull(shownType.takeIf { it != MapType.Default }?.title) +
-                    shownDetails.filter { !it.onByDefault }.map { it.title }
+                listOfNotNull(shownType.takeIf { it != MapType.Default && drawn(it.service) }?.title) +
+                    shownDetails.filter { !it.onByDefault && drawn(it.service) }.map { it.title }
             return names.takeIf { it.isNotEmpty() }?.joinToString(", ", postfix = " on")
         }
 }

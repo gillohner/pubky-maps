@@ -90,6 +90,10 @@ class MapLayerKindsTest {
         )
         // Turning off what is on by default adds nothing.
         assertNull(MapLayerChoice(MapType.Default, emptySet(), true).changedFromDefault)
+        // A layer whose tiles are not on the map yet (asked, or no server answered) is not counted.
+        val waiting = MapLayerChoice(MapType.Satellite, setOf(MapDetail.Hiking), usable = true, notDrawn = setOf(Service.Satellite))
+        assertEquals("Hiking on", waiting.changedFromDefault)
+        assertNull(waiting.copy(notDrawn = setOf(Service.Satellite, Service.Hiking)).changedFromDefault)
         // Without a connection the map draws as it starts: the button says nothing was added.
         assertNull(MapLayerChoice(MapType.Terrain, setOf(MapDetail.Hiking), usable = false).changedFromDefault)
     }

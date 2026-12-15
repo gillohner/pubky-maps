@@ -76,10 +76,10 @@ Android has not validated counts as a connection. `rememberConnected()` in `net/
 
 Built, an owner ask after the slices ([Map](../features/map.md#layers)). The Layers sheet is Google
 Maps' panel on the one-height sheet: **Offline mode**, then **Map type** (Default, Terrain,
-Satellite: three little maps drawn by the app, each a third of the width less 12, 1.3 wide for 1 high,
+Satellite: three little maps drawn by the app, each a third of the row less 12, 1.3 wide for 1 high,
 corner 12, the name under it in `labelLarge`) and **Map details** (a 56 square per layer, corner 16,
 its name under it in `labelMedium`, four to a row on a phone and fewer from a 76 dp tile times the
-font scale). Section titles are `titleMedium`. Every tile is a tap target of at least 48.
+font scale). Both rows are at most 384 wide, a phone's, so on a wide panel they line up at its start. Section titles are `titleMedium`. Every tile is a tap target of at least 48.
 
 | State | Look | Motion |
 | --- | --- | --- |
@@ -270,7 +270,7 @@ the list of missing parts with **Try again**, and the update chip
 line in [UI and UX](../decisions/ui-ux.md#redesign):
 
 - The chip names only the parts about the app at large (your homeserver, Pubky places, street-level
-  photos). Search, routing and departures fail where they are shown and are said only there, so
+  photos, and the map layers you chose: "Can't reach map layers"). Search, routing and departures fail where they are shown and are said only there, so
   "Search is offline" is no chip's text any more.
 - **Try again** asks each missing part's owner to ask its servers again; the list follows the parts
   as they answer.

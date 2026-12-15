@@ -7,7 +7,6 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.togetherWith
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -47,10 +46,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawOutline
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalDensity
@@ -158,7 +161,11 @@ private fun MapTypeRow(
     onPick: (MapType) -> Unit,
 ) {
     Row(
-        Modifier.fillMaxWidth().padding(horizontal = Space.xl).selectableGroup(),
+        Modifier
+            .padding(horizontal = Space.xl)
+            .widthIn(max = LAYER_ROWS_MAX_WIDTH)
+            .fillMaxWidth()
+            .selectableGroup(),
         horizontalArrangement = Arrangement.spacedBy(Space.md),
     ) {
         for (type in MapType.entries) {
@@ -168,8 +175,7 @@ private fun MapTypeRow(
                 picked = type == choice.type,
                 available = available,
                 onPick = { onPick(type) },
-                // A third of a phone's width; on a wide panel no larger than a thumbnail.
-                modifier = Modifier.weight(1f, fill = false).widthIn(max = MAP_TYPE_MAX_WIDTH).fillMaxWidth(),
+                modifier = Modifier.weight(1f),
             )
         }
     }
@@ -184,8 +190,18 @@ private fun MapTypeTile(
     modifier: Modifier = Modifier,
 ) {
     val colors = MaterialTheme.colorScheme
-    val ring by animateColorAsState(if (picked) colors.primary else colors.outlineVariant, Motion.effects(), label = "ring")
-    val ringWidth by animateDpAsState(if (picked) 2.dp else 1.dp, Motion.spatialFast(), label = "ringWidth")
+    // Read while drawing, so a pick's frame animates without composing the little map again.
+    val ring = animateColorAsState(if (picked) colors.primary else colors.outlineVariant, Motion.effects(), label = "ring")
+    val ringWidth = animateDpAsState(if (picked) 2.dp else 1.dp, Motion.spatialFast(), label = "ringWidth")
+    val shape = MaterialTheme.shapes.medium
+    val frame =
+        remember(ring, ringWidth, shape) {
+            Modifier.drawWithContent {
+                drawContent()
+                // Twice the width, half of it cut off by the clip: the frame lies inside the tile's edge.
+                drawOutline(shape.createOutline(size, layoutDirection, this), ring.value, style = Stroke(ringWidth.value.toPx() * 2))
+            }
+        }
     val label by animateColorAsState(if (picked) colors.primary else colors.onSurface, Motion.effects(), label = "label")
     Column(
         modifier
@@ -201,8 +217,8 @@ private fun MapTypeTile(
             Modifier
                 .fillMaxWidth()
                 .aspectRatio(PREVIEW_ASPECT)
-                .clip(MaterialTheme.shapes.medium)
-                .border(ringWidth, ring, MaterialTheme.shapes.medium),
+                .clip(shape)
+                .then(frame),
         )
         Text(
             type.title,
@@ -220,7 +236,7 @@ private fun DetailGrid(
     choice: MapLayerChoice,
     onChange: (MapDetail, Boolean) -> Unit,
 ) {
-    BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal = Space.xl)) {
+    BoxWithConstraints(Modifier.padding(horizontal = Space.xl).widthIn(max = LAYER_ROWS_MAX_WIDTH).fillMaxWidth()) {
         val fontScale = LocalDensity.current.fontScale
         val least = DETAIL_TILE_WIDTH * fontScale.coerceIn(1f, 2f)
         val columns = ((maxWidth + Space.md) / (least + Space.md)).toInt().coerceIn(2, 4)
@@ -346,41 +362,53 @@ private fun MapTypePreview(
     type: MapType,
     modifier: Modifier = Modifier,
 ) {
-    Canvas(modifier) {
-        val w = size.width
-        val h = size.height
-        when (type) {
-            MapType.Default -> {
-                drawRect(MapColors.PreviewLand)
-                drawOval(MapColors.PreviewPark, topLeft = Offset(w * 0.55f, h * 0.08f), size = Size(w * 0.38f, h * 0.36f))
-                val river =
-                    Path().apply {
-                        moveTo(0f, h * 0.72f)
-                        cubicTo(w * 0.3f, h * 0.55f, w * 0.55f, h * 0.95f, w, h * 0.78f)
-                    }
-                drawPath(river, MapColors.PreviewWater, style = Stroke(width = h * 0.12f))
-                drawLine(MapColors.PreviewRoad, Offset(w * 0.18f, 0f), Offset(w * 0.42f, h), strokeWidth = h * 0.06f)
-                drawLine(MapColors.PreviewRoad, Offset(0f, h * 0.32f), Offset(w, h * 0.5f), strokeWidth = h * 0.06f)
-                drawLine(MapColors.PreviewRoadMajor, Offset(w * 0.7f, 0f), Offset(w * 0.6f, h), strokeWidth = h * 0.08f)
-            }
+    // Drawn from a cache: the river's path is made once per size, not per frame.
+    Spacer(
+        modifier.drawWithCache {
+            val w = size.width
+            val h = size.height
+            val river =
+                Path().apply {
+                    moveTo(0f, h * 0.72f)
+                    cubicTo(w * 0.3f, h * 0.55f, w * 0.55f, h * 0.95f, w, h * 0.78f)
+                }
+            onDrawBehind { drawPreview(type, river) }
+        },
+    )
+}
 
-            MapType.Terrain -> {
-                drawRect(MapColors.PreviewHillLight)
-                drawOval(MapColors.PreviewHillMid, topLeft = Offset(-w * 0.1f, h * 0.35f), size = Size(w * 0.75f, h * 0.9f))
-                drawOval(MapColors.PreviewHillDark, topLeft = Offset(w * 0.08f, h * 0.55f), size = Size(w * 0.4f, h * 0.6f))
-                drawOval(MapColors.PreviewHillMid, topLeft = Offset(w * 0.5f, -h * 0.25f), size = Size(w * 0.6f, h * 0.75f))
-                drawOval(MapColors.PreviewHillDark, topLeft = Offset(w * 0.68f, -h * 0.1f), size = Size(w * 0.3f, h * 0.42f))
-                drawLine(MapColors.PreviewRoad, Offset(0f, h * 0.2f), Offset(w, h * 0.62f), strokeWidth = h * 0.05f)
-            }
+private fun DrawScope.drawPreview(
+    type: MapType,
+    river: Path,
+) {
+    val w = size.width
+    val h = size.height
+    when (type) {
+        MapType.Default -> {
+            drawRect(MapColors.PreviewLand)
+            drawOval(MapColors.PreviewPark, topLeft = Offset(w * 0.55f, h * 0.08f), size = Size(w * 0.38f, h * 0.36f))
+            drawPath(river, MapColors.PreviewWater, style = Stroke(width = h * 0.12f))
+            drawLine(MapColors.PreviewRoad, Offset(w * 0.18f, 0f), Offset(w * 0.42f, h), strokeWidth = h * 0.06f)
+            drawLine(MapColors.PreviewRoad, Offset(0f, h * 0.32f), Offset(w, h * 0.5f), strokeWidth = h * 0.06f)
+            drawLine(MapColors.PreviewRoadMajor, Offset(w * 0.7f, 0f), Offset(w * 0.6f, h), strokeWidth = h * 0.08f)
+        }
 
-            MapType.Satellite -> {
-                drawRect(MapColors.PreviewFieldDark)
-                drawRect(MapColors.PreviewFieldLight, topLeft = Offset(0f, 0f), size = Size(w * 0.45f, h * 0.4f))
-                drawRect(MapColors.PreviewBare, topLeft = Offset(w * 0.5f, h * 0.05f), size = Size(w * 0.5f, h * 0.3f))
-                drawOval(MapColors.PreviewForest, topLeft = Offset(w * 0.35f, h * 0.45f), size = Size(w * 0.7f, h * 0.7f))
-                drawRect(MapColors.PreviewFieldLight, topLeft = Offset(0f, h * 0.5f), size = Size(w * 0.3f, h * 0.5f))
-                drawLine(MapColors.PreviewHillLight, Offset(0f, h * 0.44f), Offset(w, h * 0.38f), strokeWidth = h * 0.04f)
-            }
+        MapType.Terrain -> {
+            drawRect(MapColors.PreviewHillLight)
+            drawOval(MapColors.PreviewHillMid, topLeft = Offset(-w * 0.1f, h * 0.35f), size = Size(w * 0.75f, h * 0.9f))
+            drawOval(MapColors.PreviewHillDark, topLeft = Offset(w * 0.08f, h * 0.55f), size = Size(w * 0.4f, h * 0.6f))
+            drawOval(MapColors.PreviewHillMid, topLeft = Offset(w * 0.5f, -h * 0.25f), size = Size(w * 0.6f, h * 0.75f))
+            drawOval(MapColors.PreviewHillDark, topLeft = Offset(w * 0.68f, -h * 0.1f), size = Size(w * 0.3f, h * 0.42f))
+            drawLine(MapColors.PreviewRoad, Offset(0f, h * 0.2f), Offset(w, h * 0.62f), strokeWidth = h * 0.05f)
+        }
+
+        MapType.Satellite -> {
+            drawRect(MapColors.PreviewFieldDark)
+            drawRect(MapColors.PreviewFieldLight, topLeft = Offset(0f, 0f), size = Size(w * 0.45f, h * 0.4f))
+            drawRect(MapColors.PreviewBare, topLeft = Offset(w * 0.5f, h * 0.05f), size = Size(w * 0.5f, h * 0.3f))
+            drawOval(MapColors.PreviewForest, topLeft = Offset(w * 0.35f, h * 0.45f), size = Size(w * 0.7f, h * 0.7f))
+            drawRect(MapColors.PreviewFieldLight, topLeft = Offset(0f, h * 0.5f), size = Size(w * 0.3f, h * 0.5f))
+            drawLine(MapColors.PreviewHillLight, Offset(0f, h * 0.44f), Offset(w, h * 0.38f), strokeWidth = h * 0.04f)
         }
     }
 }
@@ -393,8 +421,8 @@ private const val PREVIEW_ASPECT = 1.3f
 /** A detail toggle's square, and the width its name needs at the normal font. */
 private val DETAIL_ICON_BOX = 56.dp
 
-/** A map type's tile at most: about a third of a phone's sheet. */
-private val MAP_TYPE_MAX_WIDTH = 120.dp
+/** The map types' row and the details' grid at most: a phone's width, so on a wide panel they line up. */
+private val LAYER_ROWS_MAX_WIDTH = 384.dp
 private val DETAIL_TILE_WIDTH = 76.dp
 
 /**

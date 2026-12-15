@@ -1179,7 +1179,13 @@ fun MapRoute(
         layers =
             if (photoLayer != null && tileLayers != null) {
                 MapLayersUi(
-                    choice = layerChoice,
+                    // The button counts a layer only once its tiles are on the map.
+                    choice =
+                        layerChoice.copy(
+                            notDrawn =
+                                tileServices.filter { tileStates[it] !is TileLayerState.Shown }.toSet() +
+                                    listOfNotNull(Service.Panoramax.takeIf { streetPhotosLayer && photoTiles == null }),
+                        ),
                     onMapTypeChange = onMapTypeChange,
                     onDetailChange = onMapDetailChange,
                     unreachable =

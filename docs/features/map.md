@@ -241,13 +241,16 @@ sheet:
   servers](settings-and-servers.md)). Its credit shows in **Map data** while it is drawn. A layer
   that is off asks nothing. Pubky places off also stops asking Pinakes for the places in view.
 - When no server of a layer's list answers, one line under the toggles names every such layer
-  ("Can't reach the terrain map and the hiking layer") with **Try again**.
+  ("Can't reach the terrain map and the hiking layer") with **Try again**, and the map's status line
+  says "Can't reach map layers" (street-level photos keep their own "Can't reach street-level
+  photos") until a server answers or the layer is switched off.
 - In Offline mode or without a connection, what needs a connection (Terrain, Satellite,
   Street-level photos, Transit, Cycling, Hiking) is greyed out, asks nothing and is not drawn, and
   one line says why: "Greyed-out layers need a connection." The choice stays, and the map draws it
   again with the connection. Pubky places (of your regions and areas) and Bookmarks stay.
 - The Layers button is tinted while the map draws differently from how it starts (another map
-  type, or a layer that is off by default switched on and drawn). TalkBack reads that state:
+  type, or a layer that is off by default switched on, once its tiles are on the map: not while its
+  servers are asked or when none answered). TalkBack reads that state:
   "Terrain, Hiking on".
 - A picked map type's frame and name turn to the accent colour; a toggle that is on fills with its
   layer's colour, its icon turning white with a cross-fade and a scale from 0.8. New tiles fade in

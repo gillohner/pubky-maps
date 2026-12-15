@@ -81,7 +81,8 @@ Every service has an ordered list of servers:
 - sign-in relay
 - Pubky Passport (the web page that approves a sign-in without Ring)
 
-You can add, remove, reorder and reset them. A server you add to the Places (Pinakes) list is
+Server lists shows them in groups: Map, Map layers (the five lists of the Layers panel's tiles),
+Search and places, Directions, OpenStreetMap and Pubky. You can add, remove, reorder and reset them. A server you add to the Places (Pinakes) list is
 asked for its `/v1/info` first, with the search timeouts (5 s to connect, 8 s in all), while the
 button says "Checking…":
 

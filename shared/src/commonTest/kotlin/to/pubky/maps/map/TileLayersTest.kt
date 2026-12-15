@@ -7,6 +7,8 @@ import to.pubky.maps.config.MapLayerChoice
 import to.pubky.maps.config.MapType
 import to.pubky.maps.config.ServerEntry
 import to.pubky.maps.config.Service
+import to.pubky.maps.status.ServiceHealth
+import to.pubky.maps.status.ServicePart
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -72,6 +74,30 @@ class TileLayersTest {
             layers.retry(Service.Hiking, terrain)
             runCurrent()
             assertEquals(TileLayerState.Shown(aws), layers.state.value[Service.Hiking])
+        }
+
+    @Test
+    fun aLayerNoServerAnswersForIsNamedOnTheMapUntilShownOrOff() =
+        runTest {
+            val health = ServiceHealth()
+            var up = false
+            val layers = TileLayers({ check(up) }, backgroundScope, health)
+            layers.show(Service.Satellite, terrain)
+            layers.show(Service.Hiking, terrain)
+            runCurrent()
+            assertEquals(setOf(ServicePart.MapLayers), health.missing.value)
+            // One layer back: the other still misses its servers.
+            up = true
+            layers.retry(Service.Satellite, terrain)
+            runCurrent()
+            assertEquals(setOf(ServicePart.MapLayers), health.missing.value)
+            // The other switched off: nothing is missing.
+            layers.hide(Service.Hiking)
+            assertEquals(emptySet(), health.missing.value)
+            // A line another part named stays.
+            health.failed(ServicePart.Routing)
+            layers.hide(Service.Satellite)
+            assertEquals(setOf(ServicePart.Routing), health.missing.value)
         }
 
     @Test

@@ -9,9 +9,11 @@ import to.pubky.maps.ui.PageIntro
 import to.pubky.maps.ui.RowEnd
 import to.pubky.maps.ui.SectionHeader
 
-private val serviceGroups =
+/** The groups of Server lists, in order; every listed service is in exactly one (ServersScreenGroupsTest). */
+internal val serviceGroups =
     listOf(
         "Map" to listOf(Service.MapStyleLight, Service.MapStyleDark, Service.Regions),
+        "Map layers" to listOf(Service.Terrain, Service.Satellite, Service.Transit, Service.Cycling, Service.Hiking),
         "Search and places" to listOf(Service.Photon, Service.Pinakes, Service.Overpass, Service.Panoramax),
         "Directions" to listOf(Service.Valhalla, Service.Departures),
         "OpenStreetMap" to listOf(Service.OsmApi),
