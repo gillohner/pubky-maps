@@ -5,7 +5,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
@@ -16,7 +15,6 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
@@ -515,24 +513,25 @@ private fun AreaMenu(
     }
 }
 
-/** The state in a word for TalkBack, where the row's line does not start with it. */
+/** The state for TalkBack, with the share a download reached, which the row shows only as its ring. */
 internal fun areaStateWord(status: OfflineMapStatus): String? =
     when (status) {
-        is OfflineMapStatus.Downloading -> if (status.update) null else "Downloading"
+        is OfflineMapStatus.Downloading -> "${if (status.update) "Updating" else "Downloading"}, ${status.percent} %"
+        is OfflineMapStatus.Paused -> if (status.update) null else "Paused at ${status.percent} %"
         OfflineMapStatus.Ready -> "On this phone"
-        else -> null
+        OfflineMapStatus.TooLarge -> null
     }
 
 /**
  * A custom area's line: its state and its size, once. A download names what it has fetched so far
- * (MapLibre does not know a whole area's size ahead); a done one its size and the month of its map
- * data; one stopped at the limit says why, in the error colour.
+ * (MapLibre does not know a whole area's size ahead); a done one its size and the month its tiles
+ * were last fetched; one stopped at the limit says why, in the error colour.
  */
 internal fun areaLine(map: OfflineMap): String {
     // A size never breaks between its number and its unit.
     val size = formatMegabytes(map.bytes).replace(' ', '\u00A0')
     return when (val status = map.status) {
-        // The month of the map data: its last update that fetched tiles, else its download (0: not known).
+        // The month its tiles were last fetched: its last update that fetched any, else its download (0: not known).
         OfflineMapStatus.Ready -> {
             listOfNotNull(size, (map.newDataAt.takeIf { it > 0 } ?: map.createdAt).takeIf { it > 0 }?.let(::monthOf)).joinToString(" · ")
         }

@@ -74,11 +74,13 @@ class SettingsRowTextsTest {
     }
 
     @Test
-    fun talkBackHearsTheStateTheLineDoesNotStartWith() {
-        assertEquals("Downloading", areaStateWord(OfflineMapStatus.Downloading(42)))
+    fun talkBackHearsTheStateWithTheShareTheRingShows() {
+        assertEquals("Downloading, 42 %", areaStateWord(OfflineMapStatus.Downloading(42)))
+        assertEquals("Updating, 42 %", areaStateWord(OfflineMapStatus.Downloading(42, update = true)))
+        assertEquals("Paused at 64 %", areaStateWord(OfflineMapStatus.Paused(64)))
         assertEquals("On this phone", areaStateWord(OfflineMapStatus.Ready))
-        assertNull(areaStateWord(OfflineMapStatus.Downloading(42, update = true)))
-        assertNull(areaStateWord(OfflineMapStatus.Paused(64)))
+        // Their lines say it.
+        assertNull(areaStateWord(OfflineMapStatus.Paused(64, update = true)))
         assertNull(areaStateWord(OfflineMapStatus.TooLarge))
     }
 

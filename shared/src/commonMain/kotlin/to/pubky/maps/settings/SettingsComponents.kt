@@ -9,7 +9,6 @@ import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -107,7 +106,7 @@ internal fun SwitchRow(
 }
 
 /**
- * A row's [title] with its [badge] ("Public", "Synonym") at the end of the title's line while the
+ * A row's [title] with its [badge] ("Public", "Synonym") right after the title on its line while the
  * title fits beside it on one line, else under the title. A list row takes it as its headline, not
  * the badge as trailing content, so the row's supporting text keeps the row's full width: a trailing
  * badge would take its width from every line of that text, at a large font most of each line.
@@ -139,8 +138,10 @@ internal fun TitleWithBadge(
             val height = maxOf(titlePlaceable.height, badgePlaceable.height)
             layout(width, height) {
                 titlePlaceable.placeRelative(0, Alignment.CenterVertically.align(titlePlaceable.height, height))
+                // Right after the title, not at the line's end: beside a chevron or across a tablet's
+                // column it read as a mark of its own.
                 badgePlaceable.placeRelative(
-                    width - badgePlaceable.width,
+                    titlePlaceable.width + gap,
                     Alignment.CenterVertically.align(badgePlaceable.height, height),
                 )
             }

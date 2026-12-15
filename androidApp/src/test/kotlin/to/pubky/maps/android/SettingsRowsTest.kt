@@ -1,5 +1,6 @@
 package to.pubky.maps.android
 
+import androidx.activity.ComponentActivity
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsActions
@@ -13,6 +14,7 @@ import androidx.compose.ui.test.hasScrollAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isHeading
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
@@ -45,7 +47,7 @@ import to.pubky.maps.update.UpdatesUiState
 @Config(qualifiers = "w412dp-h2000dp-notnight-mdpi")
 class SettingsRowsTest {
     @get:Rule
-    val compose = createComposeRule()
+    val compose = createAndroidComposeRule<ComponentActivity>()
 
     private var themeDialogs = 0
     private val opened = mutableListOf<String>()
@@ -133,13 +135,44 @@ class SettingsRowsTest {
     }
 
     @Test
+    fun backClosesMapDataBeforeItLeavesSettingsAndTalkBackReachesOnlyTheSheet() {
+        var backs = 0
+        compose.setContent {
+            PubkyMapsTheme {
+                SettingsScreen(
+                    appInfo = AppInfo(versionName = "0.1.0-edge.11", versionCode = 1_000_011),
+                    settings = AppSettings(),
+                    onOpenServers = {},
+                    onOpenStoredOnline = {},
+                    onOpenOpenIn = {},
+                    onThemeChange = {},
+                    onOpenLicences = {},
+                    onBack = { backs++ },
+                )
+            }
+        }
+        compose.onNodeWithText("Map data").performClick()
+        compose.waitForIdle()
+        // Under the sheet, the page's rows are out of TalkBack's tree.
+        compose.onNodeWithText("Theme").assertDoesNotExist()
+        compose.onNodeWithText("Report a map error", substring = true).assertExists()
+        compose.runOnUiThread { compose.activity.onBackPressedDispatcher.onBackPressed() }
+        compose.waitForIdle()
+        assertEquals(0, backs)
+        compose.onNodeWithText("Report a map error", substring = true).assertDoesNotExist()
+        compose.onNodeWithText("Theme").assertExists()
+        // With the sheet closed, Back is the app's again (its NavHost leaves Settings).
+        assertEquals(false, compose.activity.onBackPressedDispatcher.hasEnabledCallbacks())
+    }
+
+    @Test
     fun mapDataOpensTheMapsSheetWithEveryCredit() {
         compose.setContent { Settings() }
         assertEquals("Show", clickLabel("Map data"))
         compose.onNodeWithText("Map data").performClick()
         compose.waitForIdle()
-        // The sheet's title, beside the row's.
-        assertEquals(2, compose.onAllNodesWithText("Map data").fetchSemanticsNodes().size)
+        // The sheet's title; the row is under the sheet, out of TalkBack's reach.
+        assertEquals(1, compose.onAllNodesWithText("Map data").fetchSemanticsNodes().size)
         compose.onNodeWithText("Report a map error", substring = true).assertExists()
     }
 }

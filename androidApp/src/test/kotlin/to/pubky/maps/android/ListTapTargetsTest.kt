@@ -83,7 +83,6 @@ class ListTapTargetsTest {
                     offlineMaps = "2 areas on this phone",
                 )
             }
-        println("TAP TARGETS settings $found")
         // Back; Account; Theme, Zoom buttons, Offline maps, Open in other apps, Map data; What is stored
         // online, Clear search history; Server lists, Experimental; Check for updates, Check automatically,
         // Licence, Source code, Open-source licences.
@@ -113,7 +112,6 @@ class ListTapTargetsTest {
                     regions = RegionsUi(catalog = RegionFixtures.catalog, phone = RegionFixtures.some),
                 )
             }
-        println("TAP TARGETS offline-maps $found")
         // Each custom area is one row and one control at its end, as a region's row.
         assertEquals(EXPECTED_OFFLINE_MAPS, found)
     }
@@ -154,7 +152,6 @@ class ListTapTargetsTest {
         compose.waitForIdle()
         val bookmarked = tapTargets()
         val bookmarkedBadges = badges()
-        println("TAP TARGETS bookmarks $overview bookmarked-places $bookmarked")
         println("BADGES bookmarks $overviewBadges bookmarked-places $bookmarkedBadges")
         // The page's line says once where its rows are kept; a row is marked only where it differs.
         assertEquals(2, overviewBadges)

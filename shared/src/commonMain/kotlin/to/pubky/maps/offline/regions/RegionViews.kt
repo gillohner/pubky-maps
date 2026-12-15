@@ -26,7 +26,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.progressBarRangeInfo
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.dp
@@ -341,7 +343,8 @@ internal fun ProgressRing(
     Box(Modifier.size(TouchTarget), contentAlignment = Alignment.Center) {
         CircularProgressIndicator(
             progress = { shown },
-            modifier = Modifier.size(RING).clearAndSetSemantics { },
+            // The share for TalkBack, read with the row; the ring itself is not a stop of its own.
+            modifier = Modifier.size(RING).clearAndSetSemantics { progressBarRangeInfo = ProgressBarRangeInfo(shown, 0f..1f) },
             color = if (paused) MaterialTheme.colorScheme.outline else MaterialTheme.colorScheme.primary,
             strokeWidth = RING_STROKE,
             trackColor = MaterialTheme.colorScheme.surfaceVariant,

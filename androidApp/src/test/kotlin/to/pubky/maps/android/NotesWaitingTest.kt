@@ -171,13 +171,13 @@ class NotesWaitingTest {
     fun settingsListsTheWaitingNotesOnlyWhileSomeWait() {
         assertEquals(null, notesWaitingSummary(null))
         assertEquals(null, notesWaitingSummary(NotesWaiting(emptyList())))
-        assertEquals("1 note to OpenStreetMap waits for a connection", notesWaitingSummary(NotesWaiting(listOf(schober))))
+        assertEquals("1 note waits for a connection", notesWaitingSummary(NotesWaiting(listOf(schober))))
         var opened = 0
         compose.setContent {
             PubkyMapsTheme { Settings(notesWaitingSummary(NotesWaiting(listOf(schober, pin))), onOpen = { opened++ }) }
         }
         compose.onNode(hasScrollAction()).performScrollToNode(hasText("Notes waiting"))
-        compose.onNodeWithText("2 notes to OpenStreetMap wait for a connection").performClick()
+        compose.onNodeWithText("2 notes wait for a connection").performClick()
         assertEquals(1, opened)
     }
 

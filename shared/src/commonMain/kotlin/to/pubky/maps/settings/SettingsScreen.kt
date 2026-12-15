@@ -15,6 +15,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import to.pubky.maps.AppInfo
 import to.pubky.maps.account.AccountSettingsRow
 import to.pubky.maps.account.AccountState
@@ -31,6 +32,7 @@ import to.pubky.maps.ui.RadioRow
 import to.pubky.maps.ui.RowEnd
 import to.pubky.maps.ui.SectionHeader
 import to.pubky.maps.ui.Space
+import to.pubky.maps.ui.SystemBack
 import to.pubky.maps.ui.rememberSafeLinkOpener
 import to.pubky.maps.update.UpdateDialog
 import to.pubky.maps.update.UpdateReadyCard
@@ -83,123 +85,129 @@ fun SettingsScreen(
     var showingMapData by rememberSaveable { mutableStateOf(false) }
     val withSynonym = Service.listed.count { service -> settings.servers[service].any { SynonymHosts.isSynonymServer(it.url) } }
     val appsOn = OpenInApp.entries.count { settings.isOpenInEnabled(it) }
+    // Back closes the sheet first, as on the map.
+    SystemBack(enabled = showingMapData) { showingMapData = false }
     Box(Modifier.fillMaxSize()) {
-        SettingsPage(title = "Settings", onBack = onBack) {
-            // First, as Android's own Settings shows a waiting system update: one tap installs it.
-            updates?.readyToInstall?.let { update ->
+        // Under the sheet the page is out of TalkBack's reach, as the map is under its sheets.
+        val under = if (showingMapData) Modifier.clearAndSetSemantics { } else Modifier
+        Box(under) {
+            SettingsPage(title = "Settings", onBack = onBack) {
+                // First, as Android's own Settings shows a waiting system update: one tap installs it.
+                updates?.readyToInstall?.let { update ->
+                    item {
+                        UpdateReadyCard(
+                            update = update,
+                            installedVersionName = appInfo.versionName,
+                            downloading = updates.dialog is UpdateDialog.Downloading,
+                            onInstall = onInstallUpdate,
+                            modifier = Modifier.padding(start = Space.lg, end = Space.lg, top = Space.sm),
+                        )
+                    }
+                }
+                if (account != null) {
+                    item { SectionHeader("Account") }
+                    item { AccountSettingsRow(state = account, onOpen = onOpenAccount) }
+                }
+                item { SectionHeader("Map") }
                 item {
-                    UpdateReadyCard(
-                        update = update,
-                        installedVersionName = appInfo.versionName,
-                        downloading = updates.dialog is UpdateDialog.Downloading,
-                        onInstall = onInstallUpdate,
-                        modifier = Modifier.padding(start = Space.lg, end = Space.lg, top = Space.sm),
+                    // A dialog, not a page: the row ends in nothing and its line says the choice, as Android's own Settings does.
+                    ListRow(
+                        title = "Theme",
+                        summary = settings.theme.title,
+                        end = RowEnd.None,
+                        icon = AppIcons.Palette,
+                        onClick = { choosingTheme = true },
+                        onClickLabel = "Change",
                     )
                 }
-            }
-            if (account != null) {
-                item { SectionHeader("Account") }
-                item { AccountSettingsRow(state = account, onOpen = onOpenAccount) }
-            }
-            item { SectionHeader("Map") }
-            item {
-                // A dialog, not a page: the row ends in nothing and its line says the choice, as Android's own Settings does.
-                ListRow(
-                    title = "Theme",
-                    summary = settings.theme.title,
-                    end = RowEnd.None,
-                    icon = AppIcons.Palette,
-                    onClick = { choosingTheme = true },
-                    onClickLabel = "Change",
-                )
-            }
-            item {
-                SwitchRow(
-                    title = "Zoom buttons",
-                    summary = ZOOM_BUTTONS_SUMMARY,
-                    checked = settings.zoomButtons,
-                    onCheckedChange = onZoomButtonsChange,
-                    icon = AppIcons.ZoomIn,
-                )
-            }
-            if (offlineMaps != null) {
-                item { LinkRow("Offline maps", offlineMaps, onOpenOfflineMaps, AppIcons.DownloadForOffline) }
-            }
-            item { LinkRow("Open in other apps", openInSummary(appsOn, OpenInApp.entries.size), onOpenOpenIn, AppIcons.Apps) }
-            item {
-                // The map's own Map data sheet, with every credit of the server lists.
-                ListRow(
-                    title = "Map data",
-                    summary = "Who made the map and its data",
-                    end = RowEnd.None,
-                    icon = AppIcons.Copyright,
-                    onClick = { showingMapData = true },
-                    onClickLabel = "Show",
-                )
-            }
-            item { SectionHeader("Privacy") }
-            item {
-                LinkRow("What is stored online", "Phone, homeserver or public, for each kind", onOpenStoredOnline, AppIcons.Cloud)
-            }
-            if (recentSearchCount != null) {
+                item {
+                    SwitchRow(
+                        title = "Zoom buttons",
+                        summary = ZOOM_BUTTONS_SUMMARY,
+                        checked = settings.zoomButtons,
+                        onCheckedChange = onZoomButtonsChange,
+                        icon = AppIcons.ZoomIn,
+                    )
+                }
+                if (offlineMaps != null) {
+                    item { LinkRow("Offline maps", offlineMaps, onOpenOfflineMaps, AppIcons.DownloadForOffline) }
+                }
+                item { LinkRow("Open in other apps", openInSummary(appsOn, OpenInApp.entries.size), onOpenOpenIn, AppIcons.Apps) }
+                item {
+                    // The map's own Map data sheet, with every credit of the server lists.
+                    ListRow(
+                        title = "Map data",
+                        summary = "Who made the map and its data",
+                        end = RowEnd.None,
+                        icon = AppIcons.Copyright,
+                        onClick = { showingMapData = true },
+                        onClickLabel = "Show",
+                    )
+                }
+                item { SectionHeader("Privacy") }
+                item {
+                    LinkRow("What is stored online", "Phone, homeserver or public, for each kind", onOpenStoredOnline, AppIcons.Cloud)
+                }
+                if (recentSearchCount != null) {
+                    item {
+                        ListRow(
+                            title = "Clear search history",
+                            summary = recentSearchesSummary(recentSearchCount),
+                            end = RowEnd.None,
+                            icon = AppIcons.History,
+                            // With none, the row only says so.
+                            onClick = if (recentSearchCount > 0) ({ confirmClear = true }) else null,
+                            onClickLabel = "Clear",
+                        )
+                    }
+                }
+                if (notesWaiting != null) {
+                    item { LinkRow("Notes waiting", notesWaiting, onOpenNotesWaiting, AppIcons.Schedule) }
+                }
+                item { SectionHeader("Servers") }
+                item {
+                    LinkRow("Server lists", serverListsSummary(withSynonym, Service.listed.size), onOpenServers, AppIcons.Dns)
+                }
+                item {
+                    LinkRow(
+                        title = "Experimental",
+                        summary = if (settings.typedPosts) "Typed posts are on" else "Features still being tried out",
+                        onClick = onOpenExperimental,
+                        icon = AppIcons.Science,
+                    )
+                }
+                item { SectionHeader("About") }
                 item {
                     ListRow(
-                        title = "Clear search history",
-                        summary = recentSearchesSummary(recentSearchCount),
+                        title = "Pubky Maps",
+                        summary = "Version ${appInfo.versionName} (${appInfo.versionCode})",
                         end = RowEnd.None,
-                        icon = AppIcons.History,
-                        // With none, the row only says so.
-                        onClick = if (recentSearchCount > 0) ({ confirmClear = true }) else null,
-                        onClickLabel = "Clear",
+                        icon = AppIcons.Info,
                     )
                 }
+                if (updates != null) {
+                    item { UpdateSettingsRows(updates, onCheckForUpdates, onAutoCheckUpdatesChange) }
+                }
+                item {
+                    ListRow(
+                        "Licence",
+                        "MIT: the source code is open",
+                        RowEnd.Link,
+                        icon = AppIcons.License,
+                        onClick = { openLink(LICENCE_URL) },
+                    )
+                }
+                item {
+                    ListRow(
+                        title = "Source code",
+                        summary = SOURCE_URL.removePrefix("https://"),
+                        end = RowEnd.Link,
+                        icon = AppIcons.Code,
+                        onClick = { openLink(SOURCE_URL) },
+                    )
+                }
+                item { LinkRow("Open-source licences", "The libraries in this app", onOpenLicences, AppIcons.LibraryBooks) }
             }
-            if (notesWaiting != null) {
-                item { LinkRow("Notes waiting", notesWaiting, onOpenNotesWaiting, AppIcons.Schedule) }
-            }
-            item { SectionHeader("Servers") }
-            item {
-                LinkRow("Server lists", serverListsSummary(withSynonym, Service.listed.size), onOpenServers, AppIcons.Dns)
-            }
-            item {
-                LinkRow(
-                    title = "Experimental",
-                    summary = if (settings.typedPosts) "Typed posts are on" else "Features still being tried out",
-                    onClick = onOpenExperimental,
-                    icon = AppIcons.Science,
-                )
-            }
-            item { SectionHeader("About") }
-            item {
-                ListRow(
-                    title = "Pubky Maps",
-                    summary = "Version ${appInfo.versionName} (${appInfo.versionCode})",
-                    end = RowEnd.None,
-                    icon = AppIcons.Info,
-                )
-            }
-            if (updates != null) {
-                item { UpdateSettingsRows(updates, onCheckForUpdates, onAutoCheckUpdatesChange) }
-            }
-            item {
-                ListRow(
-                    "Licence",
-                    "MIT: the source code is open",
-                    RowEnd.Link,
-                    icon = AppIcons.License,
-                    onClick = { openLink(LICENCE_URL) },
-                )
-            }
-            item {
-                ListRow(
-                    title = "Source code",
-                    summary = SOURCE_URL.removePrefix("https://"),
-                    end = RowEnd.Link,
-                    icon = AppIcons.Code,
-                    onClick = { openLink(SOURCE_URL) },
-                )
-            }
-            item { LinkRow("Open-source licences", "The libraries in this app", onOpenLicences, AppIcons.LibraryBooks) }
         }
         MapDataPanel(
             visible = showingMapData,
