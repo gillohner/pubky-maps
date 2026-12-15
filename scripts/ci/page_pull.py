@@ -3,8 +3,8 @@
 beside the anchor (a line known to be in view), inside the vertical scroll view that holds it, down by
 PULL_PX, ending at least BOTTOM_MARGIN_PX above the scroll view's bottom (the gesture bar).
 
-A swipe that starts outside the scroll view moves something else: on the place page the header with the
-route card stays above the scrolling sections and drags the sheet, which snaps back to its stop, so the
+A swipe that starts outside the scroll view moves something else: on the place page the header
+stays above the scrolling sections and drags the sheet, which snaps back to its stop, so the
 page does not move (in run 46567649012 attempt 1 the page's ScrollView began at y=1303, 3 px below where
 a fixed swipe started).
 

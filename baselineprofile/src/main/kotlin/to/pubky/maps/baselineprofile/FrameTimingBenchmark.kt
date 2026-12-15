@@ -96,28 +96,33 @@ class FrameTimingBenchmark {
             backToTheMap()
         }
 
-    /** Directions to a place by each mode, the steps, then guidance along the moving GPS and its end. */
+    /**
+     * Directions to a place: the route panel takes the search bar's place and the route the place's
+     * sheet; each mode's tab, the sheet raised to the steps and lowered again, then guidance along the
+     * moving GPS and its end, back to the route.
+     */
     @Test
     fun routePlan() =
         measure(Servers.PLACES, location = true) {
             openPlaceLink()
             tapLabel("Directions", "no Directions on the place sheet")
             waitForLabel(ROUTE_SUMMARY, "no route after Directions", LONG_WAIT_MS)
+            waitForLabel(ROUTE_SWAP, "no route panel after Directions")
             for (mode in listOf("Walk", "Bike", "Car")) {
-                tapLabel(mode, "no $mode mode in the directions")
+                tapLabel(mode, "no $mode tab in the route panel")
+                waitForLabel(ROUTE_SUMMARY, "no route by $mode", LONG_WAIT_MS)
                 settle(MODE_SETTLE_MS)
             }
-            tapLabel("Steps", "no Steps under the route", LONG_WAIT_MS)
-            waitForLabel(FIRST_STEP, "the route's steps did not open")
-            tapLabel("Hide steps", "no Hide steps")
-            // The page is shorter without the steps: the sheet moves to its new top, then rests.
-            settle(MODE_SETTLE_MS)
+            // The steps are the sheet's page: up to half for them, and down to the lowest stop again.
+            dragSheet(PLACE_HANDLE, up = true)
+            waitForLabel(FIRST_STEP, "the route's steps are not on the raised sheet")
+            dragSheet(PLACE_HANDLE, up = false)
             tapLabel("Start", "no Start on the route")
             waitForLabel("End", "the guidance did not start", LONG_WAIT_MS)
             // scripts/ci/frame-timing.sh moves the GPS along the route meanwhile.
             settle(GUIDANCE_MS)
             tapLabel("End", "the guidance ended by itself")
-            waitForLabel("Steps", "End did not show the route again")
+            waitForLabel(ROUTE_SUMMARY, "End did not show the route again")
         }
 
     /** Settings scrolled, Offline maps opened (its region list cannot be fetched: [CLOSED_PORT]), back to the map. */
@@ -324,6 +329,9 @@ class FrameTimingBenchmark {
         const val SEARCH_WORD = "kunsthaus"
         const val SEARCH_RESULT = "Museum · Heimplatz 1, 8001 Zürich"
         const val ROUTE_SUMMARY = "5 min · 1.4 km"
+
+        /** The route panel's swap button: the panel is in the search bar's place. */
+        const val ROUTE_SWAP = "Swap start and destination"
         const val FIRST_STEP = "Turn right onto Museumstrasse."
 
         /** A search the fixture servers do not answer (scripts/ci/search_fixture_server.py). */
