@@ -524,7 +524,7 @@ Baseline on CI's emulator (API 35, software GPU), three runs of one commit befor
 | `routePlan` | Directions on a place, each mode, the steps, Start, 10 s of a replayed drive, End | 5 | 97.9 / 171.9 / 462.3 | 18.4 / 163.8 |
 | `settingsLists` | Settings, scroll, Offline maps, Back, Back | 6 | 32.1 / 124.8 / 235.5, recorded again in slice 6 (see below) | 15.8 / 22.7 |
 | `notices` | Before slice 7: a search no server answers on the map ("Search is offline"), then leaving search; twice. Since slice 7: no Pinakes answers ("Can't reach Pubky places"); twice the chip's list, Try again, Back; then a swipe puts the chip away. The baseline is the old path's | 7 | 113.5 / 200.5 / 265.4 | 39.3 / 56.1 |
-| `layersPanel` | Open Map layers, switch street-level photos on and off, Back; three times | Layers | new with the Layers panel: measured on the old panel first (see the pull request) | |
+| `layersPanel` | Open Map layers, switch street-level photos on and off, Back; three times | Layers | none: one run on the old panel gave 122.1 / 159.2 / 273.1 (700 frames), the new panel 114.9 / 147.1 / 247.8 (738 frames); reported, not gated | |
 
 `settingsLists`' first baseline (28.9 / 130.0 / 231.2, spread 7.6 / 78.8) predated the region list
 on Offline maps. Slice 6 recorded it again, not from one commit but from three runs of three main
