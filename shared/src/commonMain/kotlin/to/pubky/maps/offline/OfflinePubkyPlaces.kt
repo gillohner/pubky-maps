@@ -253,7 +253,7 @@ class OfflinePubkyPlaces(
         /** 40 requests a minute at most, a third of Pinakes' limit. */
         val REQUEST_GAP = 1500.milliseconds
 
-        /** Up to 10,000 places per area (pages of 500). */
+        /** Up to 10,000 places per area (20 pages of up to 500). */
         const val MAX_PAGES = 20
 
         /**

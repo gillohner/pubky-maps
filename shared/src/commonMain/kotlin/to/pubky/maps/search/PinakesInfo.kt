@@ -12,6 +12,10 @@ import io.ktor.http.isSuccess
 import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.intOrNull
 import to.pubky.maps.config.ServerCheck
 
 /**
@@ -25,6 +29,18 @@ data class PinakesInfo(
     val version: String,
     /** The shape of its cards; the app reads [PINAKES_API_SHAPE]. */
     val apiShape: Int,
+    val limits: PinakesLimits = PinakesLimits(),
+)
+
+/**
+ * The most a Pinakes takes in one request, from the `limits` of its `/v1/info`; null where it names
+ * none (or a value the app cannot use), and the app's own cap applies.
+ */
+data class PinakesLimits(
+    /** Links in one `POST /v1/resources/lookup`. */
+    val lookup: Int? = null,
+    /** Cards on one page of `GET /v1/search`. */
+    val searchPage: Int? = null,
 )
 
 /** Pinakes' info URL on [server]. */
@@ -34,7 +50,18 @@ fun pinakesInfoUrl(server: String): String = URLBuilder(server).apply { appendPa
 fun parsePinakesInfo(json: String): PinakesInfo {
     val info = SearchJson.decodeFromString(PinakesInfoAnswer.serializer(), json)
     require(info.version.isNotBlank()) { "No version" }
-    return PinakesInfo(version = info.version.trim(), apiShape = info.apiShape)
+    return PinakesInfo(version = info.version.trim(), apiShape = info.apiShape, limits = parseLimits(info.limits))
+}
+
+/**
+ * The limits the app uses; one it cannot read (not a whole number above 0) is left out rather than
+ * the whole answer, so the server stays in use with the app's own caps.
+ */
+private fun parseLimits(limits: JsonElement?): PinakesLimits {
+    val values = limits as? JsonObject ?: return PinakesLimits()
+
+    fun positive(name: String): Int? = (values[name] as? JsonPrimitive)?.takeUnless { it.isString }?.intOrNull?.takeIf { it > 0 }
+    return PinakesLimits(lookup = positive("lookup"), searchPage = positive("search_page"))
 }
 
 /** What a server answered when asked for its `/v1/info`. */
@@ -119,4 +146,5 @@ suspend fun checkPinakesServer(
 private data class PinakesInfoAnswer(
     val version: String,
     @SerialName("api_shape") val apiShape: Int,
+    val limits: JsonElement? = null,
 )

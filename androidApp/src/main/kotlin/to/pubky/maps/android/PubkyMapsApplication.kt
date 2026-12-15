@@ -147,6 +147,7 @@ class PubkyMapsApplication : Application() {
                 ),
             localMapFiles = { regions.mapFiles },
             readablePinakes = pinakesShapes::readable,
+            pinakesLimits = pinakesShapes::limitsOf,
         )
     }
 

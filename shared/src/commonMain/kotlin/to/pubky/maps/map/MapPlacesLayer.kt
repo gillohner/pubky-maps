@@ -47,9 +47,10 @@ data class MapPlacesState(
  * The map's Pubky places layer: the places people referenced on Pubky in view, from Pinakes'
  * `search?bbox=&type=Place&referenced=true`, until Pinakes has a cluster endpoint. Asked when the
  * camera stops, from zoom [MIN_ZOOM] in, for the view grown by half on each side (so small pans need
- * no request), at most [MAX_PAGES] pages of 500, the most active first ([areaPlaces]: a page whose
- * cursor fails asks the area again from its first page, once). Asked again when the view
- * leaves that area, when it was cut at the cap and the user zoomed in two levels, or after [maxAge].
+ * no request), at most [MAX_PAGES] pages of up to 500 (a Pinakes' own `search_page` when smaller),
+ * the most active first ([areaPlaces]: a page whose cursor fails asks the area again from its first
+ * page, once). Asked again when the view leaves that area, when it was cut at the cap and the user
+ * zoomed in two levels, or after [maxAge].
  * When every Pinakes server fails, the places kept for the offline areas ([offline]) are shown where
  * one overlaps the asked area, and elsewhere what is shown stays.
  */
@@ -132,7 +133,10 @@ class MapPlacesLayer(
         /** Below this zoom an area holds too many places for a request; a cluster endpoint will lift it. */
         const val MIN_ZOOM = 12.0
 
-        /** Up to 1,000 places: enough for a city centre, cheap for Pinakes' 120 requests a minute. */
+        /**
+         * Up to 1,000 places (fewer from a Pinakes with pages under 500): enough for a city centre,
+         * cheap for Pinakes' 120 requests a minute.
+         */
         const val MAX_PAGES = 2
 
         /** As many places as [MAX_PAGES] pages of Pinakes hold. */

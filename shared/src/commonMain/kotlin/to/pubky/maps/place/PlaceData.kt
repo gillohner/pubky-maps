@@ -20,6 +20,7 @@ import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import to.pubky.maps.links.GeoPoint
+import to.pubky.maps.search.PinakesLimits
 import to.pubky.maps.search.SearchHttpException
 import to.pubky.maps.search.ServerFallback
 import to.pubky.maps.search.SourceAnswer
@@ -38,9 +39,10 @@ interface PlaceData {
     suspend fun card(uris: List<String>): SourceAnswer<PlaceCardInfo?>
 
     /**
-     * The cards Pinakes knows among [uris] (1 to [LOOKUP_BATCH] links), read together in one request:
-     * one card for each link it knows, in the order asked, none for a link it does not know. A link
-     * Pinakes refuses (no scheme, longer than 2048 bytes) makes it refuse them all.
+     * The cards Pinakes knows among [uris] (1 to [LOOKUP_BATCH] links), read together in one request
+     * (or in turns of the server's own lookup limit): one card for each link it knows, in the order
+     * asked, none for a link it does not know. A link Pinakes refuses (no scheme, longer than 2048
+     * bytes) makes it refuse them all.
      */
     suspend fun cards(uris: List<String>): SourceAnswer<List<PlaceCardInfo>>
 
@@ -142,6 +144,11 @@ class HttpPlaceData(
     private val nexusServers: () -> List<String>,
     /** Whether a collection item's URI can be a place (the core's `mayBeMapPlace`), for [lists]' counts. */
     private val mayBeMapPlace: (String) -> Boolean,
+    /**
+     * What each Pinakes said it takes in one request (`/v1/info`); null for a server that has not
+     * said, which gets the app's own caps ([LOOKUP_BATCH], [MAP_PAGE]).
+     */
+    private val pinakesLimits: (server: String) -> PinakesLimits? = { null },
 ) : PlaceData {
     private val pinakes = ServerFallback()
 
@@ -162,9 +169,14 @@ class HttpPlaceData(
 
     override suspend fun cards(uris: List<String>): SourceAnswer<List<PlaceCardInfo>> =
         pinakes.first(pinakesServers()) { server ->
-            val body = JsonObject(mapOf("uris" to JsonArray(uris.distinct().take(LOOKUP_BATCH).map(::JsonPrimitive))))
-            val json = post(url(server, "v1", "resources", "lookup"), body.toString())
-            withContext(Dispatchers.Default) { parsePinakesCards(json) }
+            // A server that takes fewer links per lookup would refuse the whole batch: it gets them in
+            // turns of its size, and a turn it fails hands the whole batch to the next server.
+            val batch = pinakesLimits(server)?.lookup ?: LOOKUP_BATCH
+            uris.distinct().take(LOOKUP_BATCH).chunked(batch).flatMap { links ->
+                val body = JsonObject(mapOf("uris" to JsonArray(links.map(::JsonPrimitive))))
+                val json = post(url(server, "v1", "resources", "lookup"), body.toString())
+                withContext(Dispatchers.Default) { parsePinakesCards(json) }
+            }
         }
 
     override suspend fun resolve(uri: String): SourceAnswer<PlaceCardInfo?> =
@@ -210,7 +222,8 @@ class HttpPlaceData(
                     append("type", "Place")
                     append("referenced", "true")
                     append("sort", "activity")
-                    append("limit", MAP_PAGE.toString())
+                    // A server with smaller pages would refuse 500; the caller's page count stays the same.
+                    append("limit", (pinakesLimits(server)?.searchPage?.coerceAtMost(MAP_PAGE) ?: MAP_PAGE).toString())
                     if (cursor != null) append("cursor", cursor)
                 }
             val json = getOrNull(url) ?: throw SearchHttpException(HttpStatusCode.NotFound.value, null)

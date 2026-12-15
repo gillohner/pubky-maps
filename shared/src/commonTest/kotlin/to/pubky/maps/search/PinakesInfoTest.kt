@@ -40,6 +40,24 @@ class PinakesInfoTest {
 
         assertEquals("0.2.0", info.version)
         assertEquals(PINAKES_API_SHAPE, info.apiShape)
+        assertEquals(PinakesLimits(lookup = 500, searchPage = 500), info.limits)
+    }
+
+    @Test
+    fun limitsTheAppCannotUseAreLeftOutAndTheServerIsStillRead() {
+        val base = """"version":"0.3.0","api_shape":2"""
+        assertEquals(PinakesLimits(), parsePinakesInfo("{$base}").limits, "an older Pinakes names no limits")
+        assertEquals(PinakesLimits(), parsePinakesInfo("""{$base,"limits":null}""").limits)
+        assertEquals(PinakesLimits(), parsePinakesInfo("""{$base,"limits":[100]}""").limits)
+        assertEquals(
+            PinakesLimits(lookup = 100),
+            parsePinakesInfo("""{$base,"limits":{"lookup":100,"search_page":0}}""").limits,
+        )
+        assertEquals(
+            PinakesLimits(searchPage = 50),
+            parsePinakesInfo("""{$base,"limits":{"lookup":"100","search_page":50}}""").limits,
+        )
+        assertEquals(PinakesLimits(), parsePinakesInfo("""{$base,"limits":{"lookup":-1,"search_page":2.5}}""").limits)
     }
 
     @Test
@@ -116,7 +134,7 @@ class PinakesInfoTest {
     fun theInfoReadSaysWhatTheServerAnswered() =
         runTest {
             val other = readPinakesInfo(client { respond(infoWith(3), HttpStatusCode.OK, json) }, "https://pinakes.test")
-            assertEquals(PinakesInfoRead.Read(PinakesInfo("0.2.0", 3)), other)
+            assertEquals(PinakesInfoRead.Read(PinakesInfo("0.2.0", 3, PinakesLimits(lookup = 500, searchPage = 500))), other)
             assertEquals(listOf("GET https://pinakes.test/v1/info application/json"), requests)
 
             assertEquals(PinakesInfoRead.NotPinakes, readPinakesInfo(client { respondError(HttpStatusCode.NotFound) }, "https://old.test"))
