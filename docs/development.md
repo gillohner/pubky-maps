@@ -324,6 +324,17 @@ probe opens Settings → Account, starts a sign-in, reads the QR code, checks th
 listens on the relay. It then opens Ring's return links, kills the app in the middle, and checks the
 same sign-in continues and Ring's cancel ends it.
 
+Then it taps "Sign in with Pubky Passport" with a fixture Passport page on the runner as the only
+Pubky Passport address (`scripts/ci/fixture_passport.py`). The page posts back the fragment the
+browser opened it with, so the probe checks the exact URL: `/authorize#d=<a pubkyauth://signin_grant
+link on the fixture relay, URL-encoded once>`, with no return links or parameters Passport does not
+know, while the app goes on listening on the relay. With Chrome, it must open as a Custom Tab
+(Chrome is restarted with its first-run screens turned off, and its flag file is removed after the
+test). Back from the tab shows "Approve in Pubky Passport", **Open Pubky Passport** opens the same
+link again, and Cancel ends the sign-in. The browser's screen may show the link, so it is never
+captured and the probe deletes its UI reads. `scripts/ci/fixture-passport-check.py` checks the page
+and the link check in the build job.
+
 ### Synonym blocked (`scripts/ci/synonym-blocked.py`)
 
 The emulator gets a DNS server that blocks every host run by Synonym (`*.pubky.app`, `*.pubky.org`,
