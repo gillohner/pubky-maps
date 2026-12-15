@@ -1,9 +1,12 @@
 #!/usr/bin/env python3
 """Checks scripts/ci/frame_timing.py on result files as Macrobenchmark writes them: the first
 iteration is left out, the percentiles are linear between ranks, a path within its gate passes and
-one over it fails (both rules: under and over 32 ms at the baseline), a path without a baseline is
-only reported, a path of the baseline that did not run or has no frames is an error, and --baseline
-gives the medians and spreads of three runs. Also checks the GPS replay's polyline decoding
+one over it fails (both rules: under and over 32 ms at the baseline), a steady P99 is gated only
+from 300 frames in the run or the baseline (the Gate column saying why it is not), the baseline is
+scaled by the other paths' median P50 against theirs (from 3 such paths, held between 1.0 and 1.25,
+not for the 32 ms rule), a path without a baseline is only reported, a path of the baseline that did
+not run or has no frames is an error, and --baseline gives the medians and spreads of three runs and
+their median frame count. Also checks the GPS replay's polyline decoding
 (scripts/ci/frame_timing_gps.py) on the fixture route, and that the committed baseline file reads.
 CI: android.yml, build job.
 
@@ -86,9 +89,9 @@ with tempfile.TemporaryDirectory() as tmp:
     # Reported, not gated, without a baseline; one long frame in 200 does not fail a path.
     fast = [[9.0] * 10, [8.0] * 99 + [300.0], [8.0] * 100]
     code, out = run(write("fast.json", result(mapPan=fast)))
-    expect(code == 0 and "| `mapPan` | 8.0 | 8.0 | 8.0 | 300.0 | 200 | none | reported |" in out, f"no baseline: {code} {out}")
+    expect(code == 0 and "| `mapPan` | 8.0 | 8.0 | 8.0 | 300.0 | 200 | none |  | reported |" in out, f"no baseline: {code} {out}")
     code, out = run(write("fast.json", result(mapPan=fast)), baseline)
-    expect(code == 0 and "8.0 / 12.0 / 20.0 | ok (P99) |" in out, f"within the gate: {code} {out}")
+    expect(code == 0 and "8.0 / 12.0 / 20.0 | - | ok (P99) |" in out, f"within the gate: {code} {out}")
 
     # P99 at 35.5 ms: within 32 + 4 (the 6 ms spread counts for 4), then over it at 36.5 ms.
     for p99, want in ((35.5, 0), (36.5, 1)):
@@ -98,22 +101,113 @@ with tempfile.TemporaryDirectory() as tmp:
         expect(("::error::frame timing: mapPan: P99" in out) == (want == 1), f"P99 {p99}: {out}")
 
     # A baseline already over 32 ms: P90 may be worse by 30 %; a steady P99 (spread at most 15 % of
-    # it) too, an unsteady one is not gated.
+    # it) too, over at least 300 frames; an unsteady one is not gated.
     steady = {"p50": 20.0, "p90": 40.0, "p99": 60.0, "spread_p90": 2.0, "spread_p99": 9.0}
     steady_file = write("steady.json", {"paths": {"placeSheet": steady}})
     for p90, p99, want in ((51.9, 60.0, 0), (52.5, 60.0, 1), (40.0, 77.9, 0), (40.0, 78.5, 1)):
-        runs = [[9.0] * 10, [10.0] * 80 + [p90] * 15 + [p99] * 5]
+        runs = [[9.0] * 10] + [[10.0] * 80 + [p90] * 15 + [p99] * 5] * 3
         code, out = run(write("runs.json", result(placeSheet=runs)), steady_file)
         expect(code == want, f"steady baseline, P90 {p90} P99 {p99}: exit {code}\n{out}")
-    expect("ok (P90, P99)" in run(write("runs.json", result(placeSheet=[[9.0] * 10, [10.0] * 80 + [40.0] * 15 + [60.0] * 5])), steady_file)[1], "the table names both gated values")
-    unsteady = {"p50": 100.0, "p90": 160.0, "p99": 400.0, "spread_p90": 100.0, "spread_p99": 150.0}
-    unsteady_file = write("unsteady.json", {"paths": {"searchOpen": unsteady}})
-    for p90, p99, want in ((207.0, 900.0, 0), (209.0, 300.0, 1)):
-        runs = [[9.0] * 10, [100.0] * 80 + [p90] * 15 + [p99] * 5]
-        code, out = run(write("runs.json", result(searchOpen=runs)), unsteady_file)
-        expect(code == want, f"unsteady P99, P90 {p90} P99 {p99}: exit {code}\n{out}")
-        if want == 0:
-            expect("ok (P90) |" in out, f"the table says only P90 is gated: {out}")
+    many = [[9.0] * 10] + [[10.0] * 80 + [40.0] * 15 + [60.0] * 5] * 3
+    expect("ok (P90, P99)" in run(write("runs.json", result(placeSheet=many)), steady_file)[1], "the table names both gated values")
+    # Under 300 frames (in the run and in the baseline) a steady P99 is not gated: it is set by the path's three longest frames, which
+    # one stalled frame decides (main's mapPan, 111 frames, P99 428 ms against 198, run 49221840557).
+    def frames_of(count, longest=500.0):
+        """count frames after the warm-up: P90 40 ms, the longest 1 % at longest."""
+        top = max(count // 100, 1) + 1
+        return [[9.0] * 10, [10.0] * (count - count // 10 - top) + [40.0] * (count // 10) + [longest] * top]
+
+    code, out = run(write("few.json", result(placeSheet=frames_of(100))), steady_file)
+    expect(code == 0 and "| 100 | 20.0 / 40.0 / 60.0 | x1.00 | ok (P90; P99 thin) |" in out, f"P99 of 100 frames gated: {code} {out}")
+    code, out = run(write("few.json", result(placeSheet=frames_of(299))), steady_file)
+    expect(code == 0 and "| 299 |" in out and "ok (P90; P99 thin) |" in out, f"P99 of 299 frames gated: {code} {out}")
+    code, out = run(write("few.json", result(placeSheet=frames_of(300))), steady_file)
+    expect(code == 1 and "| 300 |" in out and "placeSheet: P99 500.0 ms" in out, f"P99 of 300 frames not gated: {code} {out}")
+    # A slowdown that costs frames does not turn its own P99 gate off: the baseline's 300 count too.
+    # 299 frames, the longest 10 at 500 ms: P90 40 ms, P99 500 ms.
+    stalled = write("stalled.json", result(placeSheet=[[9.0] * 10, [10.0] * 259 + [40.0] * 30 + [500.0] * 10]))
+    code, out = run(stalled, write("counted.json", {"paths": {"placeSheet": dict(steady, frames=300)}}))
+    expect(code == 1 and "placeSheet: P99 500.0 ms" in out, f"P99 of 299 frames, baseline of 300, not gated: {code} {out}")
+    code, out = run(stalled, write("thin.json", {"paths": {"placeSheet": dict(steady, frames=299)}}))
+    expect(code == 0 and "| 299 |" in out and "ok (P90; P99 thin) |" in out, f"P99 of 299 frames, baseline of 299, gated: {code} {out}")
+    # An unsteady P99 is named as such, whatever the frame count.
+    code, out = run(write("runs.json", result(placeSheet=many)), write("unsteady.json", {"paths": {"placeSheet": dict(steady, spread_p99=9.1, frames=900)}}))
+    expect(code == 0 and "ok (P90; P99 unsteady) |" in out, f"unsteady P99: {code} {out}")
+
+    # The runner's speed: the other paths' median P50 against their baseline's scales the baseline.
+    four = {"p50": 100.0, "p90": 160.0, "p99": 400.0, "spread_p90": 20.0, "spread_p99": 150.0}
+    names = ("mapPan", "notices", "placeSheet", "searchOpen")
+    four_file = write("four.json", {"paths": {name: four for name in names}})
+
+    def paths_at(slower, notices_p90=None, p90_slower=None, p99=400.0, only=names):
+        """Each path's frames at slower times the baseline's P50 (and P90, unless p90_slower says
+        otherwise), notices' P90 as given; 400 frames a path, the longest 5 % at p99."""
+        runs = {}
+        for name in only:
+            p90 = 160.0 * (slower if p90_slower is None else p90_slower)
+            if name == "notices" and notices_p90 is not None:
+                p90 = notices_p90
+            runs[name] = [[9.0] * 10] + [[100.0 * slower] * 85 + [p90] * 10 + [p99] * 5] * 4
+        return result(**runs)
+
+    def set_runs(body, index, per_iteration):
+        body["benchmarks"][index]["sampledMetrics"]["frameDurationCpuMs"]["runs"] = [[9.0] * 10] + [per_iteration] * 4
+
+    # #322's run 49217391177: every path's P50 +14 to 43 %, notices' P90 267.5 against 200.5 (+33 %).
+    # A runner 1.2 times slower holds P90 at 160 x 1.2 x 1.3 = 249.6 ms.
+    code, out = run(write("slow-runner.json", paths_at(1.2)), four_file)
+    expect(code == 0 and out.count("| x1.20 | ok (P90; P99 unsteady) |") == 4, f"a slow runner failed: {code} {out}")
+    code, out = run(write("slow-runner.json", paths_at(1.2, 255.0)), four_file)
+    expect(code == 1 and "notices: P90 255.0 ms is worse than the baseline 192.0 ms (160.0 ms x 1.20 for this runner)" in out, f"slow runner, slower notices: {code} {out}")
+    # The speed is read from P50: the other paths' P90 alone slower moves nothing.
+    code, out = run(write("p90-only.json", paths_at(1.0, 210.0, p90_slower=1.3)), four_file)
+    expect(code == 1 and out.count("| x1.00 |") == 4, f"runner read from P90: {code} {out}")
+    # One path slower alone is not forgiven: its own P50 is not part of its runner's speed. With
+    # searchOpen 1.3 times slower, the median of all four would be 1.15 (P90 held at 239 ms); the
+    # other three's is 1.0 (208 ms).
+    one = paths_at(1.0)
+    set_runs(one, 1, [200.0] * 85 + [220.0] * 15)
+    set_runs(one, 3, [130.0] * 85 + [160.0] * 15)
+    code, out = run(write("one-slow.json", one), four_file)
+    expect(code == 1 and "notices: P90 220.0 ms is worse than the baseline 160.0 ms by" in out, f"one slow path: {code} {out}")
+    # The runner counts for 1.25 at most: the app 1.7 times as slow everywhere fails.
+    code, out = run(write("slower.json", paths_at(1.7)), four_file)
+    expect(code == 1 and out.count("| x1.25 | **over**") == 4, f"1.7 times as slow everywhere: {code} {out}")
+    # A fast runner is not read: a change that speeds up most paths looks like one. With three paths
+    # 25 % faster, notices (untouched, P90 200 ms) stays held to 160 x 1.3 = 208 ms, not to
+    # 160 x 0.8 x 1.3 = 166 ms, inside its run-to-run noise (run 49229505584 replayed so: 251.0
+    # against 191.7 ms).
+    faster = paths_at(0.75)
+    set_runs(faster, 1, [100.0] * 85 + [200.0] * 15)
+    code, out = run(write("faster.json", faster), four_file)
+    expect(code == 0 and out.count("| x1.00 | ok (P90; P99 unsteady) |") == 4, f"a change that speeds up most paths: {code} {out}")
+    code, out = run(write("fastest.json", paths_at(0.5, 210.0)), four_file)
+    expect(code == 1 and "notices: P90 210.0 ms is worse than the baseline 160.0 ms by" in out, f"runner factor not held at 1.0: {code} {out}")
+    # A steady P99 is held to the runner's line too: 560 ms is over 400 x 1.3, within 400 x 1.2 x 1.3.
+    steady_four = dict(four, spread_p99=40.0)
+    steady_four_file = write("steady-four.json", {"paths": {name: steady_four for name in names}})
+    code, out = run(write("steady-slow.json", paths_at(1.2, p99=560.0)), steady_four_file)
+    expect(code == 0 and out.count("| x1.20 | ok (P90, P99) |") == 4, f"steady P99 on a slow runner: {code} {out}")
+    code, out = run(write("steady-slow.json", paths_at(1.0, p99=560.0)), steady_four_file)
+    expect(code == 1 and "P99 560.0 ms" in out, f"steady P99 over the line: {code} {out}")
+    # Fewer than 3 other paths with a baseline: the runner is not read.
+    three_file = write("three-paths.json", {"paths": {name: four for name in names[:3]}})
+    code, out = run(write("three.json", paths_at(1.2, 255.0, only=names[:3])), three_file)
+    expect(code == 1 and "| x1.00 | **over**: P90 255.0 ms is worse than the baseline 160.0 ms by" in out, f"runner read from two other paths: {code} {out}")
+    # A path without a baseline (mapAlone) is not read for the speed; a baseline P50 of 0 neither.
+    alone = paths_at(1.2, only=names + ("mapAlone",))
+    set_runs(alone, 4, [500.0] * 100)
+    code, out = run(write("alone.json", alone), four_file)
+    expect(code == 0 and out.count("| x1.20 | ok (P90; P99 unsteady) |") == 4 and "| none |  | reported |" in out, f"a path without a baseline read: {code} {out}")
+    zero_file = write("zero.json", {"paths": {**{name: four for name in names}, "settingsLists": dict(four, p50=0.0)}})
+    code, out = run(write("zero-run.json", paths_at(1.2, only=names + ("settingsLists",))), zero_file)
+    expect(code == 0 and out.count("| x1.20 |") == 5, f"a baseline P50 of 0: {code} {out}")
+    # The 32 ms rule is the same on every runner: P99 36.5 ms fails beside three paths 1.25 times slower.
+    under = paths_at(1.25, only=names[1:] + ("mapPan",))
+    set_runs(under, 3, [8.0] * 95 + [36.5] * 5)
+    under_file = write("under.json", {"paths": {**{name: four for name in names[1:]}, "mapPan": base}})
+    code, out = run(write("under-run.json", under), under_file)
+    expect(code == 1 and "mapPan: P99 36.5 ms is over 32 ms + 4.0 ms" in out and "| 8.0 / 12.0 / 20.0 | - |" in out, f"32 ms rule scaled: {code} {out}")
 
     # A path of the baseline that did not run, a path without frames, a file that is no result.
     code, out = run(write("other.json", result(searchOpen=fast)), baseline)
@@ -138,6 +232,11 @@ with tempfile.TemporaryDirectory() as tmp:
     # P90 lies a tenth of the way from 8 to the run's 12, 14 or 13; P99 a hundredth from there to its longest.
     expect(made.get("p90") == 8.5 and made.get("spread_p90") == 0.2, f"baseline P90: {made}")
     expect(made.get("p99") == 13.1 and made.get("spread_p99") == 2.0, f"baseline P99: {made}")
+    expect(made.get("frames") == 100, f"baseline frames: {made}")
+    # The frame count is the median of the runs': 100, 140 and 120 frames give 120.
+    counts = [write(f"count{i}.json", result(mapPan=[[9.0], [8.0] * count])) for i, count in enumerate((100, 140, 120))]
+    code, out = run("--baseline", *counts)
+    expect(code == 0 and json.loads(out)["paths"]["mapPan"].get("frames") == 120, f"baseline frame count: {code} {out}")
     code, _ = run("--baseline", files[0], files[1])
     expect(code == 2, "--baseline took two runs")
     code, out = run("--baseline", files[0], files[1], write("other.json", result(searchOpen=fast)))
@@ -146,7 +245,7 @@ with tempfile.TemporaryDirectory() as tmp:
 # The committed baseline has the numbers the gate reads.
 committed = json.loads((here / "frame-timing-baseline.json").read_text(encoding="utf-8"))
 for name, entry in committed.get("paths", {}).items():
-    expect(set(entry) == {"p50", "p90", "p99", "spread_p90", "spread_p99"}, f"baseline of {name}: {sorted(entry)}")
+    expect(set(entry) - {"frames"} == {"p50", "p90", "p99", "spread_p90", "spread_p99"}, f"baseline of {name}: {sorted(entry)}")
 expect(isinstance(committed.get("paths"), dict), "frame-timing-baseline.json has no paths")
 
 # The GPS replay starts at Zürich HB, on the fixture route.

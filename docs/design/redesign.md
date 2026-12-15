@@ -508,7 +508,9 @@ they are gated.
   in steady state no more than one frame in a hundred runs over two 60 Hz frames. The longest frame
   is reported, not gated, because CI's emulator stalls single frames. A path whose baseline is
   already over 32 ms must not get worse at P90 by more than 30 %, nor at P99 where its baseline P99
-  is steady (spread at most 15 % of it), until a slice brings it under; an unsteady P99 is reported.
+  is steady (spread at most 15 % of it) and the path or its baseline drew at least 300 frames, until
+  a slice brings it under; an unsteady or thin P99 is reported. Those 30 % count from the baseline
+  scaled by the runner's speed, read from the other paths' P50 (between 1.0 and 1.25).
   Every path is over 32 ms on CI's emulator today (P50 29 to 113 ms: the emulator draws in
   software), and runs of one commit on different runners differ by about a quarter, so the 32 ms
   rule and its 4 ms cap apply only once a path gets under it. More iterations would steady P99 but

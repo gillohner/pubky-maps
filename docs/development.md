@@ -431,19 +431,34 @@ result file (`benchmarkData.json`), the fixture servers' request logs and the te
 artifact `frame-timing-api35`.
 
 - **Baseline.** `scripts/ci/frame-timing-baseline.json` holds, per path, the median P50, P90 and P99
-  of three runs of one commit, and the spread of P90 and of P99 (the highest minus the lowest of the
-  three). To record it again, run the job three times on one commit, download each run's
+  of three runs of one commit, the spread of P90 and of P99 (the highest minus the lowest of the
+  three), and the median frame count (`frames`; a baseline recorded without it counts only the run's
+  frames for the 300-frame floor). To record it again, run the job three times on one commit, download each run's
   `benchmarkData.json` and run
   `python3 -I scripts/ci/frame_timing.py --baseline <run 1> <run 2> <run 3>`.
 - **Gate.** A path's P99 is at most 32 ms (two frames of a 60 Hz screen) plus its baseline's P99
   spread, the spread counting for 4 ms at most. A path whose baseline P99 is already over 32 ms must
   instead not get worse at P90 by more than 30 % of the baseline, nor at P99 if its baseline P99 is
-  steady (a spread of at most 15 % of it, today `mapPan` and `placeSheet`); an unsteady P99 is
-  reported. On CI's emulator every path is over 32 ms today, and runs of one commit on different
-  runners differ by about a quarter (every path at once, P50 too); with 5 iterations a path has 100
-  to 850 frames, so its P99 is one of its few longest. The summary's Gate column names the values
-  gated for each path. A path without a baseline is reported, not gated. The longest frame is never
-  gated: the emulator stalls single frames.
+  steady (a spread of at most 15 % of it, today `mapPan` and `placeSheet`) and the path drew at least
+  300 frames in this run or in the baseline's runs (both draw about 480 to 850); else its P99 is
+  reported. The baseline's count keeps P99 gated when a slowdown also costs the path frames (its
+  animations last a set time, so slower frames are fewer). On CI's emulator every path is
+  over 32 ms today; with 5 iterations a path has 100 to 850 frames, and with fewer than 300 its P99
+  is set by its three longest frames, where one stalled frame decides it.
+- **The runner's speed.** Runs of one commit on different runners differ by about a quarter, every
+  path at once, P50 too (0.8 to 1.4 times the baseline's P50). So for the 30 %, each path's baseline
+  is scaled by the runner's speed: the median, over the other paths with a baseline (at least 3), of
+  their P50 against their baseline's P50, held between 1.0 and 1.25. A change that slows one path
+  does not move the other paths' median. The cost: a change that slows most paths by up to 1.25
+  times passes on its own; every path slower by more than 1.25 x 1.3 (about 1.6 times) fails. A
+  faster runner is held to the baseline as it is: a change that speeds up most paths looks like a
+  fast runner, and scaling down would hold the paths it did not touch to a line inside their
+  run-to-run noise.
+- **The summary.** Its Runner column shows the factor each path was held to (`-` for the 32 ms
+  rule, which is the same on every runner), its Gate column the values gated and why P99 is not
+  ("P99 unsteady": its baseline's spread is over 15 %; "P99 thin": under 300 frames in the run and in the baseline). A path without a
+  baseline is reported, not gated. The longest frame is never gated: the emulator stalls single
+  frames.
 - **Limits.** An emulator's numbers are not a phone's: they compare one change with the last on the
   same emulator. MapLibre draws the map on its own thread, so the time to draw a camera move, a
   route line or the pins is not in these numbers; the emulator tests' screenshots cover those.
