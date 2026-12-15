@@ -1,0 +1,320 @@
+package to.pubky.maps.offline.regions
+
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.runBlocking
+import okio.Path
+import okio.Path.Companion.toOkioPath
+import to.pubky.maps.links.GeoPoint
+import to.pubky.maps.links.OsmId
+import to.pubky.maps.links.OsmType
+import to.pubky.maps.offline.OfflinePlace
+import to.pubky.maps.offline.OfflinePlaceSearch
+import to.pubky.maps.place.GeoBox
+import to.pubky.maps.place.KeptDetails
+import to.pubky.maps.place.KeptPlaceDetails
+import to.pubky.maps.place.OfflineLocality
+import to.pubky.maps.search.SearchArea
+import java.io.File
+import java.nio.file.Files
+import kotlin.test.AfterTest
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertNull
+import kotlin.test.assertSame
+import kotlin.test.assertTrue
+
+/**
+ * The search files of the regions on the phone: which are opened and closed as regions come, change
+ * and go, what they answer together, and how they share the answer with the custom areas
+ * ([OfflineSources]). The files are copies of the pipeline's made-up region.
+ */
+class RegionSearchTest {
+    private val dir: File = Files.createTempDirectory("region-search").toFile()
+    private val phone = MutableStateFlow(RegionsState(loaded = true))
+    private val readers = ArrayList<JdbcSqliteReader>()
+    private val took = ArrayList<Pair<Long, Int>>()
+
+    /** The file names whose storage is out of the phone. */
+    private val out = HashSet<String>()
+
+    private val regions =
+        RegionSearch(
+            phone = phone,
+            pathOf = { _, file -> File(dir, file.name).toOkioPath().takeUnless { file.name in out } },
+            open = { path: Path -> JdbcSqliteReader(path).also { readers += it } },
+            lock =
+                object : Lock {
+                    override fun <T> withLock(block: () -> T): T = synchronized(this, block)
+                },
+            io = Dispatchers.Unconfined,
+            searched = { millis, places -> took += millis to places },
+        )
+
+    @AfterTest
+    fun cleanUp() {
+        readers.forEach { runCatching { it.close() } }
+        dir.deleteRecursively()
+    }
+
+    private val seldwyla =
+        SearchArea(
+            GeoPoint(47.0005, 8.0005),
+            zoom = 15.0,
+            halfDiagonalMeters = 1_500.0,
+            view = GeoBox(west = 7.985, south = 46.99, east = 8.02, north = 47.012),
+        )
+
+    private fun node(id: Long) = OsmId(OsmType.Node, id)
+
+    /** A region on the phone with a copy of the made-up search file (or [content] in its place), of data time [mapData]. */
+    private fun region(
+        id: String,
+        sha256: String = "a".repeat(64),
+        mapData: Long? = 1_000,
+        search: Boolean = true,
+        content: ByteArray? = null,
+    ): RegionPack {
+        val files = ArrayList<PackFile>()
+        files += PackFile("tiles", "$id.openmaptiles.pmtiles", "https://example.org/$id.openmaptiles.pmtiles", 10, "b".repeat(64))
+        if (search) {
+            val name = "$id.search.db"
+            if (content !=
+                null
+            ) {
+                File(dir, name).writeBytes(content)
+            } else {
+                File(SELDWYLA.toString()).copyTo(File(dir, name), overwrite = true)
+            }
+            files += PackFile("search", name, "https://example.org/$name", File(dir, name).length(), sha256)
+        }
+        return RegionPack(id, id, emptyList(), 7.9, 46.9, 8.2, 47.1, files, built = 500, mapData = mapData, schema = "openmaptiles@3.16.0")
+    }
+
+    private fun search(query: String) = runBlocking { regions.search(query, seldwyla) }
+
+    @Test
+    fun withoutARegionOrWithoutItsSearchFileNothingAnswers() {
+        assertNull(search("stubli"))
+        phone.value = RegionsState(loaded = true, installed = listOf(region("old", search = false)))
+        assertNull(search("stubli"), "a region of a build without search files")
+        assertNull(regions.detailsOf(node(10)))
+        assertNull(regions.localityOf(null, GeoPoint(47.0013, 8.0011), null))
+        assertFalse(regions.hasAddresses)
+        assertFalse(regions.covers(GeoPoint(47.0, 8.0)))
+        assertEquals(emptyList(), readers)
+        assertEquals(emptyList(), took)
+    }
+
+    @Test
+    fun aRegionAnswersSearchDetailsAndDistrictAndTown() {
+        phone.value = RegionsState(loaded = true, installed = listOf(region("seldwyla", mapData = 1_700_000_000_000)))
+        assertFalse(regions.hasAddresses, "not before the file was opened")
+        assertEquals(listOf(node(10), node(19)), search("stubli")?.map { it.osm })
+        assertTrue(regions.hasAddresses)
+        val details = regions.detailsOf(node(10))
+        assertEquals("Mo-Fr 07:00-18:30; Sa 08:00-16:00", details?.facts?.get("opening_hours"))
+        assertEquals(1_700_000_000_000, details?.fetchedAt, "the details are as old as the region's map data")
+        assertNull(regions.detailsOf(node(999)))
+        assertEquals("Altstadt, Seldwyla", regions.localityOf(null, GeoPoint(47.0013, 8.0011), null))
+        assertTrue(regions.covers(GeoPoint(47.0, 8.0)))
+        assertEquals(1, readers.size, "the file is opened once and kept open")
+        assertEquals(emptyList(), search("  "))
+        assertEquals(listOf(2), took.map { it.second }, "each search of the regions is timed, with what it found")
+    }
+
+    @Test
+    fun aRegionWithoutADataTimeDatesItsDetailsByItsBuild() {
+        phone.value = RegionsState(loaded = true, installed = listOf(region("seldwyla", mapData = null)))
+        assertEquals(500, regions.detailsOf(node(10))?.fetchedAt)
+    }
+
+    @Test
+    fun aStreetAndANumberFindTheHouses() {
+        phone.value = RegionsState(loaded = true, installed = listOf(region("seldwyla")))
+        val found = search("Bahnhofstrasse 12").orEmpty()
+        assertEquals(listOf("Bahnhofstrasse 12", "Bahnhofstrasse 12"), found.map { it.name })
+        assertEquals(listOf("8999 Seldwyla", "8998 Unterwil"), found.map { it.address })
+        assertTrue(found.all { it.house })
+        // The street alone lists the street, a number alone nothing.
+        assertEquals(listOf("Bahnhofstrasse", "Bahnhofstrasse"), search("bahnhofstrasse")?.map { it.name })
+        assertEquals(emptyList(), search("12"))
+        // A house and the place at its element are one row: the house, which is what was typed.
+        assertEquals(listOf("Kirchgasse 3"), search("kirchgasse 3")?.map { it.name })
+    }
+
+    @Test
+    fun aDeletedRegionIsClosedAndNoLongerAnswers() {
+        phone.value = RegionsState(loaded = true, installed = listOf(region("seldwyla")))
+        assertEquals(2, search("stubli")?.size)
+        phone.value = RegionsState(loaded = true)
+        assertNull(search("stubli"))
+        assertTrue(readers.single().closed)
+        assertFalse(regions.hasAddresses)
+    }
+
+    @Test
+    fun anUpdatedFileIsOpenedAgain() {
+        phone.value = RegionsState(loaded = true, installed = listOf(region("seldwyla", sha256 = "a".repeat(64))))
+        assertEquals(2, search("stubli")?.size)
+        phone.value = RegionsState(loaded = true, installed = listOf(region("seldwyla", sha256 = "c".repeat(64))))
+        assertEquals(2, search("stubli")?.size)
+        assertEquals(listOf(true, false), readers.map { it.closed }, "the replaced file is closed, the new one open")
+        // A change of the region's other files leaves the search file open.
+        val pack = phone.value.installed.single()
+        phone.value =
+            RegionsState(
+                loaded = true,
+                installed =
+                    listOf(
+                        pack.copy(
+                            files =
+                                pack.files.map {
+                                    if (it.kind ==
+                                        "tiles"
+                                    ) {
+                                        it.copy(sha256 = "d".repeat(64))
+                                    } else {
+                                        it
+                                    }
+                                },
+                        ),
+                    ),
+            )
+        assertEquals(2, search("stubli")?.size)
+        assertEquals(2, readers.size)
+    }
+
+    @Test
+    fun aFileThatIsNoSearchFileIsLeftOutAndNotTriedAgainUntilItChanges() {
+        phone.value = RegionsState(loaded = true, installed = listOf(region("seldwyla", content = "not a database".toByteArray())))
+        assertNull(search("stubli"))
+        assertNull(search("stubli"))
+        assertNull(regions.detailsOf(node(10)))
+        assertEquals(1, readers.size + if (readers.isEmpty()) 1 else 0, "opened at most once")
+        val tries = readers.size
+        phone.value = RegionsState(loaded = true, installed = listOf(region("seldwyla", sha256 = "e".repeat(64))))
+        assertEquals(2, search("stubli")?.size, "the file an update brought is read")
+        assertEquals(tries + 1, readers.size)
+    }
+
+    @Test
+    fun aRegionWhoseStorageIsOutOfThePhoneIsLeftOut() {
+        out += "card.search.db"
+        phone.value = RegionsState(loaded = true, installed = listOf(region("card"), region("seldwyla")))
+        assertEquals(2, search("stubli")?.size)
+        assertEquals(1, readers.size)
+    }
+
+    @Test
+    fun twoRegionsAnswerAsOneAndAnElementOfBothIsListedOnce() {
+        phone.value = RegionsState(loaded = true, installed = listOf(region("west", mapData = 2_000), region("east", mapData = 3_000)))
+        assertEquals(listOf(node(10), node(19)), search("stubli")?.map { it.osm })
+        assertEquals(listOf("Bahnhofstrasse 12", "Bahnhofstrasse 12"), search("bahnhofstrasse 12")?.map { it.name })
+        assertEquals(3_000, regions.detailsOf(node(10))?.fetchedAt, "the details of the region with the newest data")
+        assertEquals(2, readers.size)
+    }
+
+    // Regions and custom areas together
+
+    private var areaPlaces: List<OfflinePlace>? = null
+    private var areaDetails: KeptDetails? = null
+    private var areaLocality: String? = "From the area's labels"
+    private val sources =
+        OfflineSources(
+            regions = regions,
+            areas = OfflinePlaceSearch { _, _ -> areaPlaces },
+            areaDetails = KeptPlaceDetails { areaDetails },
+            areaLocalities = OfflineLocality { _, _, _ -> areaLocality },
+        )
+
+    private fun both(query: String) = runBlocking { sources.search(query, seldwyla) }
+
+    @Test
+    fun withoutARegionTheAreasAnswerAsBefore() {
+        assertNull(both("stubli"))
+        val area = listOf(OfflinePlace("Stübli", node(10), "amenity", "cafe", "Café", GeoPoint(47.0012, 8.0012)))
+        areaPlaces = area
+        assertSame(area, both("stubli"))
+        assertFalse(sources.hasAddresses)
+        areaDetails = KeptDetails(mapOf("phone" to "1"), fetchedAt = 5)
+        assertEquals(areaDetails, sources.detailsOf(node(10)))
+        assertEquals("From the area's labels", sources.localityOf(null, GeoPoint(47.0013, 8.0011), null))
+    }
+
+    @Test
+    fun withoutAnAreaTheRegionsAnswer() {
+        phone.value = RegionsState(loaded = true, installed = listOf(region("seldwyla")))
+        assertEquals(listOf(node(10), node(19)), both("stubli")?.map { it.osm })
+        assertTrue(sources.hasAddresses)
+    }
+
+    @Test
+    fun aPlaceOfBothIsTheRegionsAndAnAreasOtherPlacesStay() {
+        phone.value = RegionsState(loaded = true, installed = listOf(region("seldwyla")))
+        areaPlaces =
+            listOf(
+                // The same café as the area's tiles have it: no address, the town alone.
+                OfflinePlace("Café Zürcher Stübli", node(10), "amenity", "cafe", "Café", GeoPoint(47.0012, 8.0012), "Seldwyla"),
+                // A place only the area has (it lies beyond the region, or is newer than its data).
+                OfflinePlace("Stübli am See", node(700), "amenity", "cafe", "Café", GeoPoint(47.0009, 8.0009)),
+                OfflinePlace("Stübli Fern", node(701), "amenity", "cafe", "Café", GeoPoint(47.3, 8.5)),
+            )
+        val found = both("stubli").orEmpty()
+        assertEquals(listOf(node(700), node(10), node(19), node(701)), found.map { it.osm }, "in view first, each part nearest first")
+        val cafe = found.first { it.osm == node(10) }
+        assertEquals("Bahnhofstrasse 12, 8999 Seldwyla", cafe.address, "the region's row, with its address")
+        assertEquals("Altstadt, Seldwyla", cafe.locality)
+    }
+
+    @Test
+    fun anAreasStreetGivesWayToTheRegionsStreetOfItsNameNearby() {
+        phone.value = RegionsState(loaded = true, installed = listOf(region("seldwyla")))
+        areaPlaces =
+            listOf(
+                // The tiles' piece of the street the region has as way 111, 300 m from its point.
+                OfflinePlace("Bahnhofstrasse", null, "highway", "residential", "Street", GeoPoint(47.0030, 8.0030)),
+                // A street of the name in a town the region does not reach.
+                OfflinePlace("Bahnhofstrasse", null, "highway", "residential", "Street", GeoPoint(47.3, 8.5)),
+            )
+        val found = both("bahnhofstrasse").orEmpty()
+        assertEquals(listOf(OsmId(OsmType.Way, 111), OsmId(OsmType.Way, 113), null), found.map { it.osm })
+        assertEquals(GeoPoint(47.3, 8.5), found.last().point)
+    }
+
+    @Test
+    fun aPlaceNamedAsTypedComesFirstInItsPart() {
+        phone.value = RegionsState(loaded = true, installed = listOf(region("seldwyla")))
+        areaPlaces = listOf(OfflinePlace("Stübli", node(702), "amenity", "cafe", "Café", GeoPoint(47.011, 8.019)))
+        assertEquals(listOf(node(702), node(10), node(19)), both("Stübli")?.map { it.osm }, "the exact name before the nearer café")
+    }
+
+    @Test
+    fun ofTwoSetsOfDetailsTheOnesFetchedLastShow() {
+        phone.value = RegionsState(loaded = true, installed = listOf(region("seldwyla", mapData = 1_000)))
+        areaDetails = KeptDetails(mapOf("opening_hours" to "Mo-Su 00:00-24:00"), fetchedAt = 2_000)
+        assertEquals("Mo-Su 00:00-24:00", sources.detailsOf(node(10))?.facts?.get("opening_hours"), "the area's Overpass answer is newer")
+        areaDetails = KeptDetails(mapOf("opening_hours" to "Mo-Su 00:00-24:00"), fetchedAt = 900)
+        assertEquals(
+            "Mo-Fr 07:00-18:30; Sa 08:00-16:00",
+            sources.detailsOf(node(10))?.facts?.get("opening_hours"),
+            "the region's data is newer",
+        )
+        assertEquals(900, sources.detailsOf(node(999))?.fetchedAt, "an element only the area has")
+        areaDetails = null
+        assertEquals(1_000, sources.detailsOf(node(10))?.fetchedAt, "an element only the region has")
+        assertNull(sources.detailsOf(node(999)))
+    }
+
+    @Test
+    fun aRegionNamesDistrictAndTownWhereItHasPlacesAndAnAreaElsewhere() {
+        phone.value = RegionsState(loaded = true, installed = listOf(region("seldwyla")))
+        assertEquals("Altstadt, Seldwyla", sources.localityOf(null, GeoPoint(47.0013, 8.0011), null))
+        assertNull(
+            sources.localityOf(node(1), GeoPoint(47.0, 8.0), "Seldwyla"),
+            "the region's answer also when it is none: a town's own page",
+        )
+        assertEquals("From the area's labels", sources.localityOf(null, GeoPoint(47.3, 8.5), null))
+    }
+}

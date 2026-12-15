@@ -244,6 +244,7 @@ object SearchRanking {
                     osm = place.osm,
                     source = PlaceSource.Map,
                     zoom = zoomFor(place.photonType),
+                    address = place.address,
                     locality = place.locality,
                     category = place.category,
                 ),
@@ -261,6 +262,7 @@ object SearchRanking {
             place =
                 row.place.copy(
                     zoom = zoomFor(place.photonType),
+                    address = row.place.address ?: place.address,
                     locality = place.locality,
                     category = place.category ?: row.place.category,
                 ),

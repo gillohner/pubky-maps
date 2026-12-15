@@ -1,0 +1,83 @@
+package to.pubky.maps.offline.regions
+
+import android.database.sqlite.SQLiteCursor
+import android.database.sqlite.SQLiteDatabase
+import android.util.Log
+import okio.Path
+
+private const val TAG = "PubkyMapsRegionSearch"
+
+/**
+ * The search files of the regions on the phone ([downloads]), read with Android's SQLite. [log]
+ * (debug builds) writes how long each search of the regions took and how many places it found, never
+ * its text: the emulator test reads the times.
+ */
+fun androidRegionSearch(
+    downloads: RegionDownloads,
+    log: Boolean,
+): RegionSearch =
+    RegionSearch(
+        phone = downloads.state,
+        pathOf = downloads::pathOf,
+        open = ::AndroidSqliteReader,
+        lock =
+            object : Lock {
+                override fun <T> withLock(block: () -> T): T = synchronized(this, block)
+            },
+        searched = if (log) ({ millis, places -> Log.d(TAG, "searched the regions in $millis ms: $places places") }) else null,
+    )
+
+/**
+ * An SQLite file opened read-only: Android then neither changes its journal mode nor writes its
+ * locale table into it, so a downloaded file keeps the bytes its SHA-256 was checked for. Android's
+ * database object lets any thread ask.
+ */
+internal class AndroidSqliteReader(
+    path: Path,
+) : SqliteReader {
+    private val db: SQLiteDatabase =
+        SQLiteDatabase.openDatabase(path.toString(), null, SQLiteDatabase.OPEN_READONLY or SQLiteDatabase.NO_LOCALIZED_COLLATORS)
+
+    override fun <T> query(
+        sql: String,
+        args: List<Any?>,
+        read: (SqliteRow) -> T,
+    ): List<T> {
+        // The arguments are bound with their types: Android's plain query takes texts only, and a
+        // number compared as a text is not the number.
+        val cursor =
+            db.rawQueryWithFactory(
+                { _, driver, editTable, query ->
+                    args.forEachIndexed { index, arg ->
+                        when (arg) {
+                            null -> query.bindNull(index + 1)
+                            is Long -> query.bindLong(index + 1, arg)
+                            is Int -> query.bindLong(index + 1, arg.toLong())
+                            is String -> query.bindString(index + 1, arg)
+                            else -> throw IllegalArgumentException("An argument must be a whole number, a text or null")
+                        }
+                    }
+                    SQLiteCursor(driver, editTable, query)
+                },
+                sql,
+                null,
+                // No table is edited through this cursor.
+                "",
+            )
+        return cursor.use {
+            val row =
+                object : SqliteRow {
+                    override fun long(column: Int): Long? = if (cursor.isNull(column)) null else cursor.getLong(column)
+
+                    override fun text(column: Int): String? = if (cursor.isNull(column)) null else cursor.getString(column)
+
+                    override fun bytes(column: Int): ByteArray? = if (cursor.isNull(column)) null else cursor.getBlob(column)
+                }
+            val rows = ArrayList<T>()
+            while (cursor.moveToNext()) rows += read(row)
+            rows
+        }
+    }
+
+    override fun close() = db.close()
+}

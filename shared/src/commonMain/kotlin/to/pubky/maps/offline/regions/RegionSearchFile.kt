@@ -1,0 +1,694 @@
+package to.pubky.maps.offline.regions
+
+import kotlinx.serialization.SerializationException
+import kotlinx.serialization.builtins.MapSerializer
+import kotlinx.serialization.builtins.serializer
+import to.pubky.maps.links.GeoPoint
+import to.pubky.maps.links.OsmId
+import to.pubky.maps.links.OsmType
+import to.pubky.maps.offline.Localities
+import to.pubky.maps.offline.OfflinePlace
+import to.pubky.maps.offline.PlaceWords
+import to.pubky.maps.offline.until
+import to.pubky.maps.place.GeoBox
+import to.pubky.maps.search.SearchJson
+import to.pubky.maps.search.categoryOf
+import to.pubky.maps.search.normalizeForMatch
+import kotlin.math.PI
+import kotlin.math.cos
+import kotlin.math.roundToLong
+
+/**
+ * An SQLite file opened read-only, as a region's search file is read: one statement at a time, with
+ * whole numbers, texts and nulls as its arguments. Calls block on disk and may come from any thread.
+ */
+interface SqliteReader {
+    fun <T> query(
+        sql: String,
+        args: List<Any?> = emptyList(),
+        read: (SqliteRow) -> T,
+    ): List<T>
+
+    fun close()
+}
+
+/** A row of a [SqliteReader]'s answer; columns count from 0. */
+interface SqliteRow {
+    fun long(column: Int): Long?
+
+    fun text(column: Int): String?
+
+    fun bytes(column: Int): ByteArray?
+}
+
+/** The file is not a region search file of a format this app reads. */
+class RegionSearchFormatException(
+    message: String,
+) : Exception(message)
+
+/** A house of a street: what a search for "Bahnhofstrasse 12" finds. */
+internal data class House(
+    val number: String,
+    val lat: Long,
+    val lon: Long,
+    val osm: OsmId?,
+    /** The row of its postcode and town in the file's `area` table, or 0 for none. */
+    val area: Long,
+)
+
+/**
+ * A region's search file (`<region>.search.db`, format 1 of the region packs' pipeline): its named
+ * places by the words of their names, its addresses by street and house number, the OpenStreetMap
+ * details of its places and the district and town of a point. The file stores coordinates as whole
+ * numbers of 1e-7 degrees and a place's kind as its OpenStreetMap tag; the kind's name ("Café") is
+ * this app's ([categoryOf]), and so are the words a kind is found by.
+ */
+internal class RegionSearchFile private constructor(
+    private val db: SqliteReader,
+    /** The box of the file's places, in 1e-7 degrees. */
+    private val west: Long,
+    private val south: Long,
+    private val east: Long,
+    private val north: Long,
+    private val kinds: Map<Long, Kind>,
+) : PlaceWords {
+    private class Kind(
+        val key: String,
+        val value: String,
+        val category: String?,
+        val places: Long,
+    ) {
+        val words: List<String> = normalizeForMatch(category.orEmpty()).split(' ').filter { it.isNotEmpty() }
+    }
+
+    /** The kinds of the town and district labels, which come first among the places with a word. */
+    private val labelKinds: List<Long> = kinds.filterValues { it.key == "place" }.keys.sorted()
+
+    /** The region's place labels that name the places around them, read once. */
+    private val localities: Localities by lazy {
+        val naming = kinds.filterValues { it.key == "place" && Localities.names(it.value) }
+        if (naming.isEmpty()) {
+            Localities(emptyList())
+        } else {
+            Localities(
+                db.query("SELECT name, kind, lat, lon FROM place WHERE kind IN (${naming.keys.sorted().joinToString(",")})") { row ->
+                    OfflinePlace(
+                        name = row.text(0).orEmpty(),
+                        osm = null,
+                        key = "place",
+                        value = naming.getValue(row.long(1) ?: 0).value,
+                        category = null,
+                        point = point(row.long(2) ?: 0, row.long(3) ?: 0),
+                    )
+                },
+            )
+        }
+    }
+
+    fun close() = db.close()
+
+    /** Whether the file's places reach [point] (their box, a little widened). */
+    fun covers(point: GeoPoint): Boolean {
+        val lat = e7(point.lat)
+        val lon = e7(point.lon)
+        return lat in south - EDGE..north + EDGE && lon in west - EDGE..east + EDGE
+    }
+
+    // Words
+
+    /** The numbers of the words that start with [word], which are one range as the file numbers them; null when none does. */
+    private fun termsFrom(word: String): LongRange? {
+        val first = db.query("SELECT id FROM term WHERE word >= ? ORDER BY word LIMIT 1", listOf(word)) { it.long(0) }.firstOrNull()
+        val last =
+            db
+                .query(
+                    "SELECT id FROM term WHERE word < ? ORDER BY word DESC LIMIT 1",
+                    listOf(word.until()),
+                ) { it.long(0) }
+                .firstOrNull()
+        return if (first == null || last == null || first > last) null else first..last
+    }
+
+    private fun term(word: String): Long? = db.query("SELECT id FROM term WHERE word = ?", listOf(word)) { it.long(0) }.firstOrNull()
+
+    /** The kinds whose name has a word that starts with [word] (or is [word] itself): "cafe" finds every café. */
+    private fun kindsFor(
+        word: String,
+        whole: Boolean = false,
+    ): List<Long> = kinds.filterValues { kind -> kind.words.any { if (whole) it == word else it.startsWith(word) } }.keys.sorted()
+
+    override fun countFrom(word: String): Long {
+        val named =
+            if (word.length <= PREFIX_LETTERS) {
+                db.query("SELECT places FROM prefix WHERE prefix = ?", listOf(word)) { it.long(0) }.firstOrNull() ?: 0
+            } else {
+                db
+                    .query(
+                        "SELECT COALESCE(SUM(places), 0) FROM term WHERE word >= ? AND word < ?",
+                        listOf(word, word.until()),
+                    ) { it.long(0) }
+                    .firstOrNull() ?: 0
+            }
+        return named + kindsFor(word).sumOf { kinds.getValue(it).places }
+    }
+
+    override fun count(word: String): Long {
+        val named = db.query("SELECT places FROM term WHERE word = ?", listOf(word)) { it.long(0) }.firstOrNull() ?: 0
+        return named + kindsFor(word, whole = true).sumOf { kinds.getValue(it).places }
+    }
+
+    override fun from(
+        word: String,
+        at: GeoPoint,
+        limit: Long,
+    ): List<OfflinePlace> = byWords(termsFrom(word), kindsFor(word), view = null, at, limit, labelsFirst = false)
+
+    override fun fromWithin(
+        word: String,
+        view: GeoBox,
+        at: GeoPoint,
+        limit: Long,
+    ): List<OfflinePlace> = byWords(termsFrom(word), kindsFor(word), view, at, limit, labelsFirst = false)
+
+    override fun exact(
+        word: String,
+        at: GeoPoint,
+        limit: Long,
+    ): List<OfflinePlace> = byWords(term(word)?.let { it..it }, kindsFor(word, whole = true), view = null, at, limit, labelsFirst = true)
+
+    override fun labels(
+        word: String,
+        at: GeoPoint,
+        limit: Long,
+    ): List<OfflinePlace> {
+        if (labelKinds.isEmpty()) return emptyList()
+        val near = Near(at)
+        val found = ArrayList<Row>()
+        term(word)?.let { named ->
+            found +=
+                db.query(
+                    "SELECT $COLUMNS FROM word w CROSS JOIN place p ON p.id = w.place " +
+                        "WHERE w.term = ? AND p.kind IN (${labelKinds.joinToString(",")}) ORDER BY $NEAR LIMIT ?",
+                    listOf(named) + near.args + limit,
+                    ::row,
+                )
+        }
+        val kindsNamed = kindsFor(word, whole = true).filter { it in labelKinds }
+        if (kindsNamed.isNotEmpty()) found += ofKinds(kindsNamed, view = null, near, limit, labelsFirst = false)
+        return places(found.distinctBy { it.id }.sortedBy(near::of).take(limit.toInt()))
+    }
+
+    override fun fromIn(
+        word: String,
+        box: GeoBox,
+        at: GeoPoint,
+        limit: Long,
+    ): List<OfflinePlace> = inBox(box, termsFrom(word), kindsFor(word), at, limit, labels = true)
+
+    override fun exactIn(
+        word: String,
+        box: GeoBox,
+        at: GeoPoint,
+        limit: Long,
+    ): List<OfflinePlace> = inBox(box, term(word)?.let { it..it }, kindsFor(word, whole = true), at, limit, labels = false)
+
+    override fun countIn(box: GeoBox): Long {
+        val cells = Cells.of(box, this) ?: return 0
+        return db.query("$BAND SELECT COALESCE(SUM(c.places), 0) FROM $BAND_CELLS", cells.args) { it.long(0) }.firstOrNull() ?: 0
+    }
+
+    /**
+     * The [limit] places nearest [at] with a word of [terms] or of a kind of [ofKinds], in [view] when
+     * given, read through the words and through the kinds; town and district labels first when
+     * [labelsFirst]. The kinds' numbers are the file's own and go into the statement as they are:
+     * a short word names hundreds of kinds, more than a statement takes as arguments on older phones.
+     */
+    private fun byWords(
+        terms: LongRange?,
+        ofKinds: List<Long>,
+        view: GeoBox?,
+        at: GeoPoint,
+        limit: Long,
+        labelsFirst: Boolean,
+    ): List<OfflinePlace> {
+        val near = Near(at)
+        val found = ArrayList<Row>()
+        if (terms != null) {
+            found +=
+                db.query(
+                    "SELECT DISTINCT $COLUMNS FROM word w CROSS JOIN place p ON p.id = w.place " +
+                        "WHERE w.term BETWEEN ? AND ?${inView(view)} ORDER BY ${order(labelsFirst)} LIMIT ?",
+                    listOf(terms.first, terms.last) + viewArgs(view) + near.args + limit,
+                    ::row,
+                )
+        }
+        if (ofKinds.isNotEmpty()) found += ofKinds(ofKinds, view, near, limit, labelsFirst)
+        val nearest = compareBy(near::of)
+        val ordered = if (labelsFirst) compareBy<Row> { it.kind !in labelKinds }.then(nearest) else nearest
+        return places(found.distinctBy { it.id }.sortedWith(ordered).take(limit.toInt()))
+    }
+
+    private fun ofKinds(
+        ofKinds: List<Long>,
+        view: GeoBox?,
+        near: Near,
+        limit: Long,
+        labelsFirst: Boolean,
+    ): List<Row> =
+        db.query(
+            "SELECT $COLUMNS FROM place p WHERE p.kind IN (${ofKinds.joinToString(",")})${inView(view)} " +
+                "ORDER BY ${order(labelsFirst)} LIMIT ?",
+            viewArgs(view) + near.args + limit,
+            ::row,
+        )
+
+    private fun inView(view: GeoBox?): String = if (view == null) "" else " AND p.lat BETWEEN ? AND ? AND p.lon BETWEEN ? AND ?"
+
+    private fun viewArgs(view: GeoBox?): List<Long> = view?.let { listOf(e7(it.south), e7(it.north), e7(it.west), e7(it.east)) }.orEmpty()
+
+    private fun order(labelsFirst: Boolean): String =
+        if (labelsFirst && labelKinds.isNotEmpty()) "p.kind IN (${labelKinds.joinToString(",")}) DESC, $NEAR" else NEAR
+
+    /**
+     * The [limit] places nearest [at] in [box] with a word of [terms] or of a kind of [ofKinds], read
+     * through the places of the box's grid cells; without the town and district labels unless [labels].
+     */
+    private fun inBox(
+        box: GeoBox,
+        terms: LongRange?,
+        ofKinds: List<Long>,
+        at: GeoPoint,
+        limit: Long,
+        labels: Boolean,
+    ): List<OfflinePlace> {
+        if (terms == null && ofKinds.isEmpty()) return emptyList()
+        val cells = Cells.of(box, this) ?: return emptyList()
+        val matches =
+            listOfNotNull(
+                terms?.let { "EXISTS (SELECT 1 FROM place_word x WHERE x.place = p.id AND x.term BETWEEN ${it.first} AND ${it.last})" },
+                ofKinds.takeIf { it.isNotEmpty() }?.let { "p.kind IN (${it.joinToString(",")})" },
+            ).joinToString(" OR ")
+        val noLabels = if (labels || labelKinds.isEmpty()) "" else " AND p.kind NOT IN (${labelKinds.joinToString(",")})"
+        return places(
+            db.query(
+                "$BAND SELECT $COLUMNS FROM $BAND_CELLS CROSS JOIN place p ON p.id BETWEEN c.first AND c.first + c.places - 1 " +
+                    "WHERE p.lat BETWEEN ? AND ? AND p.lon BETWEEN ? AND ? AND ($matches)$noLabels ORDER BY $NEAR LIMIT ?",
+                cells.args + viewArgs(box) + Near(at).args + limit,
+                ::row,
+            ),
+        )
+    }
+
+    /** The grid cells a box touches, cut to the file's own box: rows from the south pole, columns from 180 degrees west. */
+    private class Cells(
+        val southRow: Long,
+        val northRow: Long,
+        val westColumn: Long,
+        val eastColumn: Long,
+    ) {
+        val args: List<Long> get() = listOf(southRow, northRow, westColumn, eastColumn)
+
+        companion object {
+            fun of(
+                box: GeoBox,
+                file: RegionSearchFile,
+            ): Cells? {
+                val south = maxOf(e7(box.south), file.south)
+                val north = minOf(e7(box.north), file.north)
+                val west = maxOf(e7(box.west), file.west)
+                val east = minOf(e7(box.east), file.east)
+                if (south > north || west > east) return null
+                return Cells(
+                    southRow = (south + SOUTH_POLE) / CELL,
+                    northRow = (north + SOUTH_POLE) / CELL,
+                    westColumn = (west + DATE_LINE) / CELL,
+                    eastColumn = (east + DATE_LINE) / CELL,
+                )
+            }
+        }
+    }
+
+    /** A place's row as the queries read it ([COLUMNS]). */
+    private class Row(
+        val id: Long,
+        val name: String,
+        val alt: String?,
+        val osmType: Long?,
+        val osmId: Long?,
+        val kind: Long,
+        val lat: Long,
+        val lon: Long,
+        val locality: Long?,
+        val street: Long?,
+        val number: String?,
+        val area: Long?,
+    )
+
+    private fun row(row: SqliteRow) =
+        Row(
+            id = row.long(0) ?: 0,
+            name = row.text(1).orEmpty(),
+            alt = row.text(2),
+            osmType = row.long(3),
+            osmId = row.long(4),
+            kind = row.long(5) ?: 0,
+            lat = row.long(6) ?: 0,
+            lon = row.long(7) ?: 0,
+            locality = row.long(8),
+            street = row.long(9),
+            number = row.text(10),
+            area = row.long(11),
+        )
+
+    /** Squared distances from a point, in the file's units, as the queries order by them. */
+    private class Near(
+        at: GeoPoint,
+    ) {
+        private val lat = e7(at.lat)
+        private val lon = e7(at.lon)
+        val args: List<Long> = listOf(lat, lat, lon, lon)
+
+        fun of(row: Row): Double = (row.lat - lat).toDouble() * (row.lat - lat) + (row.lon - lon).toDouble() * (row.lon - lon)
+    }
+
+    private fun places(rows: List<Row>): List<OfflinePlace> {
+        val localities = names("locality", rows.mapNotNull { it.locality })
+        val streets = names("street", rows.mapNotNull { it.street })
+        val areas = names("area", rows.mapNotNull { it.area })
+        return rows.map { row ->
+            val kind = kinds[row.kind]
+            OfflinePlace(
+                name = row.name,
+                osm = osmOf(row.osmType, row.osmId),
+                key = kind?.key.orEmpty(),
+                value = kind?.value.orEmpty(),
+                category = kind?.category,
+                point = point(row.lat, row.lon),
+                locality = row.locality?.let(localities::get),
+                otherWords = row.alt,
+                address = row.street?.let { street -> addressLine(streets[street], row.number, row.area?.let(areas::get)) },
+            )
+        }
+    }
+
+    /** The names of the rows [ids] of [table] (`locality`, `street` or `area`), read together. */
+    private fun names(
+        table: String,
+        ids: Collection<Long>,
+    ): Map<Long, String> {
+        val wanted = ids.filter { it != 0L }.distinct()
+        if (wanted.isEmpty()) return emptyMap()
+        // The numbers are the file's own rows, so they go into the statement as they are.
+        return db
+            .query("SELECT id, name FROM $table WHERE id IN (${wanted.joinToString(",")})") { (it.long(0) ?: 0) to it.text(1).orEmpty() }
+            .toMap()
+    }
+
+    // Addresses
+
+    /**
+     * The houses a query names by street and number ("bahnhofstrasse 12", "12 rue de berne", also
+     * with their town or postcode: "bahnhofstrasse 12 winterthur"), nearest [at] first, up to
+     * [limit]. [words] are the query's words as [normalizeForMatch] writes them. A word that starts
+     * with a digit is the house number; the others must each start a word of the street's name, of
+     * the house's postcode and town, or of the district and town its point lies in, and one of them
+     * a word of the street's name.
+     */
+    fun houses(
+        words: List<String>,
+        at: GeoPoint,
+        limit: Int,
+    ): List<OfflinePlace> {
+        val numbers = words.filter { it.first().isDigit() }.takeLast(MAX_NUMBER_WORDS)
+        if (numbers.isEmpty() || words.size < 2) return emptyList()
+        val lat = e7(at.lat)
+        val lon = e7(at.lon)
+
+        class Found(
+            val street: String,
+            val house: House,
+            val elsewhere: List<String>,
+        ) {
+            val distance = (house.lat - lat).toDouble() * (house.lat - lat) + (house.lon - lon).toDouble() * (house.lon - lon)
+        }
+        val found = ArrayList<Found>()
+        for (number in numbers) {
+            val others = words - number
+            for ((street, name) in streetsNamed(others)) {
+                val streetWords = normalizeForMatch(name).split(' ')
+                // What the street's name does not have must be where the house is: its town, its postcode.
+                val elsewhere = others.filterNot { word -> streetWords.any { it.startsWith(word) } }
+                if (elsewhere.size == others.size) continue
+                housesOf(street).filter { it.number == number }.mapTo(found) { Found(name, it, elsewhere) }
+            }
+        }
+        val areas = names("area", found.map { it.house.area })
+        return found
+            .sortedBy { it.distance }
+            .asSequence()
+            .mapNotNull { hit ->
+                val area = areas[hit.house.area]
+                val locality = localities.at(hit.house.lat / E7, hit.house.lon / E7)
+                if (hit.elsewhere.isNotEmpty()) {
+                    val where = normalizeForMatch(listOfNotNull(area, locality).joinToString(" ")).split(' ')
+                    if (!hit.elsewhere.all { word -> where.any { it.startsWith(word) } }) return@mapNotNull null
+                }
+                // As Photon answers a house: a building, named by its street and number.
+                OfflinePlace(
+                    name = "${hit.street} ${hit.house.number}",
+                    osm = hit.house.osm,
+                    key = "building",
+                    value = "yes",
+                    category = null,
+                    point = point(hit.house.lat, hit.house.lon),
+                    locality = locality,
+                    address = area,
+                    house = true,
+                )
+            }.distinctBy { it.osm to it.name }
+            .take(limit)
+            .toList()
+    }
+
+    /**
+     * The address streets with a word that starts with one of [words], read through the one of
+     * [words] that the fewest streets have; at most [MAX_STREETS].
+     */
+    private fun streetsNamed(words: List<String>): List<Pair<Long, String>> {
+        val rarest =
+            words
+                .mapNotNull { word ->
+                    val streets =
+                        db
+                            .query("SELECT COALESCE(SUM(streets), 0) FROM term WHERE word >= ? AND word < ?", listOf(word, word.until())) {
+                                it.long(0)
+                            }.firstOrNull() ?: 0
+                    if (streets > 0) word to streets else null
+                }.minByOrNull { it.second }
+                ?.first ?: return emptyList()
+        val terms = termsFrom(rarest) ?: return emptyList()
+        return db.query(
+            "SELECT DISTINCT s.id, s.name FROM street_word w CROSS JOIN street s ON s.id = w.street " +
+                "WHERE w.term BETWEEN ? AND ? ORDER BY s.id LIMIT ?",
+            listOf(terms.first, terms.last, MAX_STREETS),
+        ) { (it.long(0) ?: 0) to it.text(1).orEmpty() }
+    }
+
+    /** Every house of the address street [street], unpacked. */
+    private fun housesOf(street: Long): List<House> =
+        db
+            .query(
+                "SELECT id, houses FROM address WHERE id BETWEEN ? AND ?",
+                listOf(street * ADDRESS_STREET, street * ADDRESS_STREET + ADDRESS_STREET - 1),
+            ) { row -> unpackHouses((row.long(0) ?: 0) % ADDRESS_STREET, row.bytes(1) ?: ByteArray(0)) }
+            .flatten()
+
+    // Details and locality
+
+    /** The OpenStreetMap details the file keeps for the element [osm] (tag names to values); null when it has none. */
+    fun detailsOf(osm: OsmId): Map<String, String>? {
+        val facts =
+            db
+                .query("SELECT facts FROM details WHERE osm_id = ? AND osm_type = ?", listOf(osm.id, typeNumber(osm.type))) { it.text(0) }
+                .firstOrNull() ?: return null
+        return try {
+            SearchJson.decodeFromString(FACTS, facts)
+        } catch (e: SerializationException) {
+            null
+        } catch (e: IllegalArgumentException) {
+            null
+        }
+    }
+
+    /**
+     * The district and town of a place named [name] at [point] by the region's place labels
+     * ([Localities.named]), when the file has a place within [NEAR_METERS] of it: a point farther
+     * from every place lies outside the region. Null when no label reaches it.
+     */
+    fun localityOf(
+        point: GeoPoint,
+        name: String?,
+    ): String? {
+        if (!covers(point)) return null
+        val lat = NEAR_METERS / METERS_PER_DEGREE
+        val lon = lat / cos(point.lat * PI / 180).coerceAtLeast(0.01)
+        if (countIn(GeoBox(west = point.lon - lon, south = point.lat - lat, east = point.lon + lon, north = point.lat + lat)) ==
+            0L
+        ) {
+            return null
+        }
+        return localities.named(name, point.lat, point.lon)
+    }
+
+    companion object {
+        /** "PMRS", the file's `application_id`. */
+        const val APPLICATION_ID = 0x504D5253L
+
+        /** The format this app reads (`user_version`, and `format` in the file's `meta`). */
+        const val FORMAT = 1L
+
+        private const val COLUMNS =
+            "p.id, p.name, p.alt, p.osm_type, p.osm_id, p.kind, p.lat, p.lon, p.locality, p.street, p.number, p.area"
+        private const val NEAR = "(p.lat - ?) * (p.lat - ?) + (p.lon - ?) * (p.lon - ?)"
+
+        private const val E7 = 10_000_000.0
+        private const val SOUTH_POLE = 900_000_000L
+        private const val DATE_LINE = 1_800_000_000L
+
+        /** Side of a cell of the place grid, in 1e-7 degrees, and how many columns a row is numbered with. */
+        private const val CELL = 100_000L
+        private const val CELL_COLUMNS = 65_536L
+
+        /** The rows of grid cells from the first argument to the second, then each row's cells between two columns. */
+        private const val BAND = "WITH RECURSIVE band(y) AS (SELECT ? UNION ALL SELECT y + 1 FROM band WHERE y < ?)"
+        private const val BAND_CELLS = "band CROSS JOIN cell c ON c.id BETWEEN band.y * $CELL_COLUMNS + ? AND band.y * $CELL_COLUMNS + ?"
+
+        /** Side of a cell of the address grid, how a row's cells are numbered, and what a street's rows are numbered by. */
+        private const val ADDRESS_CELL = 1_000_000L
+        private const val ADDRESS_CELL_COLUMNS = 4_096L
+        private const val ADDRESS_STREET = 8_388_608L
+
+        /** The file counts the words that start with up to this many letters. */
+        private const val PREFIX_LETTERS = 3
+
+        /** How far beyond the box of its places a file still answers for a point, in 1e-7 degrees (about 1 km). */
+        private const val EDGE = 100_000L
+
+        /** As for the offline areas: a point farther than this from every place lies outside the map data. */
+        private const val NEAR_METERS = 500.0
+        private const val METERS_PER_DEGREE = 111_320.0
+
+        /** Streets read for one address search, and number words tried ("8400 ... 12": the last two). */
+        private const val MAX_STREETS = 200L
+        private const val MAX_NUMBER_WORDS = 2
+
+        private val FACTS = MapSerializer(String.serializer(), String.serializer())
+
+        /**
+         * Reads [db] as a region search file; closes it and throws [RegionSearchFormatException]
+         * when it is another file or another format.
+         */
+        fun open(db: SqliteReader): RegionSearchFile {
+            try {
+                val id = db.query("PRAGMA application_id") { it.long(0) }.firstOrNull()
+                if (id != APPLICATION_ID) throw RegionSearchFormatException("The file is not a region search file")
+                val version = db.query("PRAGMA user_version") { it.long(0) }.firstOrNull()
+                if (version != FORMAT) throw RegionSearchFormatException("The search file has format $version, not $FORMAT")
+                val meta = db.query("SELECT key, value FROM meta") { it.text(0).orEmpty() to it.text(1).orEmpty() }.toMap()
+
+                fun edge(name: String): Long =
+                    meta[name]?.toLongOrNull() ?: throw RegionSearchFormatException("The search file names no $name")
+                val kinds =
+                    db
+                        .query("SELECT id, tag_key, tag_value, line, places FROM kind") { row ->
+                            val key = row.text(1).orEmpty()
+                            val value = row.text(2).orEmpty()
+                            val street = key == "highway" && row.long(3) == 1L
+                            (row.long(0) ?: 0) to Kind(key, value, categoryOf(key, value, if (street) "street" else null), row.long(4) ?: 0)
+                        }.toMap()
+                return RegionSearchFile(db, edge("west"), edge("south"), edge("east"), edge("north"), kinds)
+            } catch (e: Exception) {
+                runCatching { db.close() }
+                throw e as? RegionSearchFormatException ?: RegionSearchFormatException("The search file cannot be read: ${e.message}")
+            }
+        }
+
+        private fun e7(degrees: Double): Long = (degrees * E7).roundToLong()
+
+        private fun point(
+            lat: Long,
+            lon: Long,
+        ) = GeoPoint(lat / E7, lon / E7)
+
+        private fun osmOf(
+            type: Long?,
+            id: Long?,
+        ): OsmId? {
+            val osmType =
+                when (type) {
+                    0L -> OsmType.Node
+                    1L -> OsmType.Way
+                    2L -> OsmType.Relation
+                    else -> return null
+                }
+            return OsmId(osmType, id ?: return null)
+        }
+
+        private fun typeNumber(type: OsmType): Long =
+            when (type) {
+                OsmType.Node -> 0
+                OsmType.Way -> 1
+                OsmType.Relation -> 2
+            }
+
+        /** "Bahnhofstrasse 12, 8001 Zürich", from what of it the place has. */
+        internal fun addressLine(
+            street: String?,
+            number: String?,
+            area: String?,
+        ): String? =
+            listOfNotNull(listOfNotNull(street, number).joinToString(" ").ifEmpty { null }, area).joinToString(", ").ifEmpty { null }
+
+        /**
+         * The houses of one row of the file's `address` table, of grid cell [cell]: for each, the
+         * length and the UTF-8 bytes of its number, its latitude and longitude as distances from the
+         * cell's south-west corner, its element's id times 4 plus its type, and the row of its
+         * postcode and town (0 for none), every number a varint (7 bits a byte, the lowest first,
+         * the high bit set on every byte but the last). A row cut short gives the houses before the cut.
+         */
+        internal fun unpackHouses(
+            cell: Long,
+            data: ByteArray,
+        ): List<House> {
+            val south = cell / ADDRESS_CELL_COLUMNS * ADDRESS_CELL - SOUTH_POLE
+            val west = cell % ADDRESS_CELL_COLUMNS * ADDRESS_CELL - DATE_LINE
+            var position = 0
+
+            fun varint(): Long? {
+                var value = 0L
+                var shift = 0
+                while (position < data.size && shift < 64) {
+                    val byte = data[position++].toInt() and 0xff
+                    value = value or ((byte and 0x7f).toLong() shl shift)
+                    if (byte < 0x80) return value
+                    shift += 7
+                }
+                return null
+            }
+
+            val houses = ArrayList<House>()
+            while (position < data.size) {
+                val length = varint()?.toInt() ?: break
+                if (length < 0 || length > data.size - position) break
+                val number = data.decodeToString(position, position + length)
+                position += length
+                val lat = varint() ?: break
+                val lon = varint() ?: break
+                val element = varint() ?: break
+                val area = varint() ?: break
+                houses += House(number, south + lat, west + lon, osmOf(element % 4, element / 4), area)
+            }
+            return houses
+        }
+    }
+}

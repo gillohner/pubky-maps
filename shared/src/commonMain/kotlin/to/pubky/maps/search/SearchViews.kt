@@ -515,6 +515,8 @@ internal fun statusLine(
                 } else {
                     "Nothing in your offline maps matches “$text”"
                 }
+            } else if (state.offlineAddresses) {
+                "Search is offline: these places are from your offline maps."
             } else {
                 "Search is offline: places from your offline maps"
             }

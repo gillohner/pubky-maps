@@ -532,6 +532,84 @@ class SearchScreenshotTest {
     fun offlineMapsLargeFontPhoneLight() =
         capture("search-offline-maps", Device.Phone, dark = false, largeFont = true) { OfflineMapsResults() }
 
+    /**
+     * Without a connection, a street and a number typed: the house, and the places at that address,
+     * from a downloaded region's search file, which has street addresses.
+     */
+    private val fromARegion: SearchState
+        get() {
+            val offline =
+                listOf(
+                    OfflinePlace(
+                        "Heimplatz 1",
+                        OsmId(OsmType.Way, 26405421),
+                        "building",
+                        "yes",
+                        null,
+                        GeoPoint(47.3702, 8.5480),
+                        locality = "Hottingen, Zürich",
+                        address = "8001 Zürich",
+                        house = true,
+                    ),
+                    OfflinePlace(
+                        "Kunsthaus Zürich",
+                        OsmId(OsmType.Relation, 3768127),
+                        "tourism",
+                        "museum",
+                        "Museum",
+                        GeoPoint(47.3703, 8.5481),
+                        locality = "Hottingen, Zürich",
+                        address = "Heimplatz 1, 8001 Zürich",
+                    ),
+                    OfflinePlace(
+                        "Heimplatz",
+                        OsmId(OsmType.Way, 4_012_345),
+                        "highway",
+                        "tertiary",
+                        "Street",
+                        GeoPoint(47.3705, 8.5476),
+                        locality = "Hottingen, Zürich",
+                    ),
+                )
+            val area = SearchArea(here, zoom = 15.0, halfDiagonalMeters = 1_500.0)
+            return SearchState(
+                mode = SearchMode.Editing,
+                query = "heimplatz 1",
+                resultsQuery = "heimplatz 1",
+                results =
+                    SearchRanking.rank("heimplatz 1", area, emptyList(), emptyList(), offline).map { result ->
+                        if (result.place.title == "Kunsthaus Zürich") {
+                            result.copy(openingHours = "Tu,Fr-Su 10:00-18:00; We,Th 10:00-20:00")
+                        } else {
+                            result
+                        }
+                    },
+                photon = SourceState.Unreachable,
+                pinakes = SourceState.Unreachable,
+                offlineMaps = SourceState.Answered,
+                offlineAddresses = true,
+            )
+        }
+
+    @Composable
+    private fun RegionResults() = Map(fromARegion, credits = ServerDefaults.lists.mapAttribution(), now = wednesdayNoon)
+
+    @Test
+    fun offlineRegionPhoneLight() = capture("search-offline-region", Device.Phone, dark = false) { RegionResults() }
+
+    @Test
+    fun offlineRegionPhoneDark() = capture("search-offline-region", Device.Phone, dark = true) { RegionResults() }
+
+    @Test
+    fun offlineRegionTabletLight() = capture("search-offline-region", Device.Tablet, dark = false) { RegionResults() }
+
+    @Test
+    fun offlineRegionTabletDark() = capture("search-offline-region", Device.Tablet, dark = true) { RegionResults() }
+
+    @Test
+    fun offlineRegionLargeFontPhoneLight() =
+        capture("search-offline-region", Device.Phone, dark = false, largeFont = true) { RegionResults() }
+
     @Test
     fun pinakesMissingPhoneLight() =
         capture("search-pinakes-missing", Device.Phone, dark = false) {

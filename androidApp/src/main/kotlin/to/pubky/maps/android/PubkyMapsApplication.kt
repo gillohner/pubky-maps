@@ -47,7 +47,9 @@ import to.pubky.maps.offline.androidOfflinePlacesDriver
 import to.pubky.maps.offline.androidOfflinePubkyStore
 import to.pubky.maps.offline.configureMapRuntime
 import to.pubky.maps.offline.regions.AllLocalMapFiles
+import to.pubky.maps.offline.regions.OfflineSources
 import to.pubky.maps.offline.regions.Regions
+import to.pubky.maps.offline.regions.androidRegionSearch
 import to.pubky.maps.offline.regions.androidRegions
 import to.pubky.maps.offline.startMapRuntime
 import to.pubky.maps.offline.startOfflinePlaceDetails
@@ -100,6 +102,19 @@ class PubkyMapsApplication : Application() {
     private val offlinePlacesDriver by lazy { androidOfflinePlacesDriver(this) }
 
     /**
+     * What the phone holds to search and to show place pages without a connection: the search files
+     * of the downloaded regions together with the offline areas' places and details.
+     */
+    private val offlineSources: OfflineSources by lazy {
+        OfflineSources(
+            regions = androidRegionSearch(regions.downloads, log = BuildConfig.DEBUG),
+            areas = offlinePlaces,
+            areaDetails = offlineDetails,
+            areaLocalities = offlinePlaces,
+        )
+    }
+
+    /**
      * The Pinakes servers of the list that send cards in a shape the app cannot read, which search,
      * place pages and links leave out; search asks the list's servers once it starts.
      */
@@ -117,8 +132,8 @@ class PubkyMapsApplication : Application() {
             appVersion = BuildConfig.VERSION_NAME,
             viewer = { signedInKey() },
             health = serviceHealth,
-            offline = offlinePlaces,
-            hours = offlineDetails.openingHours(),
+            offline = offlineSources,
+            hours = offlineSources.openingHours(),
             pinakesShapes = pinakesShapes,
         )
     }
@@ -136,8 +151,8 @@ class PubkyMapsApplication : Application() {
             viewer = { signedInKey() },
             health = serviceHealth,
             offline = offlinePubky,
-            localities = offlinePlaces,
-            details = offlineDetails,
+            localities = offlineSources,
+            details = offlineSources,
             // The account is made in onCreate; its state is followed from the first collection on.
             typed =
                 TypedPostsInputs(
