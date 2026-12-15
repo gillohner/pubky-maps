@@ -89,9 +89,7 @@ import kotlinx.datetime.toLocalDateTime
 import to.pubky.maps.account.shortPubkyId
 import to.pubky.maps.links.LinkProvider
 import to.pubky.maps.links.OpenInAction
-import to.pubky.maps.routing.DirectionsCard
 import to.pubky.maps.routing.DirectionsUi
-import to.pubky.maps.routing.RouteStepList
 import to.pubky.maps.ui.AppIcons
 import to.pubky.maps.ui.LOADING
 import to.pubky.maps.ui.LabelIcon
@@ -130,7 +128,7 @@ data class PlacePageActions(
     val writes: PlaceWriteActions? = null,
     /** Opens directions to the place; null where routing is not available or the place has no point. */
     val onDirections: (() -> Unit)? = null,
-    /** The directions open to the place, shown under the actions; null when none are open. */
+    /** The directions open to the place, which take the page's place in its sheet or panel; null when none are open. */
     val directions: DirectionsUi? = null,
     /** Opens a note to OpenStreetMap about a problem with the map at the place; null where notes are not available or the place has no point. */
     val onReportProblem: (() -> Unit)? = null,
@@ -197,7 +195,7 @@ data class PlacePageContext(
  * The top of the place page: its name, one line ("Café · 790 m · Open · Closes 18:00") and the
  * actions ([PlaceActionBar]). On a phone it is what the sheet shows at its lowest stop: Directions
  * and Bookmark there, Share and More once the sheet is [expanded] above it; the panel beside the map
- * shows all of them and Close ([onClose]). The route card of open directions goes under the actions.
+ * shows all of them and Close ([onClose]).
  * While the sheet is at its lowest stop the page under the header is out of TalkBack's reach, so the
  * name says "Loading…" there while a part of the page still loads.
  */
@@ -230,7 +228,6 @@ fun PlaceHeader(
         }
         PlaceLine(page, context, Modifier.padding(top = Space.xs, end = if (onClose != null) Space.md else 0.dp))
         PlaceActionBar(placeActionBar(actions), expanded = expanded, modifier = Modifier.padding(top = Space.md))
-        actions.directions?.let { DirectionsCard(it, page.title, Modifier.padding(top = Space.md, end = Space.sm)) }
     }
 }
 
@@ -369,7 +366,7 @@ private fun RemoteImage(
 /**
  * The page under the header: where the place is (its address, its district and town, where a link
  * came from), the offline note, then the sections, each shown only when it has something and each
- * from its own source: the steps of the route the user opened, a stop's departures, the card's photo
+ * from its own source: a stop's departures, the card's photo
  * and text (else the text of the file the place came from), OSM details, Pubky Tags, Photos, Posts and
  * Collections, "Also on", street-level photos and the data credits (with the card text's credit).
  * A part that still loads shows grey bars of its shape, which cross-fade to it. Signed in, the Pubky
@@ -406,12 +403,6 @@ fun PlaceSections(
         val ownLists = writes?.own?.lists.orEmpty()
         val waiting = pendingTags.isNotEmpty() || ownRows.any { it.pending } || ownLists.any { it.pending }
         PlaceIntro(page, context, actions, waiting = waiting)
-        val directions = actions.directions
-        val steps = directions?.directions?.shownSteps.orEmpty()
-        if (directions != null && steps.isNotEmpty()) {
-            SectionTitle("Steps")
-            RouteStepList(directions.directions, directions.onStep)
-        }
         val card = page.card
         // What a stop's page is opened for, as Google Maps has it first.
         actions.departures?.let { DeparturesSection(it, card?.name ?: page.place.name, context, actions.onOpenLink) }

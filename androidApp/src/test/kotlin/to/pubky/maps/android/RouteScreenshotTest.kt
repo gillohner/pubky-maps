@@ -1,0 +1,252 @@
+package to.pubky.maps.android
+
+import android.content.res.Configuration
+import androidx.compose.runtime.Composable
+import com.github.takahirom.roborazzi.ExperimentalRoborazziApi
+import com.github.takahirom.roborazzi.RoborazziComposeOptions
+import com.github.takahirom.roborazzi.captureRoboImage
+import com.github.takahirom.roborazzi.fontScale
+import com.github.takahirom.roborazzi.size
+import com.github.takahirom.roborazzi.uiMode
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.GraphicsMode
+import to.pubky.maps.map.MapSearch
+import to.pubky.maps.map.StartSearch
+import to.pubky.maps.place.PlaceRef
+import to.pubky.maps.place.PlaceSource
+import to.pubky.maps.routing.NoLocationReason
+import to.pubky.maps.routing.NoRouteReason
+import to.pubky.maps.routing.RouteStatus
+import to.pubky.maps.routing.TravelMode
+import to.pubky.maps.search.RecentSearch
+import to.pubky.maps.search.SearchActions
+import to.pubky.maps.search.SearchMode
+import to.pubky.maps.search.SearchState
+import to.pubky.maps.ui.SheetStop
+
+/**
+ * Screenshots of route planning (phone 412x915 dp, tablet 1280x800 dp, light and dark, and the
+ * largest font): the route panel in the search bar's place and the route in the sheet (the side
+ * panel on a tablet) for a found route, its steps, a step shown on the map, a route back and one from
+ * a chosen start, a route being asked for, and each thing that can stand in a route's way; the search
+ * for one of the route's ends.
+ */
+@RunWith(RobolectricTestRunner::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@OptIn(ExperimentalRoborazziApi::class)
+class RouteScreenshotTest {
+    private enum class Device(
+        val widthDp: Int,
+        val heightDp: Int,
+    ) {
+        Phone(412, 915),
+        Tablet(1280, 800),
+    }
+
+    private fun capture(
+        name: String,
+        device: Device,
+        dark: Boolean,
+        largeFont: Boolean = false,
+        content: @Composable () -> Unit,
+    ) {
+        val theme = if (dark) "dark" else "light"
+        val variant = if (largeFont) "-large-font" else ""
+        captureRoboImage(
+            filePath = "screenshots/$name$variant-${device.name.lowercase()}-$theme.png",
+            roborazziComposeOptions =
+                RoborazziComposeOptions {
+                    size(widthDp = device.widthDp, heightDp = device.heightDp)
+                    uiMode(if (dark) Configuration.UI_MODE_NIGHT_YES else Configuration.UI_MODE_NIGHT_NO)
+                    if (largeFont) fontScale(2f)
+                },
+        ) {
+            ScreenshotTheme { content() }
+        }
+    }
+
+    private val found = RouteFixtures.ui()
+    private val back = RouteFixtures.ui(RouteFixtures.directions(mode = TravelMode.Walk, reversed = true))
+    private val fromStart = RouteFixtures.ui(RouteFixtures.directions(mode = TravelMode.Bike, from = RouteFixtures.hotel))
+    private val stepShown = RouteFixtures.ui(RouteFixtures.directions(shownStep = 4))
+    private val finding = RouteFixtures.ui(RouteFixtures.directions(RouteStatus.Finding, TravelMode.Walk))
+    private val locating = RouteFixtures.ui(RouteFixtures.directions(RouteStatus.Locating))
+    private val locationOff = RouteFixtures.ui(RouteFixtures.directions(RouteStatus.NoLocation(NoLocationReason.LocationOff)))
+    private val accessOff = RouteFixtures.ui(RouteFixtures.directions(RouteStatus.NoLocation(NoLocationReason.AccessOff)))
+    private val unreachable = RouteFixtures.ui(RouteFixtures.directions(RouteStatus.Unreachable))
+    private val offlineMode = RouteFixtures.ui(RouteFixtures.directions(RouteStatus.Unreachable), offlineMode = true)
+    private val tooFar = RouteFixtures.ui(RouteFixtures.directions(RouteStatus.NoRoute(NoRouteReason.TooFar), TravelMode.Walk))
+
+    /** A destination whose name does not fit beside "Your location": the ends go on two lines. */
+    private val longName =
+        RouteFixtures.page.copy(
+            place = RouteFixtures.place.copy(name = "Schweizerisches Nationalmuseum, Landesmuseum Zürich"),
+        )
+
+    @Test
+    fun foundPhoneLight() = capture("route-plan", Device.Phone, dark = false) { RouteScreen(found) }
+
+    @Test
+    fun foundPhoneDark() = capture("route-plan", Device.Phone, dark = true) { RouteScreen(found) }
+
+    @Test
+    fun foundTabletLight() = capture("route-plan", Device.Tablet, dark = false) { RouteScreen(found) }
+
+    @Test
+    fun foundTabletDark() = capture("route-plan", Device.Tablet, dark = true) { RouteScreen(found) }
+
+    @Test
+    fun foundLargeFontPhoneLight() = capture("route-plan", Device.Phone, dark = false, largeFont = true) { RouteScreen(found) }
+
+    @Test
+    fun foundLargeFontPhoneDark() = capture("route-plan", Device.Phone, dark = true, largeFont = true) { RouteScreen(found) }
+
+    @Test
+    fun longNamePhoneLight() = capture("route-plan-long-name", Device.Phone, dark = false) { RouteScreen(found, page = longName) }
+
+    @Test
+    fun stepsPhoneLight() = capture("route-plan-steps", Device.Phone, dark = false) { RouteScreen(found, SheetStop.Half) }
+
+    @Test
+    fun stepsPhoneDark() = capture("route-plan-steps", Device.Phone, dark = true) { RouteScreen(found, SheetStop.Half) }
+
+    @Test
+    fun stepsFullPhoneLight() = capture("route-plan-steps-full", Device.Phone, dark = false) { RouteScreen(found, SheetStop.Full) }
+
+    @Test
+    fun stepsFullLargeFontPhoneLight() =
+        capture("route-plan-steps-full", Device.Phone, dark = false, largeFont = true) { RouteScreen(found, SheetStop.Full) }
+
+    @Test
+    fun stepShownPhoneLight() = capture("route-plan-step", Device.Phone, dark = false) { RouteScreen(stepShown) }
+
+    @Test
+    fun stepShownPhoneDark() = capture("route-plan-step", Device.Phone, dark = true) { RouteScreen(stepShown) }
+
+    @Test
+    fun stepShownLargeFontPhoneLight() = capture("route-plan-step", Device.Phone, dark = false, largeFont = true) { RouteScreen(stepShown) }
+
+    @Test
+    fun stepShownTabletLight() = capture("route-plan-step", Device.Tablet, dark = false) { RouteScreen(stepShown) }
+
+    @Test
+    fun stepShownTabletDark() = capture("route-plan-step", Device.Tablet, dark = true) { RouteScreen(stepShown) }
+
+    @Test
+    fun backPhoneLight() = capture("route-plan-back", Device.Phone, dark = false) { RouteScreen(back) }
+
+    @Test
+    fun backPhoneDark() = capture("route-plan-back", Device.Phone, dark = true) { RouteScreen(back) }
+
+    @Test
+    fun backTabletLight() = capture("route-plan-back", Device.Tablet, dark = false) { RouteScreen(back) }
+
+    @Test
+    fun fromStartPhoneLight() = capture("route-plan-from-start", Device.Phone, dark = false) { RouteScreen(fromStart) }
+
+    @Test
+    fun fromStartPhoneDark() = capture("route-plan-from-start", Device.Phone, dark = true) { RouteScreen(fromStart) }
+
+    @Test
+    fun fromStartTabletDark() = capture("route-plan-from-start", Device.Tablet, dark = true) { RouteScreen(fromStart) }
+
+    @Test
+    fun findingPhoneLight() = capture("route-plan-finding", Device.Phone, dark = false) { RouteScreen(finding) }
+
+    @Test
+    fun findingPhoneDark() = capture("route-plan-finding", Device.Phone, dark = true) { RouteScreen(finding) }
+
+    @Test
+    fun findingTabletLight() = capture("route-plan-finding", Device.Tablet, dark = false) { RouteScreen(finding) }
+
+    @Test
+    fun locatingPhoneLight() = capture("route-plan-locating", Device.Phone, dark = false) { RouteScreen(locating) }
+
+    @Test
+    fun locationOffPhoneLight() = capture("route-plan-location-off", Device.Phone, dark = false) { RouteScreen(locationOff) }
+
+    @Test
+    fun locationOffPhoneDark() = capture("route-plan-location-off", Device.Phone, dark = true) { RouteScreen(locationOff) }
+
+    @Test
+    fun locationOffTabletLight() = capture("route-plan-location-off", Device.Tablet, dark = false) { RouteScreen(locationOff) }
+
+    @Test
+    fun locationOffLargeFontPhoneLight() =
+        capture("route-plan-location-off", Device.Phone, dark = false, largeFont = true) { RouteScreen(locationOff) }
+
+    @Test
+    fun accessOffPhoneLight() = capture("route-plan-access-off", Device.Phone, dark = false) { RouteScreen(accessOff) }
+
+    @Test
+    fun unreachablePhoneLight() = capture("route-plan-unreachable", Device.Phone, dark = false) { RouteScreen(unreachable) }
+
+    @Test
+    fun unreachablePhoneDark() = capture("route-plan-unreachable", Device.Phone, dark = true) { RouteScreen(unreachable) }
+
+    @Test
+    fun unreachableTabletDark() = capture("route-plan-unreachable", Device.Tablet, dark = true) { RouteScreen(unreachable) }
+
+    @Test
+    fun offlineModePhoneLight() = capture("route-plan-offline-mode", Device.Phone, dark = false) { RouteScreen(offlineMode) }
+
+    @Test
+    fun offlineModePhoneDark() = capture("route-plan-offline-mode", Device.Phone, dark = true) { RouteScreen(offlineMode) }
+
+    @Test
+    fun offlineModeLargeFontPhoneLight() =
+        capture("route-plan-offline-mode", Device.Phone, dark = false, largeFont = true) { RouteScreen(offlineMode) }
+
+    @Test
+    fun tooFarPhoneLight() = capture("route-plan-too-far", Device.Phone, dark = false) { RouteScreen(tooFar) }
+
+    /** The search for the start of a route from a chosen start: the bar says what it picks, Your location is the way back. */
+    private val startSearch =
+        StartSearch(
+            MapSearch(
+                SearchState(mode = SearchMode.Editing),
+                recents =
+                    listOf(
+                        RecentSearch(
+                            "hb",
+                            PlaceRef(
+                                "osm:node/7",
+                                "Zürich HB",
+                                RouteFixtures.hb,
+                                osm = null,
+                                source = PlaceSource.Photon,
+                                address = "Bahnhofplatz, 8001 Zürich",
+                                category = "Railway station",
+                            ),
+                        ),
+                        RecentSearch("cafe schober", null),
+                    ),
+                userLocation = null,
+                actions = SearchActions(),
+            ),
+            hint = "Choose start",
+            onYourLocation = {},
+        )
+
+    @Test
+    fun startSearchPhoneLight() =
+        capture("route-start-search", Device.Phone, dark = false) { RouteScreen(fromStart, startSearch = startSearch) }
+
+    @Test
+    fun startSearchPhoneDark() =
+        capture("route-start-search", Device.Phone, dark = true) { RouteScreen(fromStart, startSearch = startSearch) }
+
+    @Test
+    fun startSearchTabletLight() =
+        capture("route-start-search", Device.Tablet, dark = false) { RouteScreen(fromStart, startSearch = startSearch) }
+
+    @Test
+    fun startSearchTabletDark() =
+        capture("route-start-search", Device.Tablet, dark = true) { RouteScreen(fromStart, startSearch = startSearch) }
+
+    @Test
+    fun startSearchLargeFontPhoneLight() =
+        capture("route-start-search", Device.Phone, dark = false, largeFont = true) { RouteScreen(fromStart, startSearch = startSearch) }
+}

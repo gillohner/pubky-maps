@@ -2,6 +2,7 @@ package to.pubky.maps.map
 
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
@@ -48,6 +49,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.derivedStateOf
@@ -85,8 +87,6 @@ import to.pubky.maps.config.AttributionLink
 import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.offline.regions.RegionNotice
 import to.pubky.maps.place.PlaceClock
-import to.pubky.maps.routing.GuidanceBanner
-import to.pubky.maps.routing.GuidanceBar
 import to.pubky.maps.routing.GuidanceUi
 import to.pubky.maps.search.RecentSearch
 import to.pubky.maps.search.SEARCH_HINT
@@ -155,12 +155,15 @@ data class MapControlsUi(
 /**
  * The place page in the map screen: [sheet] at the bottom of a phone (in the [SheetFrame] the screen
  * gives it: the room under the search bar, the controls riding on it, the snackbars), [panel] beside
- * the map on a wide screen. [full] is true while the phone sheet takes the whole screen.
+ * the map on a wide screen. [full] is true while the phone sheet takes the whole screen. With [bar]
+ * (the route panel of the place's directions) that takes the search bar's place while the page shows,
+ * and the sheet's and the panel's room starts under it.
  */
 class PlacePageSlot(
     val full: Boolean,
     val sheet: @Composable (frame: SheetFrame) -> Unit,
     val panel: @Composable (modifier: Modifier) -> Unit,
+    val bar: (@Composable (modifier: Modifier) -> Unit)? = null,
 )
 
 /** What the map screen shows of search: plain state, so screenshots need no network. */
@@ -177,12 +180,15 @@ data class MapSearch(
 )
 
 /**
- * The search for the start of directions ([to.pubky.maps.routing.DirectionsUi.onChooseStart]), with
- * the words its empty bar says ("Choose start").
+ * The search for one end of a route, opened from the route panel
+ * ([to.pubky.maps.routing.DirectionsUi.onChooseOther], `onChoosePlace`), with the words its empty bar
+ * says ("Choose start"). [onYourLocation] routes from (to, swapped) the user's position again; null
+ * where the route already does, or the end searched for is the place's.
  */
 data class StartSearch(
     val search: MapSearch,
     val hint: String,
+    val onYourLocation: (() -> Unit)? = null,
 )
 
 /**
@@ -225,7 +231,7 @@ fun MapScreen(
     guidance: GuidanceUi? = null,
     /** The layers the map can draw; null shows no Layers button. */
     layers: MapLayersUi? = null,
-    /** The search for the start of the place page's directions, open over the page; null while closed. */
+    /** The search for one end of the open directions, over route planning; null while closed. */
     startSearch: StartSearch? = null,
     /** The credits of what the map shows, for the Map data panel; null: the map style's [attribution] alone. */
     mapData: MapDataUi? = null,
@@ -234,6 +240,8 @@ fun MapScreen(
     chrome: MapChromeState = rememberMapChromeState(),
     /** Offline mode and the downloaded regions; null where there are none. */
     regions: MapRegionsUi? = null,
+    /** Whether the Map data panel is open: the credits chip opens it, and so may the caller (the route sheet's More). */
+    mapDataShown: MutableState<Boolean> = rememberSaveable { mutableStateOf(false) },
     map: @Composable () -> Unit,
 ) {
     // Kept on rotation, as Google Maps keeps its Layers sheet open; closed when guidance, the area
@@ -242,7 +250,7 @@ fun MapScreen(
     // map's messages have one host.
     var layersOpen by rememberSaveable { mutableStateOf(false) }
     // The Map data panel, opened from the credits chip: over everything, the area picker and guidance too.
-    var mapDataOpen by rememberSaveable { mutableStateOf(false) }
+    var mapDataOpen by mapDataShown
     // The offline icon's sheet; closed, like the layers, when something else takes the map.
     var offlineOpen by rememberSaveable { mutableStateOf(false) }
     val mapTaken = guidance != null || areaPicker != null
@@ -290,7 +298,16 @@ fun MapScreen(
         // starts under them (they are 0 dp tall when none shows).
         var bannersHeight by remember { mutableStateOf(0.dp) }
         val density = LocalDensity.current
-        val roomTop = uncoveredMapTop(WindowInsets.safeDrawing.asPaddingValues().calculateTopPadding(), bannersHeight)
+        // The route panel of a place's directions takes the search bar's place: what is under the bar
+        // (the notices, the side panel, a sheet's top stop) starts under the panel, as high as it is
+        // measured. The last one stays while it slides away.
+        val routeBar = page?.bar?.takeIf { areaPicker == null && guidance == null }
+        var keptRouteBar by remember { mutableStateOf(routeBar) }
+        if (routeBar != null) keptRouteBar = routeBar
+        var routeBarHeight by remember { mutableStateOf(0.dp) }
+        val barHeight = if (routeBar != null && routeBarHeight > 0.dp) routeBarHeight else SearchBarHeight
+        val underBar by animateDpAsState(barHeight + Space.sm, Motion.spatial(), label = "under the bar")
+        val roomTop = uncoveredMapTop(WindowInsets.safeDrawing.asPaddingValues().calculateTopPadding(), bannersHeight, barHeight)
         // The phone sheet's room is known only once the sheet is placed (it reports it then).
         val panelRoom =
             if (pagePanel &&
@@ -344,7 +361,6 @@ fun MapScreen(
                 AreaPickerOverlay(areaPicker, attribution, onOpenMapData = openMapData)
             } else if (guidance != null) {
                 SideEffect { report(null) }
-                GuidanceOverlay(guidance, attribution, missing, snackbarHostState, onOpenMapData = openMapData)
             } else {
                 StatusBarScrim()
                 val searchPage = search != null && !wide && mode == SearchMode.Editing
@@ -357,11 +373,15 @@ fun MapScreen(
                 }
                 val layersShown = layers != null && layersOpen && !sheetTakesMap
                 val offlineShown = regions != null && offlineOpen && !sheetTakesMap
+                // The search for an end of the route covers the whole phone, and the panels of a wide
+                // screen: what is under it is out of TalkBack's reach.
+                val underStartSearch = if (startSearch != null) Modifier.clearAndSetSemantics {} else Modifier
                 BoxWithConstraints(
                     Modifier
                         .fillMaxSize()
                         // Under an open panel the controls are out of TalkBack's reach, as under a modal sheet.
                         .then(if (layersShown || offlineShown || mapDataOpen) Modifier.clearAndSetSemantics {} else Modifier)
+                        .then(if (wide) Modifier else underStartSearch)
                         .windowInsetsPadding(WindowInsets.safeDrawing)
                         .padding(MapControlMargin),
                 ) {
@@ -370,7 +390,8 @@ fun MapScreen(
                     // empty map slides it up and away (the map alone).
                     val barWidth = if (wide && search != null) Modifier.width(panelWidth) else Modifier.fillMaxWidth()
                     AnimatedVisibility(
-                        visible = shown.bar,
+                        // The route panel takes the bar's place: the bar fades out as the panel slides in.
+                        visible = shown.bar && routeBar == null,
                         // Without search, Settings alone keeps the screen's top end.
                         modifier = Modifier.align(Alignment.TopStart).then(barWidth),
                         enter = slideInVertically(Motion.spatial()) { -it } + fadeIn(Motion.effects()),
@@ -414,13 +435,29 @@ fun MapScreen(
                             )
                         }
                     }
+                    // Route planning: the panel slides down from the top and fades in, in the bar's place and
+                    // as wide as it (the side panel's width on a wide screen).
+                    AnimatedVisibility(
+                        visible = routeBar != null,
+                        modifier =
+                            Modifier
+                                .align(Alignment.TopStart)
+                                .then(if (wide) Modifier.width(panelWidth) else Modifier.fillMaxWidth())
+                                .then(underStartSearch),
+                        enter = slideInVertically(Motion.spatial()) { -it } + fadeIn(Motion.effects()),
+                        exit = slideOutVertically(Motion.spatial()) { -it } + fadeOut(Motion.effectsFast()),
+                    ) {
+                        (routeBar ?: keptRouteBar)?.invoke(
+                            Modifier.onSizeChanged { routeBarHeight = with(density) { it.height.toDp() } },
+                        )
+                    }
                     val searchPanel = search != null && wide && (mode == SearchMode.Editing || mode == SearchMode.Results)
                     val panelShown = searchPanel || pagePanel
                     Column(
                         modifier =
                             Modifier
                                 .align(if (panelShown) Alignment.TopEnd else Alignment.TopCenter)
-                                .padding(top = SearchBarHeight + Space.sm)
+                                .padding(top = underBar)
                                 .padding(start = if (panelShown) panelWidth + MapControlMargin else 0.dp)
                                 .widthIn(max = 480.dp)
                                 .onSizeChanged { bannersHeight = with(density) { it.height.toDp() } },
@@ -454,8 +491,12 @@ fun MapScreen(
                             }
                         }
                         // In Offline mode or without a connection the offline icon says it once: no list of missing parts.
-                        if (missing.isNotEmpty() && !offline) {
-                            FadingControl(shown.notice) { DegradedBanner(missing, Modifier.underSheet(bannerCovered) { bannerTop = it }) }
+                        // A route that fails says so in the route sheet, and only there.
+                        val missingParts = if (routeBar != null) missing - ServicePart.Routing else missing
+                        if (missingParts.isNotEmpty() && !offline) {
+                            FadingControl(shown.notice) {
+                                DegradedBanner(missingParts, Modifier.underSheet(bannerCovered) { bannerTop = it })
+                            }
                         }
                     }
                     // Under the bar and the notices, in the middle of the map left in view (beside a wide
@@ -485,9 +526,10 @@ fun MapScreen(
                         page.panel(
                             Modifier
                                 .align(Alignment.TopStart)
-                                .padding(top = SearchBarHeight + Space.sm)
+                                .padding(top = underBar)
                                 .width(panelWidth)
-                                .heightIn(max = maxHeight - SearchBarHeight - Space.sm),
+                                .heightIn(max = maxHeight - underBar)
+                                .then(underStartSearch),
                         )
                     } else if (searchPanel) {
                         // Floats over the map like the bar above it: the same edge in dark (MapSurfaces). The
@@ -576,11 +618,11 @@ fun MapScreen(
                     val ride = remember { RideFade() }
                     page.sheet(
                         SheetFrame(
-                            topSpace = insets.calculateTopPadding() + MapControlMargin + SearchBarHeight + Space.sm,
+                            topSpace = insets.calculateTopPadding() + MapControlMargin + barHeight + Space.sm,
                             bottomInset = insets.calculateBottomPadding(),
-                            sheetModifier = reportsSheetTop,
+                            sheetModifier = reportsSheetTop.then(underStartSearch),
                             above = {
-                                Box(Modifier.padding(horizontal = MapControlMargin).padding(bottom = MapButtonGap)) {
+                                Box(Modifier.padding(horizontal = MapControlMargin).padding(bottom = MapButtonGap).then(underStartSearch)) {
                                     BottomControls(
                                         attribution,
                                         openMapData,
@@ -606,25 +648,8 @@ fun MapScreen(
                 if (search != null && searchPage) {
                     SearchPage(search, hint = searchHint)
                 }
-                // Over the place page, as Google Maps' start field opens its own search: the whole screen on a
-                // phone, the place panel's side of a wide screen, the route still on the map beside it.
-                if (startSearch != null) {
-                    if (wide) {
-                        SearchPage(
-                            startSearch.search,
-                            Modifier
-                                .fillMaxHeight()
-                                .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Start))
-                                // Far from the screen's end edge: a navigation bar or cutout there pads nothing.
-                                .consumeWindowInsets(WindowInsets.safeDrawing.only(WindowInsetsSides.End))
-                                .width(panelWidth + MapControlMargin * 2),
-                            hint = startSearch.hint,
-                            shadowElevation = Elevation.raised,
-                        )
-                    } else {
-                        SearchPage(startSearch.search, hint = startSearch.hint)
-                    }
-                }
+                // Over route planning, as Google Maps' start field opens its own search.
+                StartSearchOverlay(startSearch, wide, panelWidth)
                 // Over everything else, as a modal sheet; opened from the Layers button, which shows where my
                 // location does not ride on a sheet (the map alone, with a place card, beside a tablet's panel).
                 if (regions != null) {
@@ -653,6 +678,8 @@ fun MapScreen(
                     )
                 }
             }
+            // Over the map alone: the banner and the bar slide in when a route starts guiding, and out when it ends.
+            if (areaPicker == null) GuidanceOverlay(guidance, attribution, missing, snackbarHostState, onOpenMapData = openMapData)
         }
         if (mapDataOpen) SystemBack { mapDataOpen = false }
         // Guidance and the place sheet keep their own snackbar host in sight: one host at a time.
@@ -716,16 +743,17 @@ private fun Modifier.underSheet(
 ): Modifier = onGloballyPositioned { onTop(it.positionInRoot().y) }.then(if (covered) Modifier.clearAndSetSemantics {} else Modifier)
 
 /**
- * Where the map left in view starts, under a safe area of [safeTop]: under the search bar, or under
- * the notices below it when they are [bannersHeight] tall. Across the room's whole width, though the
+ * Where the map left in view starts, under a safe area of [safeTop]: under the search bar (the route
+ * panel in its place, [barHeight] high), or under the notices below it when they are [bannersHeight] tall. Across the room's whole width, though the
  * notices are narrower on a wide screen: simpler than cutting out their shape, and it costs at most
  * their height.
  */
 internal fun uncoveredMapTop(
     safeTop: Dp,
     bannersHeight: Dp,
+    barHeight: Dp = SearchBarHeight,
 ): Dp {
-    val underBar = safeTop + MapControlMargin + SearchBarHeight + Space.sm
+    val underBar = safeTop + MapControlMargin + barHeight + Space.sm
     return if (bannersHeight > 0.dp) underBar + bannersHeight + Space.sm else underBar
 }
 
@@ -831,50 +859,9 @@ private fun BottomControls(
     }
 }
 
-/**
- * The map while a route guides the user, as Google Maps' and CoMaps' navigation: the next step's
- * banner on top (the missing parts of the app named under it), the time left and End at the bottom
- * over the credits chip; no search bar or place page. Nothing fades while the user looks around. On
- * a wide screen both keep a panel's width at the start, as the place panel, so the map ahead of the
- * user stays in view.
- */
-@Composable
-private fun GuidanceOverlay(
-    guidance: GuidanceUi,
-    attribution: List<AttributionLink>,
-    missing: Set<ServicePart>,
-    snackbarHostState: SnackbarHostState,
-    onOpenMapData: () -> Unit,
-) {
-    StatusBarScrim()
-    BoxWithConstraints(
-        Modifier
-            .fillMaxSize()
-            .windowInsetsPadding(WindowInsets.safeDrawing)
-            // Guidance keeps its 12 dp margin until the route slice rebuilds its banner and bar: at the
-            // largest font "3 min · 870 m" fits its line only in that width.
-            .padding(MapButtonGap),
-    ) {
-        val wide = maxWidth >= SidePanelMinWidth
-        val width = if (wide) Modifier.width(sidePanelWidth(maxWidth)) else Modifier.fillMaxWidth()
-        Column(Modifier.align(Alignment.TopStart).then(width), verticalArrangement = Arrangement.spacedBy(Space.sm)) {
-            GuidanceBanner(guidance)
-            if (missing.isNotEmpty()) DegradedBanner(missing)
-        }
-        Column(Modifier.align(Alignment.BottomStart).fillMaxWidth()) {
-            SnackbarHost(
-                hostState = snackbarHostState,
-                modifier = Modifier.align(Alignment.CenterHorizontally).padding(bottom = MapButtonGap),
-            )
-            GuidanceBar(guidance, width)
-            CreditsChip(attribution, onClick = onOpenMapData, modifier = Modifier.padding(top = Space.sm))
-        }
-    }
-}
-
 /** A soft shade under the status bar, so its icons stay readable over any map. */
 @Composable
-private fun StatusBarScrim() {
+internal fun StatusBarScrim() {
     val top = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
     val shade = MaterialTheme.colorScheme.surface
     Box(
@@ -887,16 +874,14 @@ private fun StatusBarScrim() {
 
 /**
  * Typing on a phone: a page over the map with the bar on top (saying [hint] while empty) and the list
- * under it; [modifier] for a page narrower than the screen.
+ * under it.
  */
 @Composable
 private fun SearchPage(
     search: MapSearch,
-    modifier: Modifier = Modifier.fillMaxSize(),
     hint: String = SEARCH_HINT,
-    shadowElevation: Dp = Elevation.none,
 ) {
-    Surface(modifier, color = MaterialTheme.colorScheme.surface, shadowElevation = shadowElevation) {
+    Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surface) {
         Column(Modifier.windowInsetsPadding(WindowInsets.safeDrawing)) {
             SearchBar(
                 state = search.state,
@@ -924,7 +909,7 @@ private fun SearchPage(
  * on a sheet that rises) it takes no tap.
  */
 @Composable
-private fun MapButton(
+internal fun MapButton(
     icon: ImageVector,
     contentDescription: String,
     onClick: () -> Unit,

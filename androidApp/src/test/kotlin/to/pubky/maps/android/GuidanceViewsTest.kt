@@ -1,229 +1,295 @@
 package to.pubky.maps.android
 
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshots.Snapshot
+import androidx.compose.ui.MotionDurationScale
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isEnabled
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
-import kotlinx.datetime.LocalDate
-import kotlinx.datetime.LocalDateTime
-import kotlinx.datetime.LocalTime
-import kotlinx.datetime.TimeZone
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import to.pubky.maps.config.ServerDefaults
-import to.pubky.maps.links.GeoPoint
+import to.pubky.maps.map.MapDataUi
 import to.pubky.maps.map.MapScreen
 import to.pubky.maps.map.routeCredits
-import to.pubky.maps.place.PlaceHeader
-import to.pubky.maps.place.PlacePageActions
-import to.pubky.maps.place.PlacePageContext
-import to.pubky.maps.place.PlacePageState
-import to.pubky.maps.place.PlaceRef
-import to.pubky.maps.place.PlaceSource
-import to.pubky.maps.routing.Directions
-import to.pubky.maps.routing.DirectionsUi
-import to.pubky.maps.routing.GuidanceBanner
-import to.pubky.maps.routing.GuidanceBar
 import to.pubky.maps.routing.GuidanceUi
-import to.pubky.maps.routing.Route
 import to.pubky.maps.routing.RouteProgress
-import to.pubky.maps.routing.RouteStart
 import to.pubky.maps.routing.RouteStatus
-import to.pubky.maps.routing.TravelMode
+import to.pubky.maps.status.ServicePart
 import to.pubky.maps.ui.PubkyMapsTheme
 
+/** A route guiding the user, over the map: the fixtures the guidance tests share. */
+internal object GuidanceFixtures {
+    /** On Bahnhofquai, 150 m before the bridge. */
+    val onTheWay =
+        RouteProgress(
+            segment = 0,
+            along = 530.0,
+            offBy = 3.0,
+            offRoute = false,
+            arrived = false,
+            nextStep = 4,
+            toNextStep = 150.0,
+            metersLeft = 870.0,
+            secondsLeft = 180.0,
+            ahead = 180.0,
+        )
+
+    fun ui(
+        progress: RouteProgress? = onTheWay,
+        following: Boolean = true,
+        rerouting: Boolean = false,
+        noNewRoute: RouteStatus? = null,
+        voice: Boolean? = true,
+        tapped: MutableList<String> = mutableListOf(),
+        onVoiceChange: (Boolean) -> Unit = { tapped += "voice $it" },
+    ) = GuidanceUi(
+        directions =
+            RouteFixtures.directions().copy(guiding = true, progress = progress, rerouting = rerouting, noNewRoute = noNewRoute),
+        placeName = RouteFixtures.PLACE_NAME,
+        arrival = "12:05",
+        following = following,
+        onRecenter = { tapped += "re-centre" },
+        onRouteAgain = { tapped += "new route" },
+        onEnd = { tapped += "end" },
+        voice = voice,
+        onVoiceChange = onVoiceChange,
+    )
+}
+
 /**
- * Start on a found route's card (only for a route from the user's position to the place), and what
- * the guidance banner and bar do: End, Find a new route off the route, Re-centre once the user moved
- * the map; over the map the credits are the map's chip, whose Map data names routing too.
+ * Guidance over the map (redesign slice 5): the banner with the next turn, a bar with the time left,
+ * the arrival time and End, and the round buttons over the bar: the voice's switch, and Re-centre once
+ * the user moved the map. Three tap targets while all goes well: voice, End and the credits chip, whose
+ * Map data names routing and Report a map error.
  */
 @RunWith(RobolectricTestRunner::class)
-@Config(qualifiers = "w412dp-h915dp")
+@Config(sdk = [36], qualifiers = "w412dp-h915dp-notnight-mdpi")
 class GuidanceViewsTest {
     @get:Rule
     val compose = createComposeRule()
 
-    private val hb = GeoPoint(47.3779, 8.5403)
-    private val kunsthaus = GeoPoint(47.3702, 8.5486)
-    private val found = RouteStatus.Found(Route(listOf(hb, kunsthaus), seconds = 290.0, meters = 1401.0), "https://v.test")
+    private val tapped = mutableListOf<String>()
+    private var missing by mutableStateOf(emptySet<ServicePart>())
 
-    private fun card(
-        directions: Directions,
-        onStart: () -> Unit,
-    ) {
+    private fun guiding(ui: GuidanceUi = GuidanceFixtures.ui(tapped = tapped)) {
         compose.setContent {
             PubkyMapsTheme(darkTheme = false) {
-                PlaceHeader(
-                    PlacePageState(PlaceRef("osm:node/1", "Kunsthaus", kunsthaus, null, PlaceSource.Pinakes), loading = emptySet()),
-                    PlacePageContext(
-                        now = LocalDateTime(LocalDate.parse("2026-11-25"), LocalTime(12, 0)),
-                        nowMillis = 1_795_608_000_000,
-                        timeZone = TimeZone.UTC,
-                        language = "en",
-                        distance = "850 m",
-                    ),
-                    PlacePageActions(
-                        onClose = {},
-                        onShare = null,
-                        openIn = emptyList(),
-                        onOpenIn = {},
-                        onOpenLink = {},
-                        onLoadMorePosts = {},
-                        directions =
-                            DirectionsUi(
-                                directions,
-                                onMode = {},
-                                onSteps = {},
-                                onStep = {},
-                                onClose = {},
-                                onSwap = {},
-                                onRetry = {},
-                                onOpenSettings = {},
-                                onFromYourLocation = {},
-                                onStart = onStart,
-                            ),
-                    ),
-                )
+                val credits =
+                    ServerDefaults.lists
+                        .mapStyles(darkTheme = false)
+                        .first()
+                        .attribution
+                MapScreen(
+                    attribution = credits,
+                    mapUnavailable = false,
+                    onRetryMap = {},
+                    onMyLocation = {},
+                    onOpenSettings = {},
+                    missing = missing,
+                    mapData = MapDataUi(credits, routing = routeCredits(ServerDefaults.lists, RouteFixtures.found.server)),
+                    guidance = ui,
+                ) {}
             }
         }
+        compose.waitForIdle()
     }
 
-    @Test
-    fun startOnARouteFromTheUsersPositionStartsGuidance() {
-        var started = 0
-        card(Directions("osm:node/1", kunsthaus, TravelMode.Car, hb, found)) { started++ }
-        compose.onNodeWithText("Start").performClick()
-        assertEquals(1, started)
-    }
-
-    @Test
-    fun aRouteBackToTheUserHasNoStart() {
-        card(Directions("osm:node/1", kunsthaus, TravelMode.Car, hb, found, reversed = true)) {}
-        compose.onNodeWithText("By car to your location").assertExists()
-        compose.onNodeWithText("Start").assertDoesNotExist()
-    }
-
-    @Test
-    fun aRouteFromAChosenStartHasNoStart() {
-        card(Directions("osm:node/1", kunsthaus, TravelMode.Car, hb, found, from = RouteStart("osm:node/9", hb, "Hotel Adler"))) {}
-        compose.onNodeWithText("From your location").assertExists()
-        compose.onNodeWithText("Start").assertDoesNotExist()
-    }
-
-    private var ended = 0
-    private var again = 0
-    private var recentred = 0
-
-    private fun guiding(
-        progress: RouteProgress,
-        following: Boolean,
-        rerouting: Boolean = false,
-        noNewRoute: RouteStatus? = null,
-        overMap: Boolean = false,
-    ) {
-        compose.setContent {
-            PubkyMapsTheme(darkTheme = false) {
-                val ui =
-                    GuidanceUi(
-                        Directions(
-                            "osm:node/1",
-                            kunsthaus,
-                            TravelMode.Car,
-                            hb,
-                            found,
-                            guiding = true,
-                            progress = progress,
-                            rerouting = rerouting,
-                            noNewRoute = noNewRoute,
-                        ),
-                        placeName = "Kunsthaus",
-                        arrival = "12:05",
-                        following = following,
-                        onRecenter = { recentred++ },
-                        onRouteAgain = { again++ },
-                        onEnd = { ended++ },
-                    )
-                if (overMap) {
-                    MapScreen(
-                        attribution =
-                            ServerDefaults.lists
-                                .mapStyles(darkTheme = false)
-                                .first()
-                                .attribution,
-                        mapUnavailable = false,
-                        onRetryMap = {},
-                        onMyLocation = {},
-                        onOpenSettings = {},
-                        guidance = ui,
-                    ) {}
-                } else {
-                    androidx.compose.foundation.layout.Column {
-                        GuidanceBanner(ui)
-                        GuidanceBar(ui)
-                    }
-                }
+    /** What TalkBack and a finger can reach, as MapChromeTest counts them. */
+    private fun tapTargets(): List<String> =
+        compose
+            .onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsActions.OnClick) and isEnabled())
+            .fetchSemanticsNodes()
+            .map { node ->
+                node.config.getOrNull(SemanticsProperties.ContentDescription)?.joinToString()
+                    ?: node.config.getOrNull(SemanticsProperties.Text)?.joinToString { it.text }
+                    ?: "?"
             }
-        }
-    }
-
-    private val onTheWay = RouteProgress(0, 500.0, 3.0, false, false, null, 900.0, 900.0, 186.0, 120.0)
 
     @Test
-    fun theBarSaysTheTimeLeftAndWhenAndEndEndsIt() {
-        guiding(onTheWay, following = true)
-        compose.onNodeWithText("3 min · 900 m").assertExists()
-        compose.onNodeWithText("Arrive at 12:05 · Kunsthaus").assertExists()
-        compose.onNodeWithText("Re-centre").assertDoesNotExist()
+    fun guidanceHasThreeTapTargetsTheVoiceEndAndTheCredits() {
+        guiding()
+        assertEquals(
+            setOf("Voice guidance", "End", "Map data: © OpenMapTiles © OpenStreetMap"),
+            tapTargets().toSet(),
+        )
+        assertEquals(3, tapTargets().size)
+    }
+
+    @Test
+    fun theBannerSaysTheNextTurnAndTheBarTheTimeLeftAndWhenAndEndEndsIt() {
+        guiding()
+        compose.onNodeWithText("150 m").assertIsDisplayed()
+        compose.onNodeWithText("Turn left onto Rudolf-Brun-Brücke.").assertIsDisplayed()
+        compose.onNodeWithText("3 min · 870 m").assertIsDisplayed()
+        compose.onNodeWithText("Arrive at 12:05").assertIsDisplayed()
+        compose.onNodeWithContentDescription("Re-centre").assertDoesNotExist()
         compose.onNodeWithText("Find a new route").assertDoesNotExist()
         compose.onNodeWithText("End").performClick()
-        assertEquals(1, ended)
+        assertEquals(listOf("end"), tapped)
     }
 
     @Test
-    fun theBarNamesNoCredits() {
-        guiding(onTheWay, following = true)
+    fun theBarNamesNeitherThePlaceNorCredits() {
+        guiding()
+        compose.onNodeWithText(RouteFixtures.PLACE_NAME, substring = true).assertDoesNotExist()
         compose.onNodeWithText("Routing", substring = true).assertDoesNotExist()
         compose.onNodeWithText("Report a map error").assertDoesNotExist()
     }
 
     @Test
-    fun overTheMapTheCreditsChipUnderTheBarOpensMapData() {
-        guiding(onTheWay, following = true, overMap = true)
-        compose.onNodeWithText("©\u00A0OpenMapTiles ©\u00A0OpenStreetMap").assertExists()
+    fun theVoiceAndTheCreditsSitOverTheBarAtItsEnds() {
+        guiding()
+        val bar = compose.onNodeWithText("End").getUnclippedBoundsInRoot()
+        val voice = compose.onNodeWithContentDescription("Voice guidance").getUnclippedBoundsInRoot()
+        val credits = compose.onNodeWithContentDescription("Map data", substring = true).getUnclippedBoundsInRoot()
+        assertTrue("the voice is over the bar: $voice, $bar", voice.bottom <= bar.top)
+        assertTrue("the credits are over the bar: $credits, $bar", credits.bottom <= bar.top)
+        assertTrue("the credits at the start, the voice at the end", credits.left < voice.left && voice.right.value > 380f)
+        assertEquals("a round button as the map's own", 48f, (voice.right - voice.left).value, 0.5f)
+    }
+
+    @Test
+    fun theCreditsChipOpensMapDataWithRoutingAndReportAMapError() {
+        guiding()
         compose.onNodeWithContentDescription("Map data", substring = true).performClick()
         compose.onNodeWithText("Report a map error").assertExists()
+        compose.onNodeWithText("Routing", substring = true).assertExists()
     }
 
     @Test
     fun offTheRouteANewRouteIsOfferedAndReCentreFollowsAgain() {
-        guiding(onTheWay.copy(offRoute = true, offBy = 120.0), following = false)
-        compose.onNodeWithText("You're off the route").assertExists()
+        guiding(GuidanceFixtures.ui(GuidanceFixtures.onTheWay.copy(offRoute = true, offBy = 120.0), following = false, tapped = tapped))
+        compose.onNodeWithText("You're off the route").assertIsDisplayed()
         compose.onNodeWithText("Find a new route").performClick()
-        assertEquals(1, again)
-        compose.onNodeWithText("Re-centre").performClick()
-        assertEquals(1, recentred)
+        // A round button over the voice's, once the user moved the map.
+        val recentre = compose.onNodeWithContentDescription("Re-centre").assertIsDisplayed().getUnclippedBoundsInRoot()
+        val voice = compose.onNodeWithContentDescription("Voice guidance").getUnclippedBoundsInRoot()
+        assertTrue("Re-centre is over the voice: $recentre, $voice", recentre.bottom <= voice.top)
+        assertEquals(48f, (recentre.right - recentre.left).value, 0.5f)
+        compose.onNodeWithContentDescription("Re-centre").performClick()
+        assertEquals(listOf("new route", "re-centre"), tapped)
     }
 
     @Test
     fun whileANewRouteIsAskedForTheRouteStillSaysWhatIsLeftAndOffersNoOther() {
-        guiding(onTheWay.copy(offRoute = true, offBy = 120.0), following = true, rerouting = true)
-        compose.onNodeWithText("Finding a new route…").assertExists()
-        compose.onNodeWithText("You're about 120 m off the route").assertExists()
+        guiding(GuidanceFixtures.ui(GuidanceFixtures.onTheWay.copy(offRoute = true, offBy = 120.0), rerouting = true))
+        compose.onNodeWithText("Finding a new route…").assertIsDisplayed()
+        compose.onNodeWithText("You're about 120 m off the route").assertIsDisplayed()
         compose.onNodeWithText("Find a new route").assertDoesNotExist()
-        compose.onNodeWithText("3 min · 900 m").assertExists()
+        compose.onNodeWithText("3 min · 870 m").assertIsDisplayed()
     }
 
     @Test
-    fun noNewRouteSaysWhyAndOffersOneAgain() {
-        guiding(onTheWay.copy(offRoute = true, offBy = 120.0), following = true, noNewRoute = RouteStatus.Unreachable)
-        compose.onNodeWithText("No new route").assertExists()
-        compose.onNodeWithText("Can't reach the routing server. Check your connection.").assertExists()
+    fun noNewRouteSaysWhyOnceAndOffersOneAgain() {
+        // No routing server answered: the app's missing parts name routing too.
+        missing = setOf(ServicePart.Routing)
+        guiding(
+            GuidanceFixtures.ui(
+                GuidanceFixtures.onTheWay.copy(offRoute = true, offBy = 120.0),
+                noNewRoute = RouteStatus.Unreachable,
+                tapped = tapped,
+            ),
+        )
+        compose.onNodeWithText("No new route").assertIsDisplayed()
+        // Said in the banner, and not again in a line under it.
+        assertEquals(1, compose.onAllNodes(hasText("Can't reach routing")).fetchSemanticsNodes().size)
         compose.onNodeWithText("Find a new route").performClick()
-        assertEquals(1, again)
-        compose.onNodeWithText("3 min · 900 m").assertExists()
+        assertEquals(listOf("new route"), tapped)
+        compose.onNodeWithText("3 min · 870 m").assertIsDisplayed()
+        // Another missing part is still named under the banner.
+        missing = setOf(ServicePart.Routing, ServicePart.Homeserver)
+        compose.waitForIdle()
+        compose.onNodeWithText("Can't reach your homeserver").assertIsDisplayed()
+        assertEquals(1, compose.onAllNodes(hasText("Can't reach routing")).fetchSemanticsNodes().size)
+    }
+
+    @Test
+    fun arrivedTheBannerNamesThePlace() {
+        guiding(GuidanceFixtures.ui(GuidanceFixtures.onTheWay.copy(arrived = true, metersLeft = 5.0, toNextStep = 5.0)))
+        compose.onNodeWithText("You have arrived").assertIsDisplayed()
+        compose.onNodeWithText(RouteFixtures.PLACE_NAME).assertIsDisplayed()
+    }
+}
+
+/**
+ * With Android's "Remove animations" (duration scale 0) guidance is there as soon as it starts, shows
+ * the next turn as soon as it changes, and is gone as soon as it ends.
+ */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [36], qualifiers = "w412dp-h915dp-notnight-mdpi")
+class GuidanceWithoutAnimationsTest {
+    private class Scale(
+        override val scaleFactor: Float,
+    ) : MotionDurationScale
+
+    @get:Rule
+    val compose = createComposeRule(effectContext = Scale(0f))
+
+    private var guidance by mutableStateOf<GuidanceUi?>(null)
+
+    private fun set(ui: GuidanceUi?) =
+        compose.runOnUiThread {
+            guidance = ui
+            Snapshot.sendApplyNotifications()
+        }
+
+    private fun twoFrames() = repeat(2) { compose.mainClock.advanceTimeByFrame() }
+
+    @Test
+    fun theBannerAndTheBarAreThereAtOnceAndGoneAtOnce() {
+        compose.mainClock.autoAdvance = false
+        compose.setContent {
+            PubkyMapsTheme(darkTheme = false) {
+                MapScreen(
+                    attribution =
+                        ServerDefaults.lists
+                            .mapStyles(darkTheme = false)
+                            .first()
+                            .attribution,
+                    mapUnavailable = false,
+                    onRetryMap = {},
+                    onMyLocation = {},
+                    onOpenSettings = {},
+                    guidance = guidance,
+                ) {}
+            }
+        }
+        twoFrames()
+        compose.onNodeWithText("End").assertDoesNotExist()
+
+        set(GuidanceFixtures.ui())
+        twoFrames()
+        compose.onNodeWithText("Turn left onto Rudolf-Brun-Brücke.").assertIsDisplayed()
+        compose.onNodeWithText("End").assertIsDisplayed()
+
+        // The next turn, and the map moved by the user.
+        set(GuidanceFixtures.ui(GuidanceFixtures.onTheWay.copy(nextStep = 5, toNextStep = 300.0), following = false))
+        twoFrames()
+        compose.onNodeWithText("Turn right onto Seilergraben.").assertIsDisplayed()
+        compose.onNodeWithText("Turn left onto Rudolf-Brun-Brücke.").assertDoesNotExist()
+        compose.onNodeWithContentDescription("Re-centre").assertIsDisplayed()
+
+        set(null)
+        twoFrames()
+        compose.onNodeWithText("End").assertDoesNotExist()
+        compose.onNodeWithText("Turn right onto Seilergraben.").assertDoesNotExist()
+        compose.onNodeWithContentDescription("Show my location").assertIsDisplayed()
     }
 }

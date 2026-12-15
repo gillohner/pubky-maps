@@ -1,0 +1,133 @@
+package to.pubky.maps.map
+
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.consumeWindowInsets
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.unit.Dp
+import to.pubky.maps.routing.YOUR_LOCATION
+import to.pubky.maps.search.SearchBar
+import to.pubky.maps.search.SearchBarHeight
+import to.pubky.maps.search.SearchDivider
+import to.pubky.maps.search.SearchList
+import to.pubky.maps.ui.AppIcons
+import to.pubky.maps.ui.Elevation
+import to.pubky.maps.ui.MapSurfaces
+import to.pubky.maps.ui.Motion
+import to.pubky.maps.ui.Space
+
+/**
+ * The search for one end of a route, opened from the route panel ([startSearch]; null while closed):
+ * over the whole screen on a phone, in the side panel's place on a wide screen, the route still on
+ * the map beside it. Its bar says which end it picks ("Choose start"); with
+ * [StartSearch.onYourLocation] its first row is **Your location**. It fades in and rises a little as
+ * it opens, and fades out with what it last showed.
+ */
+@Composable
+internal fun StartSearchOverlay(
+    startSearch: StartSearch?,
+    wide: Boolean,
+    panelWidth: Dp,
+) {
+    var kept by remember { mutableStateOf(startSearch) }
+    if (startSearch != null) kept = startSearch
+    AnimatedVisibility(
+        visible = startSearch != null,
+        enter = fadeIn(Motion.effects()) + slideInVertically(Motion.spatial()) { it / 10 },
+        exit = fadeOut(Motion.effectsFast()),
+    ) {
+        val shown = startSearch ?: kept ?: return@AnimatedVisibility
+        if (wide) {
+            Box(
+                Modifier
+                    .fillMaxHeight()
+                    .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Start + WindowInsetsSides.Vertical))
+                    // Far from the screen's end edge: a navigation bar or cutout there pads nothing.
+                    .consumeWindowInsets(WindowInsets.safeDrawing)
+                    .padding(MapControlMargin)
+                    .width(panelWidth),
+            ) {
+                Surface(
+                    modifier = Modifier.fillMaxSize(),
+                    shape = MaterialTheme.shapes.extraLarge,
+                    color = MapSurfaces.sheet,
+                    border = MapSurfaces.edge,
+                    shadowElevation = Elevation.raised,
+                ) { StartSearchContent(shown) }
+            }
+        } else {
+            Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surface) {
+                Box(Modifier.windowInsetsPadding(WindowInsets.safeDrawing)) { StartSearchContent(shown) }
+            }
+        }
+    }
+}
+
+/** The bar, the row for the user's own position, then the list: recent searches, or the results of what is typed. */
+@Composable
+private fun StartSearchContent(startSearch: StartSearch) {
+    val search = startSearch.search
+    Column {
+        SearchBar(
+            state = search.state,
+            actions = search.actions,
+            elevated = false,
+            modifier = Modifier.padding(MapControlMargin),
+            hint = startSearch.hint,
+        )
+        SearchDivider()
+        startSearch.onYourLocation?.let { pick ->
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .clickable(role = Role.Button, onClick = pick)
+                    .heightIn(min = SearchBarHeight)
+                    .padding(horizontal = Space.lg),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(AppIcons.MyLocation, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                Spacer(Modifier.width(Space.lg))
+                Text(YOUR_LOCATION, style = MaterialTheme.typography.bodyLarge)
+            }
+        }
+        SearchList(
+            search.state,
+            search.recents,
+            search.userLocation,
+            search.actions,
+            modifier = Modifier.weight(1f).imePadding(),
+            credits = search.credits,
+            now = search.now,
+        )
+    }
+}

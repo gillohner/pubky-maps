@@ -1,7 +1,10 @@
 package to.pubky.maps.ui
 
+import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.SpringSpec
+import androidx.compose.animation.core.TweenSpec
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.MotionDurationScale
@@ -32,6 +35,9 @@ object Motion {
 
     /** A bottom sheet settling: about 400 ms, the one spring that overshoots (about 1.5 %). */
     fun <T> sheet(): SpringSpec<T> = spring(dampingRatio = 0.8f, stiffness = 380f)
+
+    /** A route's line drawing in from its start to its end: 600 ms on Material's standard curve. */
+    val routeLine: TweenSpec<Float> = tween(durationMillis = 600, easing = CubicBezierEasing(0.2f, 0f, 0f, 1f))
 
     /** The camera slows into its end: Material's emphasized curve. */
     private val CameraEasing = CubicBezier(0.2, 0.0, 0.0, 1.0)

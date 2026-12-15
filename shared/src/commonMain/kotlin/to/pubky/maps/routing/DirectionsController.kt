@@ -112,8 +112,8 @@ data class RouteStart(
 /**
  * Directions between the place [placeUri] at [place] and the user's [position] once known, or the
  * place the user chose to start from ([from]), by [mode]: from the start to the place, or from the
- * place back to the start when [reversed] (the user swapped start and destination); [stepsShown] when the user opened the route's list of steps, [shownStep] the
- * step of the list the user tapped to see on the map.
+ * place back to the start when [reversed] (the user swapped start and destination); [shownStep] the
+ * step of the route's list the user tapped to see on the map.
  */
 data class Directions(
     val placeUri: String,
@@ -135,7 +135,6 @@ data class Directions(
      * one that did not come into view ([DirectionsController.endsFitted]); false again for each new request.
      */
     val routeFitted: Boolean = false,
-    val stepsShown: Boolean = false,
     /** The index in the found route's steps of the one the user tapped; null for none. */
     val shownStep: Int? = null,
     /** Counts the taps on steps ([DirectionsController.showStep]); the same step tapped again counts again. */
@@ -187,11 +186,11 @@ data class Directions(
             return origin?.takeIf { failed && !routeFitted }?.let { it to place }
         }
 
-    /** The steps the place page lists: the found route's, while the user has them open. */
-    val shownSteps: List<RouteStep> get() = if (stepsShown) (status as? RouteStatus.Found)?.route?.steps.orEmpty() else emptyList()
+    /** The steps the route sheet lists: the found route's. */
+    val steps: List<RouteStep> get() = (status as? RouteStatus.Found)?.route?.steps.orEmpty()
 
-    /** The step the map marks: the one the user tapped, while the list is open. */
-    val markedStep: RouteStep? get() = shownStep?.let { shownSteps.getOrNull(it) }
+    /** The step the map marks: the one the user tapped in the list, until another route comes. */
+    val markedStep: RouteStep? get() = shownStep?.let { steps.getOrNull(it) }
 
     /**
      * The tap the map still has to move to [markedStep] for, once per tap: coming back from Settings or
@@ -206,8 +205,7 @@ data class Directions(
  * newer request replaces one still running), the last mode kept for the next place, which starts from
  * the user again. A place the user chose to start from ([chooseStart]) serves every other place's
  * directions instead of the user's position until the user clears it: kept for the process, as the
- * mode, so the start of a day out (a hotel, a station) serves the places looked at from there. The list of steps the user opened stays open for the routes by other modes or the
- * other way to the same place; a step tapped in it is marked on the map until the list closes or another route
+ * mode, so the start of a day out (a hotel, a station) serves the places looked at from there. A step tapped in the route's list is marked on the map until another route
  * comes. A route from the user's position can guide them ([startGuidance]): their place on it from
  * each position ([guide]), and a new route from where they are once they are off it, by itself or on
  * request ([routeAgainFrom]), until they end it; the route keeps guiding them while a new one is asked
@@ -395,7 +393,7 @@ class DirectionsController(
     /**
      * Swaps the start and the destination: the route from the place back to the user's position (to
      * the chosen start), or to the place again. Asked at once from a known position; one still awaited serves the swapped
-     * directions when it comes. The open list of steps stays open for the swapped route.
+     * directions when it comes.
      */
     fun swap() {
         val current = state.value ?: return
@@ -403,19 +401,13 @@ class DirectionsController(
         if (changed.origin != null) ask(changed) else set(changed)
     }
 
-    /** Opens or closes the list of the route's steps; closing it takes the tapped step off the map. */
-    fun showSteps(shown: Boolean) {
-        val current = state.value ?: return
-        if (current.stepsShown != shown) state.value = current.copy(stepsShown = shown, shownStep = current.shownStep.takeIf { shown })
-    }
-
     /**
-     * The user tapped the step at [index] of the open list: the map shows where it is. A route still
+     * The user tapped the step at [index] of the route's list: the map shows where it is. A route still
      * to be fitted (found with the sheet at its top) is not fitted after it, over the step.
      */
     fun showStep(index: Int) {
         val current = state.value ?: return
-        if (index !in current.shownSteps.indices) return
+        if (index !in current.steps.indices) return
         stepTaps += 1
         state.value = current.copy(shownStep = index, stepTaps = stepTaps, routeFitted = true)
     }
@@ -429,7 +421,7 @@ class DirectionsController(
     /**
      * The route guides the user from here on: where they are on it ([Directions.progress]) from their
      * [position] now and each one [guide] gets, as Google Maps' Start. Only a route that [Directions.canGuide];
-     * the list of steps closes, the map follows the user instead.
+     * the tapped step's mark goes, the map follows the user instead.
      */
     fun startGuidance(
         position: GeoPoint?,
@@ -441,7 +433,7 @@ class DirectionsController(
         offFixes = 0
         rerouted = null
         measured = null
-        val started = current.copy(guiding = true, stepsShown = false, shownStep = null, routeFitted = true, progress = null)
+        val started = current.copy(guiding = true, shownStep = null, routeFitted = true, progress = null)
         state.value = started
         if (position != null) guide(position, accuracyMeters, measuredAt)
     }

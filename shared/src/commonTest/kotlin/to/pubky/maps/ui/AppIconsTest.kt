@@ -10,6 +10,7 @@ class AppIconsTest {
     private val mirrored: List<ImageVector> =
         listOf(
             AppIcons.ArrowBack,
+            AppIcons.ArrowForward,
             AppIcons.ChevronLeft,
             AppIcons.ChevronRight,
             AppIcons.OpenInNew,
@@ -31,6 +32,7 @@ class AppIconsTest {
             AppIcons.ForkRight,
             AppIcons.Roundabout,
             AppIcons.Navigation,
+            AppIcons.SwapHoriz,
             AppIcons.Schedule,
             AppIcons.Place,
             AppIcons.Search,

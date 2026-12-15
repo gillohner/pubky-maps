@@ -1,0 +1,506 @@
+package to.pubky.maps.android
+
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshots.Snapshot
+import androidx.compose.ui.MotionDurationScale
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertIsNotSelected
+import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isEnabled
+import androidx.compose.ui.test.isPopup
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipe
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+import to.pubky.maps.routing.DirectionsUi
+import to.pubky.maps.routing.NoLocationReason
+import to.pubky.maps.routing.NoRouteReason
+import to.pubky.maps.routing.RouteStatus
+import to.pubky.maps.routing.TravelMode
+import to.pubky.maps.status.ServicePart
+import to.pubky.maps.ui.LOADING
+import to.pubky.maps.ui.PubkyMapsTheme
+import to.pubky.maps.ui.SHEET_HANDLE
+import to.pubky.maps.ui.SheetStop
+
+/**
+ * Route planning on a phone (redesign slice 5): **Directions** changes the screen to a route panel
+ * in the search bar's place (Back, the two ends, swap, the tabs Car, Bike, Walk) and the route in the
+ * place's sheet (its time, when it gets there, Start and More at the lowest stop; its steps above).
+ * What stands in a route's way is one line with one action. A tapped step lowers the sheet and shows
+ * there with the way to the previous and the next one.
+ */
+@RunWith(RobolectricTestRunner::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@Config(sdk = [36], qualifiers = "w412dp-h915dp-notnight-mdpi")
+class RoutePlanningTest {
+    @get:Rule
+    val compose = createComposeRule()
+
+    private val tapped = mutableListOf<String>()
+    private var route by mutableStateOf<DirectionsUi?>(null)
+    private var stop by mutableStateOf(SheetStop.Lowest)
+
+    /** The place's own stop, which its sheet goes back to when the route closes. */
+    private var placeStop by mutableStateOf(SheetStop.Half)
+    private var missing by mutableStateOf(emptySet<ServicePart>())
+
+    /** As the controller does: a tapped step is the one the directions mark, and closing them leaves the place. */
+    private fun live(ui: DirectionsUi): DirectionsUi =
+        ui.copy(
+            onStep = { index ->
+                tapped += "step $index"
+                route = route?.let { it.copy(directions = it.directions.copy(shownStep = index)) }
+            },
+            onClose = {
+                tapped += "close"
+                route = null
+            },
+        )
+
+    private fun show(
+        ui: DirectionsUi? = RouteFixtures.ui(tapped = tapped),
+        at: SheetStop = SheetStop.Lowest,
+    ) {
+        route = ui
+        stop = at
+        compose.setContent {
+            PubkyMapsTheme {
+                val planning = route != null
+                RouteScreen(
+                    route?.let(::live),
+                    if (planning) stop else placeStop,
+                    { if (planning) stop = it else placeStop = it },
+                    missing = missing,
+                )
+            }
+        }
+        compose.waitForIdle()
+    }
+
+    private fun label(node: androidx.compose.ui.semantics.SemanticsNode): String =
+        node.config.getOrNull(SemanticsProperties.ContentDescription)?.joinToString()
+            ?: node.config.getOrNull(SemanticsProperties.Text)?.joinToString { it.text }
+            ?: "?"
+
+    /** What TalkBack and a finger can reach on the screen: enabled nodes that take a click, as MapChromeTest counts them. */
+    private fun tapTargets(): List<String> =
+        compose
+            .onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsActions.OnClick) and isEnabled())
+            .fetchSemanticsNodes()
+            .filter { it.boundsInRoot.height > 0f && it.boundsInRoot.width > 0f }
+            .map(::label)
+
+    private fun inSheet(title: String = "Directions to Kunsthaus Zürich") =
+        hasAnyAncestor(SemanticsMatcher.expectValue(SemanticsProperties.PaneTitle, title))
+
+    /** The tap targets inside the route sheet. */
+    private fun sheetTargets(title: String = "Directions to Kunsthaus Zürich"): List<String> =
+        compose
+            .onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsActions.OnClick) and isEnabled() and inSheet(title))
+            .fetchSemanticsNodes()
+            .filter { it.boundsInRoot.height > 0f && it.boundsInRoot.width > 0f }
+            .map(::label)
+
+    private val onTheMap = listOf("Map data: © OpenMapTiles © OpenStreetMap", "Show my location")
+
+    private fun sheetHeight() = compose.onNodeWithTag("sheet").getUnclippedBoundsInRoot().let { it.bottom - it.top }
+
+    private fun notice(
+        status: RouteStatus,
+        offlineMode: Boolean = false,
+        canOpenSettings: Boolean = true,
+        canTurnOnLocation: Boolean = true,
+    ) = show(
+        RouteFixtures.ui(
+            RouteFixtures.directions(status),
+            offlineMode = offlineMode,
+            tapped = tapped,
+            canOpenSettings = canOpenSettings,
+            canTurnOnLocation = canTurnOnLocation,
+        ),
+    )
+
+    @Test
+    fun thePanelHasSevenTapTargetsAndTheSheetThree() {
+        show()
+        assertEquals(listOf(SHEET_HANDLE, "Start", "More"), sheetTargets())
+        val panel = tapTargets() - sheetTargets().toSet() - onTheMap.toSet()
+        assertEquals(
+            listOf("Back", "Start: Your location", "Destination: Kunsthaus Zürich", "Swap start and destination", "Car", "Bike", "Walk"),
+            panel,
+        )
+        // The search bar has left for the panel, and the place's own actions for the route's.
+        compose.onNodeWithContentDescription("Settings").assertDoesNotExist()
+        compose.onNode(hasText("Directions") and hasClickAction()).assertDoesNotExist()
+        assertEquals(12, tapTargets().size)
+    }
+
+    @Test
+    fun theSheetsLowestStopIsAboutAHundredAndThirtyHighAndThePanelAboutAHundredAndTwelve() {
+        show()
+        assertTrue("the sheet is ${sheetHeight()}", sheetHeight().value in 100f..136f)
+        val top = compose.onNodeWithContentDescription("Back").getUnclippedBoundsInRoot().top
+        val bottom = compose.onNode(hasText("Car") and hasClickAction()).getUnclippedBoundsInRoot().bottom
+        assertTrue("the panel is about ${bottom - top}", (bottom - top).value in 96f..120f)
+    }
+
+    @Test
+    fun theSheetSaysTheRoutesTimeAndLengthAndWhenItGetsThere() {
+        show()
+        compose.onNodeWithText("5 min · 1.4 km").assertIsDisplayed()
+        compose.onNodeWithText("Arrive at 12:05").assertIsDisplayed()
+        // TalkBack announces the sheet by which way the route goes.
+        compose.onNode(SemanticsMatcher.expectValue(SemanticsProperties.PaneTitle, "Directions to Kunsthaus Zürich")).assertExists()
+    }
+
+    @Test
+    fun aTapOnAnEndOpensTheSearchForThatEnd() {
+        show()
+        compose.onNodeWithContentDescription("Start: Your location").performClick()
+        compose.onNodeWithContentDescription("Destination: Kunsthaus Zürich").performClick()
+        assertEquals(listOf("choose other", "choose place"), tapped)
+        // TalkBack says what the tap picks.
+        val start = compose.onNodeWithContentDescription("Start: Your location").fetchSemanticsNode()
+        assertEquals("Choose start", start.config[SemanticsActions.OnClick].label)
+        val end = compose.onNodeWithContentDescription("Destination: Kunsthaus Zürich").fetchSemanticsNode()
+        assertEquals("Choose destination", end.config[SemanticsActions.OnClick].label)
+    }
+
+    @Test
+    fun swappedTheRouteStartsAtThePlaceAndAChosenStartIsNamed() {
+        show(RouteFixtures.ui(RouteFixtures.directions(reversed = true, from = RouteFixtures.hotel), tapped = tapped))
+        compose.onNodeWithContentDescription("Start: Kunsthaus Zürich").performClick()
+        compose.onNodeWithContentDescription("Destination: Hotel Adler").performClick()
+        assertEquals(listOf("choose place", "choose other"), tapped)
+        compose.onNode(SemanticsMatcher.expectValue(SemanticsProperties.PaneTitle, "Directions from Kunsthaus Zürich")).assertExists()
+    }
+
+    @Test
+    fun withoutASearchTheEndsAreNamedButTakeNoTap() {
+        show(RouteFixtures.ui(tapped = tapped, canSearch = false))
+        compose.onNodeWithText("Your location").assertIsDisplayed()
+        compose.onNodeWithText("Kunsthaus Zürich").assertIsDisplayed()
+        val panel = tapTargets() - sheetTargets().toSet() - onTheMap.toSet()
+        assertEquals(listOf("Back", "Swap start and destination", "Car", "Bike", "Walk"), panel)
+    }
+
+    @Test
+    fun theTabsPickTheModeAndSayWhichIsPicked() {
+        show(RouteFixtures.ui(RouteFixtures.directions(mode = TravelMode.Bike), tapped = tapped))
+        val tab = SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Tab)
+        compose.onNode(hasText("Bike") and tab).assertIsSelected()
+        compose.onNode(hasText("Car") and tab).assertIsNotSelected()
+        compose.onNode(hasText("Walk") and tab).assertIsNotSelected().performClick()
+        compose.onNode(hasText("Car") and tab).performClick()
+        assertEquals(listOf("mode Walk", "mode Car"), tapped)
+    }
+
+    @Test
+    fun swapAndBackDoWhatTheySay() {
+        show()
+        compose.onNodeWithContentDescription("Swap start and destination").performClick()
+        assertEquals(listOf("swap"), tapped)
+        compose.onNodeWithContentDescription("Back").performClick()
+        assertEquals(listOf("swap", "close"), tapped)
+        // The place's page and the search bar are back.
+        compose.onNode(hasText("Directions") and hasClickAction()).assertIsDisplayed()
+        compose.onNodeWithContentDescription("Settings").assertIsDisplayed()
+        compose.onNodeWithContentDescription("Back").assertDoesNotExist()
+        compose.onNodeWithText("5 min · 1.4 km").assertDoesNotExist()
+    }
+
+    @Test
+    fun startStartsARouteFromTheUsersPositionToThePlace() {
+        show()
+        compose.onNode(hasText("Start") and hasClickAction() and inSheet()).performClick()
+        assertEquals(listOf("start"), tapped)
+    }
+
+    @Test
+    fun aRouteBackToTheUserOrFromAChosenStartHasNoStart() {
+        show(RouteFixtures.ui(RouteFixtures.directions(reversed = true), tapped = tapped))
+        assertEquals(listOf(SHEET_HANDLE, "More"), sheetTargets("Directions from Kunsthaus Zürich"))
+        route = RouteFixtures.ui(RouteFixtures.directions(from = RouteFixtures.hotel), tapped = tapped)
+        compose.waitForIdle()
+        assertEquals(listOf(SHEET_HANDLE, "More"), sheetTargets())
+    }
+
+    @Test
+    fun moreSharesTheRouteAsAGpxFileOpensMapDataAndReportsAMapError() {
+        show()
+
+        fun item(text: String) = compose.onNode(hasText(text) and hasAnyAncestor(isPopup()))
+        compose.onNodeWithContentDescription("More").performClick()
+        item("Share as GPX file").assertIsDisplayed()
+        item("Map data").assertIsDisplayed()
+        item("Report a map error").assertIsDisplayed().performClick()
+        compose.onNodeWithContentDescription("More").performClick()
+        item("Map data").performClick()
+        compose.onNodeWithContentDescription("More").performClick()
+        item("Share as GPX file").performClick()
+        // The file is written off the main thread.
+        compose.waitUntil(5_000) { tapped.size == 3 }
+        assertEquals(listOf("report", "map data", "gpx To Kunsthaus Zürich by car.gpx"), tapped)
+    }
+
+    @Test
+    fun moreHasNoGpxFileWhereTheAppCannotShareOneOrTheRouteHasNoLine() {
+        fun item(text: String) = compose.onNode(hasText(text) and hasAnyAncestor(isPopup()))
+        show(RouteFixtures.ui(tapped = tapped, onShareGpx = null))
+        compose.onNodeWithContentDescription("More").performClick()
+        item("Share as GPX file").assertDoesNotExist()
+        item("Report a map error").assertIsDisplayed()
+    }
+
+    @Test
+    fun whileARouteIsAskedForGreyBarsStandForItsTime() {
+        notice(RouteStatus.Finding)
+        compose.onNode(hasContentDescription(LOADING) and inSheet()).assertExists()
+        // Nothing to start or share yet, and no steps to raise the sheet for: its handle takes no tap.
+        assertEquals(emptyList<String>(), sheetTargets())
+    }
+
+    @Test
+    fun eachThingInTheWayIsOneLineWithItsOneAction() {
+        val cases =
+            listOf(
+                Triple(RouteStatus.NoLocation(NoLocationReason.AccessOff), "Location access is off", "Allow location" to "settings"),
+                Triple(RouteStatus.NoLocation(NoLocationReason.AccessNotAllowed), "Location access is needed", "Allow location" to "retry"),
+                Triple(RouteStatus.NoLocation(NoLocationReason.LocationOff), "Location is off", "Turn on location" to "turn on location"),
+                Triple(RouteStatus.NoLocation(NoLocationReason.NoFix), "No location yet", "Try again" to "retry"),
+                Triple(RouteStatus.Unreachable, "Can't reach routing", "Try again" to "retry"),
+            )
+        for ((status, line, action) in cases) {
+            tapped.clear()
+            route = RouteFixtures.ui(RouteFixtures.directions(status), tapped = tapped)
+            if (status == cases.first().first) show(route)
+            compose.waitForIdle()
+            compose.onNodeWithText(line).assertIsDisplayed()
+            // The one action; a sheet of one height has a handle that takes no tap.
+            assertEquals("$status", listOf(action.first), sheetTargets())
+            compose.onNode(hasText(action.first) and hasClickAction()).performClick()
+            assertEquals("$status", listOf(action.second), tapped)
+        }
+    }
+
+    @Test
+    fun aRouteThatCannotBeHasOneLineAndNoAction() {
+        notice(RouteStatus.NoRoute(NoRouteReason.TooFar))
+        compose.onNodeWithText("Too far for a route by car").assertIsDisplayed()
+        assertEquals(emptyList<String>(), sheetTargets())
+        route = RouteFixtures.ui(RouteFixtures.directions(RouteStatus.Locating), tapped = tapped)
+        compose.waitForIdle()
+        compose.onNodeWithText("Finding your location…").assertIsDisplayed()
+        assertEquals(emptyList<String>(), sheetTargets())
+    }
+
+    @Test
+    fun inOfflineModeTheSheetSaysRoutesNeedAConnection() {
+        notice(RouteStatus.Unreachable, offlineMode = true)
+        compose.onNodeWithText("Routes need a connection").assertIsDisplayed()
+        compose.onNode(hasText("Turn off Offline mode") and hasClickAction()).performClick()
+        assertEquals(listOf("turn off offline mode"), tapped)
+    }
+
+    @Test
+    fun whereThePhoneCannotOpenASettingTheActionIsLeftOutOrIsTryAgain() {
+        notice(RouteStatus.NoLocation(NoLocationReason.AccessOff), canOpenSettings = false)
+        compose.onNodeWithText("Location access is off").assertIsDisplayed()
+        assertEquals(emptyList<String>(), sheetTargets())
+        route =
+            RouteFixtures.ui(
+                RouteFixtures.directions(RouteStatus.NoLocation(NoLocationReason.LocationOff)),
+                tapped = tapped,
+                canTurnOnLocation = false,
+            )
+        compose.waitForIdle()
+        assertEquals(listOf("Try again"), sheetTargets())
+    }
+
+    @Test
+    fun aFailedRouteIsSaidInTheSheetAndNotAgainUnderThePanel() {
+        missing = setOf(ServicePart.Routing)
+        notice(RouteStatus.Unreachable)
+        // Once: the sheet's line.
+        assertEquals(1, compose.onAllNodes(hasText("Can't reach routing")).fetchSemanticsNodes().size)
+        // Another missing part still shows under the panel.
+        missing = setOf(ServicePart.Routing, ServicePart.Search)
+        compose.waitForIdle()
+        compose.onNodeWithText("Search is offline").assertIsDisplayed()
+        assertEquals(1, compose.onAllNodes(hasText("Can't reach routing")).fetchSemanticsNodes().size)
+    }
+
+    @Test
+    fun theStepsAreTheSheetsPageAndATappedStepLowersTheSheetAndShowsThere() {
+        show(at = SheetStop.Half)
+        compose.onNodeWithText("Turn right onto Museumstrasse.").assertIsDisplayed().performClick()
+        compose.waitForIdle()
+        assertEquals(listOf("step 1"), tapped)
+        assertEquals(SheetStop.Lowest, stop)
+        // The step takes the time's place, with the way to the previous and the next one.
+        compose.onNodeWithText("Step 2 of 9 · 50 m").assertIsDisplayed()
+        compose.onNodeWithText("5 min · 1.4 km").assertDoesNotExist()
+        assertEquals(listOf(SHEET_HANDLE, "Previous step", "Next step"), sheetTargets())
+        compose.onNodeWithContentDescription("Next step").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText("Step 3 of 9 · 30 m").assertIsDisplayed()
+        compose.onNodeWithContentDescription("Previous step").performClick()
+        compose.onNodeWithContentDescription("Previous step").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText("Step 1 of 9 · 40 m").assertIsDisplayed()
+        compose.onNodeWithContentDescription("Previous step").assertIsNotEnabled()
+        compose.onNodeWithContentDescription("Next step").assertIsEnabled()
+        assertEquals(listOf("step 1", "step 2", "step 1", "step 0"), tapped)
+    }
+
+    @Test
+    fun raisedAgainTheSheetSaysTheRoutesTimeOverTheListWithTheStepMarked() {
+        show(RouteFixtures.ui(RouteFixtures.directions(shownStep = 1), tapped = tapped))
+        compose.onNodeWithText("Step 2 of 9 · 50 m").assertIsDisplayed()
+        stop = SheetStop.Half
+        compose.waitForIdle()
+        compose.onNodeWithText("5 min · 1.4 km").assertIsDisplayed()
+        compose.onNodeWithText("Step 2 of 9 · 50 m").assertDoesNotExist()
+        val marked = compose.onNode(hasText("Turn right onto Museumstrasse.") and hasClickAction()).fetchSemanticsNode()
+        assertEquals(true, marked.config.getOrNull(SemanticsProperties.Selected))
+        assertEquals("Show on map", marked.config[SemanticsActions.OnClick].label)
+    }
+
+    @Test
+    fun theLastStepHasNoNextOne() {
+        show(RouteFixtures.ui(RouteFixtures.directions(shownStep = 8), tapped = tapped))
+        // The end has no distance to go.
+        compose.onNodeWithText("Step 9 of 9").assertIsDisplayed()
+        compose.onNodeWithContentDescription("Next step").assertIsNotEnabled()
+        compose.onNodeWithContentDescription("Previous step").assertIsEnabled()
+    }
+
+    @Test
+    fun aDragDownFromTheLowestStopLeavesTheRouteForThePlace() {
+        show()
+        compose.onNodeWithContentDescription(SHEET_HANDLE).performTouchInput { swipe(center, Offset(centerX, centerY + 180f), 200) }
+        compose.waitForIdle()
+        assertEquals(listOf("close"), tapped)
+        // The place's sheet takes its place, at the stop it had.
+        compose.onNode(hasText("Directions") and hasClickAction()).assertIsDisplayed()
+        assertTrue("the place's sheet is back up: ${sheetHeight()}", sheetHeight().value > 200f)
+    }
+}
+
+/** Route planning on a wide screen: the route panel over the side panel, which holds the route's time, Start, More and the steps. */
+@RunWith(RobolectricTestRunner::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@Config(sdk = [36], qualifiers = "w1280dp-h800dp-notnight-mdpi")
+class RoutePlanningWideTest {
+    @get:Rule
+    val compose = createComposeRule()
+
+    private val tapped = mutableListOf<String>()
+
+    @Test
+    fun theRoutePanelSitsOverTheSidePanelWithTheRouteAndItsSteps() {
+        compose.setContent { PubkyMapsTheme { RouteScreen(RouteFixtures.ui(tapped = tapped)) } }
+        compose.waitForIdle()
+        val back = compose.onNodeWithContentDescription("Back").getUnclippedBoundsInRoot()
+        val time = compose.onNodeWithText("5 min · 1.4 km").assertIsDisplayed().getUnclippedBoundsInRoot()
+        val walk = compose.onNode(hasText("Walk") and hasClickAction()).getUnclippedBoundsInRoot()
+        assertTrue("the route's time is under the tabs", time.top > walk.bottom)
+        assertTrue("both are in the panel's 400 dp at the start", back.left.value < 60f && walk.right.value <= 416f + 1f)
+        // No handle on a wide screen: the steps are listed under the time at once.
+        compose.onNodeWithContentDescription(SHEET_HANDLE).assertDoesNotExist()
+        compose.onNodeWithText("Turn right onto Museumstrasse.").assertIsDisplayed().performClick()
+        compose.onNode(hasText("Start") and hasClickAction() and !hasContentDescription("Start: Your location")).performClick()
+        assertEquals(listOf("step 1", "start"), tapped)
+        // A tapped step is marked in the list; the time stays at the panel's top.
+        compose.onNodeWithText("5 min · 1.4 km").assertIsDisplayed()
+    }
+}
+
+/**
+ * With Android's "Remove animations" (duration scale 0) route planning shows its end state as soon as
+ * the change is composed: the panel in the bar's place, the route in the sheet, and the place again
+ * after Back.
+ */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [36], qualifiers = "w412dp-h915dp-notnight-mdpi")
+class RoutePlanningWithoutAnimationsTest {
+    private class Scale(
+        override val scaleFactor: Float,
+    ) : MotionDurationScale
+
+    @get:Rule
+    val compose = createComposeRule(effectContext = Scale(0f))
+
+    private var route by mutableStateOf<DirectionsUi?>(null)
+    private var stop by mutableStateOf(SheetStop.Half)
+
+    private fun set(ui: DirectionsUi?) =
+        compose.runOnUiThread {
+            route = ui
+            stop = if (ui != null) SheetStop.Lowest else SheetStop.Half
+            Snapshot.sendApplyNotifications()
+        }
+
+    /** One frame to compose the change, one for each move (which ends on its first frame), one to lay out where it ended. */
+    private fun fewFrames() = repeat(4) { compose.mainClock.advanceTimeByFrame() }
+
+    private fun sheetHeight() = compose.onNodeWithTag("sheet").getUnclippedBoundsInRoot().let { it.bottom - it.top }
+
+    @Test
+    fun thePanelAndTheRouteAreThereAtOnceAndSoIsThePlaceAfterBack() {
+        compose.mainClock.autoAdvance = false
+        compose.setContent { PubkyMapsTheme { RouteScreen(route, stop, { stop = it }) } }
+        fewFrames()
+        compose.onNodeWithContentDescription("Settings").assertIsDisplayed()
+        val placeHeight = sheetHeight()
+        assertTrue("the place's sheet is up: $placeHeight", placeHeight.value > 200f)
+
+        set(RouteFixtures.ui())
+        fewFrames()
+        compose.onNodeWithContentDescription("Back").assertIsDisplayed()
+        compose.onNodeWithContentDescription("Settings").assertDoesNotExist()
+        compose.onNodeWithText("5 min · 1.4 km").assertIsDisplayed()
+        compose.onNode(hasText("Directions") and hasClickAction()).assertDoesNotExist()
+        assertTrue("the route's sheet is at its lowest stop: ${sheetHeight()}", sheetHeight().value in 100f..136f)
+
+        // A step shown on the map: the step is in the header at once.
+        set(RouteFixtures.ui(RouteFixtures.directions(shownStep = 1)))
+        fewFrames()
+        compose.onNodeWithText("Step 2 of 9 · 50 m").assertIsDisplayed()
+        compose.onNodeWithText("5 min · 1.4 km").assertDoesNotExist()
+
+        set(null)
+        fewFrames()
+        compose.onNodeWithContentDescription("Settings").assertIsDisplayed()
+        compose.onNodeWithContentDescription("Back").assertDoesNotExist()
+        compose.onNode(hasText("Directions") and hasClickAction()).assertIsDisplayed()
+        assertEquals(placeHeight.value, sheetHeight().value, 1f)
+    }
+}

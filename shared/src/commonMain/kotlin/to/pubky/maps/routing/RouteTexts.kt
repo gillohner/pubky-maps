@@ -1,0 +1,171 @@
+package to.pubky.maps.routing
+
+import to.pubky.maps.search.formatDistance
+import kotlin.math.roundToInt
+
+/** What the route panel calls the user's position as an end of the route. */
+const val YOUR_LOCATION = "Your location"
+
+/** "18 min", "1 h 5 min", "2 h": a route's time, at least a minute. */
+fun durationText(seconds: Double): String {
+    val minutes = (seconds / 60).roundToInt().coerceAtLeast(1)
+    val hours = minutes / 60
+    val rest = minutes % 60
+    return when {
+        hours == 0 -> "$minutes min"
+        rest == 0 -> "$hours h"
+        else -> "$hours h $rest min"
+    }
+}
+
+/** "by car", "by bike", "on foot". */
+val TravelMode.phrase: String
+    get() =
+        when (this) {
+            TravelMode.Car -> "by car"
+            TravelMode.Bike -> "by bike"
+            TravelMode.Walk -> "on foot"
+        }
+
+/** "Car", "Bike", "Walk": the mode's tab in the route panel. */
+val TravelMode.label: String
+    get() =
+        when (this) {
+            TravelMode.Car -> "Car"
+            TravelMode.Bike -> "Bike"
+            TravelMode.Walk -> "Walk"
+        }
+
+/**
+ * The two ends of a route as the route panel names them, in the order the route goes: [from] and
+ * [to]. One of them is the place the directions were opened on ([placeIsTo]: the end, or the start
+ * once the user swapped them); the other is the user's position ([YOUR_LOCATION]) or the start they
+ * chose ([Directions.from]).
+ */
+data class RouteEnds(
+    val from: String,
+    val to: String,
+    val placeIsTo: Boolean,
+)
+
+/** The ends of [directions] to the place its page calls [placeName]. */
+fun routeEnds(
+    directions: Directions,
+    placeName: String,
+): RouteEnds {
+    val other = directions.from?.name ?: YOUR_LOCATION
+    return if (directions.reversed) RouteEnds(placeName, other, placeIsTo = false) else RouteEnds(other, placeName, placeIsTo = true)
+}
+
+/** "Directions to Kunsthaus", "Directions from Kunsthaus" (swapped): what TalkBack calls the route's sheet or panel. */
+fun routeTitle(
+    directions: Directions,
+    placeName: String,
+): String = if (directions.reversed) "Directions from $placeName" else "Directions to $placeName"
+
+/** "Choose start" or "Choose destination": what the search for the route's start or end says in its empty bar. */
+fun chooseEndText(start: Boolean): String = if (start) "Choose start" else "Choose destination"
+
+/** "5 min · 1.4 km": a found route's time and length. */
+fun routeSummaryText(route: Route): String = "${durationText(route.seconds)} · ${formatDistance(route.meters)}"
+
+/** "Arrive at 14:32": when a route gets there, by the clock time [arrival]. */
+fun arrivalLine(arrival: String): String = "Arrive at $arrival"
+
+/** "Step 2 of 9 · 50 m": where the step at [index] of [count] is in the route, and how far the route then goes. */
+fun stepPositionText(
+    index: Int,
+    count: Int,
+    meters: Double,
+): String {
+    val position = "Step ${index + 1} of $count"
+    // Below 5 m the distance would read "0 m", as in the list.
+    return if (meters >= 5) "$position · ${formatDistance(meters)}" else position
+}
+
+/** The one thing the route sheet offers while it has no route to show. */
+enum class RouteAction(
+    val label: String,
+) {
+    /** Location access is off for good: the app's system settings turn it on. */
+    OpenLocationAccess("Allow location"),
+
+    /** Location access was refused in the system's dialog: asking again shows the dialog. */
+    AskLocationAccess("Allow location"),
+
+    /** The phone's location is off: its location setting turns it on. */
+    TurnOnLocation("Turn on location"),
+
+    /** Asks again: for the position when it was missing, for the route after no server answered. */
+    TryAgain("Try again"),
+
+    /** Offline mode is on, and routes need a connection. */
+    TurnOffOfflineMode("Turn off Offline mode"),
+}
+
+/** What the route sheet says while it has no route to show: one line and at most one action. */
+data class RouteNotice(
+    val text: String,
+    val action: RouteAction? = null,
+)
+
+/**
+ * What the route sheet says in place of a route's time: null for a found route and while one is
+ * asked for (grey bars stand for it then). Each line says what is in the way, and its action is what
+ * brings the route: where that action cannot be taken on this phone ([canOpenSettings],
+ * [canTurnOnLocation]) the line stands alone or offers Try again. In [offlineMode] a route no server
+ * was asked for says that routes need a connection.
+ */
+fun routeNotice(
+    directions: Directions,
+    offlineMode: Boolean = false,
+    canOpenSettings: Boolean = true,
+    canTurnOnLocation: Boolean = true,
+): RouteNotice? =
+    when (val status = directions.status) {
+        RouteStatus.Locating -> {
+            RouteNotice("Finding your location…")
+        }
+
+        is RouteStatus.NoLocation -> {
+            when (status.reason) {
+                NoLocationReason.AccessOff -> {
+                    RouteNotice("Location access is off", RouteAction.OpenLocationAccess.takeIf { canOpenSettings })
+                }
+
+                NoLocationReason.AccessNotAllowed -> {
+                    RouteNotice("Location access is needed", RouteAction.AskLocationAccess)
+                }
+
+                // Back from the phone's setting the position is asked for again by itself; without a
+                // way to open it, Try again asks.
+                NoLocationReason.LocationOff -> {
+                    RouteNotice("Location is off", if (canTurnOnLocation) RouteAction.TurnOnLocation else RouteAction.TryAgain)
+                }
+
+                NoLocationReason.NoFix -> {
+                    RouteNotice("No location yet", RouteAction.TryAgain)
+                }
+            }
+        }
+
+        RouteStatus.Finding, is RouteStatus.Found -> {
+            null
+        }
+
+        is RouteStatus.NoRoute -> {
+            when (status.reason) {
+                NoRouteReason.TooFar -> RouteNotice("Too far for a route ${directions.mode.phrase}")
+                NoRouteReason.NoRoadNear -> RouteNotice("No road or path near one of the ends")
+                NoRouteReason.NotConnected -> RouteNotice("No route ${directions.mode.phrase} between these places")
+            }
+        }
+
+        RouteStatus.Unreachable -> {
+            if (offlineMode) {
+                RouteNotice("Routes need a connection", RouteAction.TurnOffOfflineMode)
+            } else {
+                RouteNotice("Can't reach routing", RouteAction.TryAgain)
+            }
+        }
+    }
