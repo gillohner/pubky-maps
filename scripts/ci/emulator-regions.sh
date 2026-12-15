@@ -195,12 +195,25 @@ wait_for "Search is offline: these places are from your offline maps." 5 > /dev/
 screenshot region-search
 check_alive "search in the region"
 xy=$(wait_for "Kunstmuseum Liechtenstein" 5) || fail "no result of the region to open"
-# The phone number is only on the page: the list leaves the screen once a result is picked.
-tap_to "$xy" "Kunstmuseum Liechtenstein" "+423 2350300" 20 > /dev/null ||
-    fail "the place page does not show the phone number the region's search file keeps"
+tap_to "$xy" "Kunstmuseum Liechtenstein" "Drag handle" 20 > /dev/null || fail "the region's result opened no place page"
+# The phone number is among the page's details, which the sheet shows in full once raised: the
+# handle raises it a stop at a tap.
+shown=""
+for _ in 1 2 3; do
+    if wait_for "+423 2350300" 6 > /dev/null; then
+        shown=1
+        break
+    fi
+    xy=$(wait_for "Drag handle" 3) || fail "no handle on the place sheet"
+    adb shell input tap $xy  # not tap_to: it raises the sheet a stop
+    sleep 2
+done
+[ -n "$shown" ] || fail "the place page does not show the phone number the region's search file keeps"
 screenshot region-place
 check_alive "place page with the region's details"
 check_strict_mode "search and place page of a region"
+# The next search starts from the map, whatever stop the sheet was left at.
+adb shell am force-stop "$pkg"
 # A house by its street and number ("Städtle" typed without its accent).
 open_map "$vaduz_lat" "$vaduz_lon" 14
 type_search "stadtle%s32"
