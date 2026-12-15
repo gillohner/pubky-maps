@@ -193,6 +193,32 @@ class StreetWalkTest {
         }
 
     @Test
+    fun aTurnIntoAnotherStreetHasItsPhotoAndPictureReadyAhead() =
+        runTest {
+            val source = FakeSource(withSide = true)
+            val walk = StreetWalk(source, backgroundScope)
+            val preloaded = ArrayList<String>()
+            walk.attach { preloaded += it }
+            walk.open(source.start.id, known = source.start)
+            runCurrent()
+            val turn =
+                walk.state.value!!
+                    .links
+                    .single { it.kind == StreetLinkKind.Other }
+            assertEquals("x1", turn.id)
+            assertTrue("https://x.test/x1.jpg" in preloaded, preloaded.toString())
+            // The turn shows at once, from the photos around: x1 itself is never asked for.
+            walk.step(turn)
+            assertEquals(
+                "x1",
+                walk.state.value
+                    ?.photo
+                    ?.id,
+            )
+            assertTrue("x1" !in source.asked, source.asked.toString())
+        }
+
+    @Test
     fun aStepToAPhotoNotKnownKeepsTheOldOneUntilItsAnswer() =
         runTest {
             val source = FakeSource()
@@ -338,6 +364,8 @@ class StreetWalkTest {
     /** A straight sequence "s" of [length] photos 5 m apart northwards from 47° N 8° E, looking north. */
     private class FakeSource(
         val length: Int = 10,
+        /** A side street: photo x1, 9 m east of p5, on sequence "side". */
+        val withSide: Boolean = false,
     ) : StreetWalkSource {
         val asked = ArrayList<String>()
         var around = 0
@@ -360,6 +388,14 @@ class StreetWalkTest {
 
         val start get() = numbered(5)
 
+        val side get() =
+            streetPhoto(
+                "x1",
+                point(5).moved(east = 9.0),
+                "side",
+                listOf(StreetLink("x2", point(5).moved(east = 15.0), StreetLinkKind.Next)),
+            )
+
         override suspend fun photo(id: String): SourceAnswer<StreetPhoto?> {
             if (down) return SourceAnswer.Unreachable
             if (holding) kotlinx.coroutines.awaitCancellation()
@@ -379,8 +415,7 @@ class StreetWalkTest {
             around++
             arounds += radiusM to sequence
             return SourceAnswer.Answered(
-                (0 until length)
-                    .map { numbered(it) }
+                ((0 until length).map { numbered(it) } + listOfNotNull(side.takeIf { withSide }))
                     .filter { distanceM(it.point!!, point) <= radiusM && (sequence == null || it.sequence == sequence) },
                 "https://x.test",
             )

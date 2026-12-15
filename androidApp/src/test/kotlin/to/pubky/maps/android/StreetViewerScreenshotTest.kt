@@ -56,7 +56,7 @@ class StreetViewerScreenshotTest {
         ) {
             ScreenshotTheme {
                 CompositionLocalProvider(LocalRemoteImage provides StandInStreet) {
-                    StreetViewer(state, yaw, {}, {}, {}, {}, onBack = {})
+                    StreetViewer(state, { yaw }, {}, {}, {}, {}, onBack = {})
                 }
             }
         }

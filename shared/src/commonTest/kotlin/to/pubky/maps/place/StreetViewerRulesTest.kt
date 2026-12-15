@@ -1,5 +1,6 @@
 package to.pubky.maps.place
 
+import androidx.compose.ui.unit.dp
 import to.pubky.maps.links.GeoPoint
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -30,10 +31,54 @@ class StreetViewerRulesTest {
         val placed = spreadArrows(listOf(170.0, -170.0, -60.0, -100.0, 0.0), 70.0)
         assertEquals(listOf(true, true, false, false, false), placed.map { it.place.behind })
         // Behind, side by side around the middle: 170° (pointing down to the left) on the left.
-        assertEquals(listOf(-0.5f, 0.5f), listOf(placed[0].spread, placed[1].spread))
+        assertEquals(listOf(-0.5f, 0.5f), listOf(placed[0].dx, placed[1].dx))
         // At the left edge, the nearer to the view lowest, the other one arrow above.
-        assertEquals(listOf(0f, 1f), listOf(placed[2].spread, placed[3].spread))
-        assertEquals(0f, placed[4].spread)
+        assertEquals(listOf(0f to 0f, 0f to 1f), listOf(placed[2].dx to placed[2].dy, placed[3].dx to placed[3].dy))
+        assertEquals(0f to 0f, placed[4].dx to placed[4].dy)
+    }
+
+    @Test
+    fun inAShortRoomArrowsThatDoNotFitOverEachOtherGoBesideThem() {
+        // A phone on its side: the room from the road's row up to under Back holds two arrows.
+        assertEquals(2, edgeRowsIn(100.dp))
+        assertEquals(1, edgeRowsIn(20.dp))
+        assertEquals(1, edgeRowsIn((-10).dp))
+        // Three off the right edge: the third stands a column further in, at the road's row.
+        val placed = spreadArrows(listOf(60.0, 80.0, 100.0), 70.0, edgeRows = 2)
+        assertEquals(listOf(0f to 0f, 0f to 1f, -1f to 0f), placed.map { it.dx to it.dy })
+        // Off the left edge the column goes right.
+        assertEquals(1f, spreadArrows(listOf(-60.0, -80.0, -100.0), 70.0, edgeRows = 2)[2].dx)
+    }
+
+    @Test
+    fun aFlatPhotoFittedWithBarsSpansItsViewOverItsOwnWidth() {
+        val flat =
+            StreetPhoto(
+                "p",
+                "https://x.test/t.jpg",
+                "https://x.test/#p",
+                null,
+                null,
+                null,
+                null,
+                fieldOfView = 70.0,
+                aspect =
+                    4.0 / 3,
+            )
+        // A phone on its side, 915 x 412: the 4:3 photo is 549 wide, 60 % of the stage.
+        val view = stageView(flat, 1f, 915f, 412f, 1830f)
+        assertEquals(70.0, view.degrees)
+        assertEquals(549.33 / 915, view.share, 0.001)
+        // An arrow 25° right stands over that direction in the photo, not across the whole stage.
+        assertEquals((0.5 + 25.0 / 70 * view.share).toFloat(), arrowPlace(25.0, view.degrees, view.share).x)
+        // Zoomed past the stage's width: less of the view, over all of it.
+        val zoomed = stageView(flat, 3f, 915f, 412f, 1830f)
+        assertEquals(1.0, zoomed.share)
+        assertEquals(70.0 * 915 / (549.33 * 3), zoomed.degrees, 0.01)
+        // A phone upright: the photo fills the width; without its sensor's size it is taken as 4:3.
+        assertEquals(StageView(70.0, 1.0), stageView(flat.copy(aspect = null), 1f, 412f, 915f, 1830f))
+        // A 360° photo: the stage's part of the turn.
+        assertEquals(StageView(360.0 * 412 / 1830, 1.0), stageView(flat.copy(panorama = true), 1f, 412f, 915f, 1830f))
     }
 
     @Test

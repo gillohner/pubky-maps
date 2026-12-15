@@ -71,6 +71,8 @@ data class StreetPhoto(
     val links: List<StreetLink> = emptyList(),
     /** How wide a flat photo sees, in degrees; null when the answer does not say. */
     val fieldOfView: Double? = null,
+    /** Its width over its height, from the camera's sensor; null when the answer does not say. */
+    val aspect: Double? = null,
 )
 
 /** A photo one step away from the one shown: before or after it in its sequence, or on another sequence close by. */
@@ -245,6 +247,7 @@ private fun parsePanoramaxFeature(
         sequence = feature.string("collection")?.takeIf { PhotoId.matches(it) },
         links = steps,
         fieldOfView = orientation?.number("field_of_view")?.takeIf { it > 0 && it < 360 },
+        aspect = aspectOf(orientation?.get("sensor_array_dimensions")),
     )
 }
 
@@ -414,6 +417,13 @@ internal fun pointOf(geometry: JsonElement?): GeoPoint? {
 }
 
 private fun JsonArray?.orEmpty(): List<JsonElement> = this ?: emptyList()
+
+/** A photo's width over its height from its sensor's `[width, height]` in pixels; null for anything else. */
+private fun aspectOf(dimensions: JsonElement?): Double? {
+    val sizes = (dimensions as? JsonArray)?.mapNotNull { (it as? JsonPrimitive)?.doubleOrNull } ?: return null
+    if (sizes.size != 2 || sizes.any { it <= 0 || !it.isFinite() }) return null
+    return sizes[0] / sizes[1]
+}
 
 private val PhotoId = Regex("[A-Za-z0-9-]{1,64}")
 

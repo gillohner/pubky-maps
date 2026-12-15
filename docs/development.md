@@ -442,6 +442,7 @@ times on the API 35 emulator, with animations on:
 | `notices` | No Pinakes answers, so the map's notice chip says "Can't reach Pubky places"; twice a tap on it opens the list of missing parts, Try again, Back; then a swipe puts the chip away |
 | `layersPanel` | Opens the Map layers panel from its round button, switches Street view on and off, closes it by Back; three times |
 | `streetView` | Opens a place's first street-level photo in street view (a 360° photo), turns it by four drags, pinches in and out, steps to the next photo, turns twice there, Back to the place and the map |
+| `streetViewDrag` | Street view's drags alone: the place's first photo opened in street view before the measurement, then eight turns and a pinch in and out |
 
 - **The build** is `benchmarkRelease`, which the `androidx.baselineprofile` plugin makes from the
   release build: shrunk by R8, not debuggable, profileable, with the committed Baseline Profile

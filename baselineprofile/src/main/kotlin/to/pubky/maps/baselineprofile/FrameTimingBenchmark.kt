@@ -205,18 +205,7 @@ class FrameTimingBenchmark {
     @Test
     fun streetView() =
         measure(Servers.PLACES) {
-            openPlaceLink()
-            dragSheet(SHEET_HANDLE, up = true)
-            dragSheet(SHEET_HANDLE, up = true)
-            var photo = device.findObject(STREET_PHOTO)
-            repeat(STREET_SCROLLS) {
-                if (photo != null) return@repeat
-                swipeList(up = true)
-                photo = device.findObject(STREET_PHOTO)
-            }
-            checkNotNull(photo) { "the place page has no street-level photo" }.click()
-            waitFor(REPORT, "the photo did not open street view")
-            settle(STREET_SETTLE_MS)
+            openStreetView()
             repeat(STREET_TURNS) { turn(towardsStart = it % 2 == 0) }
             val stage = waitFor(STREET_STAGE, "street view does not name its view")
             stage.pinchOpen(PINCH_PERCENT)
@@ -232,6 +221,37 @@ class FrameTimingBenchmark {
             waitFor(MY_LOCATION, "Back from the place did not return to the map")
         }
 
+    /**
+     * Only street view's drags: opened in the setup (not measured) from the place's first photo, then
+     * eight turns and a pinch in and out, the frames of a 360° photo following the finger.
+     */
+    @Test
+    fun streetViewDrag() =
+        measure(Servers.PLACES, ready = { openStreetView() }) {
+            repeat(DRAG_TURNS) { turn(towardsStart = it % 2 == 0) }
+            val stage = waitFor(STREET_STAGE, "street view does not name its view")
+            stage.pinchOpen(PINCH_PERCENT)
+            settle(SWIPE_SETTLE_MS)
+            stage.pinchClose(PINCH_PERCENT)
+            settle(SWIPE_SETTLE_MS)
+        }
+
+    /** The place's page scrolled to its street-level photos, the first opened in street view. */
+    private fun MacrobenchmarkScope.openStreetView() {
+        openPlaceLink()
+        dragSheet(SHEET_HANDLE, up = true)
+        dragSheet(SHEET_HANDLE, up = true)
+        var photo = device.findObject(STREET_PHOTO)
+        repeat(STREET_SCROLLS) {
+            if (photo != null) return@repeat
+            swipeList(up = true)
+            photo = device.findObject(STREET_PHOTO)
+        }
+        checkNotNull(photo) { "the place page has no street-level photo" }.click()
+        waitFor(REPORT, "the photo did not open street view")
+        settle(STREET_SETTLE_MS)
+    }
+
     /** One drag across the upper half of street view's photo, three fifths of its width: a turn. */
     private fun MacrobenchmarkScope.turn(towardsStart: Boolean) {
         val y = device.displayHeight / 3
@@ -242,12 +262,13 @@ class FrameTimingBenchmark {
     }
 
     /**
-     * Measures [path] from the idle map, drawn at Zürich with the server lists [servers]; with
-     * [location], the app may read the GPS.
+     * Measures [path] from the idle map, drawn at Zürich with the server lists [servers] (from where
+     * [ready] went, when given: not measured); with [location], the app may read the GPS.
      */
     private fun measure(
         servers: Servers,
         location: Boolean = false,
+        ready: MacrobenchmarkScope.() -> Unit = {},
         path: MacrobenchmarkScope.() -> Unit,
     ) = rule.measureRepeated(
         packageName = PACKAGE,
@@ -260,6 +281,7 @@ class FrameTimingBenchmark {
             startUntilMapDrawn()
             waitFor(MY_LOCATION, "the map screen did not appear", LONG_WAIT_MS)
             settle(START_SETTLE_MS)
+            ready()
         },
         measureBlock = path,
     )
@@ -450,6 +472,7 @@ class FrameTimingBenchmark {
         val NEXT_PHOTO: BySelector = By.descStartsWith("Next photo, ")
         const val STREET_SCROLLS = 6
         const val STREET_TURNS = 4
+        const val DRAG_TURNS = 8
         const val STREET_SETTLE_MS = 1_500L
         const val PINCH_PERCENT = 0.5f
 

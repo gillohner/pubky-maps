@@ -1265,12 +1265,17 @@ fun MapRoute(
                                         scope.launch {
                                             // A place at the tap opens; else street view's coverage opens street view there;
                                             // a tap on neither takes the controls away (or brings them back).
-                                            val place = mapState.tappedAt(event.screenOffset, highlighted)
-                                            val street = if (place == null && coverage) mapState.streetViewAt(event.screenOffset) else null
-                                            when {
-                                                place != null -> openTapped(place)
-                                                street != null -> openStreetView(street)
-                                                else -> chrome.onEmptyMapTap()
+                                            when (
+                                                val tap =
+                                                    mapTapAt(
+                                                        coverage,
+                                                        placeAt = { mapState.tappedAt(event.screenOffset, highlighted) },
+                                                        streetAt = { mapState.streetViewAt(event.screenOffset) },
+                                                    )
+                                            ) {
+                                                is MapTap.Place -> openTapped(tap.place)
+                                                is MapTap.Street -> openStreetView(tap.start)
+                                                MapTap.Empty -> chrome.onEmptyMapTap()
                                             }
                                         }
                                     }

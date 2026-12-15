@@ -112,7 +112,7 @@ class StreetViewerTest {
         compose.setContent {
             PubkyMapsTheme {
                 CompositionLocalProvider(LocalRemoteImage provides drawn) {
-                    StreetViewer(state, yaw, { yaw = it }, { steps += it.id }, { retried++ }, { opened += it }, onBack = {})
+                    StreetViewer(state, { yaw }, { yaw = it }, { steps += it.id }, { retried++ }, { opened += it }, onBack = {})
                 }
             }
         }
@@ -306,7 +306,7 @@ class StreetViewerWithoutAnimationsTest {
         compose.setContent {
             PubkyMapsTheme {
                 CompositionLocalProvider(LocalRemoteImage provides { _, _, modifier, _, _, _ -> Box(modifier) }) {
-                    StreetViewer(state, 0.0, {}, {}, {}, {}, onBack = {})
+                    StreetViewer(state, { 0.0 }, {}, {}, {}, {}, onBack = {})
                 }
             }
         }

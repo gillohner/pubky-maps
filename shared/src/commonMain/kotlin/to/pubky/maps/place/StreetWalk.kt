@@ -383,8 +383,13 @@ class StreetWalk(
                 val around = (safely { source.around(at) } as? SourceAnswer.Answered)?.value ?: return@launchAhead
                 val found = junctionsOf(photo, around)
                 junctions.put(photo.id, found)
-                // Photos of other sequences with their steps: a turn into one shows at once.
-                for (other in around) if (other.id in found.map { it.id } && other.links.isNotEmpty()) photos.put(other.id, other)
+                // The turns' photos with their steps, and their pictures loaded: a turn into one shows at once.
+                val turns = found.map { it.id }.toSet()
+                for (other in around) {
+                    if (other.id !in turns) continue
+                    if (other.links.isNotEmpty()) photos.put(other.id, other)
+                    preloadImage(other.photoUrl)
+                }
                 val shown = mutableState.value
                 if (shown?.photo?.id == photo.id) mutableState.value = shown.copy(links = photo.links + found)
             } finally {

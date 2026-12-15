@@ -42,8 +42,9 @@ Street view fills the screen with one photo on a dark stage, using the instance'
   most four, and none within 25° of an arrow already there, so two drives along one street show one
   arrow). An arrow outside the view stands at the edge of its side, and one behind you under the
   others; arrows that share such a spot stand side by side behind, or one over the other at an
-  edge. A tap on an arrow, or on the road (the lower half of the photo) within 30° of an arrow's
-  direction, steps there. The old photo fades out as it grows a little, the new one fades in.
+  edge, up to under Back, then in a column further in. On a flat photo fitted with bars beside it
+  (a phone on its side), an arrow in view stands over its direction in the photo. A tap on an arrow,
+  or on the road (the lower half of the photo) within 30° of an arrow's direction, steps there. The old photo fades out as it grows a little, the new one fades in.
 - **Where you are.** A 112 dp minimap at the bottom start shows the map the main map draws, north
   up at zoom 17, with a dot where the photo was taken and a cone as wide as the view (20° to 120°)
   where you look. It moves along with each step.
@@ -61,8 +62,8 @@ Street view fills the screen with one photo on a dark stage, using the instance'
 ### Steps without waiting
 
 After each photo shows, street view asks for the photos of its next and previous steps and loads
-their larger copies, and asks for the photos around it for the turns. A step to one of them shows it
-at once, its picture loaded. A cold step on the federation's index takes about 0.6 s (the photo's
+their larger copies, and asks for the photos around it for the turns and loads theirs too. A step
+or a turn to one of them shows it at once, its picture loaded. A cold step on the federation's index takes about 0.6 s (the photo's
 answer about 0.15 s, its 2048 px copy about 0.4 s, measured on a wired connection); a step asked for
 ahead takes no request.
 
@@ -116,7 +117,8 @@ When the layer is on:
 - The credits name Panoramax.
 
 The lines start at zoom 7 because Panoramax' tiles have them from zoom 6 only, and one such tile over
-France is about 6 MB.
+France is about 2.8 MB. The grid is read from the tiles of zoom 5 (about 0.1 MB) and drawn larger at
+zoom 6 and 7, so the map never loads a tile of zoom 6.
 
 While the panel is open, the controls behind it are out of TalkBack's reach and the map's messages
 show just above it.

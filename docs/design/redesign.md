@@ -556,6 +556,7 @@ Baseline on CI's emulator (API 35, software GPU), three runs of one commit befor
 | `notices` | Before slice 7: a search no server answers on the map ("Search is offline"), then leaving search; twice. Since slice 7: no Pinakes answers ("Can't reach Pubky places"); twice the chip's list, Try again, Back; then a swipe puts the chip away. The baseline is the old path's | 7 | 113.5 / 200.5 / 265.4 | 39.3 / 56.1 |
 | `layersPanel` | Open Map layers, switch street-level photos on and off, Back; three times | Layers | none: one run on the old panel gave 122.1 / 159.2 / 273.1 (700 frames), the new panel 114.9 / 147.1 / 247.8 (738 frames); reported, not gated | |
 | `streetView` | A place's photo opened in street view, four turns, a pinch, a step, two turns, Back twice | Street view | new with street view: the viewer before could not walk (see the pull request) | |
+| `streetViewDrag` | Street view opened before the measurement; eight turns, a pinch in and out | Street view | new with street view: the viewer before turned a 360° photo in a scroll view (see the pull request) | |
 
 `settingsLists`' first baseline (28.9 / 130.0 / 231.2, spread 7.6 / 78.8) predated the region list
 on Offline maps. Slice 6 recorded it again, not from one commit but from three runs of three main

@@ -49,12 +49,16 @@ import kotlin.math.pow
 
 /**
  * Lines start at this zoom, as in Panoramax' viewer: its tiles have the lines from zoom 6, but one
- * such tile over France is about 6 MB. Further out the coverage grid shows where photos are.
+ * such tile over France is about 2.8 MB (6 MB unpacked). Further out the coverage grid shows where
+ * photos are, read from tiles of zoom 5 at most.
  */
 internal const val STREET_PHOTO_LINES_ZOOM = 7f
 
 /** Panoramax' grid of where photos are (a dot per cell, stronger where there are more) from this zoom up to the lines. */
 internal const val STREET_PHOTO_GRID_ZOOM = 3f
+
+/** The grid is read from tiles of this zoom at most: Panoramax' tiles of zoom 6 hold the lines too. */
+private const val GRID_TILES_MAX_ZOOM = 5
 
 /** Each photo's point from this zoom on, as in Panoramax' viewer: a street's photos lie metres apart. */
 internal const val STREET_PHOTO_POINTS_ZOOM = 16f
@@ -92,9 +96,12 @@ private fun StreetPhotoLayers(tiles: StreetPhotoTiles) {
     val cone = rememberVectorPainter(remember { viewConeIcon() })
     key(tiles.tiles, tiles.maxZoom) {
         val source = rememberVectorTileSource(listOf(tiles.tiles)) { maxZoom = tiles.maxZoom }
+        // The grid from tiles of zoom 5 at most, drawn larger at 6 and 7: a zoom 6 tile also holds every
+        // line (about 2.8 MB over France), which the map would load for a few hundred dots.
+        val gridSource = rememberVectorTileSource(listOf(tiles.tiles)) { maxZoom = minOf(tiles.maxZoom, GRID_TILES_MAX_ZOOM) }
         CircleLayer(
             id = "street-photos-grid",
-            source = source,
+            source = gridSource,
             sourceLayer = GRID_LAYER,
             minZoom = STREET_PHOTO_GRID_ZOOM,
             maxZoom = STREET_PHOTO_LINES_ZOOM,
@@ -189,6 +196,35 @@ internal suspend fun MapState.streetViewAt(offset: DpOffset): StreetViewStart? {
         line.properties.text("id"),
         lineTapRadiusM(at.latitude, cameraPosition.zoom),
     )
+}
+
+/** What a tap on the map opens. */
+internal sealed interface MapTap<out P> {
+    data class Place<P>(
+        val place: P,
+    ) : MapTap<P>
+
+    data class Street(
+        val start: StreetViewStart,
+    ) : MapTap<Nothing>
+
+    /** Neither: the tap takes the controls away, or brings them back. */
+    data object Empty : MapTap<Nothing>
+}
+
+/**
+ * What a tap opens: a place under it ([placeAt]) first, as lines of street view's coverage run past
+ * most shops in a town; else, with the coverage drawn, street view where it was hit ([streetAt]).
+ * Street view's coverage is asked only when no place was hit.
+ */
+internal suspend fun <P : Any> mapTapAt(
+    coverage: Boolean,
+    placeAt: suspend () -> P?,
+    streetAt: suspend () -> StreetViewStart?,
+): MapTap<P> {
+    placeAt()?.let { return MapTap.Place(it) }
+    if (!coverage) return MapTap.Empty
+    return streetAt()?.let { MapTap.Street(it) } ?: MapTap.Empty
 }
 
 /**
