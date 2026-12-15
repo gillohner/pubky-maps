@@ -118,12 +118,13 @@ visit() {
 }
 
 # Swipes the page up until a node labelled $1 is on screen and clear of the bottom edge (the gesture
-# bar); prints its centre.
+# bar); prints its centre. $2 lowers that edge for a page's last row, which the list cannot scroll
+# further up than just over the navigation bar (its centre near y 2180 to 2240).
 scroll_to() {
-    local xy dump
+    local xy dump limit=${2:-1900}
     for _ in $(seq 1 8); do
         dump=$(dump_ui scroll) || exit 1
-        if xy=$(centre_of "$dump" "$1") && [ "${xy#* }" -lt 1900 ]; then
+        if xy=$(centre_of "$dump" "$1") && [ "${xy#* }" -lt "$limit" ]; then
             echo "$xy"
             return 0
         fi
@@ -223,7 +224,8 @@ check_alive "settings after the restart"
 
 # The open-source licences: the Gradle libraries and the Rust crates of the core in one list. Swipe
 # through all of it: every item is composed once, so a broken entry crashes here.
-xy=$(scroll_to "Open-source licences") || fail "no Open-source licences row"
+# The last row of Settings: it stops just over the navigation bar.
+xy=$(scroll_to "Open-source licences" 2300) || fail "no Open-source licences row"
 tap_to "$xy" "Open-source licences" "aead" 20 > /dev/null || fail "the licence list has no Rust crates (no aead)"
 screenshot licences
 check_alive "licences"
