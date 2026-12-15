@@ -122,9 +122,9 @@ With Android's animations removed the sheet stands at each stop on the frame aft
    western Poland and Hungary, Slovenia and Croatia. Elsewhere, including Denmark, Sweden, Galicia,
    eastern Poland and Belgrade, it uses the phone's zone.
 6. Pubky Tags with their counts and who tagged. People you follow come first, and your own Tags are
-   marked. They include the Tags on the same place's other links that Pinakes groups with it (its
-   OpenStreetMap element, its Wikidata item, its Wikipedia pages), under each way people wrote
-   those links.
+   marked. They include the Tags on the same place's other links that someone on Pubky referenced
+   and that Pinakes groups with it (such as its OpenStreetMap element or its Wikidata item), under
+   up to five ways people wrote each of those links.
 7. Photos and Posts about the place from Nexus, newest first.
 8. The public collections that hold it, each with how many places it holds. Other apps' objects in
    a collection, such as pubky.app posts, are not counted, and no count is shown when none of its

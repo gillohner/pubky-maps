@@ -64,8 +64,8 @@ class PlaceParsersTest {
 
     @Test
     fun aGroupMemberKeepsTheSpellingsPeopleUsedAndTheyAreAskedOfNexus() {
-        // Grossmünster's Wikidata card in a group with its OSM way, which people referenced under two
-        // spellings (Pinakes' member refs); a derived link never carries any.
+        // Grossmünster's Wikidata card in a group with its OSM way (people referenced it under two spellings,
+        // Pinakes' member refs) and its German Wikipedia page; a derived link's refs are never used.
         val json =
             """
             {"id":"6e15f1d4f2a4a66b1b0eb50140b135e5","uri":"https://www.wikidata.org/wiki/Q684948",
@@ -73,12 +73,14 @@ class PlaceParsersTest {
              "also_on":[
               {"id":"9237006a33bf5c9f206c5d0b4d3bf233","uri":"https://www.openstreetmap.org/way/36916418","site":"OpenStreetMap",
                "refs":["https://www.openstreetmap.org/way/36916418","http://openstreetmap.org/way/36916418/"]},
+              {"id":"aa00aa00aa00aa00aa00aa00aa00aa00","uri":"https://de.wikipedia.org/wiki/Grossm%C3%BCnster","site":"Wikipedia (de)",
+               "refs":["https://de.wikipedia.org/wiki/Grossmünster"]},
               {"uri":"https://www.grossmuenster.ch/","site":"Official website","derived":true,"via":"wikidata",
                "refs":["https://grossmuenster.ch/"]}
              ]}
             """.trimIndent()
         val card = parsePinakesCard(json)
-        val member = card.alsoOn.single { !it.derived }
+        val member = card.alsoOn.first { !it.derived }
         assertEquals(listOf("https://www.openstreetmap.org/way/36916418", "http://openstreetmap.org/way/36916418/"), member.refs)
         assertEquals(emptyList(), card.alsoOn.single { it.derived }.refs)
 
@@ -86,8 +88,11 @@ class PlaceParsersTest {
         assertEquals(
             listOf(
                 "https://www.wikidata.org/wiki/Q684948",
+                // The members' own links first, then their spellings; nothing of the derived website.
                 "https://www.openstreetmap.org/way/36916418",
+                "https://de.wikipedia.org/wiki/Grossm%C3%BCnster",
                 "http://openstreetmap.org/way/36916418/",
+                "https://de.wikipedia.org/wiki/Grossmünster",
             ),
             PlacePageController.placeLinks(place, card),
         )
