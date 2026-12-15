@@ -398,15 +398,20 @@ private fun RoadArrows(
         // How many arrows stack at an edge from the road's row up to under Back; more go beside them.
         val edgeRows = edgeRowsIn(roadY - ARROWS_TOP)
         val currentLinks by rememberUpdatedState(links)
-        val placed: () -> List<PlacedArrow> =
+        // By the step's id, never by its place in the list: a step or new turns change the list before
+        // an arrow of the old list has gone, and its layout may still run once.
+        val placed: () -> Map<String, PlacedArrow> =
             remember(from, view, edgeRows) {
                 {
-                    spreadArrows(
-                        currentLinks.map { normalisedSigned(bearingOf(from, it.point) - yaw()) },
-                        view.degrees,
-                        view.share,
-                        edgeRows,
-                    )
+                    val shown = currentLinks
+                    val arrows =
+                        spreadArrows(
+                            shown.map { normalisedSigned(bearingOf(from, it.point) - yaw()) },
+                            view.degrees,
+                            view.share,
+                            edgeRows,
+                        )
+                    shown.indices.associate { shown[it].id to arrows[it] }
                 }
             }
         val density = LocalDensity.current
@@ -415,7 +420,7 @@ private fun RoadArrows(
         val behindPx = with(density) { minOf(roadY + BEHIND_BELOW, behindY).toPx() }
         val arrowPx = with(density) { TouchTarget.toPx() }
         val spacingPx = with(density) { ARROW_SPACING.toPx() }
-        for ((index, link) in links.withIndex()) {
+        for (link in links) {
             key(link.id) {
                 val label by remember(link, from) {
                     derivedStateOf { stepLabel(link, distanceM(from, link.point), normalisedSigned(bearingOf(from, link.point) - yaw())) }
@@ -425,7 +430,7 @@ private fun RoadArrows(
                     modifier =
                         Modifier
                             .offset {
-                                val arrow = placed()[index]
+                                val arrow = placed()[link.id] ?: return@offset IntOffset.Zero
                                 val x = widthPx * arrow.place.x - arrowPx / 2 + spacingPx * arrow.dx
                                 val y = (if (arrow.place.behind) behindPx else roadPx) - spacingPx * arrow.dy
                                 IntOffset(x.roundToInt(), y.coerceAtLeast(0f).roundToInt())
@@ -443,7 +448,7 @@ private fun RoadArrows(
                         Icon(
                             AppIcons.Navigation,
                             contentDescription = null,
-                            modifier = Modifier.graphicsLayer { rotationZ = placed()[index].delta.toFloat() },
+                            modifier = Modifier.graphicsLayer { rotationZ = placed()[link.id]?.delta?.toFloat() ?: 0f },
                         )
                     }
                 }

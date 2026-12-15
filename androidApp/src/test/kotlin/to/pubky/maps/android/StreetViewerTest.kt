@@ -128,6 +128,26 @@ class StreetViewerTest {
         assertEquals(listOf("p6", "p4", "x1"), steps)
     }
 
+    /**
+     * A step changes the list of steps while the arrows of the old one are still laid out (the
+     * emulator test crashed on it: an arrow read the new list at its old place).
+     */
+    @Test
+    fun theStepsChangingUnderTheArrowsLaysThemOutAgain() {
+        show()
+        // Four arrows, then the next photo's two steps without the side street, then the turns arriving.
+        compose.runOnUiThread { state = Street.photo(6).let { StreetWalkState(it, it.links) } }
+        compose.waitForIdle()
+        compose.onAllNodesWithContentDescription("Other street, 9 m to the right").assertCountEquals(0)
+        compose.onNodeWithContentDescription("Previous photo, 6 m behind").assertExists()
+        compose.runOnUiThread { state = Street.photo(6).let { StreetWalkState(it, listOf(it.links[1])) } }
+        compose.waitForIdle()
+        compose.onAllNodesWithContentDescription("Previous photo, 6 m behind").assertCountEquals(0)
+        compose.runOnUiThread { state = Street.state(6) }
+        compose.waitForIdle()
+        compose.onNodeWithContentDescription("Next photo, 6 m ahead").assertExists()
+    }
+
     @Test
     fun aTapOnTheRoadStepsTheWayItPointsAndATapOnTheSkyDoesNot() {
         show()
