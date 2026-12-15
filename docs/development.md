@@ -489,6 +489,24 @@ The `changes` job also picks which jobs a change needs: the Synonym-blocked test
 the core or CI changed, frame timing then or when `baselineprofile/` changed, and the update probe
 when the updater or the release changed.
 
+### Libraries and Maven Central
+
+Maven Central answers GitHub's runners with "429 Too Many Requests" at times. So CI downloads the
+libraries in steps it can try again, and the emulator tests never download any:
+
+- `./gradlew downloadDependencies` (`build.gradle.kts`) downloads, in every project, the libraries of
+  the configurations CI resolves, picked by kind: the compile and runtime classpaths, lint and
+  ktlint, Android's test platform, and the benchmark's tested app (`*TestedApks`), which only an
+  emulator test resolves. iOS and Kotlin metadata configurations are left out: no CI job builds
+  them. AGP's own tools (aapt2, desugaring) still come from Google's Maven inside the build.
+- The build job of `android.yml` runs it in its own step before `check`, tried again after 1, 2 and
+  3 minutes. That job alone saves the Gradle cache, so the cache holds these libraries too.
+- The frame-timing job and both jobs of `baseline-profile.yml` run it with their build, in the same
+  loop, then run the emulator test with `--offline`. A library the test run would fetch then fails
+  every run, not only a busy one.
+
+`scripts/ci/cache-keys-check.py` (build job) fails a workflow that breaks one of these rules.
+
 ## Releases
 
 [GitHub releases](https://github.com/gillohner/pubky-maps/releases) are made by
