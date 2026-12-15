@@ -1,13 +1,14 @@
 #!/usr/bin/env python3
-"""Checks how scripts/ci/emulator.py (the sign-in probe and the Synonym-blocked test) taps a row that
-opens a page when a system "isn't responding" dialog covers the screen, against a fake adb that serves
-uiautomator dumps in turn (the dialog as the API 35 emulator dumps it) on a fake clock. tap_to taps
-the row again on the first read that shows it after a read dismissed another app's dialog and the page
-did not open, once per dismissal, where the row is then, and never when no dialog came or the page
-opened behind it; a page given as a function of the nodes counts as open when it says so; this app's
-own dialog fails the tap. run() prints the app's last log lines into the job log (app_log.py) on a
-failure, also one that did not go through Device.fail, after saving the log; a test that passes
-prints none.
+"""Checks that scripts/ci/emulator.py (the sign-in probe and the Synonym-blocked test) hides other
+apps' "isn't responding" dialogs before it starts the app and reads this app's own ANR from the log
+(check_alive, and any failure after it), and how it taps a row that opens a page when such a dialog
+covers the screen anyway, against a fake adb that serves uiautomator dumps in turn (the dialog as
+the API 35 emulator dumps it) on a fake clock. tap_to taps the row again on the first read that
+shows it after a read dismissed another app's dialog and the page did not open, once per dismissal,
+where the row is then, and never when no dialog came or the page opened behind it; a page given as a
+function of the nodes counts as open when it says so; this app's own dialog fails the tap. run()
+prints the app's last log lines into the job log (app_log.py) on a failure, also one that did not go
+through Device.fail, after saving the log; a test that passes prints none.
 CI: android.yml, build job.
 
 Usage: emulator-check.py
@@ -72,10 +73,12 @@ class Fake:
 
     def __init__(self, screens, logcat=""):
         self.screens, self.at, self.dumps, self.taps, self.now = screens, -1, 0, [], 1000.0
-        self.logcat, self.logcat_reads = logcat, 0
+        self.logcat, self.logcat_reads, self.calls = logcat, 0, []
+        self.resumed = "  topResumedActivity=ActivityRecord{1 u0 to.pubky.maps/.android.MainActivity t9}"
 
     def run(self, args, capture_output=True, timeout=None, input=None, text=False):
         out = ""
+        self.calls.append(" ".join(args[1:]))
         if args[:3] == ["adb", "shell", "uiautomator dump /sdcard/ui.xml > /dev/null 2>&1"]:
             self.dumps += 1
             self.at = min(self.at + 1, len(self.screens) - 1)
@@ -84,8 +87,12 @@ class Fake:
         elif args[:4] == ["adb", "shell", "input", "tap"]:
             self.taps.append(tuple(args[4:]))
         elif args[:3] == ["adb", "logcat", "-d"]:
+            # The log as Android splits it: the system's lines (ActivityManager's) are in the system
+            # buffer and a plain read; the crash buffer holds none here.
             self.logcat_reads += 1
-            out = self.logcat
+            out = self.logcat if "-b" not in args or args[args.index("-b") + 1] == "system" else ""
+        elif args[:2] == ["adb", "shell"] and "dumpsys activity activities" in " ".join(args[2:]):
+            out = self.resumed
         return type("Done", (), {"returncode": 0, "stdout": out.encode(), "stderr": b""})()
 
     def time(self):
@@ -266,6 +273,51 @@ raised, out, fake, saved = run_test(passes)
 expect(raised is None and "::group::" not in out and fake.logcat_reads == 0 and saved is None,
        f"a passing test prints the app's lines: {raised!r}, {out!r}")
 
+# Other apps' "isn't responding" dialogs are hidden before the app starts (Android closes such an
+# app instead): Pixel Launcher's came back every few seconds and took a Back meant for the app.
+raised, out, fake, saved = run_test(lambda dev: dev.start_app())
+hidden = [i for i, c in enumerate(fake.calls) if c == "shell settings put global hide_error_dialogs 1"]
+started = [i for i, c in enumerate(fake.calls) if c.startswith("shell am start")]
+expect(raised is None and hidden and started and hidden[0] < started[0],
+       f"start_app does not hide error dialogs before it starts the app: {raised!r}, {fake.calls}")
+
+# With the dialogs hidden this app's own ANR shows only in the log: check_alive fails on it, and any
+# failure after it names it; another app's ANR, or one of a package with a longer
+# name or other characters in place of the dots, does not.
+ANR_LINE = "12-03 01:00:05.000   550   600 E ActivityManager: ANR in to.pubky.maps (to.pubky.maps/.android.MainActivity)"
+OTHER_ANRS = ("12-03 01:00:05.000   550   600 E ActivityManager: ANR in com.google.android.apps.nexuslauncher\n"
+              "12-03 01:00:06.000   550   600 E ActivityManager: ANR in to.pubky.mapsx\n"
+              "12-03 01:00:07.000   550   600 E ActivityManager: ANR in to-pubky-maps\n")
+
+
+def alive_with(logcat):
+    def main(dev):
+        dev.fake.logcat = logcat
+        dev.check_alive("map screen")
+    return run_test(main)
+
+
+raised, out, fake, saved = alive_with(LOGCAT + ANR_LINE + "\n")
+expect(isinstance(raised, SystemExit) and "::error::Pubky Maps is not responding (ANR) (map screen): " + ANR_LINE in out,
+       f"check_alive does not fail on our own ANR in the log: {raised!r}, {out!r}")
+expect(out.count("(ANR)") == 2, f"check_alive's ANR failure names it more than once (error + FAIL): {out!r}")
+raised, out, fake, saved = alive_with(LOGCAT + OTHER_ANRS)
+expect(raised is None and "(ANR)" not in out, f"check_alive fails on another app's ANR: {raised!r}, {out!r}")
+expect(emulator.own_anr("ANR in to.pubky.maps:sync") == "ANR in to.pubky.maps:sync" and emulator.own_anr(OTHER_ANRS) is None,
+       "own_anr does not tell this app's processes from other packages")
+
+
+def fails_after_anr(dev):
+    dev.fake.logcat = LOGCAT + ANR_LINE + "\n"
+    dev.fail("Back did not close Map data")
+
+
+raised, out, fake, saved = run_test(fails_after_anr)
+expect("::error::Back did not close Map data; Pubky Maps had stopped responding (ANR) and Android closed it: " + ANR_LINE in out,
+       f"a failure after our own ANR does not name it: {out!r}")
+raised, out, fake, saved = run_test(fails)
+expect("(ANR)" not in out, f"a failure without an ANR names one: {out!r}")
+
 # Both tests end through run(), given the out directory their main() writes into.
 for script in ("sign-in-probe.py", "synonym-blocked.py"):
     source = (HERE / script).read_text()
@@ -278,4 +330,5 @@ for script in ("sign-in-probe.py", "synonym-blocked.py"):
 if failures:
     print("\n".join(failures))
     sys.exit(1)
-print("emulator.py: tap_to taps a row again only after another app's dialog was dismissed; a failure prints the app's last lines")
+print("emulator.py: tap_to taps a row again only after another app's dialog was dismissed; a failure prints the app's last lines; "
+      "error dialogs are hidden before the app starts and this app's own ANR is read from the log")

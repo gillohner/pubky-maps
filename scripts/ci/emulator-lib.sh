@@ -10,9 +10,14 @@
 # goes as this file is sourced.
 rm -f "$out/app-log.txt"
 fail() {
+    local anr
     echo "::error::$*"
     if [ ! -e "$out/app-log.txt" ]; then
         adb logcat -d > "$out/logcat.txt" || true
+        anr=$(own_anr "$out/logcat.txt")
+        if [ -n "$anr" ] && [[ "$*" != *"(ANR)"* ]]; then
+            echo "::error::Pubky Maps had stopped responding (ANR) and Android closed it: $anr"
+        fi
         python3 -I "$(dirname "${BASH_SOURCE[0]}")/app_log.py" "$out/logcat.txt" "$pkg" > "$out/app-log.txt" 2>&1 || true
         echo "::group::The app's last log lines"
         cat "$out/app-log.txt"
@@ -20,6 +25,17 @@ fail() {
     fi
     exit 1
 }
+
+# The system's "ANR in to.pubky.maps" line in the log file $1 (any of the app's processes), or nothing.
+own_anr() { grep -m1 -E "ANR in ${pkg//./\\.}([^[:alnum:]_.]|$)" "$1" || true; }
+
+# Android shows no "isn't responding" or "keeps stopping" dialog with this on: it closes an app that
+# stopped responding instead, after logging "ANR in <process>". The emulator's launcher stalls now
+# and then, its dialog then comes back every few seconds and holds the focus while it shows, so a
+# Back or a tap meant for the app goes to the dialog. This app's own ANR is read from that log line
+# (check_no_crash, fail). As scripts/ci/emulator.py's HIDE_ERROR_DIALOGS.
+adb shell settings put global hide_error_dialogs 1 > /dev/null 2>&1 || true
+echo "hide_error_dialogs: $(adb shell settings get global hide_error_dialogs 2>&1 || true)" >&2
 
 screenshot() { adb exec-out screencap -p > "$out/$1.png"; }
 
@@ -159,12 +175,18 @@ tap_to() {
     return 1
 }
 
-# Fails when the app crashed ($1: the step); a Java crash names the process, a native one (MapLibre)
-# shows it in the tombstone header.
+# Fails when the app crashed or stopped responding ($1: the step); a Java crash names the process, a
+# native one (MapLibre) shows it in the tombstone header, an ANR is the system's "ANR in" line.
 check_no_crash() {
+    local anr
     adb logcat -d -b crash > "$out/crash.txt" || true
     if grep -qE "Process: $pkg|>>> $pkg <<<" "$out/crash.txt"; then
         fail "the app crashed ($1); see crash.txt"
+    fi
+    adb logcat -d -b system > "$out/system.txt" || true
+    anr=$(own_anr "$out/system.txt")
+    if [ -n "$anr" ]; then
+        fail "Pubky Maps is not responding (ANR) ($1): $anr"
     fi
 }
 

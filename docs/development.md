@@ -188,6 +188,16 @@ rows share or that is a control on the page it opens. Each such plain `adb shell
 `scripts/ci/*.sh` says why on its line (`# not tap_to: a switch`); `scripts/ci/emulator-lib-check.py`
 fails a tap that does not. The update probe's taps are plain.
 
+Such a dialog seldom shows: before they start the app, the bash emulator tests (`emulator-lib.sh` as
+it is sourced), the sign-in probe and the Synonym-blocked test (`start_app` in
+`scripts/ci/emulator.py`) and the update probe set Android's `hide_error_dialogs`, and Android then
+closes another app that stops responding instead of asking; the benchmarks do not set it. The
+emulator's launcher stalls on some boots, its dialog then comes back every few seconds and holds the
+focus while it shows, and a Back meant for the app goes to the dialog. A Pubky Maps ANR, also one
+in the background, then shows only in the log: `check_alive` (bash `check_no_crash`) fails on
+Android's `ANR in to.pubky.maps` line, and a failure after it names it (`emulator-check.py` and
+`emulator-lib-check.py` check both against a fake adb).
+
 ### Smoke test (`scripts/ci/emulator-smoke.sh`)
 
 - The map draws, Settings opens, back returns.

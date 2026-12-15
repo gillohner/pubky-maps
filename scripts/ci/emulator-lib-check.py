@@ -1,18 +1,19 @@
 #!/usr/bin/env python3
-"""Checks how scripts/ci/emulator-lib.sh reads the screen when a system "isn't responding" dialog
-covers it, against a fake adb that serves uiautomator dumps in turn (excerpts of real ones from the
-CI emulator, API 35). Another app's dialog is dismissed with "Wait" and the screen read again, so
-checked_of on a dump_ui read sees the app's switch, not the dialog; a failed read right after a
-dismissal is read again; at most 3 reads, 1 s apart; this app's own dialog fails the read, and a
-wait there. Every dump_ui read in scripts/ci/*.sh is a whole `name=$(dump_ui ...) || exit 1` line, as
-a read inside another command's arguments only ends that command substitution on this app's own
-dialog: a check that a node does not show would then pass. A fail inside `$(wait_for ...)` and the
-caller's `|| fail` both print their error line, the app's last log lines once. tap_to taps a row
-again on the first read that shows it after a read dismissed such a dialog and the page did not
-open, once per dismissal, where the row is then, and never when no dialog came or the page opened
-behind it; every other tap in scripts/ci/*.sh says why it is not one. The first check of each
-screenshot emulator-pubky-pois.sh's open_at takes goes through its again, which takes the screenshot
-again while the check fails.
+"""Checks that sourcing scripts/ci/emulator-lib.sh hides other apps' "isn't responding" dialogs
+(hide_error_dialogs) and that check_no_crash and fail read this app's own ANR from the log; and how
+it reads the screen when such a dialog covers it anyway, against a fake adb that serves uiautomator
+dumps in turn (excerpts of real ones from the CI emulator, API 35). Another app's dialog is
+dismissed with "Wait" and the screen read again, so checked_of on a dump_ui read sees the app's
+switch, not the dialog; a failed read right after a dismissal is read again; at most 3 reads, 1 s
+apart; this app's own dialog fails the read, and a wait there. Every dump_ui read in scripts/ci/*.sh
+is a whole `name=$(dump_ui ...) || exit 1` line, as a read inside another command's arguments only
+ends that command substitution on this app's own dialog: a check that a node does not show would
+then pass. A fail inside `$(wait_for ...)` and the caller's `|| fail` both print their error line,
+the app's last log lines once. tap_to taps a row again on the first read that shows it after a read
+dismissed such a dialog and the page did not open, once per dismissal, where the row is then, and
+never when no dialog came or the page opened behind it; every other tap in scripts/ci/*.sh says why
+it is not one. The first check of each screenshot emulator-pubky-pois.sh's open_at takes goes
+through its again, which takes the screenshot again while the check fails.
 CI: android.yml, build job.
 
 Usage: emulator-lib-check.py
@@ -61,10 +62,13 @@ WAIT_CENTRE = "540 1359"
 
 # A fake adb: "shell uiautomator dump" moves to the next screen (screens/1, 2, ...; the last one
 # stays), "exec-out cat" prints it ("" stands for a failed dump: cat's error, which exec-out passes on
-# as output), "shell input tap" is logged, everything else does nothing. A fake sleep logs its seconds.
+# as output), "shell input tap" is logged, "logcat -d" and its system buffer print the run's log
+# (ActivityManager's lines are there), everything else does nothing; every call is logged. A fake sleep logs its seconds.
 FAKE_ADB = r"""#!/usr/bin/env bash
 state="$FAKE_ADB_STATE"
+echo "$*" >> "$state/calls"
 case "$*" in
+    "logcat -d" | "logcat -d -b system") cat "$state/logcat" ;;
     "shell uiautomator dump"*)
         n=$(( $(cat "$state/at") + 1 ))
         [ -e "$state/screens/$n" ] && echo "$n" > "$state/at"
@@ -79,9 +83,12 @@ exit 0
 FAKE_SLEEP = '#!/usr/bin/env bash\necho "$1" >> "$FAKE_ADB_STATE/sleeps"\n'
 
 
-def run(screens, script):
-    """Runs bash script (with emulator-lib.sh sourced) against adb serving screens in turn; returns
-    (exit status, stdout, stderr, the number of dumps taken, the taps, the sleeps)."""
+calls = []  # the adb calls of the last run
+
+
+def run(screens, script, logcat=""):
+    """Runs bash script (with emulator-lib.sh sourced) against adb serving screens in turn and logcat
+    as its log; returns (exit status, stdout, stderr, the number of dumps taken, the taps, the sleeps)."""
     with tempfile.TemporaryDirectory() as tmp:
         tmp = Path(tmp)
         (tmp / "bin").mkdir()
@@ -95,6 +102,7 @@ def run(screens, script):
         for i, screen in enumerate(screens, 1):
             (state / "screens" / str(i)).write_text(screen)
         (state / "at").write_text("0")
+        (state / "logcat").write_text(logcat)
         (tmp / "out").mkdir()
         env = {**os.environ, "PATH": f"{tmp / 'bin'}:{os.environ['PATH']}", "FAKE_ADB_STATE": str(state)}
         done = subprocess.run(
@@ -103,6 +111,7 @@ def run(screens, script):
         dumps = len((state / "dumps").read_text().split()) if (state / "dumps").exists() else 0
         taps = (state / "taps").read_text().splitlines() if (state / "taps").exists() else []
         sleeps = (state / "sleeps").read_text().split() if (state / "sleeps").exists() else []
+        calls[:] = (state / "calls").read_text().splitlines() if (state / "calls").exists() else []
         return done.returncode, done.stdout.strip(), done.stderr, dumps, taps, sleeps
 
 
@@ -230,6 +239,34 @@ expect(status == 1 and stdout.count("::group::The app's last log lines") == 1,
 status, stdout, stderr, dumps, taps, sleeps = run([SETTINGS], 'fail "a check"')
 expect(status == 1 and stdout.count("::group::The app's last log lines") == 1 and "::endgroup::" in stdout,
        f"a fail: exit {status}, the app's last log lines not printed once: {stdout!r}")
+
+# Other apps' "isn't responding" dialogs are hidden as the helpers are sourced, before a script
+# starts the app (Android closes such an app instead): Pixel Launcher's came back every few seconds
+# and took a Back meant for the app.
+status, stdout, stderr, dumps, taps, sleeps = run([SETTINGS], 'adb shell am start -W -n "$pkg/.android.MainActivity"')
+put = calls.index("shell settings put global hide_error_dialogs 1") if "shell settings put global hide_error_dialogs 1" in calls else None
+start = next((i for i, c in enumerate(calls) if c.startswith("shell am start")), None)
+expect(status == 0 and put is not None and start is not None and put < start,
+       f"sourcing emulator-lib.sh does not hide error dialogs before the app starts: exit {status}, {calls}")
+
+# With the dialogs hidden this app's own ANR shows only in the log: check_no_crash (so check_alive)
+# fails on it, and any fail after it names it; another app's ANR, or one of a package with a longer
+# name or other characters in place of the dots, does not.
+ANR_LINE = "12-03 01:00:05.000   550   600 E ActivityManager: ANR in to.pubky.maps (to.pubky.maps/.android.MainActivity)"
+OTHER_ANRS = ("12-03 01:00:05.000   550   600 E ActivityManager: ANR in com.google.android.apps.nexuslauncher\n"
+              "12-03 01:00:06.000   550   600 E ActivityManager: ANR in to.pubky.mapsx\n"
+              "12-03 01:00:07.000   550   600 E ActivityManager: ANR in to-pubky-maps\n")
+status, stdout, stderr, dumps, taps, sleeps = run([SETTINGS], 'check_no_crash "map screen"; echo "went on"', logcat=ANR_LINE + "\n")
+expect(status == 1 and "::error::Pubky Maps is not responding (ANR) (map screen): " + ANR_LINE in stdout
+       and stdout.count("(ANR)") == 1 and "went on" not in stdout,
+       f"check_no_crash on our own ANR in the log: exit {status}, {stdout!r}, not one failure naming it")
+status, stdout, stderr, dumps, taps, sleeps = run([SETTINGS], 'check_no_crash "map screen"; echo "went on"', logcat=OTHER_ANRS)
+expect((status, stdout) == (0, "went on"), f"check_no_crash on another app's ANR: exit {status}, {stdout!r}, not a pass")
+status, stdout, stderr, dumps, taps, sleeps = run([SETTINGS], 'fail "Back did not close Map data"', logcat=ANR_LINE + "\n")
+expect(status == 1 and "::error::Pubky Maps had stopped responding (ANR) and Android closed it: " + ANR_LINE in stdout,
+       f"a fail after our own ANR does not name it: exit {status}, {stdout!r}")
+status, stdout, stderr, dumps, taps, sleeps = run([SETTINGS], 'fail "a check"', logcat=OTHER_ANRS)
+expect(status == 1 and "(ANR)" not in stdout, f"a fail without our own ANR names one: {stdout!r}")
 
 # This app's own dialog in a check that a node does not show: read as every script reads (a whole
 # assignment with `|| exit 1`), it stops the script, at the top level and in a function called as a
