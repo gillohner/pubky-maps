@@ -286,7 +286,9 @@ what it has fetched so far.
   deleted, not cancelled, as it would take the area with it.
 - With TalkBack a row says its name, its state with the share the ring shows ("Downloading, 42 %",
   "Paused at 64 %", "On this phone") and its line, and the ring's button its action with the area's
-  name ("Pause the download of Bern"). A region's row says its ring's share too.
+  name ("Pause the download of Bern"). The share is said once, in the state: an area's ring gives
+  no range of its own, and a paused update says no share at all. A region's row, whose line names
+  the bytes, gets its ring's share as a range while it is known.
 
 ### Keeping areas up to date
 

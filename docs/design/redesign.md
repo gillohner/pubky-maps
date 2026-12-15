@@ -534,14 +534,16 @@ Baseline on CI's emulator (API 35, software GPU), three runs of one commit befor
 | `placeSheet` | Open a place at half; drag to lowest, half, full, half, lowest; drag down to close | 3 | 77.2 / 125.6 / 347.3 | 20.2 / 38.7 |
 | `searchOpen` | Tap search, type "kunsthaus", wait for results, drag the sheet, Back (since slice 4 also: pick a result and go back to the results) | 4 | 108.9 / 167.3 / 439.8 | 23.0 / 208.2 |
 | `routePlan` | Directions on a place, each mode, the steps, Start, 10 s of a replayed drive, End | 5 | 97.9 / 171.9 / 462.3 | 18.4 / 163.8 |
-| `settingsLists` | Settings, scroll, Offline maps, Back, Back | 6 | 37.8 / 146.8 / 277.0, recorded again in slice 6 (see below) | 18.3 / 26.6 |
+| `settingsLists` | Settings, scroll, Offline maps, Back, Back | 6 | 32.1 / 124.8 / 235.5, recorded again in slice 6 (see below) | 15.8 / 22.7 |
 | `notices` | A search no server answers on the map ("Search is offline"), then leaving search; twice | 7 | 113.5 / 200.5 / 265.4 | 39.3 / 56.1 |
 
 `settingsLists`' first baseline (28.9 / 130.0 / 231.2, spread 7.6 / 78.8) predated the region list
 on Offline maps. Slice 6 recorded it again, not from one commit but from three runs of three main
-commits whose Settings and Offline maps code is the same, after the region list came (573 frames);
-it stands for the page before slice 6. Its P99 spread is now steady (under 15 %), so P99 is gated;
-its P90 limit rose with the page's new content (130.0 to 146.8 ms before the 30 %).
+commits whose Settings and Offline maps code is the same, after the region list came (573 frames).
+Those runners were slower than the first baseline's (each at 1.18 by the other paths' P50), so each
+run's numbers were divided by its runner's factor before the medians were taken: unscaled, the
+gate would count the runner twice. The page with the region list is then no slower than before it
+(P90 124.8 against 130.0 ms). What changed is the spread: P99's is now under 15 %, so P99 is gated.
 
 Each slice's description also gives the tap-target counts of [Today, measured](#today-measured) for
 the screens it changes, counted by a test, with the before and after screenshots.
