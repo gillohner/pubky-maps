@@ -15,6 +15,7 @@ import to.pubky.maps.config.ServerDefaults
 import to.pubky.maps.net.DefaultNetworkTracker
 import to.pubky.maps.net.NetworkKind
 import to.pubky.maps.ui.Motion
+import to.pubky.maps.ui.rideAlpha
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse

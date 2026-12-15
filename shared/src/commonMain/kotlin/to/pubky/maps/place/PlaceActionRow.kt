@@ -1,12 +1,17 @@
 package to.pubky.maps.place
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.material3.Button
@@ -15,11 +20,10 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledIconButton
-import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedIconButton
 import androidx.compose.material3.PlainTooltip
 import androidx.compose.material3.Text
@@ -29,24 +33,26 @@ import androidx.compose.material3.TooltipDefaults
 import androidx.compose.material3.rememberTooltipState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.layout.Layout
-import androidx.compose.ui.layout.layout
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import to.pubky.maps.ui.AppIcons
 import to.pubky.maps.ui.LabelIcon
+import to.pubky.maps.ui.Motion
+import to.pubky.maps.ui.Space
+import to.pubky.maps.ui.TouchTarget
 
 /**
- * How a labelled place page action stands out: the main one filled, the place's own one (Bookmark, or
- * Share without writes) and a chosen start tonal, the others outlined. Icons have no words to say
- * which tonal one is on, so only Directions is filled and only an [PlaceAction.on] one tonal there.
+ * How a place page action stands out: Directions filled, an icon that is on (Bookmarked, Starting
+ * here) tonal, the others outlined.
  */
 internal enum class ActionLook { Filled, Tonal, Outlined }
 
@@ -81,16 +87,7 @@ internal class PlaceAction(
 }
 
 /** An icon action's width: its 48 dp touch target, so neighbours' 40 dp circles sit 8 dp apart. */
-internal val IconActionSize = 48.dp
-
-/**
- * How many of [count] icon actions show in a row with room for [slots]: all when they fit, else one
- * fewer than the room so the last slot holds More with the rest.
- */
-internal fun iconActionsShown(
-    count: Int,
-    slots: Int,
-): Int = if (count <= slots) count else (slots - 1).coerceAtLeast(0)
+internal val IconActionSize = TouchTarget
 
 /**
  * The place page's actions: Directions, Bookmark, Start here, the place's other own actions, then Share
@@ -144,185 +141,120 @@ internal fun placeActions(actions: PlacePageActions): List<PlaceAction> =
     }
 
 /**
- * The lines of a flow of buttons [widths] wide with [gap] between them, in [maxWidth]: each line the
- * indices that fit beside each other, a button wider than [maxWidth] alone on its line.
+ * The place page's actions as its header shows them: [primary] always (Directions with its word, and
+ * Bookmark), then [share] and More with [more] (every other action) once the sheet is over its
+ * lowest stop. A place with neither Directions nor Bookmark (signed out, no routing) has Share first.
  */
-internal fun flowLines(
-    widths: List<Int>,
-    maxWidth: Int,
-    gap: Int,
-): List<IntRange> {
-    val lines = mutableListOf<IntRange>()
-    var first = 0
-    var used = 0
-    widths.forEachIndexed { index, width ->
-        if (index > first && used + gap + width > maxWidth) {
-            lines += first until index
-            first = index
-            used = width
-        } else {
-            used += if (index > first) gap + width else width
-        }
+internal class PlaceActionBarItems(
+    val primary: List<PlaceAction>,
+    val share: PlaceAction?,
+    val more: List<PlaceAction>,
+)
+
+/** Splits [placeActions] into the header's bar: Directions and Bookmark first, Share, the rest under More. */
+internal fun placeActionBar(actions: PlacePageActions): PlaceActionBarItems {
+    val all = placeActions(actions)
+    val main = all.filter { it.icon == AppIcons.Directions || it.icon == AppIcons.Bookmark || it.icon == AppIcons.BookmarkBorder }
+    val share = all.firstOrNull { it.icon == AppIcons.Share }
+    val rest = all - main.toSet() - listOfNotNull(share).toSet()
+    return if (main.isEmpty() && share != null) {
+        PlaceActionBarItems(primary = listOf(share), share = null, more = rest)
+    } else {
+        PlaceActionBarItems(primary = main, share = share, more = rest)
     }
-    if (widths.isNotEmpty()) lines += first until widths.size
-    return lines
 }
 
-/**
- * How many of the labelled actions [widths] wide show in at most [lines] lines of [maxWidth]: all when
- * they fit, else as many as fit with a More button [more] wide after them.
- */
-internal fun labelledActionsShown(
-    widths: List<Int>,
-    more: Int,
-    maxWidth: Int,
-    gap: Int,
-    lines: Int = LABELLED_ACTION_LINES,
-): Int {
-    if (flowLines(widths, maxWidth, gap).size <= lines) return widths.size
-    return (widths.size - 1 downTo 1).firstOrNull { shown ->
-        flowLines(widths.take(shown) + more, maxWidth, gap).size <= lines
-    } ?: 0
-}
+/** The same actions with Share under More, after the rest. */
+internal fun PlaceActionBarItems.withShareUnderMore(): PlaceActionBarItems =
+    if (share == null) this else PlaceActionBarItems(primary, share = null, more = more + share)
 
 /**
- * Lines of labelled actions in the panel. Two hold Directions, Bookmark, Start here and Tag at the
- * 400 dp panel's normal font, the page's own sections (Tags, Posts, Collections) start one line lower,
- * and the rest is one tap away under More; all eight wrap to four lines.
- */
-private const val LABELLED_ACTION_LINES = 2
-
-/** The space between labelled actions, and between their lines where the touch targets do not leave it. */
-private val LabelledActionGap: Dp = 8.dp
-
-/**
- * The place page's actions as labelled buttons on a wide screen (the panel beside the map on a tablet
- * or a phone in landscape), as the owner asked: the ones that fit in [LABELLED_ACTION_LINES] lines, the
- * rest under a labelled More with the phone's menu, so none hides off the side of the 400 dp panel.
- * The ones under More are measured but not placed, so TalkBack does not reach them in the row either.
+ * Whether [items] fit in [width] on one line: Directions measured with its words (the button's
+ * paddings, its icon and the gap to the words), each icon a 48 dp target.
  */
 @Composable
-internal fun LabelledActionRow(
-    actions: List<PlaceAction>,
-    modifier: Modifier = Modifier,
-) {
-    // How many show, decided by the layout; the More menu, open or not, follows it a frame later.
-    var shownCount by remember { mutableIntStateOf(actions.size) }
-    Layout(
-        content = {
-            actions.forEach { action -> LabelledAction(action) }
-            LabelledMore(actions.drop(shownCount))
-        },
-        modifier = modifier.fillMaxWidth().padding(end = 8.dp),
-    ) { measurables, constraints ->
-        // Only ever in the page's bounded column; an unbounded one would not wrap at all.
-        val width = if (constraints.hasBoundedWidth) constraints.maxWidth else Int.MAX_VALUE / 2
-        val loose = constraints.copy(minWidth = 0, minHeight = 0)
-        val placeables = measurables.map { it.measure(loose) }
-        val buttons = placeables.dropLast(1)
-        val more = placeables.last()
-        val gap = LabelledActionGap.roundToPx()
-        val shown = labelledActionsShown(buttons.map { it.width }, more.width, width, gap)
-        shownCount = shown
-        val placed = buttons.take(shown) + listOfNotNull(more.takeIf { shown < buttons.size })
-        val lines = flowLines(placed.map { it.width }, width, gap)
-        val heights = lines.map { line -> line.maxOf { placed[it].height } }
-        // A 40 dp button sits in its 48 dp target, 8 dp from the next line (a little less from
-        // a slightly larger font); one taller than its target (a large font) fills it, so the lines
-        // get the 8 dp between them.
-        val target = IconActionSize.roundToPx()
-        val spaces = heights.dropLast(1).map { if (it > target) gap else 0 }
-        val rowWidth =
-            if (constraints.hasBoundedWidth) {
-                constraints.maxWidth
-            } else {
-                lines.maxOfOrNull { line -> line.sumOf { placed[it].width } + gap * (line.count() - 1) } ?: 0
+private fun fitsInOneLine(
+    items: PlaceActionBarItems,
+    width: Dp,
+): Boolean {
+    val measurer = rememberTextMeasurer()
+    val style = MaterialTheme.typography.labelLarge
+    val density = LocalDensity.current
+    val filled = items.primary.filter { it.look == ActionLook.Filled }
+    val words =
+        filled.sumOf { action ->
+            with(density) {
+                measurer
+                    .measure(action.label, style)
+                    .size.width
+                    .toDp()
+                    .value
+                    .toDouble()
             }
-        layout(rowWidth, heights.sum() + spaces.sum()) {
-            var y = 0
-            lines.forEachIndexed { index, line ->
-                var x = 0
-                line.forEach { i ->
-                    val button = placed[i]
-                    button.placeRelative(x, y + (heights[index] - button.height) / 2)
-                    x += button.width + gap
+        }
+    // The filled button: 16 + 18 dp icon (in sp) + 8 + words + 24, and the 4 dp gap after it.
+    val icon = with(density) { 18.sp.toDp() }
+    val buttons = filled.size * (16.dp + icon + Space.sm + 24.dp + Space.xs).value + words
+    val icons = (items.primary.size - filled.size) + (if (items.share != null) 1 else 0) + (if (items.more.isNotEmpty()) 1 else 0)
+    return buttons + icons * IconActionSize.value <= width.value
+}
+
+/**
+ * The header's actions on one line: Directions as a filled button with its word, Bookmark as an icon
+ * that is filled while the place is bookmarked; while [expanded], Share and More (with the rest, each
+ * by its words) fade and grow in beside them. Each icon says its words on a long press and to
+ * TalkBack.
+ */
+@Composable
+internal fun PlaceActionBar(
+    items: PlaceActionBarItems,
+    expanded: Boolean,
+    modifier: Modifier = Modifier,
+) = BoxWithConstraints(modifier.fillMaxWidth()) {
+    // Too narrow for Directions' words and three icons (a small phone at the largest font): Share goes
+    // under More with the rest, so nothing is squeezed or cut off.
+    val bar = if (fitsInOneLine(items, maxWidth)) items else items.withShareUnderMore()
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        bar.primary.forEachIndexed { index, action ->
+            if (index > 0) Spacer(Modifier.width(Space.xs))
+            if (action.look == ActionLook.Filled) {
+                Button(onClick = action.onClick, contentPadding = ButtonDefaults.ButtonWithIconContentPadding) {
+                    LabelIcon(action.icon)
+                    Spacer(Modifier.width(Space.sm))
+                    Text(action.label)
                 }
-                y += heights[index] + spaces.getOrElse(index) { 0 }
+            } else {
+                IconAction(action)
+            }
+        }
+        AnimatedVisibility(
+            visible = expanded && (bar.share != null || bar.more.isNotEmpty()),
+            enter = fadeIn(Motion.effects()) + scaleIn(Motion.spatialFast(), initialScale = 0.8f),
+            exit = fadeOut(Motion.effectsFast()) + scaleOut(Motion.effectsFast(), targetScale = 0.8f),
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                bar.share?.let { IconAction(it) }
+                if (bar.more.isNotEmpty()) MoreAction(bar.more)
             }
         }
     }
 }
-
-/** "More" as a labelled button, with the actions that did not fit in the menu the phone's More has. */
-@Composable
-private fun LabelledMore(rest: List<PlaceAction>) {
-    var open by remember { mutableStateOf(false) }
-    Box {
-        OutlinedButton(onClick = { open = true }) {
-            LabelIcon(AppIcons.MoreVert)
-            Spacer(Modifier.width(8.dp))
-            Text("More")
-        }
-        OverflowMenu(rest, open) { open = false }
-    }
-}
-
-@Composable
-private fun LabelledAction(action: PlaceAction) {
-    var open by remember { mutableStateOf(false) }
-    val onClick = if (action.choices.isEmpty()) action.onClick else ({ open = true })
-    val content: @Composable RowScope.() -> Unit = {
-        LabelIcon(action.icon)
-        Spacer(Modifier.width(8.dp))
-        Text(action.label)
-    }
-    Box {
-        when (action.look) {
-            ActionLook.Filled -> Button(onClick = onClick, content = content)
-            ActionLook.Tonal -> FilledTonalButton(onClick = onClick, content = content)
-            ActionLook.Outlined -> OutlinedButton(onClick = onClick, content = content)
-        }
-        ChoicesMenu(action.choices, open) { open = false }
-    }
-}
-
-/**
- * The place page's actions as one row of icon buttons on a phone, where labelled buttons run off the
- * side of the sheet (Google Maps scrolls them sideways; CoMaps keeps one row of icons with small words
- * under them). Each is a 48 dp target whose words are its long-press tooltip and its TalkBack label;
- * the ones that do not fit go into a More menu in the last slot, with their words.
- */
-@Composable
-internal fun IconActionRow(
-    actions: List<PlaceAction>,
-    modifier: Modifier = Modifier,
-) {
-    BoxWithConstraints(modifier.fillMaxWidth()) {
-        // The row starts 4 dp early so the first circle (40 dp inside its 48 dp target) lines up
-        // with the title; it is measured that much wider, so the 4 dp is room for the row too.
-        val slots = ((maxWidth + IconActionInset) / IconActionSize).toInt()
-        val shown = iconActionsShown(actions.size, slots)
-        Row(
-            Modifier.layout { measurable, constraints ->
-                val inset = IconActionInset.roundToPx()
-                val row = measurable.measure(constraints.copy(maxWidth = constraints.maxWidth + inset))
-                layout(constraints.maxWidth, row.height) { row.placeRelative(-inset, 0) }
-            },
-        ) {
-            actions.take(shown).forEach { action -> IconAction(action) }
-            if (shown < actions.size) MoreAction(actions.drop(shown))
-        }
-    }
-}
-
-/** Half the gap between an icon action's 40 dp circle and its 48 dp target. */
-private val IconActionInset: Dp = 4.dp
 
 @Composable
 private fun IconAction(action: PlaceAction) {
     var open by remember { mutableStateOf(false) }
     val onClick = if (action.choices.isEmpty()) action.onClick else ({ open = true })
-    val icon: @Composable () -> Unit = { Icon(action.icon, contentDescription = action.label) }
+    // A changed icon (Bookmark set) cross-fades and grows in from 0.8.
+    val icon: @Composable () -> Unit = {
+        AnimatedContent(
+            action.icon,
+            transitionSpec = {
+                (scaleIn(Motion.spatialFast(), initialScale = 0.8f) + fadeIn(Motion.spatialFast())) togetherWith
+                    fadeOut(Motion.spatialFast())
+            },
+            label = "icon",
+        ) { shown -> Icon(shown, contentDescription = action.label) }
+    }
     ActionTooltip(action.label) {
         Box(Modifier.size(IconActionSize), contentAlignment = Alignment.Center) {
             when (action.iconLook) {

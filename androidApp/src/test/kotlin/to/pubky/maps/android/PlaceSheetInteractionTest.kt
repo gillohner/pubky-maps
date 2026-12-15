@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -49,8 +50,12 @@ import to.pubky.maps.place.PlacePost
 import to.pubky.maps.place.PlaceRef
 import to.pubky.maps.place.PlaceSheet
 import to.pubky.maps.place.PlaceSource
-import to.pubky.maps.place.SheetStop
+import to.pubky.maps.ui.MapSheet
 import to.pubky.maps.ui.PubkyMapsTheme
+import to.pubky.maps.ui.SheetFrame
+import to.pubky.maps.ui.SheetHandleHeight
+import to.pubky.maps.ui.SheetHeights
+import to.pubky.maps.ui.SheetStop
 
 /** The phone place sheet driven by touch: a released drag animates to its stop; the controls stay clear of the search bar. */
 @RunWith(RobolectricTestRunner::class)
@@ -103,8 +108,8 @@ class PlaceSheetInteractionTest {
                         actions,
                         stop,
                         { stop = it },
-                        maxHeight = 800.dp,
-                        modifier = Modifier.align(Alignment.BottomCenter),
+                        frame = SheetFrame(topSpace = 0.dp, bottomInset = 0.dp),
+                        modifier = Modifier.align(Alignment.BottomCenter).height(800.dp),
                     )
                 }
             }
@@ -127,7 +132,7 @@ class PlaceSheetInteractionTest {
 
     @Test
     fun aDragHeldStillIsReportedBeforeTheSheetLandsOnAStop() {
-        var stop by mutableStateOf(SheetStop.Peek)
+        var stop by mutableStateOf(SheetStop.Lowest)
         var dragStarts = 0
         compose.setContent {
             PubkyMapsTheme {
@@ -138,8 +143,8 @@ class PlaceSheetInteractionTest {
                         actions,
                         stop,
                         { stop = it },
-                        maxHeight = 800.dp,
-                        modifier = Modifier.align(Alignment.BottomCenter),
+                        frame = SheetFrame(topSpace = 0.dp, bottomInset = 0.dp),
+                        modifier = Modifier.align(Alignment.BottomCenter).height(800.dp),
                         onDragStart = { dragStarts++ },
                     )
                 }
@@ -155,7 +160,7 @@ class PlaceSheetInteractionTest {
         }
         compose.waitForIdle()
         assertEquals(1, dragStarts)
-        assertEquals(SheetStop.Peek, stop)
+        assertEquals(SheetStop.Lowest, stop)
         title.performTouchInput { up() }
         compose.waitForIdle()
         assertEquals(1, dragStarts)
@@ -179,7 +184,7 @@ class PlaceSheetInteractionTest {
                     placePage =
                         PlacePageSlot(
                             full = false,
-                            sheet = { _, _ -> Box(Modifier.fillMaxWidth().height(sheetHeight)) },
+                            sheet = { frame -> FixedSheet(frame, sheetHeight) },
                             panel = {},
                         ),
                 ) { Box(Modifier.fillMaxSize()) }
@@ -217,7 +222,7 @@ class PlaceSheetInteractionTest {
                     placePage =
                         PlacePageSlot(
                             full = full,
-                            sheet = { _, _ -> Box(Modifier.fillMaxWidth().height(sheetHeight).background(Color.LightGray)) },
+                            sheet = { frame -> FixedSheet(frame, sheetHeight) },
                             panel = {},
                         ),
                 ) { Box(Modifier.fillMaxSize()) }
@@ -230,7 +235,7 @@ class PlaceSheetInteractionTest {
         showSheetWithUndo(840.dp, full = true)
 
         compose.onNodeWithText("Undo").assertIsDisplayed()
-        compose.onNodeWithContentDescription("Show my location").assertDoesNotExist()
+        compose.onNodeWithContentDescription("Show my location").assertIsNotDisplayed()
         captureScreenRoboImage("screenshots/write-place-full-undo-phone-light.png")
     }
 
@@ -251,4 +256,25 @@ class PlaceSheetInteractionTest {
         val myLocation = compose.onNodeWithContentDescription("Show my location").getUnclippedBoundsInRoot()
         assertTrue("the line is above my location: $undo, $myLocation", undo.bottom <= myLocation.top)
     }
+
+    /** A sheet of one height, [height] tall with its handle, in the map screen's [frame]: the controls ride on it. */
+    @Composable
+    private fun FixedSheet(
+        frame: SheetFrame,
+        height: Dp,
+    ) = MapSheet(
+        stop = SheetStop.Lowest,
+        onStopChange = {},
+        paneTitle = "Conditorei Schober",
+        topSpace = frame.topSpace,
+        bottomInset = frame.bottomInset,
+        heights = SheetHeights.One,
+        sheetModifier = frame.sheetModifier,
+        above = frame.above,
+        ride = frame.ride,
+        snackbars = frame.snackbars,
+        snackbarSpace = frame.snackbarSpace,
+        onMapBottom = frame.onMapBottom,
+        header = { Box(Modifier.fillMaxWidth().height(height - SheetHandleHeight).background(Color.LightGray)) },
+    )
 }

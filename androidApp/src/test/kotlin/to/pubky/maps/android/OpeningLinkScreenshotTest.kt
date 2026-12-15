@@ -9,8 +9,8 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
-import to.pubky.maps.place.OpeningLinkCard
 import to.pubky.maps.ui.PubkyMapsTheme
+import to.pubky.maps.ui.SheetStop
 
 private const val PHONE_LIGHT = "w412dp-h915dp-notnight-mdpi"
 private const val PHONE_DARK = "w412dp-h915dp-night-mdpi"
@@ -18,10 +18,9 @@ private const val TABLET_LIGHT = "w1280dp-h800dp-notnight-mdpi"
 private const val TABLET_DARK = "w1280dp-h800dp-night-mdpi"
 
 /**
- * The map while a link is being opened. The card's spinner runs forever, so Roborazzi's own capture
- * would wait for an idle screen that never comes (minutes per shot, and out of memory on slow
- * machines); these are taken with the Compose clock stopped one second in, as SignInScreenshotTest
- * does. Sizes and themes match LinkedPlaceScreenshotTest.
+ * The map while a link is being opened: the place sheet at its lowest stop with grey bars for the
+ * name, the line and the actions. Taken with the Compose clock stopped one second in, when the sheet
+ * has opened. Sizes and themes match LinkedPlaceScreenshotTest.
  */
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
@@ -31,7 +30,7 @@ class OpeningLinkScreenshotTest {
 
     private fun capture(file: String) {
         compose.mainClock.autoAdvance = false
-        compose.setContent { PubkyMapsTheme { PlaceholderMap { OpeningLinkCard() } } }
+        compose.setContent { PubkyMapsTheme { PlaceholderMap(placePage = placeSlot(null, stop = SheetStop.Lowest)) } }
         compose.mainClock.advanceTimeBy(1_000)
         compose.onRoot().captureRoboImage("screenshots/$file.png")
     }

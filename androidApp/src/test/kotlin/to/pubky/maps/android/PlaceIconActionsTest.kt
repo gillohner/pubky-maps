@@ -10,7 +10,12 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
@@ -24,10 +29,12 @@ import androidx.compose.ui.test.isPopup
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onLast
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipe
 import com.github.takahirom.roborazzi.ExperimentalRoborazziApi
 import com.github.takahirom.roborazzi.captureScreenRoboImage
 import kotlinx.datetime.LocalDate
@@ -60,17 +67,19 @@ import to.pubky.maps.place.PlaceSheet
 import to.pubky.maps.place.PlaceSource
 import to.pubky.maps.place.PlaceWriteActions
 import to.pubky.maps.place.RouteStartChoice
-import to.pubky.maps.place.SheetStop
 import to.pubky.maps.ui.PubkyMapsTheme
+import to.pubky.maps.ui.SHEET_HANDLE
+import to.pubky.maps.ui.SheetStop
 import to.pubky.maps.write.Kept
 import to.pubky.maps.write.OwnPlace
 import to.pubky.maps.write.SavedEntry
 
 /**
- * The place page's actions on a phone are one row of icon buttons (Gil, 2026-11-27): each a 48 dp
- * target whose words are its TalkBack label and its long-press tooltip, the ones that do not fit
- * under More with their words; the panel beside the map on a tablet keeps the labelled buttons.
- * The screenshots are of the whole screen, as the More menu and the tooltip are popups.
+ * The place page's actions (redesign slice 3): at the sheet's lowest stop only Directions, with its
+ * word, and Bookmark; over it Share and More (every other action, each by its words) join them. The
+ * panel beside the map on a wide screen shows all four and Close. Every icon is a 48 dp target whose
+ * words are its TalkBack label and its long-press tooltip. The screenshots are of the whole screen, as
+ * the More menu and the tooltip are popups.
  */
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
@@ -147,7 +156,10 @@ class PlaceIconActionsTest {
     /** The view the screen is in, for what TalkBack is given. */
     private var hostView: View? = null
 
-    private fun show() {
+    private var stop by mutableStateOf(SheetStop.Lowest)
+
+    private fun show(at: SheetStop = SheetStop.Lowest) {
+        stop = at
         compose.setContent {
             hostView = LocalView.current
             PubkyMapsTheme {
@@ -164,9 +176,9 @@ class PlaceIconActionsTest {
                     onOpenSettings = {},
                     placePage =
                         PlacePageSlot(
-                            full = false,
-                            sheet = { maxHeight, inset ->
-                                PlaceSheet(page, context, actions, SheetStop.Half, {}, maxHeight, bottomInset = inset)
+                            full = stop == SheetStop.Full,
+                            sheet = { frame ->
+                                PlaceSheet(page, context, actions, stop, { stop = it }, frame)
                             },
                             panel = { modifier -> PlacePanel(page, context, actions, modifier) },
                         ),
@@ -190,212 +202,174 @@ class PlaceIconActionsTest {
         return this
     }
 
-    private val allEight = listOf("Directions", "Bookmark", "Start here", "Tag", "Post", "Add to collection", "Share", "Open in")
+    /** The tap targets inside the place sheet (or panel): every node TalkBack or a finger can click. */
+    private fun tapTargets(): List<String> =
+        compose
+            .onAllNodes(
+                hasClickAction() and hasAnyAncestor(SemanticsMatcher.expectValue(SemanticsProperties.PaneTitle, "Conditorei Schober")),
+            ).fetchSemanticsNodes()
+            // What the sheet's edge cuts off is not on the screen: its bounds clipped to the sheet are empty.
+            .filter { it.boundsInRoot.height > 0f && it.boundsInRoot.width > 0f }
+            .map { node ->
+                node.config.getOrNull(SemanticsProperties.ContentDescription)?.joinToString()
+                    ?: node.config
+                        .getOrNull(SemanticsProperties.Text)
+                        ?.joinToString()
+                        .orEmpty()
+            }
 
     @Test
-    fun onAPhoneEveryActionIsAnIconButtonWithItsWords() {
+    fun theLowestStopHasThreeTapTargetsTheHandleDirectionsAndBookmark() {
         show()
-        allEight.forEach { label ->
-            iconButton(label).assertTouchTargetAtLeast48Dp()
-        }
-        // No words in the row: "Add to collection" is only the Collections section's own button.
-        allEight.forEach { label ->
-            compose.onAllNodes(hasText(label) and hasClickAction()).assertCountEquals(if (label == "Add to collection") 1 else 0)
-        }
-        compose.onNode(hasContentDescription("More")).assertDoesNotExist()
-        // In the row's order, left to right: Bookmark right after Directions, before Start here.
-        val lefts = allEight.map { iconButton(it).getUnclippedBoundsInRoot().left.value }
-        assertEquals(lefts.sorted(), lefts)
+        assertEquals(listOf(SHEET_HANDLE, "Directions", "Bookmark"), tapTargets())
+        compose.onNode(hasText("Directions") and hasClickAction()).assertIsDisplayed().assertTouchTargetAtLeast48Dp()
+        iconButton("Bookmark").assertIsDisplayed().assertTouchTargetAtLeast48Dp()
+        iconButton("Share").assertDoesNotExist()
+        iconButton("More").assertDoesNotExist()
         captureScreenRoboImage("screenshots/place-actions-phone-light.png")
     }
 
     @Test
-    @Config(qualifiers = "+night")
-    fun onAPhoneEveryActionIsAnIconButtonPhoneDark() {
+    @Config(qualifiers = "w412dp-h915dp-night-mdpi")
+    fun theLowestStopPhoneDark() {
         show()
-        allEight.forEach { iconButton(it).assertExists() }
         captureScreenRoboImage("screenshots/place-actions-phone-dark.png")
     }
 
     @Test
-    fun eachIconButtonDoesItsAction() {
+    fun overTheLowestStopShareAndMoreJoinThem() {
         show()
-        allEight.filter { it != "Open in" }.forEach { iconButton(it).performClick() }
-        assertEquals(allEight.filter { it != "Open in" }, tapped)
-        iconButton("Open in").performClick()
-        compose.onNodeWithText("Google Maps (web)").performClick()
+        // The handle steps the sheet up: Share and More fade in beside Bookmark.
+        compose.onNodeWithContentDescription(SHEET_HANDLE).performClick()
+        compose.waitForIdle()
+        assertEquals(SheetStop.Half, stop)
+        iconButton("Share").assertIsDisplayed().assertTouchTargetAtLeast48Dp()
+        iconButton("More").assertIsDisplayed().assertTouchTargetAtLeast48Dp()
+        // And leave again when it comes back down.
+        val handle = compose.onNodeWithContentDescription(SHEET_HANDLE).fetchSemanticsNode()
+        compose.runOnIdle { handle.config[SemanticsActions.CustomActions].single { it.label == "Collapse" }.action() }
+        compose.waitForIdle()
+        assertEquals(SheetStop.Lowest, stop)
+        iconButton("Share").assertDoesNotExist()
+    }
+
+    @Test
+    fun aFlickDownFromTheLowestStopClosesThePlace() {
+        show()
+        for (ms in listOf(50L, 200L)) {
+            stop = SheetStop.Lowest
+            compose.waitForIdle()
+            // From the handle to the screen's bottom edge, as a finger flicks the sheet away.
+            compose.onNodeWithContentDescription(SHEET_HANDLE).performTouchInput { swipe(center, Offset(centerX, centerY + 180f), ms) }
+            compose.waitForIdle()
+            assertEquals("a flick of $ms ms", SheetStop.Hidden, stop)
+        }
+    }
+
+    @Test
+    fun eachActionDoesItsAction() {
+        show(SheetStop.Half)
+        compose.onNode(hasText("Directions") and hasClickAction()).performClick()
+        iconButton("Bookmark").performClick()
+        iconButton("Share").performClick()
+        listOf("Start here", "Tag", "Post", "Add to collection").forEach { label ->
+            iconButton("More").performClick()
+            compose.onNode(hasText(label) and hasAnyAncestor(isPopup())).performClick()
+            compose.waitForIdle()
+        }
+        iconButton("More").performClick()
+        compose.onNode(hasText("Open in Google Maps (web)") and hasAnyAncestor(isPopup())).performClick()
+        assertEquals(listOf("Directions", "Bookmark", "Share", "Start here", "Tag", "Post", "Add to collection"), tapped)
         assertEquals(listOf(google), opened)
+    }
+
+    @Test
+    fun theMoreMenuHasEveryOtherActionByItsWords() {
+        show(SheetStop.Half)
+        iconButton("More").performClick()
+        listOf("Start here", "Tag", "Post", "Add to collection", "Open in Organic Maps", "Open in Google Maps (web)").forEach {
+            compose.onNode(hasText(it) and hasAnyAncestor(isPopup())).assertIsDisplayed()
+        }
+        captureScreenRoboImage("screenshots/place-actions-more-phone-light.png")
     }
 
     @Test
     fun aBookmarkedPlaceSaysBookmarked() {
         bookmarked = true
         show()
-        iconButton("Bookmarked").assertExists()
+        iconButton("Bookmarked").assertIsDisplayed()
         iconButton("Bookmark").assertDoesNotExist()
     }
 
     @Test
     fun aLongPressShowsTheWords() {
         show()
-        compose.onNodeWithText("Tag").assertDoesNotExist()
-        iconButton("Tag").performTouchInput { longClick() }
-        compose.onNodeWithText("Tag").assertExists()
-        assertEquals("a long press only explains", emptyList<String>(), tapped)
+        compose.onNodeWithText("Bookmark").assertDoesNotExist()
+        iconButton("Bookmark").performTouchInput { longClick() }
+        compose.onNodeWithText("Bookmark").assertExists()
         captureScreenRoboImage("screenshots/place-actions-tooltip-phone-light.png")
     }
 
-    /** At the largest font the row is the same: icons do not grow with the text, only the tooltips' words do. */
     @Test
     fun theLargestFontKeepsOneRow() {
         RuntimeEnvironment.setFontScale(2f)
-        show()
-        allEight.forEach { iconButton(it).assertExists() }
-        compose.onNode(hasContentDescription("More")).assertDoesNotExist()
+        show(SheetStop.Half)
+        val directions = compose.onNode(hasText("Directions") and hasClickAction()).getUnclippedBoundsInRoot()
+        val more = iconButton("More").assertIsDisplayed().getUnclippedBoundsInRoot()
+        assertTrue("More is on Directions' line: $directions, $more", more.top < directions.bottom && more.bottom > directions.top)
         captureScreenRoboImage("screenshots/place-actions-large-font-phone-light.png")
-    }
-
-    /**
-     * A 404 dp window has just the room for eight (380 dp of row and the 4 dp it starts early): each
-     * keeps its whole 48 dp slot, the last one too, so the circles stay 8 dp apart.
-     */
-    @Test
-    @Config(qualifiers = "w404dp-h900dp-notnight-mdpi")
-    fun eightFitJustWithWholeSlots() {
-        show()
-        val lefts = allEight.map { iconButton(it).getUnclippedBoundsInRoot().left.value }
-        assertEquals(List(7) { 48f }, lefts.zipWithNext { a, b -> b - a })
-        compose.onNode(hasContentDescription("More")).assertDoesNotExist()
-    }
-
-    /** A 360 dp phone has room for seven: Share and the Open in apps go under More, each by its words. */
-    private fun openMore(screenshot: String?) {
-        show()
-        listOf("Directions", "Bookmark", "Start here", "Tag", "Post", "Add to collection").forEach { iconButton(it).assertExists() }
-        iconButton("Share").assertDoesNotExist()
-        iconButton("Open in").assertDoesNotExist()
-        iconButton("More").assertTouchTargetAtLeast48Dp().performClick()
-        compose.onNodeWithText("Share").assertExists()
-        compose.onNodeWithText("Open in Organic Maps").assertExists()
-        compose.onNodeWithText("Open in Google Maps (web)").assertExists()
-        screenshot?.let { captureScreenRoboImage("screenshots/$it.png") }
-    }
-
-    @Test
-    @Config(qualifiers = "w360dp-h780dp-notnight-mdpi")
-    fun aNarrowPhonePutsTheRestUnderMore() {
-        openMore("place-actions-more-smallphone-light")
-        compose.onNodeWithText("Open in Organic Maps").performClick()
-        assertEquals(listOf(organic), opened)
-        compose.onNodeWithText("Share").assertDoesNotExist()
-        iconButton("More").performClick()
-        compose.onNodeWithText("Share").performClick()
-        assertEquals(listOf("Share"), tapped)
     }
 
     @Test
     @Config(qualifiers = "w360dp-h780dp-night-mdpi")
-    fun theMoreMenuSmallPhoneDark() = openMore("place-actions-more-smallphone-dark")
-
-    /** How many of the labelled buttons with [label] show on the screen (the Collections section has its own "Add to collection"). */
-    private fun labelledShown(label: String): Int {
-        val nodes = compose.onAllNodes(hasText(label) and hasClickAction())
-        return nodes.fetchSemanticsNodes().indices.count { nodes[it].isDisplayed() }
+    fun aSmallPhoneKeepsOneRow() {
+        show(SheetStop.Half)
+        iconButton("More").assertIsDisplayed()
+        captureScreenRoboImage("screenshots/place-actions-half-smallphone-dark.png")
     }
 
-    /** Whether TalkBack would read each clickable node with [label]'s text. */
-    private fun visibleToTalkBack(label: String): List<Boolean> {
-        val provider = checkNotNull(hostView?.accessibilityNodeProvider)
-        return compose.onAllNodes(hasText(label) and hasClickAction()).fetchSemanticsNodes().map {
-            provider.createAccessibilityNodeInfo(it.id)?.isVisibleToUser == true
-        }
+    @Test
+    @Config(qualifiers = "w360dp-h780dp-notnight-mdpi")
+    fun aSmallPhoneAtTheLargestFontPutsShareUnderMore() {
+        RuntimeEnvironment.setFontScale(2f)
+        show(SheetStop.Half)
+        val more = iconButton("More").assertIsDisplayed().getUnclippedBoundsInRoot()
+        assertTrue("More ends at ${more.right}, inside the 360 dp screen", more.right.value <= 360f)
+        iconButton("Share").assertDoesNotExist()
+        iconButton("More").performClick()
+        compose.onNode(hasText("Share") and hasAnyAncestor(isPopup())).assertIsDisplayed()
+        captureScreenRoboImage("screenshots/place-actions-large-font-smallphone-light.png")
     }
 
-    private val inTheRow = listOf("Directions", "Bookmark", "Start here", "Tag")
-    private val underMore = listOf("Post", "Share", "Open in")
-
-    /**
-     * The panel beside the map keeps the words: the actions that fit in two lines, each whole inside the
-     * 400 dp panel (12 dp from the screen's edge), the rest under a labelled More.
-     */
-    private fun panelKeepsTheWords(screenshot: String) {
+    private fun panel(screenshot: String) {
         show()
-        inTheRow.forEach { label ->
-            assertEquals(label, 1, labelledShown(label))
-            val right =
-                compose
-                    .onNode(hasText(label) and hasClickAction())
-                    .getUnclippedBoundsInRoot()
-                    .right.value
-            assertTrue("$label ends at $right dp, outside the panel", right <= 412f - 8f)
-        }
-
-        // Bookmark shares the first line with Directions; Start here starts the second.
-        fun top(label: String) =
-            compose
-                .onNode(hasText(label) and hasClickAction())
-                .getUnclippedBoundsInRoot()
-                .top.value
-        assertEquals(top("Directions"), top("Bookmark"))
-        assertTrue("Start here is not below Bookmark", top("Start here") > top("Bookmark"))
-        underMore.forEach { label -> assertEquals(label, 0, labelledShown(label)) }
-        // The buttons under More are measured but not placed: TalkBack does not see them either.
-        inTheRow.forEach { label -> assertEquals(label, listOf(true), visibleToTalkBack(label)) }
-        underMore.forEach { label -> assertEquals(label, listOf(false), visibleToTalkBack(label)) }
-        compose.onNode(hasText("More") and hasClickAction()).assertIsDisplayed().assertTouchTargetAtLeast48Dp()
-        compose.onNode(hasContentDescription("More")).assertDoesNotExist()
+        compose.onNode(hasText("Directions") and hasClickAction()).assertIsDisplayed().assertTouchTargetAtLeast48Dp()
+        listOf("Bookmark", "Share", "More", "Close").forEach { iconButton(it).assertIsDisplayed().assertTouchTargetAtLeast48Dp() }
+        compose.onNodeWithContentDescription(SHEET_HANDLE).assertDoesNotExist()
         captureScreenRoboImage("screenshots/$screenshot.png")
-        // The Collections section's own button, further down the panel (none in the row above).
-        compose.onAllNodes(hasText("Add to collection") and hasClickAction()).onLast().performScrollTo()
-        assertEquals(1, labelledShown("Add to collection"))
     }
 
     @Test
     @Config(qualifiers = "w1280dp-h800dp-notnight-mdpi")
-    fun theTabletPanelKeepsTheLabelledButtons() = panelKeepsTheWords("place-actions-tablet-light")
+    fun theTabletPanelShowsEveryActionAndClose() = panel("place-actions-tablet-light")
 
     @Test
     @Config(qualifiers = "w1280dp-h800dp-night-mdpi")
-    fun theTabletPanelKeepsTheLabelledButtonsDark() = panelKeepsTheWords("place-actions-tablet-dark")
+    fun theTabletPanelDark() = panel("place-actions-tablet-dark")
 
     @Test
     @Config(qualifiers = "w1280dp-h800dp-notnight-mdpi")
-    fun thePanelsMoreHasTheRestByTheirWords() {
+    fun thePanelsMoreHasTheRest() {
         show()
-        inTheRow.forEach { compose.onNode(hasText(it) and hasClickAction()).performClick() }
-        assertEquals(inTheRow, tapped)
-        compose.onNode(hasText("More") and hasClickAction()).performClick()
-        listOf("Post", "Add to collection", "Share", "Open in Organic Maps", "Open in Google Maps (web)").forEach { label ->
-            compose.onNode(hasText(label) and hasClickAction() and hasAnyAncestor(isPopup())).assertIsDisplayed()
-        }
-        inTheRow.forEach { compose.onNode(hasText(it) and hasAnyAncestor(isPopup())).assertDoesNotExist() }
+        iconButton("More").performClick()
+        compose.onNode(hasText("Tag") and hasAnyAncestor(isPopup())).assertIsDisplayed()
         captureScreenRoboImage("screenshots/place-actions-more-tablet-light.png")
-        compose.onNode(hasText("Share") and hasAnyAncestor(isPopup())).performClick()
-        compose.onNode(hasText("Share") and hasAnyAncestor(isPopup())).assertDoesNotExist()
-        compose.onNode(hasText("More") and hasClickAction()).performClick()
-        compose.onNode(hasText("Open in Google Maps (web)") and hasAnyAncestor(isPopup())).performClick()
-        assertEquals(inTheRow + "Share", tapped)
-        assertEquals(listOf(google), opened)
     }
 
-    /** At the largest font the panel's buttons grow with their words and fewer fit before More. */
     @Test
     @Config(qualifiers = "w1280dp-h800dp-notnight-mdpi")
     fun theTabletPanelAtTheLargestFont() {
         RuntimeEnvironment.setFontScale(2f)
-        show()
-        compose.onNode(hasText("Directions") and hasClickAction()).assertIsDisplayed()
-        compose.onNode(hasText("More") and hasClickAction()).assertIsDisplayed()
-        // Bookmark, the place's own action, is the one that still fits; Start here goes under More.
-        assertEquals(1, labelledShown("Bookmark"))
-        assertEquals(0, labelledShown("Start here"))
-        (inTheRow + "More").forEach { label ->
-            val nodes = compose.onAllNodes(hasText(label) and hasClickAction())
-            nodes.fetchSemanticsNodes().indices.filter { nodes[it].isDisplayed() }.forEach {
-                val right = nodes[it].getUnclippedBoundsInRoot().right.value
-                assertTrue("$label ends at $right dp, outside the panel", right <= 412f - 8f)
-            }
-        }
-        captureScreenRoboImage("screenshots/place-actions-large-font-tablet-light.png")
+        panel("place-actions-large-font-tablet-light")
     }
 }

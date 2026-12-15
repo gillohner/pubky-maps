@@ -24,7 +24,7 @@ import to.pubky.maps.config.ServerDefaults
 import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.links.LinkProvider
 import to.pubky.maps.map.MapScreen
-import to.pubky.maps.place.PlaceCard
+import to.pubky.maps.place.PlacePageState
 import to.pubky.maps.place.PlaceRef
 import to.pubky.maps.place.PlaceSource
 
@@ -79,7 +79,7 @@ class LinkedPlaceScreenshotTest {
     private fun Linked(
         place: PlaceRef = zurichHb,
         provider: LinkProvider = LinkProvider.Google,
-    ) = PlaceholderMap { PlaceCard(place = place, provider = provider, onShare = {}, onClose = {}) }
+    ) = PlaceholderMap(placePage = placeSlot(PlacePageState(place, loading = emptySet()), fixedPlaceContext(provider = provider)))
 
     @Test
     fun linkedPlacePhoneLight() = capture("map-linked-place", Device.Phone, dark = false) { Linked() }

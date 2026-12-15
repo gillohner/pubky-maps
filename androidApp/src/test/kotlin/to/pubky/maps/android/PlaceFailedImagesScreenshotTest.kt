@@ -11,8 +11,8 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import to.pubky.maps.place.LocalRemoteImage
-import to.pubky.maps.place.SheetStop
 import to.pubky.maps.ui.PubkyMapsTheme
+import to.pubky.maps.ui.SheetStop
 
 /**
  * The rich place page when every image fails to load (as offline or with Synonym's hosts blocked):

@@ -37,7 +37,7 @@ import to.pubky.maps.tracks.Climb
 import to.pubky.maps.tracks.ElevationProfile
 import to.pubky.maps.tracks.OpenTrack
 import to.pubky.maps.tracks.Track
-import to.pubky.maps.tracks.TrackCard
+import to.pubky.maps.tracks.TrackPanel
 import to.pubky.maps.tracks.Waypoint
 import to.pubky.maps.ui.PubkyMapsTheme
 import kotlin.time.Duration.Companion.hours
@@ -65,7 +65,7 @@ class TrackCardTest {
     @Test
     fun directionsToStartCallsItsAction() {
         var taps = 0
-        compose.setContent { PubkyMapsTheme { TrackCard(hike, onClose = {}, onDirectionsToStart = { taps++ }) } }
+        compose.setContent { PubkyMapsTheme { TrackPanel(hike, onClose = {}, onDirectionsToStart = { taps++ }) } }
         compose.onNodeWithText("Directions to start").performClick()
         compose.waitForIdle()
         assertEquals(1, taps)
@@ -75,7 +75,7 @@ class TrackCardTest {
     fun shareCallsItsActionAndIsNamedForWhatTheFileHolds() {
         var taps = 0
         var shown by mutableStateOf(hike)
-        compose.setContent { PubkyMapsTheme { TrackCard(shown, onClose = {}, onShare = { taps++ }) } }
+        compose.setContent { PubkyMapsTheme { TrackPanel(shown, onClose = {}, onShare = { taps++ }) } }
         compose.onNodeWithContentDescription("Share track as GPX file").performClick()
         compose.waitForIdle()
         assertEquals(1, taps)
@@ -85,14 +85,14 @@ class TrackCardTest {
 
     @Test
     fun noShareWithoutAnActionForIt() {
-        compose.setContent { PubkyMapsTheme { TrackCard(hike, onClose = {}) } }
+        compose.setContent { PubkyMapsTheme { TrackPanel(hike, onClose = {}) } }
         compose.onAllNodesWithContentDescription("Share track as GPX file").assertCountEquals(0)
     }
 
     @Test
     fun talkBackReadsTheClimbInWords() {
         val climbing = hike.copy(track = hike.track.copy(climb = Climb(up = 468.0, down = 7.0)))
-        compose.setContent { PubkyMapsTheme { TrackCard(climbing, onClose = {}) } }
+        compose.setContent { PubkyMapsTheme { TrackPanel(climbing, onClose = {}) } }
         compose.onNodeWithContentDescription("Track, 4.8 km, 468 m up, 7 m down").assertExists()
         compose.onNodeWithText("Track · 4.8 km · ↑\u00A0468\u00A0m ↓\u00A07\u00A0m").assertExists()
     }
@@ -100,7 +100,7 @@ class TrackCardTest {
     @Test
     fun aRecordedTracksCardSaysWhenItStarted() {
         val recorded = hike.copy(track = hike.track.copy(duration = 1.hours, started = Instant.parse("2026-11-29T08:12:00Z")))
-        compose.setContent { PubkyMapsTheme { TrackCard(recorded, onClose = {}, zone = TimeZone.of("Europe/Zurich")) } }
+        compose.setContent { PubkyMapsTheme { TrackPanel(recorded, onClose = {}, zone = TimeZone.of("Europe/Zurich")) } }
         compose.onNodeWithText("29\u00A0Nov\u00A02026,\u00A009:12 · From\u00A0a\u00A0GPX\u00A0file").assertExists()
     }
 
@@ -112,7 +112,7 @@ class TrackCardTest {
                 title = "Waypoints",
                 openedAt = 1,
             )
-        compose.setContent { PubkyMapsTheme { TrackCard(waypoints, onClose = {}) } }
+        compose.setContent { PubkyMapsTheme { TrackPanel(waypoints, onClose = {}) } }
         compose.onAllNodesWithText("Directions to start").assertCountEquals(0)
     }
 
@@ -121,14 +121,14 @@ class TrackCardTest {
     @Test
     fun talkBackReadsTheProfilesLowestAndHighestHeight() {
         val climbing = hike.copy(track = hike.track.copy(climb = Climb(up = 468.0, down = 7.0), profile = profile))
-        compose.setContent { PubkyMapsTheme { TrackCard(climbing, onClose = {}) } }
+        compose.setContent { PubkyMapsTheme { TrackPanel(climbing, onClose = {}) } }
         compose.onNodeWithContentDescription("Elevation profile, lowest 408 m, highest 869 m").assertExists()
     }
 
     @Test
     fun aFlatTrackHasNoProfile() {
         val flat = hike.copy(track = hike.track.copy(climb = Climb(up = 0.4, down = 0.2), profile = profile))
-        compose.setContent { PubkyMapsTheme { TrackCard(flat, onClose = {}) } }
+        compose.setContent { PubkyMapsTheme { TrackPanel(flat, onClose = {}) } }
         compose.onAllNodesWithContentDescription("Elevation profile", substring = true).assertCountEquals(0)
         compose.onNodeWithText("Track · 4.8 km").assertExists()
     }
@@ -140,7 +140,7 @@ class TrackCardTest {
         compose.setContent {
             PubkyMapsTheme {
                 var mark by remember { mutableStateOf<Double?>(null) }
-                TrackCard(climbing, onClose = {}, profileMark = mark, onProfileMark = {
+                TrackPanel(climbing, onClose = {}, profileMark = mark, onProfileMark = {
                     marks += it
                     mark = it
                 })
@@ -172,7 +172,7 @@ class TrackCardTest {
     @Test
     fun noActionNoMark() {
         val climbing = hike.copy(track = hike.track.copy(climb = Climb(up = 468.0, down = 7.0), profile = profile))
-        compose.setContent { PubkyMapsTheme { TrackCard(climbing, onClose = {}) } }
+        compose.setContent { PubkyMapsTheme { TrackPanel(climbing, onClose = {}) } }
         val chart = compose.onNodeWithContentDescription("Elevation profile", substring = true)
         chart.performTouchInput { click(center) }
         chart.assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.StateDescription))
@@ -189,7 +189,7 @@ class TrackCardTest {
             view = LocalView.current
             PubkyMapsTheme {
                 var mark by remember { mutableStateOf<Double?>(null) }
-                TrackCard(climbing, onClose = {}, profileMark = mark, onProfileMark = {
+                TrackPanel(climbing, onClose = {}, profileMark = mark, onProfileMark = {
                     marks += it
                     mark = it
                 })

@@ -331,3 +331,43 @@ private fun providerName(provider: String): String =
         "wikidata" -> "Wikidata"
         else -> provider.replace('_', ' ').replaceFirstChar { it.uppercaseChar() }
     }
+
+/**
+ * The address, else the district and town, else the coordinates of a pinned place unless the title
+ * already is them (a view or a search has none).
+ */
+internal fun PlaceRef.detailLine(): String? {
+    (address ?: locality)?.let { return it }
+    if (!pinned) return null
+    val point = point ?: return null
+    val coordinates = "${formatCoordinate(point.lat)}, ${formatCoordinate(point.lon)}"
+    return coordinates.takeIf { it != title }
+}
+
+/** The provider's name as people know it. */
+val LinkProvider.title: String
+    get() =
+        when (this) {
+            // geo: links come from any map app.
+            LinkProvider.Geo -> "map"
+
+            LinkProvider.Google -> "Google Maps"
+
+            LinkProvider.Apple -> "Apple Maps"
+
+            LinkProvider.Waze -> "Waze"
+
+            LinkProvider.OpenStreetMap -> "OpenStreetMap"
+
+            LinkProvider.OsmAnd -> "OsmAnd"
+
+            LinkProvider.OrganicMaps -> "Organic Maps"
+
+            LinkProvider.CoMaps -> "CoMaps"
+
+            LinkProvider.Here -> "HERE WeGo"
+        }
+
+/** "a Google Maps", "an OsmAnd". */
+internal val LinkProvider.withArticle: String
+    get() = if (title.first().lowercaseChar() in "aeiou") "an $title" else "a $title"

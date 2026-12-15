@@ -15,6 +15,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
@@ -55,6 +56,7 @@ import to.pubky.maps.search.SearchActions
 import to.pubky.maps.search.SearchMode
 import to.pubky.maps.search.SearchState
 import to.pubky.maps.ui.PubkyMapsTheme
+import to.pubky.maps.ui.SHEET_HANDLE
 
 /**
  * The map's layers: a Layers button above my location opens a panel at the bottom whose switch turns
@@ -144,13 +146,14 @@ class MapLayersTest {
         openLayers()
         layerSwitch.assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Switch))
         compose.onNode(SemanticsMatcher.expectValue(SemanticsProperties.PaneTitle, "Map layers")).assertIsDisplayed()
-        compose.onNodeWithContentDescription("Close").assertIsDisplayed()
+        // Its handle closes it, for TalkBack too.
+        assertTrue(handleActions().contains("Close"))
         // As under a modal sheet, the map's controls behind the shade are out of TalkBack's reach.
         for (control in listOf("Settings", "Map layers", "Show my location")) {
             compose.onNodeWithContentDescription(control).assertDoesNotExist()
         }
         compose.onNodeWithText("Search").assertDoesNotExist()
-        compose.onNodeWithContentDescription("Close").performClick()
+        closeByTheHandle()
         compose.onNodeWithContentDescription("Show my location").assertIsDisplayed()
     }
 
@@ -166,10 +169,10 @@ class MapLayersTest {
     }
 
     @Test
-    fun closeBackAndATapOnTheShadedMapCloseThePanel() {
+    fun theHandleBackAndATapOnTheShadedMapCloseThePanel() {
         show()
         openLayers()
-        compose.onNodeWithContentDescription("Close").performClick()
+        closeByTheHandle()
         compose.onNodeWithText("Map layers").assertDoesNotExist()
         openLayers()
         compose.runOnUiThread { compose.activity.onBackPressedDispatcher.onBackPressed() }
@@ -296,5 +299,19 @@ class MapLayersTest {
         layerSwitch.assertIsDisplayed()
         compose.onNodeWithText("Try again").assertIsDisplayed()
         captureScreenRoboImage("screenshots/map-layers-unreachable-large-font-phone-light.png")
+    }
+
+    private fun handleActions(): List<String> =
+        compose
+            .onNodeWithContentDescription(SHEET_HANDLE)
+            .fetchSemanticsNode()
+            .config[SemanticsActions.CustomActions]
+            .map { it.label }
+
+    /** TalkBack's Close on the panel's handle; the panel slides out and leaves. */
+    private fun closeByTheHandle() {
+        val handle = compose.onNodeWithContentDescription(SHEET_HANDLE).fetchSemanticsNode()
+        compose.runOnIdle { handle.config[SemanticsActions.CustomActions].single { it.label == "Close" }.action() }
+        compose.waitForIdle()
     }
 }

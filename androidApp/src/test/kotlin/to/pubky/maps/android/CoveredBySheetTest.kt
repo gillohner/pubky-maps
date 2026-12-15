@@ -39,7 +39,6 @@ import to.pubky.maps.place.PlacePart
 import to.pubky.maps.place.PlaceRef
 import to.pubky.maps.place.PlaceSheet
 import to.pubky.maps.place.PlaceSource
-import to.pubky.maps.place.SheetStop
 import to.pubky.maps.search.SearchActions
 import to.pubky.maps.search.SearchMode
 import to.pubky.maps.search.SearchResult
@@ -47,6 +46,7 @@ import to.pubky.maps.search.SearchState
 import to.pubky.maps.search.SourceState
 import to.pubky.maps.status.ServicePart
 import to.pubky.maps.ui.PubkyMapsTheme
+import to.pubky.maps.ui.SheetStop
 
 /**
  * A phone's sheet raised over the map's notices under the search bar and the "Search this area" pill
@@ -151,7 +151,7 @@ class CoveredBySheetTest {
         page.value = slot(PlacePageState(place = cafe.place), SheetStop.Full)
         compose.waitForIdle()
         assertEquals("at the top", notices.map { false }, notices.map(::readByTalkBack))
-        page.value = slot(PlacePageState(place = cafe.place), SheetStop.Peek)
+        page.value = slot(PlacePageState(place = cafe.place), SheetStop.Lowest)
         compose.waitForIdle()
         assertEquals("lowered again", notices.map { true }, notices.map(::readByTalkBack))
     }
@@ -197,7 +197,7 @@ class CoveredBySheetTest {
         stop: SheetStop,
     ) = PlacePageSlot(
         full = stop == SheetStop.Full,
-        sheet = { maxHeight, inset -> PlaceSheet(page, context, actions, stop, {}, maxHeight, bottomInset = inset) },
+        sheet = { frame -> PlaceSheet(page, context, actions, stop, {}, frame) },
         panel = { modifier -> PlacePanel(page, context, actions, modifier) },
     )
 }

@@ -3,6 +3,7 @@ package to.pubky.maps.android
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.height
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -38,7 +39,6 @@ import to.pubky.maps.place.PlacePost
 import to.pubky.maps.place.PlaceRef
 import to.pubky.maps.place.PlaceSheet
 import to.pubky.maps.place.PlaceSource
-import to.pubky.maps.place.SheetStop
 import to.pubky.maps.search.PlaceKind
 import to.pubky.maps.search.SearchActions
 import to.pubky.maps.search.SearchMode
@@ -46,6 +46,8 @@ import to.pubky.maps.search.SearchResult
 import to.pubky.maps.search.SearchState
 import to.pubky.maps.search.SourceState
 import to.pubky.maps.ui.PubkyMapsTheme
+import to.pubky.maps.ui.SheetFrame
+import to.pubky.maps.ui.SheetStop
 
 /**
  * Both phone sheets settle by one rule wherever a finger lets go of them: a quick flick (400 dp/s)
@@ -184,8 +186,8 @@ class SheetFlingTest {
                         actions,
                         stop,
                         { stop = it },
-                        maxHeight = 800.dp,
-                        modifier = Modifier.align(Alignment.BottomCenter),
+                        frame = SheetFrame(topSpace = 0.dp, bottomInset = 0.dp),
+                        modifier = Modifier.align(Alignment.BottomCenter).height(800.dp),
                     )
                 }
             }

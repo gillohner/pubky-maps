@@ -28,10 +28,11 @@ import to.pubky.maps.links.OsmId
 import to.pubky.maps.links.OsmType
 import to.pubky.maps.map.MapScreen
 import to.pubky.maps.map.MapSearch
+import to.pubky.maps.map.PlacePageSlot
 import to.pubky.maps.map.StartSearch
 import to.pubky.maps.offline.OfflinePlace
-import to.pubky.maps.place.PlaceCard
 import to.pubky.maps.place.PlaceClock
+import to.pubky.maps.place.PlacePageState
 import to.pubky.maps.place.PlaceRef
 import to.pubky.maps.place.PlaceSource
 import to.pubky.maps.search.PlaceKind
@@ -210,7 +211,7 @@ class SearchScreenshotTest {
         now: PlaceClock? = null,
         userLocation: GeoPoint = here,
         start: SearchState? = null,
-        card: (@Composable () -> Unit)? = null,
+        placePage: PlacePageSlot? = null,
     ) {
         val dark = isSystemInDarkTheme()
         MapScreen(
@@ -223,7 +224,7 @@ class SearchScreenshotTest {
             onRetryMap = {},
             onMyLocation = {},
             onOpenSettings = {},
-            placeCard = card,
+            placePage = placePage,
             startSearch =
                 start?.let {
                     StartSearch(
@@ -281,9 +282,14 @@ class SearchScreenshotTest {
         query: String,
     ) {
         val picked = SearchResult(place)
-        Map(SearchState(mode = SearchMode.Selected, query = query, resultsQuery = query, results = listOf(picked), selected = picked)) {
-            PlaceCard(place = place, provider = null, onShare = {}, onClose = {}, distance = distanceText(here, place.point))
-        }
+        Map(
+            SearchState(mode = SearchMode.Selected, query = query, resultsQuery = query, results = listOf(picked), selected = picked),
+            placePage =
+                placeSlot(
+                    PlacePageState(place, loading = emptySet()),
+                    fixedPlaceContext(distance = distanceText(here, place.point)),
+                ),
+        )
     }
 
     // The route card's Choose start: its own page over the place page, the map's search bar idle under it.

@@ -31,6 +31,7 @@ import to.pubky.maps.place.PlacePageActions
 import to.pubky.maps.place.PlacePageContext
 import to.pubky.maps.place.PlacePageState
 import to.pubky.maps.place.PlacePanel
+import to.pubky.maps.place.PlacePhoto
 import to.pubky.maps.place.PlaceRef
 import to.pubky.maps.place.PlaceSocial
 import to.pubky.maps.place.PlaceSource
@@ -61,6 +62,8 @@ class AddPhotoTileLargeFontTest {
                     source = PlaceSource.Map,
                 ),
             social = PlaceSocial(emptyList(), emptyList(), 0, 0),
+            // A photo, so the Photos section shows with its Add photo tile (a place with none has the Add row).
+            photos = listOf(PlacePhoto("anna", "https://example.org/a.jpg", "https://example.org/a-small.jpg")),
             loading = emptySet(),
         )
 

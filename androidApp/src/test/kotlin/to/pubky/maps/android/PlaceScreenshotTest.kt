@@ -59,7 +59,6 @@ import to.pubky.maps.place.PlaceSource
 import to.pubky.maps.place.PlaceTag
 import to.pubky.maps.place.RemoteImageContent
 import to.pubky.maps.place.RouteStartChoice
-import to.pubky.maps.place.SheetStop
 import to.pubky.maps.routing.Directions
 import to.pubky.maps.routing.DirectionsUi
 import to.pubky.maps.routing.NoLocationReason
@@ -71,6 +70,7 @@ import to.pubky.maps.routing.RouteStep
 import to.pubky.maps.routing.TravelMode
 import to.pubky.maps.routing.Turn
 import to.pubky.maps.tracks.Waypoint
+import to.pubky.maps.ui.SheetStop
 
 /**
  * Screenshots of the place page (phone 412x915 dp, tablet 1280x800 dp, light and dark): a place with
@@ -440,8 +440,8 @@ class PlaceScreenshotTest {
             placePage =
                 PlacePageSlot(
                     full = stop == SheetStop.Full,
-                    sheet = { maxHeight, inset ->
-                        PlaceSheet(page, context, actions, stop, {}, maxHeight, bottomInset = inset)
+                    sheet = { frame ->
+                        PlaceSheet(page, context, actions, stop, {}, frame)
                     },
                     panel = { modifier -> PlacePanel(page, context, actions, modifier) },
                 ),
@@ -480,11 +480,11 @@ class PlaceScreenshotTest {
     fun noPhotoPhoneLight() = capture("place-no-photo", Device.Phone, dark = false, imagesFail = true) { Page(rich) }
 
     @Test
-    fun richPeekPhoneLight() = capture("place-rich-peek", Device.Phone, dark = false) { Page(rich, SheetStop.Peek) }
+    fun richPeekPhoneLight() = capture("place-rich-peek", Device.Phone, dark = false) { Page(rich, SheetStop.Lowest) }
 
     @Test
     fun richPeekLargeFontPhoneLight() =
-        capture("place-rich-peek", Device.Phone, dark = false, largeFont = true) { Page(rich, SheetStop.Peek) }
+        capture("place-rich-peek", Device.Phone, dark = false, largeFont = true) { Page(rich, SheetStop.Lowest) }
 
     @Test
     fun richFullLargeFontSplitPhoneLight() =
@@ -574,7 +574,7 @@ class PlaceScreenshotTest {
     @Test
     fun directionsPeekLargeFontPhoneLight() =
         capture("place-directions-peek", Device.Phone, dark = false, largeFont = true) {
-            Page(rich, SheetStop.Peek, directionsTo(foundRoute, TravelMode.Bike))
+            Page(rich, SheetStop.Lowest, directionsTo(foundRoute, TravelMode.Bike))
         }
 
     @Test
@@ -593,13 +593,13 @@ class PlaceScreenshotTest {
     @Test
     fun directionsStepsPeekPhoneLight() =
         capture("place-directions-steps-peek", Device.Phone, dark = false) {
-            Page(rich, SheetStop.Peek, directionsTo(foundRoute, stepsShown = true))
+            Page(rich, SheetStop.Lowest, directionsTo(foundRoute, stepsShown = true))
         }
 
     @Test
     fun directionsStepsPeekPhoneDark() =
         capture("place-directions-steps-peek", Device.Phone, dark = true) {
-            Page(rich, SheetStop.Peek, directionsTo(foundRoute, stepsShown = true))
+            Page(rich, SheetStop.Lowest, directionsTo(foundRoute, stepsShown = true))
         }
 
     @Test
@@ -614,13 +614,13 @@ class PlaceScreenshotTest {
     @Test
     fun directionsStepTappedPhoneLight() =
         capture("place-directions-step-tapped", Device.Phone, dark = false) {
-            Page(rich, SheetStop.Peek, directionsTo(foundRoute, stepsShown = true, shownStep = 1))
+            Page(rich, SheetStop.Lowest, directionsTo(foundRoute, stepsShown = true, shownStep = 1))
         }
 
     @Test
     fun directionsStepTappedPhoneDark() =
         capture("place-directions-step-tapped", Device.Phone, dark = true) {
-            Page(rich, SheetStop.Peek, directionsTo(foundRoute, stepsShown = true, shownStep = 1))
+            Page(rich, SheetStop.Lowest, directionsTo(foundRoute, stepsShown = true, shownStep = 1))
         }
 
     @Test
@@ -639,13 +639,13 @@ class PlaceScreenshotTest {
     @Test
     fun directionsBackArrivePhoneLight() =
         capture("place-directions-back-arrive", Device.Phone, dark = false) {
-            Page(rich, SheetStop.Peek, directionsTo(foundRoute, TravelMode.Walk, stepsShown = true, shownStep = 8, reversed = true))
+            Page(rich, SheetStop.Lowest, directionsTo(foundRoute, TravelMode.Walk, stepsShown = true, shownStep = 8, reversed = true))
         }
 
     @Test
     fun directionsBackArrivePhoneDark() =
         capture("place-directions-back-arrive", Device.Phone, dark = true) {
-            Page(rich, SheetStop.Peek, directionsTo(foundRoute, TravelMode.Walk, stepsShown = true, shownStep = 8, reversed = true))
+            Page(rich, SheetStop.Lowest, directionsTo(foundRoute, TravelMode.Walk, stepsShown = true, shownStep = 8, reversed = true))
         }
 
     @Test
@@ -687,7 +687,7 @@ class PlaceScreenshotTest {
     @Test
     fun directionsFromStartLargeFontPhoneLight() =
         capture("place-directions-from-start", Device.Phone, dark = false, largeFont = true) {
-            Page(rich, SheetStop.Peek, directionsTo(foundRoute, TravelMode.Walk, reversed = true, from = hotel))
+            Page(rich, SheetStop.Lowest, directionsTo(foundRoute, TravelMode.Walk, reversed = true, from = hotel))
         }
 
     @Test
@@ -840,10 +840,10 @@ class PlaceScreenshotTest {
         }
 
     @Test
-    fun droppedPinPhoneLight() = capture("place-dropped-pin", Device.Phone, dark = false) { Page(droppedPinPage, SheetStop.Peek) }
+    fun droppedPinPhoneLight() = capture("place-dropped-pin", Device.Phone, dark = false) { Page(droppedPinPage, SheetStop.Lowest) }
 
     @Test
-    fun droppedPinPhoneDark() = capture("place-dropped-pin", Device.Phone, dark = true) { Page(droppedPinPage, SheetStop.Peek) }
+    fun droppedPinPhoneDark() = capture("place-dropped-pin", Device.Phone, dark = true) { Page(droppedPinPage, SheetStop.Lowest) }
 
     @Test
     fun droppedPinTabletLight() = capture("place-dropped-pin", Device.Tablet, dark = false) { Page(droppedPinPage) }
@@ -854,11 +854,11 @@ class PlaceScreenshotTest {
     /** A dropped pin chosen as the start: "Starting here", and what that does. */
     @Test
     fun droppedPinStartPhoneLight() =
-        capture("place-dropped-pin-start", Device.Phone, dark = false) { Page(droppedPinPage, SheetStop.Peek, chosenStart) }
+        capture("place-dropped-pin-start", Device.Phone, dark = false) { Page(droppedPinPage, SheetStop.Lowest, chosenStart) }
 
     @Test
     fun droppedPinStartPhoneDark() =
-        capture("place-dropped-pin-start", Device.Phone, dark = true) { Page(droppedPinPage, SheetStop.Peek, chosenStart) }
+        capture("place-dropped-pin-start", Device.Phone, dark = true) { Page(droppedPinPage, SheetStop.Lowest, chosenStart) }
 
     @Test
     fun droppedPinStartTabletLight() =

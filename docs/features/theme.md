@@ -65,8 +65,8 @@ read on any map style, and the same thing has the same colour everywhere.
 | Level | Light | Dark | Use |
 | --- | --- | --- | --- |
 | Page | `surface`, no shadow | `surface` | Full pages |
-| Over the map (`MapSurfaces.control`) | `surfaceContainerLowest`, 3 dp shadow | `surfaceContainerHigh`, 1 dp `outlineVariant` edge | The search bar, round buttons, floating cards (a place's card, the guidance bar, the area picker's card, a track's card) |
-| Sheet and side panel (`MapSurfaces.sheet`) | `surfaceContainerLow`, 3 dp shadow | `surfaceContainerLow`; the side panel has the edge | The place and results sheets, the search and place panels of a wide screen |
+| Over the map (`MapSurfaces.control`) | `surfaceContainerLowest`, 3 dp shadow | `surfaceContainerHigh`, 1 dp `outlineVariant` edge | The search bar, round buttons, floating cards (the guidance bar, the area picker's card) |
+| Sheet and side panel (`MapSurfaces.sheet`) | `surfaceContainerLow`, 3 dp shadow | `surfaceContainerLow`; the side panel has the edge | The place, track and results sheets, the Layers, Map data and offline sheets, the search, place and track panels of a wide screen |
 | Notice (`MapSurfaces.notice`) | `surfaceContainerHighest` | the same, with the edge | The lines that say what is missing |
 | Skeleton (`MapSurfaces.skeleton`) | `outlineVariant` | the same | The bars that stand in for what still loads |
 | Selected | `secondaryContainer` | the same | Picked chips, rows, mode tabs |

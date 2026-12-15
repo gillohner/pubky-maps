@@ -19,9 +19,9 @@ import to.pubky.maps.place.PlacePageActions
 import to.pubky.maps.place.PlacePageState
 import to.pubky.maps.place.PlaceRef
 import to.pubky.maps.place.PlaceSource
-import to.pubky.maps.place.SheetStop
 import to.pubky.maps.place.StopBoard
 import to.pubky.maps.place.TransitStop
+import to.pubky.maps.ui.SheetStop
 
 /**
  * Screenshots of a public transport stop's page with its next departures (the page's clock is

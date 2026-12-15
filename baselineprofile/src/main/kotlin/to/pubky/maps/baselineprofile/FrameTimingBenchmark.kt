@@ -13,7 +13,6 @@ import androidx.test.uiautomator.Until
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
-import java.util.regex.Pattern
 
 /**
  * Frame timing of the app's main paths, one test per path, on the shrunk build people install
@@ -72,15 +71,17 @@ class FrameTimingBenchmark {
             }
         }
 
-    /** A place opened from its link, its sheet dragged to each stop, then closed. */
+    /** A place opened from its link, its sheet dragged to each stop, then closed by a drag down. */
     @Test
     fun placeSheet() =
         measure(Servers.PLACES) {
             openPlaceLink()
-            // The sheet opens at half: down to the lowest stop, up to half and to the top, back down.
+            // The sheet opens at half: down to the lowest stop, up to half and to the top, back down to
+            // half and the lowest stop, then a flick down from there closes the place.
             for (up in listOf(false, true, true, false, false)) dragSheet(PLACE_HANDLE, up)
-            tapLabel("Close", "no Close on the place sheet")
-            waitFor(MY_LOCATION, "Close did not return to the map")
+            flickSheetDown(PLACE_HANDLE)
+            check(device.wait(Until.gone(PLACE_HANDLE), WAIT_MS)) { "a flick down from the lowest stop did not close the place" }
+            waitFor(MY_LOCATION, "closing the place did not return to the map")
         }
 
     /** Search opened, a word typed, its results shown on the map, their sheet dragged, back. */
@@ -109,6 +110,8 @@ class FrameTimingBenchmark {
             tapLabel("Steps", "no Steps under the route", LONG_WAIT_MS)
             waitForLabel(FIRST_STEP, "the route's steps did not open")
             tapLabel("Hide steps", "no Hide steps")
+            // The page is shorter without the steps: the sheet moves to its new top, then rests.
+            settle(MODE_SETTLE_MS)
             tapLabel("Start", "no Start on the route")
             waitForLabel("End", "the guidance did not start", LONG_WAIT_MS)
             // scripts/ci/frame-timing.sh moves the GPS along the route meanwhile.
@@ -227,9 +230,18 @@ class FrameTimingBenchmark {
         up: Boolean,
     ) {
         val at = waitFor(handle, "the sheet has no handle").visibleCenter
-        val by = device.displayHeight / 3
+        // Two sevenths of the screen: past half way to the next stop from each stop of a place's sheet,
+        // and from half not so far down that the nearest stop would be the closed one.
+        val by = device.displayHeight * 2 / 7
         val to = (at.y + if (up) -by else by).coerceIn(device.displayHeight / 10, device.displayHeight * 19 / 20)
         device.swipe(at.x, at.y, at.x, to, SWIPE_STEPS)
+        settle(SWIPE_SETTLE_MS)
+    }
+
+    /** A quick flick from the sheet's [handle] to the screen's bottom edge: faster than the sheet's 400 dp/s. */
+    private fun MacrobenchmarkScope.flickSheetDown(handle: BySelector) {
+        val at = waitFor(handle, "the sheet has no handle").visibleCenter
+        device.swipe(at.x, at.y, at.x, device.displayHeight - 1, FLICK_STEPS)
         settle(SWIPE_SETTLE_MS)
     }
 
@@ -325,7 +337,7 @@ class FrameTimingBenchmark {
 
         val MY_LOCATION: BySelector = By.desc("Show my location")
         val SETTINGS: BySelector = By.descStartsWith("Settings")
-        val PLACE_HANDLE: BySelector = By.desc(Pattern.compile("Show (more|less) of the place"))
+        val PLACE_HANDLE: BySelector = By.desc("Drag handle")
         val RESULTS_HANDLE: BySelector = By.descStartsWith("Results list")
 
         val LOCATION_PERMISSIONS =
@@ -342,6 +354,9 @@ class FrameTimingBenchmark {
 
         /** 5 ms a step: a swipe of a fifth of a second, fast enough to be a fling. */
         const val SWIPE_STEPS = 40
+
+        /** About 50 ms (UiDevice moves 5 ms a step): a flick, where [SWIPE_STEPS] is a drag let go of. */
+        const val FLICK_STEPS = 10
 
         const val LONG_WAIT_MS = 40_000L
         const val START_SETTLE_MS = 2_000L

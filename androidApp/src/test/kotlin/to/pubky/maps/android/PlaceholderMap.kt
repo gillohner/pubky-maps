@@ -11,6 +11,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import to.pubky.maps.config.ServerDefaults
 import to.pubky.maps.map.MapScreen
+import to.pubky.maps.map.PlacePageSlot
 
 /**
  * The colour standing in for the map in screenshots, the land of the default styles: light near
@@ -19,9 +20,12 @@ import to.pubky.maps.map.MapScreen
  */
 internal fun placeholderMapColor(dark: Boolean): Color = if (dark) Color(0xFF0C0C0C) else Color(0xFFF2EFE9)
 
-/** The map with [card] over a flat placeholder where MapLibre would draw. */
+/** The map with [placePage] or [track] over a flat placeholder where MapLibre would draw. */
 @Composable
-internal fun PlaceholderMap(card: (@Composable () -> Unit)?) {
+internal fun PlaceholderMap(
+    placePage: PlacePageSlot? = null,
+    track: PlacePageSlot? = null,
+) {
     val dark = isSystemInDarkTheme()
     MapScreen(
         attribution =
@@ -33,7 +37,8 @@ internal fun PlaceholderMap(card: (@Composable () -> Unit)?) {
         onRetryMap = {},
         onMyLocation = {},
         onOpenSettings = {},
-        placeCard = card,
+        placePage = placePage,
+        track = track,
     ) {
         Box(
             modifier = Modifier.fillMaxSize().background(placeholderMapColor(dark)),

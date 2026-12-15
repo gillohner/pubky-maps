@@ -338,7 +338,14 @@ xy=$(wait_for "Fixture Bakery" 5) || fail "no offline result to open"
 # hours below are the page's.
 tap_to "$xy" "Fixture Bakery" "+41 44 000 00 00" 20 > /dev/null ||
     fail "the offline place page does not show the phone number kept for the area"
-wait_for "Open 24 hours" 5 > /dev/null || fail "the offline place page does not show the opening hours kept for the area"
+# The page says them on its one line under the name, after what the place is ("Bakery · Open 24 hours").
+hours=""
+for _ in 1 2 3; do
+    dump=$(dump_ui "offline-place-hours") || exit 1
+    if grep -qE 'text="[^"]*Open 24 hours"' "$dump"; then hours=1; break; fi
+    sleep 2
+done
+[ -n "$hours" ] || fail "the offline place page does not show the opening hours kept for the area"
 screenshot offline-place-details
 check_alive "offline place page with kept details"
 open_at "$zurich"

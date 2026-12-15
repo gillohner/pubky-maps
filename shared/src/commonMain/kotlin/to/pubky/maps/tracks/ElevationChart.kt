@@ -62,7 +62,7 @@ internal fun ElevationChart(
 ) {
     val line = if (isAppDark) MapColors.TrackProfileDark else MapColors.Track
     val edge = MaterialTheme.colorScheme.outlineVariant
-    val card = MapSurfaces.control
+    val sheet = MapSurfaces.sheet
     val spoken = profileDescription(profile)
     val markAt = mark?.coerceIn(0.0, 1.0)
     val markHeight = markAt?.let { heightAt(profile.heights, it) }
@@ -143,12 +143,12 @@ internal fun ElevationChart(
                 Text(
                     markLabel(markAt * length, markHeight),
                     style = MaterialTheme.typography.labelMedium,
-                    // On the card's colour, so the line under it does not cross the words.
+                    // On the sheet's colour, so the line under it does not cross the words.
                     modifier =
                         Modifier
                             .align(if (markAt < 0.5) Alignment.TopEnd else Alignment.TopStart)
                             .padding(horizontal = Space.xs, vertical = 2.dp)
-                            .background(card.copy(alpha = 0.85f), MaterialTheme.shapes.extraSmall)
+                            .background(sheet.copy(alpha = 0.85f), MaterialTheme.shapes.extraSmall)
                             .padding(horizontal = Space.xs),
                 )
             }
@@ -174,7 +174,7 @@ internal fun ElevationChart(
 /**
  * Hands [onMark] how far along the chart's width a finger is, from the moment it touches until it
  * lifts, wherever it moves: a tap marks one point, a drag runs the mark along the track. The touch is
- * the chart's, so a drag across it does not reach what is under the card.
+ * the chart's, so a drag across it does not reach what is under the sheet.
  */
 private suspend fun PointerInputScope.markOnTouch(onMark: (Double) -> Unit) {
     awaitEachGesture {

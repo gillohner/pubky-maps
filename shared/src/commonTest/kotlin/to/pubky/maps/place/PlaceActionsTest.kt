@@ -9,38 +9,6 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 
 class PlaceActionsTest {
-    @Test
-    fun allShowWhenTheyFitElseMoreTakesTheLastSlot() {
-        assertEquals(8, iconActionsShown(count = 8, slots = 8))
-        assertEquals(4, iconActionsShown(count = 4, slots = 8))
-        assertEquals(6, iconActionsShown(count = 8, slots = 7))
-        assertEquals(0, iconActionsShown(count = 3, slots = 1))
-        assertEquals(0, iconActionsShown(count = 3, slots = 0))
-    }
-
-    @Test
-    fun buttonsFlowIntoLinesAndAWideOneHasItsOwn() {
-        assertEquals(listOf(0..1, 2..3), flowLines(listOf(140, 140, 120, 80), maxWidth = 300, gap = 8))
-        // 140 + 8 + 152 is exactly 300: still one line.
-        assertEquals(listOf(0..1), flowLines(listOf(140, 152), maxWidth = 300, gap = 8))
-        assertEquals(listOf(0..0, 1..1, 2..2), flowLines(listOf(100, 400, 100), maxWidth = 300, gap = 8))
-        assertEquals(emptyList(), flowLines(emptyList(), maxWidth = 300, gap = 8))
-    }
-
-    @Test
-    fun theLabelledActionsThatFitInTwoLinesShowWithMoreForTheRest() {
-        // The panel's eight at the normal font, in a 368 dp row: Directions, Bookmark / Start here, Tag, More.
-        val eight = listOf(141, 125, 140, 85, 90, 175, 100, 105)
-        assertEquals(4, labelledActionsShown(eight, more = 100, maxWidth = 368, gap = 8))
-        // All that fit show, without More.
-        assertEquals(3, labelledActionsShown(listOf(141, 140, 125), more = 100, maxWidth = 368, gap = 8))
-        assertEquals(8, labelledActionsShown(eight, more = 100, maxWidth = 1000, gap = 8))
-        // More takes the place of the last one that would have fit.
-        assertEquals(3, labelledActionsShown(listOf(180, 180, 180, 180, 180), more = 180, maxWidth = 368, gap = 8))
-        // Too narrow for any but More.
-        assertEquals(0, labelledActionsShown(listOf(400, 400, 400), more = 100, maxWidth = 368, gap = 8, lines = 1))
-    }
-
     private val google = OpenInAction(OpenInApp.GoogleMaps, "Google Maps", "https://www.google.com/maps", null, inBrowser = true)
     private val tapped = mutableListOf<String>()
 
@@ -117,5 +85,36 @@ class PlaceActionsTest {
         assertEquals(listOf("Directions", "Start here", "Share", "Open in"), row.map { it.label })
         assertEquals(ActionLook.Tonal, row[2].look)
         assertEquals(ActionLook.Outlined, row[2].iconLook)
+    }
+
+    @Test
+    fun theLowestStopHasDirectionsAndBookmarkAndTheRestComesWithShareAndMore() {
+        val bar = placeActionBar(actions(writes(OwnPlace.None)))
+        assertEquals(listOf("Directions", "Bookmark"), bar.primary.map { it.label })
+        assertEquals("Share", bar.share?.label)
+        assertEquals(listOf("Start here", "Tag", "Post", "Add to collection", "Open in"), bar.more.map { it.label })
+    }
+
+    @Test
+    fun signedOutTheLowestStopHasDirectionsAlone() {
+        val bar = placeActionBar(actions(writes = null))
+        assertEquals(listOf("Directions"), bar.primary.map { it.label })
+        assertEquals("Share", bar.share?.label)
+        assertEquals(listOf("Start here", "Open in"), bar.more.map { it.label })
+    }
+
+    @Test
+    fun withNeitherDirectionsNorBookmarkShareComesFirst() {
+        val bar = placeActionBar(actions(writes = null).copy(onDirections = null, routeStart = null))
+        assertEquals(listOf("Share"), bar.primary.map { it.label })
+        assertEquals(null, bar.share)
+        assertEquals(listOf("Open in"), bar.more.map { it.label })
+    }
+
+    @Test
+    fun aBookmarkedPlaceKeepsItsBookmarkAtTheLowestStop() {
+        val bookmarked = OwnPlace.None.copy(saved = listOf(SavedEntry("osm:node/1", Kept.Private, "Café")))
+        val bar = placeActionBar(actions(writes(bookmarked)))
+        assertEquals(listOf("Directions", "Bookmarked"), bar.primary.map { it.label })
     }
 }

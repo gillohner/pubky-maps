@@ -174,7 +174,7 @@ a captive portal) counts as a connection; a server that does not answer is a mis
 | --- | --- |
 | You move the map with your fingers for 250 ms or longer (a pan, zoom or turn) | Layers, My location, the zoom buttons and the notices under the search bar fade out. They fade back 400 ms after the map rests. The search bar, the credits and the compass stay. A move the app makes (a search's results, My location) fades nothing |
 | You tap the map where there is no place, with nothing open on it | The search bar slides up and away, and the buttons and notices fade: the map, the credits and "The map could not load" stay. Another tap on the map or Back brings the controls back. Anything that opens over the map brings them back too |
-| A results or place sheet is at its lowest or half height | The buttons and the credits ride on the sheet's top edge, 12 dp over it |
+| A results, place or track sheet is under its top stop | The buttons and the credits ride on the sheet's top edge, 12 dp over it |
 | The sheet rises over half | They fade over the 64 dp before their top would reach under the search bar, and are left out from there up |
 | Guidance | The banner takes the search bar's place; nothing fades while you move the map |
 | Area picker | Only the picker's bar and card, and the credits under the card |
@@ -187,8 +187,10 @@ faded, it is not drawn, so a touch there moves the map.
 
 The controls fade with the effects springs of [Look and motion](theme.md#motion) (out quickly, in
 with `Motion.effects()`), the search bar slides with `Motion.spatial()`, and a changed icon (My
-location starting to follow) cross-fades and grows from 80 %. The Layers and Map data panels slide
-up from the bottom edge while their shade fades in.
+location starting to follow) cross-fades and grows from 80 %. The Layers and Map data panels are
+sheets of one height (`ui/MapSheet.kt`): they rise from the bottom edge with the sheet spring while
+their 32 % shade fades in with them, at most 640 dp wide and centred. A drag down, a tap on the
+shade, Back or TalkBack's Close on their handle slides them out; they have no Close button.
 
 Every move the app makes with the camera has its animation (`map/CameraMoves.kt`):
 
@@ -205,9 +207,9 @@ end state on their first frame.
 
 ## Layers
 
-The **Layers** button sits above My location wherever My location does not ride on a results or
-place sheet: on the map alone, with a place card, or beside a tablet's panel. It opens a panel at
-the bottom with two switches, **Offline mode** ([Offline maps](offline.md#offline-mode)) and
+The **Layers** button sits above My location wherever My location does not ride on a results,
+place or track sheet: on the map alone, or beside a wide screen's panel. It opens a sheet of one
+height at the bottom with two switches, **Offline mode** ([Offline maps](offline.md#offline-mode)) and
 **Street-level photos**. See
 [Street-level photos](street-level-photos.md#map-layer).
 

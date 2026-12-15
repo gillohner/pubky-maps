@@ -100,8 +100,6 @@ import to.pubky.maps.offline.regions.rememberRegionQuestions
 import to.pubky.maps.offline.wholeAreaBounds
 import to.pubky.maps.osm.NoteTarget
 import to.pubky.maps.place.OpenInApps
-import to.pubky.maps.place.OpeningLinkCard
-import to.pubky.maps.place.PlaceCard
 import to.pubky.maps.place.PlaceClock
 import to.pubky.maps.place.PlacePageActions
 import to.pubky.maps.place.PlacePageContext
@@ -114,7 +112,6 @@ import to.pubky.maps.place.PlaceServices
 import to.pubky.maps.place.PlaceSheet
 import to.pubky.maps.place.PlaceSource
 import to.pubky.maps.place.PlaceWriteActions
-import to.pubky.maps.place.SheetStop
 import to.pubky.maps.place.StreetPhotoLayerState
 import to.pubky.maps.place.TransitStop
 import to.pubky.maps.place.inTransportApiArea
@@ -141,14 +138,18 @@ import to.pubky.maps.settings.TypedPostsGrant
 import to.pubky.maps.status.ServicePart
 import to.pubky.maps.tracks.OpenTrack
 import to.pubky.maps.tracks.SharedFile
-import to.pubky.maps.tracks.TrackCard
+import to.pubky.maps.tracks.TrackPanel
+import to.pubky.maps.tracks.TrackSheet
 import to.pubky.maps.typed.TypedPlaceUi
 import to.pubky.maps.typed.TypedServices
 import to.pubky.maps.typed.typedPlaceUi
 import to.pubky.maps.ui.Motion
+import to.pubky.maps.ui.SheetStop
+import to.pubky.maps.ui.SidePanelMinWidth
 import to.pubky.maps.ui.SystemBack
 import to.pubky.maps.ui.isAppDark
 import to.pubky.maps.ui.rememberSafeLinkOpener
+import to.pubky.maps.ui.sidePanelWidth
 import to.pubky.maps.update.AvailableUpdate
 import to.pubky.maps.update.UpdatePrompt
 import to.pubky.maps.update.makeRoom
@@ -297,6 +298,10 @@ fun MapRoute(
     var tapped by rememberSaveable(stateSaver = PlaceRefSaver) { mutableStateOf<PlaceRef?>(null) }
     // Only a place is pinned: a map view or a search near a point only moves the camera.
     val pinnedPoint by rememberUpdatedState(linkedPlace.place?.takeIf { it.pinned }?.point ?: tapped?.point)
+    // The point whose pin has grown in: kept while the map is away (another page, a turned phone), so
+    // the pin of a place still open stands at its size when the map comes back; forgotten with the pin.
+    var grownPin by rememberSaveable { mutableStateOf<String?>(null) }
+    LaunchedEffect(pinnedPoint == null) { if (pinnedPoint == null) grownPin = null }
     val layerState =
         places
             ?.layer
@@ -434,7 +439,7 @@ fun MapRoute(
                     onSelect = { entry -> openTapped(entry.toPlaceRef()) },
                 )
             }
-            pinnedPoint?.let { PlacePin(it) }
+            pinnedPoint?.let { point -> PlacePin(point, grown = grownPin == point.pinKey(), onGrown = { grownPin = point.pinKey() }) }
             // Above the place's pin: the route's last step (its first, swapped) is at the place.
             markedStep?.let { RouteStepMark(it) }
             searchPins?.let { pins ->
@@ -574,7 +579,7 @@ fun MapRoute(
             selected != null -> ShownPlace(selected.place, SheetStop.Half, search.controller::closeCard)
             linkedPlace.opening -> null
             place != null && !place.viewOnly -> ShownPlace(place, SheetStop.Half, onClosePlace, linkedPlace.provider)
-            tapped != null -> tapped?.let { ShownPlace(it, SheetStop.Peek, onClose = { tapped = null }) }
+            tapped != null -> tapped?.let { ShownPlace(it, SheetStop.Lowest, onClose = { tapped = null }) }
             else -> null
         }
     var movedSinceShown by remember(shown?.place?.uri) { mutableStateOf(false) }
@@ -812,6 +817,7 @@ fun MapRoute(
                 onOpenStreetPhoto,
                 typedPosts,
                 typedPostsGrant,
+                opening = linkedPlace.opening,
             ) {
                 sheetMoved = true
             }
@@ -957,7 +963,11 @@ fun MapRoute(
                 mapTaken = mapTaken,
             )
         }
-    SystemBack(enabled = trackCard != null) { onCloseTrack() }
+    // The track's sheet, at the stop it rests at (per opening), and whether it is on the screen: Back
+    // slides it out first, and the track closes once it is off.
+    var trackStop by rememberSaveable(trackCard?.openedAt) { mutableStateOf(SheetStop.Lowest) }
+    var trackSheetShown by remember { mutableStateOf(false) }
+    SystemBack(enabled = trackCard != null) { if (trackSheetShown) trackStop = SheetStop.Hidden else onCloseTrack() }
     // A place, a search or directions over the track take its mark away with its card.
     val trackCardShown = trackCard != null
     LaunchedEffect(trackCardShown) { trackMark = keptTrackMark(trackMark, trackCardShown) }
@@ -1040,60 +1050,47 @@ fun MapRoute(
                     onOfflineModeChange = onOfflineModeChange,
                 )
             },
-        placeCard =
-            when {
-                placePage != null -> {
-                    null
-                }
-
-                selected != null -> {
-                    {
-                        PlaceCard(
-                            place = selected.place,
-                            provider = null,
-                            onShare = onSharePlace?.let { share -> { share(selected.place) } },
-                            onClose = search.controller::closeCard,
-                            distance = distanceText(mapSearch?.userLocation, selected.place.point),
-                        )
-                    }
-                }
-
-                linkedPlace.opening -> {
-                    { OpeningLinkCard() }
-                }
-
-                place != null && !place.viewOnly -> {
-                    {
-                        PlaceCard(
-                            place = place,
-                            provider = linkedPlace.provider,
-                            onShare = onSharePlace?.let { share -> { share(place) } },
-                            onClose = onClosePlace,
-                        )
-                    }
-                }
-
-                trackCard != null -> {
-                    {
-                        // A card of its own per opening, so its placing tells the fit that the card
+        track =
+            trackCard?.takeIf { placePage == null }?.let { open ->
+                val toStart = trackStartDirections(open, startDirections, ::openTapped)
+                val mark = trackMark?.takeIf { it.openedAt == open.openedAt }?.fraction
+                val onMark = { at: Double -> trackMark = TrackMarkAt(open.openedAt, at) }
+                PlacePageSlot(
+                    full = false,
+                    sheet = { frame ->
+                        DisposableEffect(Unit) {
+                            trackSheetShown = true
+                            onDispose { trackSheetShown = false }
+                        }
+                        // A sheet of its own per opening, so its placing tells the fit that the cover
                         // measured is this track's.
-                        key(trackCard.openedAt) {
-                            TrackCard(
-                                trackCard,
-                                onClose = onCloseTrack,
+                        key(open.openedAt) {
+                            TrackSheet(
+                                open,
+                                stop = trackStop,
+                                onStopChange = { trackStop = it },
+                                onClosed = onCloseTrack,
+                                frame = frame,
+                                sheetModifier = Modifier.onPlaced { trackCardPlacedFor = open.openedAt },
                                 onShare = onShareTrack,
-                                onDirectionsToStart = trackStartDirections(trackCard, startDirections, ::openTapped),
-                                profileMark = trackMark?.takeIf { it.openedAt == trackCard.openedAt }?.fraction,
-                                onProfileMark = { trackMark = TrackMarkAt(trackCard.openedAt, it) },
-                                modifier = Modifier.onPlaced { trackCardPlacedFor = trackCard.openedAt },
+                                onDirectionsToStart = toStart,
+                                profileMark = mark,
+                                onProfileMark = onMark,
                             )
                         }
-                    }
-                }
-
-                else -> {
-                    null
-                }
+                    },
+                    panel = { modifier ->
+                        TrackPanel(
+                            open,
+                            onClose = onCloseTrack,
+                            modifier = modifier.onPlaced { trackCardPlacedFor = open.openedAt },
+                            onShare = onShareTrack,
+                            onDirectionsToStart = toStart,
+                            profileMark = mark,
+                            onProfileMark = onMark,
+                        )
+                    },
+                )
             },
     ) {
         MaplibreMap(
@@ -1344,7 +1341,7 @@ private const val LONE_RESULT_MARGIN_DEGREES = 0.001
  */
 private fun resultsFitPadding(size: DpSize?): DpPadding =
     if (size != null && size.width >= SidePanelMinWidth) {
-        DpPadding(left = SidePanelWidth + 48.dp, top = RESULTS_FIT_TOP, right = 48.dp, bottom = 120.dp)
+        DpPadding(left = sidePanelWidth(size.width) + 48.dp, top = RESULTS_FIT_TOP, right = 48.dp, bottom = 120.dp)
     } else {
         // Half the screen for the sheet, plus my location and the credits riding on its edge.
         DpPadding(left = 48.dp, top = RESULTS_FIT_TOP, right = 48.dp, bottom = (size?.height ?: 800.dp) / 2 + 120.dp)
@@ -1431,6 +1428,7 @@ private fun rememberPlacePage(
     onOpenStreetPhoto: (GeoPoint, String) -> Unit,
     typedPosts: Boolean,
     typedPostsGrant: TypedPostsGrant,
+    opening: Boolean,
     onSheetMoved: () -> Unit,
 ): PlacePageSlot? {
     LaunchedEffect(shown?.place) {
@@ -1459,10 +1457,28 @@ private fun rememberPlacePage(
             ?.chosenStart
             ?.collectAsStateWithLifecycle()
             ?.value
-    var stop by rememberSaveable(shown?.place?.uri) { mutableStateOf(shown?.initialStop ?: SheetStop.Peek) }
+    var stop by rememberSaveable(shown?.place?.uri) { mutableStateOf(shown?.initialStop ?: SheetStop.Lowest) }
     val now by remember { minuteClock() }.collectAsStateWithLifecycle(Clock.System.now())
-    if (shown == null) return null
-    SystemBack { shown.onClose() }
+    // The phone's sheet is on the screen: Back slides it out first, and the place closes once it is off.
+    var sheetShown by remember { mutableStateOf(false) }
+    if (shown == null) {
+        if (!opening) return null
+        // A link still being read: the sheet the place then fills, with grey bars for now.
+        val zone = TimeZone.currentSystemDefault()
+        val context =
+            PlacePageContext(
+                now = PlaceClock(now, zone).at(null),
+                nowMillis = now.toEpochMilliseconds(),
+                timeZone = zone,
+                language = Locale.current.language,
+                distance = null,
+            )
+        val actions =
+            PlacePageActions(onClose = {}, onShare = null, openIn = emptyList(), onOpenIn = {}, onOpenLink = {}, onLoadMorePosts = {})
+        return placePageSlot(null, context, actions, SheetStop.Lowest, onStopChange = {
+        }, onClosed = {}, onSheetShown = { sheetShown = it }, onDragStart = {})
+    }
+    SystemBack { if (sheetShown) stop = SheetStop.Hidden else shown.onClose() }
     val page = pageState?.takeIf { it.place.uri == shown.place.uri } ?: PlacePageState(shown.place)
     // A start chosen before the page's card came is named as the card names the place.
     // Only from a card: a page opened offline later, named by its link, does not undo the name.
@@ -1511,26 +1527,47 @@ private fun rememberPlacePage(
             departures = departures?.takeIf { it.stop == page.departureStop },
             typed = typedUi,
         )
-    return PlacePageSlot(
+    return placePageSlot(
+        page,
+        context,
+        actions,
+        stop,
+        onStopChange = {
+            stop = it
+            onSheetMoved()
+        },
+        onClosed = shown.onClose,
+        onSheetShown = { sheetShown = it },
+        onDragStart = onSheetMoved,
+    )
+}
+
+/**
+ * The place page's slot in the map screen: the sheet on a phone, the panel on a wide screen. One for a
+ * link still being read ([page] null) and for its place, so the sheet that opens for the link is the
+ * one the place then fills. [onSheetShown] hears whether the phone's sheet is on the screen.
+ */
+private fun placePageSlot(
+    page: PlacePageState?,
+    context: PlacePageContext,
+    actions: PlacePageActions,
+    stop: SheetStop,
+    onStopChange: (SheetStop) -> Unit,
+    onClosed: () -> Unit,
+    onSheetShown: (Boolean) -> Unit,
+    onDragStart: () -> Unit,
+): PlacePageSlot =
+    PlacePageSlot(
         full = stop == SheetStop.Full,
-        sheet = { maxHeight, inset ->
-            PlaceSheet(
-                page,
-                context,
-                actions,
-                stop,
-                {
-                    stop = it
-                    onSheetMoved()
-                },
-                maxHeight,
-                bottomInset = inset,
-                onDragStart = onSheetMoved,
-            )
+        sheet = { frame ->
+            DisposableEffect(Unit) {
+                onSheetShown(true)
+                onDispose { onSheetShown(false) }
+            }
+            PlaceSheet(page, context, actions, stop, onStopChange, frame, onClosed = onClosed, onDragStart = onDragStart)
         },
         panel = { modifier -> PlacePanel(page, context, actions, modifier) },
     )
-}
 
 /**
  * Where the page's place is, kept with a save for its pin on the map: the place's own point (not a map
@@ -2058,3 +2095,6 @@ private fun mapRegionsUi(
 @Composable
 @ReadOnlyComposable
 fun mapStylesShown(servers: ServerLists): List<ServerEntry> = servers.mapStyles(isAppDark)
+
+/** A point as the key its grown pin is remembered by. */
+private fun GeoPoint.pinKey(): String = "$lat,$lon"

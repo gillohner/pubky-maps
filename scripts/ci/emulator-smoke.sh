@@ -292,8 +292,8 @@ switch_street_photos() {
     # Back closes the panel and leaves the map (my location is out of TalkBack's and uiautomator's
     # reach while the panel is open); a Back that left the app would show neither.
     wait_for "Show my location" 10 > /dev/null || fail "Back did not close the layers panel back to the map"
-    dump=$(dump_ui "layers-closed-$1") || exit 1
-    if centre_of "$dump" "Street-level photos" > /dev/null; then fail "Back did not close the layers panel"; fi
+    # The panel slides out before it leaves.
+    wait_gone "Street-level photos" 5 || fail "Back did not close the layers panel"
     check_alive "layers panel closed"
 }
 # The street-level photo layer on the live map, over Paris, where Panoramax has many photos: once a
@@ -305,8 +305,9 @@ started=$(adb shell am start -W -a android.intent.action.VIEW -d "'geo:48.8606,2
 if grep -q "Error" <<< "$started"; then fail "the map link to Paris did not reach the app: $started"; fi
 # The link opens its point's page in the sheet, where my location (and Layers above it) ride on the
 # sheet without Layers; closing it leaves the map at Paris.
-xy=$(wait_for "Close" 20) || fail "the map link to Paris opened no page"
-adb shell input tap $xy  # not tap_to: it closes the page
+wait_for "Drag handle" 20 > /dev/null || fail "the map link to Paris opened no page"
+adb shell input keyevent KEYCODE_BACK
+wait_gone "Drag handle" 5 || fail "Back did not close the page of the map link to Paris"
 switch_street_photos true
 shown=""
 for _ in $(seq 1 15); do

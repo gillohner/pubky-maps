@@ -36,7 +36,10 @@ import to.pubky.maps.tracks.OpenTrack
 import to.pubky.maps.tracks.Track
 import to.pubky.maps.tracks.profileMarkPoint
 import to.pubky.maps.ui.MapColors
+import to.pubky.maps.ui.SidePanelMinWidth
 import to.pubky.maps.ui.Space
+import to.pubky.maps.ui.TouchTarget
+import to.pubky.maps.ui.sidePanelWidth
 
 /** The lines of a track opened from a file: purple with a darker edge, thinner than a route's line. */
 @Composable
@@ -269,7 +272,7 @@ private const val TRACK_MIN_SPAN_DEGREES = 0.002
 
 /**
  * The padding that fits a track into the map left in view on a map of [size]: under the search bar,
- * above the track's card with my location and the credits over it ([cardCover] high from the map's
+ * beside a wide screen's panel, above a phone's track sheet with my location and the credits over it ([cardCover] high from the map's
  * bottom edge as laid out, so a card at a large font keeps the track's end in view; when not known,
  * as high as they are at the usual font size), a margin at the sides. On a map too low for both (a
  * phone on its side, a small phone at a large font), each shrinks so the track keeps
@@ -280,6 +283,12 @@ internal fun trackFitPadding(
     cardCover: Dp? = null,
 ): DpPadding {
     val side = TRACK_FIT_SIDE
+    // On a wide screen the track's panel is beside the map at the start, and only the credits and my
+    // location are under the map: the fit leaves the panel's side and their line.
+    if (size != null && size.width >= SidePanelMinWidth) {
+        val start = MapControlMargin + sidePanelWidth(size.width) + side
+        return DpPadding(left = start, top = TRACK_FIT_TOP, right = side, bottom = MapControlMargin + TouchTarget + TRACK_FIT_MARGIN)
+    }
     val bottom = cardCover?.let { it + TRACK_FIT_MARGIN } ?: TRACK_FIT_BOTTOM
     val height = size?.height ?: return DpPadding(left = side, top = TRACK_FIT_TOP, right = side, bottom = bottom)
     val wanted = TRACK_FIT_TOP + bottom
@@ -293,9 +302,8 @@ internal fun trackFitPadding(
 private val TRACK_FIT_TOP: Dp = 112.dp
 
 /**
- * The track's card (about 170 dp with Directions to start), my location and the credits above it, and
- * a margin, at the usual font size: for a fit before the card was laid out. A file of waypoints only
- * has a lower card, without the button, and gets a wider margin.
+ * The track's sheet at its lowest stop (about 160 dp with the navigation bar), my location and the
+ * credits above it, and a margin, at the usual font size: for a fit before the sheet was laid out.
  */
 private val TRACK_FIT_BOTTOM: Dp = 304.dp
 

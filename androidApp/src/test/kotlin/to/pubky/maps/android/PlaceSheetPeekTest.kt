@@ -2,6 +2,7 @@ package to.pubky.maps.android
 
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.height
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Alignment
@@ -36,8 +37,9 @@ import to.pubky.maps.place.PlacePageState
 import to.pubky.maps.place.PlaceRef
 import to.pubky.maps.place.PlaceSheet
 import to.pubky.maps.place.PlaceSource
-import to.pubky.maps.place.SheetStop
 import to.pubky.maps.ui.PubkyMapsTheme
+import to.pubky.maps.ui.SheetFrame
+import to.pubky.maps.ui.SheetStop
 
 /**
  * At its lowest height the phone place sheet shows its whole header: name, kind, address, opening
@@ -113,11 +115,10 @@ class PlaceSheetPeekTest {
                             page,
                             context,
                             actions,
-                            SheetStop.Peek,
+                            SheetStop.Lowest,
                             {},
-                            maxHeight = 800.dp,
-                            modifier = Modifier.align(Alignment.BottomCenter),
-                            bottomInset = bottomInset,
+                            frame = SheetFrame(topSpace = 0.dp, bottomInset = bottomInset),
+                            modifier = Modifier.align(Alignment.BottomCenter).height(800.dp),
                         )
                     }
                 }

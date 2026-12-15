@@ -265,7 +265,7 @@ The areas are listed under **Custom areas** on Offline maps.
   stopped. Its bar stays where it stopped. A paused update shows no bar, as MapLibre may count it
   complete.
 - Tapping an area goes back to the map and frames the area, under the search bar and above the
-  map's credits, or above a track's card when a track is open. Search and an open place close. TalkBack names the tap "Show on map". An area whose
+  map's credits, or above a track's sheet when a track is open. Search and an open place close. TalkBack names the tap "Show on map". An area whose
   bounds MapLibre lost takes no tap.
 - An area can be deleted.
 

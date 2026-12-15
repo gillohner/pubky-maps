@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBars
@@ -34,6 +35,12 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -47,8 +54,12 @@ import androidx.compose.ui.unit.dp
 import to.pubky.maps.ui.AppIcons
 import to.pubky.maps.ui.Elevation
 import to.pubky.maps.ui.MapColors
+import to.pubky.maps.ui.MapSheet
 import to.pubky.maps.ui.Motion
+import to.pubky.maps.ui.PanelSheetMaxWidth
+import to.pubky.maps.ui.SheetHeights
 import to.pubky.maps.ui.SheetShape
+import to.pubky.maps.ui.SheetStop
 import to.pubky.maps.ui.Space
 
 /** The layers the map can draw over its base map, as the user switched them: plain state, for screenshots. */
@@ -67,7 +78,7 @@ data class MapLayersUi(
 
 /**
  * The map's layers, as Google Maps' Layers sheet: a panel at the bottom over a shaded map (a tap on
- * the shade, Close or Back closes it), one switch per layer. See [MapPanel].
+ * the shade, Back or TalkBack's Close on its handle closes it), one switch per layer. See [MapPanel].
  */
 @Composable
 internal fun MapLayersPanel(
@@ -85,13 +96,14 @@ internal fun MapLayersPanel(
 }
 
 /**
- * A panel at the bottom of the map over a shaded map, with [title] and Close: the Layers and the Map
- * data panels. It slides up from the bottom edge while the shade fades in (and back), as [visible]
- * says; a tap on the shade, Close or Back closes it. Its width stops at Material's 640 dp for a
- * bottom sheet, so on a tablet it stays a panel in the middle and the map shows on both sides. It
- * reaches at most under the status bar; its rows scroll under the title when they do not fit (a phone
- * in landscape, the largest font).
- * TalkBack announces it by its title, as a pane.
+ * A sheet of one height at the bottom of the map over a shaded map, with [title]: the Layers and the
+ * Map data panels, on [MapSheet]. It slides up from the bottom edge with the sheet spring while the
+ * shade fades in, as [visible] says, and back down; a drag down, a tap on the shade or Back closes it,
+ * and TalkBack's Close on its handle. Its width stops at Material's 640 dp for a bottom sheet, so on a
+ * tablet it stays a panel in the middle and the map shows on both sides. It reaches at most under the
+ * status bar; its rows scroll under the title when they do not fit (a phone in landscape, the largest
+ * font). TalkBack announces it by its title, as a pane. [snackbars] ride on its top edge while it is
+ * open, in sight and in TalkBack's reach.
  */
 @Composable
 internal fun MapPanel(
@@ -102,56 +114,32 @@ internal fun MapPanel(
     snackbars: @Composable () -> Unit = {},
     content: @Composable ColumnScope.() -> Unit,
 ) {
-    Box(modifier.fillMaxSize()) {
-        // The shade: a tap closes the panel. TalkBack closes it with Close or Back, so it is no stop.
-        AnimatedVisibility(visible, enter = fadeIn(Motion.effects()), exit = fadeOut(Motion.effectsFast())) {
-            Box(
-                Modifier
-                    .fillMaxSize()
-                    .background(MaterialTheme.colorScheme.scrim.copy(alpha = 0.32f))
-                    .pointerInput(onClose) { detectTapGestures { onClose() } }
-                    .clearAndSetSemantics {},
+    // Composed while open, and while it slides out after.
+    var composed by remember { mutableStateOf(false) }
+    if (visible) SideEffect { composed = true }
+    if (!visible && !composed) return
+    val currentOnClose by rememberUpdatedState(onClose)
+    MapSheet(
+        stop = if (visible) SheetStop.Lowest else SheetStop.Hidden,
+        onStopChange = { if (it == SheetStop.Hidden) currentOnClose() },
+        onClosed = { composed = false },
+        paneTitle = title,
+        topSpace = WindowInsets.statusBars.asPaddingValues().calculateTopPadding() + MapControlMargin,
+        bottomInset = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding(),
+        modifier = modifier,
+        heights = SheetHeights.One,
+        scrim = true,
+        maxSheetWidth = PanelSheetMaxWidth,
+        above = { Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) { snackbars() } },
+        header = {
+            Text(
+                title,
+                style = MaterialTheme.typography.titleLarge,
+                modifier = Modifier.padding(start = Space.xl, end = Space.xl, bottom = Space.sm).semantics { heading() },
             )
-        }
-        AnimatedVisibility(
-            visible,
-            // Never higher than under the status bar: a short window (a phone in landscape, the largest
-            // font) scrolls the rows instead.
-            modifier = Modifier.align(Alignment.BottomCenter).windowInsetsPadding(WindowInsets.statusBars).padding(top = Space.sm),
-            enter = slideInVertically(Motion.spatial()) { it } + fadeIn(Motion.effects()),
-            exit = slideOutVertically(Motion.spatial()) { it } + fadeOut(Motion.effectsFast()),
-        ) {
-            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                snackbars()
-                Surface(
-                    modifier =
-                        Modifier
-                            .weight(1f, fill = false)
-                            .widthIn(max = 640.dp)
-                            .fillMaxWidth()
-                            .semantics { paneTitle = title },
-                    shape = SheetShape,
-                    color = MaterialTheme.colorScheme.surfaceContainerLow,
-                    shadowElevation = Elevation.raised,
-                ) {
-                    Column(Modifier.windowInsetsPadding(WindowInsets.navigationBars).padding(bottom = Space.lg)) {
-                        Row(
-                            Modifier.padding(start = Space.xl, end = Space.md, top = Space.md),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Text(
-                                title,
-                                style = MaterialTheme.typography.titleLarge,
-                                modifier = Modifier.weight(1f).semantics { heading() },
-                            )
-                            IconButton(onClick = onClose) { Icon(AppIcons.Close, contentDescription = "Close") }
-                        }
-                        Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())) { content() }
-                    }
-                }
-            }
-        }
-    }
+        },
+        body = { Column(content = content) },
+    )
 }
 
 /** The street-level photo layer's switch: TalkBack reads it as the switch "Street-level photos", on or off. */

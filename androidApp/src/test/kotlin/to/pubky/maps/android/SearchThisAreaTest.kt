@@ -70,7 +70,7 @@ class SearchThisAreaTest {
     private fun show(
         state: SearchState,
         missing: Set<ServicePart> = emptySet(),
-        card: (@Composable () -> Unit)? = null,
+        track: PlacePageSlot? = null,
         page: PlacePageSlot? = null,
     ) = compose.setContent {
         PubkyMapsTheme {
@@ -81,7 +81,7 @@ class SearchThisAreaTest {
                 onMyLocation = {},
                 onOpenSettings = {},
                 missing = missing,
-                placeCard = card,
+                track = track,
                 placePage = page,
                 search = MapSearch(state, emptyList(), userLocation = null, actions = SearchActions(onSearchThisArea = { asked++ })),
             ) { Box(Modifier.fillMaxSize()) }
@@ -121,9 +121,15 @@ class SearchThisAreaTest {
 
     @Test
     @Config(qualifiers = "w412dp-h915dp")
-    fun notOverAPlacesCard() {
-        show(results.copy(mapMovedSinceAsked = true), card = { Text("Café Yucca's card") })
-        compose.onNodeWithText("Café Yucca's card").assertExists()
+    fun notOverATrack() {
+        show(
+            results.copy(mapMovedSinceAsked = true),
+            track =
+                PlacePageSlot(full = false, sheet = { _ ->
+                    Text("A track's sheet")
+                }, panel = {}),
+        )
+        compose.onNodeWithText("A track's sheet").assertExists()
         compose.onNodeWithText("Search this area").assertDoesNotExist()
     }
 
@@ -132,7 +138,7 @@ class SearchThisAreaTest {
     fun notOverAPlacePage() {
         show(
             results.copy(mapMovedSinceAsked = true),
-            page = PlacePageSlot(full = false, sheet = { _, _ -> Text("Café Yucca's page") }, panel = { Text("Café Yucca's page") }),
+            page = PlacePageSlot(full = false, sheet = { _ -> Text("Café Yucca's page") }, panel = { Text("Café Yucca's page") }),
         )
         compose.onNodeWithText("Café Yucca's page").assertExists()
         compose.onNodeWithText("Search this area").assertDoesNotExist()

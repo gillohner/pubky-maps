@@ -39,7 +39,6 @@ import to.pubky.maps.map.AreaPickerUi
 import to.pubky.maps.map.MapScreen
 import to.pubky.maps.map.MapSearch
 import to.pubky.maps.map.PlacePageSlot
-import to.pubky.maps.place.PlaceCard
 import to.pubky.maps.place.PlacePageActions
 import to.pubky.maps.place.PlacePageContext
 import to.pubky.maps.place.PlacePageState
@@ -89,7 +88,6 @@ class MapSurfacesContrastTest(
         )
 
     private fun showDark(
-        placeCard: (@Composable () -> Unit)? = null,
         areaPicker: AreaPickerUi? = null,
         search: SearchState = SearchState(),
         placePage: PlacePageSlot? = null,
@@ -108,7 +106,6 @@ class MapSurfacesContrastTest(
                     onMyLocation = {},
                     onOpenSettings = {},
                     missing = setOf(ServicePart.Homeserver),
-                    placeCard = placeCard,
                     areaPicker = areaPicker,
                     search = MapSearch(search, recents = listOf(RecentSearch(recent)), userLocation = null, actions = SearchActions()),
                     placePage = placePage,
@@ -198,16 +195,6 @@ class MapSurfacesContrastTest(
 
     @Test
     @Config(qualifiers = "w412dp-h915dp-night")
-    fun thePlaceCardOverTheDarkMapHasAnEdgeThatStandsOutFromItsLand() {
-        showDark(placeCard = { PlaceCard(place = place, provider = LinkProvider.Google, onShare = {}, onClose = {}) })
-        val screen = compose.onRoot().captureToImage().toPixelMap()
-        val title = compose.onNodeWithText("Zürich Hauptbahnhof", useUnmergedTree = true).getUnclippedBoundsInRoot()
-        // From the card's 16 dp start padding, on the name's line, leftward across its edge.
-        assertStandsOut("place card", screen.edgeFrom(title.left - 8.dp, title.middleY(), -1, 0, 16.dp))
-    }
-
-    @Test
-    @Config(qualifiers = "w412dp-h915dp-night")
     fun theAreaPickersBarAndCardOverTheDarkMapHaveAnEdgeThatStandsOutFromItsLand() {
         showDark(areaPicker = AreaPickerUi(fits = true))
         val screen = compose.onRoot().captureToImage().toPixelMap()
@@ -258,7 +245,7 @@ class MapSurfacesContrastTest(
             placePage =
                 PlacePageSlot(
                     full = false,
-                    sheet = { _, _ -> },
+                    sheet = { _ -> },
                     panel = { modifier -> PlacePanel(page, context, actions, modifier) },
                 ),
         )

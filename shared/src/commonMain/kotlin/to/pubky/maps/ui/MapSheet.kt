@@ -1,0 +1,618 @@
+package to.pubky.maps.ui
+
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.animate
+import androidx.compose.foundation.MutatePriority
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.AnchoredDraggableState
+import androidx.compose.foundation.gestures.DraggableAnchors
+import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.animateTo
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.draggable
+import androidx.compose.foundation.gestures.rememberDraggableState
+import androidx.compose.foundation.gestures.snapTo
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.wrapContentHeight
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.Stable
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.paneTitle
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.Velocity
+import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.launch
+import kotlin.math.abs
+import kotlin.math.roundToInt
+
+/** The handle strip at the top of a sheet: a 48 dp touch target with a 32 x 4 pill in its middle. */
+val SheetHandleHeight = TouchTarget
+
+/** A stop less than this under the next one is left out ([sheetStops]). */
+internal val SheetMinStep = 24.dp
+
+/** A sheet's content fades in over its first 64 dp. */
+internal val SheetContentFadeSpan = 64.dp
+
+/** Bottom sheets that are panels (Layers, Map data) stop at Material's 640 dp, centred. */
+val PanelSheetMaxWidth = 640.dp
+
+/** The scrim under a sheet of one height (Layers, Map data). */
+private const val SCRIM_ALPHA = 0.32f
+
+/** Which stops a sheet has above its lowest. */
+enum class SheetHeights {
+    /** One height, its content's (Layers, Map data): it opens, and closes by a drag down. */
+    One,
+
+    /** The lowest, and half the screen or its content's height if shorter (a track). */
+    LowestAndHalf,
+
+    /** The lowest, half the screen, and as high as the page goes (a place). */
+    Three,
+}
+
+/** What TalkBack's actions on a sheet's handle are called. */
+internal const val EXPAND = "Expand"
+internal const val COLLAPSE = "Collapse"
+internal const val CLOSE = "Close"
+
+/** What TalkBack calls a sheet's handle; it says the sheet's state after it ([sheetStateText]). */
+const val SHEET_HANDLE = "Drag handle"
+
+/**
+ * One bottom sheet for everything over the map on a phone (a place, a track, Layers, Map data): its
+ * stops are anchors of an [AnchoredDraggableState] ([SheetStops]): [SheetStop.Hidden], the lowest
+ * (the handle and [header], measured), half the screen, and as high as [header] and [body] go, at
+ * most under [topSpace]. [heights] says which it has.
+ *
+ * - It opens from [SheetStop.Hidden] to [stop] with [Motion.sheet], and goes to each new [stop] the
+ *   same way; a stop whose height changes (a page that grows) is animated to, never jumped to.
+ * - The handle, the header and [body] drag it. Let go, it settles by [SheetStops.settle] (a flick of
+ *   [SheetFlingVelocity] goes to the next stop, never past it), with the sheet spring started at the
+ *   finger's speed, and tells [onStopChange]. A tap on the handle steps lowest → half → full → half.
+ *   [body] drags it before it scrolls: up until the sheet is at its top, down once it is at its start.
+ * - With [onClosed], a drag down from the lowest stop closes it: [onStopChange] hears
+ *   [SheetStop.Hidden], and [onClosed] once it is off the screen. A [stop] of [SheetStop.Hidden]
+ *   (Back) slides it out the same way.
+ * - TalkBack: the sheet is a pane titled [paneTitle]; the handle says its state ("Collapsed", "Half
+ *   open", "Open") and has the actions Expand, Collapse and Close.
+ * - [above] (the credits and the round buttons) rides on its top edge and fades over the
+ *   [RideFadeSpan] before it would reach into [topSpace] ([ride] is told how far). [snackbars] show
+ *   over [above], else at the bottom over the sheet, [snackbarSpace] over the edge.
+ * - [onMapBottom] is told where the map left in view ends when the sheet rests (the top of [above],
+ *   else of the sheet, at the stop it is going to): not on each frame of a drag.
+ * - [onRestStop] hears the stop the sheet rests at or goes to, once a finger has let go of it.
+ * - While [lengthUnknown] (a page still loading) the top stop is the whole room, so half does not
+ *   move when the page comes.
+ * - With [scrim] (a sheet of one height over the map) a shade under it fades with it, and a tap on it closes it.
+ */
+@Composable
+fun MapSheet(
+    stop: SheetStop,
+    onStopChange: (SheetStop) -> Unit,
+    paneTitle: String,
+    topSpace: Dp,
+    bottomInset: Dp,
+    modifier: Modifier = Modifier,
+    heights: SheetHeights = SheetHeights.Three,
+    onClosed: (() -> Unit)? = null,
+    lengthUnknown: Boolean = false,
+    scrim: Boolean = false,
+    maxSheetWidth: Dp = Dp.Unspecified,
+    sheetModifier: Modifier = Modifier,
+    above: (@Composable () -> Unit)? = null,
+    ride: RideFade? = null,
+    snackbars: (@Composable () -> Unit)? = null,
+    snackbarSpace: Dp = 0.dp,
+    onMapBottom: (Dp) -> Unit = {},
+    onDragStart: () -> Unit = {},
+    onRestStop: (SheetStop) -> Unit = {},
+    header: @Composable () -> Unit,
+    body: (@Composable () -> Unit)? = null,
+) {
+    BoxWithConstraints(modifier.fillMaxSize()) {
+        val density = LocalDensity.current
+        val room = constraints.maxHeight.toFloat()
+        val handlePx = with(density) { SheetHandleHeight.toPx() }
+        val insetPx = with(density) { bottomInset.toPx() }
+        val topPx = with(density) { topSpace.toPx() }
+        val maxSheet = (room - topPx).coerceAtLeast(handlePx)
+        var headerPx by remember { mutableIntStateOf(0) }
+        var bodyPx by remember { mutableIntStateOf(0) }
+        val measured = headerPx > 0
+        // A header taller than half the room (a large font in split screen) scrolls with the page:
+        // kept in place it would leave the page a strip, or no room at all.
+        val headerScrolls = heights == SheetHeights.Three && measured && handlePx + headerPx > maxSheet * 0.5f
+        // The page's column is measured with its bottom padding (the navigation bar and a margin); a sheet
+        // of a header alone adds the bar itself.
+        val bodyColumn = body != null || headerScrolls
+        val whole = handlePx + headerPx + bodyPx + if (bodyColumn) 0f else insetPx
+        val lowestWanted = (if (heights == SheetHeights.One) whole else handlePx + headerPx + insetPx).coerceAtMost(maxSheet)
+        val halfWanted =
+            when (heights) {
+                SheetHeights.One -> null
+                SheetHeights.LowestAndHalf -> (maxSheet * 0.5f).coerceAtMost(whole)
+                SheetHeights.Three -> maxSheet * 0.5f
+            }
+        val fullWanted =
+            when {
+                heights != SheetHeights.Three -> null
+                lengthUnknown || (body != null && bodyPx == 0) -> maxSheet
+                else -> whole.coerceAtMost(maxSheet)
+            }
+        val state = remember { AnchoredDraggableState(SheetStop.Hidden) }
+        // Once open, a stop whose height changes moves there with the spatial spring.
+        val opened = state.settledValue != SheetStop.Hidden || state.targetValue != SheetStop.Hidden
+        val lowest = animatedHeight(lowestWanted, opened)
+        val half = halfWanted?.let { animatedHeight(it, opened) }
+        val full = fullWanted?.let { animatedHeight(it, opened) }
+        val minStep = with(density) { SheetMinStep.toPx() }
+        val stops = sheetStops(lowest, half, full, closable = onClosed != null, minStep = minStep)
+        val anchors =
+            DraggableAnchors {
+                SheetStop.Hidden at room
+                stops.stops.forEach { it at room - stops.height(it) }
+            }
+        var dragging by remember { mutableStateOf(false) }
+        // Not under a finger: new anchors would snap the sheet to a stop. A release takes them in.
+        SideEffect { if (!dragging) state.updateAnchors(anchors, stops.resolve(state.targetValue)) }
+
+        val scope = rememberCoroutineScope()
+        val flingPx = with(density) { SheetFlingVelocity.toPx() }
+        val currentStops by rememberUpdatedState(stops)
+        val currentOnStopChange by rememberUpdatedState(onStopChange)
+        val currentOnClosed by rememberUpdatedState(onClosed)
+        val currentOnDragStart by rememberUpdatedState(onDragStart)
+        val wanted by rememberUpdatedState(stop)
+        // The stop the sheet goes to by the user's own move, so the same stop coming back as [stop] does
+        // not start the move again (and lose the finger's speed).
+        var userTarget by remember { mutableStateOf<SheetStop?>(null) }
+        val currentOnRestStop by rememberUpdatedState(onRestStop)
+
+        // The stop asked for as the sheet has it now: one left out (the page got shorter) is the next
+        // one up, and the sheet goes back to it when it comes back.
+        val wantedStop = stops.resolve(stop)
+        // A sheet that was open when its screen was left and comes back with it (Back from a page opened
+        // over the map, a turned phone) stands at its stop at once: only a sheet that opens rises.
+        var wasOpen by rememberSaveable { mutableStateOf(false) }
+        var restoring by remember { mutableStateOf(wasOpen) }
+        LaunchedEffect(wantedStop, measured) {
+            if (!measured && stop != SheetStop.Hidden) return@LaunchedEffect
+            if (wantedStop == userTarget) return@LaunchedEffect
+            userTarget = null
+            val restored = restoring && wantedStop != SheetStop.Hidden
+            restoring = false
+            wasOpen = wantedStop != SheetStop.Hidden
+            if (restored) state.snapTo(wantedStop) else state.animateTo(wantedStop, Motion.sheet())
+        }
+        // Where the sheet rests or goes: told when it changes, not while a finger moves the sheet.
+        LaunchedEffect(state) {
+            snapshotFlow { if (dragging) null else state.targetValue }.collect { it?.let(currentOnRestStop) }
+        }
+        // A stop the sheet rests at or goes to that the page has since left out (it got shorter): to the
+        // stop that stands for it now.
+        // Only for the target it was keyed on: another move may have started meanwhile (a new place in the
+        // sheet of a link being read), and a stale stop of the old stops must not undo it.
+        val shownTarget = state.targetValue
+        val resolvedTarget = stops.resolve(shownTarget)
+        LaunchedEffect(resolvedTarget, shownTarget) {
+            if (resolvedTarget != shownTarget && state.targetValue == shownTarget && !dragging) {
+                state.animateTo(resolvedTarget, Motion.sheet())
+            }
+        }
+        // Off the screen after a close: the owner takes the sheet away.
+        LaunchedEffect(state) {
+            snapshotFlow { wanted == SheetStop.Hidden && state.settledValue == SheetStop.Hidden && !state.isAnimationRunning }
+                .collect { if (it) currentOnClosed?.invoke() }
+        }
+
+        fun height(): Float = room - (state.offset.takeUnless { it.isNaN() } ?: room)
+
+        /** Moves the sheet by [delta] px (down is positive), within its stops; returns what it took. */
+        fun dragBy(delta: Float): Float {
+            if (!dragging) {
+                dragging = true
+                currentOnDragStart()
+                // A finger catches a sheet that is still moving: its spring stops where it is.
+                scope.launch(start = CoroutineStart.UNDISPATCHED) { state.anchoredDrag(MutatePriority.UserInput) {} }
+            }
+            val offset = state.offset.takeUnless { it.isNaN() } ?: return 0f
+            val stopsNow = currentStops
+            val highest = room - stopsNow.height(stopsNow.stops.last())
+            val lowestAllowed = if (stopsNow.closable) room else room - stopsNow.height(stopsNow.stops.first())
+            val next = (offset + delta).coerceIn(highest, lowestAllowed)
+            return state.dispatchRawDelta(next - offset)
+        }
+
+        /** Lets go of the sheet with [velocityDown] px/s and settles it at the stop the rule picks. */
+        fun release(velocityDown: Float) {
+            if (!dragging) return
+            dragging = false
+            val next = currentStops.settle(height(), -velocityDown, flingPx)
+            userTarget = next
+            currentOnStopChange(next)
+            // Holding the sheet before the anchors that changed under the finger come in, so they move
+            // the settle's end instead of snapping the sheet; the stop it goes to is its target meanwhile.
+            scope.launch(start = CoroutineStart.UNDISPATCHED) {
+                state.anchoredDrag(next) { latest, target ->
+                    val from = state.offset
+                    val to = latest.positionOf(target)
+                    if (!to.isNaN() && abs(to - from) >= 0.5f) {
+                        animate(from, to, velocityDown, Motion.sheet()) { value, speed -> dragTo(value, speed) }
+                    }
+                }
+            }
+        }
+
+        fun moveTo(next: SheetStop) {
+            userTarget = next
+            currentOnStopChange(next)
+            scope.launch { state.animateTo(next, Motion.sheet()) }
+        }
+
+        // The handle and the header move with the sheet, so the drag is measured from where the finger
+        // is on the screen: Compose skips a move that leaves the finger where it was on the node, which
+        // is every second one when the sheet follows a finger that moves by equal steps a frame apart
+        // (an emulator's swipe), and the sheet would follow it only half the way.
+        val finger = remember { FingerOnScreen() }
+
+        fun dragByFinger(delta: Float) {
+            val at = finger.y
+            // The first move is the gesture's own, after its touch slop.
+            val moved = if (!dragging || at.isNaN() || finger.followedTo.isNaN()) delta else at - finger.followedTo
+            finger.followedTo = at
+            dragBy(moved)
+        }
+        val dragState = rememberDraggableState { delta -> dragByFinger(delta) }
+        val dragsSheet =
+            Modifier
+                .onGloballyPositioned { finger.node = it }
+                .pointerInput(finger) {
+                    awaitPointerEventScope {
+                        while (true) {
+                            val change = awaitPointerEvent(PointerEventPass.Initial).changes.firstOrNull() ?: continue
+                            finger.node?.takeIf { it.isAttached }?.let { finger.y = it.localToRoot(change.position).y }
+                        }
+                    }
+                }.draggable(
+                    state = dragState,
+                    orientation = Orientation.Vertical,
+                    onDragStopped = { velocity ->
+                        // What the finger moved since the last move the sheet was given.
+                        if (dragging && !finger.y.isNaN() && !finger.followedTo.isNaN()) dragBy(finger.y - finger.followedTo)
+                        finger.followedTo = Float.NaN
+                        release(velocity)
+                    },
+                )
+        val bodyDrags =
+            remember {
+                object : NestedScrollConnection {
+                    override fun onPreScroll(
+                        available: Offset,
+                        source: NestedScrollSource,
+                    ): Offset {
+                        // Finger up: the sheet rises to its top before the page scrolls.
+                        val top = room - currentStops.height(currentStops.stops.last())
+                        if (available.y < 0 && source == NestedScrollSource.UserInput && state.offset > top + 0.5f) {
+                            return Offset(0f, dragBy(available.y))
+                        }
+                        return Offset.Zero
+                    }
+
+                    override fun onPostScroll(
+                        consumed: Offset,
+                        available: Offset,
+                        source: NestedScrollSource,
+                    ): Offset {
+                        // Finger down with the page at its start: the sheet lowers.
+                        if (available.y > 0 && source == NestedScrollSource.UserInput) return Offset(0f, dragBy(available.y))
+                        return Offset.Zero
+                    }
+
+                    override suspend fun onPreFling(available: Velocity): Velocity {
+                        if (!dragging) return Velocity.Zero
+                        release(available.y)
+                        return available
+                    }
+                }
+            }
+
+        val restStop = state.targetValue
+        var reportedTop by remember { mutableFloatStateOf(Float.NaN) }
+        val pageScroll = rememberScrollState()
+        // Below its top a page whose header scrolls with it is back at its start, so the lowest stop shows the header.
+        LaunchedEffect(stop, headerScrolls) {
+            if (headerScrolls && stop != SheetStop.Full) pageScroll.animateScrollTo(0)
+        }
+        val scrimShown = scrim && onClosed != null
+        // A page under its header, on a sheet with a stop above its lowest (not one whose header scrolls in
+        // it, nor a sheet of one stop, whose page shows whole there).
+        val pageFades = body != null && !headerScrolls && heights != SheetHeights.One && stops.stops.size > 1
+        val lowestNow by rememberUpdatedState(stops.height(stops.stops.first()))
+        val fadeSpanPx = with(density) { SheetContentFadeSpan.toPx() }
+
+        fun pageAlpha(): Float = ((height() - lowestNow) / fadeSpanPx).coerceIn(0f, 1f)
+        val pageHidden by remember(pageFades, room) { derivedStateOf { pageFades && pageAlpha() <= 0f } }
+        Layout(
+            contents =
+                listOf(
+                    {
+                        if (scrimShown) {
+                            Box(
+                                Modifier
+                                    .fillMaxSize()
+                                    .graphicsLayer { alpha = (height() / stops.height(stops.stops.first())).coerceIn(0f, 1f) }
+                                    .background(MaterialTheme.colorScheme.scrim.copy(alpha = SCRIM_ALPHA))
+                                    .pointerInput(Unit) { detectTapGestures { moveTo(SheetStop.Hidden) } }
+                                    .clearAndSetSemantics {},
+                            )
+                        }
+                    },
+                    // Composed at every stop: a short page's top stop can be low, and what rides on it fades
+                    // by where the sheet's top is, not by the stop's name.
+                    { above?.invoke() },
+                    {
+                        Surface(
+                            modifier = sheetModifier.semantics { this.paneTitle = paneTitle },
+                            shape = SheetShape,
+                            color = MapSurfaces.sheet,
+                            shadowElevation = Elevation.raised,
+                        ) {
+                            Column(
+                                Modifier
+                                    .fillMaxSize()
+                                    .graphicsLayer { alpha = (height() / SheetContentFadeSpan.toPx()).coerceIn(0f, 1f) },
+                            ) {
+                                Column(dragsSheet.wrapContentHeight(Alignment.Top, unbounded = true)) {
+                                    SheetHandle(
+                                        stops = stops,
+                                        stop = restStop,
+                                        onTap = { moveTo(stops.afterTap(restStop)) },
+                                        onMove = ::moveTo,
+                                    )
+                                    if (!headerScrolls) Box(Modifier.onSizeChanged { headerPx = it.height }) { header() }
+                                }
+                                if (bodyColumn) {
+                                    Column(
+                                        Modifier
+                                            .fillMaxWidth()
+                                            .weight(1f)
+                                            // At the lowest stop the page is under the header, in the room
+                                            // kept for the navigation bar: it fades in over the sheet's first
+                                            // 64 dp above that stop, and TalkBack reaches it only from there.
+                                            // Hidden, it is not placed either, so a touch in that room (the
+                                            // start of a home swipe) reaches nothing of the page.
+                                            .graphicsLayer { if (pageFades) alpha = pageAlpha() }
+                                            .then(if (pageHidden) Modifier.clearAndSetSemantics {} else Modifier)
+                                            .layout { measurable, constraints ->
+                                                val page = measurable.measure(constraints)
+                                                layout(page.width, page.height) { if (!pageHidden) page.place(0, 0) }
+                                            }.nestedScroll(bodyDrags)
+                                            .verticalScroll(pageScroll),
+                                    ) {
+                                        Column(
+                                            Modifier
+                                                // The scroll viewport's minimum height is not the page's: measure the page itself.
+                                                .wrapContentHeight(Alignment.Top)
+                                                .onSizeChanged { bodyPx = if (headerScrolls) it.height - headerPx else it.height }
+                                                // The page's end keeps a margin over the navigation bar.
+                                                .padding(bottom = bottomInset + Space.lg),
+                                        ) {
+                                            if (headerScrolls) Box(Modifier.onSizeChanged { headerPx = it.height }) { header() }
+                                            body?.invoke()
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    { snackbars?.invoke() },
+                ),
+        ) { (scrimMeasurables, aboveMeasurables, sheetMeasurables, snackbarMeasurables), constraints ->
+            val width = constraints.maxWidth
+            val offset = state.offset.takeUnless { it.isNaN() }?.roundToInt() ?: constraints.maxHeight
+            val sheetHeight = (constraints.maxHeight - offset).coerceAtLeast(0)
+            val sheetWidth = if (maxSheetWidth == Dp.Unspecified) width else minOf(width, maxSheetWidth.roundToPx())
+            val sheet = sheetMeasurables.first().measure(Constraints.fixed(sheetWidth, sheetHeight))
+            val loose = constraints.copy(minWidth = 0, minHeight = 0)
+            val scrimPlaced = scrimMeasurables.firstOrNull()?.measure(Constraints.fixed(width, constraints.maxHeight))
+            val abovePlaced = aboveMeasurables.firstOrNull()?.measure(loose)
+            val snackbar = snackbarMeasurables.firstOrNull()?.measure(loose)
+            val top = topSpace.roundToPx()
+            layout(width, constraints.maxHeight) {
+                scrimPlaced?.place(0, 0)
+                sheet.place((width - sheetWidth) / 2, offset)
+                // Fading over the last RideFadeSpan before it would reach under the search bar, and left
+                // unplaced (so neither drawn nor touchable) from there.
+                val alpha = abovePlaced?.let { rideAlpha(offset - it.height, top, RideFadeSpan.roundToPx()) } ?: 0f
+                ride?.alpha = alpha
+                val shownAbove = abovePlaced?.takeIf { alpha > 0f }
+                shownAbove?.placeWithLayer(0, offset - shownAbove.height) { this.alpha = alpha }
+                // The map's room from where the sheet rests, kept while a finger moves it.
+                // Not before it opens: a room measured off a sheet still at the bottom edge is no room it leaves.
+                val restTop =
+                    if (dragging || restStop == SheetStop.Hidden) {
+                        reportedTop
+                    } else {
+                        state.anchors.positionOf(restStop).takeUnless { it.isNaN() } ?: Float.NaN
+                    }
+                if (!restTop.isNaN()) {
+                    reportedTop = restTop
+                    val aboveAtRest =
+                        abovePlaced?.takeIf { rideAlpha(restTop.roundToInt() - it.height, top, RideFadeSpan.roundToPx()) > 0f }
+                    onMapBottom((restTop - (aboveAtRest?.height ?: 0)).toDp())
+                }
+                if (snackbar != null) {
+                    val overAbove = shownAbove?.let { offset - it.height - snackbar.height }?.takeIf { it >= top }
+                    val y = overAbove ?: (constraints.maxHeight - snackbarSpace.roundToPx() - snackbar.height)
+                    snackbar.place((width - snackbar.width) / 2, y)
+                }
+            }
+        }
+    }
+}
+
+/** Where the finger that drags a sheet is on the screen (root px), and up to where the sheet has followed it. */
+private class FingerOnScreen {
+    var node: LayoutCoordinates? = null
+    var y = Float.NaN
+    var followedTo = Float.NaN
+}
+
+/** [target] as the sheet's stop height: at once until the sheet has [opened], then with the spatial spring. */
+@Composable
+private fun animatedHeight(
+    target: Float,
+    opened: Boolean,
+): Float {
+    val height = remember { Animatable(target) }
+    LaunchedEffect(target, opened) {
+        if (opened) height.animateTo(target, Motion.spatial()) else height.snapTo(target)
+    }
+    // Not yet open, the height is the one measured now: a frame late, the sheet would open to a stop
+    // the measure has since left out.
+    return if (opened) height.value else target
+}
+
+/**
+ * The handle: a 48 dp strip with a 32 x 4 pill. A tap steps the sheet ([SheetStops.afterTap]);
+ * TalkBack hears the sheet's state and gets Expand, Collapse and Close.
+ */
+@Composable
+private fun SheetHandle(
+    stops: SheetStops,
+    stop: SheetStop,
+    onTap: () -> Unit,
+    onMove: (SheetStop) -> Unit,
+) {
+    val state = sheetStateText(stops, stop)
+    val expand = stops.expanded(stop)
+    val collapse = stops.collapsed(stop)
+    // A sheet of one height has nothing for a tap to do: only TalkBack's Close.
+    val steps = stops.stops.size > 1
+    Box(
+        Modifier
+            .fillMaxWidth()
+            .height(SheetHandleHeight)
+            .then(if (steps) Modifier.clickable(onClick = onTap) else Modifier)
+            .semantics {
+                contentDescription = SHEET_HANDLE
+                state?.let { stateDescription = it }
+                if (steps) {
+                    onClick(label = if (expand != null) EXPAND else COLLAPSE) {
+                        onTap()
+                        true
+                    }
+                }
+                customActions =
+                    listOfNotNull(
+                        expand?.let { to ->
+                            CustomAccessibilityAction(EXPAND) {
+                                onMove(to)
+                                true
+                            }
+                        },
+                        collapse?.let { to ->
+                            CustomAccessibilityAction(COLLAPSE) {
+                                onMove(to)
+                                true
+                            }
+                        },
+                        CustomAccessibilityAction(CLOSE) {
+                            onMove(SheetStop.Hidden)
+                            true
+                        }.takeIf { stops.closable },
+                    )
+            },
+        contentAlignment = Alignment.Center,
+    ) {
+        Box(
+            Modifier
+                .size(width = 32.dp, height = 4.dp)
+                .background(MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f), CircleShape),
+        )
+    }
+}
+
+/** How far the controls riding on a sheet are faded, by a [RideFadeSpan] over the search bar: 1 is shown, 0 gone. */
+@Stable
+class RideFade {
+    var alpha by mutableFloatStateOf(1f)
+}
+
+/** Over this span before their top would reach under the search bar, the controls riding on a sheet fade out. */
+val RideFadeSpan = 64.dp
+
+/** The alpha of controls whose top is at [controlsTop], [span] or more under [limit] wholly shown, at it gone (pixels). */
+fun rideAlpha(
+    controlsTop: Int,
+    limit: Int,
+    span: Int,
+): Float = if (span <= 0) (if (controlsTop >= limit) 1f else 0f) else ((controlsTop - limit).toFloat() / span).coerceIn(0f, 1f)
+
+/**
+ * Where a phone's sheet sits on the map screen, as [MapSheet] takes it: [topSpace] free for the search
+ * bar, [bottomInset] of the navigation bar under it, [above] riding on its top edge ([ride] told how
+ * far it fades), [snackbars] over it, [snackbarSpace] over the bottom edge when nothing rides, and
+ * [onMapBottom] told where the map left in view ends. [sheetModifier] goes on the sheet itself.
+ */
+class SheetFrame(
+    val topSpace: Dp,
+    val bottomInset: Dp,
+    val sheetModifier: Modifier = Modifier,
+    val above: (@Composable () -> Unit)? = null,
+    val ride: RideFade? = null,
+    val snackbars: (@Composable () -> Unit)? = null,
+    val snackbarSpace: Dp = 0.dp,
+    val onMapBottom: (Dp) -> Unit = {},
+)

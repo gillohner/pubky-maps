@@ -24,8 +24,8 @@ import to.pubky.maps.place.PlacePageState
 import to.pubky.maps.place.PlaceRef
 import to.pubky.maps.place.PlaceSource
 import to.pubky.maps.place.RemoteImageContent
-import to.pubky.maps.place.SheetStop
 import to.pubky.maps.place.StreetPhoto
+import to.pubky.maps.ui.SheetStop
 
 /**
  * Screenshots of a place page with Panoramax' street-level photos (phone at its top stop and at a
