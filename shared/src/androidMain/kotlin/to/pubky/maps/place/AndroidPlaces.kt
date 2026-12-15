@@ -72,6 +72,8 @@ fun androidPlaceServices(
     readablePinakes: (List<String>) -> List<String> = { it },
     /** What each Pinakes said it takes in one request (see [to.pubky.maps.search.PinakesCardShapes.limitsOf]). */
     pinakesLimits: (server: String) -> PinakesLimits? = { null },
+    /** The kinds of link each Pinakes said it reads on demand (see [to.pubky.maps.search.PinakesCardShapes.resolvesOf]). */
+    pinakesResolves: (server: String) -> Set<String>? = { null },
 ): PlaceServices {
     fun servers(service: Service): List<String> = (settings.settings.value ?: AppSettings()).servers[service].map { it.url }
     val client = searchHttpClient(appVersion)
@@ -82,6 +84,7 @@ fun androidPlaceServices(
             nexusServers = { servers(Service.Nexus) },
             mayBeMapPlace = ::mayBeMapPlace,
             pinakesLimits = pinakesLimits,
+            pinakesResolves = pinakesResolves,
         )
     val driver = AndroidSqliteDriver(PlaceCacheDatabase.Schema, context, File(context.noBackupFilesDir, "place-cache.db").path)
     // State lives on the main thread; requests run on Ktor's own threads, the cache on IO.

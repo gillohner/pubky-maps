@@ -352,6 +352,61 @@ class HttpPlaceDataTest {
         }
 
     @Test
+    fun anOpenStreetMapElementIsReadOnlyByServersThatSayTheyReadThem() =
+        runTest {
+            val asked = ArrayList<String>()
+            val client =
+                HttpClient(
+                    MockEngine { request ->
+                        asked += request.url.host
+                        when (request.url.host) {
+                            // What a Pinakes without an OpenStreetMap reader answers.
+                            "web-only.example.org" -> {
+                                respond("""{"error":"no resolver available for this URI"}""", HttpStatusCode.BadRequest, json)
+                            }
+
+                            else -> {
+                                respond(PlaceFixtures.read("pinakes-resolve-cafe8.json"), HttpStatusCode.OK, json)
+                            }
+                        }
+                    },
+                )
+            val resolves =
+                mapOf(
+                    "https://web-only.example.org" to setOf("web", "geo"),
+                    "https://pinakes.example.org" to setOf("web", "osm"),
+                )
+            val servers = listOf("https://web-only.example.org", "https://older.example.org", "https://pinakes.example.org")
+            val cafe = "https://www.openstreetmap.org/node/10297992469"
+
+            // Asked, the first would refuse the element as a broken link and end the read without a card.
+            val answer = HttpPlaceData(client, { servers }, { emptyList() }, { true }, pinakesResolves = resolves::get).resolve(cafe)
+            assertIs<SourceAnswer.Answered<PlaceCardInfo?>>(answer)
+            assertEquals("Café 8", answer.value?.name)
+            assertEquals("https://older.example.org", answer.server, "one whose info names no kinds is asked")
+            assertEquals(listOf("older.example.org"), asked)
+
+            asked.clear()
+            val named =
+                HttpPlaceData(client, { servers - "https://older.example.org" }, { emptyList() }, { true }, pinakesResolves = resolves::get)
+            assertEquals("https://pinakes.example.org", (named.resolve(cafe) as SourceAnswer.Answered).server)
+            assertEquals(listOf("pinakes.example.org"), asked)
+
+            // With no server that reads them nothing is asked, and the page has no card.
+            asked.clear()
+            val none =
+                HttpPlaceData(
+                    client,
+                    { listOf("https://web-only.example.org") },
+                    { emptyList() },
+                    { true },
+                    pinakesResolves = resolves::get,
+                )
+            assertEquals(SourceAnswer.Unreachable, none.resolve(cafe))
+            assertEquals(emptyList(), asked)
+        }
+
+    @Test
     fun aServerThatRefusesMoreReadsOnDemandStillAnswersCardReads() =
         runTest {
             val asked = ArrayList<String>()

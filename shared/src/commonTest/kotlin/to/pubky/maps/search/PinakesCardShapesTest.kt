@@ -171,15 +171,15 @@ class PinakesCardShapesTest {
         }
 
     @Test
-    fun theLimitsOfEachReadableServerAreKeptWhileItIsOnTheList() =
+    fun theLimitsAndReadKindsOfEachReadableServerAreKeptWhileItIsOnTheList() =
         runTest(StandardTestDispatcher()) {
             val shapes = PinakesCardShapes()
             val list = MutableStateFlow(listOf(ours, newer, down))
             val small = PinakesLimits(lookup = 100, searchPage = 50)
             val answers =
                 mapOf(
-                    ours to PinakesInfoRead.Read(PinakesInfo("0.2.0", PINAKES_API_SHAPE, small)),
-                    newer to PinakesInfoRead.Read(PinakesInfo("0.3.0", 3, PinakesLimits(lookup = 10))),
+                    ours to PinakesInfoRead.Read(PinakesInfo("0.2.0", PINAKES_API_SHAPE, small, resolves = setOf("web"))),
+                    newer to PinakesInfoRead.Read(PinakesInfo("0.3.0", 3, PinakesLimits(lookup = 10), resolves = setOf("osm"))),
                     down to PinakesInfoRead.Unreachable(status = null),
                 )
             assertEquals(null, shapes.limitsOf(ours), "nothing before its info is read")
@@ -187,12 +187,16 @@ class PinakesCardShapesTest {
             runCurrent()
 
             assertEquals(small, shapes.limitsOf(ours))
-            // One left out is never asked, and one that did not answer gets the app's own caps.
+            assertEquals(setOf("web"), shapes.resolvesOf(ours))
+            // One left out is never asked, and one that did not answer gets the app's own caps and is asked to read links.
             assertEquals(null, shapes.limitsOf(newer))
+            assertEquals(null, shapes.resolvesOf(newer))
             assertEquals(null, shapes.limitsOf(down))
+            assertEquals(null, shapes.resolvesOf(down))
 
             list.value = listOf(newer)
             runCurrent()
             assertEquals(null, shapes.limitsOf(ours), "forgotten once it left the list")
+            assertEquals(null, shapes.resolvesOf(ours))
         }
 }

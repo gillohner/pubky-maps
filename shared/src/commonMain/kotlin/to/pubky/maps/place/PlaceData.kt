@@ -20,10 +20,12 @@ import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import to.pubky.maps.links.GeoPoint
+import to.pubky.maps.search.PINAKES_RESOLVES_OSM
 import to.pubky.maps.search.PinakesLimits
 import to.pubky.maps.search.SearchHttpException
 import to.pubky.maps.search.ServerFallback
 import to.pubky.maps.search.SourceAnswer
+import to.pubky.maps.search.mayResolve
 import to.pubky.maps.search.parameter
 import kotlin.math.ceil
 import kotlin.math.floor
@@ -47,9 +49,10 @@ interface PlaceData {
     suspend fun cards(uris: List<String>): SourceAnswer<List<PlaceCardInfo>>
 
     /**
-     * The card Pinakes makes of [uri], a link it does not know yet, when asked to read it
-     * (`POST /v1/resolve`); an answer of null when it could not read it within its few seconds or
-     * refuses the link. Pinakes keeps what it read, so a later [card] finds the link.
+     * The card Pinakes makes of [uri], an OpenStreetMap element it does not know yet, when asked to
+     * read it (`POST /v1/resolve`); an answer of null when it could not read it within its few seconds
+     * or refuses the link. Only servers that read OpenStreetMap elements are asked. Pinakes keeps
+     * what it read, so a later [card] finds the link.
      */
     suspend fun resolve(uri: String): SourceAnswer<PlaceCardInfo?>
 
@@ -149,6 +152,11 @@ class HttpPlaceData(
      * said, which gets the app's own caps ([LOOKUP_BATCH], [MAP_PAGE]).
      */
     private val pinakesLimits: (server: String) -> PinakesLimits? = { null },
+    /**
+     * The kinds of link each Pinakes said it reads on demand (`/v1/info`'s `resolves`); null for a
+     * server that has not said, which is asked.
+     */
+    private val pinakesResolves: (server: String) -> Set<String>? = { null },
 ) : PlaceData {
     private val pinakes = ServerFallback()
 
@@ -180,7 +188,9 @@ class HttpPlaceData(
         }
 
     override suspend fun resolve(uri: String): SourceAnswer<PlaceCardInfo?> =
-        previews.first(pinakesServers()) { server ->
+        // A server without a reader for them refuses the link (400) as it would a broken one, which
+        // would end the read there: it is not asked, and the next one that reads them is.
+        previews.first(pinakesServers().filter { mayResolve(pinakesResolves(it), PINAKES_RESOLVES_OSM) }) { server ->
             val body = JsonObject(mapOf("uri" to JsonPrimitive(uri)))
             val response =
                 client.post(url(server, "v1", "resolve")) {

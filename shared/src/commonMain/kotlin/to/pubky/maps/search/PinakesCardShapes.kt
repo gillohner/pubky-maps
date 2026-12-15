@@ -24,13 +24,14 @@ import kotlinx.coroutines.launch
  * can be read, and a failing one hands over to the next server as before.
  *
  * The servers in the app's card shape also say how much they take in one request ([limitsOf]), so
- * a smaller Pinakes gets the card lookups and map pages it can answer instead of refusing them.
+ * a smaller Pinakes gets the card lookups and map pages it can answer instead of refusing them, and
+ * which kinds of link they read on demand ([resolvesOf]), so a place page asks one that reads it.
  */
 class PinakesCardShapes {
     private val skipped = MutableStateFlow<Map<String, PinakesInfo>>(emptyMap())
 
-    /** The limits each readable server named; a server is here once its info was read. */
-    private val limits = MutableStateFlow<Map<String, PinakesLimits>>(emptyMap())
+    /** The info of each readable server; a server is here once its info was read. */
+    private val infos = MutableStateFlow<Map<String, PinakesInfo>>(emptyMap())
 
     /** The servers asked or being asked in this run, so a list change asks only the new ones. */
     private val asked = MutableStateFlow<Set<String>>(emptySet())
@@ -48,7 +49,13 @@ class PinakesCardShapes {
      * What [server] said it takes in one request; null until its info is read (or for one in another
      * card shape), and limits of null where its info named none.
      */
-    fun limitsOf(server: String): PinakesLimits? = limits.value[server]
+    fun limitsOf(server: String): PinakesLimits? = infos.value[server]?.limits
+
+    /**
+     * The kinds of link [server] said it reads on demand; null until its info is read (or for one in
+     * another card shape) and where its info has no `resolves` list; empty when it reads none.
+     */
+    fun resolvesOf(server: String): Set<String>? = infos.value[server]?.resolves
 
     /** [servers] without those in another card shape, in their order. */
     fun readable(servers: List<String>): List<String> {
@@ -69,7 +76,7 @@ class PinakesCardShapes {
             // been upgraded meanwhile).
             asked.update { it intersect list.toSet() }
             skipped.update { other -> other.filterKeys { it in list } }
-            limits.update { named -> named.filterKeys { it in list } }
+            infos.update { read -> read.filterKeys { it in list } }
             for (server in list.distinct()) {
                 if (server in asked.getAndUpdate { it + server }) continue
                 launch {
@@ -77,10 +84,10 @@ class PinakesCardShapes {
                         is PinakesInfoRead.Read -> {
                             if (read.info.apiShape != PINAKES_API_SHAPE) {
                                 skipped.update { it + (server to read.info) }
-                                limits.update { it - server }
+                                infos.update { it - server }
                             } else {
                                 skipped.update { it - server }
-                                limits.update { it + (server to read.info.limits) }
+                                infos.update { it + (server to read.info) }
                             }
                         }
 

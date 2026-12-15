@@ -80,6 +80,13 @@ above the app's own (500 links in a lookup, 500 places on a page) changes nothin
 that names none, a limit that is no whole number above 0, or a server whose info is not read yet
 gets the app's own.
 
+It also says which kinds of link it reads on demand (`resolves`). A place page asks a server to
+read a place's OpenStreetMap element only when that server lists `osm`; one that lists other kinds
+only is skipped for these reads, and the next server of the list is asked. A server whose info has no
+`resolves` (an older Pinakes), or whose info is not read yet, is asked; one whose `resolves` is
+empty reads none and is skipped. When no server of the list
+reads them, the page asks nothing and shows no card.
+
 Servers of the other lists are added as typed. Servers run by Synonym are marked: on Server lists a
 service that uses one has a Synonym badge at the end of its title's line (under the title when both
 do not fit on one line), and on a list page the server has the badge under its address.

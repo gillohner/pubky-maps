@@ -41,6 +41,28 @@ class PinakesInfoTest {
         assertEquals("0.2.0", info.version)
         assertEquals(PINAKES_API_SHAPE, info.apiShape)
         assertEquals(PinakesLimits(lookup = 500, searchPage = 500), info.limits)
+        assertEquals(
+            setOf("web", "pubky", "geo", "osm", "event", "calendar", "media", "isbn", "doi", "nostr", "activitypub", "official"),
+            info.resolves,
+        )
+    }
+
+    @Test
+    fun theKindsOfLinkAServerReadsOnDemandAreReadAndAnAnswerWithoutThemSaysNothing() {
+        val base = """"version":"0.3.0","api_shape":2"""
+        assertEquals(null, parsePinakesInfo("{$base}").resolves, "an older Pinakes names none")
+        assertEquals(null, parsePinakesInfo("""{$base,"resolves":null}""").resolves)
+        assertEquals(null, parsePinakesInfo("""{$base,"resolves":"osm"}""").resolves, "no list")
+        assertEquals(emptySet(), parsePinakesInfo("""{$base,"resolves":[]}""").resolves, "it reads none")
+        assertEquals(setOf("osm", "web"), parsePinakesInfo("""{$base,"resolves":[" OSM ","web",3,null,{"kind":"geo"}]}""").resolves)
+    }
+
+    @Test
+    fun aServerIsAskedToReadALinkOfAKindItNamesOrWhenItNamesNone() {
+        assertEquals(true, mayResolve(null, PINAKES_RESOLVES_OSM))
+        assertEquals(true, mayResolve(setOf("web", "osm"), PINAKES_RESOLVES_OSM))
+        assertEquals(false, mayResolve(setOf("web"), PINAKES_RESOLVES_OSM))
+        assertEquals(false, mayResolve(emptySet(), PINAKES_RESOLVES_OSM))
     }
 
     @Test
@@ -134,7 +156,9 @@ class PinakesInfoTest {
     fun theInfoReadSaysWhatTheServerAnswered() =
         runTest {
             val other = readPinakesInfo(client { respond(infoWith(3), HttpStatusCode.OK, json) }, "https://pinakes.test")
-            assertEquals(PinakesInfoRead.Read(PinakesInfo("0.2.0", 3, PinakesLimits(lookup = 500, searchPage = 500))), other)
+            assertIs<PinakesInfoRead.Read>(other)
+            assertEquals(PinakesInfo("0.2.0", 3, PinakesLimits(lookup = 500, searchPage = 500)), other.info.copy(resolves = null))
+            assertEquals(true, other.info.resolves?.contains(PINAKES_RESOLVES_OSM), "what it reads on demand is read too")
             assertEquals(listOf("GET https://pinakes.test/v1/info application/json"), requests)
 
             assertEquals(PinakesInfoRead.NotPinakes, readPinakesInfo(client { respondError(HttpStatusCode.NotFound) }, "https://old.test"))

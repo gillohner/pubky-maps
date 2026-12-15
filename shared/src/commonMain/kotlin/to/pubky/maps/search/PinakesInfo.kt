@@ -12,6 +12,7 @@ import io.ktor.http.isSuccess
 import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -30,7 +31,25 @@ data class PinakesInfo(
     /** The shape of its cards; the app reads [PINAKES_API_SHAPE]. */
     val apiShape: Int,
     val limits: PinakesLimits = PinakesLimits(),
+    /**
+     * The kinds of link it reads on demand (`POST /v1/resolve`), from its `resolves`, such as
+     * [PINAKES_RESOLVES_OSM]; null where its info has no `resolves` list (an older Pinakes), which says
+     * nothing about what it reads, and empty when it reads none.
+     */
+    val resolves: Set<String>? = null,
 )
+
+/** The kind of link in a Pinakes' `resolves` for an OpenStreetMap element, the only kind the app asks Pinakes to read. */
+const val PINAKES_RESOLVES_OSM = "osm"
+
+/**
+ * Whether a Pinakes that said it reads the kinds [resolves] (null when its info has no `resolves`
+ * list) may be asked to read a link of [kind]; one that did not say is asked.
+ */
+fun mayResolve(
+    resolves: Set<String>?,
+    kind: String,
+): Boolean = resolves == null || kind in resolves
 
 /**
  * The most a Pinakes takes in one request, from the `limits` of its `/v1/info`; null where it names
@@ -50,7 +69,27 @@ fun pinakesInfoUrl(server: String): String = URLBuilder(server).apply { appendPa
 fun parsePinakesInfo(json: String): PinakesInfo {
     val info = SearchJson.decodeFromString(PinakesInfoAnswer.serializer(), json)
     require(info.version.isNotBlank()) { "No version" }
-    return PinakesInfo(version = info.version.trim(), apiShape = info.apiShape, limits = parseLimits(info.limits))
+    return PinakesInfo(
+        version = info.version.trim(),
+        apiShape = info.apiShape,
+        limits = parseLimits(info.limits),
+        resolves = parseResolves(info.resolves),
+    )
+}
+
+/**
+ * The kinds of link a Pinakes reads on demand; null when its `resolves` is no list, so a server whose
+ * answer the app cannot read there is asked as one that names none. Kinds that are no text are left out.
+ */
+private fun parseResolves(resolves: JsonElement?): Set<String>? {
+    val kinds = resolves as? JsonArray ?: return null
+    return kinds.mapNotNullTo(HashSet()) { kind ->
+        (kind as? JsonPrimitive)
+            ?.takeIf { it.isString }
+            ?.content
+            ?.trim()
+            ?.lowercase()
+    }
 }
 
 /**
@@ -147,4 +186,5 @@ private data class PinakesInfoAnswer(
     val version: String,
     @SerialName("api_shape") val apiShape: Int,
     val limits: JsonElement? = null,
+    val resolves: JsonElement? = null,
 )
