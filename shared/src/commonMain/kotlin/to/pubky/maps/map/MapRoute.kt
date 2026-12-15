@@ -107,6 +107,7 @@ import to.pubky.maps.offline.regions.regionsStyle
 import to.pubky.maps.offline.regions.rememberRegionQuestions
 import to.pubky.maps.offline.wholeAreaBounds
 import to.pubky.maps.osm.NoteTarget
+import to.pubky.maps.place.BitcoinLayerState
 import to.pubky.maps.place.OpenInApps
 import to.pubky.maps.place.PlaceClock
 import to.pubky.maps.place.PlacePageActions
@@ -411,6 +412,22 @@ fun MapRoute(
     val walk = places?.streetWalk
     SideEffect { walk?.mapStyle = fallback.current?.url }
     val openStreetView by rememberUpdatedState(onOpenStreetView)
+    // The places that take bitcoin, from BTC Map's copy on the phone while the user has the layer on;
+    // brought up to date only with a connection and Offline mode off.
+    val bitcoinLayer = places?.bitcoin
+    val bitcoinState =
+        bitcoinLayer
+            ?.state
+            ?.collectAsStateWithLifecycle()
+            ?.value
+    val bitcoinOn = MapDetail.Bitcoin in shownDetails
+    val btcMapServers = remember(servers) { servers[Service.BtcMap].map { it.url } }
+    LaunchedEffect(bitcoinLayer, bitcoinOn, btcMapServers, layerChoice.usable) {
+        if (bitcoinOn) bitcoinLayer?.show(btcMapServers, online = layerChoice.usable) else bitcoinLayer?.hide()
+    }
+    val bitcoinPlaces by rememberUpdatedState(
+        (bitcoinState as? BitcoinLayerState.Shown)?.places?.takeIf { bitcoinOn && it.isNotEmpty() },
+    )
     // The map type's tiles and the overlays, each from the first server of its list that answers.
     val tileLayers = places?.tileLayers
     val tileStates =
@@ -484,6 +501,14 @@ fun MapRoute(
                 MapPlacesPins(
                     pubkyPois,
                     onSelect = { place -> openTapped(place.toPlaceRef()) },
+                    onCluster = { clusterTarget = it },
+                )
+            }
+            // Above the Pubky places, under the track's waypoints and the bookmarks.
+            bitcoinPlaces?.let { shown ->
+                BitcoinPins(
+                    shown,
+                    onSelect = { place -> place.toPlaceRef()?.let(::openTapped) },
                     onCluster = { clusterTarget = it },
                 )
             }
@@ -1110,7 +1135,8 @@ fun MapRoute(
         (fallback.current ?: sources.first()).attribution +
             typeTiles?.second?.attribution.orEmpty() +
             overlayTiles.flatMap { it.second.attribution } +
-            listOfNotNull(photoTiles?.let { streetPhotoCredit(it) })
+            listOfNotNull(photoTiles?.let { streetPhotoCredit(it) }) +
+            (if (bitcoinPlaces != null) servers[Service.BtcMap].flatMap { it.attribution } else emptyList())
     // A download from the chip that does not fit says so here, as on Offline maps.
     if (regions != null) RegionMessages(regions.messages, snackbarHostState)
     val regionsUi =
@@ -1187,7 +1213,13 @@ fun MapRoute(
                     // The button counts a layer only once its tiles are on the map.
                     choice =
                         layerChoice.copy(
-                            notDrawn = notDrawnLists(layerChoice, tileStates, streetPhotosDrawn = photoTiles != null),
+                            notDrawn =
+                                notDrawnLists(
+                                    layerChoice,
+                                    tileStates,
+                                    streetPhotosDrawn = photoTiles != null,
+                                    bitcoinDrawn = bitcoinPlaces != null,
+                                ),
                         ),
                     onMapTypeChange = onMapTypeChange,
                     onDetailChange = onMapDetailChange,
@@ -1196,11 +1228,14 @@ fun MapRoute(
                             layerChoice,
                             streetPhotosUnreachable = photoLayerState == StreetPhotoLayerState.Unreachable,
                             tileStates = tileStates,
+                            bitcoinUnreachable = bitcoinState == BitcoinLayerState.Unreachable,
                         ),
                     onRetry = {
                         if (photoLayerState == StreetPhotoLayerState.Unreachable) photoLayer.show(panoramaxServers)
+                        if (bitcoinState == BitcoinLayerState.Unreachable) bitcoinLayer.show(btcMapServers, online = layerChoice.usable)
                         for (service in tileServices) tileLayers.retry(service, servers[service])
                     },
+                    bitcoinNeedsList = bitcoinNeedsList(layerChoice, needsConnection = bitcoinState == BitcoinLayerState.NeedsConnection),
                     offlineMode = offlineMode.takeIf { regions != null },
                     onOfflineModeChange = onOfflineModeChange,
                 )

@@ -36,6 +36,7 @@ object ServerDefaults {
         )
     private val openRailwayMap = AttributionLink("OpenRailwayMap", "https://www.openrailwaymap.org")
     private val waymarkedTrails = AttributionLink("Waymarked Trails", "https://waymarkedtrails.org")
+    private val btcMap = AttributionLink("BTC Map", "https://btcmap.org")
 
     /** Where users report a wrong road or a missing path in OpenStreetMap. */
     val fixTheMap = AttributionLink("Report a map error", "https://www.openstreetmap.org/fixthemap")
@@ -162,6 +163,11 @@ object ServerDefaults {
                             listOf(waymarkedTrails, openStreetMap),
                         ),
                     ),
+                // The Bitcoin layer: BTC Map's places API, keyless, the OpenStreetMap elements tagged as
+                // taking bitcoin (ODbL, as the map). Asked for its whole set once and then for what
+                // changed since, when a day old: never for an area, so it never learns where the
+                // user looks. No other server serves the same API; the list lets a user add a mirror.
+                Service.BtcMap to listOf(ServerEntry("BTC Map", "https://api.btcmap.org", listOf(btcMap, openStreetMap))),
                 // Departures from public transport stops: Opendata.ch's Transport API, keyless, the Swiss
                 // national timetable and its real-time data (opentransportdata.swiss, credited under the
                 // departures). No fixed limit per client; it asks apps to cache and not to ask the same every

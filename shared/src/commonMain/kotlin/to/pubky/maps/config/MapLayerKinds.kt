@@ -39,7 +39,10 @@ enum class MapDetail(
     val title: String,
     /** On until the user turns it off; the others are off until turned on. */
     val onByDefault: Boolean,
-    /** The server list its tiles come from; null for what the phone already holds or another list fetches. */
+    /**
+     * The server list it is drawn from (its tiles, or for [Bitcoin] the places kept on the phone); null
+     * for what the phone already holds or another list fetches.
+     */
     val service: Service?,
     /** Drawn only with a connection and Offline mode off. */
     val needsConnection: Boolean,
@@ -61,6 +64,9 @@ enum class MapDetail(
 
     /** Signed hiking trails (Waymarked Trails). */
     Hiking("hiking", "Hiking", onByDefault = false, service = Service.Hiking, needsConnection = true),
+
+    /** Places that take bitcoin (BTC Map), from the copy on the phone: drawn in Offline mode too. */
+    Bitcoin("bitcoin", "Bitcoin", onByDefault = false, service = Service.BtcMap, needsConnection = false),
     ;
 
     companion object {

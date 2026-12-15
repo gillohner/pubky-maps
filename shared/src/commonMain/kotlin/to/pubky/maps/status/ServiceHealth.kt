@@ -29,6 +29,9 @@ enum class ServicePart(
 
     /** No server of the list of a map type or overlay the user chose answered (Terrain, Satellite, Transit, Cycling, Hiking). */
     MapLayers("Can't reach map layers"),
+
+    /** The Bitcoin layer is on, the phone has none of its places yet, and no BTC Map server answered. */
+    Bitcoin("Can't reach the Bitcoin layer"),
 }
 
 /**

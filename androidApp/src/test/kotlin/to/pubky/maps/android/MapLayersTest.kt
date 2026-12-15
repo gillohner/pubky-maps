@@ -95,6 +95,7 @@ class MapLayersTest {
     private var usable by mutableStateOf(true)
     private var offlineMode by mutableStateOf<Boolean?>(false)
     private var unreachable by mutableStateOf(emptyList<String>())
+    private var bitcoinNeedsList by mutableStateOf(false)
     private val changes = mutableListOf<String>()
     private var retries = 0
     private val snackbars = SnackbarHostState()
@@ -130,6 +131,7 @@ class MapLayersTest {
                                 },
                                 unreachable = unreachable,
                                 onRetry = { retries++ },
+                                bitcoinNeedsList = bitcoinNeedsList,
                                 offlineMode = offlineMode,
                                 onOfflineModeChange = {
                                     offlineMode = it
@@ -260,7 +262,7 @@ class MapLayersTest {
     @Test
     fun inOfflineModeWhatNeedsAConnectionIsGreyedOutWithOneLineWhy() {
         type = MapType.Terrain
-        details = details + MapDetail.Hiking
+        details = details + MapDetail.Hiking + MapDetail.Bitcoin
         show()
         openLayers()
         compose.onNodeWithText("Greyed-out layers need a connection.").assertDoesNotExist()
@@ -277,9 +279,29 @@ class MapLayersTest {
         // What the phone holds stays: the Pubky places of the regions, the bookmarks.
         detail("Pubky places").assertIsEnabled()
         detail("Bookmarks").assertIsEnabled()
+        // And the places that take bitcoin, drawn from BTC Map's copy on the phone.
+        detail("Bitcoin").assertIsEnabled().assertIsOn()
         captureScreenRoboImage("screenshots/map-layers-offline-greyed-phone-light.png")
         detail("Hiking").performClick()
         assertEquals(emptyList<String>(), changes)
+    }
+
+    @Test
+    fun bitcoinOnWithNoListOnThePhoneAndNoConnectionSaysWhyTheMapShowsNone() {
+        details = details + MapDetail.Bitcoin
+        usable = false
+        offlineMode = true
+        show()
+        openLayers()
+        compose.onNodeWithText("The Bitcoin layer needs a connection once to get its places.").assertDoesNotExist()
+        bitcoinNeedsList = true
+        compose.waitForIdle()
+        compose.onNodeWithText("The Bitcoin layer needs a connection once to get its places.").assertIsDisplayed()
+        // The toggle stays usable: once the list is in, the layer draws it without a connection.
+        detail("Bitcoin").assertIsEnabled().assertIsOn()
+        captureScreenRoboImage("screenshots/map-layers-bitcoin-needs-list-phone-light.png")
+        detail("Bitcoin").performClick()
+        assertEquals(listOf("bitcoin false"), changes)
     }
 
     @Test

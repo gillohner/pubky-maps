@@ -225,8 +225,9 @@ sheet:
    Both draw under the base map's labels, so street and place names stay readable.
 3. **Map details**: one toggle per layer, four to a row on a phone (fewer at a large font).
    **Pubky places** and **Bookmarks** are on until you turn them off; **Street view**,
-   **Transit** (railways, trams, subways and stations), **Cycling** (signed cycle routes) and
-   **Hiking** (signed hiking trails) are off until you turn them on.
+   **Transit** (railways, trams, subways and stations), **Cycling** (signed cycle routes),
+   **Hiking** (signed hiking trails) and **Bitcoin** (places that take bitcoin) are off until you
+   turn them on.
 
 | Layer | Drawn | Source (server list) |
 | --- | --- | --- |
@@ -236,19 +237,34 @@ sheet:
 | Street view | [Street view](street-level-photos.md#map-layer): blue coverage, a tap opens street view | Street-level photos (Panoramax) |
 | Transit | Tiles at 90 % opacity, to zoom 18 | Transit layer: OpenRailwayMap |
 | Cycling, Hiking | Tiles at 90 % opacity, to zoom 18 | Cycling layer, Hiking layer: Waymarked Trails |
+| Bitcoin | An amber badge with the Bitcoin sign on each place; amber dots where they crowd, until zoom 14 | Bitcoin layer: BTC Map |
 
 - The choice is kept in the settings, and the map opens with it the next time.
 - Each layer is drawn from the first server of its list that serves a tile ([Settings and
   servers](settings-and-servers.md)). Its credit shows in **Map data** while it is drawn. A layer
   that is off asks nothing. Pubky places off also stops asking Pinakes for the places in view.
+- **Bitcoin** shows the places that [BTC Map](https://btcmap.org) lists as taking bitcoin (the
+  OpenStreetMap places tagged for it, some 30,000 worldwide). The first time you turn it on, the
+  app fetches the whole list (about 4 MB) and keeps it on the phone; after that it asks only for
+  what changed (some 20 kB a day). It checks whether the list is a day old when the map shows the
+  layer: when you turn it on, open the map, change its servers or the connection comes back (also
+  after a try that failed). Without a connection and with no list on the phone yet, the Layers
+  panel says "The Bitcoin layer needs a connection once to get its places." The request names no
+  place or area, so the server never learns where you look. The map draws from the phone, so the
+  layer works in Offline mode and without a connection once the list is in. A tap on a badge opens
+  the place's page; a tap on a dot zooms in. The list on the phone is kept when you turn the layer
+  off.
 - When no server of a layer's list answers, one line under the toggles names every such layer
   ("Can't reach the terrain map and the hiking layer") with **Try again**, and the map's notice
   says "Can't reach map layers" (street-level photos keep their own "Can't reach street-level
-  photos") until a server answers or the layer is switched off.
+  photos", and Bitcoin "Can't reach the Bitcoin layer") until a server answers or the layer is
+  switched off. Bitcoin counts as missing only while the phone has none of its places: with a list
+  on the phone it keeps drawing that one.
 - In Offline mode or without a connection, what needs a connection (Terrain, Satellite,
   Street view, Transit, Cycling, Hiking) is greyed out, asks nothing and is not drawn, and
   one line says why: "Greyed-out layers need a connection." The choice stays, and the map draws it
-  again with the connection. Pubky places (of your regions and areas) and Bookmarks stay.
+  again with the connection. Pubky places (of your regions and areas), Bookmarks and Bitcoin (the
+  list on the phone) stay.
 - The Layers button is tinted while the map draws differently from how it starts (another map
   type, or a layer that is off by default switched on, once its tiles are on the map: not while its
   servers are asked or when none answered). TalkBack reads that state:
@@ -318,8 +334,9 @@ missing parts, Offline maps) ends with a chevron, and the update chip with **Ins
   that goes missing raises it again, and so does a part that answers and later goes missing again.
 - In Offline mode or without a connection, no missing service is named: the offline icon in the
   search bar says it once.
-- The chip names four parts: "Can't reach your homeserver", "Can't reach Pubky places", "Can't
-  reach street-level photos" and "Can't reach map layers" (a [map layer](#layers) you chose). A failed search says so in its results, a failed route in the route
+- The chip names five parts: "Can't reach your homeserver", "Can't reach Pubky places", "Can't
+  reach street-level photos", "Can't reach map layers" (a [map layer](#layers) you chose) and
+  "Can't reach the Bitcoin layer". A failed search says so in its results, a failed route in the route
   sheet, a stop's missing departures on its page, and each only there. While the open results say
   that Pubky places do not answer, the chip leaves them out too.
 - The list of missing parts is a sheet like Layers: each part in its own words and **Try again**,
@@ -366,6 +383,7 @@ Paths are under `shared/src/commonMain/kotlin/to/pubky/maps/`.
 - `map/MapTap.kt`: which place a tap opens.
 - `map/MapLayers.kt`, `map/StyleFallback.kt`, `map/MapRetry.kt`: layers panel, style list fallback,
   the list tried again by itself.
+- `place/BitcoinPlaces.kt`, `map/BitcoinPins.kt`: the Bitcoin layer's list on the phone and its badges.
 
 ## Decisions
 

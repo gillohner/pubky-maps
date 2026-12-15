@@ -90,6 +90,11 @@ data class MapLayersUi(
     val unreachable: List<String> = emptyList(),
     /** Asks the servers of [unreachable] again. */
     val onRetry: () -> Unit = {},
+    /**
+     * The Bitcoin layer is shown with none of its places on the phone and no connection to fetch them:
+     * its toggle stays usable (the places on the phone are drawn offline), so one line says why the map shows none.
+     */
+    val bitcoinNeedsList: Boolean = false,
     /** Offline mode's switch, first in the sheet; null where there is none. */
     val offlineMode: Boolean? = null,
     val onOfflineModeChange: (Boolean) -> Unit = {},
@@ -125,6 +130,14 @@ internal fun MapLayersPanel(
         MapTypeRow(ui.choice, ui.onMapTypeChange)
         SectionTitle("Map details")
         DetailGrid(ui.choice, ui.onDetailChange)
+        if (ui.bitcoinNeedsList) {
+            Text(
+                BITCOIN_NEEDS_LIST_LINE,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = Space.xl, vertical = Space.sm).semantics { liveRegion = LiveRegionMode.Polite },
+            )
+        }
         if (ui.unreachable.isNotEmpty()) UnreachableLine(ui.unreachable, ui.onRetry)
         Spacer(Modifier.height(Space.lg))
     }
@@ -144,6 +157,9 @@ internal fun cantReachLine(names: List<String>): String {
     val joined = if (names.size <= 1) names.joinToString() else names.dropLast(1).joinToString(", ") + " and " + names.last()
     return "Can't reach $joined"
 }
+
+/** Why the map shows no Bitcoin places while the layer is on: see [MapLayersUi.bitcoinNeedsList]. */
+internal const val BITCOIN_NEEDS_LIST_LINE = "The Bitcoin layer needs a connection once to get its places."
 
 @Composable
 private fun SectionTitle(text: String) {
@@ -351,6 +367,7 @@ internal val MapDetail.look: DetailLook
             MapDetail.Transit -> DetailLook(AppIcons.Train, MapColors.TransitLayer)
             MapDetail.Cycling -> DetailLook(AppIcons.Bike, MapColors.CyclingLayer)
             MapDetail.Hiking -> DetailLook(AppIcons.Hiking, MapColors.HikingLayer)
+            MapDetail.Bitcoin -> DetailLook(AppIcons.Bitcoin, MapColors.Bitcoin)
         }
 
 /**

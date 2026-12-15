@@ -51,7 +51,8 @@ class TypedPostsInputs(
  * the map style's files, and a page shows the street-level photos of its place from the Panoramax
  * servers of the list, which also draw where they have photos on the map when the user turns that
  * layer on, and a public transport stop's page its next departures from the timetable servers of the
- * list. Create it once per process.
+ * list, and the Bitcoin layer BTC Map's places from the servers of its list, kept in the no-backup
+ * folder. Create it once per process.
  */
 fun androidPlaceServices(
     context: Context,
@@ -127,6 +128,7 @@ fun androidPlaceServices(
         streetWalk = StreetWalk(HttpStreetWalk(client, servers = { servers(Service.Panoramax) }), main),
         tileLayers = TileLayers(HttpTileProbe(client), main, health),
         departures = DeparturesController(HttpTransportApi(client, servers = { servers(Service.Departures) }), main, health),
+        bitcoin = BitcoinLayer(HttpBtcMap(client), FileBitcoinPlaces(File(context.noBackupFilesDir, "bitcoin-places.json")), main, health),
         typed = typed?.let { androidTypedServices(context, main, it.core, it.account, it.deleted, settings, client) },
     )
 }
