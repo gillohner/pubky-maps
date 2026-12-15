@@ -47,8 +47,11 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.CustomAccessibilityAction
@@ -287,13 +290,40 @@ fun MapSheet(
             scope.launch { state.animateTo(next, Motion.sheet()) }
         }
 
-        val dragState = rememberDraggableState { delta -> dragBy(delta) }
+        // The handle and the header move with the sheet, so the drag is measured from where the finger
+        // is on the screen: Compose skips a move that leaves the finger where it was on the node, which
+        // is every second one when the sheet follows a finger that moves by equal steps a frame apart
+        // (an emulator's swipe), and the sheet would follow it only half the way.
+        val finger = remember { FingerOnScreen() }
+
+        fun dragByFinger(delta: Float) {
+            val at = finger.y
+            // The first move is the gesture's own, after its touch slop.
+            val moved = if (!dragging || at.isNaN() || finger.followedTo.isNaN()) delta else at - finger.followedTo
+            finger.followedTo = at
+            dragBy(moved)
+        }
+        val dragState = rememberDraggableState { delta -> dragByFinger(delta) }
         val dragsSheet =
-            Modifier.draggable(
-                state = dragState,
-                orientation = Orientation.Vertical,
-                onDragStopped = { velocity -> release(velocity) },
-            )
+            Modifier
+                .onGloballyPositioned { finger.node = it }
+                .pointerInput(finger) {
+                    awaitPointerEventScope {
+                        while (true) {
+                            val change = awaitPointerEvent(PointerEventPass.Initial).changes.firstOrNull() ?: continue
+                            finger.node?.takeIf { it.isAttached }?.let { finger.y = it.localToRoot(change.position).y }
+                        }
+                    }
+                }.draggable(
+                    state = dragState,
+                    orientation = Orientation.Vertical,
+                    onDragStopped = { velocity ->
+                        // What the finger moved since the last move the sheet was given.
+                        if (dragging && !finger.y.isNaN() && !finger.followedTo.isNaN()) dragBy(finger.y - finger.followedTo)
+                        finger.followedTo = Float.NaN
+                        release(velocity)
+                    },
+                )
         val bodyDrags =
             remember {
                 object : NestedScrollConnection {
@@ -455,6 +485,13 @@ fun MapSheet(
             }
         }
     }
+}
+
+/** Where the finger that drags a sheet is on the screen (root px), and up to where the sheet has followed it. */
+private class FingerOnScreen {
+    var node: LayoutCoordinates? = null
+    var y = Float.NaN
+    var followedTo = Float.NaN
 }
 
 /** [target] as the sheet's stop height: at once until the sheet has [opened], then with the spatial spring. */

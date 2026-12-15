@@ -230,7 +230,9 @@ class FrameTimingBenchmark {
         up: Boolean,
     ) {
         val at = waitFor(handle, "the sheet has no handle").visibleCenter
-        val by = device.displayHeight / 3
+        // Two sevenths of the screen: past half way to the next stop from each stop of a place's sheet,
+        // and from half not so far down that the nearest stop would be the closed one.
+        val by = device.displayHeight * 2 / 7
         val to = (at.y + if (up) -by else by).coerceIn(device.displayHeight / 10, device.displayHeight * 19 / 20)
         device.swipe(at.x, at.y, at.x, to, SWIPE_STEPS)
         settle(SWIPE_SETTLE_MS)

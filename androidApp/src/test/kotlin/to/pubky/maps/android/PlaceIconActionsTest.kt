@@ -10,6 +10,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -33,6 +34,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipe
 import com.github.takahirom.roborazzi.ExperimentalRoborazziApi
 import com.github.takahirom.roborazzi.captureScreenRoboImage
 import kotlinx.datetime.LocalDate
@@ -249,6 +251,19 @@ class PlaceIconActionsTest {
         compose.waitForIdle()
         assertEquals(SheetStop.Lowest, stop)
         iconButton("Share").assertDoesNotExist()
+    }
+
+    @Test
+    fun aFlickDownFromTheLowestStopClosesThePlace() {
+        show()
+        for (ms in listOf(50L, 200L)) {
+            stop = SheetStop.Lowest
+            compose.waitForIdle()
+            // From the handle to the screen's bottom edge, as a finger flicks the sheet away.
+            compose.onNodeWithContentDescription(SHEET_HANDLE).performTouchInput { swipe(center, Offset(centerX, centerY + 180f), ms) }
+            compose.waitForIdle()
+            assertEquals("a flick of $ms ms", SheetStop.Hidden, stop)
+        }
     }
 
     @Test

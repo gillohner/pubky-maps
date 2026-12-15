@@ -220,15 +220,16 @@ adb shell input tap $xy  # not tap_to: it shows and hides the steps
 sleep 1
 kill $gps 2> /dev/null || true
 wait_for "Step 6 of 9 · 210 m" 1 > /dev/null && fail "closing the steps left the step in the route card"
-# The handle raises the sheet a stop at a time: half (Share and More come), then the top (the
-# controls riding on it go).
-xy=$(wait_for "Drag handle" 3) || fail "no handle on the place sheet"
-adb shell input tap $xy  # not tap_to: each tap raises the sheet a stop
-wait_for "More" 5 > /dev/null || fail "the sheet's handle did not raise it to half"
-# The handle rose with the sheet: read where it is now.
-xy=$(wait_for "Drag handle" 3) || fail "no handle on the place sheet at half"
-adb shell input tap $xy  # not tap_to: each tap raises the sheet a stop
-wait_gone "Show my location" 5 || fail "the sheet's handle did not raise it to the top"
+# The handle raises the sheet a stop at a time, up to the top, where the controls riding on it go:
+# one tap from half, two from the lowest stop (which the route's card in the header can leave out).
+# The handle rises with the sheet, so each tap reads where it is.
+raised=""
+for _ in 1 2; do
+    xy=$(wait_for "Drag handle" 3) || fail "no handle on the place sheet"
+    adb shell input tap $xy  # not tap_to: each tap raises the sheet a stop
+    if wait_gone "Show my location" 4; then raised=1; break; fi
+done
+[ -n "$raised" ] || fail "the sheet's handle did not raise it to the top"
 found=""
 for _ in 1 2 3; do
     if wait_for "In 3 collections" 4 > /dev/null; then found=1; break; fi
@@ -339,10 +340,13 @@ tap_to "$xy" "More" "Starting here" 5 > /dev/null || fail "Start here did not ma
 adb shell input keyevent KEYCODE_BACK
 wait_gone "Starting here" 5 || fail "Back did not close the More menu"
 screenshot place-dropped-pin-start
-adb shell input keyevent KEYCODE_BACK
-sleep 2
-wait_for "Show my location" 10 > /dev/null || fail "back did not return to the map from the dropped pin"
-if wait_for_start "Dropped pin" 2 > /dev/null; then fail "back did not close the dropped pin's page"; fi
+# A drag down from the handle to the bottom of the screen closes the page, as Back does.
+xy=$(wait_for "Drag handle" 5) || fail "no handle on the dropped pin's sheet to drag"
+read -r hx hy <<< "$xy"
+adb shell input swipe "$hx" "$hy" "$hx" 2300 300  # not tap_to: a drag, no tap
+wait_gone "Drag handle" 10 || fail "a drag down did not close the dropped pin's page"
+wait_for "Show my location" 10 > /dev/null || fail "closing the dropped pin did not return to the map"
+if wait_for_start "Dropped pin" 2 > /dev/null; then fail "a drag down did not close the dropped pin's page"; fi
 check_alive "after the dropped pin"
 
 # The place again from its link: its Directions start at the dropped pin, no position asked, the

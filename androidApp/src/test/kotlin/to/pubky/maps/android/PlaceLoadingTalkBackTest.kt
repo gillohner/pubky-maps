@@ -6,11 +6,13 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithText
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -63,6 +65,21 @@ class PlaceLoadingTalkBackTest {
         compose.waitForIdle()
         compose.onNodeWithContentDescription(LOADING).assertExists()
         compose.onNode(SemanticsMatcher.expectValue(SemanticsProperties.PaneTitle, "Kunsthaus")).assertExists()
+    }
+
+    @Test
+    fun atTheLowestStopTheNameSaysLoadingWhileThePageIsOutOfReach() {
+        val place = PlaceRef("osm:node/1", "Kunsthaus", GeoPoint(47.3702, 8.5486), null, PlaceSource.Pinakes)
+        var page by mutableStateOf(PlacePageState(place))
+        compose.setContent { PubkyMapsTheme { PlaceholderMap(placePage = placeSlot(page, stop = SheetStop.Lowest)) } }
+        compose.waitForIdle()
+        // The page's grey bars are under the header, out of TalkBack's tree at this stop: the name says it.
+        compose.onAllNodesWithContentDescription(LOADING).assertCountEquals(0)
+        compose.onNodeWithText("Kunsthaus").assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, LOADING))
+        // Once every part has answered, nothing says it.
+        page = PlacePageState(place, loading = emptySet())
+        compose.waitForIdle()
+        compose.onNodeWithText("Kunsthaus").assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.StateDescription))
     }
 
     @Test

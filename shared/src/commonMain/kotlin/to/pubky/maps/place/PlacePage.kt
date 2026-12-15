@@ -93,6 +93,7 @@ import to.pubky.maps.routing.DirectionsCard
 import to.pubky.maps.routing.DirectionsUi
 import to.pubky.maps.routing.RouteStepList
 import to.pubky.maps.ui.AppIcons
+import to.pubky.maps.ui.LOADING
 import to.pubky.maps.ui.LabelIcon
 import to.pubky.maps.ui.MapSurfaces
 import to.pubky.maps.ui.Motion
@@ -197,6 +198,8 @@ data class PlacePageContext(
  * actions ([PlaceActionBar]). On a phone it is what the sheet shows at its lowest stop: Directions
  * and Bookmark there, Share and More once the sheet is [expanded] above it; the panel beside the map
  * shows all of them and Close ([onClose]). The route card of open directions goes under the actions.
+ * While the sheet is at its lowest stop the page under the header is out of TalkBack's reach, so the
+ * name says "Loading…" there while a part of the page still loads.
  */
 @Composable
 fun PlaceHeader(
@@ -218,7 +221,10 @@ fun PlaceHeader(
                     Modifier
                         .weight(1f)
                         .padding(top = if (onClose != null) Space.sm else 0.dp)
-                        .semantics { heading() },
+                        .semantics {
+                            heading()
+                            if (!expanded && page.loading.isNotEmpty()) stateDescription = LOADING
+                        },
             )
             if (onClose != null) IconButton(onClick = onClose) { Icon(AppIcons.Close, contentDescription = "Close") }
         }

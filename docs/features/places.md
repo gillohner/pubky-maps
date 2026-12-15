@@ -40,7 +40,12 @@ stops:
 - A stop whose height changes (the hours come, the route arrives) is moved to, not jumped to. A
   stop less than 24 dp under the next is left out, and the top stop is never higher than the page.
   While the card loads, the top stop is the whole room, so half does not move when it comes.
-- The page's content fades in over the sheet's first 64 dp.
+- The sheet's content fades in over its first 64 dp. At the lowest stop the page under the header
+  is not shown and TalkBack does not reach it: the room under the header there is the navigation
+  bar's. The page fades in over the first 64 dp above that stop. (A sheet with one stop shows its
+  page whole.)
+- The handle and the header follow the finger by where it is on the screen, so the sheet stays under
+  a finger also when frames are slow.
 - Opening a route's steps raises the sheet to its top; a step tapped there lowers it to its lowest
   stop, where the route card shows the step.
 - My location and the credits ride on the sheet's top edge (see [Map](map.md#when-the-controls-fade-and-hide)).
@@ -57,6 +62,8 @@ With TalkBack the sheet is a pane titled with the place's name. Its handle is "D
 the sheet's state ("Collapsed", "Half open" or "Open"); its actions are Expand, Collapse and Close.
 A link still being read opens the same sheet at its lowest stop with grey bars where the name, the
 line and the actions come: the pane is "Opening the link…" and the bars say "Loading…" once.
+A page with several parts still loading says "Loading…" once too, on the first of them; at the
+lowest stop, where the page is out of reach, the place's name says it.
 
 With Android's animations removed the sheet stands at each stop on the frame after it is asked for.
 

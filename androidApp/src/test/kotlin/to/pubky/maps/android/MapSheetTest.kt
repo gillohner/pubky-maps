@@ -12,6 +12,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.MotionDurationScale
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -23,6 +24,7 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeDown
 import androidx.compose.ui.unit.dp
@@ -192,6 +194,58 @@ class MapSheetTest {
         ask(SheetStop.Full)
         compose.waitForIdle()
         compose.onNodeWithText("Heimplatz 1, 8001 Zürich").assertIsDisplayed()
+    }
+
+    @Test
+    fun aSlowDragDownOverSlowFramesClosesTheSheet() {
+        // As a device under load has it: a navigation bar under the sheet, each move of the finger a
+        // frame of 100 ms apart, the finger resting before it lifts.
+        for (rest in listOf(0L, 300L)) {
+            closed = 0
+            asked.clear()
+            stop = SheetStop.Lowest
+            compose.mainClock.autoAdvance = true
+            if (rest == 0L) showWithInset() else compose.waitForIdle()
+            compose.waitForIdle()
+            compose.mainClock.autoAdvance = false
+            val at = compose.onNodeWithContentDescription(SHEET_HANDLE).getUnclippedBoundsInRoot()
+            val x = (at.left.value + at.right.value) / 2
+            val y = (at.top.value + at.bottom.value) / 2
+            val handle = compose.onRoot()
+            handle.performTouchInput { down(Offset(x, y)) }
+            repeat(12) {
+                handle.performTouchInput { moveTo(Offset(x, y + 12f * (it + 1)), delayMillis = 0) }
+                compose.mainClock.advanceTimeBy(100)
+            }
+            compose.mainClock.advanceTimeBy(rest)
+            handle.performTouchInput { up() }
+            compose.mainClock.advanceTimeBy(5_000)
+            assertEquals("after a rest of $rest ms", listOf(SheetStop.Hidden), asked.toList())
+            assertEquals("after a rest of $rest ms", 1, closed)
+        }
+    }
+
+    private fun showWithInset() {
+        compose.setContent {
+            PubkyMapsTheme {
+                Box(Modifier.fillMaxSize()) {
+                    MapSheet(
+                        stop = stop,
+                        onStopChange = {
+                            asked += it
+                            stop = it
+                        },
+                        paneTitle = "Kunsthaus",
+                        topSpace = 115.dp,
+                        bottomInset = 24.dp,
+                        onClosed = { closed++ },
+                        sheetModifier = Modifier.testTag("sheet"),
+                        header = { Box(Modifier.fillMaxWidth().height(100.dp)) { Text("Kunsthaus") } },
+                        body = { Column { Box(Modifier.fillMaxWidth().height(1200.dp)) } },
+                    )
+                }
+            }
+        }
     }
 
     @Test
