@@ -72,6 +72,9 @@ fun routeSummaryText(route: Route): String = "${durationText(route.seconds)} · 
 /** "Arrive at 14:32": when a route gets there, by the clock time [arrival]. */
 fun arrivalLine(arrival: String): String = "Arrive at $arrival"
 
+/** "Arrived at 14:31": when guidance brought the user to the route's end, by the clock time [arrived]. */
+fun arrivedLine(arrived: String): String = "Arrived at $arrived"
+
 /** "Step 2 of 9 · 50 m": where the step at [index] of [count] is in the route, and how far the route then goes. */
 fun stepPositionText(
     index: Int,

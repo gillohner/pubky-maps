@@ -189,7 +189,8 @@ planning fades out under them; when it ends they slide out again and route plann
   Valhalla's sentence for it. A new turn slides up into place as the old one fades; the distance to
   the same turn changes in place.
 - A bar at the bottom with the time and the way left, when you get there ("Arrive at 14:32"), and
-  **End**. The place's name is in the banner when you arrive.
+  **End**. The place's name is in the banner when you arrive, and the bar then says only when you
+  did ("Arrived at 14:31").
 - Over the bar, at its start, the map's credits chip; its **Map data** names the routing server and
   **Report a map error**. At its end, the round buttons: the voice's switch, and over it
   **Re-centre** once you moved the map. There is no search bar, Layers button or compass.
@@ -231,7 +232,9 @@ accuracy when that is worse.
 
 ### Arriving and ending
 
-- Within 25 m of the end, the banner says you have arrived.
+- Within 25 m of the end, the banner says you have arrived and names the place. The bar says the
+  minute you first came there ("Arrived at 14:31") instead of the time and the way left, and keeps it
+  while this guidance lasts, also when a later position is past 25 m again.
 - **Back** or **End** ends the guidance: route planning is back and the map turns north. A new route
   still asked for comes to the route sheet.
 

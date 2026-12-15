@@ -30,12 +30,14 @@ import to.pubky.maps.routing.Directions
 import to.pubky.maps.routing.DirectionsController
 import to.pubky.maps.routing.GuidanceUi
 import to.pubky.maps.routing.KeepScreenOn
+import to.pubky.maps.routing.RouteProgress
 import to.pubky.maps.routing.rememberSpeaker
 import to.pubky.maps.routing.speakGuidance
 import to.pubky.maps.ui.Motion
 import to.pubky.maps.ui.SystemBack
 import kotlin.time.Clock
 import kotlin.time.Duration.Companion.seconds
+import kotlin.time.Instant
 
 /** How often the arrival time is worked out again when no new position came. */
 private const val ARRIVAL_TICK_MS = 15_000L
@@ -138,9 +140,15 @@ internal fun rememberGuidance(
             value = Clock.System.now()
         }
     }
+    // The minute the user first came to the route's end, kept while this guidance lasts.
+    var arrivedAt by remember(guiding, open?.placeUri) { mutableStateOf<Instant?>(null) }
+    val arrived = open?.progress?.arrived == true
+    LaunchedEffect(arrived, guiding, open?.placeUri) { arrivedAt = arrivedSince(arrived, arrivedAt, Clock.System.now()) }
     if (open == null || !open.guiding) return null
-    val secondsLeft = open.progress?.secondsLeft
-    val arrival = secondsLeft?.let { arrivalText(now.plus(it.seconds), TimeZone.currentSystemDefault()) }
+    // Until the effect keeps it, the clock's minute as the effect will read it, not the tick's up to 15 s old.
+    val arrivedSoFar = arrivedAt ?: Clock.System.now().takeIf { arrived }
+    val arrival =
+        guidanceArrival(open.progress, arrivedSoFar, now)?.let { arrivalText(it, TimeZone.currentSystemDefault()) }
     return GuidanceUi(
         directions = open,
         placeName = placeName,
@@ -154,9 +162,32 @@ internal fun rememberGuidance(
     )
 }
 
+/** When the user first came to the route's end: [held] once they did, [now] when they just [arrived]. */
+internal fun arrivedSince(
+    arrived: Boolean,
+    held: Instant?,
+    now: Instant,
+): Instant? = held ?: now.takeIf { arrived }
+
+/**
+ * The time guidance names in its bar: once the user arrived, when they did ([arrivedAt], or [now]
+ * until it is kept); before, [now] and the time left at this pace; null while their place on the
+ * route is not known.
+ */
+internal fun guidanceArrival(
+    progress: RouteProgress?,
+    arrivedAt: Instant?,
+    now: Instant,
+): Instant? =
+    when {
+        progress == null -> null
+        progress.arrived -> arrivedAt ?: now
+        else -> now.plus(progress.secondsLeft.seconds)
+    }
+
 /** "14:32": the clock time at [at] in [zone], as the app's other times read. */
 internal fun arrivalText(
-    at: kotlin.time.Instant,
+    at: Instant,
     zone: TimeZone,
 ): String {
     val time = at.toLocalDateTime(zone).time

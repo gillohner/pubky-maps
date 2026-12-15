@@ -3,12 +3,15 @@ package to.pubky.maps.routing
 import kotlinx.datetime.TimeZone
 import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.map.arrivalText
+import to.pubky.maps.map.arrivedSince
+import to.pubky.maps.map.guidanceArrival
 import to.pubky.maps.search.Fixtures
 import to.pubky.maps.search.formatDistance
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
+import kotlin.time.Duration.Companion.seconds
 import kotlin.time.Instant
 
 class GuidanceTest {
@@ -160,6 +163,35 @@ class GuidanceTest {
     fun theArrivalIsTheClockTimeInTheUsersZone() {
         assertEquals("13:05", arrivalText(Instant.parse("2026-11-25T12:05:00Z"), TimeZone.of("Europe/Zurich")))
         assertEquals("00:00", arrivalText(Instant.parse("2026-11-25T23:00:00Z"), TimeZone.of("Europe/Zurich")))
+    }
+
+    @Test
+    fun theBarSaysTheTimeLeftAndWhenAndOnceArrivedOnlyWhenTheyDid() {
+        val onTheWay = guiding(routeProgress(route, route.points[0]))
+        assertEquals("5 min · 1.4 km" to "Arrive at 12:05", guidanceBarText(onTheWay, "12:05"))
+        val arrived = guiding(routeProgress(route, route.points.last(), previousAlong = along[80]))
+        assertTrue(arrived.progress!!.arrived)
+        // No "1 min · 10 m" under "You have arrived".
+        assertEquals("Arrived at 12:04" to null, guidanceBarText(arrived, "12:04"))
+        assertEquals("By car" to null, guidanceBarText(guiding(null), null))
+        assertEquals("By car" to null, guidanceBarText(arrived.copy(status = RouteStatus.Unreachable), "12:04"))
+    }
+
+    @Test
+    fun theArrivalIsKeptFromTheMinuteTheUserArrived() {
+        val first = Instant.parse("2026-11-25T12:04:30Z")
+        val later = Instant.parse("2026-11-25T12:09:00Z")
+        assertEquals(null, arrivedSince(false, null, first))
+        assertEquals(first, arrivedSince(true, null, first))
+        // Still there, or a fix that wandered past 25 m: the first arrival stays.
+        assertEquals(first, arrivedSince(true, first, later))
+        assertEquals(first, arrivedSince(false, first, later))
+        val p = routeProgress(route, route.points.last(), previousAlong = along[80])
+        assertEquals(first, guidanceArrival(p, first, later))
+        assertEquals(later, guidanceArrival(p, null, later))
+        val start = routeProgress(route, route.points[0])
+        assertEquals(later.plus(start.secondsLeft.seconds), guidanceArrival(start, null, later))
+        assertEquals(null, guidanceArrival(null, first, later))
     }
 
     private fun guiding(progress: RouteProgress?) =
