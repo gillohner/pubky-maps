@@ -103,8 +103,8 @@ The app must start and show the map with every Synonym host blocked (`*.pubky.ap
 Synonym homeservers and our development hosts). Never block the UI on a network call; a missing
 service makes a feature degrade, never the app stop. A part that is missing because every server of
 its list failed goes into `ServiceHealth`, and the map names it in its notice under the search bar
-(search, routing and a stop's departures are named where they fail: the results, the route sheet,
-the place page). The
+(search, routing, a stop's departures and street view are named where they fail: the results, the
+route sheet, the place page, street view's screen). The
 Synonym-blocked emulator test checks this on every change to the app, the core or CI.
 
 ## Secrets on the phone

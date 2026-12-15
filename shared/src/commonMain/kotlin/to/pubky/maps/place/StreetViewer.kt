@@ -209,7 +209,9 @@ private fun Stage(
         val currentTurnPx by rememberUpdatedState(turnPx)
         val currentView by rememberUpdatedState(view)
         SideEffect { onViewDegrees(view.degrees) }
-        val description by remember(photo) { derivedStateOf { streetViewDescription(photo, currentYaw()) } }
+        // Only the compass word follows the drag; the words are made again when it changes.
+        val word by remember(photo) { derivedStateOf { compassWord(currentYaw()) } }
+        val description = remember(photo, word) { streetViewDescriptionOf(photo, word) }
         val actions =
             remember(photo.panorama) {
                 if (!photo.panorama) {
@@ -400,20 +402,20 @@ private fun RoadArrows(
         val currentLinks by rememberUpdatedState(links)
         // By the step's id, never by its place in the list: a step or new turns change the list before
         // an arrow of the old list has gone, and its layout may still run once.
-        val placed: () -> Map<String, PlacedArrow> =
-            remember(from, view, edgeRows) {
-                {
-                    val shown = currentLinks
-                    val arrows =
-                        spreadArrows(
-                            shown.map { normalisedSigned(bearingOf(from, it.point) - yaw()) },
-                            view.degrees,
-                            view.share,
-                            edgeRows,
-                        )
-                    shown.indices.associate { shown[it].id to arrows[it] }
-                }
+        // Worked out once per view direction (a drag frame), read by every arrow's place and turn.
+        val placement by remember(from, view, edgeRows) {
+            derivedStateOf {
+                val shown = currentLinks
+                val arrows =
+                    spreadArrows(
+                        shown.map { normalisedSigned(bearingOf(from, it.point) - yaw()) },
+                        view.degrees,
+                        view.share,
+                        edgeRows,
+                    )
+                shown.indices.associate { shown[it].id to arrows[it] }
             }
+        }
         val density = LocalDensity.current
         val widthPx = with(density) { maxWidth.toPx() }
         val roadPx = with(density) { roadY.toPx() }
@@ -422,15 +424,15 @@ private fun RoadArrows(
         val spacingPx = with(density) { ARROW_SPACING.toPx() }
         for (link in links) {
             key(link.id) {
-                val label by remember(link, from) {
-                    derivedStateOf { stepLabel(link, distanceM(from, link.point), normalisedSigned(bearingOf(from, link.point) - yaw())) }
-                }
+                // Only the side word follows the drag; the words are made again when it changes.
+                val side by remember(link, from) { derivedStateOf { stepSide(normalisedSigned(bearingOf(from, link.point) - yaw())) } }
+                val label = remember(link, from, side) { stepLabelOf(link, distanceM(from, link.point), side) }
                 Surface(
                     onClick = { onStep(link) },
                     modifier =
                         Modifier
                             .offset {
-                                val arrow = placed()[link.id] ?: return@offset IntOffset.Zero
+                                val arrow = placement[link.id] ?: return@offset IntOffset.Zero
                                 val x = widthPx * arrow.place.x - arrowPx / 2 + spacingPx * arrow.dx
                                 val y = (if (arrow.place.behind) behindPx else roadPx) - spacingPx * arrow.dy
                                 IntOffset(x.roundToInt(), y.coerceAtLeast(0f).roundToInt())
@@ -448,7 +450,7 @@ private fun RoadArrows(
                         Icon(
                             AppIcons.Navigation,
                             contentDescription = null,
-                            modifier = Modifier.graphicsLayer { rotationZ = placed()[link.id]?.delta?.toFloat() ?: 0f },
+                            modifier = Modifier.graphicsLayer { rotationZ = placement[link.id]?.delta?.toFloat() ?: 0f },
                         )
                     }
                 }
@@ -534,19 +536,27 @@ internal fun stepLabel(
     link: StreetLink,
     metres: Double,
     delta: Double,
+): String = stepLabelOf(link, metres, stepSide(delta))
+
+/** Which way a step [delta] degrees from the view's middle lies: "ahead", "behind", "to the left" or "to the right". */
+internal fun stepSide(delta: Double): String =
+    when {
+        abs(delta) <= 30 -> "ahead"
+        abs(delta) >= 150 -> "behind"
+        delta < 0 -> "to the left"
+        else -> "to the right"
+    }
+
+internal fun stepLabelOf(
+    link: StreetLink,
+    metres: Double,
+    side: String,
 ): String {
     val what =
         when (link.kind) {
             StreetLinkKind.Next -> "Next photo"
             StreetLinkKind.Previous -> "Previous photo"
             StreetLinkKind.Other -> "Other street"
-        }
-    val side =
-        when {
-            abs(delta) <= 30 -> "ahead"
-            abs(delta) >= 150 -> "behind"
-            delta < 0 -> "to the left"
-            else -> "to the right"
         }
     return "$what, ${metres.roundToInt().coerceAtLeast(1)} m $side"
 }
@@ -555,9 +565,14 @@ internal fun stepLabel(
 internal fun streetViewDescription(
     photo: StreetPhoto,
     yaw: Double,
+): String = streetViewDescriptionOf(photo, compassWord(yaw))
+
+internal fun streetViewDescriptionOf(
+    photo: StreetPhoto,
+    compass: String,
 ): String {
     val by = listOfNotNull(photo.author?.let { "photo by $it" }, photo.taken).joinToString(", ")
-    return listOf("Street view", by.ifEmpty { null }, "looking ${compassWord(yaw)}").filterNotNull().joinToString(", ")
+    return listOf("Street view", by.ifEmpty { null }, "looking $compass").filterNotNull().joinToString(", ")
 }
 
 /** One of eight compass words for a bearing in degrees. */
