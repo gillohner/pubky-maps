@@ -277,18 +277,19 @@ for query in bahnhofstrasse "zurich%shb" cafe "restaurant%skrone" migros "bahnho
 done
 done
 # Far outside the regions: the word's places are not near the map, so a box around it finds none.
+# The map is opened anew, which empties the log: the searches so far are kept first.
+adb logcat -d -s PubkyMapsRegionSearch:D > "$out/search-times.txt" || true
 inside=$(logged)
-adb shell am force-stop "$pkg"
 open_map 52.5200 13.4050 12
 xy=$(wait_for "Search offline" 20) || fail "no search bar that says Search offline over Berlin"
 tap_to "$xy" "Search offline" "Back" 10 > /dev/null || fail "the search bar did not open over Berlin (no Back)"
 sleep 1
 adb shell input text "str"
 for _ in $(seq 1 30); do
-    [ "$(logged)" -gt "$inside" ] && break
+    [ "$(logged)" -gt 0 ] && break
     sleep 1
 done
-[ "$(logged)" -gt "$inside" ] || fail "the app logged no search of the regions from outside them"
+[ "$(logged)" -gt 0 ] || fail "the app logged no search of the regions from outside them"
 seen=$(logged)
 for _ in $(seq 1 10); do
     sleep 2
@@ -296,7 +297,7 @@ for _ in $(seq 1 10); do
     [ "$now" -eq "$seen" ] && break
     seen=$now
 done
-adb logcat -d -s PubkyMapsRegionSearch:D > "$out/search-times.txt" || true
+adb logcat -d -s PubkyMapsRegionSearch:D >> "$out/search-times.txt" || true
 python3 -I - "$out/search-times.txt" "$searches" "$search_median_ms" "$first_time" "$inside" <<'PY' | tee -a "$out/timings.txt"
 import re, sys
 logged = [int(ms) for ms in re.findall(r"searched the regions in (\d+) ms", open(sys.argv[1]).read())]
