@@ -91,11 +91,11 @@ class SearchInteractionTest {
                 ) { Box(Modifier.fillMaxSize()) }
             }
         }
-        compose.onNodeWithContentDescription("Results list, half").performClick()
+        compose.sheetHandle(HALF_OPEN).performClick()
         compose.waitForIdle()
-        compose.onNodeWithContentDescription("Results list, full").performClick()
+        compose.sheetHandle(OPEN).performClick()
         compose.waitForIdle()
-        compose.onNodeWithContentDescription("Results list, half").assertExists()
+        compose.sheetHandle(HALF_OPEN).assertExists()
         compose.onNodeWithText("Café 1").performClick()
         assertEquals("Café 1", picked?.place?.title)
     }
@@ -135,9 +135,9 @@ class SearchInteractionTest {
             }
         }
         compose.onNodeWithContentDescription("Show my location").assertExists()
-        compose.onNodeWithContentDescription("Results list, half").performClick()
+        compose.sheetHandle(HALF_OPEN).performClick()
         compose.waitForIdle()
-        compose.onNodeWithContentDescription("Results list, full").assertExists()
+        compose.sheetHandle(OPEN).assertExists()
         // The controls that ride on the sheet are gone: not drawn, not touchable, not read out.
         compose.onNodeWithContentDescription("Show my location").assertDoesNotExist()
         compose.onNodeWithText("OpenMapTiles", substring = true).assertDoesNotExist()
@@ -191,7 +191,7 @@ class SearchInteractionTest {
             swipe(center, center - Offset(0f, 250.dp.toPx()), durationMillis = 400)
         }
         compose.waitForIdle()
-        compose.onNodeWithContentDescription("Results list, full").assertExists()
+        compose.sheetHandle(OPEN).assertExists()
         // The sheet took the drag: the list did not scroll, its first result is still on screen.
         compose.onNodeWithText("Café 1").assertIsDisplayed()
     }
@@ -199,14 +199,14 @@ class SearchInteractionTest {
     @Test
     fun aDragDownOnTheListAtItsTopLowersTheSheet() {
         showResults()
-        compose.onNodeWithContentDescription("Results list, half").performClick()
+        compose.sheetHandle(HALF_OPEN).performClick()
         compose.waitForIdle()
-        compose.onNodeWithContentDescription("Results list, full").assertExists()
+        compose.sheetHandle(OPEN).assertExists()
         compose.onNodeWithText("Café 3").performTouchInput {
             swipe(center, center + Offset(0f, 250.dp.toPx()), durationMillis = 400)
         }
         compose.waitForIdle()
-        compose.onNodeWithContentDescription("Results list, half").assertExists()
+        compose.sheetHandle(HALF_OPEN).assertExists()
     }
 
     @Test
@@ -217,6 +217,6 @@ class SearchInteractionTest {
             swipe(center, center - Offset(0f, 60.dp.toPx()), durationMillis = 50)
         }
         compose.waitForIdle()
-        compose.onNodeWithContentDescription("Results list, full").assertExists()
+        compose.sheetHandle(OPEN).assertExists()
     }
 }

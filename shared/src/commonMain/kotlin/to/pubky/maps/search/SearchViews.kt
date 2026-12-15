@@ -1,5 +1,6 @@
 package to.pubky.maps.search
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
@@ -16,22 +17,20 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyItemScope
 import androidx.compose.foundation.lazy.LazyListLayoutInfo
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilterChip
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
-import androidx.compose.material3.ListItem
-import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -45,14 +44,19 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.heading
@@ -66,8 +70,12 @@ import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withLink
+import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.flow.filterNotNull
@@ -75,17 +83,25 @@ import to.pubky.maps.config.AttributionLink
 import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.place.OpeningLine
 import to.pubky.maps.place.OpeningSchedule
-import to.pubky.maps.place.OpeningText
 import to.pubky.maps.place.PlaceClock
 import to.pubky.maps.place.PlaceSource
 import to.pubky.maps.place.openingLine
 import to.pubky.maps.ui.AppIcons
 import to.pubky.maps.ui.Elevation
+import to.pubky.maps.ui.LOADING
 import to.pubky.maps.ui.LabelIcon
+import to.pubky.maps.ui.MapColors
 import to.pubky.maps.ui.MapSurfaces
+import to.pubky.maps.ui.Motion
+import to.pubky.maps.ui.SkeletonBar
 import to.pubky.maps.ui.Space
+import to.pubky.maps.ui.TouchTarget
 import to.pubky.maps.ui.pillShape
+import to.pubky.maps.ui.placeBoundsKey
 import to.pubky.maps.ui.rememberSafeLinkOpener
+import to.pubky.maps.ui.sharedBoundsOf
+import to.pubky.maps.ui.staggeredEnter
+import to.pubky.maps.ui.successColor
 
 /** Height of the search bar on the map. */
 internal val SearchBarHeight = 56.dp
@@ -113,6 +129,8 @@ data class SearchActions(
     val onOpenSaved: (() -> Unit)? = null,
     /** Removes one recent search (a long press on it); null where the history cannot be changed. */
     val onRemoveRecent: ((RecentSearch) -> Unit)? = null,
+    /** A tile of the search page's grid: its kind of place is searched at once. */
+    val onKind: (SearchGridKind) -> Unit = {},
 )
 
 /**
@@ -120,15 +138,19 @@ data class SearchActions(
  * icon and Settings); while searching, a back arrow and a clear button take the place of the
  * magnifier and of those. Focus follows the mode: typing raises the keyboard, anything else lowers
  * it. [hint] is what the empty bar says and TalkBack calls the field ("Choose start" for the route
- * card's start).
+ * card's start). On the search page, which is the bar grown to a page, it has no [container] of its
+ * own: the page is its container, in the same fill. While the bar and the page are both on screen
+ * (one grows into the other), only the one search is going to [takesFocus]: two fields asking for
+ * it in one frame would leave it with the one that is leaving, and the keyboard would go with it.
  */
 @Composable
 fun SearchBar(
     state: SearchState,
     actions: SearchActions,
     modifier: Modifier = Modifier,
-    elevated: Boolean = true,
+    container: Boolean = true,
     hint: String = SEARCH_HINT,
+    takesFocus: Boolean = true,
     endActions: (@Composable RowScope.() -> Unit)? = null,
 ) {
     val focusRequester = remember { FocusRequester() }
@@ -138,15 +160,16 @@ fun SearchBar(
     // (a late value would reset the keyboard's composition); it starts again from the controller's
     // text only when the controller set the text itself (a recent search picked, the bar cleared).
     var field by remember(state.textSetBySearch) { mutableStateOf(TextFieldValue(state.query, TextRange(state.query.length))) }
-    LaunchedEffect(editing) {
+    LaunchedEffect(editing, takesFocus) {
+        if (!takesFocus) return@LaunchedEffect
         if (editing) focusRequester.requestFocus() else focusManager.clearFocus()
     }
     Surface(
         modifier = modifier.heightIn(min = SearchBarHeight).fillMaxWidth(),
         shape = pillShape(SearchBarHeight),
-        color = if (elevated) MapSurfaces.control else MaterialTheme.colorScheme.surfaceContainerHigh,
-        border = if (elevated) MapSurfaces.edge else null,
-        shadowElevation = if (elevated) Elevation.raised else Elevation.none,
+        color = if (container) MapSurfaces.control else Color.Transparent,
+        border = if (container) MapSurfaces.edge else null,
+        shadowElevation = if (container) Elevation.raised else Elevation.none,
     ) {
         Row(Modifier.heightIn(min = SearchBarHeight), verticalAlignment = Alignment.CenterVertically) {
             if (state.mode == SearchMode.Idle) {
@@ -159,7 +182,14 @@ fun SearchBar(
             } else {
                 IconButton(onClick = actions.onBack) { Icon(AppIcons.ArrowBack, contentDescription = "Back") }
             }
-            Box(Modifier.weight(1f).padding(start = if (state.mode == SearchMode.Idle) Space.xs else 0.dp)) {
+            // On the page the text starts where the rows' text does, under it.
+            val textStart =
+                when {
+                    state.mode == SearchMode.Idle -> Space.xs
+                    container -> 0.dp
+                    else -> Space.sm
+                }
+            Box(Modifier.weight(1f).padding(start = textStart)) {
                 if (field.text.isEmpty()) {
                     Text(
                         hint,
@@ -201,12 +231,21 @@ fun SearchBar(
 }
 
 /**
- * The list under the bar: recent searches while the text is short, else the results with a line on
- * what is missing. [userLocation] gives each result its distance. [onFirstRowEnd], when given, hears
- * how far (in pixels, from the list's top) the first result reaches, with the lines above it, each
- * time it is laid out with the list at its top (the first row of any kind while there is no result).
+ * The list under the bar. With an empty bar it is where search starts: the [grid] of kinds of place
+ * ([SEARCH_GRID]), Bookmarks, then the recent searches (those that start with the text while it is
+ * too short to search). Else the results come first: the chips only while they change the list
+ * ([SearchState.offersScope]), then the rows, then one line on what is missing ([statusLine]). While
+ * a search with nothing listed yet runs, grey rows hold the results' place and cross-fade to them;
+ * rows that join or move slide into place.
+ *
+ * [userLocation] gives each result its distance. [onFirstRowEnd], when given, hears how far (in
+ * pixels, from the list's top) the first result reaches, with the chips above it, each time it is
+ * laid out with the list at its top (the first row of any kind while there is no result).
  * [listState] is the list's scroll position, for a container that moves it. [now] says whether a
  * result with kept opening hours is open, at the result's own local time; without it rows show no hours.
+ * With [rowsGrow] (the results over the map: their sheet or panel), a picked row's bounds grow into
+ * its place's header; the search page's rows do not, or each would fly into the sheet that follows it.
+ * [reach] says whether the phone has a connection, for the line on what is missing ([statusLine]).
  */
 @Composable
 fun SearchList(
@@ -220,6 +259,9 @@ fun SearchList(
     onFirstRowEnd: ((Int) -> Unit)? = null,
     listState: LazyListState = rememberLazyListState(),
     now: PlaceClock? = null,
+    grid: Boolean = true,
+    rowsGrow: Boolean = false,
+    reach: SearchReach = SearchReach.Online,
 ) {
     val shownRecents = recentsFor(state, recents)
     if (onFirstRowEnd != null) {
@@ -230,33 +272,15 @@ fun SearchList(
         }
     }
     LazyColumn(modifier = modifier, state = listState, contentPadding = contentPadding) {
-        if (state.searching) {
-            item(key = "progress") { LinearProgressIndicator(Modifier.fillMaxWidth().padding(horizontal = Space.lg, vertical = Space.xs)) }
-        }
-        // Over the status line, so the chips stay where they are when a line comes or goes.
-        if (shownRecents == null && state.offersScope) item(key = "scope") { ScopeChips(state.listedScope, actions.onScopeChange) }
-        statusLine(state)?.let { line -> item(key = STATUS_KEY) { StatusLine(line, offline = state.offline) } }
         if (shownRecents != null) {
-            val openSaved = actions.onOpenSaved
-            if (openSaved != null && state.query.isBlank()) {
-                item(key = "saved") {
-                    ListItem(
-                        headlineContent = { Text("Bookmarks") },
-                        supportingContent = { Text("Your bookmarks and collections") },
-                        leadingContent = {
-                            Icon(
-                                AppIcons.BookmarkBorder,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.primary,
-                            )
-                        },
-                        colors = ListItemDefaults.colors(containerColor = Color.Transparent),
-                        modifier = Modifier.clickable(onClick = openSaved),
-                    )
-                }
+            // A line on why nothing is searched ("Press Search to look up …") comes before the recent searches.
+            statusLine(state, reach)?.let { line ->
+                item(key = STATUS_KEY) { StatusLine(line, offline = state.offline, Modifier.rowMotion(this)) }
             }
-            if (shownRecents.isNotEmpty() && state.query.isBlank()) {
-                item(key = "recent-title") { ListTitle("Recent searches") }
+            if (state.query.isBlank()) {
+                if (grid) item(key = "grid") { KindGrid(actions.onKind, Modifier.rowMotion(this)) }
+                actions.onOpenSaved?.let { openSaved -> item(key = "saved") { BookmarksRow(openSaved, Modifier.rowMotion(this)) } }
+                if (shownRecents.isNotEmpty()) item(key = "recent-title") { ListTitle("Recent searches", Modifier.rowMotion(this)) }
             }
             items(shownRecents, key = { "recent:${it.key}" }) { entry ->
                 RecentRow(
@@ -264,14 +288,31 @@ fun SearchList(
                     userLocation = userLocation,
                     onClick = { actions.onSelectRecent(entry) },
                     onRemove = actions.onRemoveRecent?.let { remove -> { remove(entry) } },
+                    modifier = Modifier.rowMotion(this),
                 )
             }
         } else {
+            // Over the results, so the chips stay where they are when rows come or go.
+            if (state.offersScope) item(key = "scope") { ScopeChips(state.listedScope, actions.onScopeChange, Modifier.rowMotion(this)) }
+            if (showsSkeleton(state)) {
+                items(SKELETON_ROWS, key = { "skeleton:$it" }) { index -> SkeletonRow(spoken = index == 0, Modifier.rowMotion(this)) }
+            }
             for (group in resultGroups(state.listed, state.listedScope)) {
-                group.title?.let { title -> item(key = "group:$title") { ListTitle(title) } }
+                group.title?.let { title -> item(key = "group:$title") { ListTitle(title, Modifier.rowMotion(this)) } }
                 items(group.results, key = ::resultKey) { result ->
-                    ResultRow(result, userLocation, now, selected = result == state.selected) { actions.onSelect(result) }
+                    ResultRow(
+                        result,
+                        userLocation,
+                        now,
+                        selected = result == state.selected,
+                        grows = rowsGrow,
+                        modifier = Modifier.rowMotion(this),
+                    ) { actions.onSelect(result) }
                 }
+            }
+            // After the results: what is missing is said once, under what was found.
+            statusLine(state, reach)?.let { line ->
+                item(key = STATUS_KEY) { StatusLine(line, offline = state.offline, Modifier.rowMotion(this)) }
             }
             // The list may cover the map and its credits: the results' sources are named under them.
             if (state.listed.isNotEmpty() && credits.isNotEmpty()) item(key = "credits") { CreditsLine(credits) }
@@ -279,12 +320,25 @@ fun SearchList(
     }
 }
 
+/** A row that joins fades in, one that leaves fades out ([Motion.effects]), and one that moves slides ([Motion.spatialFast]). */
+private fun Modifier.rowMotion(scope: LazyItemScope): Modifier =
+    with(scope) {
+        this@rowMotion.animateItem(fadeInSpec = Motion.effects(), placementSpec = Motion.spatialFast(), fadeOutSpec = Motion.effects())
+    }
+
+/** Grey rows hold the results' place while a search runs with nothing listed yet. */
+internal fun showsSkeleton(state: SearchState): Boolean = state.searching && state.listed.isEmpty()
+
+/** As many grey rows as a sheet at half shows of a list at the normal font. */
+private const val SKELETON_ROWS = 4
+
 internal fun resultKey(result: SearchResult): String = "result:${result.place.uri}"
 
 /**
- * The key of the row the phone sheet's lowest height shows whole: the first result row drawn (the
+ * The key of the row the phone sheet's lowest stop shows whole: the first result row drawn (the
  * first of [resultGroups], which puts those in this area over the [SearchState.listed] elsewhere);
- * with no result under the chips, the line saying so. Null for the list's first row (recent searches).
+ * with no result under the chips, the first grey row of a running search, else the line saying why
+ * nothing is listed. Null for the list's first row (recent searches).
  */
 internal fun firstRowKey(
     state: SearchState,
@@ -293,6 +347,7 @@ internal fun firstRowKey(
     when {
         recentsShown -> null
         state.listed.isNotEmpty() -> resultKey(resultGroups(state.listed, state.listedScope).first().results.first())
+        showsSkeleton(state) -> "skeleton:0"
         state.offersScope && statusLine(state) != null -> STATUS_KEY
         else -> null
     }
@@ -306,10 +361,11 @@ internal data class ResultGroup(
 )
 
 /**
- * The results as the list shows them: "In this area" (inside the map in view), then "Elsewhere",
- * once some are elsewhere. A list wholly in view, or searched without a known view, has no titles:
- * a title over every row would say nothing; nor has one the user asked for [SearchScope.Everywhere],
- * which is one list in score order.
+ * The results as the list shows them: those inside the map in view first, with no title (the first
+ * row of the list is a result), then "Elsewhere", once some are elsewhere. A list wholly in view,
+ * wholly elsewhere or searched without a known view is one list without a title: a title over every
+ * row would say nothing; nor has one the user asked for [SearchScope.Everywhere], which is one list
+ * in score order.
  */
 internal fun resultGroups(
     results: List<SearchResult>,
@@ -317,13 +373,10 @@ internal fun resultGroups(
 ): List<ResultGroup> {
     if (scope == SearchScope.Everywhere || results.none { it.inView == false }) return listOf(ResultGroup(null, results))
     val (inside, outside) = results.partition { it.inView == true }
-    return listOfNotNull(
-        ResultGroup(IN_THIS_AREA, inside).takeIf { inside.isNotEmpty() },
-        ResultGroup(ELSEWHERE, outside),
-    )
+    if (inside.isEmpty()) return listOf(ResultGroup(null, outside))
+    return listOf(ResultGroup(null, inside), ResultGroup(ELSEWHERE, outside))
 }
 
-internal const val IN_THIS_AREA = "In this area"
 internal const val ELSEWHERE = "Elsewhere"
 
 /** The chips' words. */
@@ -340,9 +393,10 @@ internal const val EVERYWHERE = "Everywhere"
 private fun ScopeChips(
     scope: SearchScope,
     onScopeChange: (SearchScope) -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     FlowRow(
-        Modifier.fillMaxWidth().padding(horizontal = Space.lg),
+        modifier.fillMaxWidth().padding(horizontal = Space.lg),
         horizontalArrangement = Arrangement.spacedBy(Space.sm),
     ) {
         for ((chip, label) in listOf(SearchScope.ThisArea to THIS_AREA, SearchScope.Everywhere to EVERYWHERE)) {
@@ -357,22 +411,25 @@ private fun ScopeChips(
     }
 }
 
-/** A heading in the list: "Recent searches", "In this area", "Elsewhere". */
+/** A heading in the list: "Recent searches", "Elsewhere". */
 @Composable
-private fun ListTitle(text: String) {
+private fun ListTitle(
+    text: String,
+    modifier: Modifier = Modifier,
+) {
     Text(
         text,
-        style = MaterialTheme.typography.titleSmall,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-        modifier = Modifier.padding(start = Space.lg, top = Space.md, bottom = Space.xs).semantics { heading() },
+        style = MaterialTheme.typography.titleMedium,
+        modifier = modifier.padding(start = Space.lg, end = Space.lg, top = Space.lg, bottom = Space.xs).semantics { heading() },
     )
 }
 
 /**
  * Where the row with [key] (else the list's first row) ends, from the list's top, or null while the
  * list is scrolled away from its top. While that row is not laid out yet (the rows above it fill a
- * low sheet), a pixel past the last row laid out: a sheet grown to that lays out the next row, and so
- * reaches the one with [key].
+ * low sheet, as the chips do while the sheet rises from the bottom edge), a pixel past the last row
+ * laid out and the list's end padding, which no row is laid out in: a sheet grown to that lays out
+ * the next row, and so reaches the one with [key].
  */
 private fun firstRowEnd(
     layout: LazyListLayoutInfo,
@@ -383,7 +440,7 @@ private fun firstRowEnd(
     if (top.index != 0 || top.offset != 0) return null
     val row = if (key == null) top else shown.firstOrNull { it.key == key }
     val end = (row ?: shown.last()).let { it.offset + it.size - layout.viewportStartOffset }
-    return if (row == null) end + 1 else end
+    return if (row == null) end + layout.afterContentPadding + 1 else end
 }
 
 /** The sources of the results, each a link (Photon, OpenStreetMap). */
@@ -424,39 +481,63 @@ internal fun recentsFor(
     }
 }
 
-/** One line on what the list lacks: offline, one source missing, nothing found, or Search to press. */
-internal fun statusLine(state: SearchState): String? {
-    if (state.waitsForSearch) {
-        return "Press Search to look up “${state.query.trim()}”. It may be coordinates or a plus code, so it is not searched as you type."
-    }
+/** Why search may reach no server, for the line that says what to do about it ([statusLine]). */
+enum class SearchReach {
+    /** The phone has a connection: servers that do not answer are a matter of the server lists. */
+    Online,
+
+    /** The phone has no connection. */
+    NoConnection,
+
+    /** Offline mode is on: the app asks no server. */
+    OfflineMode,
+}
+
+/**
+ * One line on what the list lacks, in plain words: offline, one source missing, nothing found, or
+ * Search to press. It names no server software: "search" is the addresses and streets, "Pubky
+ * places" what people referenced on Pubky; which server that is, is in Settings. With no server
+ * answering, [reach] says what to check: the connection only when the phone has none, else the
+ * server lists (or nothing, in Offline mode).
+ */
+internal fun statusLine(
+    state: SearchState,
+    reach: SearchReach = SearchReach.Online,
+): String? {
+    val text = state.query.trim()
+    if (state.waitsForSearch) return "Press Search to look up “$text”"
     townNotFound(state)?.let { return it }
     return when {
         state.offline && state.offlineMaps == SourceState.Answered -> {
             if (state.listed.isEmpty() && state.resultsAreCurrent) {
                 if (state.listedScope == SearchScope.ThisArea && state.resultsViewKnown) {
-                    "Search is offline, and nothing in this area of your offline maps matches “${state.query.trim()}”."
+                    "Nothing in this area of your offline maps matches “$text”"
                 } else {
-                    "Search is offline, and nothing in your offline maps matches “${state.query.trim()}”."
+                    "Nothing in your offline maps matches “$text”"
                 }
             } else {
-                "Search is offline: these places are from your offline maps. Street addresses need a connection."
+                "Search is offline: places from your offline maps"
             }
         }
 
         state.offline -> {
-            "Search is offline: neither Photon nor Pinakes is answering. Check your connection or the server lists in Settings."
+            when (reach) {
+                SearchReach.Online -> "Search is offline. Check the server lists in Settings."
+                SearchReach.NoConnection -> "Search is offline. Check your connection."
+                SearchReach.OfflineMode -> "Search is offline: Offline mode is on"
+            }
         }
 
         state.photon == SourceState.Unreachable && state.offlineMaps == SourceState.Answered -> {
-            "Photon is not answering: places and streets come from your offline maps, street addresses are missing."
+            "Search is not answering: places from your offline maps"
         }
 
         state.photon == SourceState.Unreachable -> {
-            "Addresses and streets are missing: Photon is not answering."
+            "Search is not answering: no addresses or streets"
         }
 
         state.pinakes == SourceState.Unreachable -> {
-            "Places from Pubky are missing: Pinakes is not answering."
+            "Pubky places are not answering"
         }
 
         !state.searching &&
@@ -465,11 +546,11 @@ internal fun statusLine(state: SearchState): String? {
             (state.photon == SourceState.Answered || state.pinakes == SourceState.Answered) -> {
             // A category's places in view are on the map, from its tiles (CategoryPins), list or not.
             if (state.categoryOnMap != null) {
-                "Nothing to list for “${state.query.trim()}”: the map marks any in view."
+                "Nothing to list for “$text”: the map marks any in view"
             } else if (state.listedScope == SearchScope.ThisArea && state.resultsViewKnown) {
-                "Nothing in this area matches “${state.query.trim()}”"
+                "Nothing in this area matches “$text”"
             } else {
-                "No results for “${state.query.trim()}”"
+                "No results for “$text”"
             }
         }
 
@@ -487,34 +568,136 @@ private fun townNotFound(state: SearchState): String? {
     val alone = "Search ${near.code} alone to place it near the map's centre."
     return when {
         state.photon == SourceState.Answered -> "No town “${near.town}” found to place the plus code ${near.code}."
-        state.offlineMaps == SourceState.Answered -> "“${near.town}” is not in your offline maps, and Photon is not answering. $alone"
-        else -> "The town “${near.town}” cannot be looked up: Photon is not answering. $alone"
-    }
-}
-
-@Composable
-private fun StatusLine(
-    text: String,
-    offline: Boolean,
-) {
-    Row(
-        modifier = Modifier.fillMaxWidth().padding(horizontal = Space.lg, vertical = Space.md),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(Space.md),
-    ) {
-        if (offline) Icon(AppIcons.CloudOff, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
-        Text(text, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        state.offlineMaps == SourceState.Answered -> "“${near.town}” is not in your offline maps, and search is not answering. $alone"
+        else -> "The town “${near.town}” cannot be looked up: search is not answering. $alone"
     }
 }
 
 /**
- * A search result: its name, then its kind and address, then whether it is open now when an offline
- * area keeps its opening hours ("Open · Closes 18:00" in green, as Google Maps' result rows have it;
- * the hours the place page shows, from the same element). At normal size a usual name and address
- * take one line each. They may wrap (name to 2 lines, kind and address to 3) so that at Android's
- * largest font a row still names the place and its town in full, as Google Maps' and OsmAnd's result
- * rows grow: the kind fills the first line and the address needs two more at 200 % beside the
- * distance. The caps keep one long name or address from filling the list.
+ * The line on what is missing. [offline], its cloud stands where a row's icon does and its text
+ * where a row's text does; without an icon the line starts at the list's edge, as a title does.
+ */
+@Composable
+private fun StatusLine(
+    text: String,
+    offline: Boolean,
+    modifier: Modifier = Modifier,
+) {
+    Row(
+        modifier = modifier.fillMaxWidth().padding(horizontal = Space.lg, vertical = Space.md),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        if (offline) {
+            Box(Modifier.width(TouchTarget), contentAlignment = Alignment.Center) {
+                Icon(AppIcons.CloudOff, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            Spacer(Modifier.width(Space.sm))
+        }
+        Text(text, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}
+
+/** The side of the round tonal container that holds a row's icon. */
+internal val RowIconSize = 40.dp
+
+/**
+ * A row's icon in its round tonal container: a result's kind in the secondary tone, the list's own
+ * rows in a quiet one. It stands in the middle of a slot as wide as the bar's Back button, so the
+ * icons are under the arrow and the rows' text under the field's.
+ */
+@Composable
+private fun RowIcon(
+    icon: ImageVector,
+    quiet: Boolean = false,
+) {
+    val scheme = MaterialTheme.colorScheme
+    Box(Modifier.width(TouchTarget), contentAlignment = Alignment.Center) {
+        Box(
+            Modifier.size(RowIconSize).background(if (quiet) scheme.surfaceContainerHighest else scheme.secondaryContainer, CircleShape),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(icon, contentDescription = null, tint = if (quiet) scheme.onSurfaceVariant else scheme.onSecondaryContainer)
+        }
+    }
+}
+
+/**
+ * The shape every row of the list has: its icon in a 40 dp tonal circle, its name (up to 2 lines),
+ * then [lines] under it, and [end] at its end. The text starts at the same place in every row.
+ */
+@Composable
+private fun ListRow(
+    icon: ImageVector,
+    title: String,
+    modifier: Modifier = Modifier,
+    quiet: Boolean = false,
+    container: Color = Color.Transparent,
+    end: (@Composable () -> Unit)? = null,
+    lines: @Composable () -> Unit = {},
+) {
+    Row(
+        modifier
+            .fillMaxWidth()
+            .background(container)
+            .heightIn(min = RowIconSize + Space.lg)
+            .padding(horizontal = Space.lg, vertical = Space.sm),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        RowIcon(icon, quiet)
+        Column(Modifier.weight(1f).padding(start = Space.sm)) {
+            Text(title, style = MaterialTheme.typography.bodyLarge, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            lines()
+        }
+        if (end != null) {
+            Spacer(Modifier.width(Space.md))
+            end()
+        }
+    }
+}
+
+/** A line under a row's name: its facts or its address. */
+@Composable
+private fun RowLine(
+    text: String,
+    maxLines: Int = 2,
+) {
+    Text(
+        text,
+        style = MaterialTheme.typography.bodyMedium,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        maxLines = maxLines,
+        overflow = TextOverflow.Ellipsis,
+    )
+}
+
+/** What TalkBack says of the mark on a place people referenced on Pubky. */
+internal const val ON_PUBKY = "On Pubky"
+
+/**
+ * The small mark of a place people referenced on Pubky: a dot in the teal such a place's badge has
+ * on the map, with its white centre, so the row and the map say it the same way. Without the
+ * badge's white ring, which stands out from a map but would ring the dot on a dark sheet.
+ */
+@Composable
+private fun PubkyMark() {
+    Box(
+        Modifier.size(PubkyMarkSize).background(MapColors.PubkyPlace, CircleShape).semantics { contentDescription = ON_PUBKY },
+        contentAlignment = Alignment.Center,
+    ) {
+        Box(Modifier.size(PubkyMarkCentre).background(Color.White, CircleShape))
+    }
+}
+
+private val PubkyMarkSize = 16.dp
+private val PubkyMarkCentre = 6.dp
+
+/**
+ * A search result: its kind's icon in a tonal circle, its name, one line of facts ("Café · 790 m ·
+ * Open · Closes 18:00": its kind, how far it is, and whether it is open now when an offline area
+ * keeps its opening hours, in the theme's green or red as on the place page), its address, and the
+ * Pubky mark when people referenced it. The name and the address take up to 2 lines, so at Android's
+ * largest font a row still names the place and its town. Where it [grows], its bounds are shared
+ * with its place page's header ([sharedBoundsOf]): picked, it grows into it.
  */
 @Composable
 private fun ResultRow(
@@ -522,43 +705,162 @@ private fun ResultRow(
     userLocation: GeoPoint?,
     now: PlaceClock?,
     selected: Boolean,
+    grows: Boolean,
+    modifier: Modifier = Modifier,
     onClick: () -> Unit,
 ) {
     val place = result.place
-    val detail = resultDetail(result).takeIf { it.isNotEmpty() }
     val schedule = remember(result.openingHours) { result.openingHours?.let(OpeningSchedule::parse) }
     val opening =
         remember(schedule, now, place.point) {
             schedule?.let { s -> now?.at(place.point)?.let { local -> openingLine(s.status(local), local) } }
         }
-    ListItem(
-        headlineContent = { Text(place.title, maxLines = 2, overflow = TextOverflow.Ellipsis) },
-        supportingContent =
-            if (detail != null || opening != null) {
-                {
-                    Column {
-                        detail?.let { Text(it, maxLines = 3, overflow = TextOverflow.Ellipsis) }
-                        opening?.let { OpeningText(it) }
-                    }
-                }
-            } else {
-                null
-            },
-        leadingContent = { Icon(result.kind.icon, contentDescription = null) },
-        trailingContent = {
-            Column(horizontalAlignment = Alignment.End) {
-                distanceText(userLocation, place.point)?.let { Text(it, style = MaterialTheme.typography.labelMedium) }
-                if (result.onPubky) {
-                    Text("On Pubky", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
-                }
+    val facts = resultFacts(result, distanceText(userLocation, place.point))
+    ListRow(
+        icon = result.kind.icon,
+        title = place.title,
+        modifier = modifier.sharedBoundsOf(placeBoundsKey(place.uri).takeIf { grows }).clickable(onClick = onClick),
+        container = if (selected) MaterialTheme.colorScheme.secondaryContainer else Color.Transparent,
+        end = if (result.onPubky) ({ PubkyMark() }) else null,
+    ) {
+        if (facts.isNotEmpty() || opening != null) FactsLine(facts, opening)
+        resultAddress(result)?.let { RowLine(it) }
+    }
+}
+
+/** "Café · 790 m · Open · Closes 18:00": the facts, then the hours in green when open and red when closed. */
+@Composable
+private fun FactsLine(
+    facts: String,
+    opening: OpeningLine?,
+) {
+    val hoursColor = if (opening?.open == true) successColor else MaterialTheme.colorScheme.error
+    val text =
+        buildAnnotatedString {
+            append(facts)
+            if (opening != null) {
+                if (facts.isNotEmpty()) append(" · ")
+                withStyle(SpanStyle(color = hoursColor)) { append(opening.text) }
             }
-        },
-        colors =
-            ListItemDefaults.colors(
-                containerColor = if (selected) MaterialTheme.colorScheme.secondaryContainer else Color.Transparent,
-            ),
-        modifier = Modifier.clickable(onClick = onClick),
-    )
+        }
+    Text(text, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+}
+
+/** A grey row in a result's shape, while a search runs: TalkBack hears "Loading…" on the first one only. */
+@Composable
+private fun SkeletonRow(
+    spoken: Boolean,
+    modifier: Modifier = Modifier,
+) {
+    Row(
+        modifier
+            .fillMaxWidth()
+            .heightIn(min = RowIconSize + Space.lg)
+            .padding(horizontal = Space.lg, vertical = Space.sm)
+            .clearAndSetSemantics { if (spoken) contentDescription = LOADING },
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(Modifier.width(TouchTarget), contentAlignment = Alignment.Center) {
+            Box(Modifier.size(RowIconSize).background(MapSurfaces.skeleton, CircleShape))
+        }
+        Column(Modifier.weight(1f).padding(start = Space.sm), verticalArrangement = Arrangement.spacedBy(Space.sm)) {
+            SkeletonBar(Modifier.fillMaxWidth(0.5f), height = 16.dp)
+            SkeletonBar(Modifier.fillMaxWidth(0.75f))
+        }
+    }
+}
+
+/**
+ * The kinds of place search starts from ([SEARCH_GRID]): four tiles in a row, each its kind's icon
+ * in a tonal circle over its word. Where the longest word does not fit a quarter of the width (a
+ * large font, a narrow panel), two in a row, and one where it does not fit half: no word is broken.
+ * With the page they come in one after the other ([staggeredEnter]). One layout places the eight
+ * tiles, so the row they are in is decided while measuring and the page's first frame composes them once.
+ */
+@Composable
+private fun KindGrid(
+    onKind: (SearchGridKind) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val measurer = rememberTextMeasurer()
+    val style = MaterialTheme.typography.labelMedium
+    val density = LocalDensity.current
+    val widestWord =
+        remember(measurer, style, density) {
+            SEARCH_GRID.flatMap { it.label.split(' ') }.maxOf { measurer.measure(it, style, maxLines = 1).size.width }
+        }
+    Layout(
+        content = { SEARCH_GRID.forEachIndexed { index, kind -> KindTile(kind, Modifier.staggeredEnter(index)) { onKind(kind) } } },
+        modifier = modifier.fillMaxWidth().padding(horizontal = Space.sm, vertical = Space.sm),
+    ) { tiles, constraints ->
+        val gap = Space.xs.roundToPx()
+        val rowGap = Space.sm.roundToPx()
+        val columns = gridColumns(constraints.maxWidth, gap, widestWord)
+        val tileWidth = (constraints.maxWidth - gap * (columns - 1)) / columns
+        val placed = tiles.map { it.measure(Constraints(minWidth = tileWidth, maxWidth = tileWidth)) }
+        val rows = placed.chunked(columns)
+        val rowHeights = rows.map { row -> row.maxOf { it.height } }
+        layout(constraints.maxWidth, rowHeights.sum() + rowGap * (rows.size - 1)) {
+            var y = 0
+            rows.forEachIndexed { index, row ->
+                // Relative: the first tile is at the end where the phone reads from the right.
+                row.forEachIndexed { column, tile -> tile.placeRelative(column * (tileWidth + gap), y) }
+                y += rowHeights[index] + rowGap
+            }
+        }
+    }
+}
+
+/**
+ * How many tiles the grid has in a row: the most of four, two or one whose tiles, [gap] apart in
+ * [width], are at least as wide as [widestWord] (all in px).
+ */
+internal fun gridColumns(
+    width: Int,
+    gap: Int,
+    widestWord: Int,
+): Int = listOf(GRID_COLUMNS, GRID_COLUMNS / 2).firstOrNull { columns -> (width - gap * (columns - 1)) / columns >= widestWord } ?: 1
+
+internal const val GRID_COLUMNS = 4
+
+@Composable
+private fun KindTile(
+    kind: SearchGridKind,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit,
+) {
+    val icon = remember(kind) { kind.category.kind.icon }
+    Column(
+        modifier
+            .clip(MaterialTheme.shapes.medium)
+            .clickable(role = Role.Button, onClick = onClick)
+            .heightIn(min = TouchTarget)
+            .padding(vertical = Space.sm),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Box(
+            Modifier.size(TouchTarget).background(MaterialTheme.colorScheme.secondaryContainer, CircleShape),
+            contentAlignment = Alignment.Center,
+        ) { Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.onSecondaryContainer) }
+        Text(
+            kind.label,
+            style = MaterialTheme.typography.labelMedium,
+            textAlign = TextAlign.Center,
+            maxLines = 2,
+            modifier = Modifier.padding(top = Space.xs),
+        )
+    }
+}
+
+/** The row that opens the user's Bookmarks and Collections. */
+@Composable
+private fun BookmarksRow(
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    ListRow(AppIcons.BookmarkBorder, "Bookmarks", modifier.clickable(onClick = onClick), quiet = true) {
+        RowLine("Your bookmarks and collections")
+    }
 }
 
 /** The words of the long-press menu on a recent search, and of its TalkBack action. */
@@ -568,12 +870,10 @@ internal const val REMOVE_RECENT = "Remove from recent searches"
 internal const val RECENT_OPTIONS = "Show options"
 
 /**
- * A past search. A long press opens a menu to remove it ([onRemove], when the history can change): the
- * row keeps the distance as its only trailing item, as quiet as Google Maps' and CoMaps' history rows.
- * Its name and its kind and address wrap as a result row's do (name to 2 lines, kind and address to 3):
- * at normal size a usual name and address take one line each, and at Android's largest font the row
- * still names the place and its town, so two recent places of the same name stay apart.
- * TalkBack lists "Remove from recent searches" among the row's actions, which removes it at once.
+ * A past search, in a result row's shape with the history icon: a place's kind and distance, then its
+ * address; a text alone has one line. A long press opens a menu to remove it ([onRemove], when the
+ * history can change). TalkBack lists "Remove from recent searches" among the row's actions, which
+ * removes it at once.
  */
 @Composable
 private fun RecentRow(
@@ -581,26 +881,17 @@ private fun RecentRow(
     userLocation: GeoPoint?,
     onClick: () -> Unit,
     onRemove: (() -> Unit)?,
+    modifier: Modifier = Modifier,
 ) {
     val place = entry.place
     var menuOpen by remember { mutableStateOf(false) }
-    Box {
-        ListItem(
-            headlineContent = { Text(place?.title ?: entry.query, maxLines = 2, overflow = TextOverflow.Ellipsis) },
-            supportingContent =
-                place?.let { p ->
-                    listOfNotNull(p.category, p.address ?: p.locality).joinToString(" · ").takeIf { it.isNotEmpty() }?.let { detail ->
-                        { Text(detail, maxLines = 3, overflow = TextOverflow.Ellipsis) }
-                    }
-                },
-            leadingContent = { Icon(AppIcons.History, contentDescription = null) },
-            trailingContent =
-                distanceText(userLocation, place?.point)?.let { d -> { Text(d, style = MaterialTheme.typography.labelMedium) } },
+    Box(modifier) {
+        ListRow(
+            icon = AppIcons.History,
+            title = place?.title ?: entry.query,
+            quiet = true,
             // The row the menu is for stays marked while the menu is open.
-            colors =
-                ListItemDefaults.colors(
-                    containerColor = if (menuOpen) MaterialTheme.colorScheme.secondaryContainer else Color.Transparent,
-                ),
+            container = if (menuOpen) MaterialTheme.colorScheme.secondaryContainer else Color.Transparent,
             modifier =
                 Modifier
                     .combinedClickable(
@@ -618,12 +909,20 @@ private fun RecentRow(
                                 )
                         }
                     },
-        )
+        ) {
+            if (place != null) {
+                listOfNotNull(place.category, distanceText(userLocation, place.point))
+                    .joinToString(" · ")
+                    .takeIf { it.isNotEmpty() }
+                    ?.let { RowLine(it) }
+                (place.address ?: place.locality)?.let { RowLine(it) }
+            }
+        }
         if (onRemove != null) {
             DropdownMenu(
                 expanded = menuOpen,
                 onDismissRequest = { menuOpen = false },
-                offset = DpOffset(x = 56.dp, y = 0.dp),
+                offset = DpOffset(x = TouchTarget + Space.sm, y = 0.dp),
             ) {
                 DropdownMenuItem(
                     text = { Text(REMOVE_RECENT) },
@@ -638,16 +937,20 @@ private fun RecentRow(
     }
 }
 
-/** "Museum · Heimplatz 1, 8001 Zürich" (or the coordinates of a typed point). */
-internal fun resultDetail(result: SearchResult): String {
+/** "Museum · 1.2 km": a result's kind and how far it is ([distance], null when the user's place is unknown). */
+internal fun resultFacts(
+    result: SearchResult,
+    distance: String?,
+): String = listOfNotNull(result.place.category, distance).joinToString(" · ")
+
+/** "Heimplatz 1, 8001 Zürich", the district and town of an offline place, or the coordinates of a named point. */
+internal fun resultAddress(result: SearchResult): String? {
     val place = result.place
-    val second =
-        if (place.source == PlaceSource.Coordinates) {
-            place.name?.let { place.point?.let { p -> "${p.lat}, ${p.lon}" } }
-        } else {
-            place.address ?: place.locality
-        }
-    return listOfNotNull(place.category, second).joinToString(" · ")
+    return if (place.source == PlaceSource.Coordinates) {
+        place.name?.let { place.point?.let { p -> "${p.lat}, ${p.lon}" } }
+    } else {
+        place.address ?: place.locality
+    }
 }
 
 /** How far [to] is from [from] ("1.2 km"), null when either is unknown. */
@@ -655,10 +958,6 @@ fun distanceText(
     from: GeoPoint?,
     to: GeoPoint?,
 ): String? = if (from != null && to != null) formatDistance(distanceMeters(from, to)) else null
-
-/** A panel's divider under the bar, as in the full-screen search page. */
-@Composable
-internal fun SearchDivider() = HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
 /**
  * "Search this area" over the map, once the user has moved it with results open

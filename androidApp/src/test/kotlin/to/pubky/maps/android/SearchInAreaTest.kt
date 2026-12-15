@@ -31,7 +31,7 @@ import to.pubky.maps.search.SearchState
 import to.pubky.maps.search.SourceState
 import to.pubky.maps.ui.PubkyMapsTheme
 
-/** The results list "In this area" before "Elsewhere", each title a heading TalkBack can jump to. */
+/** The results in this area come first, without a title, then "Elsewhere", a heading TalkBack can jump to; the chips pick a scope. */
 @RunWith(RobolectricTestRunner::class)
 @Config(qualifiers = "w412dp-h915dp")
 class SearchInAreaTest {
@@ -93,12 +93,13 @@ class SearchInAreaTest {
     private val heading = SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading)
 
     @Test
-    fun theAreasResultsComeUnderTheirTitleThenElsewhere() {
+    fun theAreasResultsComeFirstWithoutATitleThenElsewhere() {
         show(listOf(cafe("Café Yucca", 1, inView = true), cafe("Cafe Neumärt", 2, inView = false)))
-        compose.onNodeWithText("In this area").assert(heading)
+        // The first row is a result: no title over the places in view.
+        compose.onNodeWithText("In this area").assertDoesNotExist()
         compose.onNodeWithText("Elsewhere").assert(heading)
         val tree = compose.onRoot(useUnmergedTree = true).printToString()
-        val order = listOf("In this area", "Café Yucca", "Elsewhere", "Cafe Neumärt").map { tree.indexOf("'[$it]'") }
+        val order = listOf("Café Yucca", "Elsewhere", "Cafe Neumärt").map { tree.indexOf("'[$it]'") }
         assertTrue("$order in $tree", order.all { it >= 0 } && order == order.sorted())
         compose.onNodeWithText("Cafe Neumärt").performClick()
         assertEquals(listOf("Cafe Neumärt"), picked)
@@ -123,9 +124,9 @@ class SearchInAreaTest {
         compose.onNodeWithText("This area").assertIsNotSelected().performClick()
         compose.onNodeWithText("Everywhere").assertIsNotSelected().performClick()
         assertEquals(listOf(SearchScope.ThisArea, SearchScope.Everywhere), scopes)
-        // Over the list's first title.
+        // Over the list's first result.
         val tree = compose.onRoot(useUnmergedTree = true).printToString()
-        assertTrue(tree, tree.indexOf("'[Everywhere]'") in 0 until tree.indexOf("'[In this area]'"))
+        assertTrue(tree, tree.indexOf("'[Everywhere]'") in 0 until tree.indexOf("'[Café Yucca]'"))
     }
 
     @Test
@@ -155,7 +156,7 @@ class SearchInAreaTest {
         // The map marks the cafés of its tiles in view (CategoryPins): "nothing in this area" would deny them.
         show(emptyList(), scope = SearchScope.ThisArea, query = "cafe")
         compose.onNodeWithText("This area").assertIsSelected()
-        compose.onNodeWithText("Nothing to list for “cafe”: the map marks any in view.").assertExists()
+        compose.onNodeWithText("Nothing to list for “cafe”: the map marks any in view").assertExists()
     }
 
     @Test

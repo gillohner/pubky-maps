@@ -1,6 +1,8 @@
 package to.pubky.maps.ui
 
 import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.FiniteAnimationSpec
+import androidx.compose.animation.core.LinearOutSlowInEasing
 import androidx.compose.animation.core.SpringSpec
 import androidx.compose.animation.core.TweenSpec
 import androidx.compose.animation.core.spring
@@ -38,6 +40,17 @@ object Motion {
 
     /** A route's line drawing in from its start to its end: 600 ms on Material's standard curve. */
     val routeLine: TweenSpec<Float> = tween(durationMillis = 600, easing = CubicBezierEasing(0.2f, 0f, 0f, 1f))
+
+    /** Between the starts of things that come in one after the other. */
+    const val STAGGER_MS = 20
+
+    /**
+     * One of a row of things that come in one after the other (the search page's tiles): the effects'
+     * 200 ms, started [STAGGER_MS] after the one before it. A spring cannot wait for its turn, so this is
+     * a timed curve, as [routeLine] is.
+     */
+    fun <T> staggered(index: Int): FiniteAnimationSpec<T> =
+        tween(durationMillis = 200, delayMillis = index * STAGGER_MS, easing = LinearOutSlowInEasing)
 
     /** The camera slows into its end: Material's emphasized curve. */
     private val CameraEasing = CubicBezier(0.2, 0.0, 0.0, 1.0)

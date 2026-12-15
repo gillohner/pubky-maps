@@ -237,7 +237,8 @@ class SearchScreenshotTest {
                     state,
                     recents,
                     userLocation = userLocation,
-                    actions = SearchActions(),
+                    // Signed in: the page offers the user's Bookmarks.
+                    actions = SearchActions(onOpenSaved = {}),
                     credits = credits,
                     now = now,
                 ),
@@ -355,6 +356,25 @@ class SearchScreenshotTest {
 
     @Test
     fun resultsTabletDark() = capture("search-results", Device.Tablet, dark = true) { Map(onMap) }
+
+    @Test
+    fun resultsLargeFontPhoneLight() = capture("search-results", Device.Phone, dark = false, largeFont = true) { Map(onMap) }
+
+    /** A search that runs with nothing listed yet: grey rows hold the results' place. */
+    private val loading =
+        SearchState(mode = SearchMode.Results, query = "kunsthaus", photon = SourceState.Loading, pinakes = SourceState.Loading)
+
+    @Test
+    fun loadingPhoneLight() = capture("search-loading", Device.Phone, dark = false) { Map(loading) }
+
+    @Test
+    fun loadingPhoneDark() = capture("search-loading", Device.Phone, dark = true) { Map(loading) }
+
+    @Test
+    fun loadingTabletLight() = capture("search-loading", Device.Tablet, dark = false) { Map(loading) }
+
+    @Test
+    fun loadingTabletDark() = capture("search-loading", Device.Tablet, dark = true) { Map(loading) }
 
     @Test
     fun placePhoneLight() = capture("search-place", Device.Phone, dark = false) { Picked(kunsthaus.place, "kunsthaus") }

@@ -87,6 +87,9 @@ class CoveredBySheetTest {
 
     private val notices = listOf("Can't reach Pinakes", "The map could not load")
 
+    /** Search as the screen shows it: the results at first, an empty search once a test closes it. */
+    private val search = mutableStateOf(results)
+
     private fun show(
         page: MutableState<PlacePageSlot?> = mutableStateOf(null),
         regions: MapRegionsUi? = null,
@@ -101,7 +104,7 @@ class CoveredBySheetTest {
                 onOpenSettings = {},
                 missing = setOf(ServicePart.Pinakes),
                 placePage = page.value,
-                search = MapSearch(results, emptyList(), userLocation = null, actions = SearchActions()),
+                search = MapSearch(search.value, emptyList(), userLocation = null, actions = SearchActions()),
                 regions = regions,
             ) { Box(Modifier.fillMaxSize()) }
         }
@@ -115,7 +118,7 @@ class CoveredBySheetTest {
     }
 
     private fun stepResults(from: String) {
-        compose.onNodeWithContentDescription("Results list, $from").performClick()
+        compose.sheetHandle(from).performClick()
         compose.waitForIdle()
     }
 
@@ -124,11 +127,40 @@ class CoveredBySheetTest {
         show()
         val read = notices + "Search this area"
         assertEquals("at half", read.map { true }, read.map(::readByTalkBack))
-        stepResults(from = "half")
-        compose.onNodeWithContentDescription("Results list, full").assertExists()
+        stepResults(from = HALF_OPEN)
+        compose.sheetHandle(OPEN).assertExists()
         assertEquals("at the top", read.map { false }, read.map(::readByTalkBack))
-        stepResults(from = "full")
+        stepResults(from = OPEN)
         assertEquals("back at half", read.map { true }, read.map(::readByTalkBack))
+    }
+
+    /**
+     * Search closed with the sheet at its top: the sheet fades out with its rows for a moment, and the
+     * notices it covered are in TalkBack's reach again, as the top a leaving sheet has is no longer the screen's.
+     */
+    @Test
+    fun closingSearchWithTheSheetAtItsTopGivesTheNoticesBackToTalkBack() {
+        show()
+        stepResults(from = HALF_OPEN)
+        compose.sheetHandle(OPEN).assertExists()
+        assertEquals("at the top", notices.map { false }, notices.map(::readByTalkBack))
+        // Back: search closes, its state is an empty one.
+        search.value = SearchState(textSetBySearch = 1)
+        compose.waitForIdle()
+        assertEquals("after search closed", notices.map { true }, notices.map(::readByTalkBack))
+    }
+
+    /** The same from the search page: the sheet at its top, the bar tapped, search closed from the page. */
+    @Test
+    fun closingSearchFromThePageAfterTheSheetWasAtItsTopGivesTheNoticesBack() {
+        show()
+        stepResults(from = HALF_OPEN)
+        compose.sheetHandle(OPEN).assertExists()
+        search.value = results.copy(mode = SearchMode.Editing)
+        compose.waitForIdle()
+        search.value = SearchState(textSetBySearch = 1)
+        compose.waitForIdle()
+        assertEquals("after search closed", notices.map { true }, notices.map(::readByTalkBack))
     }
 
     @Test
@@ -136,9 +168,9 @@ class CoveredBySheetTest {
         val chip = "Download Zürich"
         show(regions = MapRegionsUi(offlineMode = true, notice = RegionNotice.Download("zurich", "Zürich", 180_000_000)))
         assertEquals("at half", true, readByTalkBack(chip))
-        stepResults(from = "half")
+        stepResults(from = HALF_OPEN)
         assertEquals("at the top", false, readByTalkBack(chip))
-        stepResults(from = "full")
+        stepResults(from = OPEN)
         assertEquals("back at half", true, readByTalkBack(chip))
     }
 
@@ -173,7 +205,7 @@ class CoveredBySheetTest {
     fun aShortPlacePageOpenedFromResultsAtTheirTopLeavesTheNoticesToTalkBack() {
         val page = mutableStateOf<PlacePageSlot?>(null)
         show(page)
-        stepResults(from = "half")
+        stepResults(from = HALF_OPEN)
         assertEquals("results at the top", notices.map { false }, notices.map(::readByTalkBack))
         page.value = slot(PlacePageState(place = cafe.place, loading = emptySet(), failed = setOf(PlacePart.Card)), SheetStop.Full)
         compose.waitForIdle()

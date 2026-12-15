@@ -32,9 +32,10 @@ import to.pubky.maps.search.SourceState
 import to.pubky.maps.ui.PubkyMapsTheme
 
 /**
- * At Android's largest font size (200 %) on a phone, a search result row shows the place's whole name
- * and its whole kind and address, beside the distance and the "On Pubky" mark: no line ends in "…".
- * A recent search's row under the empty search bar shows its whole name, kind and address too.
+ * At Android's largest font size (200 %) on a phone, a search result row shows the place's whole name,
+ * its whole line of facts (kind, distance, opening hours) and its whole address, beside the Pubky
+ * mark: no line ends in "…". A recent search's row under the empty search bar shows its whole name,
+ * facts and address too.
  * Native graphics, so text is measured with real fonts.
  */
 @RunWith(RobolectricTestRunner::class)
@@ -119,19 +120,19 @@ class SearchRowLargeFontTest {
     @Test
     fun aResultOnPubkyShowsItsWholeAddress() {
         showAtLargeFont(result("Kunsthaus", "Museum", "Heimplatz 1, 8001 Zürich", onPubky = true))
-        assertShownWhole("Kunsthaus", "Museum · Heimplatz 1, 8001 Zürich")
+        assertShownWhole("Kunsthaus", "Museum · 1 km", "Heimplatz 1, 8001 Zürich")
     }
 
     @Test
     fun aResultWithALongerTownShowsItsWholeAddress() {
         showAtLargeFont(result("Kunsthaus Aarau", "Museum", "Aargauerplatz, 5000 Aarau"))
-        assertShownWhole("Kunsthaus Aarau", "Museum · Aargauerplatz, 5000 Aarau")
+        assertShownWhole("Kunsthaus Aarau", "Museum · 1 km", "Aargauerplatz, 5000 Aarau")
     }
 
     @Test
     fun aLongNameWraps() {
         showAtLargeFont(result("Kunsthaus Zürich Shop", "Bookshop", "Heimplatz 1, 8001 Zürich"))
-        assertShownWhole("Kunsthaus Zürich Shop", "Bookshop · Heimplatz 1, 8001 Zürich")
+        assertShownWhole("Kunsthaus Zürich Shop", "Bookshop · 1 km", "Heimplatz 1, 8001 Zürich")
     }
 
     @Test
@@ -141,21 +142,21 @@ class SearchRowLargeFontTest {
             result("Kunsthaus", "Museum", "Heimplatz 1, 8001 Zürich", onPubky = true).copy(openingHours = "Tu-Su 10:00-18:00"),
             now = zurichClock(LocalDateTime(2026, 11, 25, 19, 0)),
         )
-        assertShownWhole("Kunsthaus", "Museum · Heimplatz 1, 8001 Zürich", "Closed · Opens Thu 10:00")
+        assertShownWhole("Kunsthaus", "Museum · 1 km · Closed · Opens Thu 10:00", "Heimplatz 1, 8001 Zürich")
     }
 
     @Test
     fun aRecentPlaceShowsItsWholeAddress() {
         val place = result("Conditorei Schober", "Café", "Napfgasse 4, 8001 Zürich").place
         showAtLargeFont(recents = listOf(RecentSearch("conditorei schober", place)))
-        assertShownWhole("Conditorei Schober", "Café · Napfgasse 4, 8001 Zürich")
+        assertShownWhole("Conditorei Schober", "Café · 1 km", "Napfgasse 4, 8001 Zürich")
     }
 
     @Test
     fun aLongRecentNameWraps() {
         val place = result("Kunsthaus Zürich Shop", "Bookshop", "Heimplatz 1, 8001 Zürich").place
         showAtLargeFont(recents = listOf(RecentSearch("kunsthaus shop", place)))
-        assertShownWhole("Kunsthaus Zürich Shop", "Bookshop · Heimplatz 1, 8001 Zürich")
+        assertShownWhole("Kunsthaus Zürich Shop", "Bookshop · 1 km", "Heimplatz 1, 8001 Zürich")
     }
 
     @Test

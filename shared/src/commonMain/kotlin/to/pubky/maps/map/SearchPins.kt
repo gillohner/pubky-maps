@@ -1,10 +1,15 @@
 package to.pubky.maps.map
 
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.ui.graphics.Color
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.graphics.vector.rememberVectorPainter
+import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import kotlinx.serialization.json.JsonObject
@@ -20,9 +25,11 @@ import org.maplibre.compose.expressions.dsl.not
 import org.maplibre.compose.expressions.value.SymbolAnchor
 import org.maplibre.compose.interaction.ClickEvent
 import org.maplibre.compose.interaction.ClickResult
+import org.maplibre.compose.layers.CircleLayer
 import org.maplibre.compose.layers.SymbolLayer
 import org.maplibre.compose.sources.GeoJsonData
 import org.maplibre.compose.sources.rememberGeoJsonSource
+import org.maplibre.compose.style.TransitionOptions
 import org.maplibre.spatialk.geojson.Feature
 import org.maplibre.spatialk.geojson.FeatureCollection
 import org.maplibre.spatialk.geojson.Point
@@ -30,10 +37,20 @@ import org.maplibre.spatialk.geojson.Position
 import to.pubky.maps.search.SearchResult
 import to.pubky.maps.search.pinIcon
 import to.pubky.maps.ui.MapColors
+import kotlin.time.Duration.Companion.milliseconds
 
 /** Size of a pin on the map; the picked one is drawn [SELECTED_SCALE] times as large. */
 private val PinSize = DpSize(24.dp, 30.dp)
 private const val SELECTED_SCALE = 1.4f
+
+/** How long the results' pins take to fade in and settle into place. */
+internal val PinFadeTime = 200.milliseconds
+
+/** How far over its place a pin starts before it settles. */
+private val PinDrop = 8.dp
+
+/** The ring under the picked result's pin, grown in [PinGrowTime] as the open place's pin is. */
+private val PickedRingRadius = 12.dp
 
 private const val KIND = "k"
 private const val SELECTED = "s"
@@ -74,14 +91,21 @@ internal fun resultOfPin(
 
 /**
  * The search results as pins, one per row of the list, each with its kind's icon; the picked result's
- * pin is larger and on top. A pin stands above its point (anchored at its tip) and never pushes the
- * map's own labels away, so the place's name stays readable under it; the pins carry no text of their own, which also keeps them
- * independent of the fonts a map style serves. Tapping a pin picks its result.
+ * pin is larger and on top, on a ring that grows in under it. A pin stands above its point (anchored
+ * at its tip) and never pushes the map's own labels away, so the place's name stays readable under
+ * it; the pins carry no text of their own, which also keeps them independent of the fonts a map style
+ * serves. Tapping a pin picks its result.
+ *
+ * The pins come in with a fade, settling [PinDrop] down into place, when the map gets pins after
+ * having none and each time [shownKey] changes (the results come on the map from the search page).
+ * MapLibre draws them, so the layers' own transitions move them: with Android's animations removed
+ * it ends them at once. Rows added to pins already on the map show at once.
  */
 @Composable
 internal fun SearchPins(
     results: List<SearchResult>,
     selected: SearchResult?,
+    shownKey: Any?,
     onSelect: (SearchResult) -> Unit,
 ) {
     val features = remember(results, selected) { searchPinFeatures(results, selected) }
@@ -95,40 +119,85 @@ internal fun SearchPins(
             ClickResult.Pass
         }
     }
-    // One layer per kind shown, each with its own icon; the picked pin last, so it is drawn on top.
-    val kinds = remember(results) { results.map { it.kind }.distinct() }
-    for (kind in kinds) {
-        key(kind) {
-            val painter = rememberVectorPainter(remember(kind) { pinIcon(kind, MapColors.Pin) })
-            SymbolLayer(
-                id = "search-results-${kind.name.lowercase()}",
+    // The picked result's ring, under every pin. Drawn first at no size, then given its size: a
+    // transition runs only from a value the layer had ([PlacePin]).
+    val picked = selected?.takeIf { it.place.point != null }
+    if (picked != null) {
+        key(picked.place.uri) {
+            var grown by remember { mutableStateOf(false) }
+            LaunchedEffect(Unit) {
+                withFrameNanos {}
+                withFrameNanos {}
+                grown = true
+            }
+            val grow = TransitionOptions(duration = PinGrowTime)
+            CircleLayer(
+                id = "search-selected-ring",
                 source = source,
-                filter = (feature[KIND].asString() eq const(kind.name)) and !feature[SELECTED].asBoolean(),
-                iconImage = image(painter, PinSize),
-                iconAnchor = const(SymbolAnchor.Bottom),
-                iconAllowOverlap = const(true),
-                // The map's own labels (the place's name among them) are placed as if the pins were not there.
-                iconIgnorePlacement = const(true),
-                onClick = onClick,
+                filter = feature[SELECTED].asBoolean(),
+                radius = const(if (grown) PickedRingRadius else 0.dp),
+                radiusTransition = grow,
+                color = const(MapColors.Pin.copy(alpha = 0.2f)),
+                strokeColor = const(MapColors.Pin),
+                strokeWidth = const(if (grown) 1.5.dp else 0.dp),
+                strokeWidthTransition = grow,
             )
         }
     }
-    val pickedKind = selected?.kind
-    if (pickedKind != null && selected.place.point != null) {
-        key(pickedKind) {
-            val painter = rememberVectorPainter(remember(pickedKind) { pinIcon(pickedKind, MapColors.Pin) })
-            SymbolLayer(
-                id = "search-selected",
-                source = source,
-                filter = feature[SELECTED].asBoolean(),
-                iconImage = image(painter, PinSize),
-                iconSize = const(SELECTED_SCALE),
-                iconAnchor = const(SymbolAnchor.Bottom),
-                iconAllowOverlap = const(true),
-                // The map's own labels (the place's name among them) are placed as if the pins were not there.
-                iconIgnorePlacement = const(true),
-                onClick = onClick,
-            )
+    // New layers for each time the pins come in: clear and above their place at first, then shown in place.
+    key(results.isNotEmpty(), shownKey) {
+        var settled by remember { mutableStateOf(false) }
+        LaunchedEffect(Unit) {
+            withFrameNanos {}
+            withFrameNanos {}
+            settled = true
+        }
+        val fade = TransitionOptions(duration = PinFadeTime)
+        val opacity = const(if (settled) 1f else 0f)
+        val translate = const(if (settled) DpOffset.Zero else DpOffset(0.dp, -PinDrop))
+        // One layer per kind shown, each with its own icon; the picked pin last, so it is drawn on top.
+        val kinds = remember(results) { results.map { it.kind }.distinct() }
+        for (kind in kinds) {
+            key(kind) {
+                val painter = rememberVectorPainter(remember(kind) { pinIcon(kind, MapColors.Pin) })
+                SymbolLayer(
+                    id = "search-results-${kind.name.lowercase()}",
+                    source = source,
+                    filter = (feature[KIND].asString() eq const(kind.name)) and !feature[SELECTED].asBoolean(),
+                    iconImage = image(painter, PinSize),
+                    iconOpacity = opacity,
+                    iconOpacityTransition = fade,
+                    iconAnchor = const(SymbolAnchor.Bottom),
+                    iconAllowOverlap = const(true),
+                    // The map's own labels (the place's name among them) are placed as if the pins were not there.
+                    iconIgnorePlacement = const(true),
+                    iconTranslate = translate,
+                    iconTranslateTransition = fade,
+                    onClick = onClick,
+                )
+            }
+        }
+        val pickedKind = picked?.kind
+        if (pickedKind != null) {
+            key(pickedKind) {
+                val painter = rememberVectorPainter(remember(pickedKind) { pinIcon(pickedKind, MapColors.Pin) })
+                SymbolLayer(
+                    id = "search-selected",
+                    source = source,
+                    filter = feature[SELECTED].asBoolean(),
+                    iconImage = image(painter, PinSize),
+                    iconOpacity = opacity,
+                    iconOpacityTransition = fade,
+                    iconSize = const(SELECTED_SCALE),
+                    iconAnchor = const(SymbolAnchor.Bottom),
+                    iconAllowOverlap = const(true),
+                    // The map's own labels (the place's name among them) are placed as if the pins were not there.
+                    iconIgnorePlacement = const(true),
+                    iconTranslate = translate,
+                    iconTranslateTransition = fade,
+                    onClick = onClick,
+                )
+            }
         }
     }
 }

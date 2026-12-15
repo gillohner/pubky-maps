@@ -26,7 +26,9 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.onPlaced
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.text.intl.Locale
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.DpOffset
@@ -383,6 +385,13 @@ fun MapRoute(
     val photoTiles by rememberUpdatedState((photoLayerState as? StreetPhotoLayerState.Shown)?.tiles)
     // Pins while search is open; the picked result also when its card shows.
     val searchPins by rememberUpdatedState(searchState?.takeIf { it.mode != SearchMode.Idle })
+    // A phone's search page covers the map while you type; beside a wide screen's panel the pins are in view all along.
+    val wideScreen =
+        with(LocalDensity.current) {
+            LocalWindowInfo.current.containerSize.width
+                .toDp()
+        } >= SidePanelMinWidth
+    val pinsUnderPage by rememberUpdatedState(searchState?.mode == SearchMode.Editing && !wideScreen)
     val mapState =
         rememberMapState(
             baseStyle = fallback.current?.let { BaseStyle.Uri(it.url) } ?: BaseStyle.Empty,
@@ -468,7 +477,8 @@ fun MapRoute(
                         remember(pins.results, pins.selected) {
                             pins.selected?.takeIf { notListed(it, pins.results) }?.let { pins.results + it } ?: pins.results
                         }
-                    SearchPins(pinnedResults, pins.selected, onSelect = pick)
+                    // They come in again each time the results come on the map from a phone's search page.
+                    SearchPins(pinnedResults, pins.selected, shownKey = pinsUnderPage, onSelect = pick)
                 }
             }
         }
@@ -1370,6 +1380,7 @@ private fun rememberMapSearch(
                 onBack = { controller.back() },
                 onSearchThisArea = { controller.searchThisArea(mapState.searchArea()) },
                 onScopeChange = controller::setScope,
+                onKind = { controller.searchKind(it, mapState.searchArea()) },
             )
         }
     // The clock ticks only while a row has hours to say open or closed by.

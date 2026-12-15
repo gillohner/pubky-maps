@@ -45,6 +45,8 @@ import to.pubky.maps.ui.SidePanel
 import to.pubky.maps.ui.SkeletonBar
 import to.pubky.maps.ui.Space
 import to.pubky.maps.ui.pillShape
+import to.pubky.maps.ui.placeBoundsKey
+import to.pubky.maps.ui.sharedBoundsOf
 
 /** What TalkBack names the sheet while a link's place is being read. */
 const val OPENING_LINK = "Opening the link…"
@@ -84,6 +86,8 @@ fun PlaceSheet(
     val currentStop by rememberUpdatedState(stop)
     // Where the sheet rests, which can be another stop than the one asked for (left out on a short page).
     var rest by remember { mutableStateOf(stop) }
+    // The page under the header is out of TalkBack's reach (the sheet at its lowest height): the name says what loads.
+    var pageHidden by remember { mutableStateOf(false) }
     val currentOnStopChange by rememberUpdatedState(onStopChange)
     // Remembered: the sheet recomposes on every frame of a drag, and new actions would recompose the page.
     val route =
@@ -152,6 +156,8 @@ fun PlaceSheet(
         onDragStart = onDragStart,
         onRestStop = { rest = it },
         onSettledStop = { settled = it },
+        opensAtOnce = frame.opensAtOnce,
+        onPageHidden = { pageHidden = it },
         header = {
             if (page == null) {
                 PlaceHeaderLoading()
@@ -161,7 +167,16 @@ fun PlaceSheet(
                     if (showsRoute && ui != null) {
                         RouteHeader(ui, page.title, stepShown = rest == SheetStop.Lowest)
                     } else {
-                        PlaceHeader(page, context, actions, expanded = rest == SheetStop.Half || rest == SheetStop.Full)
+                        PlaceHeader(
+                            page,
+                            context,
+                            actions,
+                            // A result's row grows into the header; a sheet on its way out shares nothing, so the
+                            // row it goes back to does not come flying up from the bottom edge.
+                            modifier = Modifier.sharedBoundsOf(placeBoundsKey(page.place.uri).takeIf { rest != SheetStop.Hidden }),
+                            expanded = rest == SheetStop.Half || rest == SheetStop.Full,
+                            pageHidden = pageHidden,
+                        )
                     }
                 }
             }
@@ -275,7 +290,13 @@ fun PlacePanel(
                         // As far from the panel's top as the content under it leaves it from the bottom.
                         RouteHeader(ui, page.title, Modifier.padding(top = Space.xl))
                     } else {
-                        PlaceHeader(page, context, actions, modifier = Modifier.padding(top = Space.sm), onClose = actions.onClose)
+                        PlaceHeader(
+                            page,
+                            context,
+                            actions,
+                            modifier = Modifier.sharedBoundsOf(placeBoundsKey(page.place.uri)).padding(top = Space.sm),
+                            onClose = actions.onClose,
+                        )
                     }
                 }
             }

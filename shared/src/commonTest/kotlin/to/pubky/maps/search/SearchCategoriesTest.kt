@@ -28,6 +28,59 @@ class SearchCategoriesTest {
         assertEquals(listOf("tourism=hotel"), tagsOf("hotels"))
     }
 
+    /** The search page's grid: eight kinds, four in a row, each a category that typing its word also finds. */
+    @Test
+    fun theGridsEightKindsAreEachACategoryWithItsOwnIcon() {
+        assertEquals(
+            listOf("Restaurants", "Cafés", "Bars", "Supermarkets", "Bakeries", "Hotels", "Pharmacies", "Petrol stations"),
+            SEARCH_GRID.map { it.label },
+        )
+        assertEquals(
+            listOf(
+                listOf("amenity=restaurant"),
+                listOf("amenity=cafe"),
+                listOf("amenity=bar", "amenity=pub"),
+                listOf("shop=supermarket"),
+                listOf("shop=bakery"),
+                listOf("tourism=hotel"),
+                listOf("amenity=pharmacy"),
+                listOf("amenity=fuel"),
+            ),
+            SEARCH_GRID.map { kind -> kind.category.tags.map { "${it.key}=${it.value}" } },
+        )
+        // A tile's search is the one its word typed runs.
+        for (kind in SEARCH_GRID) assertEquals(searchCategoryOf(kind.label), kind.category, kind.label)
+        // No two tiles share an icon, and none has the dot of a place of no particular kind.
+        val kinds = SEARCH_GRID.map { it.category.kind }
+        assertEquals(
+            listOf(
+                PlaceKind.Food,
+                PlaceKind.Cafe,
+                PlaceKind.Bar,
+                PlaceKind.Supermarket,
+                PlaceKind.Bakery,
+                PlaceKind.Hotel,
+                PlaceKind.Pharmacy,
+                PlaceKind.Fuel,
+            ),
+            kinds,
+        )
+        assertEquals(kinds.size, kinds.map { it.icon }.distinct().size)
+    }
+
+    /** Four tiles in a row where the longest word fits a quarter of the width, else two, else one. */
+    @Test
+    fun theGridTakesAsManyColumnsAsItsLongestWordFits() {
+        // 396 px for the tiles, 4 px between them: four tiles of 96.
+        assertEquals(4, gridColumns(width = 396, gap = 4, widestWord = 80))
+        assertEquals(4, gridColumns(width = 396, gap = 4, widestWord = 96))
+        assertEquals(2, gridColumns(width = 396, gap = 4, widestWord = 97))
+        assertEquals(2, gridColumns(width = 396, gap = 4, widestWord = 196))
+        assertEquals(1, gridColumns(width = 396, gap = 4, widestWord = 197))
+        // A phone 360 dp wide at the normal font still has four.
+        assertEquals(4, gridColumns(width = 344, gap = 4, widestWord = 80))
+    }
+
     @Test
     fun aWordOfSeveralTagsNamesThemAll() {
         assertEquals(listOf("amenity=bar", "amenity=pub"), tagsOf("bars"))
@@ -128,7 +181,7 @@ class SearchCategoriesTest {
                 photon = SourceState.Answered,
                 pinakes = SourceState.Answered,
             )
-        assertEquals("Nothing to list for “cafe”: the map marks any in view.", statusLine(state))
+        assertEquals("Nothing to list for “cafe”: the map marks any in view", statusLine(state))
         assertEquals("No results for “cafe odeon”", statusLine(state.copy(query = "cafe odeon", resultsQuery = "cafe odeon")))
     }
 }

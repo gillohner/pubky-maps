@@ -23,6 +23,38 @@ class PlaceKindTest {
         assertEquals(PlaceKind.Other, placeKindOf("craft", "bakery", photonType = null))
     }
 
+    /** The kinds the search page offers as tiles: a tile, its rows and its marks on the map share one icon. */
+    @Test
+    fun supermarketsHotelsPharmaciesAndPetrolStationsHaveTheirOwnKind() {
+        assertEquals(PlaceKind.Supermarket, placeKindOf("shop", "supermarket", photonType = null))
+        for (value in listOf("hotel", "hostel", "guest_house", "motel")) {
+            assertEquals(PlaceKind.Hotel, placeKindOf("tourism", value, photonType = null), value)
+        }
+        assertEquals(PlaceKind.Pharmacy, placeKindOf("amenity", "pharmacy", photonType = null))
+        assertEquals(PlaceKind.Fuel, placeKindOf("amenity", "fuel", photonType = null))
+        // Other shops keep the bag, a drugstore is a shop, and a museum is no hotel.
+        assertEquals(PlaceKind.Shop, placeKindOf("shop", "convenience", photonType = null))
+        assertEquals(PlaceKind.Shop, placeKindOf("shop", "chemist", photonType = null))
+        assertEquals(PlaceKind.Culture, placeKindOf("tourism", "museum", photonType = null))
+        val business = listOf("Thing", "Organization", "Place", "LocalBusiness")
+        assertEquals(PlaceKind.Supermarket, placeKindOf(business + "Store" + "GroceryStore"))
+        assertEquals(PlaceKind.Hotel, placeKindOf(business + "LodgingBusiness" + "Hotel"))
+        assertEquals(PlaceKind.Pharmacy, placeKindOf(business + "MedicalBusiness" + "Pharmacy"))
+        assertEquals(PlaceKind.Fuel, placeKindOf(business + "AutomotiveBusiness" + "GasStation"))
+        assertEquals(PlaceKind.Shop, placeKindOf(business + "Store" + "BookStore"))
+    }
+
+    /** Every kind has an icon for rows and a pin and a badge for the map, on the grids they are drawn on. */
+    @Test
+    fun everyKindHasItsIconPinAndBadge() {
+        for (kind in PlaceKind.entries) {
+            assertEquals(960f, kind.icon.viewportWidth, kind.name)
+            assertEquals(24f, pinIcon(kind, androidx.compose.ui.graphics.Color.Red).viewportWidth, kind.name)
+            assertEquals(30f, pinIcon(kind, androidx.compose.ui.graphics.Color.Red).viewportHeight, kind.name)
+            assertEquals(24f, badgeIcon(kind, androidx.compose.ui.graphics.Color.Red).viewportHeight, kind.name)
+        }
+    }
+
     @Test
     fun aPinakesTypeGivesTheKindOfItsMostSpecificKnownType() {
         val food = listOf("Thing", "Organization", "Place", "LocalBusiness", "FoodEstablishment")

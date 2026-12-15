@@ -334,13 +334,33 @@ class SearchController(
      * The Search key: show the results on the map; a single result opens at once, but for a kind of
      * place ([categoryOnMap]: its list and the map's marks are the answer) or in "This area".
      */
-    fun submit(area: SearchArea) {
+    fun submit(area: SearchArea) = submit(area, remember = true)
+
+    /**
+     * A tile of the search page's grid ([SEARCH_GRID]) was tapped: its word goes into the bar and is
+     * searched at once, as if typed and Search pressed. It is no recent search: the grid is always there.
+     */
+    fun searchKind(
+        kind: SearchGridKind,
+        area: SearchArea,
+    ) {
+        cancelSearch()
+        _state.update {
+            it.copy(query = kind.label, mode = SearchMode.Editing, selected = null, textSetBySearch = it.textSetBySearch + 1)
+        }
+        submit(area, remember = false)
+    }
+
+    private fun submit(
+        area: SearchArea,
+        remember: Boolean,
+    ) {
         val text = state.value.query.trim()
         if (text.isEmpty()) return
         val geo = parseGeoInput(text, area.centre)
         // A geo: URI this app cannot read is no search, and no history entry either.
         if (geo == null && text.startsWith("geo:", ignoreCase = true)) return
-        recents.add(RecentSearch(text))
+        if (remember) recents.add(RecentSearch(text))
         if (geo is GeoInput.Point) {
             cancelSearch()
             // The typed text is the history entry; the point adds nothing to it.

@@ -17,12 +17,14 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasScrollToIndexAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToIndex
@@ -54,9 +56,11 @@ import to.pubky.maps.search.PlaceKind
 import to.pubky.maps.search.SearchActions
 import to.pubky.maps.search.SearchMode
 import to.pubky.maps.search.SearchResult
+import to.pubky.maps.search.SearchScope
 import to.pubky.maps.search.SearchState
 import to.pubky.maps.search.SourceState
 import to.pubky.maps.ui.PubkyMapsTheme
+import to.pubky.maps.ui.SHEET_HANDLE
 import kotlin.math.abs
 
 /**
@@ -160,30 +164,31 @@ class ResultsSheetPeekTest {
 
     /** A fast drag down on the handle: from half the sheet goes on to its lowest height. */
     private fun lower() {
-        compose.onNodeWithContentDescription("Results list, half").performTouchInput {
+        compose.sheetHandle(HALF_OPEN).performTouchInput {
             swipe(center, center + Offset(0f, 400.dp.toPx()), durationMillis = 300)
         }
         compose.waitForIdle()
-        compose.onNodeWithContentDescription("Results list, peek").assertExists()
+        compose.sheetHandle(COLLAPSED).assertExists()
     }
 
-    private fun handleTop(): Dp = compose.onNodeWithContentDescription("Results list", substring = true).getUnclippedBoundsInRoot().top
+    private fun handleTop(): Dp = compose.onNodeWithContentDescription(SHEET_HANDLE).getUnclippedBoundsInRoot().top
 
+    /** The result's row, by the result's name. */
     private fun row(detail: String): SemanticsMatcher = hasText(detail) and hasClickAction()
 
-    /** The row with [detail] is laid out whole between the handle and the [navigationBar] at the bottom. */
+    /** The row of the result named [detail] is laid out whole between the handle and the [navigationBar] at the bottom. */
     private fun assertWhole(
         detail: String,
         navigationBar: Dp = 0.dp,
     ) {
         val bottom = compose.onRoot().getUnclippedBoundsInRoot().bottom - navigationBar
-        val handle = compose.onNodeWithContentDescription("Results list, peek").getUnclippedBoundsInRoot()
+        val handle = compose.sheetHandle(COLLAPSED).getUnclippedBoundsInRoot()
         val row = compose.onNode(row(detail)).getUnclippedBoundsInRoot()
         assertTrue("the row starts at ${row.top}, above the handle's end at ${handle.bottom}", row.top >= handle.bottom)
         assertTrue("the row ends at ${row.bottom}, the screen at $bottom", row.bottom <= bottom)
     }
 
-    /** No part of the row with [detail] is on the screen (a pixel of rounding aside). */
+    /** No part of the row of the result named [detail] is on the screen (a pixel of rounding aside). */
     private fun assertHidden(detail: String) {
         val shown = compose.onAllNodes(row(detail)).fetchSemanticsNodes().map { it.boundsInRoot.height }
         assertTrue("$shown px of the row show", shown.all { it <= 1f })
@@ -193,25 +198,25 @@ class ResultsSheetPeekTest {
     fun atTheNormalFontSizeTheLowestHeightShowsTheWholeFirstResult() {
         show(fontScale = 1f)
         lower()
-        assertWhole("Museum · Heimplatz 1, 8001 Zürich")
-        assertHidden("Bookshop · Heimplatz 1, 8001 Zürich")
+        assertWhole("Kunsthaus")
+        assertHidden("Kunsthaus Zürich Shop")
     }
 
     @Test
     fun atTwiceTheFontSizeTheLowestHeightShowsTheWholeFirstResult() {
         show(fontScale = 2f)
         lower()
-        assertWhole("Museum · Heimplatz 1, 8001 Zürich")
-        assertHidden("Bookshop · Heimplatz 1, 8001 Zürich")
+        assertWhole("Kunsthaus")
+        assertHidden("Kunsthaus Zürich Shop")
     }
 
     @Test
     fun theLowestHeightShowsTheWholeFirstResultAboveTheNavigationBar() {
         show(fontScale = 2f, navigationBar = 48.dp)
         lower()
-        assertWhole("Museum · Heimplatz 1, 8001 Zürich", navigationBar = 48.dp)
+        assertWhole("Kunsthaus", navigationBar = 48.dp)
         // Not even behind the bar.
-        assertHidden("Bookshop · Heimplatz 1, 8001 Zürich")
+        assertHidden("Kunsthaus Zürich Shop")
     }
 
     @Test
@@ -220,13 +225,14 @@ class ResultsSheetPeekTest {
         show(fontScale = 2f, search)
         lower()
         val before = handleTop()
-        // Other results while the sheet is down: a first row of another height.
-        search.value = state(listOf(shop, kunsthaus))
+        // Other results while the sheet is down: a first row of another height (its name takes two lines).
+        val longNamed = result("Kunsthaus Zürich Shop und Buchhandlung", "Bookshop", "Heimplatz 1, 8001 Zürich", rank = 1)
+        search.value = state(listOf(longNamed, kunsthaus))
         compose.waitForIdle()
-        compose.onNodeWithContentDescription("Results list, peek").assertExists()
+        compose.sheetHandle(COLLAPSED).assertExists()
         assertTrue("the sheet stayed at ${handleTop()}", handleTop() != before)
-        assertWhole("Bookshop · Heimplatz 1, 8001 Zürich")
-        assertHidden("Museum · Heimplatz 1, 8001 Zürich")
+        assertWhole("Kunsthaus Zürich Shop und Buchhandlung")
+        assertHidden("Kunsthaus")
     }
 
     @Test
@@ -238,8 +244,8 @@ class ResultsSheetPeekTest {
         // The results come with a line on a missing source above them.
         search.value = state(listOf(kunsthaus, shop), pinakes = SourceState.Unreachable)
         compose.waitForIdle()
-        assertWhole("Museum · Heimplatz 1, 8001 Zürich")
-        assertHidden("Bookshop · Heimplatz 1, 8001 Zürich")
+        assertWhole("Kunsthaus")
+        assertHidden("Kunsthaus Zürich Shop")
     }
 
     @Test
@@ -249,7 +255,8 @@ class ResultsSheetPeekTest {
         // window, so the lowest height is half, and a short slow drag up from half comes back to half.
         show(fontScale = 2f)
         val middle = compose.onRoot().getUnclippedBoundsInRoot().bottom / 2
-        compose.onNodeWithContentDescription("Results list, half").performTouchInput {
+        // With half as its lowest stop, the handle says "Collapsed" there.
+        compose.sheetHandle(COLLAPSED).performTouchInput {
             swipe(center, center - Offset(0f, 60.dp.toPx()), durationMillis = 2000)
         }
         compose.waitForIdle()
@@ -266,9 +273,9 @@ class ResultsSheetPeekTest {
         compose.onNode(hasScrollToIndexAction()).performScrollToIndex(6)
         compose.waitForIdle()
         lower()
-        assertWhole("Museum · Teststrasse 1, 8001 Zürich")
-        assertHidden("Museum · Teststrasse 2, 8001 Zürich")
-        assertHidden("Museum · Teststrasse 7, 8001 Zürich")
+        assertWhole("Museum 1")
+        assertHidden("Museum 2")
+        assertHidden("Museum 7")
     }
 
     @Test
@@ -279,8 +286,8 @@ class ResultsSheetPeekTest {
         // The old first result is still there, now second: the sheet shows the new first one.
         search.value = state(listOf(kunsthaus, aarau))
         compose.waitForIdle()
-        assertWhole("Museum · Heimplatz 1, 8001 Zürich")
-        assertHidden("Museum · Aargauerplatz, 5000 Aarau")
+        assertWhole("Kunsthaus")
+        assertHidden("Kunsthaus Aarau")
     }
 
     @Test
@@ -292,11 +299,11 @@ class ResultsSheetPeekTest {
             swipe(topCenter + Offset(0f, 8.dp.toPx()), topCenter + Offset(0f, 900.dp.toPx()), durationMillis = 3000)
         }
         compose.waitForIdle()
-        compose.onNodeWithContentDescription("Results list, peek").assertExists()
+        compose.sheetHandle(COLLAPSED).assertExists()
         search.value = state(listOf(kunsthaus, aarau))
         compose.waitForIdle()
-        assertWhole("Museum · Heimplatz 1, 8001 Zürich")
-        assertHidden("Museum · Aargauerplatz, 5000 Aarau")
+        assertWhole("Kunsthaus")
+        assertHidden("Kunsthaus Aarau")
     }
 
     @Test
@@ -306,8 +313,8 @@ class ResultsSheetPeekTest {
         lower()
         compose.onNode(hasScrollToIndexAction()).performScrollToIndex(3)
         compose.waitForIdle()
-        assertWhole("Museum · Teststrasse 4, 8001 Zürich")
-        assertHidden("Museum · Teststrasse 1, 8001 Zürich")
+        assertWhole("Museum 4")
+        assertHidden("Museum 1")
     }
 
     @Test
@@ -317,15 +324,16 @@ class ResultsSheetPeekTest {
         // a lowest height would look the same as half, so there is none, and a tap on the handle (or
         // TalkBack's resize action) at once goes to full and back.
         show(fontScale = 2f)
-        compose.onNodeWithContentDescription("Results list, half").performTouchInput {
+        // Half is the lowest of its two stops, so the handle says "Collapsed" there.
+        compose.sheetHandle(COLLAPSED).performTouchInput {
             swipe(center, center + Offset(0f, 200.dp.toPx()), durationMillis = 200)
         }
         compose.waitForIdle()
-        compose.onNodeWithContentDescription("Results list, half").performClick()
+        compose.sheetHandle(COLLAPSED).performClick()
         compose.waitForIdle()
-        compose.onNodeWithContentDescription("Results list, full").performSemanticsAction(SemanticsActions.OnClick)
+        compose.sheetHandle(OPEN).performSemanticsAction(SemanticsActions.OnClick)
         compose.waitForIdle()
-        compose.onNodeWithContentDescription("Results list, half").assertExists()
+        compose.sheetHandle(COLLAPSED).assertExists()
     }
 
     /** The answer "nothing found": all the list holds is the line saying so. */
@@ -336,9 +344,9 @@ class ResultsSheetPeekTest {
     @Test
     fun aSearchWithNothingToListOpensLowWithItsWholeLine() {
         show(fontScale = 1f, mutableStateOf(nothingFound))
-        compose.onNodeWithContentDescription("Results list, peek").assertExists()
+        compose.sheetHandle(COLLAPSED).assertExists()
         val bottom = compose.onRoot().getUnclippedBoundsInRoot().bottom
-        val handle = compose.onNodeWithContentDescription("Results list, peek").getUnclippedBoundsInRoot()
+        val handle = compose.sheetHandle(COLLAPSED).getUnclippedBoundsInRoot()
         val line = compose.onNode(hasText(noResultsLine)).getUnclippedBoundsInRoot()
         assertTrue("the line starts at ${line.top}, above the handle's end at ${handle.bottom}", line.top >= handle.bottom)
         assertTrue("the line ends at ${line.bottom}, the screen at $bottom", line.bottom <= bottom)
@@ -346,21 +354,50 @@ class ResultsSheetPeekTest {
         assertTrue("the sheet starts at ${handle.top}, ${bottom - handle.top} above the bottom", bottom - handle.top < 120.dp)
     }
 
+    /**
+     * With the chips over it: the sheet rises from the bottom edge, so at first only the chips are laid
+     * out; the lowest stop still reaches the line under them, past the list's end padding.
+     */
+    @Test
+    fun aSearchWithNothingInTheAreaOpensLowWithItsChipsAndItsWholeLine() {
+        val nothingHere = state(emptyList(), query = "cafe odeon").copy(scope = SearchScope.ThisArea, resultsViewKnown = true)
+        show(fontScale = 1f, mutableStateOf(nothingHere))
+        compose.sheetHandle(COLLAPSED).assertExists()
+        compose.onNodeWithText("This area").assertIsDisplayed()
+        val bottom = compose.onRoot().getUnclippedBoundsInRoot().bottom
+        val line = compose.onNode(hasText("Nothing in this area matches “cafe odeon”")).getUnclippedBoundsInRoot()
+        assertTrue("the line ends at ${line.bottom}, the screen at $bottom", line.bottom <= bottom)
+    }
+
+    /** The same with a result under the chips: the lowest stop shows the chips and the whole first result. */
+    @Test
+    fun underTheChipsTheLowestHeightShowsTheWholeFirstResult() {
+        val inArea = kunsthaus.copy(inView = true)
+        val elsewhere = aarau.copy(inView = false)
+        val mixed = state(listOf(inArea, elsewhere)).copy(resultsViewKnown = true)
+        show(fontScale = 1f, mutableStateOf(mixed))
+        compose.onNodeWithText("This area").assertIsDisplayed()
+        lower()
+        compose.onNodeWithText("This area").assertIsDisplayed()
+        assertWhole("Kunsthaus")
+        assertHidden("Kunsthaus Aarau")
+    }
+
     @Test
     fun aSheetOpenedWhileTheSearchRunsComesDownWhenNothingIsFound() {
         val search = mutableStateOf(state(emptyList(), photon = SourceState.Loading, pinakes = SourceState.Loading))
         show(fontScale = 1f, search)
-        compose.onNodeWithContentDescription("Results list, half").assertExists()
+        compose.sheetHandle(HALF_OPEN).assertExists()
         search.value = nothingFound
         compose.waitForIdle()
-        compose.onNodeWithContentDescription("Results list, peek").assertExists()
+        compose.sheetHandle(COLLAPSED).assertExists()
     }
 
     @Test
     fun aSlideDownCutShortByASearchRunningAgainStillEndsLow() {
         val search = mutableStateOf(state(listOf(kunsthaus, shop)))
         show(fontScale = 1f, search)
-        compose.onNodeWithContentDescription("Results list, half").assertExists()
+        compose.sheetHandle(HALF_OPEN).assertExists()
         val half = handleTop()
         compose.mainClock.autoAdvance = false
         search.value = nothingFound
@@ -393,7 +430,7 @@ class ResultsSheetPeekTest {
         // tapped, say) makes room for one, but the answer is not in yet: the sheet stays.
         val search = mutableStateOf(nothingFound)
         show(fontScale = 2f, search)
-        compose.onNodeWithContentDescription("Results list, half").assertExists()
+        compose.sheetHandle(COLLAPSED).assertExists()
         val half = handleTop()
         search.value = state(emptyList(), photon = SourceState.Loading, pinakes = SourceState.Loading)
         compose.waitForIdle()
@@ -401,27 +438,31 @@ class ResultsSheetPeekTest {
     }
 
     @Test
-    @Config(qualifiers = "w412dp-h240dp")
+    @Config(qualifiers = "w412dp-h400dp")
     fun aSheetAtHalfForWantOfALowestHeightGoesDownWhenNothingIsFoundAgainWithRoomForOne() {
         // At twice the font size in a small window, the line on why nothing matches a long query fills
-        // two lines and leaves no lowest height, so the sheet is at half. The search runs again (its
+        // three lines and leaves no lowest height, so the sheet is at half. The search runs again (its
         // shorter row makes room for a lowest height, the sheet stays), and the line for a short query
         // fits one line: the sheet goes down to it.
         val search = mutableStateOf(state(emptyList(), query = "kunsthaus zürich heimplatz museum shop"))
         show(fontScale = 2f, search)
-        compose.onNodeWithContentDescription("Results list, half").assertExists()
+        // Half is the lowest of its two stops.
+        compose.sheetHandle(COLLAPSED).assertExists()
+        val half = handleTop()
         search.value = state(emptyList(), photon = SourceState.Loading, pinakes = SourceState.Loading)
         compose.waitForIdle()
-        compose.onNodeWithContentDescription("Results list, half").assertExists()
+        // A lowest stop has come under it: the sheet is still at half.
+        compose.sheetHandle(HALF_OPEN).assertExists()
+        assertTrue("the sheet starts at ${handleTop()}, at half it started at $half", abs((handleTop() - half).value) < 1f)
         search.value = state(emptyList(), query = "zoo")
         compose.waitForIdle()
-        compose.onNodeWithContentDescription("Results list, peek").assertExists()
+        compose.sheetHandle(COLLAPSED).assertExists()
     }
 
     /** The sheet is at its lowest height, no more than the no-results line above the bottom. */
     private fun assertLowWithItsLine() {
         val bottom = compose.onRoot().getUnclippedBoundsInRoot().bottom
-        val handle = compose.onNodeWithContentDescription("Results list", substring = true).getUnclippedBoundsInRoot()
+        val handle = compose.onNodeWithContentDescription(SHEET_HANDLE).getUnclippedBoundsInRoot()
         assertTrue("the sheet starts at ${handle.top}, ${bottom - handle.top} above the bottom", bottom - handle.top < 120.dp)
     }
 
@@ -429,35 +470,35 @@ class ResultsSheetPeekTest {
     fun resultsAfterNothingFoundRaiseTheSheetToHalf() {
         val search = mutableStateOf(nothingFound)
         show(fontScale = 1f, search)
-        compose.onNodeWithContentDescription("Results list, peek").assertExists()
+        compose.sheetHandle(COLLAPSED).assertExists()
         // The user picks Everywhere, say, and that lists places.
         search.value = state(listOf(kunsthaus, shop))
         compose.waitForIdle()
-        compose.onNodeWithContentDescription("Results list, half").assertExists()
+        compose.sheetHandle(HALF_OPEN).assertExists()
     }
 
     @Test
     fun aSheetTheUserMovedStaysWhenNothingIsFound() {
         val search = mutableStateOf(state(listOf(kunsthaus, shop)))
         show(fontScale = 1f, search)
-        compose.onNodeWithContentDescription("Results list, half").performClick()
+        compose.sheetHandle(HALF_OPEN).performClick()
         compose.waitForIdle()
         search.value = nothingFound
         compose.waitForIdle()
-        compose.onNodeWithContentDescription("Results list, full").assertExists()
+        compose.sheetHandle(OPEN).assertExists()
     }
 
     @Test
     fun aLowSheetTheUserRaisedStaysWhenResultsCome() {
         val search = mutableStateOf(nothingFound)
         show(fontScale = 1f, search)
-        compose.onNodeWithContentDescription("Results list, peek").performClick()
+        compose.sheetHandle(COLLAPSED).performClick()
         compose.waitForIdle()
-        compose.onNodeWithContentDescription("Results list, half").performClick()
+        compose.sheetHandle(HALF_OPEN).performClick()
         compose.waitForIdle()
         search.value = state(listOf(kunsthaus, shop))
         compose.waitForIdle()
-        compose.onNodeWithContentDescription("Results list, full").assertExists()
+        compose.sheetHandle(OPEN).assertExists()
     }
 
     @Test
@@ -469,7 +510,7 @@ class ResultsSheetPeekTest {
         compose.waitForIdle()
         search.value = state(listOf(kunsthaus, shop))
         compose.waitForIdle()
-        compose.onNodeWithContentDescription("Results list, peek").assertExists()
+        compose.sheetHandle(COLLAPSED).assertExists()
     }
 
     @Test
@@ -481,12 +522,12 @@ class ResultsSheetPeekTest {
             swipe(topCenter + Offset(0f, 8.dp.toPx()), topCenter + Offset(0f, 900.dp.toPx()), durationMillis = 3000)
         }
         compose.waitForIdle()
-        compose.onNodeWithContentDescription("Results list, peek").assertExists()
+        compose.sheetHandle(COLLAPSED).assertExists()
         search.value = nothingFound
         compose.waitForIdle()
         search.value = state(listOf(kunsthaus, shop))
         compose.waitForIdle()
-        compose.onNodeWithContentDescription("Results list, peek").assertExists()
+        compose.sheetHandle(COLLAPSED).assertExists()
     }
 
     @Test

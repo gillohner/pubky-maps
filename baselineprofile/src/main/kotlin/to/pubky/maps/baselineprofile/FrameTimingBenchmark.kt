@@ -78,21 +78,31 @@ class FrameTimingBenchmark {
             openPlaceLink()
             // The sheet opens at half: down to the lowest stop, up to half and to the top, back down to
             // half and the lowest stop, then a flick down from there closes the place.
-            for (up in listOf(false, true, true, false, false)) dragSheet(PLACE_HANDLE, up)
-            flickSheetDown(PLACE_HANDLE)
-            check(device.wait(Until.gone(PLACE_HANDLE), WAIT_MS)) { "a flick down from the lowest stop did not close the place" }
+            for (up in listOf(false, true, true, false, false)) dragSheet(SHEET_HANDLE, up)
+            flickSheetDown(SHEET_HANDLE)
+            check(device.wait(Until.gone(SHEET_HANDLE), WAIT_MS)) { "a flick down from the lowest stop did not close the place" }
             waitFor(MY_LOCATION, "closing the place did not return to the map")
         }
 
-    /** Search opened, a word typed, its results shown on the map, their sheet dragged, back. */
+    /**
+     * Search opened on its page (the bar grows into it, the grid's tiles come in), a word typed, its
+     * results shown on the map, their sheet dragged, a result picked (its row grows into the place's
+     * sheet) and left again, back.
+     */
     @Test
     fun searchOpen() =
         measure(Servers.SEARCH) {
             search(SEARCH_WORD)
             waitForLabel(SEARCH_RESULT, "no result for $SEARCH_WORD", LONG_WAIT_MS)
             device.pressEnter()
-            waitFor(RESULTS_HANDLE, "Search did not show the results on the map")
-            for (up in listOf(true, false)) dragSheet(RESULTS_HANDLE, up)
+            waitFor(SHEET_HANDLE, "Search did not show the results on the map")
+            for (up in listOf(true, false)) dragSheet(SHEET_HANDLE, up)
+            tapLabel(SEARCH_RESULT, "no result to pick on the map")
+            waitForLabel(PLACE_ACTION, "the picked result's place did not open", LONG_WAIT_MS)
+            settle(SWIPE_SETTLE_MS)
+            device.pressBack()
+            waitForLabel(RESULT_ROW_ONLY, "Back from the place did not return to the results", LONG_WAIT_MS)
+            settle(SWIPE_SETTLE_MS)
             backToTheMap()
         }
 
@@ -116,7 +126,7 @@ class FrameTimingBenchmark {
             // The steps are the sheet's page: up a stop for them. Start stays in the sheet's header there.
             // (Not dragged down again: the route's lowest stop is low enough for a drag's release to
             // end nearer the closed sheet.)
-            dragSheet(PLACE_HANDLE, up = true)
+            dragSheet(SHEET_HANDLE, up = true)
             waitForLabel(FIRST_STEP, "the route's steps are not on the raised sheet")
             tapLabel("Start", "no Start on the route")
             waitForLabel("End", "the guidance did not start", LONG_WAIT_MS)
@@ -209,7 +219,7 @@ class FrameTimingBenchmark {
     private fun MacrobenchmarkScope.openPlaceLink() {
         device.executeShellCommand("am start -a android.intent.action.VIEW -d $PLACE_LINK -p $PACKAGE")
         waitForLabel(PLACE_NAME, "no place sheet for the link", LONG_WAIT_MS)
-        waitFor(PLACE_HANDLE, "the place sheet has no handle")
+        waitFor(SHEET_HANDLE, "the place sheet has no handle")
     }
 
     /** One swipe across the middle of the map, three fifths of its width. */
@@ -328,7 +338,13 @@ class FrameTimingBenchmark {
         const val PLACE_LINK = "https://www.openstreetmap.org/node/270803095"
         const val PLACE_NAME = "Conditorei schober"
         const val SEARCH_WORD = "kunsthaus"
-        const val SEARCH_RESULT = "Museum · Heimplatz 1, 8001 Zürich"
+
+        /** The first result's address, on its row and on its place's page. */
+        const val SEARCH_RESULT = "Heimplatz 1, 8001 Zürich"
+
+        /** A line only the results' list has, and a word only a place's sheet has. */
+        const val RESULT_ROW_ONLY = "Tram stop"
+        const val PLACE_ACTION = "Directions"
         const val ROUTE_SUMMARY = "5 min · 1.4 km"
 
         /** The route panel's swap button: the panel is in the search bar's place. */
@@ -346,8 +362,9 @@ class FrameTimingBenchmark {
 
         val MY_LOCATION: BySelector = By.desc("Show my location")
         val SETTINGS: BySelector = By.descStartsWith("Settings")
-        val PLACE_HANDLE: BySelector = By.desc("Drag handle")
-        val RESULTS_HANDLE: BySelector = By.descStartsWith("Results list")
+
+        /** The handle of the one sheet on the map: a place's, or the results'. */
+        val SHEET_HANDLE: BySelector = By.desc("Drag handle")
 
         val LOCATION_PERMISSIONS =
             listOf("android.permission.ACCESS_FINE_LOCATION", "android.permission.ACCESS_COARSE_LOCATION")

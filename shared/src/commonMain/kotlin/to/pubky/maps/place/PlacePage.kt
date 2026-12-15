@@ -64,6 +64,7 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.onLongClick
@@ -207,6 +208,8 @@ fun PlaceHeader(
     modifier: Modifier = Modifier,
     expanded: Boolean = true,
     onClose: (() -> Unit)? = null,
+    /** The page under the header is out of TalkBack's reach though the sheet is above its lowest stop (a header that scrolls with it). */
+    pageHidden: Boolean = false,
 ) {
     Column(modifier.padding(start = Space.lg, end = if (onClose != null) Space.xs else Space.lg, bottom = Space.md)) {
         Row(verticalAlignment = Alignment.Top) {
@@ -221,7 +224,7 @@ fun PlaceHeader(
                         .padding(top = if (onClose != null) Space.sm else 0.dp)
                         .semantics {
                             heading()
-                            if (!expanded && page.loading.isNotEmpty()) stateDescription = LOADING
+                            if ((!expanded || pageHidden) && page.loading.isNotEmpty()) stateDescription = LOADING
                         },
             )
             if (onClose != null) IconButton(onClick = onClose) { Icon(AppIcons.Close, contentDescription = "Close") }
@@ -266,16 +269,6 @@ private fun PlaceLine(
         if (text.isNotEmpty()) Text(text, style = style, modifier = Modifier.weight(1f, fill = false))
         if (loading) HoursLineLoading(Modifier.padding(start = if (text.isNotEmpty()) Space.sm else 0.dp))
     }
-}
-
-/**
- * Whether the place is open now and when that changes: the theme's green when open ([successColor])
- * and its error red when closed, as Google Maps shows it.
- */
-@Composable
-internal fun OpeningText(line: OpeningLine) {
-    val color = if (line.open) successColor else MaterialTheme.colorScheme.error
-    Text(line.text, style = MaterialTheme.typography.bodyMedium, color = color, fontWeight = FontWeight.Medium)
 }
 
 /**

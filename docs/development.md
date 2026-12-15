@@ -54,8 +54,8 @@ start. The store bundle reads the same files.
 
 `:baselineprofile` (`BaselineProfileGenerator`) writes them: it starts the release app (not shrunk,
 `nonMinifiedRelease`) cold until the map has drawn its first whole view, which makes the startup
-profile, and then also opens Settings and goes back, which the Baseline Profile adds, each several
-times over. It needs a running emulator or phone, so a build never generates them. To
+profile, and then also opens Settings and goes back, and opens search (the bar growing into the
+search page with its grid) and goes back, which the Baseline Profile adds, each several times over. It needs a running emulator or phone, so a build never generates them. To
 renew them after a change to what the start runs, run the `baseline-profile` workflow by hand on a
 branch, download its `baseline-profile` artifact and commit the two files there. With a device
 connected, `./gradlew :androidApp:generateDirectReleaseBaselineProfile` does the same locally.
@@ -64,8 +64,8 @@ connected, `./gradlew :androidApp:generateDirectReleaseBaselineProfile` does the
 release build has no rule for `MainActivity` (`checkReleaseProfiles`): the libraries' rules alone
 would still make a profile. It also compiles the generator and both benchmarks; the
 generator finds the map by "Show my location", Settings by its button and "What is stored online",
-so renaming those needs it changed too, and a change to what the start runs needs the profile
-renewed.
+and search by its bar ("Search") and the grid's first tile ("Restaurants"), so renaming those needs
+it changed too, and a change to what the start runs needs the profile renewed.
 Only the `direct` task generates: `generateStoreReleaseBaselineProfile` and `generateBaselineProfile`
 fail, as the generator has no store variant.
 
@@ -223,7 +223,7 @@ checked.
 
 Against recorded Photon and Pinakes answers served on the runner: the merged result, the debounce,
 the fallback to the next server, the User-Agent, typed coordinates (no request), recent searches,
-the view's box with "Elsewhere", "Search this area", and a kind of place: its badges on the map
+the view's box (a list with no result in view has no "Elsewhere" title), "Search this area", and a kind of place: its badges on the map
 and in the list, a badge and a row each opening their place, crowded badges giving way.
 
 ### Place page (`scripts/ci/emulator-place.sh`)
@@ -411,7 +411,7 @@ times on the API 35 emulator, with animations on:
 | `mapPan` | 6 swipes over the idle map, then a pinch out and in. The map draws itself on its own thread, so a pan alone gives the app next to no frames; a zoom shows the scale bar, and the round buttons fade out and back |
 | `mapAlone` | 6 taps on the empty map: the search bar slides up and the buttons fade, and back |
 | `placeSheet` | Opens a place from its link, drags its sheet to each stop, closes it |
-| `searchOpen` | Opens search, types "kunsthaus", shows the results on the map, drags their sheet, goes back |
+| `searchOpen` | Opens search (the bar grows into the page, its tiles come in), types "kunsthaus", shows the results on the map, drags their sheet, picks a result (its row grows into the place's sheet), goes back to the results and to the map |
 | `routePlan` | Directions to a place (the route panel slides in, the route takes the sheet), each mode's tab, the sheet dragged up to the steps, Start, 10 s of guidance along a moving GPS, End |
 | `settingsLists` | Settings, a scroll down and up, Offline maps, back twice |
 | `notices` | A search no server answers, shown on the map, so it says "Search is offline"; leaving search takes the notice away; twice |

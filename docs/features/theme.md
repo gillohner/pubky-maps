@@ -140,7 +140,9 @@ Bookmark set, a star given). One icon has one meaning:
 | `navigation` | Start and Re-centre. Off the route, the guidance banner shows `wrong_location` |
 | `schedule` | Opening hours, and what waits to be sent |
 
-The glyphs on the map's pins are their own set (`search/KindIcons.kt`).
+A place's kind (a café, a hotel, a street) has its symbol in `search/KindIcons.kt`: unfilled in rows
+and on the search page's tiles, filled on the map's pins and badges, where a 12 dp outline would
+not read as a shape.
 
 ## Motion
 
@@ -151,8 +153,9 @@ internal. Spatial springs move and size things; effects springs fade and tint th
 
 The licence list (a row unfolding), a server row lifted for a drag, the map's controls (every
 camera move, the fades and the map alone, the Layers and Map data panels: see
-[Map](map.md#motion)), the map's sheet ([Place pages](places.md#layout)) and route planning and
-guidance ([Directions](directions.md)) use them.
+[Map](map.md#motion)), the map's sheet ([Place pages](places.md#layout)), search
+([Search](search.md#motion-and-talkback)) and route planning and guidance
+([Directions](directions.md)) use them.
 
 | Token | Spring | Feels like |
 | --- | --- | --- |
@@ -163,13 +166,21 @@ guidance ([Directions](directions.md)) use them.
 | `Motion.effectsFast()` | 1.0, 3800 | about 100 ms |
 | `Motion.sheet()` | 0.8, 380 | about 400 ms, 1.5 % overshoot |
 
+`Motion.staggered(index)` is a timed curve: 200 ms, started 20 ms times `index` late, for
+things that come in one after the other (the search page's tiles). A spring cannot wait for its turn.
+
+Two things grow into what they open, with `Motion.spatialSlow()` while their contents cross-fade
+(`ui/SharedBounds.kt`, `Modifier.sharedBoundsOf`): the search bar into the search page, and a
+result's row into its place's header. The content keeps its width and is not measured again on each
+frame of the move.
+
 | Token | Camera move |
 | --- | --- |
 | `Motion.cameraToPlace` | To a place in view: 350 ms, easing (0.2, 0, 0, 1) |
 | `Motion.cameraToFit` | To a fit (results, a route, a track, an area): 500 ms, the same easing |
 | `Motion.cameraFly(far)` | To a place out of view: it zooms out, moves and zooms in, 600 ms within three screens, 1200 ms beyond |
 
-`Motion.routeLine` is the one timed animation of the app's own: a route's line draws in from its
+`Motion.routeLine` is the other timed animation of the app's own: a route's line draws in from its
 start to its end in 600 ms on Material's standard curve (0.2, 0, 0, 1). MapLibre draws the line, and
 a line's gradient has no transition, so an animation moves the gradient's stop
 ([Directions](directions.md#route-planning)).
@@ -194,6 +205,8 @@ Two checks tell a screen when not to move things by itself:
 - `AppIconsTest`: which icons are mirrored where the phone reads from the right.
 - `MotionTokensTest`, `MotionTest`: the springs and camera animations, `reducedMotion()` and
   `rememberAssistiveService()`.
+- `MapSheetWithoutAnimationsTest`, `SearchWithoutAnimationsTest`: with animations removed, each
+  state shows at once.
 
 ## Decisions
 

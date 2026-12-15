@@ -8,7 +8,8 @@ each, in the order of [Slices](#slices). Each slice moves the behaviour it build
 in [Look and motion](../features/theme.md), the frame timing in
 [Frame timing in CI](../development.md#frame-timing-in-ci), the map's controls, their fades,
 the map alone, the credits chip and the camera moves in [Map](../features/map.md#controls), the
-one sheet with the place page on it in [Place pages](../features/places.md#layout), and route
+one sheet with the place page on it in [Place pages](../features/places.md#layout), the search
+page, the results and their sheet in [Search](../features/search.md#the-search-page), and route
 planning and guidance in [Directions and guidance](../features/directions.md).
 
 Paths are under `shared/src/commonMain/kotlin/to/pubky/maps/` unless they start with another folder.
@@ -89,9 +90,10 @@ bottom sheets at most 640 wide, centred, on every screen.
 
 One component, `ui/MapSheet.kt`, for every sheet on a phone: results, place, route, track, layers,
 Map data and the offline sheet. Built in slice 3, with the place, track, Layers and Map data sheets
-on it ([Place pages](../features/places.md#layout)), and the route in the place's sheet
-([Directions and guidance](../features/directions.md#the-route-sheet)); the results sheet moves onto
-it in slice 4. What follows is what they take from it.
+on it ([Place pages](../features/places.md#layout)), the results on it since slice 4
+([Search](../features/search.md#the-results-over-the-map)), and the route in the place's sheet
+([Directions and guidance](../features/directions.md#the-route-sheet)). What follows is what they
+take from it.
 
 ### Heights
 
@@ -174,7 +176,9 @@ springs fade and tint them. Each slice builds its rows of this table. Built in s
 compass (the app's own round button, so it stands in the buttons' column) and the scale bar, the
 three camera moves, My location's icon, and the Layers panel's slide. Built in slice 3 (see
 [Place pages](../features/places.md#layout)): the sheet opening and settling, a map pin becoming the
-place sheet, Bookmark's icon changing in place, and the loading parts' cross-fade. Built in slice 5
+place sheet, Bookmark's icon changing in place, and the loading parts' cross-fade. Built in slice 4
+(see [Search](../features/search.md#motion-and-talkback)): search opening, the results coming in,
+a result row becoming the place sheet, and the result pins. Built in slice 5
 (see [Directions and guidance](../features/directions.md)): the route panel sliding in, the route
 line drawing in, and guidance's next turn.
 
@@ -187,7 +191,7 @@ line drawing in, and guidance's next turn.
 | A result row becomes the place sheet | The row's bounds grow into the sheet's header: spatial slow | `SharedTransitionLayout`, `Modifier.sharedBounds` |
 | A map pin becomes the place sheet | The place's pin grows from nothing to its size in 250 ms while the sheet opens. MapLibre draws the pin, so it cannot share bounds with Compose | `CircleLayer(radiusTransition = …)` |
 | Search opens | The search bar grows into the search page: spatial slow. The 8 category tiles fade and scale from 0.92, 20 ms apart | `SharedTransitionLayout` + `sharedBounds`; `Modifier.animateEnterExit` |
-| Results come in | Skeleton rows cross-fade to results: effects. Rows that move or join: spatial fast | `AnimatedContent`; `LazyColumn` + `Modifier.animateItem()` |
+| Results come in | Skeleton rows cross-fade to results: effects. Rows that move or join: spatial fast | `LazyColumn` + `Modifier.animateItem()` for both: the grey rows and the results are rows of one list, as the sheet scrolls and measures it by one list state |
 | Route panel in | The panel slides down from the top and fades in as the search bar fades out: spatial | Two `AnimatedVisibility` side by side (the panel: `slideInVertically + fadeIn`; the bar keeps its own exit, which also serves the map alone) |
 | Route line draws in | Start to end in 600 ms, standard easing | `LineLayer(gradient = …)` on a source made with `GeoJsonOptions { lineMetrics = true }`, the gradient's stop driven by `Animatable` (a gradient has no transition of its own) |
 | Marker drops or scales in | Result pins fade in and settle 8 dp down into place in 200 ms; the picked result gets a ring that grows in 250 ms. A dropped pin grows in as a place's pin does | `SymbolLayer(iconOpacityTransition, iconTranslateTransition)`; `CircleLayer(radiusTransition)`. An icon's size is a layout property and has no transition, so no pin animates its icon size |
@@ -274,8 +278,8 @@ Rules:
 - A part's text names no server software. Five of the six stay ("Can't reach your homeserver",
   "Search is offline", "Can't reach routing", "Can't reach street-level photos", "Can't reach
   departures"); "Can't reach Pinakes" becomes "Can't reach Pubky places" (slice 7). The results'
-  own lines change in slice 4: "Photon is not answering" becomes "Search is not answering", and
-  "Pinakes is not answering" becomes "Pubky places are not answering".
+  own lines changed in slice 4: "Search is not answering" and "Pubky places are not answering"
+  ([Search](../features/search.md#results)).
 - A failure is said where it happens and only there: a route that fails says so in the route
   sheet, a search that fails in the results. The chip does not repeat it.
 - What answers something you just did is a snackbar at the bottom, over the sheet: "Copied", a
@@ -381,7 +385,8 @@ finds the app's controls by their texts and labels:
 - the emulator tests in `scripts/ci/` that tap or read them;
 - the frame timing paths (`FrameTimingBenchmark` in `baselineprofile/`);
 - the Baseline Profile generator (`BaselineProfileGenerator` in `baselineprofile/`, which finds
-  "Settings", "What is stored online" and "Show my location"). `check` only compiles it: after such
+  "Settings", "What is stored online", "Show my location", and since slice 4 "Search" and
+  "Restaurants"). `check` only compiles it: after such
   a change, and after any change to what the start runs (slices 2 and 6 at least), run the
   `baseline-profile` workflow on the branch and commit the profile it makes
   ([Baseline Profile](../development.md#baseline-profile)).
@@ -418,21 +423,19 @@ at the lowest stop.
 
 ### 4. Search
 
-Files: `search/SearchViews.kt`, `map/ResultsSheet.kt` (onto `MapSheet`), `map/MapScreen.kt` (the
-search page), `search/SearchCategories.kt`, `map/SearchPins.kt`, `map/CategoryPins.kt`.
-
-- Before: a tap on the bar cuts to a full page of Bookmarks and recent searches; the bar changes
-  colour. After: the bar grows into the page, which opens on a grid of 8 kinds of place (4 x 2:
-  Restaurants, Cafés, Bars, Supermarkets, Bakeries, Hotels, Pharmacies, Petrol stations), then
-  Bookmarks, then recent searches. A tile runs today's search for that kind.
-- Before: up to 5 rows before the first result; the scope said three ways; "Photon is not
-  answering". After: results first; the chips only when they change the list; one status line in
-  plain words.
-- Before: a result row with two small labels at its end. After: icon in a 40 dp tonal circle, name,
-  "Café · 790 m · Open", and a small Pubky mark for a place people referenced.
-- A picked result row grows into the place sheet's header (shared bounds); result pins fade in.
-
-Checks: unit tests for the grid's kinds (each is a `SearchCategory`). Benchmark `searchOpen`.
+Built ([Search](../features/search.md#the-search-page)): the bar growing into the search page, which
+opens on the grid of 8 kinds (each a `SearchCategory`, with its own icon) over Bookmarks and the
+recent searches; the result row (icon in a 40 dp tonal circle, name, "Café · 790 m · Open", address,
+Pubky mark); a list that starts with a result, with the chips only while they change it, one
+"Elsewhere" title and one line in plain words on what is missing; grey rows while a search runs;
+the results sheet on `ui/MapSheet.kt`; a picked row growing into the place sheet's header; the pins
+fading in. The search page has 16 tap targets (10 before: 8 of its own and 2 of the map under it,
+which are out of reach now), the results over the map 11 as before, the sheet at its lowest stop 2
+(`SearchTapTargetsTest`). Details that changed while building it, each with its decision line: the
+address keeps a line of its own under the facts; a list wholly elsewhere has no title; the grey rows
+and the results cross-fade as rows of one list; the place sheet takes the results sheet's place at
+once instead of rising again; the grid is two tiles wide where its longest word does not fit a
+quarter of the width; a tile's search is no recent search.
 
 ### 5. Route planning and guidance
 
@@ -530,7 +533,7 @@ Baseline on CI's emulator (API 35, software GPU), three runs of one commit befor
 | `mapPan` | 6 swipes over the idle map, a pinch out and in | 2 | 99.8 / 157.2 / 198.1 | 13.5 / 24.8 |
 | `mapAlone` | 6 taps on the empty map | 2 | new in slice 2: no path before it (a tap on the empty map did nothing) | |
 | `placeSheet` | Open a place at half; drag to lowest, half, full, half, lowest; drag down to close | 3 | 77.2 / 125.6 / 347.3 | 20.2 / 38.7 |
-| `searchOpen` | Tap search, type "kunsthaus", wait for results, drag the sheet, Back | 4 | 108.9 / 167.3 / 439.8 | 23.0 / 208.2 |
+| `searchOpen` | Tap search, type "kunsthaus", wait for results, drag the sheet, Back (since slice 4 also: pick a result and go back to the results) | 4 | 108.9 / 167.3 / 439.8 | 23.0 / 208.2 |
 | `routePlan` | Directions on a place, each mode, the steps, Start, 10 s of a replayed drive, End | 5 | 97.9 / 171.9 / 462.3 | 18.4 / 163.8 |
 | `settingsLists` | Settings, scroll, Offline maps, Back, Back | 6 | 28.9 / 130.0 / 231.2 | 7.6 / 78.8 |
 | `notices` | A search no server answers on the map ("Search is offline"), then leaving search; twice | 7 | 113.5 / 200.5 / 265.4 | 39.3 / 56.1 |
