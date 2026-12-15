@@ -154,23 +154,26 @@ class FrameTimingBenchmark {
         }
 
     /**
-     * The map names a missing service and takes the notice away again, twice. The fixture servers of
-     * this path answer no search whose text starts with "offline", so that search, shown on the map,
-     * leaves the app without search ("Search is offline"); leaving search takes the notice away, as
-     * the app does (`SearchController.close`).
+     * The map's notice chip: no Pinakes answers this path ([Servers.NO_PUBKY_PLACES]), so the map says
+     * "Can't reach Pubky places" once its layer asked. Twice: a tap on the chip opens the list of
+     * missing parts, Try again asks again (and fails again), Back closes the list. Then a swipe puts
+     * the chip away.
      */
     @Test
     fun notices() =
-        measure(Servers.SEARCH) {
+        measure(Servers.NO_PUBKY_PLACES) {
+            waitFor(NOTICE, "the map does not say \"$NOTICE_TEXT\" with no Pinakes answering", LONG_WAIT_MS)
             repeat(NOTICE_ROUNDS) {
-                search(UNANSWERED_WORD)
-                settle(SEARCH_SETTLE_MS)
-                device.pressEnter()
-                waitFor(NOTICE, "the map does not say \"$NOTICE_TEXT\" after a search no server answered", LONG_WAIT_MS)
+                waitFor(NOTICE, "the notice did not come back after its list closed").click()
+                waitFor(TRY_AGAIN, "a tap on the notice did not open the list of missing parts").click()
                 settle(SWIPE_SETTLE_MS)
-                backToTheMap()
-                check(device.wait(Until.gone(NOTICE), WAIT_MS)) { "\"$NOTICE_TEXT\" stayed after leaving search" }
+                device.pressBack()
+                check(device.wait(Until.gone(TRY_AGAIN), WAIT_MS)) { "Back did not close the list of missing parts" }
+                settle(SWIPE_SETTLE_MS)
             }
+            val chip = waitFor(NOTICE, "no notice to swipe away").visibleBounds
+            device.swipe(chip.left + chip.width() / 10, chip.centerY(), device.displayWidth - 1, chip.centerY(), SWIPE_STEPS)
+            check(device.wait(Until.gone(NOTICE), WAIT_MS)) { "a swipe did not put the notice away" }
         }
 
     /**
@@ -295,8 +298,11 @@ class FrameTimingBenchmark {
         /** Pinakes with the place fixtures: the Pubky places of Zürich and the Conditorei Schober's card. */
         PLACES(PLACE_PORT),
 
-        /** Pinakes with the search fixtures: the recorded answers for a typed word, none for "offline…". */
+        /** Pinakes with the search fixtures: the recorded answers for a typed word. */
         SEARCH(SEARCH_PORT),
+
+        /** No Pinakes listens: the map's Pubky places layer cannot be had, and the map says so. */
+        NO_PUBKY_PLACES(CLOSED_PORT),
         ;
 
         val settings: String =
@@ -329,6 +335,7 @@ class FrameTimingBenchmark {
         /**
          * A port nothing on the runner listens on, for the region list: a list must be signed with the
          * release key, so no fixture can stand in for it, and Offline maps shows "could not be fetched".
+         * The notices path's Pinakes too.
          */
         const val CLOSED_PORT = 18495
 
@@ -351,12 +358,12 @@ class FrameTimingBenchmark {
         const val ROUTE_SWAP = "Swap start and destination"
         const val FIRST_STEP = "Turn right onto Museumstrasse."
 
-        /** A search the fixture servers do not answer (scripts/ci/search_fixture_server.py). */
-        const val UNANSWERED_WORD = "offline"
+        /** ServicePart.Pinakes' text on the map's notice chip. */
+        const val NOTICE_TEXT = "Can't reach Pubky places"
+        val NOTICE: BySelector = By.text(NOTICE_TEXT)
 
-        /** ServicePart.Search's line in the map's status line. */
-        const val NOTICE_TEXT = "Search is offline"
-        val NOTICE: BySelector = By.textContains(NOTICE_TEXT)
+        /** The list of missing parts' button. */
+        val TRY_AGAIN: BySelector = By.text("Try again")
 
         const val SEARCH_HINT = "Search"
 
@@ -391,7 +398,6 @@ class FrameTimingBenchmark {
         const val MODE_SETTLE_MS = 2_500L
         const val GUIDANCE_MS = 10_000L
         const val ZOOM_SETTLE_MS = 2_500L
-        const val SEARCH_SETTLE_MS = 3_000L
         const val BACK_WAIT_MS = 3_000L
         const val BACK_POLL_MS = 250L
     }

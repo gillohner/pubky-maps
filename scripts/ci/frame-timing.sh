@@ -5,9 +5,8 @@
 # (scripts/ci/frame-timing-baseline.json).
 # The app's servers are the emulator tests' fixture servers on the runner, reached through adb
 # reverse, so the benchmark asks no public server: the offline test's tiny map styles, the search
-# test's Photon and Pinakes (which answer no search that starts with "offline": the notices path) and
-# the place test's Pinakes, Nexus and Valhalla; the region list points at a port nothing listens on
-# (18495). The emulator's GPS moves along the fixture route the whole time
+# test's Photon and Pinakes and the place test's Pinakes, Nexus and Valhalla; the region list, and the
+# notices path's Pinakes, point at a port nothing listens on (18495). The emulator's GPS moves along the fixture route the whole time
 # (scripts/ci/frame_timing_gps.py), for the routePlan path. The benchmark itself prepares each start
 # (the settings, the map view, location access).
 # Build both APKs and download the libraries before the emulator starts; the test run is offline:
