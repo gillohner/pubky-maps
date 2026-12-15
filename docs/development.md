@@ -473,22 +473,31 @@ result file (`benchmarkData.json`), the fixture servers' request logs and the te
 artifact `frame-timing-api35`.
 
 - **Baseline.** `scripts/ci/frame-timing-baseline.json` holds, per path, the median P50, P90 and P99
-  of three runs of one commit, the spread of P90 and of P99 (the highest minus the lowest of the
-  three), and the median frame count (`frames`; a baseline recorded without it counts only the run's
-  frames for the 300-frame floor). To record it again, run the job three times on one commit, download each run's
-  `benchmarkData.json` and run
-  `python3 -I scripts/ci/frame_timing.py --baseline <run 1> <run 2> <run 3>`.
+  of five runs of one commit of main (today main 9cf7d141; the script takes three at least), the
+  spread of P90 and of P99 (the highest minus the lowest of the runs), and the median frame count (`frames`; a
+  baseline recorded without it counts only the run's frames for the 300-frame floor). Before the
+  spread is taken, each run's P90 and P99 are divided by its runner's speed (the other paths' P50
+  against their median P50 over the runs), as the 30 % rule scales the baseline by the runner's
+  speed too: a fast or slow runner among them is not the path's noise. A path whose P99 is at most
+  32 ms keeps its plain spread, as the 32 ms rule is the same on every runner. Five, not three: three runs
+  can agree by luck (`mapAlone`'s P99 within 1.4 ms over three runs, 20.9 ms over five), and a P99
+  gated on such a spread fails main's own code. To record it again after a slice that changed a path, run
+  the job on one commit five times ("Re-run" on the `frame-timing` job of main's run, or of
+  a branch's run whose app code is main's), download each run's `benchmarkData.json` and run
+  `python3 -I scripts/ci/frame_timing.py --baseline <run 1> ... <run 5>`; for one path, copy
+  its entry into the baseline file.
 - **Gate.** A path's P99 is at most 32 ms (two frames of a 60 Hz screen) plus its baseline's P99
   spread, the spread counting for 4 ms at most. A path whose baseline P99 is already over 32 ms must
   instead not get worse at P90 by more than 30 % of the baseline, nor at P99 if its baseline P99 is
-  steady (a spread of at most 15 % of it, today `mapPan`, `placeSheet` and `settingsLists`) and the path drew at least
-  300 frames in this run or in the baseline's runs (both draw about 480 to 850); else its P99 is
-  reported. The baseline's count keeps P99 gated when a slowdown also costs the path frames (its
-  animations last a set time, so slower frames are fewer). On CI's emulator every path is
-  over 32 ms today; with 5 iterations a path has 100 to 850 frames, and with fewer than 300 its P99
-  is set by its three longest frames, where one stalled frame decides it.
+  steady (a spread of at most 15 % of it; today no path's is, 17 to 49 %, so P99 is reported on
+  every path) and the path drew at least 300 frames in this run or in the baseline's runs;
+  else its P99 is reported. The baseline's count keeps P99 gated
+  when a slowdown also costs the path frames (its animations last a set time, so slower frames are
+  fewer). On CI's emulator every path is over 32 ms today; with 5 iterations a path has 260 to
+  1,500 frames, and with fewer than 300 its P99 is set by its three longest frames, where one
+  stalled frame decides it.
 - **The runner's speed.** Runs of one commit on different runners differ by about a quarter, every
-  path at once, P50 too (0.8 to 1.4 times the baseline's P50). So for the 30 %, each path's baseline
+  path at once, P50 too (0.8 to 1.4 times a baseline's P50). So for the 30 %, each path's baseline
   is scaled by the runner's speed: the median, over the other paths with a baseline (at least 3), of
   their P50 against their baseline's P50, held between 1.0 and 1.25. A change that slows one path
   does not move the other paths' median. The cost: a change that slows most paths by up to 1.25

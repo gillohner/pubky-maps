@@ -490,9 +490,12 @@ shrunk build on CI's emulator, against recorded answers.
 [Frame timing in CI](../development.md#frame-timing-in-ci) says how, what the numbers are and how
 they are gated.
 
-- **Baseline and spread.** Each path ran three times on one commit of the UI before the redesign. A
-  path's baseline is the median of the three P50, P90 and P99 values; its spread is the highest
-  minus the lowest of the three, for P90 and for P99.
+- **Baseline and spread.** Each path ran three times on one commit of the UI before the redesign
+  (the table below). A path's baseline is the median of the three P50, P90 and P99 values; its spread
+  is the highest minus the lowest of the three, for P90 and for P99. The gate reads the baseline
+  recorded the same way on main after the slices that changed the paths, from five runs of main
+  9cf7d141 (`scripts/ci/frame-timing-baseline.json`), its spread with each run's runner speed taken
+  out for the paths over 32 ms.
 - **Gate.** P99 is at most 32 ms plus the path's P99 spread, and the spread counts for 4 ms at most:
   in steady state no more than one frame in a hundred runs over two 60 Hz frames. The longest frame
   is reported, not gated, because CI's emulator stalls single frames. A path whose baseline is
@@ -500,13 +503,13 @@ they are gated.
   is steady (spread at most 15 % of it) and the path or its baseline drew at least 300 frames, until
   a slice brings it under; an unsteady or thin P99 is reported. Those 30 % count from the baseline
   scaled by the runner's speed, read from the other paths' P50 (between 1.0 and 1.25).
-  Every path is over 32 ms on CI's emulator today (P50 29 to 113 ms: the emulator draws in
-  software), and runs of one commit on different runners differ by about a quarter, so the 32 ms
+  Every path is over 32 ms on CI's emulator today (the gate's baseline P50 27 to 99 ms, P99 117 to 600 ms: the
+  emulator draws in software), and runs of one commit on different runners differ by about a quarter, so the 32 ms
   rule and its 4 ms cap apply only once a path gets under it. More iterations would steady P99 but
   cost about 3 minutes each: 15 would make the job about 55 minutes instead of 24.
 - **A slice's part.** A slice that animates a path keeps it within the gate, extends the path in
-  `FrameTimingBenchmark` when it adds a state to it, and records the baseline again
-  (`scripts/ci/frame-timing-baseline.json` and the table here) when it brings a path under 32 ms.
+  `FrameTimingBenchmark` when it adds a state to it; the gate's baseline is recorded again on main
+  after a slice that changed a path, and the table here when a slice brings a path under 32 ms.
   Slice 2 adds `mapAlone`.
 - **What it does not see.** MapLibre renders the map on its own thread, so the time to draw a
   camera move, the route line and the pins is not in these numbers. Their check is the emulator
@@ -522,17 +525,14 @@ Baseline on CI's emulator (API 35, software GPU), three runs of one commit befor
 | `placeSheet` | Open a place at half; drag to lowest, half, full, half, lowest; drag down to close | 3 | 77.2 / 125.6 / 347.3 | 20.2 / 38.7 |
 | `searchOpen` | Tap search, type "kunsthaus", wait for results, drag the sheet, Back (since slice 4 also: pick a result and go back to the results) | 4 | 108.9 / 167.3 / 439.8 | 23.0 / 208.2 |
 | `routePlan` | Directions on a place, each mode, the steps, Start, 10 s of a replayed drive, End | 5 | 97.9 / 171.9 / 462.3 | 18.4 / 163.8 |
-| `settingsLists` | Settings, scroll, Offline maps, Back, Back | 6 | 32.1 / 124.8 / 235.5, recorded again in slice 6 (see below) | 15.8 / 22.7 |
-| `notices` | Before slice 7: a search no server answers on the map ("Search is offline"), then leaving search; twice. Since slice 7: no Pinakes answers ("Can't reach Pubky places"); twice the chip's list, Try again, Back; then a swipe puts the chip away. The baseline is the old path's | 7 | 113.5 / 200.5 / 265.4 | 39.3 / 56.1 |
+| `settingsLists` | Settings, scroll, Offline maps, Back, Back | 6 | 32.1 / 124.8 / 235.5, with the region list (see below) | 15.8 / 22.7 |
+| `notices` | Before slice 7: a search no server answers on the map ("Search is offline"), then leaving search; twice. Since slice 7: no Pinakes answers ("Can't reach Pubky places"); twice the chip's list, Try again, Back; then a swipe puts the chip away. These numbers are the old path's; the gate's baseline is the chip's | 7 | 113.5 / 200.5 / 265.4 | 39.3 / 56.1 |
 | `layersPanel` | Open Map layers, switch street-level photos on and off, Back; three times | Layers | none: one run on the old panel gave 122.1 / 159.2 / 273.1 (700 frames), the new panel 114.9 / 147.1 / 247.8 (738 frames); reported, not gated | |
 
 `settingsLists`' first baseline (28.9 / 130.0 / 231.2, spread 7.6 / 78.8) predated the region list
-on Offline maps. Slice 6 recorded it again, not from one commit but from three runs of three main
-commits whose Settings and Offline maps code is the same, after the region list came (573 frames).
-Those runners were slower than the first baseline's (each at 1.18 by the other paths' P50), so each
-run's numbers were divided by its runner's factor before the medians were taken: unscaled, the
-gate would count the runner twice. The page with the region list is then no slower than before it
-(P90 124.8 against 130.0 ms). What changed is the spread: P99's is now under 15 %, so P99 is gated.
+on Offline maps. Its row is the page with the region list: three runs of main commits with the same
+Settings and Offline maps code, each divided by its runner's factor (1.18), 573 frames. It is no
+slower than before the region list (P90 124.8 against 130.0 ms).
 
 Each slice's description also gives the tap-target counts of [Today, measured](#today-measured) for
 the screens it changes, counted by a test, with the before and after screenshots.

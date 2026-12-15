@@ -12,7 +12,7 @@ A path with a baseline (scripts/ci/frame-timing-baseline.json) is gated:
   it) and the path drew at least 300 frames in this run or in the baseline's; else its P99 is
   reported, not gated, and the Gate column says why ("P99 unsteady", "P99 thin"). On CI's emulator
   one commit's runs differ by about a quarter between runners (every path at once, P50 too), and an
-  unsteady P99 by up to half: with 5 iterations a path has 100 to 850 frames, and with fewer than
+  unsteady P99 by up to half: with 5 iterations a path has 260 to 1,500 frames, and with fewer than
   300 its P99 is set by its three longest, where one stalled frame decides it.
 - for that 30 %, the baseline is scaled by the runner's speed: the median, over the other paths with
   a baseline (at least 3 of them), of their P50 against their baseline's P50, held between 1.0
@@ -24,9 +24,13 @@ A path with a baseline (scripts/ci/frame-timing-baseline.json) is gated:
 A path without a baseline is reported, not gated. The longest frame is never gated: CI's emulator
 stalls single frames.
 
-With --baseline, prints the baseline of three (or more) result files of one commit instead: for each
+With --baseline, prints the baseline of three or more result files of one commit instead (five are
+recorded: three can agree by luck): for each
 path the median of the runs' P50, P90, P99 and frame count, and the spread (highest minus lowest)
-of P90 and P99.
+of P90 and P99, each run's value divided by its runner's speed first (the other paths' P50 against
+their median P50 over the runs, from at least 3 of them): the 30 % rule scales the baseline by the
+runner's speed, so a faster or slower runner among the runs is not the path's own noise. A path
+whose P99 is at most 32 ms keeps its plain spread: the 32 ms rule is not scaled.
 
 Exit 0: every gated path is within its gate. 1: a path is over its gate. 2: the result file lacks a
 path of the baseline, or a path has no frames. Checked by scripts/ci/frame-timing-check.py.
@@ -51,7 +55,7 @@ STEADY_P99_SHARE = 0.15
 # A P99 of fewer frames is set by the path's three longest frames: one stalled frame decides it.
 MIN_P99_FRAMES = 300
 # The runner's speed is read from at least this many other paths, and counts for at most this factor
-# (CI's runners measured 0.8 to 1.4 times the baseline's P50, every path at once; the median of the
+# (CI's runners measured 0.8 to 1.4 times a baseline's P50, every path at once; the median of the
 # other paths' 0.81 to 1.37). A higher cap would let the app slow down everywhere. It counts for at
 # least 1.0: a faster runner is not told apart from a change that speeds up most paths.
 MIN_RUNNER_PATHS = 3
@@ -109,14 +113,23 @@ def baseline_of(results):
     missing = sorted(set.union(*(set(run) for run in per_run)) - set(names))
     if missing:
         raise BadResult(f"not in every run: {', '.join(missing)}")
+    medians = {name: {"p50": statistics.median(run[name]["p50"] for run in per_run)} for name in names}
     out = {}
     for name in names:
+        # In the time of a runner at the runs' median P50, as the gate's 30 % rule scales the
+        # baseline by the runner's speed too; a path under the limit keeps its plain spread, as
+        # the 32 ms rule is the same on every runner.
+        speeds = [runner_speed(name, run, medians) for run in per_run]
+        if statistics.median(run[name]["p99"] for run in per_run) <= LIMIT_MS:
+            speeds = [None] * len(per_run)
+        speeds = [1.0 if speed is None or speed <= 0 else speed for speed in speeds]
         entry = {}
         for key in ("p50", "p90", "p99"):
             values = [run[name][key] for run in per_run]
             entry[key] = round(statistics.median(values), 1)
             if key != "p50":
-                entry[f"spread_{key}"] = round(max(values) - min(values), 1)
+                scaled = [value / speed for value, speed in zip(values, speeds)]
+                entry[f"spread_{key}"] = round(max(scaled) - min(scaled), 1)
         entry["frames"] = int(statistics.median(run[name]["frames"] for run in per_run))
         out[name] = entry
     return out
@@ -151,18 +164,26 @@ def gated(now, base):
     return ("p90", "p99"), None
 
 
-def runner_factor(name, measured, baseline):
+def runner_speed(name, measured, baseline):
     """How much slower than the baseline's runner this one is, read from the paths other than name:
-    the median of their P50 over their baseline's P50, between 1.0 and MAX_RUNNER_FACTOR;
-    1.0 with fewer than MIN_RUNNER_PATHS of them."""
+    the median of their P50 over their baseline's P50; None with fewer than MIN_RUNNER_PATHS of them."""
     ratios = [
         measured[other]["p50"] / baseline[other]["p50"]
         for other in measured
         if other != name and other in baseline and baseline[other]["p50"] > 0
     ]
     if len(ratios) < MIN_RUNNER_PATHS:
+        return None
+    return statistics.median(ratios)
+
+
+def runner_factor(name, measured, baseline):
+    """The runner's speed (runner_speed) the gate scales the baseline by: between 1.0 and
+    MAX_RUNNER_FACTOR, 1.0 when it cannot be read."""
+    speed = runner_speed(name, measured, baseline)
+    if speed is None:
         return 1.0
-    return min(max(statistics.median(ratios), 1.0), MAX_RUNNER_FACTOR)
+    return min(max(speed, 1.0), MAX_RUNNER_FACTOR)
 
 
 def report(result, baseline):
