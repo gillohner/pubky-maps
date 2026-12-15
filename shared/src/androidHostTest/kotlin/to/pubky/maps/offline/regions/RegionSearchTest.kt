@@ -105,7 +105,6 @@ class RegionSearchTest {
         assertNull(regions.detailsOf(node(10)))
         assertNull(regions.localityOf(null, GeoPoint(47.0013, 8.0011), null))
         assertNull(regions.located(GeoPoint(47.0013, 8.0011), null))
-        assertFalse(regions.hasAddresses)
         assertEquals(emptyList(), readers)
         assertEquals(emptyList(), took)
     }
@@ -113,9 +112,7 @@ class RegionSearchTest {
     @Test
     fun aRegionAnswersSearchDetailsAndDistrictAndTown() {
         phone.value = RegionsState(loaded = true, installed = listOf(region("seldwyla", mapData = 1_700_000_000_000)))
-        assertFalse(regions.hasAddresses, "not before the file was opened")
         assertEquals(listOf(node(10), node(19)), search("stubli")?.map { it.osm })
-        assertTrue(regions.hasAddresses)
         val details = regions.detailsOf(node(10))
         assertEquals("Mo-Fr 07:00-18:30; Sa 08:00-16:00", details?.facts?.get("opening_hours"))
         assertEquals(1_700_000_000_000, details?.fetchedAt, "the details are as old as the region's map data")
@@ -135,17 +132,19 @@ class RegionSearchTest {
     @Test
     fun aStreetAndANumberFindTheHouses() {
         phone.value = RegionsState(loaded = true, installed = listOf(region("seldwyla")))
-        val found = search("Bahnhofstrasse 12").orEmpty()
+        val all = search("Bahnhofstrasse 12").orEmpty()
+        val found = all.filter { it.house }
         assertEquals(listOf("Bahnhofstrasse 12", "Bahnhofstrasse 12"), found.map { it.name })
         assertEquals(listOf("8999 Seldwyla", "8998 Unterwil"), found.map { it.address })
-        assertTrue(found.all { it.house })
+        // In view, the house named as typed first, then its street and the café at that address; the other town's house after them.
+        assertEquals(listOf("Bahnhofstrasse 12", "Bahnhofstrasse", "Café Zürcher Stübli", "Bahnhofstrasse 12"), all.map { it.name })
+        assertEquals("Bahnhofstrasse 12, 8999 Seldwyla", all[2].address)
         // The street alone lists the street, a number alone nothing.
         assertEquals(listOf("Bahnhofstrasse", "Bahnhofstrasse"), search("bahnhofstrasse")?.map { it.name })
         assertEquals(emptyList(), search("12"))
-        // The address of a named place (the restaurant) is a house of its own, with no element: the
-        // restaurant is found by its name.
-        assertEquals(listOf("Kirchgasse 3"), search("kirchgasse 3")?.map { it.name })
-        assertEquals(listOf(null), search("kirchgasse 3")?.map { it.osm })
+        // The address of a named place (the inn) is a house of its own, with no element, and the inn comes with it.
+        assertEquals(listOf("Kirchgasse 3", "Gasthaus Krone"), search("kirchgasse 3")?.map { it.name })
+        assertEquals(listOf(null, OsmId(OsmType.Way, 100)), search("kirchgasse 3")?.map { it.osm })
     }
 
     @Test
@@ -155,7 +154,6 @@ class RegionSearchTest {
         phone.value = RegionsState(loaded = true)
         assertNull(search("stubli"))
         assertTrue(readers.single().closed)
-        assertFalse(regions.hasAddresses)
     }
 
     @Test
@@ -276,6 +274,32 @@ class RegionSearchTest {
     }
 
     @Test
+    fun aDiskThatFailsWhileTheFileIsReadIsTriedAgainNotTakenForAnotherFormat() {
+        val opened = ArrayList<JdbcSqliteReader>()
+
+        fun flaky(retryAfter: Duration) =
+            RegionSearch(
+                phone = phone,
+                pathOf = { _, file -> File(dir, file.name).toOkioPath() },
+                // The card answers the open and fails the first statement, the first time only.
+                open = { path: Path -> JdbcSqliteReader(path).also { if (opened.isEmpty()) it.failing = 1 }.also { opened += it } },
+                lock =
+                    object : Lock {
+                        override fun <T> withLock(block: () -> T): T = synchronized(this, block)
+                    },
+                io = Dispatchers.Unconfined,
+                retryAfter = retryAfter,
+            )
+        phone.value = RegionsState(loaded = true, installed = listOf(region("card")))
+        val regions = flaky(retryAfter = Duration.ZERO)
+        assertNull(runBlocking { regions.search("stubli", seldwyla) }, "the disk failed")
+        assertTrue(opened.single().closed, "the file that could not be read is closed")
+        assertEquals(2, runBlocking { regions.search("stubli", seldwyla) }?.size, "the next question reads it")
+        assertEquals(2, opened.size)
+        opened.forEach { runCatching { it.close() } }
+    }
+
+    @Test
     fun aHouseNumberOfTheSameWordTwiceIsFound() {
         val crowded = crowdedSeldwyla(File(dir, "crowded.db")).readBytes()
         phone.value = RegionsState(loaded = true, installed = listOf(region("seldwyla", content = crowded)))
@@ -286,7 +310,11 @@ class RegionSearchTest {
     fun twoRegionsAnswerAsOneAndAnElementOfBothIsListedOnce() {
         phone.value = RegionsState(loaded = true, installed = listOf(region("west", mapData = 2_000), region("east", mapData = 3_000)))
         assertEquals(listOf(node(10), node(19)), search("stubli")?.map { it.osm })
-        assertEquals(listOf("Bahnhofstrasse 12", "Bahnhofstrasse 12"), search("bahnhofstrasse 12")?.map { it.name })
+        // Each region hands in its houses, the café and the street: what both have is listed once.
+        assertEquals(
+            listOf("Bahnhofstrasse 12", "Bahnhofstrasse", "Café Zürcher Stübli", "Bahnhofstrasse 12"),
+            search("bahnhofstrasse 12")?.map { it.name },
+        )
         assertEquals(3_000, regions.detailsOf(node(10))?.fetchedAt, "the details of the region with the newest data")
         assertEquals(2, readers.size)
     }

@@ -13,7 +13,9 @@ import to.pubky.maps.offline.until
 import to.pubky.maps.place.GeoBox
 import to.pubky.maps.search.SearchJson
 import to.pubky.maps.search.categoryOf
+import to.pubky.maps.search.distanceMeters
 import to.pubky.maps.search.normalizeForMatch
+import kotlin.concurrent.Volatile
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.roundToLong
@@ -43,6 +45,14 @@ interface SqliteRow {
 
 /** The file is not a region search file of a format this app reads. */
 class RegionSearchFormatException(
+    message: String,
+) : Exception(message)
+
+/**
+ * The file is no SQLite database, or SQLite finds it damaged. A [SqliteReader] throws it for that
+ * alone, opening or asking: any other failure (the disk does not answer) may pass by itself.
+ */
+class SqliteDamagedException(
     message: String,
 ) : Exception(message)
 
@@ -122,19 +132,48 @@ internal class RegionSearchFile private constructor(
     // Words
 
     /** The numbers of the words that start with [word], which are one range as the file numbers them; null when none does. */
-    private fun termsFrom(word: String): LongRange? {
-        val first = db.query("SELECT id FROM term WHERE word >= ? ORDER BY word LIMIT 1", listOf(word)) { it.long(0) }.firstOrNull()
-        val last =
-            db
-                .query(
-                    "SELECT id FROM term WHERE word < ? ORDER BY word DESC LIMIT 1",
-                    listOf(word.until()),
-                ) { it.long(0) }
-                .firstOrNull()
-        return if (first == null || last == null || first > last) null else first..last
+    private fun termsFrom(word: String): LongRange? =
+        ranges
+            .of(word) {
+                // The words are numbered in their order: the first and the last of them are the range.
+                db
+                    .query("SELECT MIN(id), MAX(id) FROM term WHERE word >= ? AND word < ?", listOf(word, word.until())) { row ->
+                        val first = row.long(0)
+                        val last = row.long(1)
+                        if (first == null || last == null) LongRange.EMPTY else first..last
+                    }.firstOrNull() ?: LongRange.EMPTY
+            }.takeUnless { it.isEmpty() }
+
+    private fun term(word: String): Long? =
+        terms
+            .of(word) { db.query("SELECT id FROM term WHERE word = ?", listOf(word)) { it.long(0) }.firstOrNull() ?: NO_TERM }
+            .takeUnless { it == NO_TERM }
+
+    /**
+     * What the file answered about a word, kept: the file never changes, one search asks about a
+     * word several times, and the next key typed asks about the same words again. Threads may
+     * ask together; one that loses its answer to another's asks the file once more.
+     */
+    private class Kept<V : Any> {
+        @Volatile
+        private var answers: Map<String, V> = emptyMap()
+
+        inline fun of(
+            word: String,
+            ask: () -> V,
+        ): V {
+            answers[word]?.let { return it }
+            val answer = ask()
+            val known = answers
+            answers = if (known.size >= KEPT_WORDS) mapOf(word to answer) else known + (word to answer)
+            return answer
+        }
     }
 
-    private fun term(word: String): Long? = db.query("SELECT id FROM term WHERE word = ?", listOf(word)) { it.long(0) }.firstOrNull()
+    private val ranges = Kept<LongRange>()
+    private val terms = Kept<Long>()
+    private val countsFrom = Kept<Long>()
+    private val counts = Kept<Long>()
 
     /** The kinds whose name has a word that starts with [word] (or is [word] itself): "cafe" finds every café. */
     private fun kindsFor(
@@ -142,25 +181,27 @@ internal class RegionSearchFile private constructor(
         whole: Boolean = false,
     ): List<Long> = kinds.filterValues { kind -> kind.words.any { if (whole) it == word else it.startsWith(word) } }.keys.sorted()
 
-    override fun countFrom(word: String): Long {
-        val named =
-            if (word.length <= PREFIX_LETTERS) {
-                db.query("SELECT places FROM prefix WHERE prefix = ?", listOf(word)) { it.long(0) }.firstOrNull() ?: 0
-            } else {
-                db
-                    .query(
-                        "SELECT COALESCE(SUM(places), 0) FROM term WHERE word >= ? AND word < ?",
-                        listOf(word, word.until()),
-                    ) { it.long(0) }
-                    .firstOrNull() ?: 0
-            }
-        return named + kindsFor(word).sumOf { kinds.getValue(it).places }
-    }
+    override fun countFrom(word: String): Long =
+        countsFrom.of(word) {
+            val named =
+                if (word.length <= PREFIX_LETTERS) {
+                    db.query("SELECT places FROM prefix WHERE prefix = ?", listOf(word)) { it.long(0) }.firstOrNull() ?: 0
+                } else {
+                    db
+                        .query(
+                            "SELECT COALESCE(SUM(places), 0) FROM term WHERE word >= ? AND word < ?",
+                            listOf(word, word.until()),
+                        ) { it.long(0) }
+                        .firstOrNull() ?: 0
+                }
+            named + kindsFor(word).sumOf { kinds.getValue(it).places }
+        }
 
-    override fun count(word: String): Long {
-        val named = db.query("SELECT places FROM term WHERE word = ?", listOf(word)) { it.long(0) }.firstOrNull() ?: 0
-        return named + kindsFor(word, whole = true).sumOf { kinds.getValue(it).places }
-    }
+    override fun count(word: String): Long =
+        counts.of(word) {
+            val named = db.query("SELECT places FROM term WHERE word = ?", listOf(word)) { it.long(0) }.firstOrNull() ?: 0
+            named + kindsFor(word, whole = true).sumOf { kinds.getValue(it).places }
+        }
 
     override fun from(
         word: String,
@@ -452,6 +493,10 @@ internal class RegionSearchFile private constructor(
      * a repeated one too ("1.1" is typed as "1 1"). A word that starts with a digit is the house
      * number; the others must each start a word of the street's name, of the house's postcode and
      * town, or of the district and town its point lies in, and one of them a word of the street's name.
+     *
+     * After the houses come what a person who types an address also means: the named places with
+     * the address of one of the first [WITH_PLACES] houses (the museum at Heimplatz 1), and the
+     * street of the first.
      */
     fun houses(
         words: List<String>,
@@ -463,55 +508,114 @@ internal class RegionSearchFile private constructor(
         val lat = e7(at.lat)
         val lon = e7(at.lon)
 
-        class Found(
-            val street: String,
-            val house: House,
+        class Asked(
+            val street: Street,
+            val number: String,
             val elsewhere: List<String>,
             val numberWords: Int,
+        )
+
+        class Found(
+            val asked: Asked,
+            val house: House,
         ) {
             val distance = (house.lat - lat).toDouble() * (house.lat - lat) + (house.lon - lon).toDouble() * (house.lon - lon)
         }
         val streets = Streets(numbers.map { joined(it.first) }.toSet())
-        val found = ArrayList<Found>()
+        val asked = ArrayList<Asked>()
         for ((typed, others) in numbers) {
-            val number = joined(typed)
             for (street in streets.named(others)) {
                 // What the street's name does not have must be where the house is: its town, its postcode.
                 val elsewhere = others.filterNot { word -> street.words.any { it.startsWith(word) } }
-                if (elsewhere.size == others.size) continue
-                streets
-                    .housesOf(street.id)
-                    .filter { it.second == number }
-                    .mapTo(found) { Found(street.name, it.first, elsewhere, typed.count { c -> c == ' ' } + 1) }
+                if (elsewhere.size < others.size) asked += Asked(street, joined(typed), elsewhere, typed.count { it == ' ' } + 1)
             }
         }
+        streets.read(asked.map { it.street.id })
+        val found = asked.flatMap { ask -> streets.housesOf(ask.street.id).filter { it.second == ask.number }.map { Found(ask, it.first) } }
         val areas = names("area", found.map { it.house.area })
-        return found
-            .sortedWith(compareByDescending<Found> { it.numberWords }.thenBy { it.distance })
-            .asSequence()
-            .mapNotNull { hit ->
-                val area = areas[hit.house.area]
-                val locality = localities.at(hit.house.lat / E7, hit.house.lon / E7)
-                if (hit.elsewhere.isNotEmpty()) {
-                    val where = normalizeForMatch(listOfNotNull(area, locality).joinToString(" ")).split(' ')
-                    if (!hit.elsewhere.all { word -> where.any { it.startsWith(word) } }) return@mapNotNull null
-                }
-                // As Photon answers a house: a building, named by its street and number.
-                OfflinePlace(
-                    name = "${hit.street} ${hit.house.number}",
-                    osm = hit.house.osm,
-                    key = "building",
-                    value = "yes",
-                    category = null,
-                    point = point(hit.house.lat, hit.house.lon),
-                    locality = locality,
-                    address = area,
-                    house = true,
-                )
-                // One element once for a number; a house without an element is its own (its point tells it apart).
-            }.distinctBy { place -> place.osm?.let { it to place.name } ?: place }
-            .take(limit)
-            .toList()
+        val kept = ArrayList<OfflinePlace>()
+        val listed =
+            found
+                .sortedWith(compareByDescending<Found> { it.asked.numberWords }.thenBy { it.distance })
+                .asSequence()
+                .mapNotNull { hit ->
+                    val area = areas[hit.house.area]
+                    val locality = localities.at(hit.house.lat / E7, hit.house.lon / E7)
+                    if (hit.asked.elsewhere.isNotEmpty()) {
+                        val where = normalizeForMatch(listOfNotNull(area, locality).joinToString(" ")).split(' ')
+                        if (!hit.asked.elsewhere.all { word -> where.any { it.startsWith(word) } }) return@mapNotNull null
+                    }
+                    // As Photon answers a house: a building, named by its street and number.
+                    hit to
+                        OfflinePlace(
+                            name = "${hit.asked.street.name} ${hit.house.number}",
+                            osm = hit.house.osm,
+                            key = "building",
+                            value = "yes",
+                            category = null,
+                            point = point(hit.house.lat, hit.house.lon),
+                            locality = locality,
+                            address = area,
+                            house = true,
+                        )
+                    // One element once for a number.
+                }.distinctBy { (_, place) -> place.osm?.let { it to place.name } ?: place }
+                // A house that is no element of its own is the address of a named place: four shops
+                // at Bahnhofplatz 15 are one address, the nearest of them.
+                .filter { (_, place) ->
+                    val same =
+                        place.osm == null &&
+                            kept.any {
+                                it.name == place.name && it.address == place.address &&
+                                    distanceMeters(it.point, place.point) <= SAME_ADDRESS_METERS
+                            }
+                    if (!same) kept += place
+                    !same
+                }.take(limit)
+                .toList()
+        val beside = listed.take(WITH_PLACES).flatMap { (hit, _) -> placesAt(hit.asked.street.id, hit.asked.number, hit.house) }
+        val street = listed.firstOrNull()?.let { (hit, _) -> streetOf(hit.asked.street, hit.house) }
+        return listed.map { it.second } + (beside + listOfNotNull(street)).distinctBy { it.osm ?: it }
+    }
+
+    /** The box that reaches [meters] north, south, east and west of [house]. */
+    private fun around(
+        house: House,
+        meters: Double,
+    ): GeoBox {
+        val lat = meters / METERS_PER_DEGREE
+        val lon = lat / cos(house.lat / E7 * PI / 180).coerceAtLeast(0.01)
+        return GeoBox(west = house.lon / E7 - lon, south = house.lat / E7 - lat, east = house.lon / E7 + lon, north = house.lat / E7 + lat)
+    }
+
+    /** The named places whose own address is the address street [street] and the number [number] ([joined]), around [house]. */
+    private fun placesAt(
+        street: Long,
+        number: String,
+        house: House,
+    ): List<OfflinePlace> {
+        val box = around(house, AT_ADDRESS_METERS)
+        val cells = Cells.of(box, this) ?: return emptyList()
+        val rows =
+            db.query(
+                "$BAND SELECT $COLUMNS FROM $BAND_CELLS CROSS JOIN place p ON p.id BETWEEN c.first AND c.first + c.places - 1 " +
+                    // "+" keeps SQLite from an index of streets it would build over every place for this one question.
+                    "WHERE +p.street = ? AND p.lat BETWEEN ? AND ? AND p.lon BETWEEN ? AND ?",
+                cells.args + street + viewArgs(box),
+                ::row,
+            )
+        return places(rows.filter { row -> row.number?.let { joined(normalizeForMatch(it)) } == number })
+    }
+
+    /** The row of the street an address is on: the street of that name nearest [house], within [STREET_METERS]. */
+    private fun streetOf(
+        street: Street,
+        house: House,
+    ): OfflinePlace? {
+        val word = street.words.maxByOrNull { it.length } ?: return null
+        val named = term(word) ?: return null
+        return inBox(around(house, STREET_METERS), named..named, emptyList(), point(house.lat, house.lon), STREETS_NEAR, labels = false)
+            .firstOrNull { it.key == "highway" && it.name == street.name }
     }
 
     /**
@@ -631,20 +735,31 @@ internal class RegionSearchFile private constructor(
             }
 
         /**
-         * The houses of the address street [street] with one of the numbers [wanted], each with its
-         * number as [joined] writes it. A street of a country has tens of thousands of houses: the
-         * others are passed over in the file's bytes, without a house made of them.
+         * Reads the houses of the address streets [streets] with one of the numbers [wanted], in one
+         * statement for those not read yet. A street of a country has tens of thousands of houses:
+         * the others are passed over in the file's bytes, without a house made of them.
          */
-        fun housesOf(street: Long): List<Pair<House, String>> =
-            houses.getOrPut(street) {
-                db
-                    .query(
-                        "SELECT id, houses FROM address WHERE id BETWEEN ? AND ?",
-                        listOf(street * ADDRESS_STREET, street * ADDRESS_STREET + ADDRESS_STREET - 1),
-                    ) { row -> unpackHouses((row.long(0) ?: 0) % ADDRESS_STREET, row.bytes(1) ?: ByteArray(0), wanted) }
-                    .flatten()
-                    .map { it to joined(normalizeForMatch(it.number)) }
-            }
+        fun read(streets: List<Long>) {
+            val unread = streets.distinct().filterNot { it in houses }
+            if (unread.isEmpty()) return
+            val found = HashMap<Long, ArrayList<Pair<House, String>>>()
+            // The numbers are the file's own rows, so they go into the statement as they are.
+            db
+                .query(
+                    "WITH asked(street) AS (VALUES ${unread.joinToString(",") { "($it)" }}) " +
+                        "SELECT a.id, a.houses FROM asked CROSS JOIN address a " +
+                        "ON a.id BETWEEN asked.street * $ADDRESS_STREET AND asked.street * $ADDRESS_STREET + ${ADDRESS_STREET - 1}",
+                ) { row ->
+                    val id = row.long(0) ?: 0
+                    val list = found.getOrPut(id / ADDRESS_STREET) { ArrayList() }
+                    unpackHouses(id % ADDRESS_STREET, row.bytes(1) ?: ByteArray(0), wanted)
+                        .mapTo(list) { it to joined(normalizeForMatch(it.number)) }
+                }
+            unread.forEach { houses[it] = found[it].orEmpty() }
+        }
+
+        /** The houses [read] found for the address street [street], each with its number as [joined] writes it. */
+        fun housesOf(street: Long): List<Pair<House, String>> = houses[street].orEmpty()
     }
 
     // Details and locality
@@ -737,6 +852,9 @@ internal class RegionSearchFile private constructor(
          * words, and number words tried ("25 Rue du 1er-Août, 2300 ...": the last three).
          */
         private const val MAX_STREETS = 100
+
+        /** Places with a word of a street's name read around a house to find the street's own row. */
+        private const val STREETS_NEAR = 50L
         private const val MAX_STREETS_A_WORD = 2_000L
         private const val MAX_NUMBER_WORDS = 3
 
@@ -747,11 +865,29 @@ internal class RegionSearchFile private constructor(
         /** A word in more places than this is read through the cells of a view, not through the words. */
         private const val THROUGH_WORDS = 5_000L
 
+        /** How many words' answers are kept, and what is kept for a word the file does not have. */
+        private const val KEPT_WORDS = 256
+        private const val NO_TERM = -1L
+
+        /** The first houses of an answer whose places at the same address are listed too, and how near the house those lie. */
+        private const val WITH_PLACES = 3
+        private const val AT_ADDRESS_METERS = 150.0
+
+        /** How far from a house its street's own row is looked for: as far as two pieces of one street are one row. */
+        private const val STREET_METERS = 1_500.0
+
+        /** Nearer than this, two houses of one street, number, postcode and town that are no elements are one address. */
+        private const val SAME_ADDRESS_METERS = 300.0
+
         private val FACTS = MapSerializer(String.serializer(), String.serializer())
+
+        /** The tables read as the file is opened. */
+        private val TABLES = listOf("meta", "kind")
 
         /**
          * Reads [db] as a region search file; closes it and throws [RegionSearchFormatException]
-         * when it is another file or another format.
+         * when it is another file, another format or damaged. Any other failure of [db] is thrown
+         * as it is, the file closed.
          */
         fun open(db: SqliteReader): RegionSearchFile {
             try {
@@ -759,6 +895,9 @@ internal class RegionSearchFile private constructor(
                 if (id != APPLICATION_ID) throw RegionSearchFormatException("The file is not a region search file")
                 val version = db.query("PRAGMA user_version") { it.long(0) }.firstOrNull()
                 if (version != FORMAT) throw RegionSearchFormatException("The search file has format $version, not $FORMAT")
+                // Asked for before they are read: a table that is not there is another file, not a failing disk.
+                val tables = db.query("SELECT name FROM sqlite_master WHERE type = 'table'") { it.text(0).orEmpty() }
+                TABLES.firstOrNull { it !in tables }?.let { throw RegionSearchFormatException("The search file has no table $it") }
                 val meta = db.query("SELECT key, value FROM meta") { it.text(0).orEmpty() to it.text(1).orEmpty() }.toMap()
 
                 fun edge(name: String): Long =
@@ -772,9 +911,13 @@ internal class RegionSearchFile private constructor(
                             (row.long(0) ?: 0) to Kind(key, value, categoryOf(key, value, if (street) "street" else null), row.long(4) ?: 0)
                         }.toMap()
                 return RegionSearchFile(db, edge("west"), edge("south"), edge("east"), edge("north"), kinds)
-            } catch (e: Exception) {
+            } catch (e: SqliteDamagedException) {
                 runCatching { db.close() }
-                throw e as? RegionSearchFormatException ?: RegionSearchFormatException("The search file cannot be read: ${e.message}")
+                throw RegionSearchFormatException("The search file cannot be read: ${e.message}")
+            } catch (e: Exception) {
+                // Another format, or the disk did not answer: that is not the file's fault, and the caller may try again.
+                runCatching { db.close() }
+                throw e
             }
         }
 

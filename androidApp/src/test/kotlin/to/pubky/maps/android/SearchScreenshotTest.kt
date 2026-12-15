@@ -16,7 +16,11 @@ import com.github.takahirom.roborazzi.captureRoboImage
 import com.github.takahirom.roborazzi.fontScale
 import com.github.takahirom.roborazzi.size
 import com.github.takahirom.roborazzi.uiMode
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.runBlocking
 import kotlinx.datetime.LocalDateTime
+import okio.Path.Companion.toOkioPath
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -31,6 +35,12 @@ import to.pubky.maps.map.MapSearch
 import to.pubky.maps.map.PlacePageSlot
 import to.pubky.maps.map.StartSearch
 import to.pubky.maps.offline.OfflinePlace
+import to.pubky.maps.offline.regions.AndroidSqliteReader
+import to.pubky.maps.offline.regions.Lock
+import to.pubky.maps.offline.regions.PackFile
+import to.pubky.maps.offline.regions.RegionPack
+import to.pubky.maps.offline.regions.RegionSearch
+import to.pubky.maps.offline.regions.RegionsState
 import to.pubky.maps.place.PlaceClock
 import to.pubky.maps.place.PlacePageState
 import to.pubky.maps.place.PlaceRef
@@ -48,6 +58,8 @@ import to.pubky.maps.search.SearchState
 import to.pubky.maps.search.SourceState
 import to.pubky.maps.search.distanceMeters
 import to.pubky.maps.search.distanceText
+import java.io.File
+import java.nio.file.Files
 
 /**
  * Screenshots of search (phone 412x915 dp, tablet 1280x800 dp, light and dark): the empty bar with
@@ -533,62 +545,69 @@ class SearchScreenshotTest {
         capture("search-offline-maps", Device.Phone, dark = false, largeFont = true) { OfflineMapsResults() }
 
     /**
-     * Without a connection, a street and a number typed: the house, and the places at that address,
-     * from a downloaded region's search file, which has street addresses.
+     * Without a connection, a street and a number typed in the made-up region of the pipeline's
+     * tests: what its search file answers, read with Android's SQLite as on a phone, and ranked as
+     * the app ranks it. The rows are the search's own, none written here: the house, the café at
+     * that address with its hours, the street, and the house of the same address in the next town.
      */
     private val fromARegion: SearchState
         get() {
-            val offline =
-                listOf(
-                    OfflinePlace(
-                        "Heimplatz 1",
-                        OsmId(OsmType.Way, 26405421),
-                        "building",
-                        "yes",
-                        null,
-                        GeoPoint(47.3702, 8.5480),
-                        locality = "Hottingen, Zürich",
-                        address = "8001 Zürich",
-                        house = true,
-                    ),
-                    OfflinePlace(
-                        "Kunsthaus Zürich",
-                        OsmId(OsmType.Relation, 3768127),
-                        "tourism",
-                        "museum",
-                        "Museum",
-                        GeoPoint(47.3703, 8.5481),
-                        locality = "Hottingen, Zürich",
-                        address = "Heimplatz 1, 8001 Zürich",
-                    ),
-                    OfflinePlace(
-                        "Heimplatz",
-                        OsmId(OsmType.Way, 4_012_345),
-                        "highway",
-                        "tertiary",
-                        "Street",
-                        GeoPoint(47.3705, 8.5476),
-                        locality = "Hottingen, Zürich",
-                    ),
+            val dir = Files.createTempDirectory("region-shot").toFile()
+            val name = "seldwyla.search.db"
+            val file = File("../shared/src/commonTest/fixtures/regions-search/$name").copyTo(File(dir, name))
+            val pack =
+                RegionPack(
+                    "seldwyla",
+                    "Seldwyla",
+                    emptyList(),
+                    7.9,
+                    46.9,
+                    8.2,
+                    47.1,
+                    listOf(PackFile("search", name, "https://example.org/$name", file.length(), "a".repeat(64))),
+                    built = 500,
+                    mapData = 1_000,
+                    schema = "openmaptiles@3.16.0",
                 )
-            val area = SearchArea(here, zoom = 15.0, halfDiagonalMeters = 1_500.0)
-            return SearchState(
-                mode = SearchMode.Editing,
-                query = "heimplatz 1",
-                resultsQuery = "heimplatz 1",
-                results =
-                    SearchRanking.rank("heimplatz 1", area, emptyList(), emptyList(), offline).map { result ->
-                        if (result.place.title == "Kunsthaus Zürich") {
-                            result.copy(openingHours = "Tu,Fr-Su 10:00-18:00; We,Th 10:00-20:00")
-                        } else {
-                            result
-                        }
-                    },
-                photon = SourceState.Unreachable,
-                pinakes = SourceState.Unreachable,
-                offlineMaps = SourceState.Answered,
-                offlineAddresses = true,
-            )
+            val phone = MutableStateFlow(RegionsState(loaded = true, installed = listOf(pack)))
+            val regions =
+                RegionSearch(
+                    phone = phone,
+                    pathOf = { _, packFile -> File(dir, packFile.name).toOkioPath() },
+                    open = ::AndroidSqliteReader,
+                    lock =
+                        object : Lock {
+                            override fun <T> withLock(block: () -> T): T = synchronized(this, block)
+                        },
+                    io = Dispatchers.Unconfined,
+                )
+            val area = SearchArea(GeoPoint(47.0005, 8.0005), zoom = 15.0, halfDiagonalMeters = 1_500.0)
+            val query = "bahnhofstrasse 12"
+            try {
+                val found = runBlocking { regions.search(query, area) }.orEmpty()
+                return SearchState(
+                    mode = SearchMode.Editing,
+                    query = query,
+                    resultsQuery = query,
+                    results =
+                        SearchRanking.rank(query, area, emptyList(), emptyList(), found).map { result ->
+                            val hours =
+                                result.place.osm
+                                    ?.let(regions::detailsOf)
+                                    ?.facts
+                                    ?.get("opening_hours")
+                            if (hours == null) result else result.copy(openingHours = hours)
+                        },
+                    photon = SourceState.Unreachable,
+                    pinakes = SourceState.Unreachable,
+                    offlineMaps = SourceState.Answered,
+                    offlineAddresses = true,
+                )
+            } finally {
+                phone.value = RegionsState(loaded = true)
+                regions.closeGone()
+                dir.deleteRecursively()
+            }
         }
 
     @Composable

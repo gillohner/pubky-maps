@@ -136,7 +136,27 @@ class RegionSearchFileTest {
         assertEquals(emptyList(), search("?!"))
     }
 
-    private fun houses(vararg words: String) = file.houses(words.toList(), seldwyla.centre, 10)
+    /** The houses alone; what comes with them (the places at their address, their street) is [withHouses]. */
+    private fun houses(vararg words: String) = file.houses(words.toList(), seldwyla.centre, 10).filter { it.house }
+
+    private fun withHouses(vararg words: String) = file.houses(words.toList(), seldwyla.centre, 10).filterNot { it.house }
+
+    @Test
+    fun theHousesComeWithThePlacesAtTheirAddressAndTheirStreet() {
+        // "Bahnhofstrasse 12" is also the café there and the street: a person who types an address means them too.
+        val found = withHouses("bahnhofstrasse", "12")
+        assertEquals(listOf("Café Zürcher Stübli", "Bahnhofstrasse"), found.map { it.name })
+        assertEquals(node(10), found[0].osm)
+        assertEquals("Bahnhofstrasse 12, 8999 Seldwyla", found[0].address)
+        assertEquals(listOf("highway", "Altstadt, Seldwyla"), listOf(found[1].key, found[1].locality), "the street nearest the first house")
+        assertEquals(found, withHouses("12", "bahnhofstr"), "however the address is typed")
+        // The inn whose address the house is; Seldwyla's Kirchgasse is no street of its own in the file.
+        assertEquals(listOf("Gasthaus Krone"), withHouses("kirchgasse", "3").map { it.name })
+        // Another number of the street: its houses, the street, and no place of number 12.
+        assertEquals(listOf("Bahnhofstrasse"), withHouses("bahnhofstrasse", "10").map { it.name })
+        assertEquals(emptyList(), withHouses("bahnhofstrasse", "99"), "no house, nothing with it")
+        assertEquals(emptyList(), withHouses("bahnhofstrasse"))
+    }
 
     @Test
     fun aHouseIsFoundByItsStreetAndNumber() {
@@ -202,7 +222,7 @@ class RegionSearchFileTest {
     private fun amongThousands(vararg words: String): List<OfflinePlace> {
         val crowded = RegionSearchFile.open(JdbcSqliteReader(crowdedSeldwyla(File(dir, "crowded.search.db")).toOkioPath()))
         try {
-            return crowded.houses(words.toList(), seldwyla.centre, 10)
+            return crowded.houses(words.toList(), seldwyla.centre, 10).filter { it.house }
         } finally {
             crowded.close()
         }
@@ -223,9 +243,19 @@ class RegionSearchFileTest {
         // 152 streets have the whole word "hinterwil", the hamlet the house lies in; the street is typed in part.
         val crowded = RegionSearchFile.open(JdbcSqliteReader(crowdedSeldwyla(File(dir, "town.search.db"), hinterwil = 150).toOkioPath()))
         try {
-            assertEquals(listOf(node(34)), crowded.houses(listOf("bahnhofstr", "12", "hinterwil"), seldwyla.centre, 10).map { it.osm })
+            assertEquals(
+                listOf(node(34)),
+                crowded
+                    .houses(listOf("bahnhofstr", "12", "hinterwil"), seldwyla.centre, 10)
+                    .filter {
+                        it.house
+                    }.map { it.osm },
+            )
             // A short word that starts another typed word ("b. Bern") does not count the town's streets twice.
-            assertEquals(listOf(node(34)), crowded.houses(listOf("bahnhofstr", "12", "h", "hinterwil"), seldwyla.centre, 10).map { it.osm })
+            assertEquals(
+                listOf(node(34)),
+                crowded.houses(listOf("bahnhofstr", "12", "h", "hinterwil"), seldwyla.centre, 10).filter { it.house }.map { it.osm },
+            )
         } finally {
             crowded.close()
         }
@@ -251,6 +281,7 @@ class RegionSearchFileTest {
         assertEquals(listOf("Kirchgasse Hinterwil 9", "Kirchgasse Hinterwil 9"), found.map { it.name })
         assertEquals(listOf(null, null), found.map { it.osm })
         assertEquals(listOf(GeoPoint(47.0034, 8.003), GeoPoint(47.0034, 8.03)), found.map { it.point }, "the nearest first")
+        // A third one, 70 m from the first, with the same street, number and town is the same address: listed once.
     }
 
     @Test

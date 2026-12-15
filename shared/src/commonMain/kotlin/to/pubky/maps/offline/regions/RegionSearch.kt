@@ -41,9 +41,10 @@ interface Lock {
  *
  * A file is opened read-only ([open]) at the first question that needs it and kept open until its
  * region is deleted or an update replaced it ([closeGone] closes those at once). A file in a format
- * this app does not read is left out and not tried again until its region changes: the region then
- * draws but is not searched. A file that could not be opened for another reason (its SD card is out
- * of the phone) is tried again at a question [retryAfter] later. [detailsOf] and [localityOf] block on disk.
+ * this app does not read, or one SQLite finds damaged, is left out and not tried again until its
+ * region changes: the region then draws but is not searched. A file that could not be opened or
+ * read for another reason (its SD card is out of the phone) is tried again at a question
+ * [retryAfter] later. [detailsOf] and [localityOf] block on disk.
  */
 class RegionSearch(
     private val phone: StateFlow<RegionsState>,
@@ -93,6 +94,8 @@ class RegionSearch(
                     } catch (e: CancellationException) {
                         throw e
                     } catch (e: RegionSearchFormatException) {
+                        null
+                    } catch (e: SqliteDamagedException) {
                         null
                     } catch (e: Exception) {
                         // Not readable now (the storage went, the disk failed): a later question tries again.
@@ -190,11 +193,8 @@ class RegionSearch(
         name: String?,
     ): Located? = files().firstNotNullOfOrNull { open -> runCatching { open.file?.localityOf(point, name) }.getOrNull() }
 
-    /** A region's search file holds its addresses: true once one is open. */
-    override val hasAddresses: Boolean get() = opened.values.any { it.file != null }
-
     companion object {
-        /** Houses one region hands in for a query that names a street and a number. */
+        /** Houses one region hands in for a query that names a street and a number, besides the places at their address and their street. */
         const val HOUSES = 10
     }
 }

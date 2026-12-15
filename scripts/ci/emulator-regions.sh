@@ -20,7 +20,9 @@
 #    into an emptied bar, each of which must find a place, and then the same 15 once more: the app
 #    logs how long each search of the regions took (debug builds, never the text), and the median
 #    and the 90th percentile of the first and of the second time go into timings.txt. The median of
-#    all must stay under $search_median_ms.
+#    the first time must stay under $search_median_ms. Then one search is typed over Berlin, far
+#    outside both regions, where a common word reads all its places: its time goes into
+#    timings.txt too, and is held to nothing.
 # The screenshots are <out dir>/regions-z<zoom>.png, region-search.png, region-place.png and
 # chip.png; timings in timings.txt.
 # Usage: emulator-regions.sh <apk> <out dir>
@@ -43,8 +45,10 @@ adb reverse tcp:$port tcp:$port > /dev/null
 
 vaduz_lat=47.1410
 vaduz_lon=9.5209
-# The most the median search of Switzerland's file may take on the emulator, in ms: far above what
-# it takes, so only a search that misses its index fails here.
+# The most the median of the searches typed for the first time in Switzerland's file may take on the
+# emulator, in ms. It was 159 ms when first measured (debug build, 15 searches): about twice that,
+# so a search that misses its index or reads every house of its streets fails here, and a slow
+# runner does not.
 search_median_ms=300
 : > "$out/timings.txt"
 
@@ -259,13 +263,33 @@ for query in bahnhofstrasse "zurich%shb" cafe "restaurant%skrone" migros "bahnho
     [ "${places:-0}" -gt 0 ] || fail "search $searches found nothing in Switzerland's search file"
 done
 done
+# Far outside the regions: the word's places are not near the map, so a box around it finds none.
+inside=$(logged)
+adb shell am force-stop "$pkg"
+open_map 52.5200 13.4050 12
+xy=$(wait_for "Search offline" 20) || fail "no search bar that says Search offline over Berlin"
+tap_to "$xy" "Search offline" "Back" 10 > /dev/null || fail "the search bar did not open over Berlin (no Back)"
+sleep 1
+adb shell input text "str"
+for _ in $(seq 1 30); do
+    [ "$(logged)" -gt "$inside" ] && break
+    sleep 1
+done
+[ "$(logged)" -gt "$inside" ] || fail "the app logged no search of the regions from outside them"
+seen=$(logged)
+for _ in $(seq 1 10); do
+    sleep 2
+    now=$(logged)
+    [ "$now" -eq "$seen" ] && break
+    seen=$now
+done
 adb logcat -d -s PubkyMapsRegionSearch:D > "$out/search-times.txt" || true
-python3 -I - "$out/search-times.txt" "$searches" "$search_median_ms" "$first_time" <<'PY' | tee -a "$out/timings.txt"
+python3 -I - "$out/search-times.txt" "$searches" "$search_median_ms" "$first_time" "$inside" <<'PY' | tee -a "$out/timings.txt"
 import re, sys
 logged = [int(ms) for ms in re.findall(r"searched the regions in (\d+) ms", open(sys.argv[1]).read())]
-typed, limit, first_time = int(sys.argv[2]), int(sys.argv[3]), int(sys.argv[4])
-if len(logged) < typed or not 0 < first_time < len(logged):
-    sys.exit(f"only {len(logged)} searches of the regions were logged for {typed} typed; see search-times.txt")
+typed, limit, first_time, inside = int(sys.argv[2]), int(sys.argv[3]), int(sys.argv[4]), int(sys.argv[5])
+if len(logged) <= typed or not 0 < first_time < inside < len(logged):
+    sys.exit(f"only {len(logged)} searches of the regions were logged for {typed + 1} typed; see search-times.txt")
 
 
 def said(times):
@@ -275,10 +299,11 @@ def said(times):
 
 
 print(f"offline search in Switzerland's search file, each search for the first time: {said(logged[:first_time])}")
-print(f"offline search in Switzerland's search file, each search once more: {said(logged[first_time:])}")
-median = sorted(logged)[len(logged) // 2]
+print(f"offline search in Switzerland's search file, each search once more: {said(logged[first_time:inside])}")
+print(f"offline search from Berlin, outside the regions, for a word in thousands of places: {logged[-1]} ms")
+median = sorted(logged[:first_time])[first_time // 2]
 if median > limit:
-    sys.exit(f"the median search took {median} ms, over {limit} ms")
+    sys.exit(f"the median of the searches typed for the first time took {median} ms, over {limit} ms")
 PY
 check_alive "search times"
 check_strict_mode "searches in Switzerland's search file"

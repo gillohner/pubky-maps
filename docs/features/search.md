@@ -314,12 +314,16 @@ read-only at the first search or place page that needs it.
   streets that start with "Grand", and "Hofstr 1 Küssnacht am Rigi" reads Hofstrasse and not the
   streets named after the Rigi.
   A house opens with its OpenStreetMap element. A house that OpenStreetMap has only as the address
-  of a named place (a museum) opens as a pin there: the museum's page is the museum's, found by
-  its name.
-- A file in a format the app does not read is left out: the region still draws, and search
-  answers from the other regions and areas. A file that cannot be opened (its SD card is out of
-  the phone) is tried again at a search or place page 10 seconds later or more. The app never
-  deletes or changes a
+  of a named place (a museum) opens as a pin there, and is listed once however many places have
+  that address (the nearest within 300 m).
+- **With the houses:** the named places whose own address is that of one of the first 3 houses
+  ("Heimplatz 1" lists the house and the museum there, the museum's page being the museum's), and
+  the street of the first house. So an address typed in full lists what stands there, not the
+  house alone.
+- A file in a format the app does not read, or one SQLite finds damaged, is left out until its
+  region changes: the region still draws, and search answers from the other regions and areas. A
+  file that cannot be opened or read for another reason (its SD card is out of the phone) is tried
+  again at a search or place page 10 seconds later or more. The app never deletes or changes a
   region's file by reading it, also not one SQLite finds damaged.
 
 Regions and custom areas answer together:

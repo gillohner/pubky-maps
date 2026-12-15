@@ -14,8 +14,8 @@ internal val SELDWYLA: Path = "src/commonTest/fixtures/regions-search/seldwyla.s
  * The made-up region with a street among thousands, written to [copy] as the pipeline would write
  * it: 150 more address streets with the word "kirchgasse", [hinterwil] with the word "hinterwil"
  * (2,100 are more than a search looks up for one word), and after them all "Kirchgasse Hinterwil", whose houses are
- * 41 (node 500), 4.1 (node 501), 1.1 (node 502), 1 (node 503) and two houses 9 that are no elements
- * of their own, 2 km apart.
+ * 41 (node 500), 4.1 (node 501), 1.1 (node 502), 1 (node 503) and three houses 9 that are no elements
+ * of their own: two 70 m apart and one 2 km away.
  */
 internal fun crowdedSeldwyla(
     copy: File,
@@ -55,6 +55,7 @@ internal fun crowdedSeldwyla(
     house("1", 33_000, 30_000, 503)
     house("9", 34_000, 30_000, null)
     house("9", 34_000, 300_000, null)
+    house("9", 34_500, 30_500, null)
     DriverManager.getConnection("jdbc:sqlite:${copy.absolutePath}").use { db ->
         db.autoCommit = false
         val kirchgasse = 12L
@@ -105,6 +106,9 @@ internal class JdbcSqliteReader(
 ) : SqliteReader {
     private val connection: Connection = DriverManager.getConnection("jdbc:sqlite:file:${File(path.toString()).absolutePath}?mode=ro")
 
+    /** Statements that fail as a disk that does not answer fails: counted down, for tests. */
+    var failing = 0
+
     /** How many statements were run. */
     var queries = 0
         private set
@@ -120,6 +124,28 @@ internal class JdbcSqliteReader(
     ): List<T> {
         check(!closed) { "The file is closed" }
         queries++
+        if (failing > 0) {
+            failing--
+            throw java.io.IOException("disk I/O error")
+        }
+        try {
+            return ask(sql, args, read)
+        } catch (e: java.sql.SQLException) {
+            // As Android's SQLite tells them apart: no database, or a damaged one.
+            if (e.message.orEmpty().let { "SQLITE_NOTADB" in it || "SQLITE_CORRUPT" in it }) {
+                throw SqliteDamagedException(
+                    e.message.orEmpty(),
+                )
+            }
+            throw e
+        }
+    }
+
+    private fun <T> ask(
+        sql: String,
+        args: List<Any?>,
+        read: (SqliteRow) -> T,
+    ): List<T> {
         connection.prepareStatement(sql).use { statement ->
             args.forEachIndexed { index, arg ->
                 when (arg) {

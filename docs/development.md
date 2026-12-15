@@ -325,9 +325,14 @@ Runs in the `region-pack` job after the region pack, on the same emulator:
    alone, written into the app's `regions.json`), and 15 searches are typed over Zürich, each into
    an emptied bar: names, kinds, towns and houses. The debug build logs how long each search of the
    regions took and how many places it found (`PubkyMapsRegionSearch`, never the text); each typed
-   search must be logged and find a place, and the median and the 90th percentile go into
-   `timings.txt`. The median must stay under 300 ms, a bound far above what a
-   search takes, so that only a search that misses its index fails the test.
+   search must be logged and find a place. The same 15 are then typed once more: the first time a
+   search also runs code the debug build has not run yet. The median and the 90th percentile of
+   the first and of the second time go into `timings.txt`. The median of the first time must stay
+   under 300 ms: it was 159 ms when first measured, so the bound is about twice that, and a search
+   that misses its index or reads every house of its streets fails the test.
+8. The map is opened on Berlin, far outside both regions, and "str" is typed: there a common
+   word's places are all read, because no box around the map holds any. Its time goes into
+   `timings.txt` and is held to nothing.
 
 The search files are those of the pipeline's test build `2026-12-15-europe-test`; when the search
 file's format changes, build them again there and pin the new files in `regions_fixture.py`.
