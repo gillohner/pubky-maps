@@ -96,7 +96,8 @@ internal fun pinnedTileIds(
  * The tile ids [CategoryPins] gives no mark: the places search pins already ([pinnedTileIds]), the
  * Pubky places drawn highlighted ([highlights]) and the saved places [SavedPins] draws under the
  * marks ([saved]), which keep their own look and open their own page: a mark over a saved place
- * would hide its bookmark badge and open it as a search result.
+ * would hide its bookmark badge and open it as a search result. With no results, the tile ids
+ * [OutdoorPins] gives no badge, for the same reason.
  */
 internal fun categoryUnmarkedIds(
     results: List<SearchResult>,
@@ -112,13 +113,14 @@ internal fun categoryUnmarkedIds(
 /**
  * Whether a tap the map's layers did not take reads the base map's layer [id] (of the source layer
  * [sourceLayer]) for a point of interest to open: those of [PoiSourceLayers], but not the marks of a
- * category search, which take their own taps (they pick a result); a tap beside a mark must not open
- * a place the base map may not even draw there.
+ * category search nor of Outdoor essentials, which take their own taps (they pick a result, or open
+ * the place named by its kind); a tap beside a mark must not open a place the base map may not even
+ * draw there.
  */
 internal fun isTappablePoiLayer(
     id: String,
     sourceLayer: String?,
-): Boolean = sourceLayer in PoiSourceLayers && !id.startsWith(CATEGORY_LAYER_PREFIX)
+): Boolean = sourceLayer in PoiSourceLayers && !id.startsWith(CATEGORY_LAYER_PREFIX) && !id.startsWith(OUTDOOR_LAYER_PREFIX)
 
 /**
  * The search result of a base map point of interest a category mark stands for: the place its tap

@@ -78,6 +78,7 @@ fun poiDensityEdits(layers: List<PoiLayerSpec>): List<PoiLayerEdit> =
         .filter { layer ->
             val filter = layer.filter
             layer.type == "symbol" &&
+                !isAppLayer(layer.id) &&
                 layer.sourceLayer == OMT_POI_LAYER &&
                 (layer.minZoom ?: 0.0) >= POI_TOP_FROM_ZOOM &&
                 filter is JsonArray &&
@@ -93,6 +94,13 @@ fun poiDensityEdits(layers: List<PoiLayerSpec>): List<PoiLayerEdit> =
                 }
             PoiLayerEdit(layer.id, POI_TOP_FROM_ZOOM, densityFilter(layer.filter!!, layer.minZoom!!), layout)
         }
+
+/**
+ * Whether [id] is a layer the app draws on the base map's points of interest (Pubky highlights,
+ * Outdoor essentials, a category search's marks): the edits are for the style's own layers, and
+ * one of them would hide the unnamed water taps of Outdoor essentials until 17.
+ */
+private fun isAppLayer(id: String): Boolean = id.startsWith(APP_LAYER_PREFIX) || id.startsWith(CATEGORY_LAYER_PREFIX)
 
 /** A point's rank; one without (no OpenMapTiles point has none) after every ranked one. */
 internal val poiRank: JsonElement = expr("coalesce", expr("get", "rank"), 1000)
@@ -223,6 +231,7 @@ fun shortbreadPoiEdits(layers: List<PoiLayerSpec>): List<PoiLayerEdit> =
         .filter { layer ->
             val filter = layer.filter
             layer.type == "symbol" &&
+                !isAppLayer(layer.id) &&
                 layer.sourceLayer == SHORTBREAD_POI_LAYER &&
                 (layer.minZoom ?: 0.0) <= POI_NAMED_FROM_ZOOM &&
                 filter is JsonArray &&

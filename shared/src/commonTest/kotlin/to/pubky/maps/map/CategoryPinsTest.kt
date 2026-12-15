@@ -116,6 +116,8 @@ class CategoryPinsTest {
         assertTrue(isTappablePoiLayer("poi_r1", "poi"))
         assertTrue(isTappablePoiLayer("pois", "pois"))
         assertFalse(isTappablePoiLayer("${CATEGORY_LAYER_PREFIX}0", "poi"))
+        // The Outdoor essentials badges open their own place, named by its kind.
+        assertFalse(isTappablePoiLayer("${OUTDOOR_LAYER_PREFIX}0-toilets", "poi"))
         assertFalse(isTappablePoiLayer("${CATEGORY_LAYER_PREFIX}1", "pois"))
         assertFalse(isTappablePoiLayer("road_label", "transportation_name"))
         assertFalse(isTappablePoiLayer("background", null))

@@ -226,8 +226,8 @@ sheet:
 3. **Map details**: one toggle per layer, four to a row on a phone (fewer at a large font).
    **Pubky places** and **Bookmarks** are on until you turn them off; **Street view**,
    **Transit** (railways, trams, subways and stations), **Cycling** (signed cycle routes),
-   **Hiking** (signed hiking trails) and **Bitcoin** (places that take bitcoin) are off until you
-   turn them on.
+   **Hiking** (signed hiking trails), **Bitcoin** (places that take bitcoin) and **Outdoor
+   essentials** (drinking water, toilets, shelters and picnic sites) are off until you turn them on.
 
 | Layer | Drawn | Source (server list) |
 | --- | --- | --- |
@@ -237,23 +237,13 @@ sheet:
 | Street view | [Street view](street-level-photos.md#map-layer): blue coverage, a tap opens street view | Street-level photos (Panoramax) |
 | Transit | Tiles at 90 % opacity, to zoom 18 | Transit layer: OpenRailwayMap |
 | Cycling, Hiking | Tiles at 90 % opacity, to zoom 18 | Cycling layer, Hiking layer: Waymarked Trails |
-| Bitcoin | An amber badge with the Bitcoin sign on each place; amber dots where they crowd, until zoom 14 | Bitcoin layer: BTC Map |
+| Bitcoin | Amber badges, dots where they crowd ([below](#bitcoin)) | Bitcoin layer: BTC Map |
+| Outdoor essentials | Blue badges from zoom 15 ([below](#outdoor-essentials)) | The base map's own tiles: no server of its own |
 
 - The choice is kept in the settings, and the map opens with it the next time.
 - Each layer is drawn from the first server of its list that serves a tile ([Settings and
   servers](settings-and-servers.md)). Its credit shows in **Map data** while it is drawn. A layer
   that is off asks nothing. Pubky places off also stops asking Pinakes for the places in view.
-- **Bitcoin** shows the places that [BTC Map](https://btcmap.org) lists as taking bitcoin (the
-  OpenStreetMap places tagged for it, some 30,000 worldwide). The first time you turn it on, the
-  app fetches the whole list (about 4 MB) and keeps it on the phone; after that it asks only for
-  what changed (some 20 kB a day). It checks whether the list is a day old when the map shows the
-  layer: when you turn it on, open the map, change its servers or the connection comes back (also
-  after a try that failed). Without a connection and with no list on the phone yet, the Layers
-  panel says "The Bitcoin layer needs a connection once to get its places." The request names no
-  place or area, so the server never learns where you look. The map draws from the phone, so the
-  layer works in Offline mode and without a connection once the list is in. A tap on a badge opens
-  the place's page; a tap on a dot zooms in. The list on the phone is kept when you turn the layer
-  off.
 - When no server of a layer's list answers, one line under the toggles names every such layer
   ("Can't reach the terrain map and the hiking layer") with **Try again**, and the map's notice
   says "Can't reach map layers" (street-level photos keep their own "Can't reach street-level
@@ -263,8 +253,8 @@ sheet:
 - In Offline mode or without a connection, what needs a connection (Terrain, Satellite,
   Street view, Transit, Cycling, Hiking) is greyed out, asks nothing and is not drawn, and
   one line says why: "Greyed-out layers need a connection." The choice stays, and the map draws it
-  again with the connection. Pubky places (of your regions and areas), Bookmarks and Bitcoin (the
-  list on the phone) stay.
+  again with the connection. Pubky places (of your regions and areas), Bookmarks, Bitcoin (the
+  list on the phone) and Outdoor essentials (in your regions and areas) stay.
 - The Layers button is tinted while the map draws differently from how it starts (another map
   type, or a layer that is off by default switched on, once its tiles are on the map: not while its
   servers are asked or when none answered). TalkBack reads that state:
@@ -276,6 +266,47 @@ sheet:
   "Map type" and "Map details" as headings, a greyed-out layer with its choice and why ("On, needs a
   connection"), and the
   line of layers it cannot reach as it appears.
+
+### Bitcoin
+
+Turn on **Bitcoin** to see the places that [BTC Map](https://btcmap.org) lists as taking bitcoin
+(the OpenStreetMap places tagged for it, some 30,000 worldwide): an amber badge with the Bitcoin
+sign on each place, amber dots where they crowd, until zoom 14.
+
+- The first time you turn it on, the app fetches the whole list (about 4 MB) and keeps it on the
+  phone; after that it asks only for what changed (some 20 kB a day). It checks whether the list is
+  a day old when the map shows the layer: when you turn it on, open the map, change its servers or
+  the connection comes back (also after a try that failed).
+- Without a connection and with no list on the phone yet, the Layers panel says "The Bitcoin layer
+  needs a connection once to get its places."
+- The request names no place or area, so the server never learns where you look.
+- The map draws from the phone, so the layer works in Offline mode and without a connection once
+  the list is in.
+- A tap on a badge opens the place's page; a tap on a dot zooms in.
+- The list on the phone is kept when you turn the layer off.
+
+### Outdoor essentials
+
+Turn on **Outdoor essentials** to see where you can drink, find a toilet, wait out the rain or
+have a picnic. From zoom 15 each place gets a small blue badge with its sign:
+
+| Badge | Marks | In the tiles |
+| --- | --- | --- |
+| Water drop | Drinking water | `subclass=drinking_water` (OpenMapTiles), `amenity=drinking_water` (Shortbread) |
+| WC | Toilets | `toilets`, `amenity=toilets` |
+| Roof | Shelter | `shelter`, `amenity=shelter` |
+| Parasol and seats | Picnic site | `picnic_site`, `tourism=picnic_site` |
+
+- The places come from the base map's own tiles (OpenStreetMap data), so the layer asks no server,
+  tells none where you look, and draws in Offline mode wherever a region or area is on the phone.
+- The base map itself shows these places, nearly all without a name, only from zoom 17.
+- Where they crowd, the badges give way to each other: drinking water first, then toilets, shelters
+  and picnic sites.
+  Street and place names come first: a badge in their way is left out until you zoom in. A badge
+  hides the base map's icons under it, except the VersaTiles maps' stop icons. Pubky places and
+  Bookmarks keep their own badge, over it.
+- Tapping a badge opens the place's page, named by its kind ("Drinking water") when it has no name.
+- Benches are not marked: the OpenMapTiles tiles (the default style and every region) hold none.
 
 ## Credits and Map data
 

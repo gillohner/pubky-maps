@@ -234,7 +234,9 @@ checked.
 Against recorded Photon and Pinakes answers served on the runner: the merged result, the debounce,
 the fallback to the next server, the User-Agent, typed coordinates (no request), recent searches,
 the view's box (a list with no result in view has no "Elsewhere" title), "Search this area", and a kind of place: its badges on the map
-and in the list, a badge and a row each opening their place, crowded badges giving way.
+and in the list, a badge and a row each opening their place, crowded badges giving way. Then
+Outdoor essentials, turned on in Map layers over Zürich's old town at zoom 16: its blue badges drawn
+from the base map's tiles (`png_spots.py`) and a badge's tap opening a place named by its kind.
 
 ### Place page (`scripts/ci/emulator-place.sh`)
 

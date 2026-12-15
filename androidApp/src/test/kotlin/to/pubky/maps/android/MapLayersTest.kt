@@ -212,7 +212,7 @@ class MapLayersTest {
         openLayers()
         detail("Pubky places").assertIsOn()
         detail("Bookmarks").assertIsOn()
-        for (name in listOf("Street view", "Transit", "Cycling", "Hiking")) detail(name).assertIsOff()
+        for (name in listOf("Street view", "Transit", "Cycling", "Hiking", "Outdoor essentials")) detail(name).assertIsOff()
         detail("Hiking").performClick()
         detail("Hiking").assertIsOn()
         detail("Pubky places").performClick()
@@ -281,6 +281,8 @@ class MapLayersTest {
         detail("Bookmarks").assertIsEnabled()
         // And the places that take bitcoin, drawn from BTC Map's copy on the phone.
         detail("Bitcoin").assertIsEnabled().assertIsOn()
+        // And the water taps and toilets, drawn from the base map's tiles the regions hold.
+        detail("Outdoor essentials").assertIsEnabled().assertIsOff()
         captureScreenRoboImage("screenshots/map-layers-offline-greyed-phone-light.png")
         detail("Hiking").performClick()
         assertEquals(emptyList<String>(), changes)

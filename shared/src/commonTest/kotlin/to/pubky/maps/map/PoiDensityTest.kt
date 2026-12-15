@@ -402,6 +402,33 @@ class PoiDensityTest {
         assertTrue(shortbreadPoiEdits(listOf(shop.copy(type = "circle"))).isEmpty())
     }
 
+    @Test
+    fun theAppsOwnLayersOnThePointsOfInterestAreNotEdited() {
+        // Outdoor essentials on a VersaTiles style: edited, its unnamed water taps would wait for 17.
+        val outdoor =
+            PoiLayerSpec(
+                id = "${OUTDOOR_LAYER_PREFIX}0-drinkingwater",
+                type = "symbol",
+                sourceLayer = "pois",
+                minZoom = OUTDOOR_MIN_ZOOM,
+                filter = outdoorFilterOf(OutdoorKind.DrinkingWater, "pois", emptyList()),
+                iconSize = null,
+            )
+        assertTrue(shortbreadPoiEdits(listOf(outdoor)).isEmpty())
+        assertEquals(listOf("poi-shop"), shortbreadPoiEdits(listOf(outdoor, colorful.first { it.id == "poi-shop" })).map { it.id })
+        // A category search's marks, and a layer of the app that asks for the rank on OpenMapTiles.
+        val marks = outdoor.copy(id = "${CATEGORY_LAYER_PREFIX}0")
+        assertTrue(shortbreadPoiEdits(listOf(marks)).isEmpty())
+        val ranked =
+            outdoor.copy(
+                id = "${APP_LAYER_PREFIX}outdoor-0-toilets",
+                sourceLayer = "poi",
+                filter = Json.parseToJsonElement("""["all",["==",["get","subclass"],"toilets"],["<",["get","rank"],20]]"""),
+            )
+        assertTrue(poiDensityEdits(listOf(ranked)).isEmpty())
+        assertEquals(1, poiDensityEdits(listOf(ranked.copy(id = "poi_r1"))).size)
+    }
+
     /** The same as Liberty's own layers draw it. */
     private fun firstZoomBefore(feature: Map<String, JsonElement>): Int? =
         (14..22).firstOrNull { zoom ->
