@@ -104,7 +104,7 @@ wait_ready() {
     local deadline=$((SECONDS + $2)) dump
     while ((SECONDS < deadline)); do
         dump=$(dump_ui "$1") || exit 1
-        if grep -q 'content-desc="More for Fixture Town"' "$dump"; then return 0; fi
+        if grep -q 'content-desc="More for Fixture Town"' "$dump" && ! grep -q 'text="Stopped at ' "$dump"; then return 0; fi
         sleep 3
     done
     return 1

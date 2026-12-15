@@ -538,8 +538,10 @@ Baseline on CI's emulator (API 35, software GPU), three runs of one commit befor
 | `notices` | A search no server answers on the map ("Search is offline"), then leaving search; twice | 7 | 113.5 / 200.5 / 265.4 | 39.3 / 56.1 |
 
 `settingsLists`' first baseline (28.9 / 130.0 / 231.2, spread 7.6 / 78.8) predated the region list
-on Offline maps. Slice 6 recorded it again from three runs of main whose Settings and Offline maps
-code is the same, after the region list came (573 frames); it stands for the page before slice 6.
+on Offline maps. Slice 6 recorded it again, not from one commit but from three runs of three main
+commits whose Settings and Offline maps code is the same, after the region list came (573 frames);
+it stands for the page before slice 6. Its P99 spread is now steady (under 15 %), so P99 is gated;
+its P90 limit rose with the page's new content (130.0 to 146.8 ms before the 30 %).
 
 Each slice's description also gives the tap-target counts of [Today, measured](#today-measured) for
 the screens it changes, counted by a test, with the before and after screenshots.

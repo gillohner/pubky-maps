@@ -16,7 +16,7 @@ and a row without an end opens a dialog (its line shows the current choice) or o
 | Map | Zoom buttons | Zoom in and out buttons on the map, off by default (a switch) | [Map](#map) |
 | Map | Offline maps | Download and manage regions and custom areas | [Offline maps](offline.md) |
 | Map | Open in other apps | Choose which apps the Open in menu lists | [Open in other apps](#open-in-other-apps) |
-| Map | Map data | Opens the map's own **Map data** sheet over Settings, with the credits of every server list and **Report a map error** | [Map](map.md#controls), [Data sources](../data-sources.md) |
+| Map | Map data | Opens the map's own **Map data** sheet over Settings, with the credits of every server list and **Report a map error**; Back closes it, and TalkBack reaches only the sheet while it is open | [Map](map.md#controls), [Data sources](../data-sources.md) |
 | Privacy | What is stored online | Choose where Bookmarks, Collections and photo locations go | [Privacy](privacy.md#what-is-stored-online) |
 | Privacy | Clear search history | Delete recent searches (asks first). With none, the row only says so | [Search](search.md#recent-searches) |
 | Privacy | Notes waiting | Map notes not sent yet (shown only while some wait) | [Report a map problem](map-notes.md#notes-waiting-in-settings) |
@@ -107,7 +107,7 @@ places say Pinakes is unreachable, and an opened link shows what its text holds.
 added again is asked again.
 
 Servers of the other lists are added as typed. Servers run by Synonym are marked: on Server lists a
-service that uses one has a Synonym badge at the end of its title's line (under the title when both
+service that uses one has a Synonym badge right after its title (under the title when both
 do not fit on one line), and on a list page the server has the badge under its address.
 
 ### How each list is used

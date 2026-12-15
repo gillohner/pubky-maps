@@ -284,8 +284,9 @@ what it has fetched so far.
   on its row opens its menu.
 - **Cancel download** drops a first download without asking. **Delete** asks first; an update is
   deleted, not cancelled, as it would take the area with it.
-- With TalkBack a row says its name, its state ("Downloading", "On this phone") and its line, and
-  the ring its action with the area's name ("Pause the download of Bern").
+- With TalkBack a row says its name, its state with the share the ring shows ("Downloading, 42 %",
+  "Paused at 64 %", "On this phone") and its line, and the ring's button its action with the area's
+  name ("Pause the download of Bern"). A region's row says its ring's share too.
 
 ### Keeping areas up to date
 
