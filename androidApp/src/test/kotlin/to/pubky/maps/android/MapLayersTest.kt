@@ -260,7 +260,7 @@ class MapLayersTest {
     @Test
     fun inOfflineModeWhatNeedsAConnectionIsGreyedOutWithOneLineWhy() {
         type = MapType.Terrain
-        details = details + MapDetail.Hiking
+        details = details + MapDetail.Hiking + MapDetail.Bitcoin
         show()
         openLayers()
         compose.onNodeWithText("Greyed-out layers need a connection.").assertDoesNotExist()
@@ -277,6 +277,8 @@ class MapLayersTest {
         // What the phone holds stays: the Pubky places of the regions, the bookmarks.
         detail("Pubky places").assertIsEnabled()
         detail("Bookmarks").assertIsEnabled()
+        // And the places that take bitcoin, drawn from BTC Map's copy on the phone.
+        detail("Bitcoin").assertIsEnabled().assertIsOn()
         captureScreenRoboImage("screenshots/map-layers-offline-greyed-phone-light.png")
         detail("Hiking").performClick()
         assertEquals(emptyList<String>(), changes)

@@ -204,9 +204,12 @@ class TileLayers(
     }
 }
 
-/** The lists whose layers [TileLayers] runs: street-level photos have their own ([to.pubky.maps.place.StreetPhotoLayer]). */
+/**
+ * The lists whose layers [TileLayers] runs: street-level photos have their own
+ * ([to.pubky.maps.place.StreetPhotoLayer]), and so has Bitcoin ([to.pubky.maps.place.BitcoinLayer]).
+ */
 val TILE_LAYER_SERVICES: List<Service> =
-    (MapType.entries.mapNotNull { it.service } + MapDetail.entries.mapNotNull { it.service }).filter { it != Service.Panoramax }
+    (MapType.entries.mapNotNull { it.service } + MapDetail.entries.mapNotNull { it.service }).filter { it.isTileTemplate }
 
 /** The tile lists the map asks now: the map type's and the overlays' that are shown. */
 fun MapLayerChoice.tileServices(): Set<Service> =
@@ -215,27 +218,38 @@ fun MapLayerChoice.tileServices(): Set<Service> =
 /**
  * The lists of the layers shown whose tiles are not on the map, which the Layers button does not
  * count ([MapLayerChoice.notDrawn]): a tile list until it is [TileLayerState.Shown] (asked, or no
- * server answered), and Panoramax while street-level photos are on without tiles ([streetPhotosDrawn]).
+ * server answered), Panoramax while street-level photos are on without tiles ([streetPhotosDrawn]), and
+ * BTC Map while Bitcoin is on with no places on the map ([bitcoinDrawn]).
  */
 fun notDrawnLists(
     choice: MapLayerChoice,
     tileStates: Map<Service, TileLayerState>,
     streetPhotosDrawn: Boolean,
+    bitcoinDrawn: Boolean = false,
 ): Set<Service> =
     choice.tileServices().filter { tileStates[it] !is TileLayerState.Shown }.toSet() +
-        listOfNotNull(Service.Panoramax.takeIf { MapDetail.StreetPhotos in choice.shownDetails && !streetPhotosDrawn })
+        listOfNotNull(
+            Service.Panoramax.takeIf { MapDetail.StreetPhotos in choice.shownDetails && !streetPhotosDrawn },
+            Service.BtcMap.takeIf { MapDetail.Bitcoin in choice.shownDetails && !bitcoinDrawn },
+        )
 
 /** The names of the layers shown whose servers did not answer, in the panel's order, for its one line. */
 fun unreachableLayers(
     choice: MapLayerChoice,
     streetPhotosUnreachable: Boolean,
     tileStates: Map<Service, TileLayerState>,
+    /** Bitcoin is on, the phone has none of its places, and no BTC Map server answered. */
+    bitcoinUnreachable: Boolean = false,
 ): List<String> {
     fun unreachable(service: Service?) = service != null && tileStates[service] == TileLayerState.Unreachable
     val type = choice.shownType.takeIf { unreachable(it.service) }?.let { "the ${it.title.lowercase()} map" }
     val details =
         choice.shownDetails.filter { detail ->
-            if (detail == MapDetail.StreetPhotos) streetPhotosUnreachable else unreachable(detail.service)
+            when (detail) {
+                MapDetail.StreetPhotos -> streetPhotosUnreachable
+                MapDetail.Bitcoin -> bitcoinUnreachable
+                else -> unreachable(detail.service)
+            }
         }
     return listOfNotNull(type) + details.map { it.reachName }
 }
@@ -245,5 +259,6 @@ internal val MapDetail.reachName: String
     get() =
         when (this) {
             MapDetail.StreetPhotos -> "street-level photos"
+            MapDetail.Bitcoin -> "the Bitcoin layer"
             else -> "the ${title.lowercase()} layer"
         }

@@ -351,6 +351,7 @@ internal val MapDetail.look: DetailLook
             MapDetail.Transit -> DetailLook(AppIcons.Train, MapColors.TransitLayer)
             MapDetail.Cycling -> DetailLook(AppIcons.Bike, MapColors.CyclingLayer)
             MapDetail.Hiking -> DetailLook(AppIcons.Hiking, MapColors.HikingLayer)
+            MapDetail.Bitcoin -> DetailLook(AppIcons.Bitcoin, MapColors.Bitcoin)
         }
 
 /**

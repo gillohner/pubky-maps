@@ -253,4 +253,24 @@ class TileLayersTest {
         )
         assertEquals("Can't reach street-level photos", cantReachLine(listOf("street-level photos")))
     }
+
+    @Test
+    fun bitcoinIsDrawnFromThePhoneNotAskedAsTiles() {
+        // Its list is BTC Map's places API, never a tile address the tile layers would ask.
+        assertEquals(false, Service.BtcMap in TILE_LAYER_SERVICES)
+        // Offline mode or no connection: the places on the phone are still drawn.
+        val offline = MapLayerChoice(MapType.Default, setOf(MapDetail.Bitcoin), usable = false)
+        assertEquals(listOf(MapDetail.Bitcoin), offline.shownDetails)
+        assertEquals(emptySet(), offline.tileServices())
+        // The button counts it once its places are on the map.
+        assertEquals(setOf(Service.BtcMap), notDrawnLists(offline, emptyMap(), streetPhotosDrawn = false, bitcoinDrawn = false))
+        val drawn = notDrawnLists(offline, emptyMap(), streetPhotosDrawn = false, bitcoinDrawn = true)
+        assertEquals("Bitcoin on", offline.copy(notDrawn = drawn).changedFromDefault)
+        assertEquals(null, offline.copy(notDrawn = setOf(Service.BtcMap)).changedFromDefault)
+        assertEquals(
+            "Can't reach the Bitcoin layer",
+            cantReachLine(unreachableLayers(offline, streetPhotosUnreachable = false, tileStates = emptyMap(), bitcoinUnreachable = true)),
+        )
+        assertEquals(emptyList(), unreachableLayers(offline, streetPhotosUnreachable = false, tileStates = emptyMap()))
+    }
 }

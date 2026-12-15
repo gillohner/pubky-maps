@@ -26,6 +26,7 @@ internal val Service.title: String
             Service.Transit -> "Transit layer"
             Service.Cycling -> "Cycling layer"
             Service.Hiking -> "Hiking layer"
+            Service.BtcMap -> "Bitcoin layer"
             Service.PkarrRelay -> "Finding homeservers"
             Service.AuthRelay -> "Sign-in relay"
             Service.Passport -> "Pubky Passport"
@@ -103,6 +104,11 @@ internal val Service.description: String
             Service.Hiking -> {
                 "Tiles of signed hiking trails, while the Hiking layer is on. " +
                     "Each address has {z}, {x} and {y} in it. They learn which part of the map you look at."
+            }
+
+            Service.BtcMap -> {
+                "BTC Map servers: the places that take bitcoin, while the Bitcoin layer is on. The whole list (about 1 MB) " +
+                    "comes once and is brought up to date when a day old, so they never learn which part of the map you look at."
             }
 
             Service.Departures -> {

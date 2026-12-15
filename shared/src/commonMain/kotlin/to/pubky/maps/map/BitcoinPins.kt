@@ -1,0 +1,138 @@
+package to.pubky.maps.map
+
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.vector.PathParser
+import androidx.compose.ui.graphics.vector.rememberVectorPainter
+import androidx.compose.ui.unit.DpSize
+import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.JsonObject
+import org.maplibre.compose.expressions.dsl.asNumber
+import org.maplibre.compose.expressions.dsl.const
+import org.maplibre.compose.expressions.dsl.feature
+import org.maplibre.compose.expressions.dsl.image
+import org.maplibre.compose.expressions.dsl.not
+import org.maplibre.compose.expressions.dsl.step
+import org.maplibre.compose.interaction.ClickResult
+import org.maplibre.compose.layers.CircleLayer
+import org.maplibre.compose.layers.SymbolLayer
+import org.maplibre.compose.sources.GeoJsonData
+import org.maplibre.compose.sources.rememberGeoJsonSource
+import org.maplibre.spatialk.geojson.Feature
+import org.maplibre.spatialk.geojson.FeatureCollection
+import org.maplibre.spatialk.geojson.Point
+import org.maplibre.spatialk.geojson.Position
+import to.pubky.maps.place.BitcoinPlace
+import to.pubky.maps.ui.BITCOIN_SIGN
+import to.pubky.maps.ui.MapColors
+
+private val BitcoinPinSize = DpSize(20.dp, 20.dp)
+
+private const val CIRCLE = "M12 1a11 11 0 1 0 0 22a11 11 0 1 0 0-22z"
+private const val GLYPH_SCALE = 0.6f
+
+/** The map's points of [places] that have a place page, each with its place's number (for [bitcoinPlaceOfPin]). */
+internal fun bitcoinPinFeatures(places: List<BitcoinPlace>): FeatureCollection<Point, JsonObject> =
+    FeatureCollection(
+        places.filter { it.osmId != null }.map { place ->
+            Feature(
+                geometry = Point(Position(longitude = place.lon, latitude = place.lat)),
+                properties = JsonObject(mapOf(tapKeyProperty(place.id.toString()))),
+            )
+        },
+    )
+
+/** The place of [places] whose badge a tap hit, by the [properties] of the points the tap hit ([bitcoinPinFeatures]). */
+internal fun bitcoinPlaceOfPin(
+    properties: List<JsonObject?>,
+    places: List<BitcoinPlace>,
+): BitcoinPlace? = tappedItem(properties, places) { it.id.toString() }
+
+/**
+ * The Bitcoin layer: an amber badge with the Bitcoin sign on each place that takes bitcoin, as BTC
+ * Map draws them, clustered by MapLibre (radius 50 px, up to zoom 14) into amber dots where they
+ * crowd, so the whole world's places stay readable at any zoom. Like the bookmarks' badges they carry
+ * no text and never push the map's labels away. Tapping a badge opens the place; tapping a cluster
+ * zooms in on it ([onCluster] gets its position).
+ */
+@Composable
+internal fun BitcoinPins(
+    places: List<BitcoinPlace>,
+    onSelect: (BitcoinPlace) -> Unit,
+    onCluster: (Position) -> Unit,
+) {
+    // Some 30,000 points: made off the main thread, and the map draws nothing of the layer until then.
+    val features by produceState<FeatureCollection<Point, JsonObject>?>(null, places) {
+        value = withContext(Dispatchers.Default) { bitcoinPinFeatures(places) }
+    }
+    val shown = features ?: return
+    val source =
+        rememberGeoJsonSource(GeoJsonData.Features(shown)) {
+            cluster = true
+            clusterRadius = 50
+            clusterMaxZoom = 14
+        }
+    val painter = rememberVectorPainter(remember { bitcoinPinIcon() })
+    CircleLayer(
+        id = "bitcoin-place-clusters",
+        source = source,
+        filter = feature.has("point_count"),
+        radius = step(feature["point_count"].asNumber(), const(10.dp), 10 to const(13.dp), 100 to const(16.dp)),
+        color = const(MapColors.Bitcoin),
+        opacity = const(0.85f),
+        strokeColor = const(Color.White),
+        strokeWidth = const(2.dp),
+        onClick = { clicked ->
+            val point = clicked.firstOrNull()?.geometry as? Point
+            if (point != null) {
+                onCluster(point.coordinates)
+                ClickResult.Consume
+            } else {
+                ClickResult.Pass
+            }
+        },
+    )
+    SymbolLayer(
+        id = "bitcoin-places",
+        source = source,
+        filter = !feature.has("point_count"),
+        iconImage = image(painter, BitcoinPinSize),
+        iconAllowOverlap = const(true),
+        // The map's own labels (the place's name among them) are placed as if the badges were not there.
+        iconIgnorePlacement = const(true),
+        onClick = { clicked ->
+            val place = bitcoinPlaceOfPin(clicked.map { it.properties }, places)
+            if (place != null) {
+                onSelect(place)
+                ClickResult.Consume
+            } else {
+                ClickResult.Pass
+            }
+        },
+    )
+}
+
+private fun bitcoinPinIcon(): ImageVector =
+    ImageVector
+        .Builder(name = "BitcoinPin", defaultWidth = 20.dp, defaultHeight = 20.dp, viewportWidth = 24f, viewportHeight = 24f)
+        .addPath(
+            PathParser().parsePathString(CIRCLE).toNodes(),
+            fill = SolidColor(MapColors.Bitcoin),
+            stroke = SolidColor(Color.White),
+            strokeLineWidth = 2f,
+        ).addGroup(
+            // The glyph is drawn on Material Symbols' 960 grid, whose y runs from -960 to 0.
+            scaleX = GLYPH_SCALE * 24f / 960f,
+            scaleY = GLYPH_SCALE * 24f / 960f,
+            translationX = 12f - 12f * GLYPH_SCALE,
+            translationY = 12f - 12f * GLYPH_SCALE + 24f * GLYPH_SCALE,
+        ).addPath(PathParser().parsePathString(BITCOIN_SIGN).toNodes(), fill = SolidColor(Color.White))
+        .clearGroup()
+        .build()

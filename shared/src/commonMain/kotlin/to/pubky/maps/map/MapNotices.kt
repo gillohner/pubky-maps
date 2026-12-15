@@ -228,7 +228,8 @@ fun partsOnTheChip(
 ): Set<ServicePart> = missing.filterTo(mutableSetOf()) { it in ChipParts && !(it == ServicePart.Pinakes && resultsSayPubkyPlaces) }
 
 // The map layers too: a layer the user chose stays chosen after the Layers panel closed.
-private val ChipParts = setOf(ServicePart.Homeserver, ServicePart.Pinakes, ServicePart.StreetPhotos, ServicePart.MapLayers)
+private val ChipParts =
+    setOf(ServicePart.Homeserver, ServicePart.Pinakes, ServicePart.StreetPhotos, ServicePart.MapLayers, ServicePart.Bitcoin)
 
 /** The chip's text for [parts]: one part's own, else one line for all (a tap lists them). */
 fun missingChipText(parts: Set<ServicePart>): String = parts.singleOrNull()?.missingText ?: SOME_SERVICES

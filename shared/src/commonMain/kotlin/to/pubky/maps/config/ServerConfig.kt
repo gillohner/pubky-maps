@@ -59,6 +59,12 @@ enum class Service(
     Transit("transit"),
     Cycling("cycling"),
     Hiking("hiking"),
+
+    /**
+     * BTC Map's places API, for the Bitcoin layer: the whole set of places that take bitcoin, kept on
+     * the phone, then what changed since, never asked for an area.
+     */
+    BtcMap("btcmap"),
     Departures("departures"),
     PkarrRelay("pkarr_relay"),
     AuthRelay("auth_relay"),

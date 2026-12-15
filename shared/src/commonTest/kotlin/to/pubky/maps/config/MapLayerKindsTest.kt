@@ -73,7 +73,7 @@ class MapLayerKindsTest {
         assertEquals(MapDetail.entries, all.shownDetails)
         val offline = all.copy(usable = false)
         assertEquals(MapType.Default, offline.shownType)
-        assertEquals(listOf(MapDetail.PubkyPlaces, MapDetail.Bookmarks), offline.shownDetails)
+        assertEquals(listOf(MapDetail.PubkyPlaces, MapDetail.Bookmarks, MapDetail.Bitcoin), offline.shownDetails)
         assertTrue(offline.available(MapType.Default))
         assertFalse(offline.available(MapType.Terrain))
         assertFalse(offline.available(MapDetail.StreetPhotos))
@@ -113,9 +113,12 @@ class MapLayerKindsTest {
         // Terrain has a fallback; the satellite list holds only the CC BY 4.0 year of EOX's mosaic.
         assertEquals(2, ServerDefaults.lists[Service.Terrain].size)
         assertTrue("s2cloudless_3857" in ServerDefaults.lists[Service.Satellite].single().url)
-        // Each layer that needs a server names its list.
+        // Each layer that needs a server names its list; Bitcoin names its list but draws from the phone.
         for (type in MapType.entries) assertEquals(type != MapType.Default, type.service != null)
-        for (detail in MapDetail.entries) assertEquals(detail.needsConnection, detail.service != null, "$detail")
+        for (detail in MapDetail.entries - MapDetail.Bitcoin) assertEquals(detail.needsConnection, detail.service != null, "$detail")
+        assertEquals(Service.BtcMap, MapDetail.Bitcoin.service)
+        assertFalse(MapDetail.Bitcoin.needsConnection)
+        assertFalse(Service.BtcMap.isTileTemplate)
     }
 
     @Test

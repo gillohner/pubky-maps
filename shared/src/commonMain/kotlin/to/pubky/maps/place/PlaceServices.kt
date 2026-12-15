@@ -35,6 +35,8 @@ class PlaceServices(
     /** The Layers panel's tile layers (Terrain, Satellite, the overlays), each from the first server of its list that answers. */
     val tileLayers: to.pubky.maps.map.TileLayers? = null,
     val departures: DeparturesController? = null,
+    /** The Layers panel's Bitcoin layer, from BTC Map's places kept on the phone. */
+    val bitcoin: BitcoinLayer? = null,
     /** Typed posts (experimental) of the open place and the app index; they ask nothing while their switch is off. */
     val typed: to.pubky.maps.typed.TypedServices? = null,
 )

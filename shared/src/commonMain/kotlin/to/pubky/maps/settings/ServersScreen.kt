@@ -13,7 +13,7 @@ import to.pubky.maps.ui.SectionHeader
 internal val serviceGroups =
     listOf(
         "Map" to listOf(Service.MapStyleLight, Service.MapStyleDark, Service.Regions),
-        "Map layers" to listOf(Service.Terrain, Service.Satellite, Service.Transit, Service.Cycling, Service.Hiking),
+        "Map layers" to listOf(Service.Terrain, Service.Satellite, Service.Transit, Service.Cycling, Service.Hiking, Service.BtcMap),
         "Search and places" to listOf(Service.Photon, Service.Pinakes, Service.Overpass, Service.Panoramax),
         "Directions" to listOf(Service.Valhalla, Service.Departures),
         "OpenStreetMap" to listOf(Service.OsmApi),
