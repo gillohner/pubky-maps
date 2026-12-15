@@ -282,8 +282,15 @@ missing parts, Offline maps) ends with a chevron, and the update chip with **Ins
   that Pubky places do not answer, the chip leaves them out too.
 - The list of missing parts is a sheet like Layers: each part in its own words and **Try again**,
   which asks each part's servers again at once: your homeserver (as when the connection comes back),
-  the Pubky places of the view, and the street-level photos of the open place or of the map's layer.
-  A part that answers leaves the list; once none is left, the sheet closes.
+  the Pubky places of the view (further out than zoom 12, or before the map has rested anywhere, one
+  small area at the view's centre, drawn nowhere, only to hear whether Pinakes answers), and the
+  street-level photos of the open place or of the map's layer. While they are asked the button says
+  "Trying again…" (30 s at most). A part that answers leaves the list, and once none is left the
+  sheet closes; a part still missing after its answer leaves the line "Still no answer" under the
+  button.
+- A part that nothing on screen needs any more is taken back: closing the place whose street-level
+  photos failed, or turning the photo layer off, takes "Can't reach street-level photos" away, and
+  Try again takes back a part none of whose owners has anything to ask.
 - An answer to something you just did (a failed write, "Copied", location refused) is a snackbar at
   the bottom, over the sheet, not a chip.
 - A phone's results or place sheet raised over a chip covers it, and TalkBack skips it then. A short

@@ -217,6 +217,8 @@ fun MapRoute(
     missing: Set<ServicePart> = emptySet(),
     /** Asks the servers of every missing part again (the list of missing parts' Try again). */
     onTryAgain: () -> Unit = {},
+    /** The parts asked again that have not answered yet. */
+    retrying: Set<ServicePart> = emptySet(),
     linkedPlace: LinkedPlaceState = LinkedPlaceState(),
     onSharePlace: ((PlaceRef) -> Unit)? = null,
     /** Shares a file through the system share sheet (a found route's GPX); null where it cannot. */
@@ -1092,6 +1094,7 @@ fun MapRoute(
         updateReady = updateReady,
         missing = missing,
         onTryAgain = onTryAgain,
+        retrying = retrying,
         update = update,
         snackbarHostState = snackbarHostState,
         search = mapSearch,

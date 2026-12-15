@@ -152,8 +152,9 @@ class StreetPhotoLayer(
     init {
         // The map's Try again asks the list again while the layer is on and found no server.
         health?.whenTriedAgain(ServicePart.StreetPhotos) {
-            val servers = askedFor ?: return@whenTriedAgain
-            if (mutableState.value == StreetPhotoLayerState.Unreachable) show(servers)
+            val servers = askedFor?.takeIf { mutableState.value == StreetPhotoLayerState.Unreachable } ?: return@whenTriedAgain false
+            show(servers)
+            true
         }
     }
 

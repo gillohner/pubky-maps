@@ -21,6 +21,7 @@ import to.pubky.maps.place.PlaceData
 import to.pubky.maps.place.PlaceRef
 import to.pubky.maps.place.PlaceSource
 import to.pubky.maps.place.areaPlaces
+import to.pubky.maps.search.SourceAnswer
 import to.pubky.maps.search.TAG_LABELS_BY_VALUE
 import to.pubky.maps.search.categoryOf
 import to.pubky.maps.search.osmIdFromUrl
@@ -75,10 +76,18 @@ class MapPlacesLayer(
     private var lastView: Pair<GeoBox, Double>? = null
 
     init {
+        // The map's Try again: the last view's places again where the layer shows; further out than
+        // [MIN_ZOOM], or before the map has rested anywhere (Pinakes missing from a link's card), one
+        // page of a grid cell at the view's centre, drawn nowhere, only to hear whether Pinakes answers.
         health?.whenTriedAgain(ServicePart.Pinakes) {
-            val (view, zoom) = lastView ?: return@whenTriedAgain
-            asked = null
-            onCameraIdle(view, zoom)
+            val last = lastView
+            if (last != null && last.second >= MIN_ZOOM) {
+                asked = null
+                onCameraIdle(last.first, last.second)
+            } else {
+                askWhetherPinakesAnswers(last?.first)
+            }
+            true
         }
     }
 
@@ -88,6 +97,24 @@ class MapPlacesLayer(
         val at: Instant,
         val truncated: Boolean,
     )
+
+    private fun askWhetherPinakesAnswers(view: GeoBox?) {
+        val lon = view?.let { (it.west + it.east) / 2 } ?: 0.0
+        val lat = view?.let { (it.south + it.north) / 2 } ?: 0.0
+        val cell =
+            GeoBox(
+                west = lon,
+                south = lat,
+                east = minOf(lon + GRID_DEGREES, 180.0),
+                north = minOf(lat + GRID_DEGREES, 90.0),
+            ).snappedOutward(GRID_DEGREES)
+        scope.launch {
+            when (data.placesIn(cell, cursor = null)) {
+                is SourceAnswer.Answered -> health?.recovered(ServicePart.Pinakes)
+                SourceAnswer.Unreachable -> health?.failed(ServicePart.Pinakes)
+            }
+        }
+    }
 
     /** The camera stopped on [view] at [zoom]. */
     fun onCameraIdle(

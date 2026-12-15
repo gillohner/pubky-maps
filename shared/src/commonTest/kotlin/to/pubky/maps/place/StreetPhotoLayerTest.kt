@@ -213,11 +213,12 @@ class StreetPhotoLayerTest {
             assertEquals(2, asked)
             assertEquals(StreetPhotoLayerState.Shown(federationTiles), layer.state.value)
             assertEquals(emptySet(), health.missing.value)
-            // Drawn: another part's Try again asks nothing here.
+            // Drawn, the layer has nothing to ask: an outage no owner can ask is taken back.
             health.failed(ServicePart.StreetPhotos)
             health.tryAgain()
             runCurrent()
             assertEquals(2, asked)
+            assertEquals(emptySet(), health.missing.value)
         }
 
     @Test

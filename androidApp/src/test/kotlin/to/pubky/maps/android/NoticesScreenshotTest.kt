@@ -135,6 +135,33 @@ class NoticesScreenshotTest {
     @Config(qualifiers = PHONE_LIGHT)
     fun servicesListLargeFontPhoneLight() = servicesList("map-services-large-font-phone-light", fontScale = 2f)
 
+    /** The list after a Try again whose parts all failed again. */
+    private fun servicesStillMissing(
+        name: String,
+        fontScale: Float = 1f,
+    ) {
+        show(fontScale, missing = synonymBlocked)
+        compose.onNodeWithText("Some services can't be reached").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText("Try again").performClick()
+        compose.waitForIdle()
+        compose.mainClock.advanceTimeBy(1_000)
+        compose.onNodeWithText("Still no answer").assertExists()
+        captureScreenRoboImage("screenshots/$name.png")
+    }
+
+    @Test
+    @Config(qualifiers = PHONE_LIGHT)
+    fun servicesStillMissingPhoneLight() = servicesStillMissing("map-services-no-answer-phone-light")
+
+    @Test
+    @Config(qualifiers = PHONE_DARK)
+    fun servicesStillMissingPhoneDark() = servicesStillMissing("map-services-no-answer-phone-dark")
+
+    @Test
+    @Config(qualifiers = PHONE_LIGHT)
+    fun servicesStillMissingLargeFontPhoneLight() = servicesStillMissing("map-services-no-answer-large-font-phone-light", fontScale = 2f)
+
     private fun noMapWithoutConnection(
         name: String,
         fontScale: Float = 1f,

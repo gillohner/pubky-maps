@@ -17,6 +17,8 @@ import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isEnabled
@@ -44,6 +46,7 @@ import to.pubky.maps.map.MapRegionsUi
 import to.pubky.maps.map.MapScreen
 import to.pubky.maps.map.MapSearch
 import to.pubky.maps.map.NOTICE_CHIP_TAG
+import to.pubky.maps.map.STILL_NO_ANSWER
 import to.pubky.maps.map.UpdateNotice
 import to.pubky.maps.search.SearchActions
 import to.pubky.maps.search.SearchState
@@ -71,6 +74,10 @@ class NoticeChipTest {
     private var connected by mutableStateOf(true)
     private var regions by mutableStateOf<MapRegionsUi?>(null)
     private var offered by mutableStateOf(false)
+    private var retrying by mutableStateOf(emptySet<ServicePart>())
+
+    /** What Try again does: by default only counts; a test can have it mark the parts it asks. */
+    private var onTryAgain: () -> Unit = { tries++ }
     private var retries = 0
     private var tries = 0
     private var installs = 0
@@ -93,7 +100,8 @@ class NoticeChipTest {
                         onOpenSettings = {},
                         updateReady = offered,
                         missing = missing,
-                        onTryAgain = { tries++ },
+                        onTryAgain = { onTryAgain() },
+                        retrying = retrying,
                         update = if (offered) UpdateNotice(onInstall = { installs++ }, onDismiss = { offered = false }) else null,
                         search = MapSearch(SearchState(), recents = emptyList(), userLocation = null, actions = SearchActions()),
                         layers = MapLayersUi(streetPhotos = false, onStreetPhotosChange = {}),
@@ -231,6 +239,44 @@ class NoticeChipTest {
         change { missing = setOf(ServicePart.Search) }
         assertFalse(exists("Try again"))
         assertFalse(exists(SOME))
+    }
+
+    @Test
+    fun tryAgainSaysItAsksAndThenThatAPartIsStillMissing() {
+        missing = setOf(ServicePart.Homeserver, ServicePart.Pinakes)
+        onTryAgain = {
+            tries++
+            retrying = missing
+        }
+        show()
+        compose.onNodeWithText(SOME).performClick()
+        compose.onNodeWithText("Try again").performClick()
+        assertEquals(1, tries)
+        compose.onNodeWithText("Trying again…").assertIsDisplayed().assertIsNotEnabled()
+        assertFalse(exists(STILL_NO_ANSWER))
+        // Pubky places answer; the homeserver fails again.
+        change {
+            missing = setOf(ServicePart.Homeserver)
+            retrying = emptySet()
+        }
+        assertFalse(exists(PubkyPlaces))
+        compose
+            .onNodeWithText(STILL_NO_ANSWER)
+            .assertIsDisplayed()
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite))
+        compose.onNodeWithText("Try again").assertIsEnabled()
+    }
+
+    @Test
+    fun tryAgainThatBringsEveryPartBackClosesTheList() {
+        missing = setOf(ServicePart.Homeserver)
+        onTryAgain = { missing = emptySet() }
+        show()
+        compose.onNodeWithText(Homeserver).performClick()
+        compose.onNodeWithText("Try again").performClick()
+        compose.waitForIdle()
+        assertFalse(exists("Try again"))
+        assertFalse(exists(STILL_NO_ANSWER))
     }
 
     @Test

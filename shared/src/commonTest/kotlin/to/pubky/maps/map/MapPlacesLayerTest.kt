@@ -274,11 +274,6 @@ class MapPlacesLayerTest {
             val data = AreaData().apply { down = true }
             val health = ServiceHealth()
             val layer = MapPlacesLayer(data, this, TestClock(), health = health)
-            // Nothing seen yet: nothing to ask.
-            health.failed(ServicePart.Pinakes)
-            health.tryAgain()
-            advanceUntilIdle()
-            assertEquals(0, data.asked.size)
             layer.onCameraIdle(oldTown, zoom = 15.0)
             advanceUntilIdle()
             val askedBefore = data.asked.size
@@ -288,6 +283,49 @@ class MapPlacesLayerTest {
             assertEquals(askedBefore + 1, data.asked.size)
             assertEquals(emptySet<ServicePart>(), health.missing.value)
             assertEquals(11, layer.state.value.places.size)
+        }
+
+    @Test
+    fun theMapsTryAgainAsksWhetherPinakesAnswersFurtherOutThanTheLayer() =
+        runTest {
+            val data = AreaData().apply { down = true }
+            val health = ServiceHealth()
+            val layer = MapPlacesLayer(data, this, TestClock(), health = health)
+            layer.onCameraIdle(oldTown, zoom = 15.0)
+            advanceUntilIdle()
+            // Zoomed out to the country: the layer hides and asks nothing more.
+            layer.onCameraIdle(GeoBox(west = 5.9, south = 45.8, east = 10.5, north = 47.8), zoom = 8.0)
+            advanceUntilIdle()
+            val askedBefore = data.asked.size
+            health.tryAgain()
+            assertEquals(setOf(ServicePart.Pinakes), health.retrying.value)
+            advanceUntilIdle()
+            // One small area at the view's centre, still down: missing, and no longer awaited.
+            assertEquals(askedBefore + 1, data.asked.size)
+            val (cell, cursor) = data.asked.last()
+            assertEquals(null, cursor)
+            assertTrue(cell.contains(GeoPoint(46.8, 8.2)) && cell.east - cell.west <= 2 * MapPlacesLayer.GRID_DEGREES)
+            assertEquals(setOf(ServicePart.Pinakes), health.missing.value)
+            assertEquals(emptySet(), health.retrying.value)
+            data.down = false
+            health.tryAgain()
+            advanceUntilIdle()
+            assertEquals(emptySet<ServicePart>(), health.missing.value)
+            assertTrue(layer.state.value.hidden, "an answer further out draws nothing")
+        }
+
+    @Test
+    fun theMapsTryAgainAsksPinakesBeforeTheMapRestedAnywhere() =
+        runTest {
+            val data = AreaData()
+            val health = ServiceHealth()
+            MapPlacesLayer(data, this, TestClock(), health = health)
+            // A link's card found no Pinakes; the map has not rested yet.
+            health.failed(ServicePart.Pinakes)
+            health.tryAgain()
+            advanceUntilIdle()
+            assertEquals(1, data.asked.size)
+            assertEquals(emptySet<ServicePart>(), health.missing.value)
         }
 
     @Test

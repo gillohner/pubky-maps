@@ -9,7 +9,7 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
@@ -31,11 +31,14 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -50,6 +53,8 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withTimeoutOrNull
 import to.pubky.maps.offline.regions.RegionNotice
 import to.pubky.maps.offline.regions.text
 import to.pubky.maps.status.ServicePart
@@ -539,13 +544,16 @@ private fun MapFailedContent(
 
 /**
  * The list a tap on the missing-services chip opens: each missing part in its own words, and Try
- * again, which asks each one's servers again ([to.pubky.maps.status.ServiceHealth.tryAgain]). A part
- * that answers leaves the list; once none is left the sheet closes. A [MapPanel], as Layers.
+ * again, which asks each one's servers again ([to.pubky.maps.status.ServiceHealth.tryAgain]). While
+ * the parts asked are [retrying] (at most [TRY_AGAIN_WAIT_MS]) the button says "Trying again…"; a part
+ * that answers leaves the list, once none is left the sheet closes, and when some are still missing
+ * after their answer the list says "Still no answer". A [MapPanel], as Layers.
  */
 @Composable
 internal fun MissingServicesPanel(
     visible: Boolean,
     parts: Set<ServicePart>,
+    retrying: Set<ServicePart>,
     onTryAgain: () -> Unit,
     onClose: () -> Unit,
     snackbars: @Composable () -> Unit = {},
@@ -555,6 +563,20 @@ internal fun MissingServicesPanel(
     if (parts.isNotEmpty()) kept = parts
     val close by rememberUpdatedState(onClose)
     LaunchedEffect(visible, parts.isEmpty()) { if (visible && parts.isEmpty()) close() }
+    // The parts the last Try again asked, and whether their answers are still awaited.
+    var tried by remember { mutableStateOf<Set<ServicePart>?>(null) }
+    var waiting by remember { mutableStateOf(false) }
+    var attempt by remember { mutableIntStateOf(0) }
+    val asking by rememberUpdatedState(retrying)
+    LaunchedEffect(attempt) {
+        val asked = tried ?: return@LaunchedEffect
+        // A frame first: the parts asked show in [retrying] from the next composition.
+        withFrameNanos { }
+        withTimeoutOrNull(TRY_AGAIN_WAIT_MS) { snapshotFlow { asking intersect asked }.first { it.isEmpty() } }
+        waiting = false
+    }
+    LaunchedEffect(visible) { if (!visible) tried = null }
+    val stillMissing = !waiting && tried?.any { it in parts } == true
     // One title for one part or more: a part's own words as the title would repeat its row under it.
     MapPanel(visible = visible, title = SOME_SERVICES, onClose = onClose, snackbars = snackbars) {
         kept.sortedBy { it.ordinal }.forEach { part ->
@@ -565,8 +587,34 @@ internal fun MissingServicesPanel(
                 modifier = Modifier.padding(horizontal = Space.sm),
             )
         }
-        Box(Modifier.padding(start = Space.xl, end = Space.xl, top = Space.sm, bottom = Space.lg)) {
-            FilledTonalButton(onClick = onTryAgain) { Text("Try again") }
+        // The line under the button: beside it, it would be squeezed at a large font.
+        Column(
+            modifier = Modifier.padding(start = Space.xl, end = Space.xl, top = Space.sm, bottom = Space.lg),
+            verticalArrangement = Arrangement.spacedBy(Space.sm),
+        ) {
+            FilledTonalButton(
+                onClick = {
+                    tried = parts
+                    waiting = true
+                    attempt++
+                    onTryAgain()
+                },
+                enabled = !waiting,
+            ) { Text(if (waiting) "Trying again…" else "Try again") }
+            if (stillMissing) {
+                Text(
+                    STILL_NO_ANSWER,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                )
+            }
         }
     }
 }
+
+/** What the list of missing parts says when a part asked again is still missing after its answer. */
+const val STILL_NO_ANSWER = "Still no answer"
+
+/** How long Try again waits for the parts' answers at most before it can be tapped again. */
+const val TRY_AGAIN_WAIT_MS = 30_000L

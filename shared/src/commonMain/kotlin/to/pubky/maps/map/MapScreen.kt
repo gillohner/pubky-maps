@@ -250,6 +250,8 @@ fun MapScreen(
     update: UpdateNotice? = null,
     /** The list of missing parts' Try again ([to.pubky.maps.status.ServiceHealth.tryAgain]). */
     onTryAgain: () -> Unit = {},
+    /** The parts Try again asked that have not answered yet ([to.pubky.maps.status.ServiceHealth.retrying]). */
+    retrying: Set<ServicePart> = emptySet(),
     map: @Composable () -> Unit,
 ) {
     // Kept on rotation, as Google Maps keeps its Layers sheet open; closed when guidance, the area
@@ -832,6 +834,7 @@ fun MapScreen(
         MissingServicesPanel(
             visible = missingOpen,
             parts = chipParts,
+            retrying = retrying,
             onTryAgain = onTryAgain,
             onClose = { missingOpen = false },
             snackbars = { if (!ownHost) PanelSnackbars(snackbarHostState) },

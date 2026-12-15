@@ -122,7 +122,8 @@ Server addresses are ordered lists.
 - A part that is missing because every server of its list failed goes into `ServiceHealth`, and
   the map names it in its notice under the search bar (`map/MapNotices.kt`). Its **Try again** calls
   `ServiceHealth.tryAgain`, which asks each missing part's owner to ask its servers again; the owners
-  register how with `whenTriedAgain`.
+  register how with `whenTriedAgain` and say whether they had anything to ask (a part none of them
+  can ask is taken back). `ServiceHealth.retrying` holds the parts asked that have not answered yet.
 - The update feeds are fixed per build and not part of the user's settings.
 - The Offline regions list holds signed lists (`regions.json`): every server is asked and the newest
   list signed with the build's key wins (`offline/regions/RegionCatalog.kt`). Both flavours check the
