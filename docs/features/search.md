@@ -46,6 +46,10 @@ With an empty field the page shows, in this order:
 
 - Typing is debounced (300 ms). Nothing is asked under 3 characters.
 - Photon results are biased to the map's centre. Pinakes is asked for places near the map.
+- For a kind of place ([A kind of place](#a-kind-of-place)), Pinakes is asked for the places of its
+  OpenStreetMap tag (`category=amenity/cafe`), not for the word: "cafes" finds the Pubky cafés
+  whatever their name, and Pinakes no longer looks for the word in names. A kind of several tags
+  ("bars": bars and pubs) asks once per tag and lists up to 10 places of each.
 - Each source is asked both for the map in view and near its centre.
 - Signed in, places the people you follow referenced on Pubky rank higher.
 - Requests carry `User-Agent: PubkyMaps/<version>`.
