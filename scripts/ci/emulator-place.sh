@@ -333,7 +333,7 @@ wait_for_desc_start "Street view, photo by Koreller, Jul 2025, looking " 5 > /de
 xy=$(wait_for_desc_start "Next photo, " 10) || fail "street view has no arrow to the next photo"
 screenshot street-view
 check_alive "street view"
-adb shell input tap $xy
+adb shell input tap $xy  # not tap_to: a step stays in street view; the request log below says it arrived
 # The step shows the next photo, which has its own next photo ahead (0ea6104a… in the recorded answer).
 stepped=""
 for _ in 1 2 3 4 5 6; do
