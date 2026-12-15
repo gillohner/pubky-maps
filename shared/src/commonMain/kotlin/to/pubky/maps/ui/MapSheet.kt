@@ -12,6 +12,7 @@ import androidx.compose.foundation.gestures.animateTo
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.draggable
 import androidx.compose.foundation.gestures.rememberDraggableState
+import androidx.compose.foundation.gestures.snapTo
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
@@ -38,6 +39,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
@@ -51,6 +53,7 @@ import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
@@ -219,11 +222,18 @@ fun MapSheet(
         // The stop asked for as the sheet has it now: one left out (the page got shorter) is the next
         // one up, and the sheet goes back to it when it comes back.
         val wantedStop = stops.resolve(stop)
+        // A sheet that was open when its screen was left and comes back with it (Back from a page opened
+        // over the map, a turned phone) stands at its stop at once: only a sheet that opens rises.
+        var wasOpen by rememberSaveable { mutableStateOf(false) }
+        var restoring by remember { mutableStateOf(wasOpen) }
         LaunchedEffect(wantedStop, measured) {
             if (!measured && stop != SheetStop.Hidden) return@LaunchedEffect
             if (wantedStop == userTarget) return@LaunchedEffect
             userTarget = null
-            state.animateTo(wantedStop, Motion.sheet())
+            val restored = restoring && wantedStop != SheetStop.Hidden
+            restoring = false
+            wasOpen = wantedStop != SheetStop.Hidden
+            if (restored) state.snapTo(wantedStop) else state.animateTo(wantedStop, Motion.sheet())
         }
         // Where the sheet rests or goes: told when it changes, not while a finger moves the sheet.
         LaunchedEffect(state) {
@@ -420,9 +430,14 @@ fun MapSheet(
                                             // At the lowest stop the page is under the header, in the room
                                             // kept for the navigation bar: it fades in over the sheet's first
                                             // 64 dp above that stop, and TalkBack reaches it only from there.
+                                            // Hidden, it is not placed either, so a touch in that room (the
+                                            // start of a home swipe) reaches nothing of the page.
                                             .graphicsLayer { if (pageFades) alpha = pageAlpha() }
                                             .then(if (pageHidden) Modifier.clearAndSetSemantics {} else Modifier)
-                                            .nestedScroll(bodyDrags)
+                                            .layout { measurable, constraints ->
+                                                val page = measurable.measure(constraints)
+                                                layout(page.width, page.height) { if (!pageHidden) page.place(0, 0) }
+                                            }.nestedScroll(bodyDrags)
                                             .verticalScroll(pageScroll),
                                     ) {
                                         Column(

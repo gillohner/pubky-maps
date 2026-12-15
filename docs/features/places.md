@@ -41,11 +41,13 @@ stops:
   stop less than 24 dp under the next is left out, and the top stop is never higher than the page.
   While the card loads, the top stop is the whole room, so half does not move when it comes.
 - The sheet's content fades in over its first 64 dp. At the lowest stop the page under the header
-  is not shown and TalkBack does not reach it: the room under the header there is the navigation
-  bar's. The page fades in over the first 64 dp above that stop. (A sheet with one stop shows its
+  is not shown, takes no touch and TalkBack does not reach it: the room under the header there is
+  the navigation bar's. The page fades in over the first 64 dp above that stop. (A sheet with one stop shows its
   page whole.)
 - The handle and the header follow the finger by where it is on the screen, so the sheet stays under
   a finger also when frames are slow.
+- When the map comes back with a place still open (Back from a page opened over it, a turned phone),
+  the sheet stands at its stop and the pin at its size at once: only a place that opens rises.
 - Opening a route's steps raises the sheet to its top; a step tapped there lowers it to its lowest
   stop, where the route card shows the step.
 - My location and the credits ride on the sheet's top edge (see [Map](map.md#when-the-controls-fade-and-hide)).

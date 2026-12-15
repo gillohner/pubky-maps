@@ -6,6 +6,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.graphics.Color
@@ -28,17 +29,26 @@ internal val PinGrowTime = 250.milliseconds
  * The pin on the open place (a tapped, picked or linked place, a dropped pin). MapLibre draws it, so
  * it cannot share bounds with the sheet: it grows in by the layer's own transition, from nothing to
  * its size in [PinGrowTime]. With Android's animations removed MapLibre ends the transition at once.
+ * A pin that had [grown] before (the map came back from another page, the phone was turned) stands at
+ * its size at once; [onGrown] is told when a new one has been given its size.
  */
 @Composable
-internal fun PlacePin(point: GeoPoint) {
+internal fun PlacePin(
+    point: GeoPoint,
+    grown: Boolean = false,
+    onGrown: () -> Unit = {},
+) {
     key(point) {
         val source = rememberGeoJsonSource(GeoJsonData.Features(Point(Position(longitude = point.lon, latitude = point.lat))))
         // Drawn first at no size, then given its size: a transition runs only from a value the layer had.
-        var grown by remember { mutableStateOf(false) }
+        var grown by remember { mutableStateOf(grown) }
+        val currentOnGrown by rememberUpdatedState(onGrown)
         LaunchedEffect(Unit) {
+            if (grown) return@LaunchedEffect
             withFrameNanos {}
             withFrameNanos {}
             grown = true
+            currentOnGrown()
         }
         val grow = TransitionOptions(duration = PinGrowTime)
         CircleLayer(

@@ -1,5 +1,6 @@
 package to.pubky.maps.android
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
@@ -13,18 +14,22 @@ import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.MotionDurationScale
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.click
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
+import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeDown
 import androidx.compose.ui.unit.dp
@@ -55,6 +60,7 @@ class MapSheetTest {
 
     private var stop by mutableStateOf(SheetStop.Lowest)
     private var closed = 0
+    private var pageTaps = 0
     private val asked = mutableListOf<SheetStop>()
 
     private fun show(closable: Boolean = true) {
@@ -183,7 +189,12 @@ class MapSheetTest {
                         bottomInset = 48.dp,
                         onClosed = { closed++ },
                         header = { Box(Modifier.fillMaxWidth().height(100.dp)) { Text("Kunsthaus") } },
-                        body = { Column { Text("Heimplatz 1, 8001 Zürich") } },
+                        // The page's first line takes a touch (as a track's chart marks on touch-down).
+                        body = {
+                            Column {
+                                Text("Heimplatz 1, 8001 Zürich", Modifier.fillMaxWidth().height(48.dp).clickable { pageTaps++ })
+                            }
+                        },
                     )
                 }
             }
@@ -191,9 +202,52 @@ class MapSheetTest {
         compose.waitForIdle()
         // Not for TalkBack, and not drawn, while the sheet is at its lowest stop.
         compose.onNodeWithText("Heimplatz 1, 8001 Zürich").assertDoesNotExist()
+        // Nor touched: a tap in the navigation bar's room, where that line lies unseen (the screen is
+        // 915 dp high at 1 px a dp), reaches nothing of the page.
+        compose.onRoot().performTouchInput { click(Offset(centerX, 915f - 24f)) }
+        compose.waitForIdle()
+        assertEquals(0, pageTaps)
         ask(SheetStop.Full)
         compose.waitForIdle()
-        compose.onNodeWithText("Heimplatz 1, 8001 Zürich").assertIsDisplayed()
+        compose.onNodeWithText("Heimplatz 1, 8001 Zürich").assertIsDisplayed().performClick()
+        assertEquals(1, pageTaps)
+    }
+
+    @Test
+    fun aSheetThatComesBackWithItsScreenStandsAtItsStopAtOnce() {
+        val restoration = StateRestorationTester(compose)
+        // Every height the sheet is laid out at, in px (1 px is 1 dp here).
+        val heights = mutableListOf<Int>()
+        stop = SheetStop.Half
+        restoration.setContent {
+            PubkyMapsTheme {
+                Box(Modifier.fillMaxSize()) {
+                    MapSheet(
+                        stop = stop,
+                        onStopChange = { stop = it },
+                        paneTitle = "Kunsthaus",
+                        topSpace = 115.dp,
+                        bottomInset = 0.dp,
+                        onClosed = { closed++ },
+                        sheetModifier = Modifier.testTag("sheet").onSizeChanged { heights += it.height },
+                        header = { Box(Modifier.fillMaxWidth().height(100.dp)) { Text("Kunsthaus") } },
+                        body = { Box(Modifier.fillMaxWidth().height(1200.dp)) },
+                    )
+                }
+            }
+        }
+        compose.waitForIdle()
+        // It opened with its spring: it was laid out at heights on the way up.
+        assertTrue("the opening's heights: $heights", heights.any { it in 1..399 })
+        assertEquals(400f, sheetHeight().value, 1f)
+        heights.clear()
+        // Back from another page, or the phone turned: the sheet is composed anew with its saved state.
+        restoration.emulateSavedInstanceStateRestore()
+        compose.waitForIdle()
+        assertEquals(400f, sheetHeight().value, 1f)
+        // No opening to watch again: closed until it is measured, then at half.
+        assertTrue("the heights after it came back: $heights", heights.isNotEmpty() && heights.all { it == 0 || it == 400 })
+        assertEquals(0, closed)
     }
 
     @Test

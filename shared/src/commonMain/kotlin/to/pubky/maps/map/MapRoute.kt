@@ -298,6 +298,10 @@ fun MapRoute(
     var tapped by rememberSaveable(stateSaver = PlaceRefSaver) { mutableStateOf<PlaceRef?>(null) }
     // Only a place is pinned: a map view or a search near a point only moves the camera.
     val pinnedPoint by rememberUpdatedState(linkedPlace.place?.takeIf { it.pinned }?.point ?: tapped?.point)
+    // The point whose pin has grown in: kept while the map is away (another page, a turned phone), so
+    // the pin of a place still open stands at its size when the map comes back; forgotten with the pin.
+    var grownPin by rememberSaveable { mutableStateOf<String?>(null) }
+    LaunchedEffect(pinnedPoint == null) { if (pinnedPoint == null) grownPin = null }
     val layerState =
         places
             ?.layer
@@ -435,7 +439,7 @@ fun MapRoute(
                     onSelect = { entry -> openTapped(entry.toPlaceRef()) },
                 )
             }
-            pinnedPoint?.let { PlacePin(it) }
+            pinnedPoint?.let { point -> PlacePin(point, grown = grownPin == point.pinKey(), onGrown = { grownPin = point.pinKey() }) }
             // Above the place's pin: the route's last step (its first, swapped) is at the place.
             markedStep?.let { RouteStepMark(it) }
             searchPins?.let { pins ->
@@ -2091,3 +2095,6 @@ private fun mapRegionsUi(
 @Composable
 @ReadOnlyComposable
 fun mapStylesShown(servers: ServerLists): List<ServerEntry> = servers.mapStyles(isAppDark)
+
+/** A point as the key its grown pin is remembered by. */
+private fun GeoPoint.pinKey(): String = "$lat,$lon"
