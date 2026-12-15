@@ -106,6 +106,23 @@ When every server of the list is in another card shape, search, place pages and 
 places say Pinakes is unreachable, and an opened link shows what its text holds. A server removed and
 added again is asked again.
 
+A Pinakes in the app's card shape also says in its `/v1/info` how much it takes in one request
+(`limits`), and the app keeps to it for that server: a card lookup (naming Bookmarks, Tags and
+collection items) goes in turns of its `lookup` size, and the map's Pubky places and those of a
+downloaded area are asked in pages of its `search_page` size. The number of pages stays the same
+(two for the map, 20 for an area), so such a server gives fewer places than one with pages of 500.
+When one turn of a lookup fails, the whole lookup goes to the next server of the list. A limit
+above the app's own (500 links in a lookup, 500 places on a page) changes nothing, and a server
+that names none, a limit that is no whole number above 0, or a server whose info is not read yet
+gets the app's own.
+
+It also says which kinds of link it reads on demand (`resolves`). A place page asks a server to
+read a place's OpenStreetMap element only when that server lists `osm`; one that lists other kinds
+only is skipped for these reads, and the next server of the list is asked. A server whose info has no
+`resolves` (an older Pinakes), or whose info is not read yet, is asked; one whose `resolves` is
+empty reads none and is skipped. When no server of the list
+reads them, the page asks nothing and shows no card.
+
 Servers of the other lists are added as typed. Servers run by Synonym are marked: on Server lists a
 service that uses one has a Synonym badge right after its title (under the title when both
 do not fit on one line), and on a list page the server has the badge under its address.

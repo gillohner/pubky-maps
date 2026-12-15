@@ -20,9 +20,12 @@ import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import to.pubky.maps.links.GeoPoint
+import to.pubky.maps.search.PINAKES_RESOLVES_OSM
+import to.pubky.maps.search.PinakesLimits
 import to.pubky.maps.search.SearchHttpException
 import to.pubky.maps.search.ServerFallback
 import to.pubky.maps.search.SourceAnswer
+import to.pubky.maps.search.mayResolve
 import to.pubky.maps.search.parameter
 import kotlin.math.ceil
 import kotlin.math.floor
@@ -38,16 +41,18 @@ interface PlaceData {
     suspend fun card(uris: List<String>): SourceAnswer<PlaceCardInfo?>
 
     /**
-     * The cards Pinakes knows among [uris] (1 to [LOOKUP_BATCH] links), read together in one request:
-     * one card for each link it knows, in the order asked, none for a link it does not know. A link
-     * Pinakes refuses (no scheme, longer than 2048 bytes) makes it refuse them all.
+     * The cards Pinakes knows among [uris] (1 to [LOOKUP_BATCH] links), read together in one request
+     * (or in turns of the server's own lookup limit): one card for each link it knows, in the order
+     * asked, none for a link it does not know. A link Pinakes refuses (no scheme, longer than 2048
+     * bytes) makes it refuse them all.
      */
     suspend fun cards(uris: List<String>): SourceAnswer<List<PlaceCardInfo>>
 
     /**
-     * The card Pinakes makes of [uri], a link it does not know yet, when asked to read it
-     * (`POST /v1/resolve`); an answer of null when it could not read it within its few seconds or
-     * refuses the link. Pinakes keeps what it read, so a later [card] finds the link.
+     * The card Pinakes makes of [uri], an OpenStreetMap element it does not know yet, when asked to
+     * read it (`POST /v1/resolve`); an answer of null when it could not read it within its few seconds
+     * or refuses the link. Only servers that read OpenStreetMap elements are asked. Pinakes keeps
+     * what it read, so a later [card] finds the link.
      */
     suspend fun resolve(uri: String): SourceAnswer<PlaceCardInfo?>
 
@@ -142,6 +147,16 @@ class HttpPlaceData(
     private val nexusServers: () -> List<String>,
     /** Whether a collection item's URI can be a place (the core's `mayBeMapPlace`), for [lists]' counts. */
     private val mayBeMapPlace: (String) -> Boolean,
+    /**
+     * What each Pinakes said it takes in one request (`/v1/info`); null for a server that has not
+     * said, which gets the app's own caps ([LOOKUP_BATCH], [MAP_PAGE]).
+     */
+    private val pinakesLimits: (server: String) -> PinakesLimits? = { null },
+    /**
+     * The kinds of link each Pinakes said it reads on demand (`/v1/info`'s `resolves`); null for a
+     * server that has not said, which is asked.
+     */
+    private val pinakesResolves: (server: String) -> Set<String>? = { null },
 ) : PlaceData {
     private val pinakes = ServerFallback()
 
@@ -162,13 +177,20 @@ class HttpPlaceData(
 
     override suspend fun cards(uris: List<String>): SourceAnswer<List<PlaceCardInfo>> =
         pinakes.first(pinakesServers()) { server ->
-            val body = JsonObject(mapOf("uris" to JsonArray(uris.distinct().take(LOOKUP_BATCH).map(::JsonPrimitive))))
-            val json = post(url(server, "v1", "resources", "lookup"), body.toString())
-            withContext(Dispatchers.Default) { parsePinakesCards(json) }
+            // A server that takes fewer links per lookup would refuse the whole batch: it gets them in
+            // turns of its size, and a turn it fails hands the whole batch to the next server.
+            val batch = pinakesLimits(server)?.lookup ?: LOOKUP_BATCH
+            uris.distinct().take(LOOKUP_BATCH).chunked(batch).flatMap { links ->
+                val body = JsonObject(mapOf("uris" to JsonArray(links.map(::JsonPrimitive))))
+                val json = post(url(server, "v1", "resources", "lookup"), body.toString())
+                withContext(Dispatchers.Default) { parsePinakesCards(json) }
+            }
         }
 
     override suspend fun resolve(uri: String): SourceAnswer<PlaceCardInfo?> =
-        previews.first(pinakesServers()) { server ->
+        // A server without a reader for them refuses the link (400) as it would a broken one, which
+        // would end the read there: it is not asked, and the next one that reads them is.
+        previews.first(pinakesServers().filter { mayResolve(pinakesResolves(it), PINAKES_RESOLVES_OSM) }) { server ->
             val body = JsonObject(mapOf("uri" to JsonPrimitive(uri)))
             val response =
                 client.post(url(server, "v1", "resolve")) {
@@ -210,7 +232,8 @@ class HttpPlaceData(
                     append("type", "Place")
                     append("referenced", "true")
                     append("sort", "activity")
-                    append("limit", MAP_PAGE.toString())
+                    // A server with smaller pages would refuse 500; the caller's page count stays the same.
+                    append("limit", (pinakesLimits(server)?.searchPage?.coerceAtMost(MAP_PAGE) ?: MAP_PAGE).toString())
                     if (cursor != null) append("cursor", cursor)
                 }
             val json = getOrNull(url) ?: throw SearchHttpException(HttpStatusCode.NotFound.value, null)

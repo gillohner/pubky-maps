@@ -341,7 +341,7 @@ other style still hands over to the next server.
 The map's Pubky places of each area (the places people referenced on Pubky) are fetched from Pinakes
 as soon as the area is in the list.
 
-- At most 10,000 per area.
+- At most 10,000 per area (20 pages of 500; fewer from a Pinakes with smaller pages).
 - Fetched again once a day on a network Android does not count as metered.
 - When Pinakes cannot be reached, the map shows them in the downloaded areas.
 

@@ -9,6 +9,10 @@ import io.ktor.http.HttpStatusCode
 import io.ktor.http.Url
 import io.ktor.http.headersOf
 import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import to.pubky.maps.search.PinakesLimits
 import to.pubky.maps.search.SourceAnswer
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -128,6 +132,138 @@ class HttpPlaceDataTest {
         }
 
     @Test
+    fun aServerWithASmallerLookupLimitGetsTheLinksInTurnsOfItsSize() =
+        runTest {
+            val asked = ArrayList<Pair<String, Int>>()
+            val client =
+                HttpClient(
+                    MockEngine { request ->
+                        val body = request.body.toByteArray().decodeToString()
+                        val links =
+                            Json
+                                .parseToJsonElement(body)
+                                .jsonObject
+                                .getValue("uris")
+                                .jsonArray
+                        asked += request.url.host to links.size
+                        val limit = if (request.url.host == "small.example.org") 2 else LOOKUP_BATCH
+                        if (links.size > limit) {
+                            respond("""{"error":"too many uris"}""", HttpStatusCode.BadRequest, json)
+                        } else {
+                            respond(PlaceFixtures.read("pinakes-lookup-zurich.json"), HttpStatusCode.OK, json)
+                        }
+                    },
+                )
+            val data =
+                HttpPlaceData(
+                    client,
+                    { listOf("https://small.example.org", "https://pinakes.example.org") },
+                    { emptyList() },
+                    mayBeMapPlace = { true },
+                    pinakesLimits = { server -> if (server == "https://small.example.org") PinakesLimits(lookup = 2) else null },
+                )
+            val links = (1..5).map { "https://www.openstreetmap.org/node/$it" }
+
+            val answer = data.cards(links)
+
+            // Three lookups of the server's size, not one it refuses and hands to the next server.
+            assertIs<SourceAnswer.Answered<List<PlaceCardInfo>>>(answer)
+            assertEquals("https://small.example.org", answer.server)
+            assertEquals(listOf("small.example.org" to 2, "small.example.org" to 2, "small.example.org" to 1), asked)
+            assertEquals(3 * 4, answer.value.size, "the cards of every turn")
+        }
+
+    @Test
+    fun aTurnThatFailsHandsTheWholeLookupToTheNextServer() =
+        runTest {
+            val asked = ArrayList<Pair<String, Int>>()
+            val client =
+                HttpClient(
+                    MockEngine { request ->
+                        val body = request.body.toByteArray().decodeToString()
+                        val links =
+                            Json
+                                .parseToJsonElement(body)
+                                .jsonObject
+                                .getValue("uris")
+                                .jsonArray
+                        asked += request.url.host to links.size
+                        if (request.url.host == "small.example.org" && asked.size > 1) {
+                            respond("", HttpStatusCode.TooManyRequests)
+                        } else {
+                            respond(PlaceFixtures.read("pinakes-lookup-zurich.json"), HttpStatusCode.OK, json)
+                        }
+                    },
+                )
+            val data =
+                HttpPlaceData(
+                    client,
+                    { listOf("https://small.example.org", "https://pinakes.example.org") },
+                    { emptyList() },
+                    mayBeMapPlace = { true },
+                    pinakesLimits = { server -> if (server == "https://small.example.org") PinakesLimits(lookup = 2) else null },
+                )
+
+            val answer = data.cards((1..5).map { "https://www.openstreetmap.org/node/$it" })
+
+            // No half answer: the next server is asked for every link, in one lookup of the app's size.
+            assertIs<SourceAnswer.Answered<List<PlaceCardInfo>>>(answer)
+            assertEquals("https://pinakes.example.org", answer.server)
+            assertEquals(listOf("small.example.org" to 2, "small.example.org" to 2, "pinakes.example.org" to 5), asked)
+            assertEquals(4, answer.value.size)
+        }
+
+    @Test
+    fun aPageLimitAboveTheAppsOwnPageChangesNothing() =
+        runTest {
+            val asked = ArrayList<Url>()
+            val client =
+                HttpClient(
+                    MockEngine { request ->
+                        asked += request.url
+                        respond(PlaceFixtures.read("pinakes-bbox-zurich.json"), HttpStatusCode.OK, json)
+                    },
+                )
+            val data =
+                HttpPlaceData(
+                    client,
+                    { listOf("https://pinakes.example.org") },
+                    { emptyList() },
+                    mayBeMapPlace = { true },
+                    pinakesLimits = { PinakesLimits(searchPage = 10_000) },
+                )
+
+            data.placesIn(zurich, cursor = null)
+
+            assertEquals("500", asked.single().parameters["limit"])
+        }
+
+    @Test
+    fun theMapAsksForPagesOfTheServersSize() =
+        runTest {
+            val asked = ArrayList<Url>()
+            val client =
+                HttpClient(
+                    MockEngine { request ->
+                        asked += request.url
+                        respond(PlaceFixtures.read("pinakes-bbox-zurich.json"), HttpStatusCode.OK, json)
+                    },
+                )
+            val data =
+                HttpPlaceData(
+                    client,
+                    { listOf("https://pinakes.example.org") },
+                    { emptyList() },
+                    mayBeMapPlace = { true },
+                    pinakesLimits = { PinakesLimits(searchPage = 100) },
+                )
+
+            data.placesIn(zurich, cursor = null)
+
+            assertEquals("100", asked.single().parameters["limit"])
+        }
+
+    @Test
     fun aLookupTheFirstServerRefusesIsAskedOfTheNext() =
         runTest {
             val asked = ArrayList<String>()
@@ -213,6 +349,61 @@ class HttpPlaceDataTest {
             assertEquals("https://pinakes.example.org", answer.server)
             assertEquals("Café 8", answer.value?.name)
             assertEquals(listOf("down.example.org", "old.example.org", "pinakes.example.org"), asked)
+        }
+
+    @Test
+    fun anOpenStreetMapElementIsReadOnlyByServersThatSayTheyReadThem() =
+        runTest {
+            val asked = ArrayList<String>()
+            val client =
+                HttpClient(
+                    MockEngine { request ->
+                        asked += request.url.host
+                        when (request.url.host) {
+                            // What a Pinakes without an OpenStreetMap reader answers.
+                            "web-only.example.org" -> {
+                                respond("""{"error":"no resolver available for this URI"}""", HttpStatusCode.BadRequest, json)
+                            }
+
+                            else -> {
+                                respond(PlaceFixtures.read("pinakes-resolve-cafe8.json"), HttpStatusCode.OK, json)
+                            }
+                        }
+                    },
+                )
+            val resolves =
+                mapOf(
+                    "https://web-only.example.org" to setOf("web", "geo"),
+                    "https://pinakes.example.org" to setOf("web", "osm"),
+                )
+            val servers = listOf("https://web-only.example.org", "https://older.example.org", "https://pinakes.example.org")
+            val cafe = "https://www.openstreetmap.org/node/10297992469"
+
+            // Asked, the first would refuse the element as a broken link and end the read without a card.
+            val answer = HttpPlaceData(client, { servers }, { emptyList() }, { true }, pinakesResolves = resolves::get).resolve(cafe)
+            assertIs<SourceAnswer.Answered<PlaceCardInfo?>>(answer)
+            assertEquals("Café 8", answer.value?.name)
+            assertEquals("https://older.example.org", answer.server, "one whose info names no kinds is asked")
+            assertEquals(listOf("older.example.org"), asked)
+
+            asked.clear()
+            val named =
+                HttpPlaceData(client, { servers - "https://older.example.org" }, { emptyList() }, { true }, pinakesResolves = resolves::get)
+            assertEquals("https://pinakes.example.org", (named.resolve(cafe) as SourceAnswer.Answered).server)
+            assertEquals(listOf("pinakes.example.org"), asked)
+
+            // With no server that reads them nothing is asked, and the page has no card.
+            asked.clear()
+            val none =
+                HttpPlaceData(
+                    client,
+                    { listOf("https://web-only.example.org") },
+                    { emptyList() },
+                    { true },
+                    pinakesResolves = resolves::get,
+                )
+            assertEquals(SourceAnswer.Unreachable, none.resolve(cafe))
+            assertEquals(emptyList(), asked)
         }
 
     @Test

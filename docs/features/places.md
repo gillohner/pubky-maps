@@ -104,9 +104,11 @@ With Android's animations removed the sheet stands at each stop on the frame aft
 3. At a public transport stop, its next [departures](departures.md).
 4. The Pinakes card's photo and text, with their credits. An OpenStreetMap place nobody on Pubky
    has referenced yet has no card in Pinakes: the page then asks Pinakes to read its OpenStreetMap
-   element (`POST /v1/resolve`, a few seconds at most) and shows the card it makes, with what the
-   place is and its address, under the card's grey lines meanwhile. Pinakes adds the place's photo
-   and description from Wikidata within a minute or so, so they show the next time the page opens.
+   element (`POST /v1/resolve`, a few seconds at most; only servers of the Places list that
+   [say they read them](settings-and-servers.md#server-lists) are asked) and shows the card it
+   makes, with what the place is and its address, under the card's grey lines meanwhile. Pinakes
+   adds the place's photo and description from Wikidata within a minute or so, so they show the
+   next time the page opens.
    A place Pinakes cannot read in time, or a link that is no OpenStreetMap element (a web page, a
    map link), has no card, and the page shows no offline note: Pinakes did answer. Such a place is
    read again the next time its page opens; a card kept from an earlier visit stays on the page

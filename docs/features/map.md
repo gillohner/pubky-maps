@@ -78,7 +78,8 @@ a collection. They come from Pinakes, from zoom 12, clustered.
   (`referenced=true`).
 - Where an area holds more than the map takes, the most active are kept.
 - The layer asks Pinakes for the referenced places of the view grown by half and widened to a
-  1/16° grid, at most 1,000 places. MapLibre clusters them.
+  1/16° grid, at most 1,000 places (two pages of 500; fewer from a Pinakes with smaller pages, see
+  [Settings](settings-and-servers.md)). MapLibre clusters them.
 - When no Pinakes server answers, the map's status line says so. Places of
   [downloaded areas](offline.md#pubky-places-of-an-area) still show.
 
