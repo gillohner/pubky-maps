@@ -87,6 +87,17 @@ object MapColors {
     val OutdoorLayer = Color(0xFF0288D1)
 
     /**
+     * Wheelchair access, as Wheelmap colours it: green for accessible, yellow for partly, red for not.
+     * The green and the red give the white glyph on them 5.0:1 and 4.8:1; the yellow is too light for
+     * white and carries a dark glyph ([WheelchairLimitedGlyph], 8.3:1). The panel's toggle takes the green.
+     */
+    val WheelchairYes = Color(0xFF188038)
+    val WheelchairLimited = Color(0xFFF9AB00)
+    val WheelchairLimitedGlyph = Color(0xFF202124)
+    val WheelchairNo = Color(0xFFD93025)
+    val WheelchairLayer = WheelchairYes
+
+    /**
      * The little maps of the Layers panel's map types, drawn by the app (no screenshot of a map):
      * land, water, a park and roads for Default; shaded hills for Terrain; fields and forest for
      * Satellite. One set for both themes, as a map's thumbnail is a picture.
