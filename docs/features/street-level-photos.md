@@ -134,7 +134,9 @@ tiles fail, so a server whose style answered keeps the layer.
 The server learns the tiles the map shows, as the map style's server does.
 
 When no server answers, the map's notice names street-level photos, and the panel says so with
-**Try again**. Switched off, nothing is asked and the line goes.
+**Try again**. Switched off, nothing is asked and the notice goes. Closing a place page, or a page
+whose photos come, leaves the layer's outage on the map: only the layer's own answer or switching
+it off takes it back.
 
 ## Code
 

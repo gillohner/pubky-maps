@@ -126,7 +126,7 @@ sealed interface StreetPhotoLayerState {
 /**
  * Runs the map's street-level photo layer: [show] asks [source] for the tiles once per server list
  * (the answer is kept while the list stays the same, also while the layer is off), [hide] stops
- * drawing. When no server answers, the layer names the outage in [health] (the map's one line) and is
+ * drawing. When no server answers, the layer names the outage in [health] (the map's notice) and is
  * asked again at the next [show]. Call it on the main thread.
  */
 class StreetPhotoLayer(
@@ -145,9 +145,6 @@ class StreetPhotoLayer(
     /** The tiles found for [foundFor]; kept while the server list stays the same. */
     private var found: StreetPhotoTiles? = null
     private var foundFor: List<String>? = null
-
-    /** Whether this layer named the outage in [health], so only it takes the line back. */
-    private var reportedOutage = false
 
     init {
         // The map's Try again asks the list again while the layer is on and found no server.
@@ -192,15 +189,14 @@ class StreetPhotoLayer(
 
                     SourceAnswer.Unreachable -> {
                         mutableState.value = StreetPhotoLayerState.Unreachable
-                        reportedOutage = true
-                        health?.failed(ServicePart.StreetPhotos)
+                        health?.failed(ServicePart.StreetPhotos, reporter = this@StreetPhotoLayer)
                     }
                 }
             }
     }
 
     /**
-     * Stops drawing the layer. An outage this layer named leaves the map's line: with the layer off,
+     * Stops drawing the layer. An outage this layer named leaves the map's notice: with the layer off,
      * nothing the user sees is missing (a place page that cannot reach Panoramax names it again).
      */
     fun hide() {
@@ -210,11 +206,9 @@ class StreetPhotoLayer(
         recoverOutage()
     }
 
-    /** Takes back the map's line if this layer named the outage. */
+    /** Takes back this layer's outage from the map's notice; a place page's stays. */
     private fun recoverOutage() {
-        if (!reportedOutage) return
-        reportedOutage = false
-        health?.recovered(ServicePart.StreetPhotos)
+        health?.recovered(ServicePart.StreetPhotos, reporter = this)
     }
 }
 

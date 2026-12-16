@@ -14,6 +14,7 @@ import kotlinx.coroutines.test.runTest
 import okio.FileSystem
 import okio.Path.Companion.toPath
 import to.pubky.maps.config.AttributionLink
+import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.map.streetPhotoCredit
 import to.pubky.maps.search.SourceAnswer
 import to.pubky.maps.search.searchUserAgent
@@ -237,6 +238,29 @@ class StreetPhotoLayerTest {
             // The user puts the list back: its kept answer draws, and nothing is missing any more.
             layer.show(servers)
             assertEquals(StreetPhotoLayerState.Shown(federationTiles), layer.state.value)
+            assertEquals(emptySet(), health.missing.value)
+        }
+
+    @Test
+    fun closingAPlaceLeavesTheLayersOutageOnTheMap() =
+        runTest {
+            val health = ServiceHealth()
+            val layer = StreetPhotoLayer({ SourceAnswer.Unreachable }, backgroundScope, health)
+            var pageAnswer: StreetPhotosAnswer = StreetPhotosAnswer.Unreachable
+            val page = StreetPhotosController({ pageAnswer }, backgroundScope, health)
+            layer.show(servers)
+            page.open(GeoPoint(47.37, 8.54))
+            runCurrent()
+            assertEquals(setOf(ServicePart.StreetPhotos), health.missing.value)
+            // The page closes: the layer still draws nothing, so the map still names the outage.
+            page.close()
+            assertEquals(setOf(ServicePart.StreetPhotos), health.missing.value)
+            // A place whose photos come leaves it too: only the layer can take it back.
+            pageAnswer = StreetPhotosAnswer.Found(emptyList())
+            page.open(GeoPoint(46.95, 7.45))
+            runCurrent()
+            assertEquals(setOf(ServicePart.StreetPhotos), health.missing.value)
+            layer.hide()
             assertEquals(emptySet(), health.missing.value)
         }
 

@@ -383,7 +383,9 @@ missing parts, Offline maps) ends with a chevron, and the update chip with **Ins
   button.
 - A part that nothing on screen needs any more is taken back: closing the place whose street-level
   photos failed, or turning the photo layer off, takes "Can't reach street-level photos" away, and
-  Try again takes back a part none of whose owners has anything to ask.
+  Try again takes back a part none of whose owners has anything to ask. Each owner takes back only
+  its own outage: with the photo layer on and no server answering it, closing a place page (or one
+  whose photos come) keeps "Can't reach street-level photos" on the map.
 - An answer to something you just did (a failed write, "Copied", location refused) is a snackbar at
   the bottom, over the sheet, not a chip.
 - A phone's results or place sheet raised over a chip covers it, and TalkBack skips it then. A short
