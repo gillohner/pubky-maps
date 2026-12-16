@@ -318,9 +318,9 @@ Turn on **Wheelchair access** to see, from zoom 16, how wheelchair users get int
 view, as OpenStreetMap says it (`wheelchair=yes`, `limited` or `no`), in Wheelmap's colours: a badge
 with the wheelchair sign, green for accessible, yellow for partly accessible, red for not.
 
-- Marked: named places (shops, cafés, stations, stop platforms, museums, buildings), and public
-  toilets with or without a name. Streets and paths are not, nor a stop's position on the road
-  (its platform is), nor train and bus routes.
+- Marked: named places (shops, cafés, stations, stops, museums, buildings), and public toilets
+  with or without a name. Streets, paths and platforms drawn as lines are not, nor a stop's
+  position on the road, nor train and bus routes.
 - When the map rests, the app asks the first server of the Overpass list for each 1/64° cell of the
   grid in view (about 1.2 by 1.7 km in Zürich; 1 to 4 cells on a phone), the cell at the centre
   first, one at a time; each cell's badges show as its answer comes. Zürich's busiest cell has some
@@ -329,13 +329,17 @@ with the wheelchair sign, green for accessible, yellow for partly accessible, re
 - A server that holds no map of the cell (no street in it: ovp.dresel.systems holds Europe only)
   hands over to the next.
 - Where they crowd, the badges give way to each other: accessible places first, then partly, then
-  not. A badge sits on the base map's icon of its place; the place's name stays under it.
+  not. A badge sits on the base map's icon of its place; the place's name stays under it. Street
+  names and the labels above them, Pubky places and Bookmarks are drawn over the badges.
 - A tap on a badge opens the place's page. When Pinakes has no card with the place's OpenStreetMap
   details, the page still says "Wheelchair accessible", "Partly wheelchair accessible" or "Not
   wheelchair accessible" from the layer's answer.
-- When no server answers for a cell, the panel and the map's notice say "Can't reach wheelchair
-  access" with **Try again**; the cell is asked again when the map rests a minute later, at Try again,
-  or when you turn the layer off and on.
+- When no server answers for a cell in view, the map's notice says "Can't reach wheelchair access"
+  and the panel "Can't reach the wheelchair access layer", each with **Try again**, until the cells
+  in view have answers (zoomed out below 16, nothing is missing). A failed cell is asked again when
+  the map rests there a minute later, at Try again, or when you turn the layer off and on.
+- The layer asks nothing while the page of typed coordinates or a dropped pin is open and you have
+  not moved the map, as the Pubky places layer: those points never leave the phone.
 - The layer needs a connection: in Offline mode it is greyed out.
 
 ## Credits and Map data
@@ -396,10 +400,11 @@ missing parts, Offline maps) ends with a chevron, and the update chip with **Ins
 - In Offline mode or without a connection, no missing service is named: the offline icon in the
   search bar says it once.
 - The chip names six parts: "Can't reach your homeserver", "Can't reach Pubky places", "Can't
-  reach street-level photos", "Can't reach map layers" (a [map layer](#layers) you chose) and
-  "Can't reach the Bitcoin layer" and "Can't reach wheelchair access". A failed search says so in its results, a failed route in the route
-  sheet, a stop's missing departures on its page, and each only there. While the open results say
-  that Pubky places do not answer, the chip leaves them out too.
+  reach street-level photos", "Can't reach map layers" (a [map layer](#layers) you chose), "Can't
+  reach the Bitcoin layer" and "Can't reach wheelchair access". A failed search says so in its
+  results, a failed route in the route sheet, a stop's missing departures on its page, and each
+  only there. While the open results say that Pubky places do not answer, the chip leaves them out
+  too.
 - The list of missing parts is a sheet like Layers: each part in its own words and **Try again**,
   which asks each part's servers again at once: your homeserver (as when the connection comes back),
   the Pubky places of the view (further out than zoom 12, or before the map has rested anywhere, one

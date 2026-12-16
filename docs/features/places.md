@@ -116,7 +116,8 @@ With Android's animations removed the sheet stands at each stop on the frame aft
 5. OpenStreetMap details: opening hours with open or closed now, phone, website, wheelchair access,
    cuisine. They come from the card's facts when Pinakes serves them, or, when the card brings none,
    from those a downloaded region or a custom area
-   [keeps on the phone](offline.md#place-details-without-a-connection).
+   [keeps on the phone](offline.md#place-details-without-a-connection), else, for wheelchair access
+   only, from what the [Wheelchair access layer](map.md#wheelchair-access) got for the place.
    Open or closed is judged at the place's own time: a Zürich café looked at from a phone set to
    New York says whether it is open in Zürich now. The app knows the zone of most places on Central
    European Time: Switzerland, Germany, Austria, Italy, France, most of Spain, the Benelux, Czechia,

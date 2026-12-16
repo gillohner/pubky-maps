@@ -259,6 +259,85 @@ class WheelchairPlacesTest {
         }
 
     @Test
+    fun aTryAgainThatFailsAgainSaysSoAtOnce() =
+        runTest {
+            val health = ServiceHealth()
+            val run = LayerRun(this, health = health, answer = SourceAnswer.Unreachable)
+            run.layer.onCameraIdle(enge, zoom = 16.0, servers = listOf(server))
+            runCurrent()
+            health.tryAgain()
+            assertEquals(setOf(ServicePart.Wheelchair), health.retrying.value)
+            runCurrent()
+            assertEquals(2, run.source.asked.size)
+            // The chip's list does not wait on "Trying again…": the part failed again.
+            assertEquals(emptySet(), health.retrying.value)
+            assertEquals(setOf(ServicePart.Wheelchair), health.missing.value)
+            assertTrue(run.layer.state.value.unreachable)
+        }
+
+    @Test
+    fun theOutageIsTakenBackWhenNoCellInViewIsMissing() =
+        runTest {
+            val health = ServiceHealth()
+            val run = LayerRun(this, health = health, answer = SourceAnswer.Unreachable)
+            run.layer.onCameraIdle(enge, zoom = 16.0, servers = listOf(server))
+            runCurrent()
+            assertEquals(setOf(ServicePart.Wheelchair), health.missing.value)
+            // Zoomed out, nothing of the layer is drawn or missing.
+            run.layer.onCameraIdle(enge, zoom = 14.0, servers = listOf(server))
+            assertFalse(run.layer.state.value.unreachable)
+            assertEquals(emptySet(), health.missing.value)
+            assertFalse(run.layer.tryAgain())
+            // Back in, within the minute: the failed cell is missing again, and said so.
+            run.layer.onCameraIdle(enge, zoom = 16.0, servers = listOf(server))
+            assertTrue(run.layer.state.value.unreachable)
+            assertEquals(setOf(ServicePart.Wheelchair), health.missing.value)
+            assertEquals(1, run.source.asked.size)
+            // Over a kept cell elsewhere, nothing is missing.
+            val east = WheelchairCell(547, 3031)
+            run.source.answer = SourceAnswer.Answered(listOf(placeIn(east, "Seefeld")), server)
+            run.layer.onCameraIdle(GeoBox(8.548, 47.362, 8.552, 47.368), zoom = 16.0, servers = listOf(server))
+            runCurrent()
+            assertFalse(run.layer.state.value.unreachable)
+            assertEquals(emptySet(), health.missing.value)
+        }
+
+    @Test
+    fun turnedOffAndOnWhileACellIsAskedItsQueryIsNotSentTwice() =
+        runTest {
+            val run = LayerRun(this, hold = true)
+            run.layer.onCameraIdle(enge, zoom = 16.0, servers = listOf(server))
+            runCurrent()
+            run.layer.hide()
+            run.layer.onCameraIdle(enge, zoom = 16.0, servers = listOf(server))
+            runCurrent()
+            // Overpass would refuse the same query while the first runs: the running one is let finish.
+            assertEquals(1, run.source.asked.size)
+            run.source.release(placeIn(cell, "Enge"))
+            runCurrent()
+            assertEquals(
+                listOf("Enge"),
+                run.layer.state.value.places
+                    .map { it.name },
+            )
+            assertEquals(1, run.source.asked.size)
+        }
+
+    @Test
+    fun anAnswerThatComesAfterTheLayerWasTurnedOffDrawsNothing() =
+        runTest {
+            val run = LayerRun(this, hold = true)
+            run.layer.onCameraIdle(enge, zoom = 16.0, servers = listOf(server))
+            runCurrent()
+            run.layer.hide()
+            run.source.release(placeIn(cell, "Enge"))
+            runCurrent()
+            assertEquals(WheelchairLayerState(), run.layer.state.value)
+            // Kept for the next time.
+            assertNotNull(run.layer.detailsOf(placeIn(cell, "Enge").osm))
+        }
+
+    @Test
     fun aFailedCellIsAskedAgainAtARestAfterTheMinute() =
         runTest {
             val clock = MovableClock(Instant.parse("2026-12-16T09:00:00Z"))
