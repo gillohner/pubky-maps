@@ -39,10 +39,17 @@ enum class ServicePart(
  * notice and keeps working. [tryAgain] asks each missing part's owner to ask its servers again now:
  * the owners say how ([whenTriedAgain]), and their answer marks the part as it does at any time.
  * [retrying] holds the parts asked again that have not answered since, so the list can say it waits.
+ *
+ * A part can have more than one reporter (street-level photos: the place page and the map's photo
+ * layer). Each reports with its own `reporter` key, and the part is missing while any reporter still
+ * has an outage: one that recovers or closes takes back only its own.
  */
 class ServiceHealth {
     private val state = MutableStateFlow<Set<ServicePart>>(emptySet())
     private val asking = MutableStateFlow<Set<ServicePart>>(emptySet())
+
+    // Who reports each missing part; [state] is its keys. Updated atomically: owners report from any thread.
+    private val reporters = MutableStateFlow<Map<ServicePart, Set<Any>>>(emptyMap())
 
     // A flow only for its atomic update: owners may register from any thread.
     private val retries = MutableStateFlow<Map<ServicePart, List<() -> Boolean>>>(emptyMap())
@@ -52,14 +59,42 @@ class ServiceHealth {
     /** The parts [tryAgain] asked again that have not answered (failed or recovered) since. */
     val retrying: StateFlow<Set<ServicePart>> = asking.asStateFlow()
 
-    fun failed(part: ServicePart) {
-        state.update { it + part }
+    /** [reporter] found no server of [part]'s list; a part's only reporter can leave the key out. */
+    fun failed(
+        part: ServicePart,
+        reporter: Any = part,
+    ) {
+        reporters.update { it + (part to (it[part].orEmpty() + reporter)) }
+        settle()
         asking.update { it - part }
     }
 
-    fun recovered(part: ServicePart) {
-        state.update { it - part }
-        asking.update { it - part }
+    /**
+     * [reporter] reached [part]'s servers again, or no longer needs them; other reporters' outages stay.
+     * The part waits for a Try again's answer until it leaves: another reporter may still be asking.
+     */
+    fun recovered(
+        part: ServicePart,
+        reporter: Any = part,
+    ) {
+        reporters.update { all ->
+            val left = all[part].orEmpty() - reporter
+            if (left.isEmpty()) all - part else all + (part to left)
+        }
+        settle()
+        if (part !in reporters.value) asking.update { it - part }
+    }
+
+    /**
+     * Sets [missing] from [reporters]. Each caller checks after its own write, so a write from a stale
+     * read (another thread reported in between) is set right by whichever thread wrote last.
+     */
+    private fun settle() {
+        while (true) {
+            val parts = reporters.value.keys
+            state.value = parts
+            if (reporters.value.keys == parts) return
+        }
     }
 
     /**
@@ -87,7 +122,11 @@ class ServiceHealth {
             asking.update { it + part }
             // Every owner asks: one that has something to ask does not stop the next.
             val asked = owners[part].orEmpty().map { it() }.any { it }
-            if (!asked) recovered(part)
+            if (!asked) {
+                reporters.update { it - part }
+                settle()
+                asking.update { it - part }
+            }
         }
     }
 }

@@ -289,8 +289,9 @@ data class StreetPhotosState(
  * The street-level photos of the open place, for the life of the process (a rotation keeps them):
  * [open] asks [source] for a place's point once, and keeps the answers of the last
  * [KEPT_ANSWERS] places, so going back to one does not ask again; an outage is not kept, the next
- * opening asks again. Every server failing marks [ServicePart.StreetPhotos] in [health], an answer
- * clears it, and so does closing the place whose photos failed: nothing on screen misses them then.
+ * opening asks again. Every server failing marks [ServicePart.StreetPhotos] in [health] for this
+ * page, and an answer or closing the place takes back this page's outage only: the map's photo layer
+ * reports its own.
  */
 class StreetPhotosController(
     private val source: StreetPhotos,
@@ -302,9 +303,6 @@ class StreetPhotosController(
 
     private val kept = LinkedHashMap<GeoPoint, List<StreetPhoto>>()
     private var job: Job? = null
-
-    /** Whether this controller named the outage in [health], so closing takes back only its own. */
-    private var reportedOutage = false
 
     init {
         // The map's Try again asks for the open place's photos again.
@@ -347,14 +345,12 @@ class StreetPhotosController(
                         kept[point] = answer.photos
                         if (kept.size > KEPT_ANSWERS) kept.remove(kept.keys.first())
                         mutableState.value = StreetPhotosState(point, answer.photos, loading = false)
-                        reportedOutage = false
-                        health?.recovered(ServicePart.StreetPhotos)
+                        health?.recovered(ServicePart.StreetPhotos, reporter = this@StreetPhotosController)
                     }
 
                     StreetPhotosAnswer.Unreachable -> {
                         mutableState.value = StreetPhotosState(point, loading = false, failed = true)
-                        reportedOutage = true
-                        health?.failed(ServicePart.StreetPhotos)
+                        health?.failed(ServicePart.StreetPhotos, reporter = this@StreetPhotosController)
                     }
                 }
             }
@@ -364,10 +360,8 @@ class StreetPhotosController(
         job?.cancel()
         job = null
         mutableState.value = null
-        if (reportedOutage) {
-            reportedOutage = false
-            health?.recovered(ServicePart.StreetPhotos)
-        }
+        // Takes back only this page's outage: the map's photo layer may still find no server.
+        health?.recovered(ServicePart.StreetPhotos, reporter = this)
     }
 }
 

@@ -125,6 +125,9 @@ Server addresses are ordered lists.
   `ServiceHealth.tryAgain`, which asks each missing part's owner to ask its servers again; the owners
   register how with `whenTriedAgain` and say whether they had anything to ask (a part none of them
   can ask is taken back). `ServiceHealth.retrying` holds the parts asked that have not answered yet.
+  A part whose owners ask different things (street-level photos: the place page and the photo
+  layer) is reported with each owner's `reporter` key and stays missing while any of them has an
+  outage; owners that ask the same servers the same thing (Pubky places) share the part's one key.
 - The update feeds are fixed per build and not part of the user's settings.
 - The Offline regions list holds signed lists (`regions.json`): every server is asked and the newest
   list signed with the build's key wins (`offline/regions/RegionCatalog.kt`). Both flavours check the

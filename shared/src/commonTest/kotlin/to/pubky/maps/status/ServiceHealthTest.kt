@@ -92,4 +92,52 @@ class ServiceHealthTest {
         health.tryAgain()
         assertEquals(0, asked)
     }
+
+    @Test
+    fun aPartIsMissingWhileAnyOfItsReportersHasAnOutage() {
+        val health = ServiceHealth()
+        val page = Any()
+        val layer = Any()
+        health.failed(ServicePart.StreetPhotos, reporter = page)
+        health.failed(ServicePart.StreetPhotos, reporter = layer)
+        // The page recovers or closes: the layer still finds no server.
+        health.recovered(ServicePart.StreetPhotos, reporter = page)
+        assertEquals(setOf(ServicePart.StreetPhotos), health.missing.value)
+        // Taking back twice, or for a reporter that named nothing, changes nothing.
+        health.recovered(ServicePart.StreetPhotos, reporter = page)
+        health.recovered(ServicePart.StreetPhotos, reporter = Any())
+        assertEquals(setOf(ServicePart.StreetPhotos), health.missing.value)
+        health.recovered(ServicePart.StreetPhotos, reporter = layer)
+        assertEquals(emptySet(), health.missing.value)
+        // A part's only reporter leaves the key out, as before.
+        health.failed(ServicePart.Search)
+        health.recovered(ServicePart.Search)
+        assertEquals(emptySet(), health.missing.value)
+    }
+
+    @Test
+    fun aPartNoReporterCanAskIsTakenBackForAllOfThem() {
+        val health = ServiceHealth()
+        health.whenTriedAgain(ServicePart.StreetPhotos) { false }
+        health.failed(ServicePart.StreetPhotos, reporter = "page")
+        health.failed(ServicePart.StreetPhotos, reporter = "layer")
+        health.tryAgain()
+        assertEquals(emptySet(), health.missing.value)
+        assertEquals(emptySet(), health.retrying.value)
+    }
+
+    @Test
+    fun aPartWaitsForTryAgainUntilEveryReporterHasAnswered() {
+        val health = ServiceHealth()
+        health.whenTriedAgain(ServicePart.StreetPhotos) { true }
+        health.failed(ServicePart.StreetPhotos, reporter = "layer")
+        health.tryAgain()
+        assertEquals(setOf(ServicePart.StreetPhotos), health.retrying.value)
+        // A place page that never failed opens and closes: the layer has not answered yet.
+        health.recovered(ServicePart.StreetPhotos, reporter = "page")
+        assertEquals(setOf(ServicePart.StreetPhotos), health.retrying.value)
+        health.recovered(ServicePart.StreetPhotos, reporter = "layer")
+        assertEquals(emptySet(), health.missing.value)
+        assertEquals(emptySet(), health.retrying.value)
+    }
 }
