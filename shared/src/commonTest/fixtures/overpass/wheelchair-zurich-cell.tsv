@@ -1,0 +1,20 @@
+node	8697776199	47.3595540	8.5318979	Art of Flowers		no
+node	92612575	47.3648083	8.5313604	Burgermeister	fast_food	yes
+node	256439397	47.3611842	8.5327652	Notwasserbrunnen	drinking_water	yes
+node	289669639	47.3597047	8.5318434	Sternen Da Guido	restaurant	no
+node	289669794	47.3635082	8.5323081	Amara	restaurant	yes
+node	294980186	47.3655256	8.5321706	"Brunnen mit ""wasserspeiendem Schwan"""	drinking_water	yes
+node	297711768	47.3639340	8.5320471	Locke am Platz		yes
+node	305017101	47.3647025	8.5317713	Starbucks	cafe	yes
+node	469984925	47.3638390	8.5322818	Choupette	restaurant	yes
+node	1418197176	47.3641506	8.5316997	Lago Montagna	drinking_water	limited
+node	1491966834	47.3654301	8.5321082	Le Rendez-Vous	restaurant	no
+node	1819652476	47.3629747	8.5324508	Florentin	restaurant	yes
+node	1032369187	47.3709288	8.5338696		toilets	limited
+node	11371255777	47.3714175	8.5408399		toilets	yes
+way	11565927	47.3602307	8.5357667	Hafen Enge	parking	yes
+way	507576676	47.3607154	8.5315230	Museum Rietberg		yes
+way	509201280	47.3592503	8.5349591	Swiss Re		limited
+relation	21997088	47.3657077	8.5377837	Kongresshaus Zürich	conference_centre	yes
+probe	1			3426		
+end	2					

@@ -226,8 +226,9 @@ sheet:
 3. **Map details**: one toggle per layer, four to a row on a phone (fewer at a large font).
    **Pubky places** and **Bookmarks** are on until you turn them off; **Street view**,
    **Transit** (railways, trams, subways and stations), **Cycling** (signed cycle routes),
-   **Hiking** (signed hiking trails), **Bitcoin** (places that take bitcoin) and **Outdoor
-   essentials** (drinking water, toilets, shelters and picnic sites) are off until you turn them on.
+   **Hiking** (signed hiking trails), **Bitcoin** (places that take bitcoin), **Outdoor
+   essentials** (drinking water, toilets, shelters and picnic sites) and **Wheelchair access** are
+   off until you turn them on.
 
 | Layer | Drawn | Source (server list) |
 | --- | --- | --- |
@@ -239,20 +240,22 @@ sheet:
 | Cycling, Hiking | Tiles at 90 % opacity, to zoom 18 | Cycling layer, Hiking layer: Waymarked Trails |
 | Bitcoin | Amber badges, dots where they crowd ([below](#bitcoin)) | Bitcoin layer: BTC Map |
 | Outdoor essentials | Blue badges from zoom 15 ([below](#outdoor-essentials)) | The base map's own tiles: no server of its own |
+| Wheelchair access | Green, yellow and red badges from zoom 16 ([below](#wheelchair-access)) | Place details and wheelchair access: Overpass |
 
 - The choice is kept in the settings, and the map opens with it the next time.
 - Each tile layer is drawn from the first server of its list that serves a tile ([Settings and
-  servers](settings-and-servers.md)); Bitcoin draws from the phone and Outdoor essentials from the
-  base map's tiles (below). A layer's credit shows in **Map data** while it is drawn. A layer
+  servers](settings-and-servers.md)); Bitcoin draws from the phone, Outdoor essentials from the
+  base map's tiles and Wheelchair access from Overpass (below). A layer's credit shows in **Map data** while it is drawn. A layer
   that is off asks nothing. Pubky places off also stops asking Pinakes for the places in view.
 - When no server of a layer's list answers, one line under the toggles names every such layer
   ("Can't reach the terrain map and the hiking layer") with **Try again**, and the map's notice
   says "Can't reach map layers" (street-level photos keep their own "Can't reach street-level
-  photos", and Bitcoin "Can't reach the Bitcoin layer") until a server answers or the layer is
+  photos", Bitcoin "Can't reach the Bitcoin layer" and Wheelchair access "Can't reach wheelchair
+  access") until a server answers or the layer is
   switched off. Bitcoin counts as missing only while the phone has none of its places: with a list
   on the phone it keeps drawing that one.
 - In Offline mode or without a connection, what needs a connection (Terrain, Satellite,
-  Street view, Transit, Cycling, Hiking) is greyed out, asks nothing and is not drawn, and
+  Street view, Transit, Cycling, Hiking, Wheelchair access) is greyed out, asks nothing and is not drawn, and
   one line says why: "Greyed-out layers need a connection." The choice stays, and the map draws it
   again with the connection. Pubky places (of your regions and areas), Bookmarks, Bitcoin (the
   list on the phone) and Outdoor essentials (in your regions and areas) stay.
@@ -308,6 +311,32 @@ have a picnic. From zoom 15 each place gets a small blue badge with its sign:
   Bookmarks keep their own badge, over it.
 - Tapping a badge opens the place's page, named by its kind ("Drinking water") when it has no name.
 - Benches are not marked: the OpenMapTiles tiles (the default style and every region) hold none.
+
+### Wheelchair access
+
+Turn on **Wheelchair access** to see, from zoom 16, how wheelchair users get into the places in
+view, as OpenStreetMap says it (`wheelchair=yes`, `limited` or `no`), in Wheelmap's colours: a badge
+with the wheelchair sign, green for accessible, yellow for partly accessible, red for not.
+
+- Marked: named places (shops, cafés, stations, stop platforms, museums, buildings), and public
+  toilets with or without a name. Streets and paths are not, nor a stop's position on the road
+  (its platform is), nor train and bus routes.
+- When the map rests, the app asks the first server of the Overpass list for each 1/64° cell of the
+  grid in view (about 1.2 by 1.7 km in Zürich; 1 to 4 cells on a phone), the cell at the centre
+  first, one at a time; each cell's badges show as its answer comes. Zürich's busiest cell has some
+  1,850 places (about 100 kB, 1 to 7 s). Cells are kept while the app runs (up to 32, each for a
+  day), so going back asks nothing.
+- A server that holds no map of the cell (no street in it: ovp.dresel.systems holds Europe only)
+  hands over to the next.
+- Where they crowd, the badges give way to each other: accessible places first, then partly, then
+  not. A badge sits on the base map's icon of its place; the place's name stays under it.
+- A tap on a badge opens the place's page. When Pinakes has no card with the place's OpenStreetMap
+  details, the page still says "Wheelchair accessible", "Partly wheelchair accessible" or "Not
+  wheelchair accessible" from the layer's answer.
+- When no server answers for a cell, the panel and the map's notice say "Can't reach wheelchair
+  access" with **Try again**; the cell is asked again when the map rests a minute later, at Try again,
+  or when you turn the layer off and on.
+- The layer needs a connection: in Offline mode it is greyed out.
 
 ## Credits and Map data
 
@@ -366,9 +395,9 @@ missing parts, Offline maps) ends with a chevron, and the update chip with **Ins
   that goes missing raises it again, and so does a part that answers and later goes missing again.
 - In Offline mode or without a connection, no missing service is named: the offline icon in the
   search bar says it once.
-- The chip names five parts: "Can't reach your homeserver", "Can't reach Pubky places", "Can't
+- The chip names six parts: "Can't reach your homeserver", "Can't reach Pubky places", "Can't
   reach street-level photos", "Can't reach map layers" (a [map layer](#layers) you chose) and
-  "Can't reach the Bitcoin layer". A failed search says so in its results, a failed route in the route
+  "Can't reach the Bitcoin layer" and "Can't reach wheelchair access". A failed search says so in its results, a failed route in the route
   sheet, a stop's missing departures on its page, and each only there. While the open results say
   that Pubky places do not answer, the chip leaves them out too.
 - The list of missing parts is a sheet like Layers: each part in its own words and **Try again**,
@@ -416,6 +445,7 @@ Paths are under `shared/src/commonMain/kotlin/to/pubky/maps/`.
 - `map/MapLayers.kt`, `map/StyleFallback.kt`, `map/MapRetry.kt`: layers panel, style list fallback,
   the list tried again by itself.
 - `place/BitcoinPlaces.kt`, `map/BitcoinPins.kt`: the Bitcoin layer's list on the phone and its badges.
+- `place/WheelchairPlaces.kt`, `map/WheelchairPins.kt`: the wheelchair access layer's cells from Overpass and its badges.
 
 ## Decisions
 

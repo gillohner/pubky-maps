@@ -369,6 +369,7 @@ internal val MapDetail.look: DetailLook
             MapDetail.Hiking -> DetailLook(AppIcons.Hiking, MapColors.HikingLayer)
             MapDetail.Bitcoin -> DetailLook(AppIcons.Bitcoin, MapColors.Bitcoin)
             MapDetail.Outdoor -> DetailLook(AppIcons.WaterDrop, MapColors.OutdoorLayer)
+            MapDetail.Wheelchair -> DetailLook(AppIcons.Accessible, MapColors.WheelchairLayer)
         }
 
 /**

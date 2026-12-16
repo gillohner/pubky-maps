@@ -119,12 +119,19 @@ class MapNoticesTest {
         val all = ServicePart.entries.toSet()
         // Search in its results, routing in the route sheet, departures on the stop's page.
         assertEquals(
-            setOf(ServicePart.Homeserver, ServicePart.Pinakes, ServicePart.StreetPhotos, ServicePart.MapLayers, ServicePart.Bitcoin),
+            setOf(
+                ServicePart.Homeserver,
+                ServicePart.Pinakes,
+                ServicePart.StreetPhotos,
+                ServicePart.MapLayers,
+                ServicePart.Bitcoin,
+                ServicePart.Wheelchair,
+            ),
             partsOnTheChip(all),
         )
         // Open results that say Pubky places do not answer.
         assertEquals(
-            setOf(ServicePart.Homeserver, ServicePart.StreetPhotos, ServicePart.MapLayers, ServicePart.Bitcoin),
+            setOf(ServicePart.Homeserver, ServicePart.StreetPhotos, ServicePart.MapLayers, ServicePart.Bitcoin, ServicePart.Wheelchair),
             partsOnTheChip(all, resultsSayPubkyPlaces = true),
         )
         assertEquals(emptySet(), partsOnTheChip(setOf(ServicePart.Search, ServicePart.Routing, ServicePart.Departures)))

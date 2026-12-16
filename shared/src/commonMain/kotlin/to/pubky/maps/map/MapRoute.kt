@@ -429,6 +429,19 @@ fun MapRoute(
     val bitcoinPlaces by rememberUpdatedState(
         (bitcoinState as? BitcoinLayerState.Shown)?.places?.takeIf { bitcoinOn && it.isNotEmpty() },
     )
+    // Wheelchair access of the places in view, asked of Overpass when the camera rests (below) while the layer is shown.
+    val wheelchairLayer = places?.wheelchair
+    val wheelchairState =
+        wheelchairLayer
+            ?.state
+            ?.collectAsStateWithLifecycle()
+            ?.value
+    val wheelchairOn = MapDetail.Wheelchair in shownDetails
+    val overpassServers = remember(servers) { servers[Service.Overpass].map { it.url } }
+    LaunchedEffect(wheelchairLayer, wheelchairOn) { if (!wheelchairOn) wheelchairLayer?.hide() }
+    val wheelchairPlaces by rememberUpdatedState(
+        wheelchairState?.takeIf { wheelchairOn && !it.zoomedOut }?.places?.takeIf { it.isNotEmpty() },
+    )
     // The map type's tiles and the overlays, each from the first server of its list that answers.
     val tileLayers = places?.tileLayers
     val tileStates =
@@ -512,6 +525,8 @@ fun MapRoute(
                     onCluster = { clusterTarget = it },
                 )
             }
+            // On the base map's icons of their places, under the Bitcoin badges, the waypoints and the bookmarks.
+            wheelchairPlaces?.let { shown -> WheelchairPins(shown, onSelect = { place -> openTapped(place.toPlaceRef()) }) }
             // Above the Pubky places, under the track's waypoints and the bookmarks.
             bitcoinPlaces?.let { shown ->
                 BitcoinPins(
@@ -670,6 +685,21 @@ fun MapRoute(
                         )
                     // A view across the antimeridian is left out (no box can say it to Pinakes).
                     if (view != null) places.layer.onCameraIdle(view, viewport.cameraPosition.zoom)
+                }
+        }
+    }
+
+    // The wheelchair access layer asks Overpass for the view when the camera rests.
+    if (wheelchairLayer != null && wheelchairOn) {
+        LaunchedEffect(mapState, wheelchairLayer, overpassServers) {
+            snapshotFlow { if (mapState.isCameraMoving) null else mapState.viewport }
+                .filterNotNull()
+                .collectLatest { viewport ->
+                    delay(CAMERA_REST_MS)
+                    val bounds = viewport.visibleBounds
+                    // A view across the antimeridian is left out (no box can say it to Overpass).
+                    val view = viewBox(bounds.west, bounds.south, bounds.east, bounds.north) ?: return@collectLatest
+                    wheelchairLayer.onCameraIdle(view, viewport.cameraPosition.zoom, overpassServers)
                 }
         }
     }
@@ -1227,6 +1257,7 @@ fun MapRoute(
                                     tileStates,
                                     streetPhotosDrawn = photoTiles != null,
                                     bitcoinDrawn = bitcoinPlaces != null,
+                                    wheelchairUnreachable = wheelchairOn && wheelchairState?.unreachable == true,
                                 ),
                         ),
                     onMapTypeChange = onMapTypeChange,
@@ -1237,10 +1268,12 @@ fun MapRoute(
                             streetPhotosUnreachable = photoLayerState == StreetPhotoLayerState.Unreachable,
                             tileStates = tileStates,
                             bitcoinUnreachable = bitcoinState == BitcoinLayerState.Unreachable,
+                            wheelchairUnreachable = wheelchairOn && wheelchairState?.unreachable == true,
                         ),
                     onRetry = {
                         if (photoLayerState == StreetPhotoLayerState.Unreachable) photoLayer.show(panoramaxServers)
                         if (bitcoinState == BitcoinLayerState.Unreachable) bitcoinLayer.show(btcMapServers, online = layerChoice.usable)
+                        wheelchairLayer?.tryAgain()
                         for (service in tileServices) tileLayers.retry(service, servers[service])
                     },
                     bitcoinNeedsList = bitcoinNeedsList(layerChoice, needsConnection = bitcoinState == BitcoinLayerState.NeedsConnection),

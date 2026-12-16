@@ -32,6 +32,9 @@ enum class ServicePart(
 
     /** The Bitcoin layer is on, the phone has none of its places yet, and no BTC Map server answered. */
     Bitcoin("Can't reach the Bitcoin layer"),
+
+    /** The wheelchair access layer is on and no Overpass server answered for a part of the map in view. */
+    Wheelchair("Can't reach wheelchair access"),
 }
 
 /**

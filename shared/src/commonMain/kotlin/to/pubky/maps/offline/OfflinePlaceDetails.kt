@@ -294,7 +294,7 @@ internal fun overpassDetailsQuery(bounds: AreaBounds): String {
  * exponent notation ("8.000010", "-0.000100"). A value that already has six decimals keeps them,
  * whatever the binary noise of its product.
  */
-private fun degrees(
+internal fun degrees(
     value: Double,
     up: Boolean,
 ): String {
