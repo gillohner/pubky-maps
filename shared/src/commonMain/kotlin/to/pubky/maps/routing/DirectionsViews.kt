@@ -66,6 +66,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.testTag
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -242,7 +243,7 @@ private val TabIndicatorHeight = 3.dp
 private val TabIndicatorMinWidth = 24.dp
 
 /**
- * Where the line under the tabs is drawn, in pixels: its start and its width. [position] is the index
+ * Where the line under the tabs is drawn, in pixels from the first tab's side: its start and its width. [position] is the index
  * of the tab picked, a fraction on the way from one tab to the next; [contentWidths] is each tab's
  * icon and word as measured. The line is centred under the tab and as wide as its content (at least
  * [minWidth], at most the tab), and on the way between two tabs its width goes from one's to the
@@ -302,7 +303,9 @@ private fun ModeTabs(
                 .height(TabIndicatorHeight)
                 .drawBehind {
                     val (start, width) = tabLine(position.value, contentWidths, size.width / modes.size, TabIndicatorMinWidth.toPx())
-                    drawRoundRect(color, Offset(start, 0f), Size(width, size.height), CornerRadius(size.height / 2))
+                    // Drawing does not mirror as the Row does: right to left, Car is the right-hand tab.
+                    val left = if (layoutDirection == LayoutDirection.Rtl) size.width - start - width else start
+                    drawRoundRect(color, Offset(left, 0f), Size(width, size.height), CornerRadius(size.height / 2))
                 },
         )
     }
