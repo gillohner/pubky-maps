@@ -391,6 +391,10 @@ guard job; both pass. `scripts/ci/synonym-blocked-check.py` checks how the test 
 
 A second run also blocks the first map style, and the map must draw from the next one.
 
+A case whose phone has no network after 120 s proves nothing about the app: its step ends with a
+warning and the output `network=missing`, and the case runs once more on a new boot, which must
+pass. Any other failure fails the job. `synonym-blocked-check.py` also checks that `android.yml` runs both cases this way.
+
 ### Update probe (`scripts/ci/update-probe.py`)
 
 Two signed release builds, a tampered feed and a tampered APK refused, and the real update installed
