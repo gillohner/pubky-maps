@@ -66,6 +66,22 @@ private val PlaceNameLayers = setOf("place", "place_labels")
 fun placeNamesLayerOf(layers: List<StyleLayerRef>): String? =
     layers.firstOrNull { it.type == "symbol" && it.sourceLayer in PlaceNameLayers && it.id.isNotEmpty() }?.id
 
+/** The source layers of street names: OpenMapTiles' and Shortbread's. */
+private val StreetNameLayers = setOf("transportation_name", "street_labels")
+
+/**
+ * The id of the base style's lowest layer of street names ([layers] from the bottom up), the one the
+ * Outdoor essentials badges go under: every street name is placed before them, as in each default
+ * style it sits above every layer of points of interest but VersaTiles' stop icons (`public_transport`),
+ * which keep their place over the badges. The app's own layers ([APP_LAYER_PREFIX]) are not the
+ * style's. Null when the style draws no street names.
+ */
+fun streetNamesLayerOf(layers: List<StyleLayerRef>): String? =
+    layers
+        .firstOrNull {
+            it.type == "symbol" && it.sourceLayer in StreetNameLayers && it.id.isNotEmpty() && !it.id.startsWith(APP_LAYER_PREFIX)
+        }?.id
+
 /**
  * The id of the base style's lowest label layer ([layers] from the bottom up): what the map draws
  * over the base map (the street-level photo lines) goes under it, so street and place names stay

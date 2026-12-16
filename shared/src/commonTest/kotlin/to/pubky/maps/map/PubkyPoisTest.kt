@@ -24,6 +24,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
 
 class PubkyPoisTest {
     private fun place(
@@ -255,6 +256,46 @@ class PubkyPoisTest {
             ),
         )
         assertNull(lowestLabelLayerOf(listOf(StyleLayerRef(null, null, "bg", "background"))))
+    }
+
+    @Test
+    fun outdoorBadgesGoUnderStreetNamesAndOverThePointsOfInterestButStopsInEachDefaultStyle() {
+        val expected =
+            mapOf(
+                "liberty" to "highway-name-path",
+                "dark" to "highway_name_other",
+                "colorful" to "label-motorway-shield",
+                "colorful-dark" to "label-motorway-shield",
+            )
+        for ((style, names) in expected) {
+            val layers = recordedStyleLayers(style)
+            assertEquals(names, streetNamesLayerOf(layers), style)
+            val ids = layers.map { it.id }
+            // Every street name is placed before the badges, every point of interest after them.
+            val streetNames = layers.filter { it.type == "symbol" && it.sourceLayer in setOf("transportation_name", "street_labels") }
+            assertEquals(streetNames.minOf { ids.indexOf(it.id) }, ids.indexOf(names), style)
+            val pois = layers.filter { it.sourceLayer in setOf("poi", "pois") }
+            assertTrue(
+                pois.all { ids.indexOf(it.id) < ids.indexOf(names) },
+                "$style has a layer of points of interest over its street names",
+            )
+            // VersaTiles' stop icons stay over the badges: a stop is placed first.
+            val stops = layers.filter { it.sourceLayer == "public_transport" }
+            assertTrue(stops.all { ids.indexOf(it.id) > ids.indexOf(names) }, "$style has stop icons under its street names")
+        }
+        assertNull(streetNamesLayerOf(listOf(StyleLayerRef("openmaptiles", "place", "place_city", "symbol"))))
+        // A line of the roads is no layer of names.
+        assertNull(streetNamesLayerOf(listOf(StyleLayerRef("openmaptiles", "transportation_name", "road-name-casing", "line"))))
+        // The app's own layers are not the style's.
+        assertEquals(
+            "road-name",
+            streetNamesLayerOf(
+                listOf(
+                    StyleLayerRef("openmaptiles", "transportation_name", "${APP_LAYER_PREFIX}names", "symbol"),
+                    StyleLayerRef("openmaptiles", "transportation_name", "road-name", "symbol"),
+                ),
+            ),
+        )
     }
 
     @Test

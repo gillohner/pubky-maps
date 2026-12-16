@@ -81,8 +81,9 @@ private val STYLE_ICONS_RETRY = 30.seconds
 
 /**
  * The base map's sources of points of interest, the font its labels use, its lowest layer of
- * place names ([placeNamesLayerOf]), its lowest label layer ([lowestLabelLayerOf]) and where the map
- * draws points of interest the style draws none of ([addedPoisOf]), read from the style at [styleUrl].
+ * place names ([placeNamesLayerOf]), its lowest label layer ([lowestLabelLayerOf]), where the map
+ * draws points of interest the style draws none of ([addedPoisOf]) and its lowest layer of street
+ * names ([streetNamesLayerOf]), read from the style at [styleUrl].
  */
 internal data class PoiBase(
     val sources: List<PoiSource>,
@@ -91,6 +92,7 @@ internal data class PoiBase(
     val placeNames: String?,
     val labels: String? = null,
     val addedPois: AddedPois? = null,
+    val streetNames: String? = null,
 )
 
 /**
@@ -288,6 +290,7 @@ private suspend fun MapState.poiBase(styleUrl: String?): PoiBase? =
             placeNamesLayerOf(refs),
             lowestLabelLayerOf(refs),
             addedPoisOf(refs),
+            streetNamesLayerOf(refs),
         )
     } catch (e: CancellationException) {
         throw e

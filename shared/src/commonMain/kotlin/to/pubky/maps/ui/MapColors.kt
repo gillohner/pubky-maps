@@ -81,6 +81,12 @@ object MapColors {
     val HikingLayer = Color(0xFFC62828)
 
     /**
+     * Drinking water, toilets, shelters and picnic sites: a water blue that gives the white glyph on it
+     * 3.9:1 (3:1 is what a graphic needs) and stays apart from [TransitLayer]'s darker blue.
+     */
+    val OutdoorLayer = Color(0xFF0288D1)
+
+    /**
      * The little maps of the Layers panel's map types, drawn by the app (no screenshot of a map):
      * land, water, a park and roads for Default; shaded hills for Terrain; fields and forest for
      * Satellite. One set for both themes, as a map's thumbnail is a picture.

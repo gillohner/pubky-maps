@@ -26,6 +26,8 @@ places, the OpenStreetMap details of those places, and the Pubky places in it wi
 - Open a place of a downloaded region and see its opening hours, phone and website without a
   connection ([Place details](#place-details-without-a-connection)).
 - Use the map, search and [place pages](places.md) of downloaded custom areas without a connection.
+- See drinking water, toilets, shelters and picnic sites of your regions and areas without a
+  connection ([Outdoor essentials](map.md#outdoor-essentials)).
 
 ## Offline mode
 

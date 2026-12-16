@@ -67,6 +67,9 @@ enum class MapDetail(
 
     /** Places that take bitcoin (BTC Map), from the copy on the phone: drawn in Offline mode too. */
     Bitcoin("bitcoin", "Bitcoin", onByDefault = false, service = Service.BtcMap, needsConnection = false),
+
+    /** Drinking water, toilets, shelters and picnic sites, from the base map's own tiles (no server of its own). */
+    Outdoor("outdoor", "Outdoor essentials", onByDefault = false, service = null, needsConnection = false),
     ;
 
     companion object {

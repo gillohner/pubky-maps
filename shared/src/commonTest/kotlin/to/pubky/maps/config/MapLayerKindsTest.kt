@@ -73,7 +73,7 @@ class MapLayerKindsTest {
         assertEquals(MapDetail.entries, all.shownDetails)
         val offline = all.copy(usable = false)
         assertEquals(MapType.Default, offline.shownType)
-        assertEquals(listOf(MapDetail.PubkyPlaces, MapDetail.Bookmarks, MapDetail.Bitcoin), offline.shownDetails)
+        assertEquals(listOf(MapDetail.PubkyPlaces, MapDetail.Bookmarks, MapDetail.Bitcoin, MapDetail.Outdoor), offline.shownDetails)
         assertTrue(offline.available(MapType.Default))
         assertFalse(offline.available(MapType.Terrain))
         assertFalse(offline.available(MapDetail.StreetPhotos))

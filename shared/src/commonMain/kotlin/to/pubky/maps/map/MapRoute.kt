@@ -488,6 +488,13 @@ fun MapRoute(
             val poiBase = poiTiles.base
             // Under the highlights: a highlighted point is drawn in their place.
             poiBase?.let { AddedBasePois(it, dark = dark) }
+            // Over the base map's points of interest, under the highlights; a Pubky place or a
+            // bookmark keeps its own badge.
+            if (poiBase != null && MapDetail.Outdoor in shownDetails) {
+                val drawn =
+                    remember(pubkyPois, savedPins) { categoryUnmarkedIds(emptyList(), null, pubkyPois.highlights, savedPins) }
+                OutdoorPins(poiBase, drawn, onSelect = ::openTapped)
+            }
             if (poiBase != null && pubkyPois.highlights.isNotEmpty()) {
                 PubkyPoiHighlights(
                     poiBase,

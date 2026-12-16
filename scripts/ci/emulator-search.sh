@@ -11,7 +11,9 @@
 # then offers "Search this area", whose tap asks each source once more for the new view. Last,
 # "cafe" over the old town marks the base map's cafés in view (png_spots.py counts the red marks)
 # and lists them as rows, a mark's tap and a row's tap each open its café; "restaurants" at zoom 14
-# marks and lists some, without two marks touching.
+# marks and lists some, without two marks touching. Then the Outdoor essentials layer, turned on in
+# Map layers over the old town at zoom 16, draws its blue badges (png_spots.py counts them) and a
+# badge's tap opens its place, named by its kind.
 # Usage: emulator-search.sh <apk> <out dir>
 set -euo pipefail
 
@@ -375,6 +377,72 @@ echo "crowded marks: largest spot $largest, median $median red pixels"
 [ "$median" -ge 650 ] || fail "restaurant marks cover each other at zoom 14: the median spot is $median red pixels (search-crowded.png)"
 adb shell input keyevent KEYCODE_BACK
 wait_for "Search" 10 > /dev/null || fail "back from the crowded category search did not empty the bar"
+
+# Outdoor essentials: over the old town at zoom 16 (typed coordinates), where the base map's tiles
+# hold dozens of drinking water taps (Zürich's fountains), turning the layer on in Map layers draws
+# its water-blue badges (#0288D1, or #027abc at 90 % as the red marks above) from the base map's own
+# tiles, and a badge's tap opens its place, named by its kind when it has no name. The layer is
+# turned off again for the steps after (the choice is kept in the settings).
+# outdoor_switch STATE: taps the layer's switch in Map layers, expects it at STATE, closes the panel.
+outdoor_switch() {
+    local xy state dump
+    xy=$(wait_for "Map layers" 15) || fail "no Map layers button for Outdoor essentials"
+    xy=$(tap_to "$xy" "Map layers" "Outdoor essentials" 10) || fail "the layers panel did not open or has no Outdoor essentials"
+    adb shell input tap $xy  # not tap_to: a switch
+    sleep 1
+    dump=$(dump_ui "outdoor-$1") || exit 1
+    state=$(checked_of "$dump" "Outdoor essentials") || true
+    [ "$state" = "$1" ] || fail "the switch did not turn Outdoor essentials to $1 (it is ${state:-not found})"
+    adb shell input keyevent KEYCODE_BACK
+    wait_gone "Outdoor essentials" 5 || fail "Back did not close the layers panel"
+}
+xy=$(wait_for "Search" 10) || fail "no search bar for Outdoor essentials"
+tap_to "$xy" "Search" "Back" 10 > /dev/null || fail "the search bar did not open (no Back)"
+sleep 1
+adb shell input text "47.3717,8.5435"
+adb shell input keyevent KEYCODE_ENTER
+wait_for "Coordinates" 15 > /dev/null || fail "the old town's coordinates did not open a card"
+adb shell input keyevent KEYCODE_BACK
+wait_for "Search" 10 > /dev/null || fail "no search bar after the old town's coordinates"
+sleep 5
+screenshot outdoor-before
+# blue NAME: the badges of screenshot NAME, in the same part of the map as the red marks. A 20 dp badge
+# is ~1300 blue pixels on the emulator's screen around its white glyph; the base map's water is a paler blue.
+blue() { python3 -I "$here/png_spots.py" "$out/$1.png" 0.03 0.14 0.82 0.5 '#027abc,#0288d1' 400; }
+blue outdoor-before > "$out/outdoor-before.txt" || fail "png_spots could not read outdoor-before.png"
+before=$(head -1 "$out/outdoor-before.txt")
+outdoor_switch true
+for take in 1 2 3 4 5 6; do
+    sleep 2
+    screenshot outdoor
+    found=$(blue outdoor) || fail "png_spots could not read outdoor.png"
+    badges=$(head -1 <<< "$found")
+    echo "outdoor badges, take $take: $badges (before the layer: $before)"
+    [ "$((badges - before))" -ge 3 ] && break
+done
+check_alive "outdoor essentials"
+[ "$((badges - before))" -ge 3 ] || fail "only $((badges - before)) outdoor badges in the old town at zoom 16 (outdoor.png)"
+badge=$(python3 -I -c "
+import sys
+before = [tuple(map(int, l.split())) for l in open(sys.argv[1]).read().splitlines()[1:]]
+spots = [tuple(map(int, l.split())) for l in sys.argv[2].splitlines()[1:]]
+new = [s for s in spots if all(abs(s[0] - b[0]) > 20 or abs(s[1] - b[1]) > 20 for b in before)]
+one = sorted(new, key=lambda s: s[2])[len(new) // 2]
+print(one[0], one[1])" "$out/outdoor-before.txt" "$found") || fail "no outdoor badge to tap"
+adb shell input tap $badge  # not tap_to: a point of the map, with no label to find it by again
+deadline=$((SECONDS + 15))
+while true; do
+    dump=$(dump_ui "outdoor-card") || exit 1
+    grep -qE 'text="(Drinking water|Toilets|Shelter|Picnic site)( ·[^"]*)?"' "$dump" && centre_of "$dump" "Directions" > /dev/null && break
+    ((SECONDS < deadline)) || fail "tapping an outdoor badge opened no place card of an outdoor kind (outdoor-card.xml)"
+    sleep 1
+done
+screenshot outdoor-card
+check_alive "outdoor card"
+adb shell input keyevent KEYCODE_BACK
+wait_for "Search" 10 > /dev/null || fail "back from the outdoor badge's place did not return to the map"
+outdoor_switch false
+
 check_alive "end"
 
 adb logcat -d > "$out/logcat.txt"
