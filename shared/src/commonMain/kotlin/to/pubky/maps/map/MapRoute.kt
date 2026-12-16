@@ -145,6 +145,7 @@ import to.pubky.maps.search.distanceText
 import to.pubky.maps.search.notListed
 import to.pubky.maps.search.osmIdFromUrl
 import to.pubky.maps.search.pointsToFit
+import to.pubky.maps.search.rowsTellTime
 import to.pubky.maps.settings.TypedPostsGrant
 import to.pubky.maps.status.ServicePart
 import to.pubky.maps.tracks.OpenTrack
@@ -1530,9 +1531,9 @@ private fun rememberMapSearch(
                 onKind = { controller.searchKind(it, mapState.searchArea()) },
             )
         }
-    // The clock ticks only while a row has hours to say open or closed by.
+    // The clock ticks only while a row tells the time: open or closed by its hours, or when an event is.
     val now =
-        if (state.listed.any { it.openingHours != null }) {
+        if (rowsTellTime(state.listed)) {
             val instant by remember { minuteClock() }.collectAsStateWithLifecycle(Clock.System.now())
             PlaceClock(instant, TimeZone.currentSystemDefault())
         } else {

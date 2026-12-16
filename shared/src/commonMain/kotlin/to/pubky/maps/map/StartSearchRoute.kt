@@ -21,6 +21,7 @@ import to.pubky.maps.search.SearchController
 import to.pubky.maps.search.SearchMode
 import to.pubky.maps.search.SearchResult
 import to.pubky.maps.search.SearchState
+import to.pubky.maps.search.rowsTellTime
 import to.pubky.maps.ui.SystemBack
 import kotlin.time.Clock
 
@@ -156,9 +157,9 @@ internal fun rememberStartSearch(
                 onScopeChange = controller::setScope,
             )
         }
-    // The clock ticks only while a row has hours to say open or closed by, as in the map's search.
+    // The clock ticks only while a row tells the time: open or closed by its hours, or when an event is.
     val now =
-        if (state.listed.any { it.openingHours != null }) {
+        if (rowsTellTime(state.listed)) {
             val instant by remember { minuteClock() }.collectAsStateWithLifecycle(Clock.System.now())
             PlaceClock(instant, TimeZone.currentSystemDefault())
         } else {

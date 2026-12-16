@@ -52,6 +52,9 @@ class SearchControllerTest {
         /** Photon answers with no place. */
         var photonEmpty = false
 
+        /** Pinakes answers with these cards in place of [fixture]'s. */
+        var pinakesCards: List<PinakesPlace>? = null
+
         override suspend fun photon(
             query: String,
             area: SearchArea,
@@ -84,7 +87,7 @@ class SearchControllerTest {
             return when {
                 down -> SourceAnswer.Unreachable
                 pinakesEmpty -> SourceAnswer.Answered(emptyList(), "k")
-                else -> SourceAnswer.Answered(Fixtures.pinakes(fixture), "k")
+                else -> SourceAnswer.Answered(pinakesCards ?: Fixtures.pinakes(fixture), "k")
             }
         }
     }
@@ -177,6 +180,131 @@ class SearchControllerTest {
             lines,
         )
         for (line in lines) for (name in listOf("Photon", "Pinakes", "Nexus")) assertTrue(name !in line, line)
+    }
+
+    /** A search for events asks Pinakes alone and lists its events soonest first, Search asking nothing again. */
+    @Test
+    fun aSearchForEventsAsksPinakesAloneAndListsItsEventsSoonestFirst() =
+        runTest {
+            search.fixture = "events-zurich"
+            offlinePlaces = emptyList()
+            val c = controller(viewer = "pk:viewer")
+            c.startEditing()
+            c.type("events")
+            advanceUntilIdle()
+            assertEquals(emptyList(), search.photonQueries, "Photon would list places named so")
+            assertEquals(emptyList(), offlineQueries)
+            assertEquals("events", search.pinakesQueries.last().first)
+            val s = c.state.value
+            assertEquals(SourceState.Idle, s.photon)
+            assertEquals(SourceState.Answered, s.pinakes)
+            assertFalse(s.searching)
+            assertEquals(
+                listOf(
+                    "Agentic Trio",
+                    "Bitcoin Meetup Zürich",
+                    "Annett Louisan @ Volkshaus",
+                    "Noah Kahan @ Hallenstadion",
+                    "Bitcoin Meetup Zürich",
+                    "Bitcoin Meetup Zürich",
+                ),
+                s.results.map { it.place.name },
+            )
+            assertTrue(s.results.all { it.kind == PlaceKind.Event && it.event != null })
+            assertNull(statusLine(s))
+            val asked = search.pinakesQueries.size
+            c.submit(area)
+            advanceUntilIdle()
+            assertEquals(asked, search.pinakesQueries.size, "the answer in is the answer: nothing asked again")
+            assertEquals(SearchMode.Results, c.state.value.mode)
+            assertFalse(ServicePart.Search in health.missing.value)
+        }
+
+    /** Search leaves a lone event in the list, whose row says when it is, where a lone place opens. */
+    @Test
+    fun searchLeavesALoneEventInTheList() =
+        runTest {
+            search.pinakesCards = Fixtures.pinakes("events-zurich").take(1)
+            val c = controller()
+            c.startEditing()
+            c.onQueryChange("Events", area)
+            c.submit(area)
+            advanceUntilIdle()
+            val s = c.state.value
+            assertEquals(SearchMode.Results, s.mode)
+            assertNull(s.selected)
+            assertEquals(listOf("Agentic Trio"), s.results.map { it.place.name })
+        }
+
+    /**
+     * Pinakes not answering a search for events: the search ends with the line, the map's notice does
+     * not call search missing (Photon was not asked), and Search asks again; a text after it asks Photon again.
+     */
+    @Test
+    fun aSearchForEventsWithPinakesDownSaysSoAndSearchAsksAgain() =
+        runTest {
+            search.fixture = "events-zurich"
+            search.pinakesDown = true
+            val c = controller()
+            c.startEditing()
+            c.type("events")
+            advanceUntilIdle()
+            val s = c.state.value
+            assertFalse(s.searching)
+            assertEquals(SourceState.Unreachable, s.pinakes)
+            assertTrue(s.linesOffline)
+            assertEquals("Events are not answering. Check the server lists in Settings.", statusLine(s))
+            assertFalse(ServicePart.Search in health.missing.value)
+            val asked = search.pinakesQueries.size
+            search.pinakesDown = false
+            c.submit(area)
+            advanceUntilIdle()
+            assertEquals(asked + 1, search.pinakesQueries.size, "Search asks Pinakes again")
+            assertEquals(6, c.state.value.results.size)
+            search.fixture = "kunsthaus"
+            c.onQueryChange("kunsthaus", area)
+            advanceUntilIdle()
+            assertEquals(listOf("kunsthaus"), search.photonQueries)
+            assertEquals(SourceState.Answered, c.state.value.photon)
+        }
+
+    /** Closing a lone event's page goes back to its row, which says when it is. */
+    @Test
+    fun closingALoneEventsPageGoesBackToItsRow() =
+        runTest {
+            search.pinakesCards = Fixtures.pinakes("events-zurich").take(1)
+            val c = controller()
+            c.startEditing()
+            c.onQueryChange("events", area)
+            c.submit(area)
+            advanceUntilIdle()
+            c.select(
+                c.state.value.results
+                    .single(),
+            )
+            c.closeCard()
+            assertEquals(SearchMode.Results, c.state.value.mode)
+            assertEquals(
+                listOf("Agentic Trio"),
+                c.state.value.listed
+                    .map { it.place.name },
+            )
+        }
+
+    /** The lines of a search for events: Pinakes alone not answering, and no event coming up. */
+    @Test
+    fun theLinesOfASearchForEvents() {
+        val asked = SearchState(mode = SearchMode.Results, query = "events", resultsQuery = "events")
+        val down = asked.copy(pinakes = SourceState.Unreachable)
+        assertEquals("Events are not answering. Check the server lists in Settings.", statusLine(down, SearchReach.Online))
+        assertEquals("Events need a connection. Check your connection.", statusLine(down, SearchReach.NoConnection))
+        assertEquals("Events need a connection: Offline mode is on", statusLine(down, SearchReach.OfflineMode))
+        assertEquals("No upcoming events nearby", statusLine(asked.copy(pinakes = SourceState.Answered)))
+        assertEquals(
+            "No upcoming events in this area",
+            statusLine(asked.copy(pinakes = SourceState.Answered, scope = SearchScope.ThisArea, resultsViewKnown = true)),
+        )
+        assertNull(statusLine(asked.copy(pinakes = SourceState.Loading)))
     }
 
     /** With no server answering, the line says to check the connection only when the phone has none. */

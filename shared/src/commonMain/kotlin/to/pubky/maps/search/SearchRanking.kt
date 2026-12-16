@@ -69,6 +69,8 @@ data class SearchResult(
      * genf" for Genève, which a search for "geneva" then matches as it would the name.
      */
     val otherWords: String? = null,
+    /** When it takes place, for an event Pinakes listed: its row says it instead of its kind. */
+    val event: EventTime? = null,
 ) {
     /** True when people referenced the place on Pubky (Pinakes knows it). */
     val onPubky: Boolean get() = pinakesRank != null
@@ -106,6 +108,9 @@ data class SearchResult(
  * user can narrow that to the places in view ([SearchScope.ThisArea]: up to [MAX_RESULTS] of them,
  * none elsewhere) or widen it to the best matches wherever they are ([SearchScope.Everywhere]: score
  * order alone, each row still marked in view or not).
+ *
+ * A search for events ([isEventSearch]) has no score: Pinakes' events alone, soonest first, then by
+ * name, split by the view as above.
  */
 object SearchRanking {
     const val TEXT_WEIGHT = 0.55
@@ -130,10 +135,17 @@ object SearchRanking {
     ): List<SearchResult> {
         val q = normalizeForMatch(query)
         val ranked =
-            merge(photon, pinakes, offline)
-                .map { it.copy(score = score(q, area, it)) }
-                .sortedWith(compareByDescending<SearchResult> { it.score }.thenBy { it.place.title })
-                .withoutRepeatedStops()
+            if (isEventSearch(query)) {
+                // What a search for events asks is when: soonest first, and only events, each its own
+                // row with its own link, never merged into its venue's OSM element.
+                merge(emptyList(), pinakes.filter { it.event != null }.map { it.copy(osm = null) }.distinctBy { it.uri })
+                    .sortedWith(compareBy<SearchResult> { it.event?.start }.thenBy { it.place.title })
+            } else {
+                merge(photon, pinakes, offline)
+                    .map { it.copy(score = score(q, area, it)) }
+                    .sortedWith(compareByDescending<SearchResult> { it.score }.thenBy { it.place.title })
+                    .withoutRepeatedStops()
+            }
         val view = area.view ?: return ranked.take(MAX_RESULTS)
         val marked = ranked.map { row -> row.copy(inView = row.place.point?.let(view::contains) == true) }
         when (scope) {
@@ -238,6 +250,7 @@ object SearchRanking {
             collections = card.collections,
             prominence = prominenceOf(card.type),
             kind = placeKindOf(card.typePath),
+            event = card.event,
         )
 
     private fun fromOffline(place: OfflinePlace) =

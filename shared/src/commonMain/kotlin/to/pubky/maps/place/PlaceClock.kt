@@ -17,7 +17,10 @@ data class PlaceClock(
     val phoneZone: TimeZone,
 ) {
     /** The local time at [point]. */
-    fun at(point: GeoPoint?): LocalDateTime = now.toLocalDateTime(point?.let(::placeTimeZone) ?: phoneZone)
+    fun at(point: GeoPoint?): LocalDateTime = now.toLocalDateTime(zoneAt(point))
+
+    /** The zone of [point]'s clock: its own where the app knows it, else the phone's. */
+    fun zoneAt(point: GeoPoint?): TimeZone = point?.let(::placeTimeZone) ?: phoneZone
 }
 
 /**

@@ -46,6 +46,9 @@ enum class PlaceKind {
 
     /** Typed coordinates. */
     Point,
+
+    /** An event: a concert, a meetup, a talk. */
+    Event,
     Other,
 }
 
@@ -98,6 +101,10 @@ internal fun placeKindOf(
 /** The kind of a Pinakes card from its schema.org type and its ancestors. */
 internal fun placeKindOf(typePath: List<String>): PlaceKind =
     when {
+        "Event" in typePath -> {
+            PlaceKind.Event
+        }
+
         // Before FoodEstablishment, their ancestor in Pinakes' type path.
         "CafeOrCoffeeShop" in typePath -> {
             PlaceKind.Cafe

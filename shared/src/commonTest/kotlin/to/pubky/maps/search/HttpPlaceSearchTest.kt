@@ -22,6 +22,7 @@ import kotlin.test.assertIs
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.seconds
+import kotlin.time.Instant
 
 class HttpPlaceSearchTest {
     private val json = headersOf(HttpHeaders.ContentType, "application/json")
@@ -48,6 +49,8 @@ class HttpPlaceSearchTest {
                                 )
                             ) {
                                 Fixtures.read("kunsthaus.photon.json")
+                            } else if (request.url.parameters["type"] == "Event") {
+                                Fixtures.read("events-zurich.pinakes.json")
                             } else {
                                 Fixtures.read("kunsthaus.pinakes.json")
                             }
@@ -304,4 +307,35 @@ class HttpPlaceSearchTest {
         }
         assertEquals(1, mergePhotonAnswers(listOf(piece(1, 2)), listOf(piece(2, 0))).size)
     }
+
+    @Test
+    fun aSearchForEventsAsksPinakesForTheAreasEventsAndKeepsThoseNotOver() =
+        runTest {
+            // 11 Nov 2026, 19:30 in Zürich: the meetup of 10 Nov is over, the Bitcoin meetup (19:00-22:00) under way.
+            val search =
+                search(
+                    photon = listOf("https://photon.example"),
+                    pinakes = listOf("https://down.example", "https://pinakes.example"),
+                    clock = TestClock(Instant.parse("2026-11-11T18:30:00Z")),
+                    behaviour = { host -> if (host == "down.example") "500" else "ok" },
+                )
+            val answer = search.pinakes(" Events ", Fixtures.zurich, viewer = "pk:viewer")
+            assertIs<SourceAnswer.Answered<List<PinakesPlace>>>(answer)
+            assertEquals("https://pinakes.example", answer.server, "a failing server hands over to the next")
+            assertEquals(
+                listOf(
+                    "Bitcoin Meetup Zürich",
+                    "Annett Louisan @ Volkshaus",
+                    "Noah Kahan @ Hallenstadion",
+                    "Bitcoin Meetup Zürich",
+                    "Bitcoin Meetup Zürich",
+                ),
+                answer.value.map { it.name },
+            )
+            val asked = Url(requests.last())
+            assertEquals("Event", asked.parameters["type"])
+            assertEquals("now-1d", asked.parameters["from"])
+            assertNull(asked.parameters["q"])
+            assertNull(asked.parameters["viewer"], "sort=start takes no boost, so the viewer is not sent")
+        }
 }

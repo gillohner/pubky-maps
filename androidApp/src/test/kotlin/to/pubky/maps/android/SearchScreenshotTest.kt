@@ -41,10 +41,13 @@ import to.pubky.maps.offline.regions.PackFile
 import to.pubky.maps.offline.regions.RegionPack
 import to.pubky.maps.offline.regions.RegionSearch
 import to.pubky.maps.offline.regions.RegionsState
+import to.pubky.maps.place.GeoBox
 import to.pubky.maps.place.PlaceClock
 import to.pubky.maps.place.PlacePageState
 import to.pubky.maps.place.PlaceRef
 import to.pubky.maps.place.PlaceSource
+import to.pubky.maps.search.EventTime
+import to.pubky.maps.search.PinakesPlace
 import to.pubky.maps.search.PlaceKind
 import to.pubky.maps.search.Prominence
 import to.pubky.maps.search.RecentSearch
@@ -654,6 +657,109 @@ class SearchScreenshotTest {
                 inView = i < 4,
             )
         }
+
+    /** Tuesday 8 December 2026, 19:30 in Zürich. */
+    private val tuesdayEvening = zurichClock(LocalDateTime(2026, 12, 8, 19, 30))
+
+    /**
+     * "events" over Zürich's centre: the events Pinakes knows there, soonest first (ranked as the app
+     * ranks them), one under way; the concert in Oerlikon is out of view, so it lists last.
+     */
+    private val events: SearchState
+        get() {
+            fun event(
+                i: Int,
+                name: String,
+                point: GeoPoint,
+                start: String,
+                end: String,
+                site: String,
+                music: Boolean = false,
+            ) = PinakesPlace(
+                uri = "https://events.example/$i",
+                name = name,
+                point = point,
+                type = if (music) "MusicEvent" else "Event",
+                osm = null,
+                collections = 0,
+                rank = i,
+                typePath = if (music) listOf("Thing", "Event", "MusicEvent") else listOf("Thing", "Event"),
+                event = EventTime(kotlin.time.Instant.parse(start), kotlin.time.Instant.parse(end), site),
+            )
+            val cards =
+                listOf(
+                    event(
+                        0,
+                        "Bitcoin Meetup Zürich",
+                        GeoPoint(47.376877, 8.538444),
+                        "2026-12-09T18:00:00Z",
+                        "2026-12-09T21:00:00Z",
+                        "Meetup",
+                    ),
+                    event(
+                        1,
+                        "Offline Board Game Night",
+                        GeoPoint(47.3741449, 8.5212099),
+                        "2026-12-08T17:30:00Z",
+                        "2026-12-08T21:00:00Z",
+                        "Luma",
+                    ),
+                    event(
+                        2,
+                        "Annett Louisan @ Volkshaus",
+                        GeoPoint(47.37546, 8.52722),
+                        "2026-12-16T19:00:00Z",
+                        "2026-12-16T23:00:00Z",
+                        "Songkick",
+                        true,
+                    ),
+                    event(
+                        3,
+                        "Noah Kahan @ Hallenstadion",
+                        GeoPoint(47.41161, 8.55166),
+                        "2026-12-11T18:00:00Z",
+                        "2026-12-11T23:00:00Z",
+                        "Songkick",
+                        true,
+                    ),
+                    event(
+                        4,
+                        "Bitcoin Meetup Zürich",
+                        GeoPoint(47.376877, 8.538444),
+                        "2027-01-06T18:00:00Z",
+                        "2027-01-06T21:00:00Z",
+                        "Meetup",
+                    ),
+                )
+            val view = GeoBox(west = 8.515, south = 47.365, east = 8.56, north = 47.385)
+            val area = SearchArea(centre = GeoPoint(47.375, 8.5375), zoom = 14.0, halfDiagonalMeters = 2500.0, view = view)
+            return SearchState(
+                mode = SearchMode.Results,
+                query = "events",
+                resultsQuery = "events",
+                results = SearchRanking.rank("events", area, emptyList(), cards),
+                pinakes = SourceState.Answered,
+                resultsViewKnown = true,
+            )
+        }
+
+    @Composable
+    private fun Events() = Map(events, now = tuesdayEvening)
+
+    @Test
+    fun eventsPhoneLight() = capture("search-events", Device.Phone, dark = false) { Events() }
+
+    @Test
+    fun eventsPhoneDark() = capture("search-events", Device.Phone, dark = true) { Events() }
+
+    @Test
+    fun eventsTabletLight() = capture("search-events", Device.Tablet, dark = false) { Events() }
+
+    @Test
+    fun eventsTabletDark() = capture("search-events", Device.Tablet, dark = true) { Events() }
+
+    @Test
+    fun eventsLargeFontPhoneLight() = capture("search-events", Device.Phone, dark = false, largeFont = true) { Events() }
 
     /** The user stands in the middle of the old town's view. */
     private val oldTown = GeoPoint(47.3725, 8.544)

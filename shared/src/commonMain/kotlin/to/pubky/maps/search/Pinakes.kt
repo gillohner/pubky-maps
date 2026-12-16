@@ -10,6 +10,7 @@ import to.pubky.maps.links.OsmId
 import to.pubky.maps.links.OsmType
 import to.pubky.maps.place.GeoBox
 import to.pubky.maps.place.formatCoordinate
+import kotlin.time.Instant
 
 /**
  * A place card Pinakes found: a place someone referenced on Pubky. [rank] is its position in Pinakes'
@@ -30,6 +31,8 @@ data class PinakesPlace(
     val rank: Int,
     /** The type and its ancestors, root first (`Thing`, `Place`, `CivicStructure`, `Museum`). */
     val typePath: List<String> = emptyList(),
+    /** When it takes place, for a card of an event (its type an `Event`) whose start Pinakes knows. */
+    val event: EventTime? = null,
 )
 
 /** Shared by the search parsers: unknown fields are expected, both APIs grow. */
@@ -91,8 +94,18 @@ fun parsePinakes(json: String): List<PinakesPlace> =
                 collections = card.collections,
                 rank = index,
                 typePath = card.typePath,
+                event = card.eventTime(),
             )
         }
+
+/** The card's [EventTime]: only an event's, and only with a start Pinakes could read (RFC 3339). */
+private fun PinakesCard.eventTime(): EventTime? {
+    if (EVENT_TYPE !in typePath && type != EVENT_TYPE) return null
+    val start = start?.let(Instant::parseOrNull) ?: return null
+    return EventTime(start, end?.let(Instant::parseOrNull), site?.trim()?.ifEmpty { null })
+}
+
+private const val EVENT_TYPE = "Event"
 
 /**
  * The answers for each tag of a kind of place ([pinakesSearchUrl]'s category) as one list: each card
@@ -148,6 +161,11 @@ private data class PinakesCard(
     val refs: List<String> = emptyList(),
     @SerialName("also_on") val alsoOn: List<PinakesAlsoOn> = emptyList(),
     val collections: Int = 0,
+    /** An event's start and end (RFC 3339), null on other cards. */
+    val start: String? = null,
+    val end: String? = null,
+    /** The service the link is on ("Meetup", "OpenStreetMap"). */
+    val site: String? = null,
 )
 
 @Serializable
