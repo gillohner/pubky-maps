@@ -57,9 +57,11 @@ class PoiDensityTest {
             val idle = MutableSharedFlow<Unit>()
             var failing = true
             var tries = 0
+            val plans = mutableListOf<PoiEditsOfStyle>()
             backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
-                densePoiEditsOf(styles, idle) {
+                densePoiEditsOf(styles, idle) { plan ->
                     tries++
+                    plans += plan
                     if (failing) null else Unit
                 }.collect()
             }
@@ -82,6 +84,90 @@ class PoiDensityTest {
             styles.value = null
             styles.value = light
             assertEquals(4, tries)
+            // One plan for the tries on a style, a new one when it loads again.
+            assertEquals(1, plans.take(3).toSet().size)
+            assertTrue(plans[3] !== plans[0])
+        }
+
+    /** A layer of the style as the map holds it: what the edits wrote to it ([write]). */
+    private class FakeLayer(
+        var spec: PoiLayerSpec,
+    ) {
+        val layout = mutableMapOf<String, JsonElement>()
+    }
+
+    /** Writes [edit] to [layer] in the map's order (filter, minzoom, layout); [failAt] throws at that property. */
+    private fun write(
+        layer: FakeLayer,
+        edit: PoiLayerEdit,
+        failAt: String? = null,
+    ) {
+        fun check(property: String) = if (property == failAt) throw IllegalStateException("the map refused $property") else Unit
+        check("filter")
+        layer.spec = layer.spec.copy(filter = edit.filter)
+        check("minzoom")
+        layer.spec = layer.spec.copy(minZoom = edit.minZoom)
+        for ((name, value) in edit.layout) {
+            check(name)
+            layer.layout[name] = value
+        }
+    }
+
+    @Test
+    fun aLayerLeftHalfEditedByAFailedTryIsFinishedAsTheFirstReadPlannedIt() =
+        runTest {
+            val layers = liberty.associate { it.id to FakeLayer(it) }
+            val plan = PoiEditsOfStyle()
+            var failAt: String? = "minzoom"
+            var written = 0
+            val tryOnce: suspend () -> Boolean = {
+                runCatching {
+                    plan.make(layers, spec = { it.spec }) { layer, edit ->
+                        // The second layer's minzoom write fails once, after its filter was written.
+                        write(layer, edit, failAt.takeIf { written == 1 })
+                        written++
+                    }
+                }.isSuccess
+            }
+            assertTrue(!tryOnce())
+            // Half-edited: its filter is the edited one, its minzoom still the style's.
+            val half = layers.getValue(edits.keys.drop(1).first())
+            assertEquals(edits.getValue(half.spec.id).filter, half.spec.filter)
+            assertTrue(half.spec.minZoom!! > POI_TOP_FROM_ZOOM)
+            failAt = null
+            assertTrue(tryOnce())
+            for (edit in edits.values) {
+                val layer = layers.getValue(edit.id)
+                assertEquals(edit.filter, layer.spec.filter, edit.id)
+                assertEquals(POI_TOP_FROM_ZOOM, layer.spec.minZoom, edit.id)
+                assertEquals(edit.layout, layer.layout.toMap(), edit.id)
+            }
+            // Each layer written whole once: the first one is not written again.
+            assertEquals(edits.size, written)
+        }
+
+    @Test
+    fun aLayerTheMapAlwaysRefusesIsLeftAfterItsTriesAndTheOthersAreMade() =
+        runTest {
+            val layers = liberty.associate { it.id to FakeLayer(it) }
+            val refused = edits.keys.first()
+            val plan = PoiEditsOfStyle()
+            var refusals = 0
+            val tryOnce: suspend () -> Boolean = {
+                runCatching {
+                    plan.make(layers, spec = { it.spec }) { layer, edit ->
+                        if (edit.id == refused) refusals++
+                        write(layer, edit, "minzoom".takeIf { edit.id == refused })
+                    }
+                }.isSuccess
+            }
+            repeat(POI_EDIT_TRIES) { assertTrue(!tryOnce()) }
+            // Left as it is from now on: the next try makes the others and ends the retries.
+            assertTrue(tryOnce())
+            assertEquals(POI_EDIT_TRIES, refusals)
+            for (edit in edits.values.filter { it.id != refused }) {
+                assertEquals(POI_TOP_FROM_ZOOM, layers.getValue(edit.id).spec.minZoom, edit.id)
+            }
         }
 
     /** A point of OpenMapTiles' `poi` layer. */

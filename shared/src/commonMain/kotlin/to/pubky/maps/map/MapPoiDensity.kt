@@ -35,8 +35,9 @@ import to.pubky.maps.ui.MapColors
  * Draws the base map's points of interest from lower zooms ([poiDensityEdits], [shortbreadPoiEdits]) each time a style is in
  * place: the edits last as long as that style, so the other theme or the next server of the list
  * gets its own. A style the edits do not fit (another schema, a filter the map cannot read) is left
- * as it is. Edits that fail while the style stays in place (the map could not list its layers) are
- * made again when the map next comes to rest ([densePoiEditsOf]).
+ * as it is. Edits that fail while the style stays in place (the map could not list its layers or
+ * write one) are made again when the map next comes to rest ([densePoiEditsOf]), as that style's
+ * first read planned them ([PoiEditsOfStyle]).
  */
 @Composable
 internal fun DensePois(mapState: MapState) {
@@ -44,32 +45,34 @@ internal fun DensePois(mapState: MapState) {
         densePoiEditsOf(
             styles = snapshotFlow { mapState.style.baseStyle.takeIf { mapState.style.loadState is StyleLoadState.Ready } },
             idle = mapState.events.filter { it == MapEvent.Idle }.map { },
-        ) { mapState.drawPoisSooner() }.collect()
+        ) { mapState.drawPoisSooner(it) }.collect()
     }
 }
 
 /**
  * The edits [edit] makes to each style in place ([styles]: the style once it is ready, null while
- * none is): made at once, and while they fail (null) again each time the map is next [idle]
- * ([eachStyleRead]), until they are made or another style comes. One failed try would otherwise
- * leave the style with its own zooms (no café or shop at 16 in a town) until the next style.
+ * none is), with one [PoiEditsOfStyle] for each style it brings: made at once, and while they fail
+ * (null) again each time the map is next [idle] ([eachStyleRead]), until they are made or another
+ * style comes. One failed try would otherwise leave the style with its own zooms (no café or shop
+ * at 16 in a town) until the next style.
  */
 internal fun densePoiEditsOf(
     styles: Flow<Any?>,
     idle: Flow<Unit>,
-    edit: suspend () -> Unit?,
-): Flow<Unit?> = eachStyleRead(styles, idle) { edit() }
+    edit: suspend (PoiEditsOfStyle) -> Unit?,
+): Flow<Unit?> = eachStyleRead(styles.map { style -> style?.let { PoiEditsOfStyle() } }, idle) { edit(it) }
 
-/** Makes the edits of the style in place; null when the map could not list or edit its layers. */
-private suspend fun MapState.drawPoisSooner(): Unit? =
+/** Makes [edits] on the style in place; null when the map could not list or edit its layers. */
+private suspend fun MapState.drawPoisSooner(edits: PoiEditsOfStyle): Unit? =
     try {
         // The handles of this style: one of a style replaced meanwhile writes nothing.
         val layers =
             style.layers
                 .filter { it.type == "symbol" && (it.sourceLayer == OMT_POI_LAYER || it.sourceLayer == SHORTBREAD_POI_LAYER) }
                 .associateBy { it.id }
-        val specs =
-            layers.values.map { layer ->
+        edits.make(
+            layers,
+            spec = { layer ->
                 PoiLayerSpec(
                     id = layer.id,
                     type = layer.type,
@@ -78,13 +81,13 @@ private suspend fun MapState.drawPoisSooner(): Unit? =
                     filter = layer.getProperty("filter"),
                     iconSize = layer.getProperty("icon-size"),
                 )
-            }
-        for (edit in poiDensityEdits(specs) + shortbreadPoiEdits(specs)) {
-            val layer = layers[edit.id]?.asMutable ?: continue
-            layer.setRootProperty("filter", edit.filter)
-            layer.setRootProperty("minzoom", JsonPrimitive(edit.minZoom))
-            for ((name, value) in edit.layout) layer.setLayoutProperty(name, value)
-            for ((name, value) in edit.paint) layer.setPaintProperty(name, value)
+            },
+        ) { layer, edit ->
+            val mutable = layer.asMutable ?: return@make
+            mutable.setRootProperty("filter", edit.filter)
+            mutable.setRootProperty("minzoom", JsonPrimitive(edit.minZoom))
+            for ((name, value) in edit.layout) mutable.setLayoutProperty(name, value)
+            for ((name, value) in edit.paint) mutable.setPaintProperty(name, value)
         }
     } catch (e: CancellationException) {
         throw e

@@ -34,6 +34,8 @@ style stays in place, it is made again each time the map comes to rest, as are t
 the style's own points of interest from lower zooms, so the highlights, the points of interest the
 app adds and those from lower zooms come back without another style. A rest while the read or the
 edits run counts: what fails then is made again as soon as it ends, without the user moving the map.
+Edits that failed part way through a layer are finished the same way; a layer the map refuses
+three times keeps the style's own zooms.
 
 ### OpenFreeMap Liberty (light, OpenMapTiles tiles)
 
