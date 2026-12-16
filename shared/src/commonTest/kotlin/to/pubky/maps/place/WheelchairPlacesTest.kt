@@ -13,8 +13,12 @@ import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import okio.FileSystem
 import okio.Path.Companion.toPath
+import to.pubky.maps.config.AttributionLink
+import to.pubky.maps.config.ServerDefaults
 import to.pubky.maps.links.OsmId
 import to.pubky.maps.links.OsmType
+import to.pubky.maps.map.mapCreditsOf
+import to.pubky.maps.map.wheelchairBadgeLayers
 import to.pubky.maps.map.wheelchairPinFeatures
 import to.pubky.maps.map.wheelchairPlaceOfPin
 import to.pubky.maps.search.SourceAnswer
@@ -64,11 +68,12 @@ class WheelchairPlacesTest {
     }
 
     @Test
-    fun theQueryNamesTheCellAndLeavesOutStreetsStopPositionsAndRoutes() {
+    fun theQueryNamesTheCellAndLeavesOutStreetsPlatformsStopPositionsAndRoutes() {
         val access = "[wheelchair~\"^(yes|limited|no)$\"]"
         assertEquals(
             "[out:csv(::type,::id,::lat,::lon,name,amenity,wheelchair;false)][timeout:20][bbox:47.359375,8.531250,47.375000,8.546875];" +
-                "(node$access[name][public_transport!=stop_position];way$access[name][!highway];" +
+                "(node$access[name][public_transport!=stop_position];" +
+                "way$access[name][!highway][railway!=platform][public_transport!=platform];" +
                 "relation$access[name][type=multipolygon];nwr[amenity=toilets]$access[!name];);" +
                 "out center qt 3000;way[highway];make probe name=count(ways);out;make end;out;",
             overpassWheelchairQuery(cell.box),
@@ -443,6 +448,25 @@ class WheelchairPlacesTest {
         assertEquals("Yes", feature.properties?.get("access")?.let { (it as kotlinx.serialization.json.JsonPrimitive).content })
         assertEquals(amara, wheelchairPlaceOfPin(listOf(feature.properties), places))
         assertNull(wheelchairPlaceOfPin(listOf(null), places))
+    }
+
+    @Test
+    fun badgesGiveWayToEachOtherAccessibleFirst() {
+        // The last layer composed is the upper one, which MapLibre places first.
+        assertEquals(listOf(Wheelchair.No, Wheelchair.Limited, Wheelchair.Yes), wheelchairBadgeLayers.map { it.access })
+        assertEquals(listOf("pubky-wheelchair-no", "pubky-wheelchair-limited", "pubky-wheelchair-yes"), wheelchairBadgeLayers.map { it.id })
+        // A badge that ignored placement would be seen by no other badge, and none would give way.
+        assertTrue(wheelchairBadgeLayers.none { it.ignorePlacement || it.allowOverlap })
+    }
+
+    @Test
+    fun theBadgesCreditOpenStreetMapOnce() {
+        val plain = listOf(AttributionLink("My tiles", "https://tiles.example.org"))
+        assertEquals(plain, mapCreditsOf(plain, emptyList(), wheelchair = false))
+        assertEquals(plain + ServerDefaults.openStreetMap, mapCreditsOf(plain, emptyList(), wheelchair = true))
+        // A style and a layer that credit OpenStreetMap already show it once.
+        val style = plain + ServerDefaults.openStreetMap
+        assertEquals(style, mapCreditsOf(style, listOf(ServerDefaults.openStreetMap), wheelchair = true))
     }
 
     /** A view inside the cell (546, 3031), as a phone at zoom 16 over Enge. */

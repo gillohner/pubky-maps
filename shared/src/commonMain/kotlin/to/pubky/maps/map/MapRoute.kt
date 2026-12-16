@@ -1174,11 +1174,15 @@ fun MapRoute(
     }
 
     val mapCredits =
-        (fallback.current ?: sources.first()).attribution +
-            typeTiles?.second?.attribution.orEmpty() +
-            overlayTiles.flatMap { it.second.attribution } +
-            listOfNotNull(photoTiles?.let { streetPhotoCredit(it) }) +
-            (if (bitcoinPlaces != null) servers[Service.BtcMap].flatMap { it.attribution } else emptyList())
+        mapCreditsOf(
+            style = (fallback.current ?: sources.first()).attribution,
+            layers =
+                typeTiles?.second?.attribution.orEmpty() +
+                    overlayTiles.flatMap { it.second.attribution } +
+                    listOfNotNull(photoTiles?.let { streetPhotoCredit(it) }) +
+                    (if (bitcoinPlaces != null) servers[Service.BtcMap].flatMap { it.attribution } else emptyList()),
+            wheelchair = wheelchairPlaces != null,
+        )
     // A download from the chip that does not fit says so here, as on Offline maps.
     if (regions != null) RegionMessages(regions.messages, snackbarHostState)
     val regionsUi =

@@ -69,11 +69,13 @@ internal fun Wheelchair.badgeColors(): Pair<Color, Color> =
 /**
  * The wheelchair access layer: a badge with the wheelchair glyph on each place in view whose access
  * OpenStreetMap knows, green for accessible, yellow for partly, red for not, from
- * [WheelchairLayer.MIN_ZOOM]. The badge sits on the base map's icon of the place, its name staying
- * under it. Where they crowd, the badges give way to each other, accessible places first, then partly,
- * then not; the base map's labels are placed as if they were not there. Drawn under the base map's
- * street names ([under], its lowest street-name layer) and so under its labels above them and the
- * Pubky highlights, which go there too and are composed after. Tapping one opens its place.
+ * [WheelchairLayer.MIN_ZOOM]. Where they crowd, the badges give way to each other, accessible places
+ * first, then partly, then not ([wheelchairBadgeLayers]). Drawn under the base map's street names
+ * ([under], its lowest street-name layer) and so under its labels above them and the Pubky highlights,
+ * which go there too and are composed after, all placed first: a badge in a street's name gives way. A
+ * badge wins over the base map's points of interest under it, the place's own icon and name among
+ * them, as Outdoor essentials' do (composed after them, it wins over their toilet's badge too).
+ * Tapping one opens its place.
  */
 @Composable
 internal fun WheelchairPins(
@@ -89,25 +91,45 @@ internal fun WheelchairPins(
     }
 }
 
+/** One of the badges' layers: the places of one [access]. */
+internal data class WheelchairBadgeLayer(
+    val access: Wheelchair,
+) {
+    val id: String get() = "${APP_LAYER_PREFIX}wheelchair-${access.name.lowercase()}"
+
+    /**
+     * The badges take part in the placement, so they give way to each other where they crowd (a symbol
+     * that ignores placement is seen by none) and to the labels placed before them.
+     */
+    val ignorePlacement: Boolean get() = false
+    val allowOverlap: Boolean get() = false
+}
+
+/**
+ * The badges' layers in the order they are composed: the last is the upper one, which MapLibre places
+ * first, so accessible places win where badges meet, then partly, then not. A sort key would not do
+ * it: it orders the symbols of one layer only, and each access has a layer for its own badge image.
+ */
+internal val wheelchairBadgeLayers: List<WheelchairBadgeLayer> = Wheelchair.entries.asReversed().map(::WheelchairBadgeLayer)
+
 @Composable
 private fun WheelchairLayers(
     places: List<WheelchairPlace>,
     onSelect: (WheelchairPlace) -> Unit,
 ) {
     val source = rememberGeoJsonSource(GeoJsonData.Features(remember(places) { wheelchairPinFeatures(places) }))
-    // The last composed is the upper layer, placed first: accessible places win where badges meet.
-    for (access in Wheelchair.entries.asReversed()) {
+    for (layer in wheelchairBadgeLayers) {
+        val access = layer.access
         key(access) {
             val painter = rememberVectorPainter(remember(access) { wheelchairBadge(access) })
             SymbolLayer(
-                id = "${APP_LAYER_PREFIX}wheelchair-${access.name.lowercase()}",
+                id = layer.id,
                 source = source,
                 minZoom = WheelchairLayer.MIN_ZOOM.toFloat(),
                 filter = feature[ACCESS].asString() eq const(access.name),
                 iconImage = image(painter, WheelchairPinSize),
-                // Giving way to each other, never pushing the base map's names away.
-                iconAllowOverlap = const(false),
-                iconIgnorePlacement = const(true),
+                iconAllowOverlap = const(layer.allowOverlap),
+                iconIgnorePlacement = const(layer.ignorePlacement),
                 onClick = { clicked ->
                     val place = wheelchairPlaceOfPin(clicked.map { it.properties }, places)
                     if (place != null) {

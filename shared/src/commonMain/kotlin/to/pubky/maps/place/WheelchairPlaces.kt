@@ -104,8 +104,10 @@ internal fun cellsOf(view: GeoBox): List<WheelchairCell> {
  * The Overpass query for the wheelchair access of the places in [box], as tab-separated lines of
  * type, id, point (a way's or a relation's centre), name, amenity and `wheelchair`, then a line
  * [PROBE_LINE] with the number of streets and paths in the box in the name's cell (none: the server
- * holds no map there, as dresel.systems' holds Europe only), then a line [END_LINE]. Named nodes (stop positions left out: a stop's platform says it), named ways that are
- * no street or path, named multipolygons, and public toilets with or without a name; route relations
+ * holds no map there, as dresel.systems' holds Europe only), then a line [END_LINE]. Named nodes
+ * (stop positions left out: a stop's platform says it), named ways that are no street, path or
+ * platform (a way with `railway=platform` or `public_transport=platform`, a line or an area; a
+ * station building stays), named multipolygons, and public toilets with or without a name; route relations
  * (a train line "Paris → Zürich") are left out, as their centre is far away. Answers stop at
  * [MAX_PLACES]; Zürich's busiest cell has some 1,850 (2026-12-16).
  */
@@ -120,7 +122,7 @@ internal fun overpassWheelchairQuery(box: GeoBox): String {
     val access = "[wheelchair~\"^(yes|limited|no)$\"]"
     return "[out:csv(::type,::id,::lat,::lon,name,amenity,wheelchair;false)][timeout:$QUERY_TIMEOUT_S][bbox:$bbox];" +
         "(node$access[name][public_transport!=stop_position];" +
-        "way$access[name][!highway];" +
+        "way$access[name][!highway][railway!=platform][public_transport!=platform];" +
         "relation$access[name][type=multipolygon];" +
         "nwr[amenity=toilets]$access[!name];);" +
         "out center qt $MAX_PLACES;way[highway];make $PROBE_LINE name=count(ways);out;make $END_LINE;out;"
