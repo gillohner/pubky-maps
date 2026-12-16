@@ -321,8 +321,8 @@ view, as OpenStreetMap says it (`wheelchair=yes`, `limited` or `no`), in Wheelma
 with the wheelchair sign, green for accessible, yellow for partly accessible, red for not.
 
 - Marked: named places (shops, cafés, stations, stops, museums, buildings), and public toilets
-  with or without a name. Streets, paths and platforms drawn as lines are not, nor a stop's
-  position on the road, nor train and bus routes.
+  with or without a name. Streets, paths and platforms mapped as a line or an area (a train's
+  platform) are not, nor a stop's position on the road, nor train and bus routes.
 - When the map rests, the app asks the first server of the Overpass list for each 1/64° cell of the
   grid in view (about 1.2 by 1.7 km in Zürich; 1 to 4 cells on a phone), the cell at the centre
   first, one at a time; each cell's badges show as its answer comes. Zürich's busiest cell has some
@@ -331,8 +331,12 @@ with the wheelchair sign, green for accessible, yellow for partly accessible, re
 - A server that holds no map of the cell (no street in it: ovp.dresel.systems holds Europe only)
   hands over to the next.
 - Where they crowd, the badges give way to each other: accessible places first, then partly, then
-  not. A badge sits on the base map's icon of its place; the place's name stays under it. Street
-  names and the labels above them, Pubky places and Bookmarks are drawn over the badges.
+  not; zooming in shows those that gave way. Street and place names and the Pubky places'
+  highlights come first: a badge in their way is left out until you zoom in. A badge hides the base
+  map's icons and names under it, its own place's among them, except the VersaTiles maps' stop
+  icons (a stop's badge does not show there). Pubky places and Bookmarks are drawn over the badges.
+  With Outdoor essentials on too, a toilet whose access is known shows its wheelchair badge.
+- **Map data** credits OpenStreetMap while the badges are drawn.
 - A tap on a badge opens the place's page. When Pinakes has no card with the place's OpenStreetMap
   details, the page still says "Wheelchair accessible", "Partly wheelchair accessible" or "Not
   wheelchair accessible" from the layer's answer.

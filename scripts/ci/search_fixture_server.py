@@ -2,12 +2,16 @@
 """Serves recorded Photon and Pinakes answers on 127.0.0.1 for the emulator search test, so the
 test needs no public network. A query from the fixture set (queries.json) gets its recorded answer,
 any other query an empty one; other routes (the place page's card reads) a 404, as for a link
-Pinakes does not know.
-Every request is logged as one JSON line (path, q, uri, bbox, User-Agent).
+Pinakes does not know. The wheelchair access layer's Overpass query (a POST to /api/interpreter)
+for Zürich's grid cell (546, 3031) gets ovp.dresel.systems' whole answer for it (1,358 places,
+../overpass/wheelchair-zurich-cell-full.tsv); one for any other cell an answer that holds no map
+there (no street), which the app takes as "nothing there" once no server of its list has the cell.
+Every request is logged as one JSON line (path, q, uri, bbox, User-Agent; the Overpass query's bbox).
 
 Usage: search_fixture_server.py <port> <fixture dir> <request log>
 """
 import json
+import re
 import sys
 import unicodedata
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -27,6 +31,8 @@ with open(f"{fixtures}/queries.json", encoding="utf-8") as f:
 
 EMPTY = {"/api": {"type": "FeatureCollection", "features": []}, "/v1/search": {"items": [], "cursor": None, "reach_truncated": False}}
 FILES = {"/api": "photon", "/v1/search": "pinakes"}
+WHEELCHAIR_CELL = "[bbox:47.359375,8.531250,47.375000,8.546875]"
+NO_MAP = "probe\t1\t\t\t0\t\t\nend\t2\t\t\t\t\t\n"
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -50,6 +56,28 @@ class Handler(BaseHTTPRequestHandler):
             body = json.dumps(EMPTY[url.path]).encode()
         self.send_response(200)
         self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def do_POST(self):  # noqa: N802 (http.server's name)
+        url = urlparse(self.path)
+        length = int(self.headers.get("Content-Length", "0"))
+        query = parse_qs(self.rfile.read(length).decode("utf-8")).get("data", [""])[0]
+        bbox = re.search(r"\[bbox:([^\]]*)\]", query)
+        with open(log_path, "a", encoding="utf-8") as log:
+            line = {"path": url.path, "q": None, "uri": None, "bbox": bbox and bbox.group(1), "ua": self.headers.get("User-Agent", "")}
+            log.write(json.dumps(line) + "\n")
+        if url.path != "/api/interpreter":
+            self.send_error(404)
+            return
+        if WHEELCHAIR_CELL in query:
+            with open(f"{fixtures}/../overpass/wheelchair-zurich-cell-full.tsv", "rb") as f:
+                body = f.read()
+        else:
+            body = NO_MAP.encode()
+        self.send_response(200)
+        self.send_header("Content-Type", "text/csv; charset=utf-8")
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
         self.wfile.write(body)
