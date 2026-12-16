@@ -1,0 +1,224 @@
+{
+ "items": [
+  {
+   "id": "b99c4b89ea2d832c37c0b29d9633953a",
+   "uri": "https://www.meetup.com/zurich-agentic-coding-and-architectures-meetup-group/events/316414193/",
+   "status": "ok",
+   "type": "Event",
+   "type_path": [
+    "Thing",
+    "Event"
+   ],
+   "name": "Agentic Trio",
+   "description": "Agentic Trio\nMit KI nicht (nur) schneller\nliefern, sondern bessere\nProdukte bauen\n\nDie Ökonomie der ",
+   "image": "https://secure-content.meetupstatic.com/images/classic-events/535981839/676x676.jpg",
+   "embed": null,
+   "site": "Meetup",
+   "point": {
+    "lat": 47.393394,
+    "lon": 8.508492
+   },
+   "start": "2026-11-10T16:30:00Z",
+   "end": "2026-11-10T18:30:00Z",
+   "group": null,
+   "also_on": [],
+   "refs": [
+    "https://www.meetup.com/zurich-agentic-coding-and-architectures-meetup-group/events/316414193/"
+   ],
+   "collections": 0,
+   "open_in": [],
+   "credits": [],
+   "maybe_same": [],
+   "labels": []
+  },
+  {
+   "id": "d5a205642dd526c72f984feee22e690f",
+   "uri": "https://www.meetup.com/bitcoin-meetup-switzerland/events/frxnbvyjcpbpb/",
+   "status": "ok",
+   "type": "Event",
+   "type_path": [
+    "Thing",
+    "Event"
+   ],
+   "name": "Bitcoin Meetup Zürich",
+   "description": "This event is local and held in German and English\n\nOur casual Bitcoin Zurich Meetup is for newcomer",
+   "image": "https://secure-content.meetupstatic.com/images/classic-events/530080574/676x676.jpg",
+   "embed": null,
+   "site": "Meetup",
+   "point": {
+    "lat": 47.376877,
+    "lon": 8.538444
+   },
+   "start": "2026-11-11T18:00:00Z",
+   "end": "2026-11-11T21:00:00Z",
+   "group": null,
+   "also_on": [],
+   "refs": [
+    "https://www.meetup.com/bitcoin-meetup-switzerland/events/316908438/"
+   ],
+   "collections": 0,
+   "open_in": [],
+   "credits": [],
+   "maybe_same": [],
+   "labels": []
+  },
+  {
+   "id": "8b7759b7200d8f9d01dd8d107900f058",
+   "uri": "https://www.songkick.com/concerts/42828572-annett-louisan-at-volkshaus",
+   "status": "ok",
+   "type": "MusicEvent",
+   "type_path": [
+    "Thing",
+    "Event",
+    "MusicEvent"
+   ],
+   "name": "Annett Louisan @ Volkshaus",
+   "description": "Annett Louisan at Volkshaus at 2026-11-16T20:00:00+0100",
+   "image": "https://images.sk-static.com/images/media/profile_images/artists/430164/huge_avatar",
+   "embed": null,
+   "site": "Songkick",
+   "point": {
+    "lat": 47.37546,
+    "lon": 8.52722
+   },
+   "start": "2026-11-16T19:00:00Z",
+   "end": "2026-11-16T23:00:00Z",
+   "group": null,
+   "also_on": [],
+   "refs": [
+    "https://www.songkick.com/concerts/42828572-annett-louisan-at-volkshaus"
+   ],
+   "collections": 0,
+   "open_in": [],
+   "attribution": "Timezone Boundary Builder / OpenStreetMap contributors (ODbL-1.0), tzf-rel 2025c",
+   "credits": [],
+   "maybe_same": [],
+   "labels": []
+  },
+  {
+   "id": "3a4ea9b206afff82e44d8c22f54fdc0c",
+   "uri": "https://www.songkick.com/concerts/43150471-noah-kahan-at-hallenstadion",
+   "status": "ok",
+   "type": "MusicEvent",
+   "type_path": [
+    "Thing",
+    "Event",
+    "MusicEvent"
+   ],
+   "name": "Noah Kahan @ Hallenstadion",
+   "description": "Noah Kahan at Hallenstadion at 2026-11-25T19:00:00+0100",
+   "image": "https://images.sk-static.com/images/media/profile_images/artists/9046429/huge_avatar",
+   "embed": null,
+   "site": "Songkick",
+   "point": {
+    "lat": 47.41161,
+    "lon": 8.55166
+   },
+   "start": "2026-11-25T18:00:00Z",
+   "end": "2026-11-25T23:00:00Z",
+   "group": null,
+   "also_on": [],
+   "refs": [
+    "https://www.songkick.com/concerts/43150471-noah-kahan-at-hallenstadion"
+   ],
+   "collections": 2,
+   "open_in": [],
+   "attribution": "Timezone Boundary Builder / OpenStreetMap contributors (ODbL-1.0), tzf-rel 2025c",
+   "credits": [],
+   "maybe_same": [],
+   "labels": []
+  },
+  {
+   "id": "70c794aec357133554cc475d484e6fe3",
+   "uri": "https://www.meetup.com/bitcoin-meetup-switzerland/events/frxnbvyjcqbmb/",
+   "status": "ok",
+   "type": "Event",
+   "type_path": [
+    "Thing",
+    "Event"
+   ],
+   "name": "Bitcoin Meetup Zürich",
+   "description": "This event is local and held in German and English\n\nOur casual Bitcoin Zurich Meetup is for newcomer",
+   "image": "https://secure-content.meetupstatic.com/images/classic-events/537490970/676x676.jpg",
+   "embed": null,
+   "site": "Meetup",
+   "point": {
+    "lat": 47.378041,
+    "lon": 8.540752
+   },
+   "start": "2026-12-09T18:00:00Z",
+   "end": "2026-12-09T21:00:00Z",
+   "group": {
+    "id": "73214ce6c99037f938ec3f80773de156",
+    "size": 2
+   },
+   "also_on": [
+    {
+     "id": "51ee469240e25fe6a378dc8d317e3f89",
+     "uri": "https://www.meetup.com/bitcoin-meetup-switzerland/events/316908442/",
+     "refs": [
+      "https://www.meetup.com/bitcoin-meetup-switzerland/events/ical/"
+     ],
+     "site": "Meetup",
+     "embed": null
+    }
+   ],
+   "refs": [
+    "https://www.meetup.com/bitcoin-meetup-switzerland/events/316908442/",
+    "https://www.meetup.com/bitcoin-meetup-switzerland/events/frxnbvyjcqbmb/"
+   ],
+   "collections": 0,
+   "open_in": [],
+   "credits": [],
+   "maybe_same": [],
+   "labels": []
+  },
+  {
+   "id": "ed0577fad5518cecaca99c1a9c211b26",
+   "uri": "https://www.meetup.com/bitcoin-meetup-switzerland/events/frxnbvykccbjb/",
+   "status": "ok",
+   "type": "Event",
+   "type_path": [
+    "Thing",
+    "Event"
+   ],
+   "name": "Bitcoin Meetup Zürich",
+   "description": "This event is local and held in German and English\n\nOur casual Bitcoin Zurich Meetup is for newcomer",
+   "image": "https://secure-content.meetupstatic.com/images/classic-events/530080574/676x676.jpg",
+   "embed": null,
+   "site": "Meetup",
+   "point": {
+    "lat": 47.376877,
+    "lon": 8.538444
+   },
+   "start": "2027-01-06T18:00:00Z",
+   "end": "2027-01-06T21:00:00Z",
+   "group": {
+    "id": "25aa71a8c777d966f0f13c7fb9e0fdf5",
+    "size": 2
+   },
+   "also_on": [
+    {
+     "id": "51ee469240e25fe6a378dc8d317e3f89",
+     "uri": "https://www.meetup.com/bitcoin-meetup-switzerland/events/316908445/",
+     "refs": [
+      "https://www.meetup.com/bitcoin-meetup-switzerland/events/ical/"
+     ],
+     "site": "Meetup",
+     "embed": null
+    }
+   ],
+   "refs": [
+    "https://www.meetup.com/bitcoin-meetup-switzerland/events/316908445/",
+    "https://www.meetup.com/bitcoin-meetup-switzerland/events/frxnbvykccbjb/"
+   ],
+   "collections": 0,
+   "open_in": [],
+   "credits": [],
+   "maybe_same": [],
+   "labels": []
+  }
+ ],
+ "cursor": null,
+ "reach_truncated": false
+}

@@ -214,6 +214,9 @@ data class SearchState(
     /** Neither source could be reached: search is offline. */
     val offline: Boolean get() = photon == SourceState.Unreachable && pinakes == SourceState.Unreachable
 
+    /** The list says it reached no server: search offline, or a search for events (Pinakes alone) unanswered. */
+    val linesOffline: Boolean get() = offline || (isEventSearch(query) && pinakes == SourceState.Unreachable)
+
     /** True when [results] answer the text in the bar (spaces around it do not count). */
     val resultsAreCurrent: Boolean get() = resultsQuery.trim() == query.trim()
 }
@@ -235,6 +238,8 @@ data class SearchState(
  * as missing (the map's degraded line) until one does.
  * A result whose OSM element has opening hours kept by an offline area ([hours]) carries them, online
  * too: Photon and Pinakes' search answers have none.
+ * A search for events ([isEventSearch]) asks Pinakes alone, for the events of the area not over yet,
+ * listed soonest first ([SearchRanking]); Search leaves a lone event in the list, whose row says when it is.
  */
 class SearchController(
     private val search: PlaceSearch,
@@ -379,7 +384,10 @@ class SearchController(
                 if (plusCodeNearTown(searchText) != null) {
                     current.results.isNotEmpty() && placedWithoutPhoton != current.resultsQuery
                 } else {
-                    current.photon == SourceState.Answered && current.pinakes == SourceState.Answered
+                    // A search for events asks Pinakes alone.
+                    val photonDone =
+                        current.photon == SourceState.Answered || (isEventSearch(searchText) && current.photon == SourceState.Idle)
+                    photonDone && current.pinakes == SourceState.Answered
                 }
         // A search for this very text that is already on its way is awaited, not asked again; but not
         // a plus code's town looked up as typed, which takes only a town of that very name.
@@ -397,8 +405,9 @@ class SearchController(
                 val now = state.value
                 // A lone place in "This area" is one of many elsewhere: the list stays, with its chips. A
                 // kind of place is marked all over the map ([categoryOnMap]): the list stays with its marks.
+                // A lone event stays a row: its row says when it is.
                 val lone = now.results.size == 1 && now.mode == SearchMode.Results
-                if (lone && now.listedScope != SearchScope.ThisArea && now.categoryOnMap == null) {
+                if (lone && now.listedScope != SearchScope.ThisArea && now.categoryOnMap == null && !isEventSearch(now.resultsQuery)) {
                     select(now.results.single())
                 }
             }
@@ -634,12 +643,13 @@ class SearchController(
     /**
      * The place card's close button: back to the results, or out of search for a lone result. A
      * search for a kind of place goes back to its results and their marks ([categoryOnMap]) however
-     * few rows they have, whether the place was a row or a mark (no row of the list, [select]).
+     * few rows they have, whether the place was a row or a mark (no row of the list, [select]); so
+     * does a search for events, whose row says when the event is.
      */
     fun closeCard() {
         val s = state.value
         // The chips stay to go back to while a scope lists a lone place of the search.
-        if (s.listed.size > 1 || s.offersScope || s.categoryOnMap != null) {
+        if (s.listed.size > 1 || s.offersScope || s.categoryOnMap != null || isEventSearch(s.resultsQuery)) {
             _state.update { it.copy(mode = SearchMode.Results, selected = null) }
         } else {
             close()
@@ -801,14 +811,21 @@ class SearchController(
     ) {
         plusCodeNearTown(text)?.let { return placeNearTown(it, area, typing) }
         val query = state.value.query
+        // Events are Pinakes' alone: Photon (and the offline maps for it) would list places named so.
+        val events = isEventSearch(text)
         val viewState = if (area.viewToAsk != null) SourceState.Loading else SourceState.Idle
-        val answers = MutableStateFlow(Answers(SourceAnswers(inViewState = viewState), SourceAnswers(inViewState = viewState)))
+        val photonAnswers =
+            SourceAnswers<PhotonPlace>(
+                nearState = if (events) SourceState.Idle else SourceState.Loading,
+                inViewState = if (events) SourceState.Idle else viewState,
+            )
+        val answers = MutableStateFlow(Answers(photonAnswers, SourceAnswers<PinakesPlace>(inViewState = viewState)))
         // Only if the text is still the same: a search cancelled in between must not leave a spinner.
         // From here the results answer the map as it is now, until the user moves it.
         _state.update {
             if (it.stillFor(query)) {
                 it.copy(
-                    photon = SourceState.Loading,
+                    photon = if (events) SourceState.Idle else SourceState.Loading,
                     pinakes = SourceState.Loading,
                     mapMovedSinceAsked = false,
                     scopePickedFor = null,
@@ -854,7 +871,7 @@ class SearchController(
                 else -> {}
             }
         }
-        searchBoth(text, area, answers, ::publish)
+        searchBoth(text, area, answers, ::publish, askPhoton = !events)
     }
 
     /**
@@ -934,25 +951,28 @@ class SearchController(
         area: SearchArea,
         answers: MutableStateFlow<Answers>,
         publish: (Answers) -> Unit,
+        askPhoton: Boolean,
     ) {
         val view = area.viewToAsk
         coroutineScope {
-            launch {
-                val answer = search.photon(text, area)
-                // Asked before Photon's failure shows, so the list goes straight to the offline places.
-                val places = if (answer is SourceAnswer.Unreachable) searchOffline(text, area) else null
-                // Read before the rows show, so a row does not grow a line under the finger.
-                val kept = keptHours(answer.valueOrEmpty().map { it.osm } + places.orEmpty().map { it.osm })
-                publish(
-                    answers.updateAndGet {
-                        it.copy(
-                            photon = it.photon.copy(near = answer.valueOrEmpty(), nearState = answer.state()),
-                            offline = places.orEmpty(),
-                            offlineState = if (places != null) SourceState.Answered else SourceState.Idle,
-                            hours = it.hours + kept,
-                        )
-                    },
-                )
+            if (askPhoton) {
+                launch {
+                    val answer = search.photon(text, area)
+                    // Asked before Photon's failure shows, so the list goes straight to the offline places.
+                    val places = if (answer is SourceAnswer.Unreachable) searchOffline(text, area) else null
+                    // Read before the rows show, so a row does not grow a line under the finger.
+                    val kept = keptHours(answer.valueOrEmpty().map { it.osm } + places.orEmpty().map { it.osm })
+                    publish(
+                        answers.updateAndGet {
+                            it.copy(
+                                photon = it.photon.copy(near = answer.valueOrEmpty(), nearState = answer.state()),
+                                offline = places.orEmpty(),
+                                offlineState = if (places != null) SourceState.Answered else SourceState.Idle,
+                                hours = it.hours + kept,
+                            )
+                        },
+                    )
+                }
             }
             launch {
                 val answer = search.pinakes(text, area, viewer())
@@ -969,18 +989,20 @@ class SearchController(
             if (view == null) return@coroutineScope
             // The map in view, asked beside the near answers and shown as each comes: a slow view
             // request holds back nothing.
-            launch {
-                val answer = search.photon(text, area, within = view)
-                val kept = keptHours(answer.valueOrEmpty().map { it.osm })
-                publish(
-                    answers.updateAndGet {
-                        it.copy(
-                            photon = it.photon.copy(inView = answer.valueOrEmpty(), inViewState = answer.state()),
-                            hours =
-                                it.hours + kept,
-                        )
-                    },
-                )
+            if (askPhoton) {
+                launch {
+                    val answer = search.photon(text, area, within = view)
+                    val kept = keptHours(answer.valueOrEmpty().map { it.osm })
+                    publish(
+                        answers.updateAndGet {
+                            it.copy(
+                                photon = it.photon.copy(inView = answer.valueOrEmpty(), inViewState = answer.state()),
+                                hours =
+                                    it.hours + kept,
+                            )
+                        },
+                    )
+                }
             }
             launch {
                 val answer = search.pinakes(text, area, viewer(), within = view)
@@ -1042,7 +1064,8 @@ class SearchController(
 
     /**
      * One source's two answers: near the centre, and for the map in view ([inViewState] Idle when the
-     * view is not asked). The source is loading while either is, answered once either answered.
+     * view is not asked). The source is loading while either is, answered once either answered, and
+     * Idle when neither is asked (Photon for a search for events).
      */
     private data class SourceAnswers<T>(
         val near: List<T> = emptyList(),
@@ -1053,8 +1076,13 @@ class SearchController(
         val state: SourceState
             get() =
                 when {
+                    // Not asked at all: a search for events asks no Photon.
+                    nearState == SourceState.Idle && inViewState == SourceState.Idle -> SourceState.Idle
+
                     nearState == SourceState.Loading || inViewState == SourceState.Loading -> SourceState.Loading
+
                     nearState == SourceState.Answered || inViewState == SourceState.Answered -> SourceState.Answered
+
                     else -> SourceState.Unreachable
                 }
     }

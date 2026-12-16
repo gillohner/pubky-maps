@@ -275,7 +275,7 @@ fun SearchList(
         if (shownRecents != null) {
             // A line on why nothing is searched ("Press Search to look up …") comes before the recent searches.
             statusLine(state, reach)?.let { line ->
-                item(key = STATUS_KEY) { StatusLine(line, offline = state.offline, Modifier.rowMotion(this)) }
+                item(key = STATUS_KEY) { StatusLine(line, offline = state.linesOffline, Modifier.rowMotion(this)) }
             }
             if (state.query.isBlank()) {
                 if (grid) item(key = "grid") { KindGrid(actions.onKind, Modifier.rowMotion(this)) }
@@ -312,7 +312,7 @@ fun SearchList(
             }
             // After the results: what is missing is said once, under what was found.
             statusLine(state, reach)?.let { line ->
-                item(key = STATUS_KEY) { StatusLine(line, offline = state.offline, Modifier.rowMotion(this)) }
+                item(key = STATUS_KEY) { StatusLine(line, offline = state.linesOffline, Modifier.rowMotion(this)) }
             }
             // The list may cover the map and its credits: the results' sources are named under them.
             if (state.listed.isNotEmpty() && credits.isNotEmpty()) item(key = "credits") { CreditsLine(credits) }
@@ -496,7 +496,7 @@ enum class SearchReach {
 /**
  * One line on what the list lacks, in plain words: offline, one source missing, nothing found, or
  * Search to press. It names no server software: "search" is the addresses and streets, "Pubky
- * places" what people referenced on Pubky; which server that is, is in Settings. With no server
+ * places" what people referenced on Pubky, "events" a search for events; which server that is, is in Settings. With no server
  * answering, [reach] says what to check: the connection only when the phone has none, else the
  * server lists (or nothing, in Offline mode).
  */
@@ -507,6 +507,7 @@ internal fun statusLine(
     val text = state.query.trim()
     if (state.waitsForSearch) return "Press Search to look up “$text”"
     townNotFound(state)?.let { return it }
+    if (isEventSearch(text)) return eventsLine(state, reach)
     return when {
         state.offline && state.offlineMaps == SourceState.Answered -> {
             if (state.listed.isEmpty() && state.resultsAreCurrent) {
@@ -559,6 +560,38 @@ internal fun statusLine(
         }
     }
 }
+
+/**
+ * The line of a search for events ([isEventSearch]), which asks Pinakes alone: none of its servers
+ * answering (what to check, as for search offline), or no event coming up in the area.
+ */
+private fun eventsLine(
+    state: SearchState,
+    reach: SearchReach,
+): String? =
+    when {
+        state.pinakes == SourceState.Unreachable -> {
+            when (reach) {
+                SearchReach.Online -> "Events are not answering. Check the server lists in Settings."
+                SearchReach.NoConnection -> "Events need a connection. Check your connection."
+                SearchReach.OfflineMode -> "Events need a connection: Offline mode is on"
+            }
+        }
+
+        !state.searching && state.resultsAreCurrent && state.listed.isEmpty() && state.pinakes == SourceState.Answered -> {
+            if (state.listedScope == SearchScope.ThisArea &&
+                state.resultsViewKnown
+            ) {
+                "No upcoming events in this area"
+            } else {
+                "No upcoming events nearby"
+            }
+        }
+
+        else -> {
+            null
+        }
+    }
 
 /** Why a short plus code with its town ([plusCodeNearTown]), also in a `geo:` URI's `q=`, shows no point: its town was not found. */
 private fun townNotFound(state: SearchState): String? {
@@ -695,7 +728,8 @@ private val PubkyMarkCentre = 6.dp
  * A search result: its kind's icon in a tonal circle, its name, one line of facts ("Café · 790 m ·
  * Open · Closes 18:00": its kind, how far it is, and whether it is open now when an offline area
  * keeps its opening hours, in the theme's green or red as on the place page), its address, and the
- * Pubky mark when people referenced it. The name and the address take up to 2 lines, so at Android's
+ * Pubky mark when people referenced it; an event's row says when it is in place of its kind
+ * ("Tomorrow, 19:00–22:00 · 790 m") and the service it is listed on in place of an address. The name and the address take up to 2 lines, so at Android's
  * largest font a row still names the place and its town. Where it [grows], its bounds are shared
  * with its place page's header ([sharedBoundsOf]): picked, it grows into it.
  */
@@ -715,7 +749,11 @@ private fun ResultRow(
         remember(schedule, now, place.point) {
             schedule?.let { s -> now?.at(place.point)?.let { local -> openingLine(s.status(local), local) } }
         }
-    val facts = resultFacts(result, distanceText(userLocation, place.point))
+    val eventLine =
+        remember(result.event, now, place.point) {
+            result.event?.let { event -> now?.let { eventTimeText(event, it.now, it.zoneAt(place.point)) } }
+        }
+    val facts = resultFacts(result, distanceText(userLocation, place.point), eventLine)
     ListRow(
         icon = result.kind.icon,
         title = place.title,
@@ -937,19 +975,32 @@ private fun RecentRow(
     }
 }
 
-/** "Museum · 1.2 km": a result's kind and how far it is ([distance], null when the user's place is unknown). */
+/**
+ * Whether [rows] need the clock: a row with opening hours says open or closed by it, an event's says
+ * when it is ([eventTimeText]). The routes tick it once a minute only then.
+ */
+fun rowsTellTime(rows: List<SearchResult>): Boolean = rows.any { it.openingHours != null || it.event != null }
+
+/**
+ * "Museum · 1.2 km": a result's kind and how far it is ([distance], null when the user's place is
+ * unknown); for an event, when it is ([eventTime], [eventTimeText]) in place of its kind.
+ */
 internal fun resultFacts(
     result: SearchResult,
     distance: String?,
-): String = listOfNotNull(result.place.category, distance).joinToString(" · ")
+    eventTime: String? = null,
+): String = listOfNotNull(eventTime ?: result.place.category, distance).joinToString(" · ")
 
-/** "Heimplatz 1, 8001 Zürich", the district and town of an offline place, or the coordinates of a named point. */
+/**
+ * "Heimplatz 1, 8001 Zürich", the district and town of an offline place, the coordinates of a named
+ * point, or the service an event is listed on ("Meetup").
+ */
 internal fun resultAddress(result: SearchResult): String? {
     val place = result.place
     return if (place.source == PlaceSource.Coordinates) {
         place.name?.let { place.point?.let { p -> "${p.lat}, ${p.lon}" } }
     } else {
-        place.address ?: place.locality
+        place.address ?: place.locality ?: result.event?.site
     }
 }
 

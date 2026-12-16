@@ -66,7 +66,8 @@ class SearchHttpException(
  * [pinakesServers] are read at every search, so a settings change applies to the next one) and
  * moves to the next server when one fails: no connection, a timeout, an error status or an answer it
  * cannot read. A server that answered 429 (too many requests) is skipped until its Retry-After has
- * passed (60 s when it gave none, at most 10 min).
+ * passed (60 s when it gave none, at most 10 min). A search for events ([isEventSearch]) asks Pinakes
+ * for the events of the area ([pinakesEventsUrl]) and keeps those not over yet.
  */
 class HttpPlaceSearch(
     private val client: HttpClient,
@@ -95,6 +96,13 @@ class HttpPlaceSearch(
         viewer: String?,
         within: GeoBox?,
     ): SourceAnswer<List<PinakesPlace>> {
+        if (isEventSearch(query)) {
+            return pinakesFallback.first(pinakesServers()) { server ->
+                val json = getText(pinakesEventsUrl(server, area, within))
+                val now = clock.now()
+                withContext(Dispatchers.Default) { parsePinakes(json).filter { it.event?.upcomingAt(now) == true } }
+            }
+        }
         val category = searchCategoryOf(query)
         return pinakesFallback.first(pinakesServers()) { server ->
             if (category == null) {

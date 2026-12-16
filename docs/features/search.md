@@ -10,6 +10,7 @@ referenced on Pubky). Without a connection, and in Offline mode, it answers from
 - Tap the search bar and pick one of eight kinds of place (Restaurants, Cafés, Bars, Supermarkets,
   Bakeries, Hotels, Pharmacies, Petrol stations) to see them around the map.
 - Type a name, address, street or town and pick a result. Its [place page](places.md) opens.
+- Type "events" to see what is on around the map, soonest first ([Events](#events)).
 - Narrow the list to **This area** or widen it to **Everywhere**.
 - Move the map and tap **Search this area** to search the new view.
 - Type coordinates, a `geo:` URI or a plus code to open a pin without any request. Paste a plus code
@@ -91,6 +92,7 @@ With an empty field the page shows, in this order:
   | Photon does not answer | "Search is not answering: no addresses or streets", or with your offline maps "Search is not answering: places from your offline maps" |
   | Pinakes does not answer | "Pubky places are not answering" |
   | Nothing found | "No results for “…”", in **This area** "Nothing in this area matches “…”", in your offline maps "Nothing in your offline maps matches “…”", for a kind of place "Nothing to list for “cafe”: the map marks any in view" |
+  | A search for events | Pinakes not answering: "Events are not answering. Check the server lists in Settings.", without a connection "Events need a connection. Check your connection.", in Offline mode "Events need a connection: Offline mode is on"; none found: "No upcoming events nearby", in **This area** "No upcoming events in this area" |
 
 - Cafés (a cup), bars and pubs (a glass), bakeries (a croissant), supermarkets (a cart), hotels (a
   bed), pharmacies and petrol stations have their own icon, the one their tile of the search page
@@ -183,6 +185,31 @@ place of that kind the map's tiles hold in view, beyond the list's pins.
   place. Kinds that are mostly unnamed (toilets, parking, ATMs) are left out.
 - A search for a kind of place does not open a lone result at once, unlike a search for a name.
 - With nothing to list, not even a badge, the list's line says the map marks any in view.
+
+### Events
+
+Type "events" (or "event", "upcoming events") to list the events people referenced on Pubky around the map, soonest
+first: concerts, meetups, talks, with a place and a start time.
+
+- Only Pinakes is asked, for the events (`type=Event`, with its kinds such as concerts) around the
+  map's centre and in view, from a day back (`from=now-1d&sort=start`), up to 30 each. Events that
+  are over are left out: those that ended, and those that began with no end given. An event that
+  began more than a day before is not listed, even while it runs. Photon and the offline maps are
+  not asked, as they would list places named "Event". Pinakes not answering is not search missing
+  on the map's notice; the list says it.
+- The places in view come first, then "Elsewhere", as for any search; within each, the soonest
+  first. **This area** and **Everywhere** work as for places.
+- A row has the calendar icon, the event's name, when it is in the place's own time ("Now, until
+  22:00", "Tomorrow, 19:00–22:00", "Wed 16 Dec, 20:00–00:00", an evening ending before 06:00 as
+  "Today, 22:00–02:00", "Sat 19 Dec, 10:00 – Sun 20 Dec", the year added from 300 days ahead,
+  "Ended" once it is over while the list is open), how far it is, and the service it is listed on
+  ("Meetup", "Songkick"). The line turns each minute. The map pins it with the same icon.
+- Tapping a row opens the event's page from its Pinakes card, never its venue's page, also when
+  the card links the venue. Search leaves a lone event in the list, and closing its page goes back
+  to its row, as the row says when it is.
+- Only the word as the whole text asks for events: "events zürich" searches for places. An event
+  without a point (a calendar's holidays) is on no map and is not listed.
+- Events need a connection; offline the list says so.
 
 ## Coordinates and codes
 
@@ -439,6 +466,7 @@ Paths are under `shared/src/commonMain/kotlin/to/pubky/maps/`.
 - `search/SearchViews.kt`: the bar, the list (grid, rows, grey rows, the line on what is missing).
 - `map/MapScreen.kt`: the search page and panel; `map/ResultsSheet.kt`: the results' sheet.
 - `search/SearchCategories.kt`, `map/CategoryPins.kt`: kinds of place, the grid's eight, their badges.
+- `search/SearchEvents.kt`: a search for events, its Pinakes ask and the row's time.
 - `search/PlaceKind.kt`, `search/KindIcons.kt`: a place's kind and its icon, pin and badge.
 - `map/SearchPins.kt`: the results' pins.
 - `ui/SharedBounds.kt`: what grows into what it opens.
