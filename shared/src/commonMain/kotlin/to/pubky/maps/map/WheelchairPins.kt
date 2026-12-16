@@ -18,6 +18,7 @@ import org.maplibre.compose.expressions.dsl.eq
 import org.maplibre.compose.expressions.dsl.feature
 import org.maplibre.compose.expressions.dsl.image
 import org.maplibre.compose.interaction.ClickResult
+import org.maplibre.compose.layers.Anchor
 import org.maplibre.compose.layers.SymbolLayer
 import org.maplibre.compose.sources.GeoJsonData
 import org.maplibre.compose.sources.rememberGeoJsonSource
@@ -70,10 +71,26 @@ internal fun Wheelchair.badgeColors(): Pair<Color, Color> =
  * OpenStreetMap knows, green for accessible, yellow for partly, red for not, from
  * [WheelchairLayer.MIN_ZOOM]. The badge sits on the base map's icon of the place, its name staying
  * under it. Where they crowd, the badges give way to each other, accessible places first, then partly,
- * then not; the base map's labels are placed as if they were not there. Tapping one opens its place.
+ * then not; the base map's labels are placed as if they were not there. Drawn under the base map's
+ * street names ([under], its lowest street-name layer) and so under its labels above them and the
+ * Pubky highlights, which go there too and are composed after. Tapping one opens its place.
  */
 @Composable
 internal fun WheelchairPins(
+    places: List<WheelchairPlace>,
+    under: String?,
+    onSelect: (WheelchairPlace) -> Unit,
+) {
+    if (under != null) {
+        // Keyed: another style has its street names in another layer.
+        key(under) { Anchor.Below(under) { WheelchairLayers(places, onSelect) } }
+    } else {
+        WheelchairLayers(places, onSelect)
+    }
+}
+
+@Composable
+private fun WheelchairLayers(
     places: List<WheelchairPlace>,
     onSelect: (WheelchairPlace) -> Unit,
 ) {

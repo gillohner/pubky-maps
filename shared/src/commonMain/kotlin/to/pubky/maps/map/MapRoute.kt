@@ -509,6 +509,10 @@ fun MapRoute(
                     remember(pubkyPois, savedPins) { categoryUnmarkedIds(emptyList(), null, pubkyPois.highlights, savedPins) }
                 OutdoorPins(poiBase, drawn, onSelect = ::openTapped)
             }
+            // On the base map's icons of their places, under its street names, the Pubky highlights and every pin.
+            wheelchairPlaces?.let { shown ->
+                WheelchairPins(shown, under = poiBase?.streetNames, onSelect = { place -> openTapped(place.toPlaceRef()) })
+            }
             if (poiBase != null && pubkyPois.highlights.isNotEmpty()) {
                 PubkyPoiHighlights(
                     poiBase,
@@ -525,8 +529,6 @@ fun MapRoute(
                     onCluster = { clusterTarget = it },
                 )
             }
-            // On the base map's icons of their places, under the Bitcoin badges, the waypoints and the bookmarks.
-            wheelchairPlaces?.let { shown -> WheelchairPins(shown, onSelect = { place -> openTapped(place.toPlaceRef()) }) }
             // Above the Pubky places, under the track's waypoints and the bookmarks.
             bitcoinPlaces?.let { shown ->
                 BitcoinPins(
@@ -696,6 +698,8 @@ fun MapRoute(
                 .filterNotNull()
                 .collectLatest { viewport ->
                     delay(CAMERA_REST_MS)
+                    // Typed coordinates and a dropped pin never leave the phone (layerMayAsk), not even as a cell.
+                    if (layerHeld.value) return@collectLatest
                     val bounds = viewport.visibleBounds
                     // A view across the antimeridian is left out (no box can say it to Overpass).
                     val view = viewBox(bounds.west, bounds.south, bounds.east, bounds.north) ?: return@collectLatest

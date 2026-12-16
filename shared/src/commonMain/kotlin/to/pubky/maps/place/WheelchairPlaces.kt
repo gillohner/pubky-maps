@@ -226,7 +226,11 @@ class OverpassWheelchair(
                 parsed.places
             }
         // Every server answered, none with a map of the cell: open sea, or a desert with no path.
-        if (answer == SourceAnswer.Unreachable && unmapped == servers.size) return SourceAnswer.Answered(emptyList(), servers.last())
+        if (answer == SourceAnswer.Unreachable && servers.isNotEmpty() &&
+            unmapped == servers.size
+        ) {
+            return SourceAnswer.Answered(emptyList(), servers.last())
+        }
         return answer
     }
 }
@@ -253,7 +257,7 @@ data class WheelchairLayerState(
  * nearest the centre first; each answer is drawn as it comes and kept while the app runs (up to
  * [maxCells] cells, each for [maxAge]), so panning back asks nothing. A cell no server answered is
  * not asked again for [retryAfter] (or until Try again), and the layer names the outage in [health]
- * until a cell answers. The places kept also answer [detailsOf], so the page of a place tapped on the
+ * while a cell in view has no answer. The places kept also answer [detailsOf], so the page of a place tapped on the
  * layer says its wheelchair access when its card has no OpenStreetMap details. Call it on the main thread.
  */
 class WheelchairLayer(
@@ -283,19 +287,28 @@ class WheelchairLayer(
     /** The cells of the view the camera last rested on, nearest the centre first. */
     private var inView: List<WheelchairCell> = emptyList()
     private var servers: List<String> = emptyList()
-    private var lastView: Pair<GeoBox, Double>? = null
+
+    /** The layer is on: [hide] was not called since the last [onCameraIdle]. */
+    private var shown = false
     private var reportedOutage = false
 
     init {
         health?.whenTriedAgain(ServicePart.Wheelchair) { tryAgain() }
     }
 
-    /** Asks the cells of the last view again now, those that failed too; false when none failed or the layer is off. */
+    /**
+     * Asks the cells of the view that failed again now (Try again); false when none in view failed or
+     * the layer is off or zoomed out: nothing is missing then, and the outage it named is taken back.
+     */
     fun tryAgain(): Boolean {
-        val last = lastView
-        if (!mutableState.value.unreachable || last == null) return false
-        failedAt.clear()
-        onCameraIdle(last.first, last.second, servers)
+        val retried = inView.filter { it in failedAt }
+        if (retried.isEmpty()) {
+            showFailures()
+            return false
+        }
+        retried.forEach(failedAt::remove)
+        // Still missing until the answer: the line stays and is told again by the answer.
+        if (job?.isActive != true) job = scope.launch { askMissing() }
         return true
     }
 
@@ -305,28 +318,28 @@ class WheelchairLayer(
         zoom: Double,
         servers: List<String>,
     ) {
-        lastView = view to zoom
+        shown = true
         this.servers = servers
         if (zoom < MIN_ZOOM) {
             inView = emptyList()
             mutableState.value = mutableState.value.copy(places = emptyList(), zoomedOut = true)
-            return
+        } else {
+            inView = cellsOf(view).take(MAX_VIEW_CELLS)
+            mutableState.value = mutableState.value.copy(places = placesInView(), zoomedOut = false)
+            if (job?.isActive != true) job = scope.launch { askMissing() }
         }
-        inView = cellsOf(view).take(MAX_VIEW_CELLS)
-        mutableState.value = mutableState.value.copy(places = placesInView(), zoomedOut = false)
-        if (job?.isActive != true) job = scope.launch { askMissing() }
+        showFailures()
     }
 
     /**
      * Stops drawing and asking; the places kept stay for the next time the layer is on, and a cell that
-     * failed is asked at once then (the user turning the layer on asks, as Try again does).
+     * failed is asked at once then (the user turning the layer on asks, as Try again does). A cell being
+     * asked is let finish and kept: asked again at once, Overpass would refuse the same query as a duplicate.
      */
     fun hide() {
-        job?.cancel()
-        job = null
+        shown = false
         failedAt.clear()
         inView = emptyList()
-        lastView = null
         mutableState.value = WheelchairLayerState()
         recoverOutage()
     }
@@ -362,21 +375,34 @@ class WheelchairLayer(
                 is SourceAnswer.Answered -> {
                     failedAt.remove(cell)
                     keep(cell, answer.value)
-                    mutableState.value = mutableState.value.copy(places = placesInView(), unreachable = false)
-                    recoverOutage()
+                    if (shown) mutableState.value = mutableState.value.copy(places = placesInView())
+                    showFailures()
                 }
 
                 SourceAnswer.Unreachable -> {
-                    failedAt[cell] = clock.now()
-                    mutableState.value = mutableState.value.copy(unreachable = true)
-                    if (!reportedOutage) {
-                        reportedOutage = true
-                        health?.failed(ServicePart.Wheelchair)
-                    }
+                    // Turned off meanwhile: turned on again, the cell is asked at once.
+                    if (shown) failedAt[cell] = clock.now()
+                    showFailures(justFailed = true)
                     // The other cells would most likely fail alike: asked at the next rest or Try again.
                     return
                 }
             }
+        }
+    }
+
+    /**
+     * Whether a cell in view has no answer because no server gave one: said in [state] and in [health]
+     * when it starts and each time a cell fails ([justFailed], also after Try again, which waits for
+     * that word); taken back once none in view has.
+     */
+    private fun showFailures(justFailed: Boolean = false) {
+        val failing = shown && inView.any { it in failedAt }
+        mutableState.value = mutableState.value.copy(unreachable = failing)
+        if (!failing) {
+            recoverOutage()
+        } else if (justFailed || !reportedOutage) {
+            reportedOutage = true
+            health?.failed(ServicePart.Wheelchair)
         }
     }
 
