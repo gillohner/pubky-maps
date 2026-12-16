@@ -3,6 +3,7 @@ package to.pubky.maps.place
 import kotlinx.datetime.LocalDate
 import kotlinx.datetime.LocalDateTime
 import kotlinx.datetime.LocalTime
+import kotlinx.datetime.TimeZone
 import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.links.LinkProvider
 import to.pubky.maps.links.OsmId
@@ -12,6 +13,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import kotlin.time.Instant
 
 class PlaceTextsTest {
     private val wednesdayNoon = LocalDateTime(LocalDate.parse("2026-11-25"), LocalTime(12, 0))
@@ -427,5 +429,101 @@ class PlaceTextsTest {
         // Pinakes lists the collection under the place, but none of its Nexus items passes the place rule.
         assertEquals("By Anna", placeListLine("By Anna", 0))
         assertEquals("By Anna", placeListLine("By Anna", null))
+    }
+
+    @Test
+    fun anEventsLineSaysWhenAndWhetherItStillTakesPlace() {
+        val zurich = TimeZone.of("Europe/Zurich")
+        // Monday 14 December 2026, 10:00 in Zürich.
+        val now = Instant.parse("2026-12-14T09:00:00Z")
+
+        fun line(
+            start: String,
+            end: String? = null,
+            status: EventStatus = EventStatus.Scheduled,
+        ) = eventLine(
+            CardEvent(Instant.parse(start).toEpochMilliseconds(), end?.let { Instant.parse(it).toEpochMilliseconds() }, status = status),
+            now,
+            zurich,
+        )
+
+        assertEquals(EventLine("Tomorrow, 19:00–22:00", EventTone.Plain), line("2026-12-15T18:00:00Z", "2026-12-15T21:00:00Z"))
+        assertEquals(EventLine("Now, until 12:30", EventTone.Now), line("2026-12-14T08:00:00Z", "2026-12-14T11:30:00Z"))
+        assertEquals(EventLine("Ended", EventTone.Off), line("2026-12-14T07:00:00Z", "2026-12-14T08:00:00Z"))
+        assertEquals(
+            EventLine("Cancelled · Tomorrow, 19:00", EventTone.Off),
+            line("2026-12-15T18:00:00Z", status = EventStatus.Cancelled),
+        )
+        assertEquals(
+            EventLine("Cancelled", EventTone.Off),
+            line("2026-12-13T18:00:00Z", status = EventStatus.Cancelled),
+            "its time is over",
+        )
+        assertEquals(EventLine("Postponed", EventTone.Off), line("2026-12-15T18:00:00Z", status = EventStatus.Postponed))
+        assertEquals(
+            EventLine("Online · Tomorrow, 19:00", EventTone.Plain),
+            line("2026-12-15T18:00:00Z", status = EventStatus.MovedOnline),
+        )
+        assertEquals(EventLine("Ended", EventTone.Off), line("2026-12-13T18:00:00Z", status = EventStatus.MovedOnline))
+        assertEquals(
+            EventLine("Online · Now, until 12:30", EventTone.Now),
+            line("2026-12-14T08:00:00Z", "2026-12-14T11:30:00Z", EventStatus.MovedOnline),
+        )
+        assertEquals(
+            EventLine("Cancelled", EventTone.Off),
+            line("2026-12-14T08:00:00Z", "2026-12-14T11:30:00Z", EventStatus.Cancelled),
+            "under way, its time would say it is on",
+        )
+        val allDay = { start: String, end: String? ->
+            eventLine(
+                CardEvent(Instant.parse(start).toEpochMilliseconds(), end?.let { Instant.parse(it).toEpochMilliseconds() }, allDay = true),
+                now,
+                zurich,
+            )
+        }
+        assertEquals(EventLine("Today", EventTone.Now), allDay("2026-12-13T23:00:00Z", "2026-12-13T23:00:00Z"), "an end at its start")
+        assertEquals(EventLine("Sat 19 Dec – Sun 20 Dec", EventTone.Plain), allDay("2026-12-19T00:00:00Z", "2026-12-21T00:00:00Z"))
+        assertEquals(EventLine("Ended", EventTone.Off), allDay("2026-12-12T23:00:00Z", null))
+    }
+
+    @Test
+    fun anEventsTimesAreInItsOwnZone() {
+        val tokyo = GeoPoint(35.68, 139.76)
+        val zurichPoint = GeoPoint(47.37, 8.54)
+        val event = CardEvent(0, zone = "Asia/Tokyo")
+        assertEquals(TimeZone.of("Asia/Tokyo"), event.zoneOf(zurichPoint, TimeZone.UTC), "the card's zone first")
+        assertEquals(TimeZone.of("Europe/Zurich"), CardEvent(0).zoneOf(zurichPoint, TimeZone.UTC), "else the place's clock")
+        assertEquals(TimeZone.UTC, CardEvent(0).zoneOf(tokyo, TimeZone.UTC), "else the phone's")
+        assertEquals(TimeZone.UTC, CardEvent(0).zoneOf(null, TimeZone.UTC), "with no point, the phone's")
+    }
+
+    @Test
+    fun anEventsVenueStandsWhereAnAddressGoes() {
+        val ref = PlaceRef("https://www.meetup.com/e", "Bitcoin Meetup Zürich", GeoPoint(47.3769, 8.5384), null, PlaceSource.Pinakes)
+        val card =
+            PlaceCardInfo(
+                id = "e",
+                uri = ref.uri,
+                name = ref.name,
+                type = "Event",
+                category = null,
+                address = null,
+                lat = 47.3769,
+                lon = 8.5384,
+                description = null,
+                image = null,
+                credits = emptyList(),
+                attribution = null,
+                alsoOn = emptyList(),
+                refs = listOf(ref.uri),
+                collections = 0,
+                facts = emptyMap(),
+                typePath = listOf("Thing", "Event"),
+                event = CardEvent(0, venue = "Löwenstrasse 64"),
+            )
+        val page = PlacePageState(ref, card = card, loading = emptySet(), locality = "City, Zürich")
+        assertEquals("Löwenstrasse 64", page.address)
+        assertNull(page.streetAddress, "a long press copies no venue as an address")
+        assertEquals("Löwenstrasse 64, 8001 Zürich", page.copy(card = card.copy(address = "Löwenstrasse 64, 8001 Zürich")).address)
     }
 }

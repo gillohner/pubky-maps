@@ -8,6 +8,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import kotlin.time.Instant
 
 /** The recorded Pinakes and Nexus answers in src/commonTest/fixtures/place (scripts/place/record-fixtures.py). */
 internal object PlaceFixtures {
@@ -311,5 +312,42 @@ class PlaceParsersTest {
         assertEquals("abc:0035Z", globalPostId("pubky://abc/pub/social/v1/posts/0035Z"))
         assertNull(globalPostId("https://abc/pub/social/v1/posts/0035Z"))
         assertNull(globalPostId("pubky://abc/pub/social/v1/tags/X"))
+    }
+
+    @Test
+    fun anEventCardSaysWhenWhereAndHowItStands() {
+        val card = parsePinakesCard(read("pinakes-card-meetup-event.json"))
+        val event = card.event!!
+        assertEquals(Instant.parse("2027-01-06T18:00:00Z").toEpochMilliseconds(), event.startMillis)
+        assertEquals(Instant.parse("2027-01-06T21:00:00Z").toEpochMilliseconds(), event.endMillis)
+        assertFalse(event.allDay)
+        assertEquals("Europe/Zurich", event.zone)
+        assertEquals(EventStatus.Scheduled, event.status)
+        assertEquals("Löwenstrasse 64", event.venue)
+        assertNull(card.address, "an event's venue is no postal address")
+        assertNull(parsePinakesCard(read("pinakes-card-kunsthaus.json")).event, "a place's card has no event")
+    }
+
+    @Test
+    fun anEventsStatusDaysAndZone() {
+        fun event(fields: String) =
+            parsePinakesCard(
+                """{"id": "e", "uri": "https://lu.ma/e", "type": "MusicEvent", "type_path": ["Thing", "Event", "MusicEvent"],
+                "start": "2026-12-19T00:00:00+01:00" $fields}""",
+            ).event
+
+        assertEquals(EventStatus.Cancelled, event(""", "event_status": "cancelled"""")?.status)
+        assertEquals(EventStatus.Postponed, event(""", "event_status": "postponed"""")?.status)
+        assertEquals(EventStatus.MovedOnline, event(""", "event_status": "moved_online"""")?.status)
+        assertEquals(EventStatus.Scheduled, event(""", "event_status": "rescheduled"""")?.status, "its times are the new ones")
+        assertEquals(EventStatus.Scheduled, event("")?.status)
+        assertTrue(event(""", "all_day": true""")!!.allDay)
+        assertNull(event(""", "tz": "Mars/Olympus"""")?.zone, "a zone the phone does not know")
+        assertNull(event(""", "venue": {"name": "  "}""")?.venue)
+        assertEquals(Instant.parse("2026-12-18T23:00:00Z").toEpochMilliseconds(), event("")?.startMillis)
+        val noStart = """{"id": "e", "uri": "https://lu.ma/e", "type": "Event", "type_path": ["Thing", "Event"], "start": "soon"}"""
+        assertNull(parsePinakesCard(noStart).event, "a start Pinakes could not read")
+        val place = """{"id": "p", "uri": "https://lu.ma/p", "type": "Place", "start": "2026-12-19T00:00:00Z"}"""
+        assertNull(parsePinakesCard(place).event, "only an event's card")
     }
 }

@@ -39,6 +39,8 @@ import to.pubky.maps.map.droppedPin
 import to.pubky.maps.map.routeCredits
 import to.pubky.maps.map.waypointPlace
 import to.pubky.maps.place.AlsoOnLink
+import to.pubky.maps.place.CardEvent
+import to.pubky.maps.place.EventStatus
 import to.pubky.maps.place.KeptDetails
 import to.pubky.maps.place.LocalRemoteImage
 import to.pubky.maps.place.PlaceCardInfo
@@ -66,7 +68,8 @@ import to.pubky.maps.ui.SheetStop
  * Screenshots of the place page (phone 412x915 dp, tablet 1280x800 dp, light and dark): a place with
  * everything (Pinakes card with photo and OSM details, Pubky tags with the user's own, photos, posts,
  * lists, Also on), a sparse place (a Photon address only), one still loading, one shown offline
- * from the cache, a pin dropped by a long-press and a GPX file's waypoint with its description.
+ * from the cache, a pin dropped by a long-press, a GPX file's waypoint with its description and an
+ * event (on time and cancelled).
  * Photos are grey: images load over the network, which the tests do not use.
  */
 @RunWith(RobolectricTestRunner::class)
@@ -322,6 +325,60 @@ class PlaceScreenshotTest {
             loading = emptySet(),
         )
 
+    /**
+     * A Meetup event found by searching "events": when it is in its own zone ("Today, 19:00–22:00",
+     * the page's noon being 13:00 in Zürich), its venue where an address goes, its card's text.
+     */
+    private val eventPage: PlacePageState =
+        run {
+            val uri = "https://www.meetup.com/bitcoin-meetup-switzerland/events/frxnbvykccbjb/"
+            val ref = PlaceRef(uri, "Bitcoin Meetup Zürich", GeoPoint(47.376877, 8.538444), null, PlaceSource.Pinakes)
+            PlacePageState(
+                place = ref,
+                card =
+                    PlaceCardInfo(
+                        id = "ed0577fad5518cecaca99c1a9c211b26",
+                        uri = uri,
+                        name = "Bitcoin Meetup Zürich",
+                        type = "Event",
+                        category = null,
+                        address = null,
+                        lat = 47.376877,
+                        lon = 8.538444,
+                        description =
+                            "This event is local and held in German and English\n\nOur casual Bitcoin Zurich Meetup is for " +
+                                "newcomers and veterans alike.",
+                        image = null,
+                        credits = emptyList(),
+                        attribution = null,
+                        alsoOn =
+                            listOf(
+                                AlsoOnLink(
+                                    "Meetup",
+                                    "https://www.meetup.com/bitcoin-meetup-switzerland/events/316908445/",
+                                    derived = false,
+                                ),
+                            ),
+                        refs = listOf(uri),
+                        collections = 0,
+                        facts = emptyMap(),
+                        typePath = listOf("Thing", "Event"),
+                        event =
+                            CardEvent(
+                                startMillis = 1_795_629_600_000,
+                                endMillis = 1_795_640_400_000,
+                                zone = "Europe/Zurich",
+                                venue = "Löwenstrasse 64",
+                            ),
+                    ),
+                loading = emptySet(),
+            )
+        }
+
+    /** The same event, cancelled: its line in the theme's error red. */
+    private val cancelledEventPage =
+        eventPage.copy(card = eventPage.card!!.copy(event = eventPage.card!!.event!!.copy(status = EventStatus.Cancelled)))
+
     private val actions =
         PlacePageActions(
             onClose = {},
@@ -510,6 +567,29 @@ class PlaceScreenshotTest {
 
     @Test
     fun offlineTabletDark() = capture("place-offline", Device.Tablet, dark = true) { Page(offline) }
+
+    @Test
+    fun eventPhoneLight() = capture("place-event", Device.Phone, dark = false) { Page(eventPage, SheetStop.Lowest) }
+
+    @Test
+    fun eventPhoneDark() = capture("place-event", Device.Phone, dark = true) { Page(eventPage, SheetStop.Lowest) }
+
+    @Test
+    fun eventTabletLight() = capture("place-event", Device.Tablet, dark = false) { Page(eventPage) }
+
+    @Test
+    fun eventTabletDark() = capture("place-event", Device.Tablet, dark = true) { Page(eventPage) }
+
+    @Test
+    fun eventHalfPhoneLight() = capture("place-event-half", Device.Phone, dark = false) { Page(eventPage) }
+
+    @Test
+    fun cancelledEventPhoneLight() =
+        capture("place-event-cancelled", Device.Phone, dark = false) { Page(cancelledEventPage, SheetStop.Lowest) }
+
+    @Test
+    fun cancelledEventPhoneDark() =
+        capture("place-event-cancelled", Device.Phone, dark = true) { Page(cancelledEventPage, SheetStop.Lowest) }
 }
 
 /** Images load over the network, which tests do not use: a drawn stand-in (sky over a roof line). */

@@ -205,8 +205,9 @@ first: concerts, meetups, talks, with a place and a start time.
   "Ended" once it is over while the list is open), how far it is, and the service it is listed on
   ("Meetup", "Songkick"). The line turns each minute. The map pins it with the same icon.
 - Tapping a row opens the event's page from its Pinakes card, never its venue's page, also when
-  the card links the venue. Search leaves a lone event in the list, and closing its page goes back
-  to its row, as the row says when it is.
+  the card links the venue. The page says when the event is, whether it was cancelled or postponed,
+  and its venue ([the place page](places.md#what-the-page-shows)). Search leaves a lone event in
+  the list, and closing its page goes back to its row.
 - Only the word as the whole text asks for events: "events zürich" searches for places. An event
   without a point (a calendar's holidays) is on no map and is not listed.
 - Events need a connection; offline the list says so.

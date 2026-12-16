@@ -100,10 +100,16 @@ fun parsePinakes(json: String): List<PinakesPlace> =
 
 /** The card's [EventTime]: only an event's, and only with a start Pinakes could read (RFC 3339). */
 private fun PinakesCard.eventTime(): EventTime? {
-    if (EVENT_TYPE !in typePath && type != EVENT_TYPE) return null
+    if (!isEventType(type, typePath)) return null
     val start = start?.let(Instant::parseOrNull) ?: return null
     return EventTime(start, end?.let(Instant::parseOrNull), site?.trim()?.ifEmpty { null })
 }
+
+/** Whether a Pinakes card of [type] (with its ancestors [typePath]) is an event: schema.org's `Event` or a kind of it. */
+internal fun isEventType(
+    type: String?,
+    typePath: List<String>,
+): Boolean = EVENT_TYPE in typePath || type == EVENT_TYPE
 
 private const val EVENT_TYPE = "Event"
 
