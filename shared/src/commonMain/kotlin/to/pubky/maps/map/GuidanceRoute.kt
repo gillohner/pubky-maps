@@ -36,6 +36,7 @@ import to.pubky.maps.ui.Motion
 import to.pubky.maps.ui.SystemBack
 import kotlin.time.Clock
 import kotlin.time.Duration.Companion.seconds
+import kotlin.time.Instant
 
 /** How often the arrival time is worked out again when no new position came. */
 private const val ARRIVAL_TICK_MS = 15_000L
@@ -139,8 +140,7 @@ internal fun rememberGuidance(
         }
     }
     if (open == null || !open.guiding) return null
-    val secondsLeft = open.progress?.secondsLeft
-    val arrival = secondsLeft?.let { arrivalText(now.plus(it.seconds), TimeZone.currentSystemDefault()) }
+    val arrival = guidanceArrival(open, now)?.let { arrivalText(it, TimeZone.currentSystemDefault()) }
     return GuidanceUi(
         directions = open,
         placeName = placeName,
@@ -154,9 +154,22 @@ internal fun rememberGuidance(
     )
 }
 
+/**
+ * The time guidance names in its bar: at the route's end, when the user first came there
+ * ([Directions.arrivedAt]); before, [now] and the time left at this pace; null while their place on
+ * the route is not known.
+ */
+internal fun guidanceArrival(
+    directions: Directions,
+    now: Instant,
+): Instant? {
+    val progress = directions.progress ?: return null
+    return if (progress.arrived) directions.arrivedAt else now.plus(progress.secondsLeft.seconds)
+}
+
 /** "14:32": the clock time at [at] in [zone], as the app's other times read. */
 internal fun arrivalText(
-    at: kotlin.time.Instant,
+    at: Instant,
     zone: TimeZone,
 ): String {
     val time = at.toLocalDateTime(zone).time

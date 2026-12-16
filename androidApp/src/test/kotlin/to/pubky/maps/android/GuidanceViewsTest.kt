@@ -252,6 +252,11 @@ class GuidanceViewsTest {
         guiding(GuidanceFixtures.ui(GuidanceFixtures.onTheWay.copy(arrived = true, metersLeft = 5.0, toNextStep = 5.0)))
         compose.onNodeWithText("You have arrived").assertIsDisplayed()
         compose.onNodeWithText(RouteFixtures.PLACE_NAME).assertIsDisplayed()
+        // The bar says when, not a minute and metres left under "You have arrived".
+        compose.onNodeWithText("Arrived at 12:05").assertIsDisplayed()
+        compose.onNodeWithText("Arrive at 12:05").assertDoesNotExist()
+        compose.onNodeWithText(" min · ", substring = true).assertDoesNotExist()
+        compose.onNodeWithText("End").assertIsDisplayed()
     }
 }
 

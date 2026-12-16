@@ -52,7 +52,10 @@ data class GuidanceUi(
     val directions: Directions,
     /** The place the route goes to, as its page calls it. */
     val placeName: String,
-    /** When the user gets there at this pace ("14:32"); null while it is not known. */
+    /**
+     * When the user gets there at this pace ("14:32"), or once they arrived the minute they did;
+     * null while it is not known.
+     */
     val arrival: String?,
     /** The map follows the user; false once they moved it themselves. */
     val following: Boolean,
@@ -151,6 +154,24 @@ fun guidanceLeftText(directions: Directions): String? {
 }
 
 /**
+ * The guidance bar's lines: the time and the way left ([guidanceLeftText]) over when the user gets
+ * there ("Arrive at 14:32"); once they arrived, only when they did ("Arrived at 14:31"), as a minute
+ * and metres left would contradict the banner; the way of travel ("By car") before their place on
+ * the route is known.
+ */
+fun guidanceBarText(
+    directions: Directions,
+    arrival: String?,
+): Pair<String, String?> {
+    val mode = directions.mode.phrase.replaceFirstChar { it.uppercase() }
+    if (directions.progress?.arrived == true && directions.status is RouteStatus.Found) {
+        return (arrival?.let(::arrivedLine) ?: mode) to null
+    }
+    val left = guidanceLeftText(directions) ?: return mode to null
+    return left to arrival?.let(::arrivalLine)
+}
+
+/**
  * The banner on top of the map while a route guides the user, as Google Maps' and CoMaps' next-turn
  * banner: the turn's icon, how far it is, the server's sentence for it. A new turn slides up into
  * place as the old one fades; the distance to the same turn changes in place. What it says is read
@@ -225,9 +246,9 @@ fun GuidanceBanner(
 
 /**
  * The bar under the map while a route guides the user: the time and the way left, when they get
- * there, and **End**. The place's name is in the banner when they arrive; the routing server's credits
- * and Report a map error are in the map's Map data panel. At a large font End goes under the two
- * lines when it does not fit beside them.
+ * there ([guidanceBarText]; once they arrived, when they did), and **End**. The place's name is in
+ * the banner when they arrive; the routing server's credits and Report a map error are in the map's
+ * Map data panel. At a large font End goes under the two lines when it does not fit beside them.
  */
 @Composable
 fun GuidanceBar(
@@ -244,15 +265,11 @@ fun GuidanceBar(
         NoteWithAction(
             note = {
                 Column(Modifier.padding(end = Space.md)) {
-                    val left = guidanceLeftText(ui.directions)
-                    Text(
-                        left ?: ui.directions.mode.phrase
-                            .replaceFirstChar { it.uppercase() },
-                        style = MaterialTheme.typography.titleLarge,
-                    )
-                    ui.arrival?.takeIf { left != null }?.let { arrival ->
+                    val (title, detail) = guidanceBarText(ui.directions, ui.arrival)
+                    Text(title, style = MaterialTheme.typography.titleLarge)
+                    if (detail != null) {
                         Text(
-                            arrivalLine(arrival),
+                            detail,
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )

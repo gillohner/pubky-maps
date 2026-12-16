@@ -38,7 +38,7 @@ import to.pubky.maps.status.ServicePart
  * Screenshots of the map while a route guides the user (phone 412x915 dp, tablet 1280x800 dp, light
  * and dark): the next step's banner on top, the time left and End at the bottom; off the route with a
  * new route to ask for and Re-centre after the user moved the map; arrived; at the largest font (the
- * next step, and off the route with Re-centre); the voice's switch on, off, and missing where the
+ * next step, off the route with Re-centre, and arrived); the voice's switch on, off, and missing where the
  * phone cannot speak.
  */
 @RunWith(RobolectricTestRunner::class)
@@ -249,15 +249,25 @@ class GuidanceScreenshotTest {
             Guiding(offRoute { it.copy(rerouting = true) })
         }
 
-    @Test
-    fun arrivedPhoneLight() =
-        capture("guidance-arrived", Device.Phone, dark = false) {
-            Guiding(guidance(onTheWay.copy(arrived = true, nextStep = 5, toNextStep = 10.0, metersLeft = 10.0, secondsLeft = 3.0)))
-        }
+    private val arrived = onTheWay.copy(arrived = true, nextStep = 5, toNextStep = 10.0, metersLeft = 10.0, secondsLeft = 3.0)
 
     @Test
-    fun arrivedPhoneDark() =
-        capture("guidance-arrived", Device.Phone, dark = true) {
-            Guiding(guidance(onTheWay.copy(arrived = true, nextStep = 5, toNextStep = 10.0, metersLeft = 10.0, secondsLeft = 3.0)))
-        }
+    fun arrivedPhoneLight() = capture("guidance-arrived", Device.Phone, dark = false) { Guiding(guidance(arrived)) }
+
+    @Test
+    fun arrivedPhoneDark() = capture("guidance-arrived", Device.Phone, dark = true) { Guiding(guidance(arrived)) }
+
+    @Test
+    fun arrivedTabletLight() = capture("guidance-arrived", Device.Tablet, dark = false) { Guiding(guidance(arrived)) }
+
+    @Test
+    fun arrivedTabletDark() = capture("guidance-arrived", Device.Tablet, dark = true) { Guiding(guidance(arrived)) }
+
+    @Test
+    fun arrivedLargeFontPhoneLight() =
+        capture("guidance-arrived", Device.Phone, dark = false, largeFont = true) { Guiding(guidance(arrived)) }
+
+    @Test
+    fun arrivedLargeFontPhoneDark() =
+        capture("guidance-arrived", Device.Phone, dark = true, largeFont = true) { Guiding(guidance(arrived)) }
 }
