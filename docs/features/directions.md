@@ -39,7 +39,7 @@ width on a wide screen). It slides down from the top and fades in while the bar 
 | **Back** | Leaves route planning for the place's page |
 | The start and the destination ("Your location → Kunsthaus") | A tap on an end opens the search for that end ([Another start or destination](#another-start-or-destination)) |
 | Swap | Routes the other way ([Swap](#swap)) |
-| **Car**, **Bike**, **Walk** | Tabs: the mode picked is in the app's colour over a line that slides to it |
+| **Car**, **Bike**, **Walk** | Tabs: the mode picked is in the app's colour over a line as wide as its icon and word, which slides to the next mode picked |
 
 - The two ends share one line. When their names do not fit on it (a long name, a large font), the
   start is on a first line and the arrow and the destination on a second; a name is cut with an

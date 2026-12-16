@@ -3,7 +3,7 @@ package to.pubky.maps.routing
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.ContentTransform
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
@@ -12,14 +12,12 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.sizeIn
@@ -38,6 +36,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -46,11 +45,16 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
@@ -62,7 +66,6 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.testTag
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
-import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -234,14 +237,42 @@ private fun RouteEnd(
     }
 }
 
-/** The line under the tab picked, as Material's primary tabs draw it. */
+/** The line under the tab picked, as Material's primary tabs draw it: as wide as the tab's icon and word. */
 private val TabIndicatorHeight = 3.dp
-private val TabIndicatorWidth = 48.dp
+private val TabIndicatorMinWidth = 24.dp
 
 /**
- * Car, Bike and Walk as tabs: the mode picked in the app's colour over a line that slides to it.
- * TalkBack reads each as a tab, selected or not. The line's slide is read only where it is placed and
- * a tab's tint only where it is drawn, so a change of mode composes nothing again on each frame.
+ * Where the line under the tabs is drawn, in pixels: its start and its width. [position] is the index
+ * of the tab picked, a fraction on the way from one tab to the next; [contentWidths] is each tab's
+ * icon and word as measured. The line is centred under the tab and as wide as its content (at least
+ * [minWidth], at most the tab), and on the way between two tabs its width goes from one's to the
+ * other's.
+ */
+internal fun tabLine(
+    position: Float,
+    contentWidths: List<Float>,
+    tabWidth: Float,
+    minWidth: Float,
+): Pair<Float, Float> {
+    val last = contentWidths.lastIndex
+    val at = position.coerceIn(0f, last.toFloat())
+    val from = at.toInt().coerceAtMost(last)
+    val to = (from + 1).coerceAtMost(last)
+    val fraction = at - from
+
+    fun width(index: Int) = contentWidths[index].coerceIn(minWidth.coerceAtMost(tabWidth), tabWidth)
+    val width = width(from) + (width(to) - width(from)) * fraction
+    // The centre follows the spring as it is, past the end tab too, as the old line's slide did.
+    val centre = tabWidth * (position + 0.5f)
+    return (centre - width / 2) to width
+}
+
+/**
+ * Car, Bike and Walk as tabs: the mode picked in the app's colour over a line that slides to it and
+ * takes the picked tab's width, so a larger font's wider word is underlined in full. TalkBack reads
+ * each as a tab, selected or not. The line is drawn from the tabs' measured widths and the slide's
+ * value in the draw phase, so a change of mode composes nothing again on each frame and the first
+ * frame already draws the line at its width.
  */
 @Composable
 private fun ModeTabs(
@@ -249,24 +280,30 @@ private fun ModeTabs(
     onMode: (TravelMode) -> Unit,
 ) {
     val modes = TravelMode.entries
-    BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal = Space.sm)) {
-        val tabWidth = maxWidth / modes.size
+    val contentWidths = remember { mutableStateListOf(*Array(modes.size) { 0f }) }
+    val position = animateFloatAsState(modes.indexOf(selected).toFloat(), Motion.spatialFast(), label = "indicator")
+    val color = MaterialTheme.colorScheme.primary
+    Box(Modifier.fillMaxWidth().padding(horizontal = Space.sm)) {
         Row(Modifier.fillMaxWidth().selectableGroup()) {
-            for (mode in modes) ModeTab(mode, selected = mode == selected, onMode = onMode, modifier = Modifier.weight(1f))
+            modes.forEachIndexed { index, mode ->
+                ModeTab(
+                    mode,
+                    selected = mode == selected,
+                    onMode = onMode,
+                    onContentWidth = { contentWidths[index] = it.toFloat() },
+                    modifier = Modifier.weight(1f),
+                )
+            }
         }
-        val start =
-            animateDpAsState(
-                tabWidth * modes.indexOf(selected) + (tabWidth - TabIndicatorWidth) / 2,
-                Motion.spatialFast(),
-                label = "indicator",
-            )
         Box(
             Modifier
                 .align(Alignment.BottomStart)
-                .offset { IntOffset(start.value.roundToPx(), 0) }
-                .width(TabIndicatorWidth)
+                .fillMaxWidth()
                 .height(TabIndicatorHeight)
-                .background(MaterialTheme.colorScheme.primary, CircleShape),
+                .drawBehind {
+                    val (start, width) = tabLine(position.value, contentWidths, size.width / modes.size, TabIndicatorMinWidth.toPx())
+                    drawRoundRect(color, Offset(start, 0f), Size(width, size.height), CornerRadius(size.height / 2))
+                },
         )
     }
 }
@@ -277,6 +314,7 @@ private fun ModeTab(
     mode: TravelMode,
     selected: Boolean,
     onMode: (TravelMode) -> Unit,
+    onContentWidth: (Int) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val color =
@@ -296,9 +334,12 @@ private fun ModeTab(
         horizontalArrangement = Arrangement.Center,
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        LabelIcon(mode.icon)
-        Spacer(Modifier.width(Space.sm))
-        Text(mode.label, style = MaterialTheme.typography.titleSmall, maxLines = 1)
+        // The icon and the word as one, so the line under the tab can take their width.
+        Row(Modifier.onSizeChanged { onContentWidth(it.width) }, verticalAlignment = Alignment.CenterVertically) {
+            LabelIcon(mode.icon)
+            Spacer(Modifier.width(Space.sm))
+            Text(mode.label, style = MaterialTheme.typography.titleSmall, maxLines = 1)
+        }
     }
 }
 
