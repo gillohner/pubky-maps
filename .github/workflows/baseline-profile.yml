@@ -30,7 +30,7 @@ env:
   GRADLE_OPTS: >-
     -Dorg.gradle.internal.http.connectionTimeout=120000
     -Dorg.gradle.internal.http.socketTimeout=120000
-    -Dorg.gradle.internal.repository.max.retries=6
+    -Dorg.gradle.internal.repository.max.tentatives=6
     -Dorg.gradle.internal.repository.initial.backoff=2000
 jobs:
   emulator:
@@ -83,10 +83,10 @@ jobs:
             gradle-
       - uses: gradle/actions/wrapper-validation@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
       # The app and the tests, built before the emulator starts, and every library the test run
-      # resolves (build.gradle.kts, downloadDependencies). Maven Central answers GitHub's runners
-      # with 429 at times (runs 47227904189, 49216654752), so the build is tried again after a pause
-      # that grows: 1, 2, 3 and 4 minutes. The run on the emulator is then offline: a library it
-      # would fetch fails it at once, not on a busy day.
+      # resolves (downloadDependencies, gradle/download-dependencies.gradle.kts). Maven Central
+      # answers GitHub's runners with 429 at times (runs 47227904189, 49216654752), so the build is
+      # tried again after a pause that grows: 1, 2, 3 and 4 minutes. The run on the emulator is then
+      # offline: a library it would fetch fails it at once, not on a busy day.
       - name: build
         env:
           TASKS: ${{ matrix.build }}

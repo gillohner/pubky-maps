@@ -52,7 +52,8 @@ adb logcat -c || true
 
 status=0
 # Only FrameTimingBenchmark: StartupBenchmark, in the same module, runs in baseline-profile.yml.
-# Offline: the job's build step downloaded every library the run resolves (downloadDependencies).
+# Offline: the job's build step downloaded every library the run resolves (downloadDependencies;
+# of the tested app only its graph, as the run takes only the APK from it).
 (cd "$root" && ./gradlew --offline :baselineprofile:connectedDirectBenchmarkReleaseAndroidTest \
     -Pandroid.testInstrumentationRunnerArguments.class=to.pubky.maps.baselineprofile.FrameTimingBenchmark) || status=$?
 adb logcat -d > "$out/logcat.txt" 2> /dev/null || true

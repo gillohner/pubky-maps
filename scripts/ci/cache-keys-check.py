@@ -19,10 +19,10 @@ runners get "429 Too Many Requests". So:
   key;
 - no test asks Robolectric for another Android version than robolectric.properties (@Config sdk,
   minSdk, maxSdk), and no other robolectric.properties exists, since the key would not see either;
-- the job that saves a Gradle cache runs `./gradlew downloadDependencies` (build.gradle.kts) in a
-  step that is tried again after a pause (a `for` loop with `sleep`), before any step that runs
-  check or the tests: a 429 inside check failed the job, and the emulator tests resolve libraries
-  check never does;
+- the job that saves a Gradle cache runs `./gradlew downloadDependencies`
+  (gradle/download-dependencies.gradle.kts) in a step that is tried again after a pause (a `for`
+  loop with `sleep`), before any step that runs check or the tests: a 429 inside check failed the
+  job, and the emulator tests resolve libraries check never does;
 - a job that runs an emulator test through Gradle (connected...AndroidTest, generate...Profile),
   also from a scripts/ci/*.sh it runs, downloads them the same way and runs that test with
   --offline, so a library the test would fetch fails every run, not only a busy one.
