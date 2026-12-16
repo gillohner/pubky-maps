@@ -512,13 +512,21 @@ new = [s for s in spots if all(abs(s[0] - b[0]) > 20 or abs(s[1] - b[1]) > 20 fo
 one = sorted(new, key=lambda s: s[2])[len(new) // 2]
 print(one[0], one[1])" "$out/wheelchair-before.txt" "$found") || fail "no wheelchair badge to tap"
 adb shell input tap $badge  # not tap_to: a point of the map, with no label to find it by again
-deadline=$((SECONDS + 15))
-while true; do
+wait_for "Directions" 15 > /dev/null || fail "tapping a green wheelchair badge opened no place page (no Directions)"
+# The access is a row of the page's details, under the sheet's lowest stop: the handle raises the
+# sheet a stop at a tap until the row is in view.
+shown=""
+for _ in 1 2 3; do
     dump=$(dump_ui "wheelchair-card") || exit 1
-    grep -q 'text="Wheelchair accessible"' "$dump" && centre_of "$dump" "Directions" > /dev/null && break
-    ((SECONDS < deadline)) || fail "tapping a green wheelchair badge opened no place that is wheelchair accessible (wheelchair-card.xml)"
-    sleep 1
+    if grep -q 'text="Wheelchair accessible"' "$dump"; then
+        shown=1
+        break
+    fi
+    xy=$(wait_for "Drag handle" 3) || fail "no handle on the wheelchair badge's place sheet"
+    adb shell input tap $xy  # not tap_to: it raises the sheet a stop
+    sleep 2
 done
+[ -n "$shown" ] || fail "tapping a green wheelchair badge opened no place that is wheelchair accessible (wheelchair-card.xml)"
 screenshot wheelchair-card
 check_alive "wheelchair card"
 adb shell input keyevent KEYCODE_BACK
