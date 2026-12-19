@@ -157,4 +157,49 @@ class SearchEventsTest {
         assertEquals(listOf("https://example.com/concert", "https://example.com/talk"), rows.map { it.place.uri })
         assertTrue(rows.all { it.place.osm == null }, "the row opens the event, not its venue")
     }
+
+    @Test
+    fun anAllDayEventSaysItsDaysAlone() {
+        // Monday 14 December 2026, 10:00 in Zürich.
+        val now = at("2026-12-14T09:00:00Z")
+
+        fun text(
+            start: String,
+            end: String? = null,
+        ) = eventTimeText(EventTime(at(start), end?.let(::at), null, allDay = true), now, zurich)
+
+        assertEquals("Sat 19 Dec", text("2026-12-18T23:00:00Z", "2026-12-19T23:00:00Z"), "ends at the midnight after its day")
+        assertEquals("Sat 19 Dec", text("2026-12-18T23:00:00Z"), "no end: one day")
+        assertEquals("Sat 19 Dec – Sun 20 Dec", text("2026-12-18T23:00:00Z", "2026-12-20T23:00:00Z"))
+        assertEquals("Tomorrow", text("2026-12-14T23:00:00Z", "2026-12-15T23:00:00Z"))
+        assertEquals("Today", text("2026-12-13T23:00:00Z", "2026-12-14T23:00:00Z"), "under way on its last day")
+        assertEquals("Now, until tomorrow", text("2026-12-12T23:00:00Z", "2026-12-15T23:00:00Z"))
+        assertEquals("Ended", text("2026-12-12T23:00:00Z", "2026-12-13T23:00:00Z"))
+        assertEquals("Today", text("2026-12-13T23:00:00Z", "2026-12-13T23:00:00Z"), "an end at its start: one day")
+        assertEquals("Sat 19 Dec", text("2026-12-19T00:00:00Z", "2026-12-20T00:00:00Z"), "a date alone, written in UTC")
+        assertEquals(
+            "Sat 19 Dec",
+            eventTimeText(
+                EventTime(at("2026-12-19T00:00:00Z"), at("2026-12-20T00:00:00Z"), null, allDay = true),
+                now,
+                TimeZone.of("America/New_York"),
+            ),
+            "west of UTC too",
+        )
+        assertEquals("Sun 28 Mar", text("2027-03-27T23:00:00Z"), "summer time's 23-hour day, no end")
+        assertEquals("Sun 28 Mar", text("2027-03-27T23:00:00Z", "2027-03-28T22:00:00Z"), "summer time's 23-hour day")
+        val today = EventTime(at("2026-12-13T23:00:00Z"), at("2026-12-13T23:00:00Z"), null, allDay = true)
+        assertFalse(today.overAt(now, zurich), "its day is not over")
+        assertTrue(today.startedAt(now, zurich))
+        assertTrue(EventTime(at("2026-12-12T23:00:00Z"), null, null, allDay = true).overAt(now, zurich), "yesterday")
+        assertFalse(EventTime(at("2026-12-14T23:00:00Z"), null, null, allDay = true).startedAt(now, zurich), "tomorrow")
+    }
+
+    @Test
+    fun anEndNotAfterItsStartIsNoEnd() {
+        val now = at("2026-12-14T09:00:00Z")
+        assertTrue(EventTime(at("2026-12-14T10:00:00Z"), at("2026-12-14T10:00:00Z"), null).upcomingAt(now))
+        assertFalse(EventTime(at("2026-12-14T08:00:00Z"), at("2026-12-14T08:00:00Z"), null).upcomingAt(now))
+        assertTrue(EventTime(at("2026-12-14T08:00:00Z"), at("2026-12-14T07:00:00Z"), null).overAt(now, zurich))
+    }
 }

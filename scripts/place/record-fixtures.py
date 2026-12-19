@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Records the place page fixtures the mapper tests read: Pinakes cards (by-uri, and several in one
-lookup as the names round of Bookmarks, Tags and Collections asks them; one made on demand for a
-link Pinakes did not know, as the place page asks for it), the lists holding
+"""Records the place page fixtures the mapper tests read: Pinakes cards (by-uri, an event's among
+them, and several in one lookup as the names round of Bookmarks, Tags and Collections asks them;
+one made on demand for a link Pinakes did not know, as the place page asks for it), the lists holding
 a place, the places in a map area, and Nexus' views of the same places (by_ids, replies, embeds,
 users, collection posts), asked as the app asks for them.
 
@@ -25,6 +25,7 @@ HENRICI = "https://www.openstreetmap.org/node/633601362"
 UNKNOWN = "https://www.openstreetmap.org/node/1"  # a link Pinakes does not know: no card in a lookup
 CAFE_8 = "https://www.openstreetmap.org/node/10297992469"  # a café nobody on Pubky referenced: resolved on demand
 GONE = "https://www.openstreetmap.org/node/3815076017"  # an element that no longer exists: resolved as missing
+MEETUP_EVENT = "https://www.meetup.com/bitcoin-meetup-switzerland/events/frxnbvykccbjb/"  # an event: start, end, zone, venue
 BBOX = "8.52,47.36,8.56,47.38"  # Zürich's old town
 
 
@@ -58,6 +59,7 @@ def main() -> None:
     save(out, "pinakes-card-kunsthaus.json", kunsthaus)
     save(out, "pinakes-card-schober.json", schober)
     save(out, "pinakes-card-grossmuenster-wikidata.json", by_uri(GROSSMUENSTER_WIKIDATA))
+    save(out, "pinakes-card-meetup-event.json", by_uri(MEETUP_EVENT))
 
     lookup = [KUNSTHAUS, UNKNOWN, SCHOBER, HAUPTBAHNHOF, HENRICI]
     save(out, "pinakes-lookup-zurich.json", request(f"{pinakes}/v1/resources/lookup", {"uris": lookup}))

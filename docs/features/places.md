@@ -98,6 +98,13 @@ With Android's animations removed the sheet stands at each stop on the frame aft
    loads (Details waits for it), the line under the actions shows the coordinates of a place with
    no address yet (unless its name is them); once the card is in, or has failed, they move to
    Details and the card's address, if it has one, takes their place.
+   An event's line says when it is in place of what it is, as its row in
+   [search](search.md#events) does: "Today, 19:00–22:00 · 850 m", in the zone its card names (else
+   the place's own clock, else the phone's). It is green while the event is under way and red once
+   it is over ("Ended"), cancelled ("Cancelled · Wed 6 Jan, 19:00–22:00", just "Cancelled" once its
+   time has begun) or postponed ("Postponed", with no time: the card's is the old one). One moved online says "Online · …"; an
+   all-day event says only its days ("Sat 19 Dec – Sun 20 Dec"). Its venue as its card names it
+   ("Löwenstrasse 64", "Hallenstadion") stands where an address goes.
 2. The actions (see below), then the address (else its district and town, and for a link the app
    it came from; a long press copies the address), the offline note, and "Directions to other
    places start here." while the place is the chosen start.

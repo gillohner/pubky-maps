@@ -3,6 +3,7 @@ package to.pubky.maps.search
 import io.ktor.http.URLBuilder
 import io.ktor.http.appendPathSegments
 import kotlinx.datetime.DatePeriod
+import kotlinx.datetime.LocalDate
 import kotlinx.datetime.LocalDateTime
 import kotlinx.datetime.TimeZone
 import kotlinx.datetime.plus
@@ -11,20 +12,54 @@ import to.pubky.maps.place.GeoBox
 import to.pubky.maps.place.clock
 import to.pubky.maps.place.formatCoordinate
 import kotlin.time.Duration.Companion.days
+import kotlin.time.Duration.Companion.hours
 import kotlin.time.Instant
 
 /**
  * When an event Pinakes knows takes place: its [start] and, when its page says, its [end]; and the
  * service it is listed on ([site]: "Meetup", "Luma"), which is where its page and its tickets are.
+ * An [allDay] event (only a card read says so) has days, not times: it starts at its first day's
+ * midnight and ends at the midnight after its last ([allDayDays]).
  */
 data class EventTime(
     val start: Instant,
     val end: Instant?,
     val site: String?,
+    val allDay: Boolean = false,
 ) {
-    /** Not over at [now]: it ends later, or it has no end and starts later. */
-    fun upcomingAt(now: Instant): Boolean = (end ?: start) > now
+    /**
+     * Not over at [now]: it ends later, or it has no end (or one not after its start) and starts later.
+     * Search's cards are never [allDay]; the page tells an all-day one by its days ([overAt]).
+     */
+    fun upcomingAt(now: Instant): Boolean = (end?.takeIf { it > start } ?: start) > now
+
+    /** Over at [now] in [zone]: past its end, or for an all-day one, past its last day. */
+    fun overAt(
+        now: Instant,
+        zone: TimeZone,
+    ): Boolean = if (allDay) now.toLocalDateTime(zone).date > allDayDays(zone).endInclusive else !upcomingAt(now)
+
+    /** Begun at [now] in [zone]: past its start, or for an all-day one, on or past its first day. */
+    fun startedAt(
+        now: Instant,
+        zone: TimeZone,
+    ): Boolean = if (allDay) now.toLocalDateTime(zone).date >= allDayDays(zone).start else start <= now
+
+    /**
+     * The first and last day of an all-day event in [zone]. Its start is that day's midnight and its
+     * end the midnight after its last day, written in the event's zone or in UTC (a date alone, as
+     * `2026-12-19T00:00:00Z`): each is read as the day of the midnight nearest to it, which is right
+     * for both within 12 hours of UTC and needs no day length (a day of summer time's change has 23 or
+     * 25 hours). With no end, or one not after its start, it is one day.
+     */
+    fun allDayDays(zone: TimeZone): ClosedRange<LocalDate> {
+        val first = (start + HALF_DAY).toLocalDateTime(zone).date
+        val last = end?.takeIf { it > start }?.let { (it - HALF_DAY).toLocalDateTime(zone).date }
+        return first..(last?.takeIf { it >= first } ?: first)
+    }
 }
+
+private val HALF_DAY = 12.hours
 
 /**
  * True when [text] as a whole asks for events ("events", "Event", accents, case and spaces around it
@@ -72,18 +107,20 @@ fun pinakesEventsUrl(
         }.buildString()
 
 /**
- * When [event] is, as its row says it in [zone] (the place's own clock): "Today, 19:00–22:00",
+ * When [event] is, as its row and its page say it in [zone] (the place's own clock): "Today, 19:00–22:00",
  * "Tomorrow, 19:00", "Wed 6 Jan, 19:00–22:00", the year added when it is 300 days or more away
  * ("Wed 6 Jan 2027, 19:00"); one within its day ends with its end time, as does one ending before 06:00 the next day
  * ("Today, 22:00–02:00"), any other ends with its last day ("Sat 19 Dec, 10:00 – Sun 20 Dec"); one
  * that has begun says until when: its time within a day, else its day ("Now, until 22:00", "Now,
- * until Sun 20 Dec"); one over says "Ended" (the list stays open past its end).
+ * until Sun 20 Dec"); one over says "Ended" (the list stays open past its end). An all-day event says
+ * only its days ([allDayText]).
  */
 fun eventTimeText(
     event: EventTime,
     now: Instant,
     zone: TimeZone,
 ): String {
+    if (event.allDay) return allDayText(event, now, zone)
     val today = now.toLocalDateTime(zone).date
     val start = event.start.toLocalDateTime(zone)
     val endsAt = event.end?.takeIf { it > event.start }
@@ -111,6 +148,39 @@ fun eventTimeText(
     }
 }
 
+/**
+ * When an all-day [event] is, by its days alone ([EventTime.allDayDays]): "Today", "Tomorrow", "Sat 19
+ * Dec", "Sat 19 Dec – Sun 20 Dec"; under way, "Today" on its last day, else "Now, until Sun 20 Dec";
+ * "Ended" once its last day is over.
+ */
+private fun allDayText(
+    event: EventTime,
+    now: Instant,
+    zone: TimeZone,
+): String {
+    val today = now.toLocalDateTime(zone).date
+    val days = event.allDayDays(zone)
+    if (today > days.endInclusive) return "Ended"
+    if (today >= days.start) {
+        return if (days.endInclusive ==
+            today
+        ) {
+            "Today"
+        } else {
+            "Now, until ${dayText(days.endInclusive, today, withYear = false).lowercaseDayWord()}"
+        }
+    }
+    val far = event.start - now >= FAR_AHEAD
+    val begins = dayText(days.start, today, withYear = far)
+    return if (days.endInclusive ==
+        days.start
+    ) {
+        begins
+    } else {
+        "$begins – ${dayText(days.endInclusive, today, withYear = far).lowercaseDayWord()}"
+    }
+}
+
 /** An event that ends the next day before this hour is an evening that ran late, not two days. */
 private const val NIGHT_ENDS = 6
 
@@ -124,10 +194,16 @@ private fun timeOf(at: LocalDateTime) = clock(at.hour * 60 + at.minute)
 
 private fun dayText(
     at: LocalDateTime,
-    today: kotlinx.datetime.LocalDate,
+    today: LocalDate,
+    withYear: Boolean,
+): String = dayText(at.date, today, withYear)
+
+private fun dayText(
+    date: LocalDate,
+    today: LocalDate,
     withYear: Boolean,
 ): String =
-    when (at.date) {
+    when (date) {
         today -> {
             "Today"
         }
@@ -137,8 +213,8 @@ private fun dayText(
         }
 
         else -> {
-            val day = "${WEEKDAYS_SHORT[at.date.dayOfWeek.ordinal]} ${at.date.day} ${MONTHS_SHORT[at.date.month.ordinal]}"
-            if (withYear) "$day ${at.date.year}" else day
+            val day = "${WEEKDAYS_SHORT[date.dayOfWeek.ordinal]} ${date.day} ${MONTHS_SHORT[date.month.ordinal]}"
+            if (withYear) "$day ${date.year}" else day
         }
     }
 

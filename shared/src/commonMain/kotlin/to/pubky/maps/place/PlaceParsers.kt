@@ -1,5 +1,6 @@
 package to.pubky.maps.place
 
+import kotlinx.datetime.TimeZone
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.builtins.ListSerializer
@@ -13,6 +14,8 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import to.pubky.maps.search.SearchJson
 import to.pubky.maps.search.geoPointOrNull
+import to.pubky.maps.search.isEventType
+import kotlin.time.Instant
 
 // Readers of the Pinakes and Nexus answers the place page uses. Unknown fields are ignored: both
 // APIs grow. Each was checked against the live development instances (fixtures in
@@ -92,6 +95,28 @@ private fun PinakesCardRead.info(): PlaceCardInfo {
         collections = card.collections,
         facts = card.facts?.textValues().orEmpty(),
         typePath = card.typePath,
+        event = card.event(),
+    )
+}
+
+/** The card's [CardEvent]: only an event's, and only with a start Pinakes could read (RFC 3339). */
+private fun PinakesCardRead.event(): CardEvent? {
+    if (!isEventType(type, typePath)) return null
+    val start = start?.let(Instant::parseOrNull) ?: return null
+    return CardEvent(
+        startMillis = start.toEpochMilliseconds(),
+        endMillis = end?.let(Instant::parseOrNull)?.toEpochMilliseconds(),
+        allDay = allDay == true,
+        // A zone the phone does not know is left out: the place's own clock tells the times then.
+        zone = tz?.takeIf { zone -> runCatching { TimeZone.of(zone) }.isSuccess },
+        status =
+            when (eventStatus) {
+                "cancelled" -> EventStatus.Cancelled
+                "postponed" -> EventStatus.Postponed
+                "moved_online" -> EventStatus.MovedOnline
+                else -> EventStatus.Scheduled
+            },
+        venue = venue?.name?.trim()?.ifEmpty { null },
     )
 }
 
@@ -312,6 +337,20 @@ private data class PinakesCardRead(
     val facts: Map<String, JsonElement>? = null,
     /** `ok`, `pending`, `missing`, `unreachable` or `error`: how far Pinakes got reading the link. */
     val status: String? = null,
+    /** An event's start and end (RFC 3339), null on other cards. */
+    val start: String? = null,
+    val end: String? = null,
+    @SerialName("all_day") val allDay: Boolean? = null,
+    /** The IANA zone an event's page tells its times in. */
+    val tz: String? = null,
+    /** `scheduled`, `cancelled`, `postponed`, `rescheduled` or `moved_online`. */
+    @SerialName("event_status") val eventStatus: String? = null,
+    val venue: PinakesVenue? = null,
+)
+
+@Serializable
+private data class PinakesVenue(
+    val name: String? = null,
 )
 
 @Serializable

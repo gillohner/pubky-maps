@@ -237,7 +237,9 @@ fun PlaceHeader(
 /**
  * The one line under the name: what the place is, how far it is, and whether it is open now, in the
  * theme's green when open and its error red when closed. While the card of an OpenStreetMap place
- * loads, a grey bar holds the hours' place, so the line does not grow when they come.
+ * loads, a grey bar holds the hours' place, so the line does not grow when they come. An event's
+ * line says when it is in place of what it is ([eventLine]), as its search row does: green while
+ * under way, red once over, cancelled or put off.
  */
 @Composable
 private fun PlaceLine(
@@ -245,6 +247,10 @@ private fun PlaceLine(
     context: PlacePageContext,
     modifier: Modifier = Modifier,
 ) {
+    page.card?.event?.let { event ->
+        EventPlaceLine(page, event, context, modifier)
+        return
+    }
     val facts = listOfNotNull(page.categoryText(), context.distance).joinToString(" · ")
     val hours =
         page.osm
@@ -269,6 +275,30 @@ private fun PlaceLine(
         if (text.isNotEmpty()) Text(text, style = style, modifier = Modifier.weight(1f, fill = false))
         if (loading) HoursLineLoading(Modifier.padding(start = if (text.isNotEmpty()) Space.sm else 0.dp))
     }
+}
+
+/** [PlaceLine] of an event: "Tomorrow, 19:00–22:00 · 850 m", its time in the event's own zone. */
+@Composable
+private fun EventPlaceLine(
+    page: PlacePageState,
+    event: CardEvent,
+    context: PlacePageContext,
+    modifier: Modifier = Modifier,
+) {
+    val zone = event.zoneOf(page.place.point ?: page.card?.point, context.timeZone)
+    val line = eventLine(event, Instant.fromEpochMilliseconds(context.nowMillis), zone)
+    val color =
+        when (line.tone) {
+            EventTone.Now -> successColor
+            EventTone.Off -> MaterialTheme.colorScheme.error
+            EventTone.Plain -> Color.Unspecified
+        }
+    val text =
+        buildAnnotatedString {
+            withStyle(SpanStyle(color = color)) { append(line.text) }
+            context.distance?.let { append(" · $it") }
+        }
+    Text(text, style = MaterialTheme.typography.bodyMedium, modifier = modifier)
 }
 
 /**

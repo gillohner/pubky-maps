@@ -66,6 +66,8 @@ data class PlaceCardInfo(
     val facts: Map<String, String>,
     /** The schema.org types from `Thing` down to [type], e.g. `Thing, Place, CivicStructure, Museum`. */
     val typePath: List<String> = emptyList(),
+    /** When and where it takes place, for the card of an event whose start Pinakes read; null for any other card. */
+    val event: CardEvent? = null,
 ) {
     val point: GeoPoint? get() = if (lat != null && lon != null) geoPointOrNull(lat, lon) else null
 
@@ -77,6 +79,36 @@ data class PlaceCardInfo(
 
     /** The credit for [field] (`image`, `description`), when Pinakes took it from another source. */
     fun credit(field: String): PlaceCredit? = credits.firstOrNull { it.field == field }
+}
+
+/** When an event takes place, where, and whether it still does, as its Pinakes card read says. */
+@Serializable
+data class CardEvent(
+    /** Its start, epoch milliseconds. */
+    val startMillis: Long,
+    /** Its end, epoch milliseconds; null when its page gives none. */
+    val endMillis: Long? = null,
+    /** It has days, not times: it starts at its first day's midnight and ends at the midnight after its last. */
+    val allDay: Boolean = false,
+    /** The zone its page tells its times in (`Europe/Zurich`); null when it names none. */
+    val zone: String? = null,
+    val status: EventStatus = EventStatus.Scheduled,
+    /** Where it is held, as its page names it ("Hallenstadion", "Löwenstrasse 64"). */
+    val venue: String? = null,
+)
+
+/**
+ * How an event stands, from Pinakes' `event_status` (schema.org's EventStatusType). A rescheduled one
+ * is [Scheduled]: its card's times are the new ones.
+ */
+@Serializable
+enum class EventStatus {
+    Scheduled,
+    Cancelled,
+
+    /** Put off to a date not known yet: its card's times are the old ones. */
+    Postponed,
+    MovedOnline,
 }
 
 /** One label people put on the place, with who did. */

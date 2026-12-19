@@ -3,10 +3,15 @@ package to.pubky.maps.place
 import kotlinx.datetime.DatePeriod
 import kotlinx.datetime.LocalDate
 import kotlinx.datetime.LocalDateTime
+import kotlinx.datetime.TimeZone
 import kotlinx.datetime.plus
+import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.links.LinkProvider
+import to.pubky.maps.search.EventTime
 import to.pubky.maps.search.categoryOf
+import to.pubky.maps.search.eventTimeText
 import to.pubky.maps.search.schemaTypeLabel
+import kotlin.time.Instant
 
 // What the place page says, as plain functions of its state, so the wording is tested without
 // Compose. Times are in the phone's time zone and the 24-hour clock, as OpenStreetMap writes hours.
@@ -26,10 +31,74 @@ fun PlacePageState.categoryText(): String? {
 val PlacePageState.title: String get() = card?.name ?: place.title
 
 /**
- * The address line: the opener's (Photon's is the most complete), else the card's, else the
- * district and town the offline map gave the place (with its search result, else for its point).
+ * The address line: the opener's (Photon's is the most complete), else the card's, else an event's
+ * venue as its page names it, else the district and town the offline map gave the place (with its
+ * search result, else for its point).
  */
-val PlacePageState.address: String? get() = streetAddress ?: place.locality ?: locality
+val PlacePageState.address: String? get() = streetAddress ?: card?.event?.venue ?: place.locality ?: locality
+
+/** How the header line tells an event's time: as an open place's hours, a closed one's, or plainly. */
+enum class EventTone {
+    /** Under way. */
+    Now,
+
+    /** Over, cancelled or put off: it will not take place as its time says. */
+    Off,
+    Plain,
+}
+
+/** The part of the header line that says when an event is ([eventLine]). */
+data class EventLine(
+    val text: String,
+    val tone: EventTone,
+)
+
+/**
+ * When the page's event is and whether it still takes place, in [zone]: its time as its search row
+ * says it ([eventTimeText]: "Tomorrow, 19:00–22:00", "Now, until 22:00", "Ended"); "Cancelled · Wed 6
+ * Jan, 19:00–22:00" (just "Cancelled" once its time has begun), "Postponed" (its times are the old
+ * ones, so none is shown), "Online · Tomorrow, 19:00" for one moved online.
+ */
+fun eventLine(
+    event: CardEvent,
+    now: Instant,
+    zone: TimeZone,
+): EventLine {
+    val time =
+        EventTime(
+            start = Instant.fromEpochMilliseconds(event.startMillis),
+            end = event.endMillis?.let(Instant::fromEpochMilliseconds),
+            site = null,
+            allDay = event.allDay,
+        )
+    val text = eventTimeText(time, now, zone)
+    val over = time.overAt(now, zone)
+    val tone =
+        when {
+            over -> EventTone.Off
+            time.startedAt(now, zone) -> EventTone.Now
+            else -> EventTone.Plain
+        }
+    return when (event.status) {
+        // Under way or over, its time is no use: "Cancelled · Now, until 22:00" would say it is on.
+        EventStatus.Cancelled -> EventLine(if (tone == EventTone.Plain) "Cancelled · $text" else "Cancelled", EventTone.Off)
+
+        EventStatus.Postponed -> EventLine("Postponed", EventTone.Off)
+
+        EventStatus.MovedOnline -> EventLine(if (over) text else "Online · $text", tone)
+
+        EventStatus.Scheduled -> EventLine(text, tone)
+    }
+}
+
+/**
+ * The zone the page's event tells its times in: its card's, else the place's own clock
+ * ([placeTimeZone]), else [phoneZone].
+ */
+fun CardEvent.zoneOf(
+    point: GeoPoint?,
+    phoneZone: TimeZone,
+): TimeZone = zone?.let { runCatching { TimeZone.of(it) }.getOrNull() } ?: point?.let(::placeTimeZone) ?: phoneZone
 
 /** The postal address alone, which a long press on the line copies: not the district and town. */
 val PlacePageState.streetAddress: String? get() = place.address ?: card?.address
