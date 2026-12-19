@@ -279,4 +279,30 @@ class TileLayersTest {
         assertEquals(false, bitcoinNeedsList(offline.copy(usable = true), needsConnection = true))
         assertEquals(false, bitcoinNeedsList(offline.copy(details = emptySet()), needsConnection = true))
     }
+
+    @Test
+    fun wheelchairAccessIsAskedForTheViewNotAsTilesAndNeedsAConnection() {
+        // Its list is Overpass, never a tile address the tile layers would ask.
+        assertEquals(false, Service.Overpass in TILE_LAYER_SERVICES)
+        val online = MapLayerChoice(MapType.Default, setOf(MapDetail.Wheelchair), usable = true)
+        assertEquals(listOf(MapDetail.Wheelchair), online.shownDetails)
+        assertEquals(emptySet(), online.tileServices())
+        // Offline mode or no connection: kept chosen, not drawn.
+        assertEquals(emptyList(), online.copy(usable = false).shownDetails)
+        // The button counts it unless no server answered for the view.
+        assertEquals(emptySet(), notDrawnLists(online, emptyMap(), streetPhotosDrawn = false))
+        assertEquals("Wheelchair access on", online.changedFromDefault)
+        val failed = notDrawnLists(online, emptyMap(), streetPhotosDrawn = false, wheelchairUnreachable = true)
+        assertEquals(setOf(Service.Overpass), failed)
+        assertEquals(null, online.copy(notDrawn = failed).changedFromDefault)
+        assertEquals(
+            "Can't reach the wheelchair access layer",
+            cantReachLine(
+                unreachableLayers(online, streetPhotosUnreachable = false, tileStates = emptyMap(), wheelchairUnreachable = true),
+            ),
+        )
+        assertEquals(emptyList(), unreachableLayers(online, streetPhotosUnreachable = false, tileStates = emptyMap()))
+        // Switched off, a failure it had is not named.
+        assertEquals(emptySet(), notDrawnLists(online.copy(details = emptySet()), emptyMap(), false, wheelchairUnreachable = true))
+    }
 }

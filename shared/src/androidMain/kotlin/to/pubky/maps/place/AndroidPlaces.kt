@@ -52,7 +52,7 @@ class TypedPostsInputs(
  * servers of the list, which also draw where they have photos on the map when the user turns that
  * layer on, and a public transport stop's page its next departures from the timetable servers of the
  * list, and the Bitcoin layer BTC Map's places from the servers of its list, kept in the no-backup
- * folder. Create it once per process.
+ * folder, and the wheelchair access layer the places in view from the Overpass list. Create it once per process.
  */
 fun androidPlaceServices(
     context: Context,
@@ -92,6 +92,7 @@ fun androidPlaceServices(
     val driver = AndroidSqliteDriver(PlaceCacheDatabase.Schema, context, File(context.noBackupFilesDir, "place-cache.db").path)
     // State lives on the main thread; requests run on Ktor's own threads, the cache on IO.
     val main = CoroutineScope(scope.coroutineContext + Dispatchers.Main.immediate)
+    val wheelchair = WheelchairLayer(OverpassWheelchair(client), main, health)
     return PlaceServices(
         pages =
             PlacePageController(
@@ -101,7 +102,8 @@ fun androidPlaceServices(
                 kept = offline,
                 viewer = viewer,
                 localities = localities,
-                details = details,
+                // A place the wheelchair access layer drew says its access when its card has no OSM details.
+                details = { osm -> details.detailsOf(osm) ?: wheelchair.detailsOf(osm) },
             ),
         layer = MapPlacesLayer(data, main, health = health, offline = offline),
         data = data,
@@ -129,6 +131,7 @@ fun androidPlaceServices(
         tileLayers = TileLayers(HttpTileProbe(client), main, health),
         departures = DeparturesController(HttpTransportApi(client, servers = { servers(Service.Departures) }), main, health),
         bitcoin = BitcoinLayer(HttpBtcMap(client), FileBitcoinPlaces(File(context.noBackupFilesDir, "bitcoin-places.json")), main, health),
+        wheelchair = wheelchair,
         typed = typed?.let { androidTypedServices(context, main, it.core, it.account, it.deleted, settings, client) },
     )
 }

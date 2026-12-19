@@ -212,7 +212,9 @@ class MapLayersTest {
         openLayers()
         detail("Pubky places").assertIsOn()
         detail("Bookmarks").assertIsOn()
-        for (name in listOf("Street view", "Transit", "Cycling", "Hiking", "Bitcoin", "Outdoor essentials")) detail(name).assertIsOff()
+        for (name in listOf("Street view", "Transit", "Cycling", "Hiking", "Bitcoin", "Outdoor essentials", "Wheelchair access")) {
+            detail(name).assertIsOff()
+        }
         detail("Hiking").performClick()
         detail("Hiking").assertIsOn()
         detail("Pubky places").performClick()
@@ -273,7 +275,8 @@ class MapLayersTest {
         mapType("Satellite").assertIsNotEnabled().assert(stateIs("Not selected, needs a connection"))
         mapType("Default").assertIsEnabled()
         detail("Hiking").assertIsNotEnabled().assert(stateIs("On, needs a connection"))
-        for (name in listOf("Street view", "Transit", "Cycling")) {
+        // Wheelchair access asks Overpass for the places in view.
+        for (name in listOf("Street view", "Transit", "Cycling", "Wheelchair access")) {
             detail(name).assertIsNotEnabled().assert(stateIs("Off, needs a connection"))
         }
         // What the phone holds stays: the Pubky places of the regions, the bookmarks.

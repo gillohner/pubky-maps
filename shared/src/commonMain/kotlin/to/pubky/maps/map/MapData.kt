@@ -37,6 +37,18 @@ data class MapDataUi(
 }
 
 /**
+ * The credits of the map as drawn: the map style's ([style]) and those of the layers over it ([layers]),
+ * each once, as most layers draw OpenStreetMap data and credit it as the style does. The wheelchair
+ * badges ([wheelchair]) are OpenStreetMap data from an Overpass server, whose entries credit no one, so
+ * they bring OpenStreetMap's credit, also over a style that does not carry it.
+ */
+internal fun mapCreditsOf(
+    style: List<AttributionLink>,
+    layers: List<AttributionLink>,
+    wheelchair: Boolean,
+): List<AttributionLink> = (style + layers + listOfNotNull(ServerDefaults.openStreetMap.takeIf { wheelchair })).distinctBy { it.url }
+
+/**
  * The words on the map's credits chip: the copyright credits of the map style ("© OpenMapTiles
  * © OpenStreetMap" on the default style, "contributors" left for the Map data panel), or every
  * credit when none is a copyright line (a style the user added with a plain credit).

@@ -40,7 +40,8 @@ enum class MapDetail(
     /** On until the user turns it off; the others are off until turned on. */
     val onByDefault: Boolean,
     /**
-     * The server list it is drawn from (its tiles, or for [Bitcoin] the places kept on the phone); null
+     * The server list it is drawn from (its tiles, for [Bitcoin] the places kept on the phone, for
+     * [Wheelchair] the places in view); null
      * for what the phone already holds or another list fetches.
      */
     val service: Service?,
@@ -70,6 +71,9 @@ enum class MapDetail(
 
     /** Drinking water, toilets, shelters and picnic sites, from the base map's own tiles (no server of its own). */
     Outdoor("outdoor", "Outdoor essentials", onByDefault = false, service = null, needsConnection = false),
+
+    /** How wheelchair users get into the places in view, from OpenStreetMap's `wheelchair` through Overpass. */
+    Wheelchair("wheelchair", "Wheelchair access", onByDefault = false, service = Service.Overpass, needsConnection = true),
     ;
 
     companion object {
