@@ -651,6 +651,7 @@ private fun AppNavigation(
                 onOpenNotesWaiting = { navController.open(NotesWaitingDestination) },
                 onOpenExperimental = { navController.open(ExperimentalDestination) },
                 onZoomButtonsChange = { on -> update { it.copy(zoomButtons = on) } },
+                onUpdateSettings = update,
             )
         }
         composable<ExperimentalDestination> {

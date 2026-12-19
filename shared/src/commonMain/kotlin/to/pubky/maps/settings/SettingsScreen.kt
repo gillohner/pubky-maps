@@ -2,20 +2,30 @@ package to.pubky.maps.settings
 
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.SnackbarDuration
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.clearAndSetSemantics
+import kotlinx.coroutines.launch
 import to.pubky.maps.AppInfo
 import to.pubky.maps.account.AccountSettingsRow
 import to.pubky.maps.account.AccountState
@@ -49,7 +59,9 @@ private const val LICENCE_URL = "$SOURCE_URL/blob/main/LICENSE"
  * data, which opens the map's own Map data sheet); Privacy (What is stored online, "Clear search
  * history" where search keeps one ([recentSearchCount] not null) and the notes to OpenStreetMap
  * waiting on the phone while some do ([notesWaiting], their line, not null)); Servers (Server lists,
- * Experimental); About, with the update rows in builds that update themselves ([updates] not null).
+ * Experimental); About, with the update rows in builds that update themselves ([updates] not null)
+ * and, last, Reset settings where settings can be changed ([onUpdateSettings] not null): it asks
+ * first, listing what goes back to its default, then puts every setting back and offers Undo.
  * An update ready to install also shows as a card above every group, with Install
  * ([onInstallUpdate]). Every row is a [ListRow]: its end says whether a tap opens a page, a link,
  * flips a switch or (nothing) opens a dialog or only informs.
@@ -78,9 +90,24 @@ fun SettingsScreen(
     onOpenNotesWaiting: () -> Unit = {},
     onOpenExperimental: () -> Unit = {},
     onZoomButtonsChange: (Boolean) -> Unit = {},
+    onUpdateSettings: (((AppSettings) -> AppSettings) -> Unit)? = null,
 ) {
     val openLink = rememberSafeLinkOpener()
     var confirmClear by remember { mutableStateOf(false) }
+    var confirmReset by rememberSaveable { mutableStateOf(false) }
+    val snackbars = remember { SnackbarHostState() }
+    val scope = rememberCoroutineScope()
+    val autoCheckOff = updates?.autoCheck == false
+    val toReset = settingsToReset(settings, autoCheckOff)
+    var resetDone by remember { mutableStateOf<ResetDone?>(null) }
+    // A change after the reset ends the Undo offer: Undo would silently take that change back too.
+    LaunchedEffect(settings, resetDone) {
+        val done = resetDone ?: return@LaunchedEffect
+        if (settings != done.before && settings != done.after) {
+            resetDone = null
+            snackbars.currentSnackbarData?.dismiss()
+        }
+    }
     var choosingTheme by rememberSaveable { mutableStateOf(false) }
     var showingMapData by rememberSaveable { mutableStateOf(false) }
     val withSynonym = Service.listed.count { service -> settings.servers[service].any { SynonymHosts.isSynonymServer(it.url) } }
@@ -91,7 +118,7 @@ fun SettingsScreen(
         // Under the sheet the page is out of TalkBack's reach, as the map is under its sheets.
         val under = if (showingMapData) Modifier.clearAndSetSemantics { } else Modifier
         Box(under) {
-            SettingsPage(title = "Settings", onBack = onBack) {
+            SettingsPage(title = "Settings", onBack = onBack, snackbarHost = { SnackbarHost(snackbars) }) {
                 // First, as Android's own Settings shows a waiting system update: one tap installs it.
                 updates?.readyToInstall?.let { update ->
                     item {
@@ -207,6 +234,22 @@ fun SettingsScreen(
                     )
                 }
                 item { LinkRow("Open-source licences", "The libraries in this app", onOpenLicences, AppIcons.LibraryBooks) }
+                if (onUpdateSettings != null) {
+                    // Last, as OsmAnd ends a profile's settings with its reset and Android's own Settings
+                    // keeps its resets under System, beside About phone: rarely needed, never passed on
+                    // the way to another row. In About, as Settings has no group of one row.
+                    item {
+                        ListRow(
+                            title = "Reset settings",
+                            summary = resetSummary(toReset.size),
+                            end = RowEnd.None,
+                            icon = AppIcons.RestartAlt,
+                            // With nothing to put back, the row only says so, as Clear search history.
+                            onClick = if (toReset.isNotEmpty()) ({ confirmReset = true }) else null,
+                            onClickLabel = "Reset",
+                        )
+                    }
+                }
             }
         }
         MapDataPanel(
@@ -223,6 +266,30 @@ fun SettingsScreen(
                 onThemeChange(choice)
             },
             onDismiss = { choosingTheme = false },
+        )
+    }
+    if (confirmReset && onUpdateSettings != null) {
+        ResetSettingsDialog(
+            toReset = toReset,
+            onReset = {
+                confirmReset = false
+                resetDone = null
+                // The stored settings, as the change gets them, not this screen's copy: while the file
+                // cannot be read the screen shows a stand-in, which Undo must never write.
+                onUpdateSettings { stored -> stored.resetToDefaults().also { resetDone = ResetDone(stored, it) } }
+                if (autoCheckOff) onAutoCheckUpdatesChange(true)
+                scope.launch {
+                    snackbars.currentSnackbarData?.dismiss()
+                    // Long: 10 s to see what changed and take it back.
+                    val undo = snackbars.showSnackbar(SETTINGS_RESET, actionLabel = "Undo", duration = SnackbarDuration.Long)
+                    val done = resetDone
+                    if (undo == SnackbarResult.ActionPerformed && done != null) {
+                        onUpdateSettings { done.before }
+                        if (autoCheckOff) onAutoCheckUpdatesChange(false)
+                    }
+                }
+            },
+            onDismiss = { confirmReset = false },
         )
     }
     if (confirmClear) {
@@ -285,3 +352,40 @@ private fun ThemeChoiceDialog(
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
     )
 }
+
+/**
+ * Asks before Reset settings: what goes back to its default ([toReset]), one line each, then what a
+ * reset leaves as it is. Scrolls at a large font, where the list is taller than the dialog.
+ */
+@Composable
+private fun ResetSettingsDialog(
+    toReset: List<String>,
+    onReset: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Reset settings?") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                Text("These go back to their defaults:")
+                for (line in toReset) {
+                    // A wrapped line starts under its text, not under the bullet; TalkBack reads the text alone.
+                    Row(Modifier.padding(start = Space.sm, top = Space.xs)) {
+                        Text("•", modifier = Modifier.clearAndSetSemantics { })
+                        Text(line, modifier = Modifier.padding(start = Space.sm))
+                    }
+                }
+                Text(RESET_KEEPS, modifier = Modifier.padding(top = Space.md))
+            }
+        },
+        confirmButton = { TextButton(onClick = onReset) { Text("Reset") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+    )
+}
+
+/** The stored settings a reset found ([before]) and put in their place ([after]), for Undo. */
+private class ResetDone(
+    val before: AppSettings,
+    val after: AppSettings,
+)
