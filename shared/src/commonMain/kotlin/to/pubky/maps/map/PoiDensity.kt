@@ -1,5 +1,6 @@
 package to.pubky.maps.map
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
@@ -52,6 +53,57 @@ data class PoiLayerEdit(
     val layout: Map<String, JsonElement>,
     val paint: Map<String, JsonElement> = emptyMap(),
 )
+
+/** How many tries a layer's edit gets on one style before it is left as it is ([PoiEditsOfStyle]). */
+internal const val POI_EDIT_TRIES = 3
+
+/**
+ * The edits of one style in place ([poiDensityEdits], [shortbreadPoiEdits]), planned from its
+ * layers as the first [make] read them and kept for the later ones. A try that fails between a
+ * layer's writes leaves its filter edited and its zoom, layout or paint not, and a plan read again
+ * from that layer would leave it so (an edited filter counts as done); a later [make] writes again
+ * every edit not yet written whole. A layer whose writes fail [POI_EDIT_TRIES] times is left as it
+ * is: each try writes its filter, which redraws the map and brings the next rest, so a write the map
+ * always refuses would otherwise be tried on every frame.
+ */
+internal class PoiEditsOfStyle {
+    private var planned: List<PoiLayerEdit>? = null
+    private val made = mutableSetOf<String>()
+    private val failed = mutableMapOf<String, Int>()
+
+    /**
+     * Writes ([write]) the edits not yet written whole to the style's [layers] (by id; one the
+     * style no longer has is left out). The plan is read ([spec] of each layer) on the first call
+     * that reads every layer; a failing [spec] throws and the next call reads the plan again. A
+     * failing [write] throws, and the next call goes on from that edit (or, after its last try,
+     * the one after it).
+     */
+    suspend fun <L> make(
+        layers: Map<String, L>,
+        spec: suspend (L) -> PoiLayerSpec,
+        write: suspend (L, PoiLayerEdit) -> Unit,
+    ) {
+        val edits =
+            planned ?: layers.values.map { spec(it) }.let { specs ->
+                (poiDensityEdits(specs) + shortbreadPoiEdits(specs)).also { planned = it }
+            }
+        for (edit in edits) {
+            if (edit.id in made) continue
+            val layer = layers[edit.id] ?: continue
+            try {
+                write(layer, edit)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                val tries = (failed[edit.id] ?: 0) + 1
+                failed[edit.id] = tries
+                if (tries >= POI_EDIT_TRIES) made += edit.id
+                throw e
+            }
+            made += edit.id
+        }
+    }
+}
 
 /**
  * The edits that draw the base map's ranked points of interest from lower zooms, by zoom bands
