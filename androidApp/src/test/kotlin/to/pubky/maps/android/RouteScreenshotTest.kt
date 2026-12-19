@@ -2,6 +2,9 @@ package to.pubky.maps.android
 
 import android.content.res.Configuration
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.unit.LayoutDirection
 import com.github.takahirom.roborazzi.ExperimentalRoborazziApi
 import com.github.takahirom.roborazzi.RoborazziComposeOptions
 import com.github.takahirom.roborazzi.captureRoboImage
@@ -50,10 +53,11 @@ class RouteScreenshotTest {
         device: Device,
         dark: Boolean,
         largeFont: Boolean = false,
+        rtl: Boolean = false,
         content: @Composable () -> Unit,
     ) {
         val theme = if (dark) "dark" else "light"
-        val variant = if (largeFont) "-large-font" else ""
+        val variant = (if (largeFont) "-large-font" else "") + (if (rtl) "-rtl" else "")
         captureRoboImage(
             filePath = "screenshots/$name$variant-${device.name.lowercase()}-$theme.png",
             roborazziComposeOptions =
@@ -63,7 +67,9 @@ class RouteScreenshotTest {
                     if (largeFont) fontScale(2f)
                 },
         ) {
-            ScreenshotTheme { content() }
+            ScreenshotTheme {
+                CompositionLocalProvider(LocalLayoutDirection provides if (rtl) LayoutDirection.Rtl else LayoutDirection.Ltr) { content() }
+            }
         }
     }
 
@@ -142,6 +148,10 @@ class RouteScreenshotTest {
 
     @Test
     fun backTabletLight() = capture("route-plan-back", Device.Tablet, dark = false) { RouteScreen(back) }
+
+    /** Right to left the tabs run Walk, Bike, Car from the left: the line is under Walk, the left-hand tab. */
+    @Test
+    fun backRtlPhoneLight() = capture("route-plan-back", Device.Phone, dark = false, rtl = true) { RouteScreen(back) }
 
     @Test
     fun fromStartPhoneLight() = capture("route-plan-from-start", Device.Phone, dark = false) { RouteScreen(fromStart) }
