@@ -643,4 +643,59 @@ class OfflinePubkyPlacesTest {
             after(23.hours + 50.minutes)
             assertEquals(1, running.data.asked.size)
         }
+
+    @Test
+    fun whenPlacesRefreshFailsOnPinakesKeptAreasWithoutTagsStillAskNexus() =
+        keeping(area("zh", zurich)) { running ->
+            running.data.nexusDown = true
+            after(5.seconds)
+            assertFalse(
+                running.store.kept
+                    .getValue("zh")
+                    .socialFetched,
+            )
+            // Keep Nexus down until the daily refresh is due, then switch: Pinakes fails, Nexus is up.
+            after(23.hours + 50.minutes)
+            val askedBeforeRefresh = running.data.asked.size
+            val viewsBeforeRefresh = running.data.askedViews.size
+            running.data.down = true
+            running.data.nexusDown = false
+            after(OfflinePubkyPlaces.RETRY)
+            assertEquals(askedBeforeRefresh + 1, running.data.asked.size)
+            assertEquals(viewsBeforeRefresh + 1, running.data.askedViews.size)
+            val kept = running.store.kept.getValue("zh")
+            assertTrue(kept.socialFetched)
+            assertEquals(1, kept.social.size)
+            // Pinakes came back: the failed refresh still runs on the next tick.
+            running.data.down = false
+            after(OfflinePubkyPlaces.RETRY)
+            assertEquals(askedBeforeRefresh + 2, running.data.asked.size)
+            assertTrue(
+                running.store.kept
+                    .getValue("zh")
+                    .fetchedAt > kept.fetchedAt,
+            )
+        }
+
+    @Test
+    fun afterTwoPinakesFailuresKeptAreasWithoutTagsStillAskNexus() =
+        keeping(area("bad1", bern), area("bad2", AreaBounds(6.1, 46.18, 6.16, 46.22)), area("zh", zurich)) { running ->
+            val place = MapPlace("geo:47.3125,8.5;p=0;i=0", "Place", 47.3125, 8.5, null, null)
+            // Zürich already has places from an earlier sync (even due for refresh), but no Nexus tags yet.
+            running.store.kept["zh"] =
+                MemoryStore.Kept(
+                    GeoBox(8.5, 47.3125, 8.5625, 47.4375),
+                    1_800_000_000_000 - OfflinePubkyPlaces.REFRESH.inWholeMilliseconds,
+                    listOf(place),
+                    mapOf(place.uri to place.uri),
+                )
+            running.data.down = true
+            after(5.seconds)
+            // Pinakes stopped after 2 failures (bad1, bad2), yet Zürich still got its Nexus tags.
+            assertEquals(2, running.data.asked.size)
+            assertEquals(1, running.data.askedViews.size)
+            val kept = running.store.kept.getValue("zh")
+            assertTrue(kept.socialFetched)
+            assertEquals(setOf(place.uri), kept.social.keys)
+        }
 }

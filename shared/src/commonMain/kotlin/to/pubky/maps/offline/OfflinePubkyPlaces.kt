@@ -110,9 +110,10 @@ interface OfflinePubkyStore : KeptPubkyPlaces {
  * [areaPlaces]); one request goes out every [requestGap] at most, to Pinakes or Nexus, also
  * between areas, so many areas stay far below Pinakes' 120 requests a minute next to the layer and
  * search (a 429 puts the server on hold for them too). An area that fails is tried again after
- * [retry], after the others on later tries, the one that failed longest ago first; a sync stops at
- * Pinakes' second failure and asks Nexus no more after its second, but still fetches the places of
- * the other areas (no connection fails every area alike).
+ * [retry], after the others on later tries, the one that failed longest ago first; a sync asks
+ * Pinakes no more after its second failure and asks Nexus no more after its second, while an area
+ * whose places are already kept still gets its missing tags from Nexus when Pinakes fails or stops
+ * (no connection fails every area alike).
  */
 class OfflinePubkyPlaces(
     private val maps: StateFlow<OfflineMapsState>,
@@ -167,26 +168,30 @@ class OfflinePubkyPlaces(
             val now = clock.now().toEpochMilliseconds()
             val keptArea = kept[area]
             val placesDue = keptArea == null || ((now - keptArea.fetchedAt).milliseconds >= refresh && unmetered())
-            // After Nexus' second failure in this sync only the places are fetched: the tags wait for the next try.
+            // After Pinakes' second failure in this sync only kept tags are fetched; after Nexus' second, only places.
+            val askPlaces = placesDue && placeFailures < 2
             val socialDue = socialFailures < 2
-            if (!placesDue && !(keptArea.socialMissing && socialDue)) continue
+            if (!askPlaces && !(keptArea?.socialMissing == true && socialDue)) continue
+            var placeFailed = false
             val links =
-                if (placesDue) {
+                if (askPlaces) {
                     val box = GeoBox(bounds.west, bounds.south, bounds.east, bounds.north).snappedOutward(MapPlacesLayer.GRID_DEGREES)
-                    fetch(box)?.let { fetched ->
+                    val fetched = fetch(box)
+                    if (fetched != null) {
                         val links = socialLinks(fetched.places, fetched.refs)
                         // An area deleted during the fetch is in the next list, which deletes it again.
                         onDisk { store.replace(area, box, now, fetched.places, links) }
                         links
+                    } else {
+                        placeFailed = true
+                        placeFailures++
+                        failing[area] = failureCount++
+                        if (keptArea != null && keptArea.socialMissing && socialDue) onDisk { store.links(area) } else null
                     }
                 } else {
                     onDisk { store.links(area) }
                 }
-            if (links == null) {
-                failing[area] = failureCount++
-                if (++placeFailures >= 2) return
-                continue
-            }
+            if (links == null) continue
             if (!socialDue) continue
             val social = socialOf(links)
             if (social == null) {
@@ -194,8 +199,8 @@ class OfflinePubkyPlaces(
                 socialFailures++
                 continue
             }
-            onDisk { store.replaceSocial(area, clock.now().toEpochMilliseconds(), social) }
-            failing -= area
+            val saved = onDisk { store.replaceSocial(area, clock.now().toEpochMilliseconds(), social) }
+            if (saved != null && !placeFailed && (!placesDue || askPlaces)) failing -= area
         }
     }
 
