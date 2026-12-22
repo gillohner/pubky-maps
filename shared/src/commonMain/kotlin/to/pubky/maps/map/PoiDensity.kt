@@ -54,7 +54,7 @@ data class PoiLayerEdit(
     val paint: Map<String, JsonElement> = emptyMap(),
 )
 
-/** How many tries a layer's edit gets on one style before it is left as it is ([PoiEditsOfStyle]). */
+/** How many tries a layer's edit gets on one style before [PoiEditsOfStyle] stops trying it. */
 internal const val POI_EDIT_TRIES = 3
 
 /**
@@ -62,9 +62,10 @@ internal const val POI_EDIT_TRIES = 3
  * layers as the first [make] read them and kept for the later ones. A try that fails between a
  * layer's writes leaves its filter edited and its zoom, layout or paint not, and a plan read again
  * from that layer would leave it so (an edited filter counts as done); a later [make] writes again
- * every edit not yet written whole. A layer whose writes fail [POI_EDIT_TRIES] times is left as it
- * is: each try writes its filter, which redraws the map and brings the next rest, so a write the map
- * always refuses would otherwise be tried on every frame.
+ * every edit not yet written whole. A layer whose writes fail [POI_EDIT_TRIES] times is not tried
+ * again on that style (left in whatever state the last try left it), and [make] goes on to the
+ * layers after it: each try writes its filter, which redraws the map and brings the next rest, so
+ * a write the map always refuses would otherwise be tried on every frame.
  */
 internal class PoiEditsOfStyle {
     private var planned: List<PoiLayerEdit>? = null
@@ -75,8 +76,9 @@ internal class PoiEditsOfStyle {
      * Writes ([write]) the edits not yet written whole to the style's [layers] (by id; one the
      * style no longer has is left out). The plan is read ([spec] of each layer) on the first call
      * that reads every layer; a failing [spec] throws and the next call reads the plan again. A
-     * failing [write] throws, and the next call goes on from that edit (or, after its last try,
-     * the one after it).
+     * failing [write] throws on the first tries and the next call goes on from that edit; on
+     * failure number [POI_EDIT_TRIES], that layer is marked done (left as the last try left it)
+     * and the same call goes on with the layers after it.
      */
     suspend fun <L> make(
         layers: Map<String, L>,
@@ -97,7 +99,10 @@ internal class PoiEditsOfStyle {
             } catch (e: Exception) {
                 val tries = (failed[edit.id] ?: 0) + 1
                 failed[edit.id] = tries
-                if (tries >= POI_EDIT_TRIES) made += edit.id
+                if (tries >= POI_EDIT_TRIES) {
+                    made += edit.id
+                    continue
+                }
                 throw e
             }
             made += edit.id
