@@ -103,11 +103,12 @@ The design these decisions belong to: [Offline regions](../design/offline-region
 ## Pubky places of an area
 
 - 2026-11-26 **An area's Pubky places are fetched as soon as it is listed, on any network, and again after a day only on an unmetered network.** You just asked for that area offline, the list is small, and later refreshes should not spend mobile data.
-- 2026-11-26 **The box asked is the area widened to the 1/16° grid; requests go at most one every 1.5 s, and a sync stops at its second Pinakes failure, failing areas last.** A 429 puts the Pinakes server on hold for the map and search too, and one refused area must not block the others.
+- 2026-11-26 **The box asked is the area widened to the 1/16° grid; requests go at most one every 1.5 s, and a sync asks Pinakes no more after its second failure, failing areas last.** A 429 puts the Pinakes server on hold for the map and search too, and one refused area must not block the others.
 - 2026-11-26 **When Pinakes fails, the map shows kept places only where a kept area overlaps the asked view, and still reports Pinakes missing.** The kept list can be a day old.
 - 2026-11-26 **The kept places live in their own `offline-pubky-places.db`, not `place-cache.db`.** They can be fetched again with no loss and need no migration of the place cache.
 - 2026-11-26 **The kept places also keep Nexus' Tags and counts (no viewer, at most 20 requests per area); Posts and photos are not kept.** A place in a downloaded area should show its Tags offline also when never opened, while a daily refresh stays small; Posts need one request per place.
 - 2026-11-26 **When Nexus fails, the places and their old Tags stay with their own date, and only Nexus is asked again every 15 minutes; a sync stops asking Nexus only at its second failure.** Asking Pinakes again each time while Nexus is blocked would cost thousands of requests a day, and Nexus being down must not hold back the pins.
+- 2026-12-22 **When Pinakes fails during a refresh or stops after its second failure, an area that already keeps places without Tags still asks Nexus for them from its kept links.** Pinakes being unreachable must not hold back Tags for places the phone already holds when Nexus can answer. (Replaces: a sync stopped the whole loop at its second Pinakes failure and skipped Nexus on a failing refresh.)
 - 2026-11-26 **A page shows kept Tags only if fetched after its own copy, and names the older date in its offline note.** The page should not claim fresher data than it shows.
 
 ## Place details

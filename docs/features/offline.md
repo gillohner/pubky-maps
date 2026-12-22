@@ -360,7 +360,8 @@ Their Tags and counts come from Nexus with them:
 
 - No viewer, at most 20 requests of 100 links per area.
 - When Nexus did not answer, only Nexus is asked again, every 15 minutes, and the old Tags keep their
-  date.
+  date. When Pinakes cannot be reached during a refresh, kept areas that still have no Tags still
+  ask Nexus from their kept links.
 - When Nexus cannot be reached, a place page shows them (if newer than the Tags in the page's kept copy) with
   the date they were fetched, also for a place never opened before.
 
