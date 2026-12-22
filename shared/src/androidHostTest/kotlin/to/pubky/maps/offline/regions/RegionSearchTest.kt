@@ -14,10 +14,13 @@ import to.pubky.maps.place.GeoBox
 import to.pubky.maps.place.KeptDetails
 import to.pubky.maps.place.KeptPlaceDetails
 import to.pubky.maps.place.OfflineLocality
+import to.pubky.maps.place.TimedBitcoin
+import to.pubky.maps.place.TimedBitcoinPlaces
 import to.pubky.maps.place.TimedWheelchair
 import to.pubky.maps.place.TimedWheelchairPlaces
 import to.pubky.maps.place.Wheelchair
 import to.pubky.maps.place.WheelchairPlace
+import to.pubky.maps.place.osmBitcoinPlace
 import to.pubky.maps.search.SearchArea
 import java.io.File
 import java.io.IOException
@@ -357,6 +360,7 @@ class RegionSearchTest {
     private var areaPlaces: List<OfflinePlace>? = null
     private var areaDetails: KeptDetails? = null
     private var areaWheelchair: List<TimedWheelchair> = emptyList()
+    private var areaBitcoin: List<TimedBitcoin> = emptyList()
     private var areaLocality: String? = "From the area's labels"
     private val sources =
         OfflineSources(
@@ -367,6 +371,10 @@ class RegionSearchTest {
             areaWheelchair =
                 object : TimedWheelchairPlaces {
                     override fun timedWheelchairIn(box: GeoBox) = areaWheelchair
+                },
+            areaBitcoin =
+                object : TimedBitcoinPlaces {
+                    override fun timedBitcoinIn(box: GeoBox) = areaBitcoin
                 },
         )
 
@@ -501,5 +509,34 @@ class RegionSearchTest {
         assertEquals(Wheelchair.Yes, mergedNewRegion[node(10)]?.access)
         assertEquals(Wheelchair.Limited, mergedNewRegion[OsmId(OsmType.Way, 100)]?.access)
         assertEquals(Wheelchair.No, mergedNewRegion[node(999)]?.access)
+    }
+
+    @Test
+    fun bitcoinPlacesInViewMergeRegionsAndAreasByNewestFetch() {
+        val box = seldwyla.view!!
+        phone.value = RegionsState(loaded = true, installed = listOf(region("seldwyla", mapData = 1_000)))
+        val fromRegions = regions.bitcoinIn(box).associateBy { it.osmId }
+        assertEquals(setOf(node(10)), fromRegions.keys)
+
+        val extra = osmBitcoinPlace(node(999), 47.001, 8.001, "Extra XBT")
+        // Newer area drops bitcoin from node(10) and adds extra.
+        areaBitcoin =
+            listOf(
+                TimedBitcoin(node(10), null, 2_000L),
+                TimedBitcoin(node(999), extra, 2_000L),
+            )
+        val mergedNewArea = sources.bitcoinIn(box).associateBy { it.osmId }
+        assertNull(mergedNewArea[node(10)], "newer area without bitcoin tags suppresses older region")
+        assertEquals("Extra XBT", mergedNewArea[node(999)]?.name)
+
+        // Older area yields to the region's newer map data for node(10), while area-only places stay.
+        areaBitcoin =
+            listOf(
+                TimedBitcoin(node(10), null, 500L),
+                TimedBitcoin(node(999), extra, 500L),
+            )
+        val mergedNewRegion = sources.bitcoinIn(box).associateBy { it.osmId }
+        assertEquals("Café Zürcher Stübli", mergedNewRegion[node(10)]?.name)
+        assertEquals("Extra XBT", mergedNewRegion[node(999)]?.name)
     }
 }

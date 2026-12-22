@@ -164,7 +164,13 @@ def overpass_answer(query: str) -> bytes:
             lat, lon = bakery_point(x, y)
             if not (south <= lat <= north and west <= lon <= east):
                 continue
-            tags = {"::type": "node", "::id": str(x * 100000 + y), '"opening_hours"': BAKERY_HOURS, '"phone"': BAKERY_PHONE}
+            tags = {
+                "::type": "node",
+                "::id": str(x * 100000 + y),
+                '"opening_hours"': BAKERY_HOURS,
+                '"phone"': BAKERY_PHONE,
+                '"payment:lightning"': "yes",
+            }
             rows.append("\t".join(tags.get(column, "") for column in columns))
     rows.append("\t".join(["end", "1"] + [""] * (len(columns) - 2)))
     return ("\n".join(rows) + "\n").encode()

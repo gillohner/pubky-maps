@@ -10,9 +10,12 @@ import to.pubky.maps.offline.Localities
 import to.pubky.maps.offline.OfflinePlace
 import to.pubky.maps.offline.PlaceWords
 import to.pubky.maps.offline.until
+import to.pubky.maps.place.BitcoinPlace
 import to.pubky.maps.place.GeoBox
 import to.pubky.maps.place.WheelchairPlace
+import to.pubky.maps.place.hasBitcoinFromFacts
 import to.pubky.maps.place.isWheelchairPlaceKind
+import to.pubky.maps.place.osmBitcoinPlace
 import to.pubky.maps.place.wheelchairFromFacts
 import to.pubky.maps.search.SearchJson
 import to.pubky.maps.search.categoryOf
@@ -771,7 +774,36 @@ internal class RegionSearchFile private constructor(
      * hold a `wheelchair` value the app reads (`yes`, `designated`, `limited`, `no`), read through
      * the file's place grid cells and joined with `details`. Streets, paths and platforms are left out.
      */
-    fun wheelchairIn(box: GeoBox): List<WheelchairPlace> {
+    fun wheelchairIn(box: GeoBox): List<WheelchairPlace> =
+        detailsPlacesIn(box, "d.facts LIKE '%\"wheelchair\"%'") { osm, lat, lon, name, kind, facts ->
+            if (kind != null && !isWheelchairPlaceKind(kind.key, kind.value, kind.line)) return@detailsPlacesIn null
+            val access = wheelchairFromFacts(facts) ?: return@detailsPlacesIn null
+            WheelchairPlace(
+                osm = osm,
+                lat = lat,
+                lon = lon,
+                name = name,
+                access = access,
+                toilets = kind?.key == "amenity" && kind.value == "toilets",
+            )
+        }.distinctBy { it.osm }
+
+    /**
+     * The places in [box] (`south <= lat < north`, `west <= lon < east`) whose OpenStreetMap details
+     * hold a bitcoin acceptance tag (`currency:XBT`, `payment:lightning*`, `payment:onchain`), read
+     * through the file's place grid cells and joined with `details`. Lines and routes are left out.
+     */
+    fun bitcoinIn(box: GeoBox): List<BitcoinPlace> =
+        detailsPlacesIn(box, BITCOIN_FACTS_SQL) { osm, lat, lon, name, kind, facts ->
+            if (kind?.line == true || kind?.key == "route") return@detailsPlacesIn null
+            if (hasBitcoinFromFacts(facts)) osmBitcoinPlace(osm, lat, lon, name) else null
+        }.distinctBy { it.osm }
+
+    private inline fun <T : Any> detailsPlacesIn(
+        box: GeoBox,
+        factsFilterSql: String,
+        crossinline build: (osm: OsmId, lat: Double, lon: Double, name: String?, kind: Kind?, facts: String) -> T?,
+    ): List<T> {
         val cells = Cells.of(box, this) ?: return emptyList()
         val southE7 = e7(box.south)
         val northE7 = e7(box.north)
@@ -782,27 +814,17 @@ internal class RegionSearchFile private constructor(
                 "$BAND SELECT p.osm_type, p.osm_id, p.lat, p.lon, p.name, p.kind, d.facts " +
                     "FROM $BAND_CELLS CROSS JOIN place p ON p.id BETWEEN c.first AND c.first + c.places - 1 " +
                     "CROSS JOIN details d ON d.osm_id = p.osm_id AND d.osm_type = p.osm_type " +
-                    "WHERE p.lat >= ? AND p.lat < ? AND p.lon >= ? AND p.lon < ? AND d.facts LIKE '%\"wheelchair\"%'",
+                    "WHERE p.lat >= ? AND p.lat < ? AND p.lon >= ? AND p.lon < ? AND ($factsFilterSql)",
                 cells.args + listOf(southE7, northE7, westE7, eastE7),
             ) { row ->
                 val osm = osmOf(row.long(0), row.long(1)) ?: return@query null
-                val kind = kinds[row.long(5)]
-                if (kind != null && !isWheelchairPlaceKind(kind.key, kind.value, kind.line)) {
-                    return@query null
-                }
-                val access = wheelchairFromFacts(row.text(6)) ?: return@query null
                 val lat = (row.long(2) ?: return@query null) / E7
                 val lon = (row.long(3) ?: return@query null) / E7
-                WheelchairPlace(
-                    osm = osm,
-                    lat = lat,
-                    lon = lon,
-                    name = row.text(4)?.trim()?.ifEmpty { null },
-                    access = access,
-                    toilets = kind?.key == "amenity" && kind.value == "toilets",
-                )
+                val name = row.text(4)?.trim()?.ifEmpty { null }
+                val kind = kinds[row.long(5)]
+                val facts = row.text(6) ?: return@query null
+                build(osm, lat, lon, name, kind, facts)
             }.filterNotNull()
-            .distinctBy { it.osm }
     }
 
     /** The OpenStreetMap details the file keeps for the element [osm] (tag names to values); null when it has none. */
@@ -921,6 +943,10 @@ internal class RegionSearchFile private constructor(
         private const val SAME_ADDRESS_METERS = 300.0
 
         private val FACTS = MapSerializer(String.serializer(), String.serializer())
+
+        private const val BITCOIN_FACTS_SQL =
+            "d.facts LIKE '%\"currency:XBT\"%' OR d.facts LIKE '%\"payment:lightning\"%' " +
+                "OR d.facts LIKE '%\"payment:lightning_contactless\"%' OR d.facts LIKE '%\"payment:onchain\"%'"
 
         /** The tables read as the file is opened. */
         private val TABLES = listOf("meta", "kind")

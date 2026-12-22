@@ -420,9 +420,15 @@ fun MapRoute(
     LaunchedEffect(bitcoinLayer, bitcoinOn, btcMapServers, layerChoice.usable) {
         if (bitcoinOn) bitcoinLayer?.show(btcMapServers, online = layerChoice.usable) else bitcoinLayer?.hide()
     }
-    val bitcoinPlaces by rememberUpdatedState(
+    val btcMapPlaces by rememberUpdatedState(
         (bitcoinState as? BitcoinLayerState.Shown)?.places?.takeIf { bitcoinOn && it.isNotEmpty() },
     )
+    val bitcoinOsmPlaces by rememberUpdatedState(
+        (bitcoinState as? BitcoinLayerState.Shown)?.osmPlaces?.takeIf { bitcoinOn && it.isNotEmpty() },
+    )
+    val bitcoinDrawn = btcMapPlaces != null || bitcoinOsmPlaces != null
+    val bitcoinUnreachable =
+        bitcoinState == BitcoinLayerState.Unreachable || (bitcoinState as? BitcoinLayerState.Shown)?.unreachable == true
     // Wheelchair access of the places in view, asked of Overpass when the camera rests (below) while the layer is shown.
     val wheelchairLayer = places?.wheelchair
     val wheelchairState =
@@ -524,9 +530,10 @@ fun MapRoute(
                 )
             }
             // Above the Pubky places, under the track's waypoints and the bookmarks.
-            bitcoinPlaces?.let { shown ->
+            if (btcMapPlaces != null || bitcoinOsmPlaces != null) {
                 BitcoinPins(
-                    shown,
+                    places = btcMapPlaces.orEmpty(),
+                    osmPlaces = bitcoinOsmPlaces.orEmpty(),
                     onSelect = { place -> place.toPlaceRef()?.let(::openTapped) },
                     onCluster = { clusterTarget = it },
                 )
@@ -669,6 +676,20 @@ fun MapRoute(
                         )
                     // A view across the antimeridian is left out (no box can say it to Pinakes).
                     if (view != null) places.layer.onCameraIdle(view, viewport.cameraPosition.zoom)
+                }
+        }
+    }
+
+    // Kept regions and custom areas add OpenStreetMap bitcoin places that BTC Map lacks when resting from zoom 14.
+    if (bitcoinLayer != null && bitcoinOn) {
+        LaunchedEffect(mapState, bitcoinLayer) {
+            snapshotFlow { if (mapState.isCameraMoving) null else mapState.viewport }
+                .filterNotNull()
+                .collectLatest { viewport ->
+                    delay(CAMERA_REST_MS)
+                    val bounds = viewport.visibleBounds
+                    val view = viewBox(bounds.west, bounds.south, bounds.east, bounds.north) ?: return@collectLatest
+                    bitcoinLayer.onCameraIdle(view, viewport.cameraPosition.zoom)
                 }
         }
     }
@@ -1163,8 +1184,9 @@ fun MapRoute(
                 typeTiles?.second?.attribution.orEmpty() +
                     overlayTiles.flatMap { it.second.attribution } +
                     listOfNotNull(photoTiles?.let { streetPhotoCredit(it) }) +
-                    (if (bitcoinPlaces != null) servers[Service.BtcMap].flatMap { it.attribution } else emptyList()),
+                    (if (btcMapPlaces != null) servers[Service.BtcMap].flatMap { it.attribution } else emptyList()),
             wheelchair = wheelchairPlaces != null,
+            openStreetMap = bitcoinOsmPlaces != null,
         )
     // A download from the chip that does not fit says so here, as on Offline maps.
     if (regions != null) RegionMessages(regions.messages, snackbarHostState)
@@ -1244,7 +1266,7 @@ fun MapRoute(
                                     layerChoice,
                                     tileStates,
                                     streetPhotosDrawn = photoTiles != null,
-                                    bitcoinDrawn = bitcoinPlaces != null,
+                                    bitcoinDrawn = bitcoinDrawn,
                                     wheelchairUnreachable = wheelchairOn && wheelchairState?.unreachable == true,
                                 ),
                         ),
@@ -1255,12 +1277,12 @@ fun MapRoute(
                             layerChoice,
                             streetPhotosUnreachable = photoLayerState == StreetPhotoLayerState.Unreachable,
                             tileStates = tileStates,
-                            bitcoinUnreachable = bitcoinState == BitcoinLayerState.Unreachable,
+                            bitcoinUnreachable = bitcoinUnreachable,
                             wheelchairUnreachable = wheelchairOn && wheelchairState?.unreachable == true,
                         ),
                     onRetry = {
                         if (photoLayerState == StreetPhotoLayerState.Unreachable) photoLayer.show(panoramaxServers)
-                        if (bitcoinState == BitcoinLayerState.Unreachable) bitcoinLayer.show(btcMapServers, online = layerChoice.usable)
+                        if (bitcoinUnreachable) bitcoinLayer.show(btcMapServers, online = layerChoice.usable)
                         wheelchairLayer?.tryAgain()
                         for (service in tileServices) tileLayers.retry(service, servers[service])
                     },

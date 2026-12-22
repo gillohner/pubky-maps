@@ -171,6 +171,13 @@ class PlaceParsersTest {
         assertNull(OsmDetails.from(emptyMap()))
         assertEquals("https://www.kunsthaus.ch", OsmDetails.webLink("www.kunsthaus.ch"))
         assertNull(OsmDetails.webLink("javascript://x"))
+        assertTrue(hasBitcoinFromFacts("""{"currency:XBT":"yes"}"""))
+        assertTrue(hasBitcoinFromFacts("""{"payment:lightning":"yes"}"""))
+        assertTrue(hasBitcoinFromFacts("""{"payment:lightning_contactless":"yes"}"""))
+        assertTrue(hasBitcoinFromFacts("""{"payment:onchain":"yes"}"""))
+        assertFalse(hasBitcoinFromFacts("""{"payment:lightning":"no"}"""))
+        assertFalse(hasBitcoinFromFacts("""["not a map"]"""))
+        assertFalse(hasBitcoinFromFacts(null))
     }
 
     @Test

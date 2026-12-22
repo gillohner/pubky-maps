@@ -31,15 +31,20 @@ import kotlinx.serialization.builtins.serializer
 import to.pubky.maps.links.OsmId
 import to.pubky.maps.links.OsmType
 import to.pubky.maps.net.OfflineModeGate
+import to.pubky.maps.offline.db.DetailsInBox
 import to.pubky.maps.offline.db.OfflinePlacesDatabase
 import to.pubky.maps.place.GeoBox
 import to.pubky.maps.place.KeptDetails
 import to.pubky.maps.place.KeptPlaceDetails
 import to.pubky.maps.place.OsmDetails
+import to.pubky.maps.place.TimedBitcoin
+import to.pubky.maps.place.TimedBitcoinPlaces
 import to.pubky.maps.place.TimedWheelchair
 import to.pubky.maps.place.TimedWheelchairPlaces
 import to.pubky.maps.place.WheelchairPlace
+import to.pubky.maps.place.hasBitcoinFromFacts
 import to.pubky.maps.place.isWheelchairPlaceKind
+import to.pubky.maps.place.osmBitcoinPlace
 import to.pubky.maps.place.wheelchairFromFacts
 import to.pubky.maps.search.SearchHttpException
 import to.pubky.maps.search.SearchJson
@@ -435,7 +440,8 @@ private val factsSerializer = MapSerializer(String.serializer(), String.serializ
 class SqlOfflineDetails(
     driver: SqlDriver,
 ) : OfflineDetailsStore,
-    TimedWheelchairPlaces {
+    TimedWheelchairPlaces,
+    TimedBitcoinPlaces {
     private val queries = OfflinePlacesDatabase(driver).offlinePlacesQueries
 
     override fun areas(): Map<String, Long> = queries.detailsAreas().executeAsList().associate { it.id to it.fetched_at }
@@ -470,28 +476,47 @@ class SqlOfflineDetails(
         return KeptDetails(facts, fetchedAt = row.fetched_at)
     }
 
-    override fun timedWheelchairIn(box: GeoBox): List<TimedWheelchair> {
-        val seen = HashSet<OsmId>()
-        val found = ArrayList<TimedWheelchair>()
-        for (row in queries.wheelchairIn(box.south, box.north, box.west, box.east).executeAsList()) {
-            val type = OsmType.entries.firstOrNull { it.name == row.osm_type } ?: continue
-            val osm = OsmId(type, row.osm_id)
-            // Rows come newest fetch first: keep the newest area's decision even if it dropped wheelchair.
-            if (!seen.add(osm)) continue
-            if (!isWheelchairPlaceKind(row.tag_key, row.tag_value)) continue
-            val access = wheelchairFromFacts(row.facts)
+    override fun timedWheelchairIn(box: GeoBox): List<TimedWheelchair> =
+        newestDetailsIn(box) { osm, row ->
+            if (!isWheelchairPlaceKind(row.tag_key, row.tag_value)) return@newestDetailsIn null
             val place =
-                access?.let {
+                wheelchairFromFacts(row.facts)?.let { access ->
                     WheelchairPlace(
                         osm = osm,
                         lat = row.lat,
                         lon = row.lon,
                         name = row.name.trim().ifEmpty { null },
-                        access = it,
+                        access = access,
                         toilets = row.tag_key == "amenity" && row.tag_value == "toilets",
                     )
                 }
-            found += TimedWheelchair(osm, place, row.fetched_at)
+            TimedWheelchair(osm, place, row.fetched_at)
+        }
+
+    override fun timedBitcoinIn(box: GeoBox): List<TimedBitcoin> =
+        newestDetailsIn(box) { osm, row ->
+            if (row.tag_key == "route") return@newestDetailsIn null
+            val place =
+                if (hasBitcoinFromFacts(row.facts)) {
+                    osmBitcoinPlace(osm, row.lat, row.lon, row.name.trim().ifEmpty { null })
+                } else {
+                    null
+                }
+            TimedBitcoin(osm, place, row.fetched_at)
+        }
+
+    private inline fun <T> newestDetailsIn(
+        box: GeoBox,
+        crossinline build: (osm: OsmId, row: DetailsInBox) -> T?,
+    ): List<T> {
+        val seen = HashSet<OsmId>()
+        val found = ArrayList<T>()
+        for (row in queries.detailsInBox(box.south, box.north, box.west, box.east).executeAsList()) {
+            val type = OsmType.entries.firstOrNull { it.name == row.osm_type } ?: continue
+            val osm = OsmId(type, row.osm_id)
+            // Rows come newest fetch first: keep the newest area's decision even if it dropped the tag.
+            if (!seen.add(osm)) continue
+            build(osm, row)?.let(found::add)
         }
         return found
     }

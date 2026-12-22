@@ -79,6 +79,8 @@ fun androidPlaceServices(
     pinakesResolves: (server: String) -> Set<String>? = { null },
     /** Kept wheelchair places of the downloaded regions and custom areas, drawn without a connection. */
     wheelchairOffline: KeptWheelchairPlaces? = null,
+    /** Kept OpenStreetMap bitcoin places of the downloaded regions and custom areas, drawn without a connection. */
+    bitcoinOffline: KeptBitcoinOsmPlaces? = null,
 ): PlaceServices {
     fun servers(service: Service): List<String> = (settings.settings.value ?: AppSettings()).servers[service].map { it.url }
     val client = searchHttpClient(appVersion)
@@ -132,7 +134,14 @@ fun androidPlaceServices(
         streetWalk = StreetWalk(HttpStreetWalk(client, servers = { servers(Service.Panoramax) }), main),
         tileLayers = TileLayers(HttpTileProbe(client), main, health),
         departures = DeparturesController(HttpTransportApi(client, servers = { servers(Service.Departures) }), main, health),
-        bitcoin = BitcoinLayer(HttpBtcMap(client), FileBitcoinPlaces(File(context.noBackupFilesDir, "bitcoin-places.json")), main, health),
+        bitcoin =
+            BitcoinLayer(
+                HttpBtcMap(client),
+                FileBitcoinPlaces(File(context.noBackupFilesDir, "bitcoin-places.json")),
+                main,
+                health,
+                offline = bitcoinOffline,
+            ),
         wheelchair = wheelchair,
         typed = typed?.let { androidTypedServices(context, main, it.core, it.account, it.deleted, settings, client) },
     )

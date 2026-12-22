@@ -278,7 +278,9 @@ Two tiny styles are served on the runner.
   of the old release is linked to it afterwards (read from a copy of MapLibre's database).
 - With the server gone, the area draws in light and dark. The light style is served already expired,
   the dark one `must-revalidate` too, so both are kept from the cache.
-- Search (its servers gone too) finds the bakery each fixture tile holds.
+- Search (its servers gone too) finds the bakery each fixture tile holds, and in Offline mode
+  the Bitcoin layer draws the bakery's kept badge (`payment:lightning`) and tapping it shows
+  "Accepts Lightning".
 - The area deletes.
 
 ### Region pack (`scripts/ci/emulator-region-pack.sh`)

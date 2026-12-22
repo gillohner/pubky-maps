@@ -12,6 +12,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.IO
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -186,6 +187,48 @@ data class KeptBitcoinPlaces(
     val places: List<BitcoinPlace>,
 )
 
+/** The OpenStreetMap bitcoin place for [osm] at ([lat], [lon]), with [name] when known. */
+fun osmBitcoinPlace(
+    osm: OsmId,
+    lat: Double,
+    lon: Double,
+    name: String?,
+): BitcoinPlace = BitcoinPlace(id = 0L, lat = lat, lon = lon, name = name, osm = "${osm.type.name.lowercase()}:${osm.id}")
+
+/**
+ * Places OpenStreetMap says take bitcoin (`currency:XBT=yes`, `payment:lightning=yes`,
+ * `payment:lightning_contactless=yes` or `payment:onchain=yes`) held on the phone (downloaded
+ * regions and custom offline areas), read without a connection. Calls may block on disk.
+ */
+fun interface KeptBitcoinOsmPlaces {
+    fun bitcoinIn(box: GeoBox): List<BitcoinPlace>
+}
+
+/**
+ * An element's kept OpenStreetMap bitcoin acceptance paired with when its details were fetched
+ * ([fetchedAt], epoch ms). [place] is null when the newest details held for [osm] carry none
+ * of the bitcoin tags, so it suppresses older sources' badges for that element too.
+ */
+data class TimedBitcoin(
+    val osm: OsmId,
+    val place: BitcoinPlace?,
+    val fetchedAt: Long,
+)
+
+/**
+ * [KeptBitcoinOsmPlaces] that also names when each place's details were fetched, so custom areas
+ * and downloaded regions can prefer whichever has newer data for the same element.
+ */
+interface TimedBitcoinPlaces : KeptBitcoinOsmPlaces {
+    fun timedBitcoinIn(box: GeoBox): List<TimedBitcoin>
+
+    override fun bitcoinIn(box: GeoBox): List<BitcoinPlace> =
+        timedBitcoinIn(box)
+            .sortedByDescending { it.fetchedAt }
+            .distinctBy { it.osm }
+            .mapNotNull { it.place }
+}
+
 /** The map's Bitcoin layer, as the user switched it and as the phone and the servers have it. */
 sealed interface BitcoinLayerState {
     /** Switched off: nothing is read or asked. */
@@ -194,9 +237,15 @@ sealed interface BitcoinLayerState {
     /** Switched on, with no places on the phone yet: they are being read or asked for. */
     data object Loading : BitcoinLayerState
 
-    /** The map draws [places], the copy on the phone. */
+    /** The map draws [places] from BTC Map, plus any [osmPlaces] BTC Map lacks from kept regions and areas. */
     data class Shown(
         val places: List<BitcoinPlace>,
+        val osmPlaces: List<BitcoinPlace> = emptyList(),
+        /**
+         * Online with no BTC Map list on the phone and no BTC Map server answered, while [osmPlaces]
+         * still draw from kept regions and areas.
+         */
+        val unreachable: Boolean = false,
     ) : BitcoinLayerState
 
     /** Switched on with no places on the phone and no connection, Offline mode or no server in the list: nothing to draw, nobody asked. */
@@ -211,9 +260,12 @@ sealed interface BitcoinLayerState {
  * ([file]); from then on only what changed since BTC Map's latest change is asked, at most once a
  * [refreshEvery], checked each time [show] runs with a connection (no timer). The request names no place
  * and no area, so the servers never learn where the user looks; the map draws from the phone, in
- * Offline mode too. When no server answers and the phone has no places, the layer names the outage
- * in [health] (the map's one line) and is asked again at the next [show] or Try again; with places
- * on the phone it keeps drawing them. Call it on the main thread.
+ * Offline mode too. From [MIN_OSM_ZOOM], [onCameraIdle] also reads kept regions and custom offline
+ * areas ([offline]) for OpenStreetMap bitcoin places (`currency:XBT`, `payment:lightning*`,
+ * `payment:onchain`) that BTC Map lacks, with no network request. When no BTC Map server answers and
+ * the phone has no BTC Map copy, the layer names the outage in [health] (the map's one line) and is
+ * asked again at the next [show] or Try again, while still drawing any [offline] places in view; with
+ * BTC Map's copy on the phone it keeps drawing it. Call it on the main thread.
  */
 class BitcoinLayer(
     private val source: BitcoinPlacesSource,
@@ -223,27 +275,41 @@ class BitcoinLayer(
     private val clock: Clock = Clock.System,
     private val refreshEvery: Duration = 1.days,
     private val work: CoroutineDispatcher = Dispatchers.Default,
+    private val offline: KeptBitcoinOsmPlaces? = null,
+    private val io: CoroutineDispatcher = Dispatchers.IO,
 ) {
     private val mutableState = MutableStateFlow<BitcoinLayerState>(BitcoinLayerState.Off)
     val state: StateFlow<BitcoinLayerState> = mutableState.asStateFlow()
 
     private var job: Job? = null
+    private var offlineJob: Job? = null
 
     /** The copy on the phone, once read; kept while the app runs, also while the layer is off. */
     private var kept: KeptBitcoinPlaces? = null
+    private var btcMapOsmIds: Set<OsmId> = emptySet()
     private var read = false
+    private var shown = false
+
+    /** Kept OSM bitcoin places in [lastView], before deduplication against [btcMapOsmIds]. */
+    private var offlineInView: List<BitcoinPlace> = emptyList()
+    private var lastView: GeoBox? = null
+    private var lastZoom: Double = 0.0
 
     /** What the last [show] asked for, for Try again, and what the running job was started for. */
     private var askedFor: List<String> = emptyList()
     private var lastOnline = false
     private var runningFor: Pair<List<String>, Boolean>? = null
+    private var btcMapFailed = false
 
     /** Whether this layer named the outage in [health], so only it takes the line back. */
     private var reportedOutage = false
 
     init {
         health?.whenTriedAgain(ServicePart.Bitcoin) {
-            if (mutableState.value != BitcoinLayerState.Unreachable) return@whenTriedAgain false
+            val current = mutableState.value
+            val unreachable =
+                current == BitcoinLayerState.Unreachable || (current as? BitcoinLayerState.Shown)?.unreachable == true
+            if (!unreachable) return@whenTriedAgain false
             show(askedFor, lastOnline)
             true
         }
@@ -257,28 +323,39 @@ class BitcoinLayer(
         servers: List<String>,
         online: Boolean,
     ) {
+        val wasShown = shown
+        shown = true
         askedFor = servers
         lastOnline = online
         // The same question already running goes on; another (Offline mode turned on, another list) replaces it.
-        if (job?.isActive == true && runningFor == (servers to online)) return
+        if (wasShown && job?.isActive == true && runningFor == (servers to online)) return
         job?.cancel()
         runningFor = servers to online
-        if (read) kept?.let { mutableState.value = BitcoinLayerState.Shown(it.places) }
+        btcMapFailed = false
+        lastView?.let { view ->
+            if (lastZoom >= MIN_OSM_ZOOM && offlineJob?.isActive != true) refreshOffline(view)
+        }
+        publishState()
         job =
             scope.launch {
                 if (!read) {
-                    mutableState.value = BitcoinLayerState.Loading
-                    kept = readKept()
+                    val loaded = readKept()
+                    val ids = if (loaded == null) emptySet() else withContext(work) { loaded.places.mapNotNull { it.osmId }.toSet() }
+                    kept = loaded
+                    btcMapOsmIds = ids
                     read = true
                 }
+                publishState()
                 val onPhone = kept
-                mutableState.value = onPhone?.let { BitcoinLayerState.Shown(it.places) } ?: BitcoinLayerState.Loading
                 val due = onPhone == null || clock.now() - Instant.fromEpochMilliseconds(onPhone.fetchedAt) >= refreshEvery
-                if (!due) return@launch
+                if (!due) {
+                    recoverOutage()
+                    return@launch
+                }
                 if (!online || servers.isEmpty()) {
-                    if (onPhone == null) mutableState.value = BitcoinLayerState.NeedsConnection
                     // Without a connection nothing is missing from a server: the offline icon says it.
                     recoverOutage()
+                    publishState()
                     return@launch
                 }
                 val since = onPhone?.since?.let(::instantOrNull)?.minus(SINCE_OVERLAP)
@@ -294,29 +371,117 @@ class BitcoinLayer(
                 when (answer) {
                     is SourceAnswer.Answered -> {
                         val updated = withContext(work) { updatedCopy(onPhone.takeIf { since != null }, answer.value) }
+                        val updatedIds = withContext(work) { updated.places.mapNotNull { it.osmId }.toSet() }
                         kept = updated
-                        mutableState.value = BitcoinLayerState.Shown(updated.places)
+                        btcMapOsmIds = updatedIds
+                        btcMapFailed = false
                         recoverOutage()
+                        publishState()
                         writeKept(updated)
                     }
 
                     SourceAnswer.Unreachable -> {
                         if (onPhone == null) {
-                            mutableState.value = BitcoinLayerState.Unreachable
+                            btcMapFailed = true
                             reportedOutage = true
                             health?.failed(ServicePart.Bitcoin)
+                            publishState()
                         }
                     }
                 }
             }
     }
 
+    /**
+     * The camera rested on [view] at [zoom] with the layer on; reads kept regions and areas for
+     * OpenStreetMap bitcoin places from [MIN_OSM_ZOOM].
+     */
+    fun onCameraIdle(
+        view: GeoBox,
+        zoom: Double,
+    ) {
+        lastView = view
+        lastZoom = zoom
+        if (zoom < MIN_OSM_ZOOM) {
+            offlineJob?.cancel()
+            offlineInView = emptyList()
+            if (shown) publishState()
+            return
+        }
+        if (shown) refreshOffline(view)
+    }
+
     /** Stops drawing the layer; an outage it named leaves the map's line. */
     fun hide() {
+        shown = false
         job?.cancel()
         job = null
+        offlineJob?.cancel()
+        offlineJob = null
+        offlineInView = emptyList()
+        lastView = null
+        btcMapFailed = false
         mutableState.value = BitcoinLayerState.Off
         recoverOutage()
+    }
+
+    private fun refreshOffline(view: GeoBox) {
+        offlineJob?.cancel()
+        val keptOffline = offline ?: return
+        offlineJob =
+            scope.launch {
+                val loaded =
+                    withContext(io) {
+                        try {
+                            keptOffline.bitcoinIn(view)
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (e: Exception) {
+                            emptyList()
+                        }
+                    }
+                if (!shown) return@launch
+                offlineInView = loaded
+                publishState()
+            }
+    }
+
+    private fun publishState() {
+        if (!shown) {
+            mutableState.value = BitcoinLayerState.Off
+            return
+        }
+        if (!read) {
+            mutableState.value = BitcoinLayerState.Loading
+            return
+        }
+        val onPhone = kept
+        val extra = if (btcMapOsmIds.isEmpty()) offlineInView else offlineInView.filter { it.osmId !in btcMapOsmIds }
+        val canAsk = lastOnline && askedFor.isNotEmpty()
+        if (onPhone != null) {
+            mutableState.value = BitcoinLayerState.Shown(onPhone.places, osmPlaces = extra)
+            return
+        }
+        if (extra.isNotEmpty()) {
+            mutableState.value =
+                BitcoinLayerState.Shown(
+                    places = emptyList(),
+                    osmPlaces = extra,
+                    unreachable = canAsk && btcMapFailed,
+                )
+            return
+        }
+        mutableState.value =
+            when {
+                !canAsk -> BitcoinLayerState.NeedsConnection
+                btcMapFailed -> BitcoinLayerState.Unreachable
+                else -> BitcoinLayerState.Loading
+            }
+    }
+
+    companion object {
+        /** From this zoom kept regions and areas add OpenStreetMap bitcoin places that BTC Map lacks. */
+        const val MIN_OSM_ZOOM = 14.0
     }
 
     /** [onPhone] with [changes]; without a copy (or one never asked from a time), [changes] is the whole set. */

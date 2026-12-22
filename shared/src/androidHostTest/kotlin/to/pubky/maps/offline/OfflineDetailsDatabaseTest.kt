@@ -218,4 +218,48 @@ class OfflineDetailsDatabaseTest {
         assertEquals(Wheelchair.Yes, found[node(6)]?.access)
         assertEquals(Wheelchair.Yes, found[node(7)]?.access)
     }
+
+    @Test
+    fun bitcoinInBoxReadsKeptDetailsNewestFirstAndSkipsRoutes() {
+        val driver = driver()
+        OfflinePlacesDatabase.Schema.create(driver)
+        val index = SqlOfflinePlaceIndex(driver, io = Dispatchers.Unconfined)
+        val store = SqlOfflineDetails(driver)
+        index.replace(
+            "a1",
+            1,
+            sequenceOf(
+                OfflinePlace("Café", node(1), "amenity", "cafe", "Café", GeoPoint(47.370, 8.540)),
+                OfflinePlace("Shop", OsmId(OsmType.Way, 2), "shop", "bakery", "Bakery", GeoPoint(47.371, 8.541)),
+                OfflinePlace("Hotel", OsmId(OsmType.Relation, 3), "tourism", "hotel", "Hotel", GeoPoint(47.372, 8.542)),
+                OfflinePlace("Route", OsmId(OsmType.Relation, 4), "route", "bus", null, GeoPoint(47.373, 8.543)),
+                OfflinePlace("Far", node(5), "amenity", "cafe", "Café", GeoPoint(47.500, 8.540)),
+            ),
+        )
+        store.replace(
+            "a1",
+            100,
+            listOf(
+                ElementDetails(node(1), mapOf("payment:lightning" to "yes")),
+                ElementDetails(OsmId(OsmType.Way, 2), mapOf("currency:XBT" to "yes")),
+                ElementDetails(OsmId(OsmType.Relation, 3), mapOf("payment:onchain" to "yes")),
+                ElementDetails(OsmId(OsmType.Relation, 4), mapOf("payment:lightning" to "yes")),
+                ElementDetails(node(5), mapOf("currency:XBT" to "yes")),
+            ),
+        )
+        // Newer area drops bitcoin tags on way(2) and adds payment:lightning_contactless on node(1).
+        store.replace(
+            "a2",
+            200,
+            listOf(
+                ElementDetails(node(1), mapOf("payment:lightning_contactless" to "yes")),
+                ElementDetails(OsmId(OsmType.Way, 2), mapOf("phone" to "+41 44 000 00 00")),
+            ),
+        )
+        val box = GeoBox(west = 8.53, south = 47.36, east = 8.55, north = 47.38)
+        val found = store.bitcoinIn(box).associateBy { it.osmId }
+        assertEquals(setOf(node(1), OsmId(OsmType.Relation, 3)), found.keys)
+        assertEquals("Café", found[node(1)]?.name)
+        assertEquals("Hotel", found[OsmId(OsmType.Relation, 3)]?.name)
+    }
 }

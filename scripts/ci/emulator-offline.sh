@@ -368,6 +368,81 @@ wait_for "Settings" 30 > /dev/null || fail "the map screen did not appear in Off
 if adb shell cmd uimode night | grep -q "yes"; then water="#1c4587"; else water="#3c78d8"; fi
 expect_water offline-mode "$water"
 check_alive "the area in Offline mode"
+
+# Bitcoin in Offline mode: the area's kept details hold payment:lightning on the bakery, so turning
+# Bitcoin on draws its amber badge without a connection or BTC Map's list and tapping it shows Accepts Lightning.
+# Rest inside the custom area's bounds (so Offline mode keeps its style) at a zoom from 14 that keeps the bakery in view.
+back_until_gone() {
+    local label=$1 deadline=$((SECONDS + $2)) dialogs dump
+    dialogs=$(anr_dialogs)
+    adb shell input keyevent KEYCODE_BACK
+    while ((SECONDS < deadline)); do
+        dump=$(dump_ui "wait") || exit 1
+        if ! centre_of "$dump" "$label" > /dev/null; then return 0; fi
+        if [ "$(anr_dialogs)" != "$dialogs" ]; then
+            dialogs=$(anr_dialogs)
+            adb shell input keyevent KEYCODE_BACK
+        fi
+        sleep 2
+    done
+    return 1
+}
+open_at "47.3785,8.5405?z=14.8"
+wait_for "Settings" 30 > /dev/null || fail "the map screen did not appear over the bakery in Offline mode"
+wait_for "Directions" 15 > /dev/null || fail "the geo link did not open its place sheet"
+back_until_gone "Directions" 15 || fail "Back did not close the geo place sheet"
+expect_water offline-bitcoin-before "$water"
+amber_spots() { python3 -I "$here/png_spots.py" "$out/$1.png" 0.03 0.11 0.97 0.78 '#c36b05,#d97706' 200; }
+amber_spots offline-bitcoin-before > "$out/offline-bitcoin-before.txt" || fail "png_spots could not read offline-bitcoin-before.png"
+before_btc=$(head -1 "$out/offline-bitcoin-before.txt")
+bitcoin_switch() {
+    local xy dump state
+    xy=$(wait_for "Map layers" 15) || fail "no Map layers button for offline bitcoin"
+    xy=$(tap_to "$xy" "Map layers" "Bitcoin" 10) || fail "the layers panel did not open or has no Bitcoin"
+    adb shell input tap $xy  # not tap_to: a switch tapped twice would undo itself
+    sleep 1
+    dump=$(dump_ui "offline-bitcoin-$1") || exit 1
+    state=$(checked_of "$dump" "Bitcoin") || true
+    [ "$state" = "$1" ] || fail "the switch did not turn Bitcoin to $1 in Offline mode (it is ${state:-not found})"
+    back_until_gone "Bitcoin" 15 || fail "Back did not close the layers panel"
+}
+bitcoin_switch true
+for take in 1 2 3 4 5; do
+    sleep 2
+    screenshot offline-bitcoin
+    found=$(amber_spots offline-bitcoin) || fail "png_spots could not read offline-bitcoin.png"
+    badges=$(head -1 <<< "$found")
+    echo "offline bitcoin badges, take $take: $badges (before the layer: $before_btc)"
+    [ "$((badges - before_btc))" -ge 1 ] && break
+done
+[ "$((badges - before_btc))" -ge 1 ] || fail "no amber bitcoin badge in Offline mode from the kept area (offline-bitcoin.png)"
+badge=$(python3 -I -c "
+import sys
+before = [tuple(map(int, l.split())) for l in open(sys.argv[1]).read().splitlines()[1:]]
+spots = [tuple(map(int, l.split())) for l in sys.argv[2].splitlines()[1:]]
+new = [s for s in spots if all(abs(s[0] - b[0]) > 20 or abs(s[1] - b[1]) > 20 for b in before)]
+one = sorted(new, key=lambda s: s[2])[len(new) // 2]
+print(one[0], one[1])" "$out/offline-bitcoin-before.txt" "$found") || fail "no offline bitcoin badge to tap"
+adb shell input tap $badge  # not tap_to: a point of the map, with no label to find it by again
+wait_for "Directions" 15 > /dev/null || fail "tapping an offline bitcoin badge opened no place page"
+shown=""
+for _ in 1 2 3; do
+    dump=$(dump_ui "offline-bitcoin-card") || exit 1
+    if grep -q 'text="Accepts Lightning"' "$dump"; then
+        shown=1
+        break
+    fi
+    xy=$(wait_for "Drag handle" 3) || fail "no handle on the offline bitcoin badge's place sheet"
+    adb shell input tap $xy  # not tap_to: it raises the sheet a stop
+    sleep 2
+done
+[ -n "$shown" ] || fail "tapping an offline bitcoin badge opened no place that accepts Lightning (offline-bitcoin-card.xml)"
+screenshot offline-bitcoin-card
+check_alive "offline bitcoin"
+adb shell input keyevent KEYCODE_BACK
+wait_for "Search offline" 10 > /dev/null || fail "back from the offline bitcoin place did not return to the map"
+bitcoin_switch false
+
 open_offline_maps
 wait_ready offline-final 20 || fail "the offline map is not Ready on the list"
 

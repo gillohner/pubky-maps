@@ -66,7 +66,7 @@ enum class MapDetail(
     /** Signed hiking trails (Waymarked Trails). */
     Hiking("hiking", "Hiking", onByDefault = false, service = Service.Hiking, needsConnection = true),
 
-    /** Places that take bitcoin (BTC Map), from the copy on the phone: drawn in Offline mode too. */
+    /** Places that take bitcoin (BTC Map, plus OpenStreetMap places in kept regions and areas): drawn in Offline mode too. */
     Bitcoin("bitcoin", "Bitcoin", onByDefault = false, service = Service.BtcMap, needsConnection = false),
 
     /** Drinking water, toilets, shelters and picnic sites, from the base map's own tiles (no server of its own). */
