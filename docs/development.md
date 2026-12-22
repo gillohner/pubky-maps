@@ -392,11 +392,15 @@ The run counts as ended by the kill whichever way JobScheduler noticed the dead 
 35 emulator, Android sometimes restarts the job service at once and otherwise leaves it to the run's
 guard job; both pass. `scripts/ci/synonym-blocked-check.py` checks how the test reads the job states.
 
-A second run also blocks the first map style, and the map must draw from the next one.
+A second run also blocks the first map style, and the map must draw from the next one. Then it
+clears app data, blocks both map style hosts (`tiles.openfreemap.org` and `tiles.versatiles.org`)
+until "The map could not load" with **Retry** shows, unblocks the style hosts, and waits without
+tapping Retry until the notice leaves and the map draws again.
 
 A case whose phone has no network after 120 s proves nothing about the app: its step ends with a
 warning and the output `network=missing`, and the case runs once more on a new boot, which must
-pass. Any other failure fails the job. `synonym-blocked-check.py` also checks that `android.yml` runs both cases this way.
+pass. Any other failure fails the job. `synonym-blocked-check.py` also checks that `android.yml`
+runs both cases this way and covers the automatic retry checks.
 
 ### Update probe (`scripts/ci/update-probe.py`)
 

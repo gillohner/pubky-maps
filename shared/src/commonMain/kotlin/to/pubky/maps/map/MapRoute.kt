@@ -13,7 +13,6 @@ import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -37,7 +36,6 @@ import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
-import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
@@ -316,12 +314,8 @@ fun MapRoute(
             connected = connected,
             areaInView = areaInView,
         )
-    // Saved, so a trip to Settings does not start again from a style that already failed.
-    var fallbackIndex by rememberSaveable(sources) { mutableIntStateOf(0) }
-    // An automatic try of the list (MapRetry) runs under "The map could not load" until a style
-    // loads: the blank map keeps saying why, and Retry stays where the user's finger may be.
-    var autoTrying by rememberSaveable(sources) { mutableStateOf(false) }
-    val fallback = StyleFallback(sources, fallbackIndex)
+    val styleRetry = rememberMapStyleRetry(sources, connected)
+    val fallback = styleRetry.fallback
     val locationState = rememberLocationState(provider = rememberDefaultLocationProvider())
     // A point of interest or Pubky place tapped on the map, or a pin dropped by a long-press; kept on rotation.
     var tapped by rememberSaveable(stateSaver = PlaceRefSaver) { mutableStateOf<PlaceRef?>(null) }
@@ -477,7 +471,7 @@ fun MapRoute(
     val pinsUnderPage by rememberUpdatedState(searchState?.mode == SearchMode.Editing && !wideScreen)
     val mapState =
         rememberMapState(
-            baseStyle = fallback.current?.let { BaseStyle.Uri(it.url) } ?: BaseStyle.Empty,
+            baseStyle = styleRetry.current?.let { BaseStyle.Uri(it.url) } ?: BaseStyle.Empty,
             // Read once: later views are kept by the map's own saved state (rotation, Settings).
             initialCameraPosition = remember { startView?.toCameraPosition() ?: WorldCamera },
         ) {
@@ -604,31 +598,19 @@ fun MapRoute(
     TrackPubkyPois(poiTiles, mapState, pubkyPlaces, places?.styleIcons)
     DensePois(mapState)
 
-    // A style that fails to load hands over to the next one in the list.
-    LaunchedEffect(mapState, sources) {
+    // A style that fails to load hands over to the next one in the list, and an automatic retry
+    // runs once every style failed while the map is on screen and connected (rememberMapStyleRetry).
+    LaunchedEffect(mapState, styleRetry) {
         snapshotFlow { mapState.style.loadState to mapState.style.baseStyle }
             .collect { (loadState, style) ->
-                if (loadState is StyleLoadState.Failed && style is BaseStyle.Uri) {
-                    fallbackIndex = StyleFallback(sources, fallbackIndex).failed(style.uri).index
+                if (style is BaseStyle.Uri) {
+                    when (loadState) {
+                        is StyleLoadState.Failed -> styleRetry.onStyleFailed(style.uri)
+                        is StyleLoadState.Ready -> styleRetry.onStyleReady()
+                        else -> Unit
+                    }
                 }
-                if (loadState is StyleLoadState.Ready && style is BaseStyle.Uri) autoTrying = false
             }
-    }
-    // Once every style failed, the list starts again by itself while the map is on screen and the
-    // phone has a connection (MapRetry): a map opened before the phone had a signal draws once it
-    // has one, without a tap on Retry. With regions the list itself changes with the connection.
-    val connectedNow by rememberUpdatedState(connected)
-    val lifecycle = LocalLifecycleOwner.current.lifecycle
-    LaunchedEffect(sources, lifecycle) {
-        retryUnavailableMap(
-            unavailable = snapshotFlow { StyleFallback(sources, fallbackIndex).allFailed },
-            connected = snapshotFlow { connectedNow },
-            started = lifecycle.currentStateFlow.map { it.isAtLeast(Lifecycle.State.STARTED) },
-            retry = {
-                autoTrying = true
-                fallbackIndex = StyleFallback(sources, fallbackIndex).retry().index
-            },
-        )
     }
 
     // The first whole view of the map, for the start time (once per map: Android takes the first
@@ -1203,11 +1185,8 @@ fun MapRoute(
     MapScreen(
         regions = regionsUi,
         attribution = mapCredits,
-        mapUnavailable = fallback.allFailed || autoTrying,
-        onRetryMap = {
-            autoTrying = false
-            fallbackIndex = fallback.retry().index
-        },
+        mapUnavailable = styleRetry.unavailable,
+        onRetryMap = styleRetry::retryNow,
         onMyLocation = myLocation,
         onOpenSettings = onOpenSettings,
         updateReady = updateReady,
