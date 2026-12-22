@@ -19,6 +19,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.measureTime
 
 /** The OSM details of the offline areas on this machine's SQLite (the app uses Android's), in the offline places' file. */
@@ -140,9 +141,6 @@ class OfflineDetailsDatabaseTest {
 
     @Test
     fun theLargestAreaOneDownloadMayTakeIsKeptInSecondsAndReadInAMillisecond() {
-        val driver = driver()
-        OfflinePlacesDatabase.Schema.create(driver)
-        val store = SqlOfflineDetails(driver)
         // 84,000 elements: Zürich and its surroundings, about the largest area one download may take.
         val details =
             (1L..84_000L).map {
@@ -151,13 +149,34 @@ class OfflineDetailsDatabaseTest {
                     mapOf("opening_hours" to "Mo-Fr 08:00-18:00", "website" to "https://example.ch/$it"),
                 )
             }
-        val write = measureTime { store.replace("zh", 1, details) }
-        assertTrue(write.inWholeSeconds < 10, "writing took $write")
-        // The fastest of a few warm rounds: the first reads run before the JIT has compiled the read
-        // path and take 2-4 times a warm read. A read that misses the index scans 84,000 rows in
-        // every round.
-        val read = fastestOf { repeat(100) { assertNotNull(store.detailsOf(node(42_000L + it))) } }
-        assertTrue(read.inWholeMilliseconds < 100, "100 reads took $read at best")
+        driver().use { driver ->
+            OfflinePlacesDatabase.Schema.create(driver)
+            val store = SqlOfflineDetails(driver)
+            val write = measureTime { store.replace("zh", 1, details) }
+            assertTrue(write.inWholeSeconds < 10, "writing took $write")
+        }
+        // Compare in turns against a copy without details_osm (fastestOfEach): on a busy CI runner
+        // parallel compilation can push 100 JDBC reads past a tight wall-clock cap, while the ratio
+        // still catches a missing or unused index at any machine speed.
+        File(dir, "offline-places.db").copyTo(File(dir, "unindexed.db"))
+        val (withoutIndex, withIndex) =
+            driver().use { indexedDriver ->
+                driver("unindexed.db").use { unindexedDriver ->
+                    unindexedDriver.execute(null, "DROP INDEX IF EXISTS details_osm", 0)
+                    val indexed = SqlOfflineDetails(indexedDriver)
+                    val unindexed = SqlOfflineDetails(unindexedDriver)
+                    fastestOfEach(
+                        { repeat(20) { assertNotNull(unindexed.detailsOf(node(42_000L + it))) } },
+                        { repeat(20) { assertNotNull(indexed.detailsOf(node(42_000L + it))) } },
+                    )
+                }
+            }
+        println("20 detail reads with index in $withIndex, without details_osm in $withoutIndex")
+        assertTrue(withIndex < 100.milliseconds, "20 reads took $withIndex at best")
+        assertTrue(
+            withIndex * 3 < withoutIndex,
+            "20 indexed reads took $withIndex, without details_osm $withoutIndex",
+        )
     }
 
     @Test
