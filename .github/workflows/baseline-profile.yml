@@ -9,8 +9,8 @@ name: baseline-profile
 #   (scripts/ci/startup_benchmark.py, which fails the job when a start was left out), the results to
 #   the artifact `startup-benchmark`.
 # Run it by hand (Actions > baseline-profile > Run workflow, on any branch) after a change to what the
-# start runs; it also runs on a push that changes baselineprofile/, this workflow, a version or the
-# summary script.
+# start runs; it also runs on a push that changes baselineprofile/, this workflow, a version, the
+# benchmark runner scripts or the summary script.
 on:
   workflow_dispatch:
   push:
@@ -19,6 +19,9 @@ on:
       - "baselineprofile/**"
       - ".github/workflows/baseline-profile.yml"
       - "gradle/libs.versions.toml"
+      - "scripts/ci/anr-lib.sh"
+      - "scripts/ci/app_log.py"
+      - "scripts/ci/benchmark-run.sh"
       - "scripts/ci/startup_benchmark.py"
 concurrency:
   group: baseline-profile-${{ github.ref }}
@@ -139,7 +142,7 @@ jobs:
           ram-size: 4096M
           emulator-options: -no-snapshot-save ${{ env.EMULATOR_OPTIONS }}
           disable-animations: true
-          script: ${{ matrix.run }}
+          script: bash scripts/ci/benchmark-run.sh /tmp/baseline-profile "the ${{ matrix.job }} run failed; see the ${{ matrix.job }}-reports artifact" ${{ matrix.run }}
       # The table goes to the summary also when the step fails because a start was left out.
       - name: startup times
         id: startup
@@ -170,6 +173,7 @@ jobs:
         with:
           name: ${{ matrix.job }}-reports
           path: |
+            /tmp/baseline-profile/
             baselineprofile/build/outputs/
             baselineprofile/build/reports/
           if-no-files-found: ignore

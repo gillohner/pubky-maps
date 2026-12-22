@@ -13,17 +13,23 @@ internal const val PACKAGE = "to.pubky.maps"
 /** How long a wait for a control or a page takes at most. */
 internal const val WAIT_MS = 15_000L
 
-/** Clears logcat, so only the next start's "map drawn" line counts in [waitForMapDrawn]. */
-internal fun MacrobenchmarkScope.clearLog() {
-    device.executeShellCommand("logcat -c")
-}
+/**
+ * The latest "map drawn" line already in logcat before a cold start, so [waitForMapDrawn] matches
+ * only a newer start without clearing logcat (`logcat -c` would erase an earlier test's ANR or
+ * app logs before the end-of-run check reads them).
+ */
+internal fun MacrobenchmarkScope.lastMapDrawnLine(): String? =
+    device
+        .executeShellCommand("logcat -d -s $MAP_LOG_TAG:I")
+        .lineSequence()
+        .lastOrNull { MAP_DRAWN in it }
 
 /** Starts the app cold from the launcher until the map has drawn its first whole view. */
 internal fun MacrobenchmarkScope.startUntilMapDrawn() {
     pressHome()
-    clearLog()
+    val before = lastMapDrawnLine()
     startActivityAndWait()
-    waitForMapDrawn()
+    waitForMapDrawn(afterLine = before)
 }
 
 /** The node [selector] finds within [timeoutMs]; fails with [failure] when none shows. */
@@ -73,14 +79,15 @@ internal fun MacrobenchmarkScope.tapLabel(
 }
 
 /**
- * Waits for the app's "map drawn" line (`MapDrawnReport.kt`), logged when the map has drawn its
- * first whole view: the style, the tiles and the labels, the whole of the start. The app reports
- * itself fully drawn right after it.
+ * Waits for a "map drawn" line (`MapDrawnReport.kt`) newer than [afterLine], logged when the map
+ * has drawn its first whole view: the style, the tiles and the labels, the whole of the start. The
+ * app reports itself fully drawn right after it.
  */
-internal fun MacrobenchmarkScope.waitForMapDrawn() {
+internal fun MacrobenchmarkScope.waitForMapDrawn(afterLine: String? = null) {
     val deadline = System.currentTimeMillis() + MAP_DRAWN_WAIT_MS
     while (System.currentTimeMillis() < deadline) {
-        if (device.executeShellCommand("logcat -d -s $MAP_LOG_TAG:I").contains(MAP_DRAWN)) return
+        val last = lastMapDrawnLine()
+        if (last != null && last != afterLine) return
         Thread.sleep(POLL_MS)
     }
     error("the map did not draw within ${MAP_DRAWN_WAIT_MS / 1000} s (no \"$MAP_DRAWN\" line from $MAP_LOG_TAG)")

@@ -26,16 +26,10 @@ fail() {
     exit 1
 }
 
-# The system's "ANR in to.pubky.maps" line in the log file $1 (any of the app's processes), or nothing.
-own_anr() { grep -m1 -E "ANR in ${pkg//./\\.}([^[:alnum:]_.]|$)" "$1" || true; }
+# shellcheck source=anr-lib.sh
+source "$(dirname "${BASH_SOURCE[0]}")/anr-lib.sh"
 
-# Android shows no "isn't responding" or "keeps stopping" dialog with this on: it closes an app that
-# stopped responding instead, after logging "ANR in <process>". The emulator's launcher stalls now
-# and then, its dialog then comes back every few seconds and holds the focus while it shows, so a
-# Back or a tap meant for the app goes to the dialog. This app's own ANR is read from that log line
-# (check_no_crash, fail). As scripts/ci/emulator.py's HIDE_ERROR_DIALOGS.
-adb shell settings put global hide_error_dialogs 1 > /dev/null 2>&1 || true
-echo "hide_error_dialogs: $(adb shell settings get global hide_error_dialogs 2>&1 || true)" >&2
+hide_error_dialogs
 
 screenshot() { adb exec-out screencap -p > "$out/$1.png"; }
 
