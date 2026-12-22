@@ -109,6 +109,7 @@ private class Shown {
     val kinds = mutableListOf<SearchGridKind>()
     val typed = mutableListOf<String>()
     var saved = 0
+    var events = 0
 }
 
 @Composable
@@ -144,6 +145,7 @@ private fun SearchScreen(shown: Shown) {
                             },
                             onOpenSaved = { shown.saved++ },
                             onKind = { shown.kinds += it },
+                            onEvents = { shown.events++ },
                         ),
                 ),
         ) { Box(Modifier.fillMaxSize().background(Color.Gray)) }
@@ -181,7 +183,7 @@ class SearchPageTest {
     private val editing = SearchState(mode = SearchMode.Editing)
 
     @Test
-    fun thePageOpensOnTheGridThenBookmarksThenTheRecentSearches() {
+    fun thePageOpensOnTheGridThenEventsThenBookmarksThenTheRecentSearches() {
         show(editing)
         compose.onNode(pane("Search")).assertExists()
         val tree = compose.onRoot(useUnmergedTree = true).printToString()
@@ -189,6 +191,7 @@ class SearchPageTest {
             (
                 SEARCH_GRID.map { it.label } +
                     listOf(
+                        "Events",
                         "Bookmarks",
                         "Recent searches",
                         "zoo",
@@ -196,6 +199,8 @@ class SearchPageTest {
                     )
             ).map { tree.indexOf("'[$it]'") }
         assertTrue("$order in $tree", order.all { it >= 0 } && order == order.sorted())
+        compose.onNode(hasText("Events") and hasClickAction()).performClick()
+        assertEquals(1, shown.events)
     }
 
     @Test
@@ -230,19 +235,21 @@ class SearchPageTest {
     fun typedTextTakesTheGridAndBookmarksAway() {
         show(editing.copy(query = "ue"))
         compose.onNodeWithText("Restaurants").assertDoesNotExist()
+        compose.onNodeWithText("Events").assertDoesNotExist()
         compose.onNodeWithText("Bookmarks").assertDoesNotExist()
         // The recent search that starts with the text stays.
         compose.onNodeWithText("Uetliberg").assertExists()
         compose.onNodeWithText("zoo").assertDoesNotExist()
     }
 
-    /** The start of a route is a place, not a kind of place: its search page has no grid. */
+    /** The start of a route is a place, not a kind of place or an event: its search page has no grid or Events. */
     @Test
     fun theSearchForARoutesStartHasNoGrid() {
         shown.start = editing
         show(SearchState())
         compose.onNodeWithText("zoo").assertExists()
         compose.onNodeWithText("Restaurants").assertDoesNotExist()
+        compose.onNodeWithText("Events").assertDoesNotExist()
     }
 
     private fun pageHeight() =

@@ -348,10 +348,21 @@ class SearchController(
     fun searchKind(
         kind: SearchGridKind,
         area: SearchArea,
+    ) = searchPreset(kind.label, area)
+
+    /**
+     * The search page's Events entry was tapped: "Events" goes into the bar and is searched at
+     * once, as if typed and Search pressed. It is no recent search: the entry is always there.
+     */
+    fun searchEvents(area: SearchArea) = searchPreset(EVENTS_QUERY, area)
+
+    private fun searchPreset(
+        query: String,
+        area: SearchArea,
     ) {
         cancelSearch()
         _state.update {
-            it.copy(query = kind.label, mode = SearchMode.Editing, selected = null, textSetBySearch = it.textSetBySearch + 1)
+            it.copy(query = query, mode = SearchMode.Editing, selected = null, textSetBySearch = it.textSetBySearch + 1)
         }
         submit(area, remember = false)
     }

@@ -1570,6 +1570,7 @@ private fun rememberMapSearch(
                 onSearchThisArea = { controller.searchThisArea(mapState.searchArea()) },
                 onScopeChange = controller::setScope,
                 onKind = { controller.searchKind(it, mapState.searchArea()) },
+                onEvents = { controller.searchEvents(mapState.searchArea()) },
             )
         }
     // The clock ticks only while a row tells the time: open or closed by its hours, or when an event is.
