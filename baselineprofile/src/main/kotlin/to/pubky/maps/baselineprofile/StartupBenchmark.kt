@@ -42,7 +42,8 @@ class StartupBenchmark {
 
     // Macrobenchmark marks a trace config of the test's own as experimental.
     @OptIn(ExperimentalBenchmarkConfigApi::class, ExperimentalPerfettoCaptureApi::class)
-    private fun start(compilation: CompilationMode) =
+    private fun start(compilation: CompilationMode) {
+        var beforeStart: String? = null
         rule.measureRepeated(
             packageName = PACKAGE,
             metrics = listOf(StartupTimingMetric()),
@@ -52,15 +53,16 @@ class StartupBenchmark {
             experimentalConfig = ExperimentalConfig(perfettoConfig = startupTraceConfig),
             setupBlock = {
                 pressHome()
-                clearLog()
+                beforeStart = lastMapDrawnLine()
             },
         ) {
             startActivityAndWait()
-            waitForMapDrawn()
+            waitForMapDrawn(afterLine = beforeStart)
             // The fully drawn time ends with the frame the app's window draws after its report
             // (MapDrawnReport.kt), which has to be in the trace; the line can be read before it.
             Thread.sleep(FRAME_AFTER_REPORT_MS)
         }
+    }
 
     private companion object {
         // Ten cold starts each, about four minutes a test on the CI emulator (run 49154274941).

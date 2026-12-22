@@ -75,8 +75,9 @@ key) without a compiled profile, as the first starts after an install from GitHu
 Baseline Profile compiled, each until the map has drawn its first whole view. Its job summary gives
 the median time to the first frame and to the map drawn, the fastest and slowest start, what the
 profile saves and how many of the ten starts were read from their traces
-(`scripts/ci/startup_benchmark.py`); the results are the `startup-benchmark` artifact, the test's
-logcat the `measure-reports` artifact. The job fails when Macrobenchmark left a start out (its trace
+(`scripts/ci/startup_benchmark.py`); the results are the `startup-benchmark` artifact, each job's
+`logcat.txt` in its reports artifact (`generate-reports` on failure, `measure-reports` always), and
+any failure or Pubky Maps ANR prints the app's last log lines into the job log. The job fails when Macrobenchmark left a start out (its trace
 holds no fully drawn), after writing the summary. Each start is traced in `StartupTraceConfig.kt`:
 Macrobenchmark's own config without its `track_event` source, which app processes serve.
 The emulator draws with a software GPU and the tiles come over the network, so these are slower than
@@ -175,7 +176,9 @@ while waiting for a row): each failing check adds its error line. The sign-in pr
 Synonym-blocked test print them on any failure, also an adb error or a broken script (`run` in
 `scripts/ci/emulator.py`, checked by `scripts/ci/emulator-check.py`). The update probe prints them
 when a step failed, from the whole log it then saves as `logcat-all.txt` (its `logcat.txt` keeps only
-the probe's tags). Read them there after a re-run: re-running a job deletes the earlier attempt's
+the probe's tags). `scripts/ci/frame-timing.sh` and `scripts/ci/benchmark-run.sh` (used by
+`baseline-profile.yml`) print them on a failed run or a Pubky Maps ANR too (`scripts/ci/anr-lib.sh`).
+Read them there after a re-run: re-running a job deletes the earlier attempt's
 artifacts, while each attempt's job log stays.
 
 When another app's "isn't responding" dialog swallowed a tap that opens a page, the bash emulator
@@ -190,13 +193,16 @@ fails a tap that does not. The update probe's taps are plain.
 
 Such a dialog seldom shows: before they start the app, the bash emulator tests (`emulator-lib.sh` as
 it is sourced), the sign-in probe and the Synonym-blocked test (`start_app` in
-`scripts/ci/emulator.py`) and the update probe set Android's `hide_error_dialogs`, and Android then
-closes another app that stops responding instead of asking; the benchmarks do not set it. The
+`scripts/ci/emulator.py`), the update probe, `scripts/ci/frame-timing.sh` and
+`scripts/ci/benchmark-run.sh` (`baseline-profile.yml`, via `scripts/ci/anr-lib.sh`) set Android's
+`hide_error_dialogs`, and Android then closes another app that stops responding instead of asking. The
 emulator's launcher stalls on some boots, its dialog then comes back every few seconds and holds the
 focus while it shows, and a Back meant for the app goes to the dialog. A Pubky Maps ANR, also one
-in the background, then shows only in the log: `check_alive` (bash `check_no_crash`) fails on
-Android's `ANR in to.pubky.maps` line, and a failure after it names it (`emulator-check.py` and
-`emulator-lib-check.py` check both against a fake adb).
+in the background, then shows only in the log: `check_alive` (bash `check_no_crash`) and the
+benchmark runners' end-of-run check (`finish_benchmark_log` in `anr-lib.sh`, with `StartSteps.kt`
+never clearing logcat between iterations) fail on Android's `ANR in to.pubky.maps` line, and a
+failure after it names it (`emulator-check.py`, `emulator-lib-check.py` and `benchmark-run-check.py`
+check them against a fake adb).
 
 ### Smoke test (`scripts/ci/emulator-smoke.sh`)
 
@@ -554,7 +560,7 @@ path in `FrameTimingBenchmark` in the same pull request. `scripts/ci/frame-timin
 | `advisories.yml` | Changes to the crate graph or `deny.toml`, and every Monday on main | `cargo deny` advisories, and one Pubky SDK in the app |
 | `gradle-advisories.yml` | Dependency changes, and every Monday on main | OSV advisories of shipped Maven libraries |
 | `release.yml` | Every push to `main`, `v*` tags, manual runs | Edge, stable and dev releases |
-| `baseline-profile.yml` | Manual runs, and pushes that change `baselineprofile/`, the workflow, `libs.versions.toml` or `startup_benchmark.py` | Generates the Baseline Profile and measures cold starts on the API 35 emulator |
+| `baseline-profile.yml` | Manual runs, and pushes that change `baselineprofile/`, the workflow, `libs.versions.toml`, `anr-lib.sh`, `app_log.py`, `benchmark-run.sh` or `startup_benchmark.py` | Generates the Baseline Profile and measures cold starts on the API 35 emulator |
 
 On a branch, every job of `android.yml` tests the branch merged with main as the run's `changes` job
 found it (`scripts/ci/merge-main.py`; the "merge main" notice names that commit). A branch that

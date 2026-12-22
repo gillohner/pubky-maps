@@ -22,6 +22,8 @@ place_port=18492
 here=$(cd "$(dirname "$0")" && pwd)
 root=$(cd "$here/../.." && pwd)
 fixtures="$root/shared/src/commonTest/fixtures"
+# shellcheck source=anr-lib.sh
+source "$here/anr-lib.sh"
 mkdir -p "$out"
 
 pids=()
@@ -47,8 +49,7 @@ for port in "$map_port" "$search_port" "$place_port"; do
 done
 python3 -I "$here/frame_timing_gps.py" "$fixtures/search/hauptbahnhof-kunsthaus.valhalla.json" &
 pids+=($!)
-adb logcat -G 16M || true
-adb logcat -c || true
+prepare_benchmark_log
 
 status=0
 # Only FrameTimingBenchmark: StartupBenchmark, in the same module, runs in baseline-profile.yml.
@@ -56,17 +57,11 @@ status=0
 # of the tested app only its graph, as the run takes only the APK from it).
 (cd "$root" && ./gradlew --offline :baselineprofile:connectedDirectBenchmarkReleaseAndroidTest \
     -Pandroid.testInstrumentationRunnerArguments.class=to.pubky.maps.baselineprofile.FrameTimingBenchmark) || status=$?
-adb logcat -d > "$out/logcat.txt" 2> /dev/null || true
-# The result file of the run, and on a failure the app's last log lines in the job log.
+# The result file of the run, and on a failure or ANR the app's last log lines in the job log.
 result=$(find "$root/baselineprofile/build/outputs" -name '*benchmarkData.json' 2> /dev/null | head -n 1 || true)
 if [ -n "$result" ]; then cp "$result" "$out/benchmarkData.json"; fi
-if [ "$status" != 0 ]; then
-    echo "::error::the frame timing benchmark failed (a path did not run to its end); see the test report in the artifact"
-    echo "::group::The app's last log lines"
-    python3 -I "$here/app_log.py" "$out/logcat.txt" "$pkg" || true
-    echo "::endgroup::"
-    exit "$status"
-fi
+finish_benchmark_log "$out/logcat.txt" "$pkg" "$status" \
+    "the frame timing benchmark failed (a path did not run to its end); see the test report in the artifact"
 if [ -z "$result" ]; then
     echo "::error::the benchmark wrote no result file (benchmarkData.json)"
     exit 1
