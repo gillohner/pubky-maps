@@ -1,15 +1,24 @@
 package to.pubky.maps.android
 
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
+import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.printToString
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.unit.dp
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -57,6 +66,8 @@ class SearchInAreaTest {
 
     private val picked = ArrayList<String>()
     private val scopes = ArrayList<SearchScope>()
+    private var expectedHeaderColor = Color.Unspecified
+    private var expectedHeaderStyle = TextStyle.Default
 
     private fun show(
         results: List<SearchResult>,
@@ -80,6 +91,8 @@ class SearchInAreaTest {
             )
         compose.setContent {
             PubkyMapsTheme {
+                expectedHeaderColor = MaterialTheme.colorScheme.primary
+                expectedHeaderStyle = MaterialTheme.typography.titleSmall
                 SearchList(
                     state,
                     recents = emptyList(),
@@ -103,6 +116,28 @@ class SearchInAreaTest {
         assertTrue("$order in $tree", order.all { it >= 0 } && order == order.sorted())
         compose.onNodeWithText("Cafe Neumärt").performClick()
         assertEquals(listOf("Cafe Neumärt"), picked)
+    }
+
+    @Test
+    fun elsewhereUsesTheListPagesSectionHeader() {
+        show(listOf(cafe("Café Yucca", 1, inView = true), cafe("Cafe Neumärt", 2, inView = false)))
+        val node = compose.onNodeWithText("Elsewhere")
+        node.assert(heading)
+        val layouts = mutableListOf<TextLayoutResult>()
+        node
+            .fetchSemanticsNode()
+            .config[SemanticsActions.GetTextLayoutResult]
+            .action
+            ?.invoke(layouts)
+        val style = layouts.single().layoutInput.style
+        assertEquals(expectedHeaderColor, style.color)
+        assertEquals(expectedHeaderStyle.fontSize, style.fontSize)
+        assertEquals(expectedHeaderStyle.fontWeight, style.fontWeight)
+        val aboveBottom = compose.onNode(hasText("Café Yucca") and hasClickAction()).getUnclippedBoundsInRoot().bottom
+        val titleBounds = node.getUnclippedBoundsInRoot()
+        val belowTop = compose.onNode(hasText("Cafe Neumärt") and hasClickAction()).getUnclippedBoundsInRoot().top
+        assertEquals(24.dp.value, (titleBounds.top - aboveBottom).value, 1f)
+        assertEquals(8.dp.value, (belowTop - titleBounds.bottom).value, 1f)
     }
 
     @Test

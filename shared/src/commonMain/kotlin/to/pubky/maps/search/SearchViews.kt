@@ -59,7 +59,6 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.customActions
-import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.LinkAnnotation
@@ -93,6 +92,7 @@ import to.pubky.maps.ui.LabelIcon
 import to.pubky.maps.ui.MapColors
 import to.pubky.maps.ui.MapSurfaces
 import to.pubky.maps.ui.Motion
+import to.pubky.maps.ui.SectionHeader
 import to.pubky.maps.ui.SkeletonBar
 import to.pubky.maps.ui.Space
 import to.pubky.maps.ui.TouchTarget
@@ -285,7 +285,7 @@ fun SearchList(
                     item(key = "events") { EventsRow(actions.onEvents, Modifier.rowMotion(this)) }
                 }
                 actions.onOpenSaved?.let { openSaved -> item(key = "saved") { BookmarksRow(openSaved, Modifier.rowMotion(this)) } }
-                if (shownRecents.isNotEmpty()) item(key = "recent-title") { ListTitle("Recent searches", Modifier.rowMotion(this)) }
+                if (shownRecents.isNotEmpty()) item(key = "recent-title") { SectionHeader("Recent searches", Modifier.rowMotion(this)) }
             }
             items(shownRecents, key = { "recent:${it.key}" }) { entry ->
                 RecentRow(
@@ -303,7 +303,7 @@ fun SearchList(
                 items(SKELETON_ROWS, key = { "skeleton:$it" }) { index -> SkeletonRow(spoken = index == 0, Modifier.rowMotion(this)) }
             }
             for (group in resultGroups(state.listed, state.listedScope)) {
-                group.title?.let { title -> item(key = "group:$title") { ListTitle(title, Modifier.rowMotion(this)) } }
+                group.title?.let { title -> item(key = "group:$title") { SectionHeader(title, Modifier.rowMotion(this)) } }
                 items(group.results, key = ::resultKey) { result ->
                     ResultRow(
                         result,
@@ -414,19 +414,6 @@ private fun ScopeChips(
             )
         }
     }
-}
-
-/** A heading in the list: "Recent searches", "Elsewhere". */
-@Composable
-private fun ListTitle(
-    text: String,
-    modifier: Modifier = Modifier,
-) {
-    Text(
-        text,
-        style = MaterialTheme.typography.titleMedium,
-        modifier = modifier.padding(start = Space.lg, end = Space.lg, top = Space.lg, bottom = Space.xs).semantics { heading() },
-    )
 }
 
 /**
