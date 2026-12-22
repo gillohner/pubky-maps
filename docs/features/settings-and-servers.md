@@ -41,7 +41,7 @@ parts (`ui/ListParts.kt`):
   switch row is one switch with its state; a row that only informs is read as one text and takes no
   tap.
 - **The group title** (`SectionHeader`): `titleSmall` in `primary`, 24 dp over it and 8 dp under it,
-  a heading for TalkBack.
+  a heading for TalkBack (Search's "Recent searches" and "Elsewhere" use it too).
 - **The intro paragraph** (`PageIntro`): `bodyMedium` in `onSurfaceVariant`, for what explains a page
   or stands in for an empty list.
 - **The badge** (`Badge`): `labelMedium` on `secondaryContainer` ("Synonym", "Private", "On this

@@ -32,9 +32,9 @@ import androidx.compose.ui.unit.sp
 
 /*
  * The parts every list page is made of (Settings and its pages, Offline maps, Bookmarks, Account and
- * the write pages): one group title, one intro paragraph, one badge, one radio row and one row
- * family. A page takes these instead of drawing its own, so a title, a paragraph or a row looks the
- * same on every page.
+ * the write pages; Search shares SectionHeader): one group title, one intro paragraph, one badge,
+ * one radio row and one row family. A page takes these instead of drawing its own, so a title, a
+ * paragraph or a row looks the same on every page.
  */
 
 /** The room around a group title on a list page: [Space.xl] over it, [Space.sm] under it. */

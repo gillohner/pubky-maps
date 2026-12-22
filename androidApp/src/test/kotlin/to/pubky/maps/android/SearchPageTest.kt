@@ -4,6 +4,7 @@ import androidx.activity.ComponentActivity
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
@@ -18,6 +19,7 @@ import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
@@ -26,6 +28,7 @@ import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isHeading
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -35,6 +38,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.printToString
 import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import org.junit.Assert.assertEquals
@@ -201,6 +205,49 @@ class SearchPageTest {
         assertTrue("$order in $tree", order.all { it >= 0 } && order == order.sorted())
         compose.onNode(hasText("Events") and hasClickAction()).performClick()
         assertEquals(1, shown.events)
+    }
+
+    @Test
+    fun recentSearchesUsesTheListPagesSectionHeader() {
+        var expectedColor = Color.Unspecified
+        var expectedStyle = TextStyle.Default
+        shown.search = editing
+        compose.setContent {
+            PubkyMapsTheme {
+                expectedColor = MaterialTheme.colorScheme.primary
+                expectedStyle = MaterialTheme.typography.titleSmall
+                MapScreen(
+                    attribution =
+                        ServerDefaults.lists
+                            .mapStyles(darkTheme = false)
+                            .first()
+                            .attribution,
+                    mapUnavailable = false,
+                    onRetryMap = {},
+                    onMyLocation = {},
+                    onOpenSettings = {},
+                    search = MapSearch(shown.search, searchRecents, userLocation = null, actions = SearchActions(onOpenSaved = {})),
+                ) { Box(Modifier.fillMaxSize().background(Color.Gray)) }
+            }
+        }
+        compose.waitForIdle()
+        val node = compose.onNodeWithText("Recent searches")
+        node.assert(isHeading())
+        val layouts = mutableListOf<TextLayoutResult>()
+        node
+            .fetchSemanticsNode()
+            .config[SemanticsActions.GetTextLayoutResult]
+            .action
+            ?.invoke(layouts)
+        val style = layouts.single().layoutInput.style
+        assertEquals(expectedColor, style.color)
+        assertEquals(expectedStyle.fontSize, style.fontSize)
+        assertEquals(expectedStyle.fontWeight, style.fontWeight)
+        val bookmarksBottom = compose.onNode(hasText("Bookmarks") and hasClickAction()).getUnclippedBoundsInRoot().bottom
+        val titleBounds = node.getUnclippedBoundsInRoot()
+        val firstRecentTop = compose.onNode(hasText("zoo") and hasClickAction()).getUnclippedBoundsInRoot().top
+        assertEquals(24.dp.value, (titleBounds.top - bookmarksBottom).value, 1f)
+        assertEquals(8.dp.value, (firstRecentTop - titleBounds.bottom).value, 1f)
     }
 
     @Test
