@@ -296,6 +296,158 @@ for first, again in zip(steps[::2], steps[1::2]):
            f"the new boot runs on the first boot's {blocked.BOOT_AGAIN}")
     expect("--boot-again-without-network" in again_script, False, f"the new boot must pass: {again_script}")
     expect(again_script.split()[6] != first_script.split()[6], True, f"the new boot writes into the first's out directory: {again_script}")
+expect('"$RUNNER_TEMP/dns"' in job, True, "synonym-blocked passes $RUNNER_TEMP/dns to block-hosts.sh")
+expect(re.search(r"^\s*SYNONYM_DOMAINS:\s*\S+", job, re.M) is not None, True, "synonym-blocked sets SYNONYM_DOMAINS")
+expect('if case == "openfreemap" and dns_dir:' in MAIN and "automatic_map_retry(dev, dns_dir, synonym_domains)" in MAIN,
+       True, "main() runs automatic_map_retry in openfreemap when dns_dir is set")
+
+# Automatic map retry checks: notice detection and recovery never pass on empty or unrelated dumps.
+RETRY_SHOWN = ET.fromstring(
+    '<hierarchy><node text="The map could not load" bounds="[1,2][3,4]" />'
+    '<node text="Retry" bounds="[5,6][7,8]" />'
+    '<node content-desc="Show my location" bounds="[9,10][11,12]" /></hierarchy>')
+MAP_OK = ET.fromstring(
+    '<hierarchy><node content-desc="Show my location" bounds="[9,10][11,12]" />'
+    '<node content-desc="Map data: OpenFreeMap" bounds="[1,2][3,4]" /></hierarchy>')
+UNRELATED = ET.fromstring('<hierarchy><node text="Settings" bounds="[1,2][3,4]" /></hierarchy>')
+
+class RetryDevice:
+    """Fake device driving automatic_map_retry without touching adb or dnsmasq."""
+
+    def __init__(self, dumps, credits_texts=None, resolves_blocked=False):
+        self.dumps = list(dumps)
+        self.idx = 0
+        self.t = 0.0
+        self.shells = []
+        self.taps = []
+        self.cleared_logs = 0
+        self.started = 0
+        self.screenshots = []
+        self.waited_map = []
+        self.checked_alive = []
+        self.checked_strict = []
+        self.credits_texts = ["Report a map error", *(credits_texts or ["OpenFreeMap", "OpenStreetMap"])]
+        self.resolves_blocked = resolves_blocked
+        self.host_calls = []
+
+    def find(self, nodes, text, exact=True):
+        return blocked.Device.find(None, nodes, text, exact)
+
+    def texts(self, nodes):
+        return blocked.Device.texts(None, nodes)
+
+    def dump(self, name="ui"):
+        if name == "map-retry-credits":
+            return [ET.Element("node", text=t) for t in self.credits_texts]
+        node_root = self.dumps[min(self.idx, len(self.dumps) - 1)]
+        self.idx += 1
+        return list(node_root.iter("node"))
+
+    def wait_for(self, text, timeout, exact=True):
+        if text == "Map data":
+            return ET.Element("node", bounds="[10,20][30,40]", **{"content-desc": "Map data"})
+        if text in ("Report a map error", "Show my location"):
+            return ET.Element("node", text=text, bounds="[1,2][3,4]")
+        return None
+
+    def tap_node(self, node):
+        self.taps.append(node.get("content-desc") or node.get("text"))
+
+    def back(self):
+        pass
+
+    def shell(self, *args, check=False, timeout=60):
+        self.shells.append(" ".join(args))
+        return ""
+
+    def clear_logs(self):
+        self.cleared_logs += 1
+
+    def start_app(self):
+        self.started += 1
+
+    def screenshot(self, name):
+        self.screenshots.append(name)
+
+    def wait_for_map(self, name):
+        self.waited_map.append(name)
+
+    def check_alive(self, step):
+        self.checked_alive.append(step)
+
+    def check_strict_mode(self, step):
+        self.checked_strict.append(step)
+
+    def fail(self, msg):
+        raise Failed(msg)
+
+
+probe_dev = RetryDevice([])
+expect(blocked.retry_notice_shown(probe_dev, list(RETRY_SHOWN.iter("node"))), True, "retry notice shown")
+expect(blocked.retry_notice_shown(probe_dev, list(MAP_OK.iter("node"))), False, "retry notice absent")
+expect(blocked.retry_notice_shown(probe_dev, []), False, "retry notice on empty dump")
+expect(blocked.map_recovered_without_retry(probe_dev, list(MAP_OK.iter("node"))), True, "map recovered")
+expect(blocked.map_recovered_without_retry(probe_dev, list(RETRY_SHOWN.iter("node"))), False, "not recovered while Retry shown")
+expect(blocked.map_recovered_without_retry(probe_dev, []), False, "empty dump is not recovered")
+expect(blocked.map_recovered_without_retry(probe_dev, list(UNRELATED.iter("node"))), False, "unrelated screen is not recovered")
+
+
+def run_retry(dumps, credits_texts=None, resolves_blocked=False):
+    dev = RetryDevice(dumps, credits_texts=credits_texts, resolves_blocked=resolves_blocked)
+    dev.airplane_calls = []
+
+    def set_hosts(dns_dir, domains):
+        dev.host_calls.append((dns_dir, list(domains)))
+
+    def set_airplane(_dev, on):
+        dev.airplane_calls.append(on)
+
+    def is_open(_dev, host):
+        if host == "openstreetmap.org":
+            return True
+        return resolves_blocked
+
+    def now():
+        return dev.t
+
+    def sleep(s):
+        dev.t += s
+
+    with contextlib.redirect_stdout(io.StringIO()):
+        blocked.automatic_map_retry(
+            dev, "/tmp/dns", ["pubky.app"],
+            set_hosts=set_hosts,
+            is_open=is_open,
+            set_airplane=set_airplane,
+            now=now,
+            sleep=sleep,
+        )
+    return dev
+
+
+dev = run_retry([RETRY_SHOWN, RETRY_SHOWN, MAP_OK])
+expect(dev.airplane_calls, [True, False], "toggles airplane mode to flush netd DNS cache")
+expect(dev.host_calls, [
+    ("/tmp/dns", ["pubky.app", "tiles.openfreemap.org", "tiles.versatiles.org"]),
+    ("/tmp/dns", ["pubky.app"]),
+], "blocks both style hosts then unblocks them")
+expect("Retry" in dev.taps, False, f"Retry must not be tapped during automatic retry: {dev.taps}")
+expect(dev.waited_map, ["map-retry-recovered"], "waited for recovered map")
+expect(dev.checked_strict, ["synonym-blocked, map-retry"], "checked StrictMode after recovery")
+expect("pm clear to.pubky.maps" in dev.shells, True, "clears app cache before testing blocked styles")
+
+for name, args in (
+    ("still resolves when blocked", dict(dumps=[RETRY_SHOWN], resolves_blocked=True)),
+    ("notice never appeared", dict(dumps=[MAP_OK])),
+    ("never recovered after unblock", dict(dumps=[RETRY_SHOWN])),
+    ("no style in credits", dict(dumps=[RETRY_SHOWN, MAP_OK], credits_texts=["Unknown"])),
+):
+    failed = False
+    try:
+        run_retry(**args)
+    except Failed:
+        failed = True
+    expect(failed, True, f"automatic_map_retry must fail when {name}")
 
 if failures:
     print("FAIL synonym-blocked.py:\n  " + "\n  ".join(failures))

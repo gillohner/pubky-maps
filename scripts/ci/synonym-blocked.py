@@ -26,18 +26,26 @@ boot), then:
   once more and runs the job: at once (Android restarts the crashed job service itself, on some
   runs) or for the run's guard job, which schedules the outbox job anew (on the others).
 
+- (`openfreemap` case, with `DNS_DIR` or `RUNNER_TEMP` set) after the checks above, clears app data, blocks both map
+  style hosts (`tiles.openfreemap.org` and `tiles.versatiles.org`) as well, confirms "The map could
+  not load" with **Retry** shows, unblocks the style hosts, and waits without tapping Retry until
+  the notice leaves and the map draws again.
+
 Usage: synonym-blocked.py <apk> <session fixture json> <synonym|openfreemap> <out dir> [--boot-again-without-network]
 """
 import json
 import os
 import re
+import subprocess
 import sys
 import time
 from pathlib import Path
 from typing import NamedTuple, Optional
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from emulator import PKG, Device, log, run  # noqa: E402
+from emulator import HERE, PKG, Device, log, run  # noqa: E402
+
+STYLE_HOSTS = ("tiles.openfreemap.org", "tiles.versatiles.org")
 
 BLOCKED = ["pkarr.pubky.app", "pkarr.pubky.org", "httprelay.pubky.app", "homeserver.pubky.app", "pubky.app",
            "synonym.to", "8092--main--pinakes--gil.coder.riginode.xyz"]
@@ -225,18 +233,7 @@ def main():
     dev.check_alive("map screen")
 
     dev.wait_for_map("map")
-    # The credits chip names the style's copyright holders; its Map data panel names every credit in full.
-    chip = dev.wait_for("Map data", 15, exact=False)
-    if chip is None:
-        dev.fail("no credits chip on the map")
-    dev.tap_node(chip)
-    if dev.wait_for("Report a map error", 15) is None:
-        dev.fail("the credits chip did not open Map data")
-    texts = dev.texts(dev.dump("map-credits"))
-    credits = " ".join(texts)
-    dev.back()
-    if dev.wait_for("Show my location", 15) is None:
-        dev.fail("Back did not close Map data")
+    credits = open_credits(dev, "map-credits")
     if case == "openfreemap":
         if "VersaTiles" not in credits or "OpenFreeMap" in credits:
             dev.fail(f"with OpenFreeMap blocked the map should draw from VersaTiles; credits shown: {credits!r}")
@@ -307,7 +304,103 @@ def main():
     if case == "synonym":
         outbox_wakes_the_closed_app(dev)
     dev.check_strict_mode(f"synonym-blocked, {case}")
+    dns_dir = os.environ.get("DNS_DIR") or (
+        f"{os.environ['RUNNER_TEMP']}/dns" if os.environ.get("RUNNER_TEMP") else None
+    )
+    if case == "openfreemap" and dns_dir:
+        dev.save_logcat("logcat-openfreemap.txt")
+        synonym_domains = (os.environ.get("SYNONYM_DOMAINS") or "").split() or BLOCKED
+        automatic_map_retry(dev, dns_dir, synonym_domains)
     log(f"synonym-blocked ({case}) passed")
+
+
+def open_credits(dev, dump_name):
+    """Opens Map data from the credits chip, reads its texts, goes back to the map, and returns them."""
+    chip = dev.wait_for("Map data", 15, exact=False)
+    if chip is None:
+        dev.fail("no credits chip on the map")
+    dev.tap_node(chip)
+    if dev.wait_for("Report a map error", 15) is None:
+        dev.fail("the credits chip did not open Map data")
+    credits = " ".join(dev.texts(dev.dump(dump_name)))
+    dev.back()
+    if dev.wait_for("Show my location", 15) is None:
+        dev.fail("Back did not close Map data")
+    return credits
+
+
+def retry_notice_shown(dev, nodes):
+    """Whether the map shows "The map could not load" with its Retry button."""
+    return (dev.find(nodes, "The map could not load") is not None
+            and dev.find(nodes, "Retry") is not None)
+
+
+def map_recovered_without_retry(dev, nodes):
+    """Whether the map screen is shown (not an empty dump) and the blank-map notice is gone."""
+    return (dev.find(nodes, "Show my location") is not None
+            and dev.find(nodes, "The map could not load") is None
+            and dev.find(nodes, "Retry") is None)
+
+
+def set_blocked_hosts(dns_dir, domains):
+    """Replaces the runner's blocking dnsmasq with one blocking `domains`."""
+    script = str(HERE / "block-hosts.sh")
+    subprocess.run(["bash", script, "stop", str(dns_dir)], check=True)
+    subprocess.run(["bash", script, "start", str(dns_dir), *domains], check=True)
+
+
+def automatic_map_retry(dev, dns_dir, synonym_domains, set_hosts=set_blocked_hosts, is_open=resolves,
+                        set_airplane=None, now=time.time, sleep=time.sleep):
+    """Blocks both map style hosts, sees 'The map could not load', unblocks them, and waits for
+    the map to draw by automatic retry without tapping Retry."""
+    toggle_airplane = set_airplane or airplane
+    dev.shell(f"am force-stop {PKG}")
+    dev.shell(f"pm clear {PKG}")
+    # Bounce airplane mode around reconfiguring dnsmasq so Android's netd drops any positive DNS
+    # entries cached from earlier in this boot (e.g. tiles.versatiles.org).
+    toggle_airplane(dev, True)
+    set_hosts(dns_dir, [*synonym_domains, *STYLE_HOSTS])
+    toggle_airplane(dev, False)
+    net = await_network(lambda host: is_open(dev, host), ["openstreetmap.org"], settle=2, now=now, sleep=sleep)
+    if net.problem:
+        dev.fail(f"network did not return after blocking style hosts: {net.problem}")
+    for host in STYLE_HOSTS:
+        if is_open(dev, host):
+            dev.fail(f"{host} still resolves on the phone: the style-hosts block does not work")
+    dev.clear_logs()
+    dev.start_app()
+
+    deadline = now() + 60
+    shown = False
+    while now() < deadline:
+        if retry_notice_shown(dev, dev.dump("map-retry-blocked")):
+            shown = True
+            break
+        sleep(2)
+    if not shown:
+        dev.fail("with both map style hosts blocked, 'The map could not load' with Retry did not appear")
+    dev.screenshot("map-retry-blocked")
+    dev.check_alive("map retry blocked")
+
+    set_hosts(dns_dir, list(synonym_domains))
+    log("style hosts unblocked; waiting for automatic map retry without tapping Retry")
+
+    deadline = now() + 120
+    recovered = False
+    while now() < deadline:
+        if map_recovered_without_retry(dev, dev.dump("map-retry-wait")):
+            recovered = True
+            break
+        sleep(3)
+    if not recovered:
+        dev.fail("after unblocking the map style hosts, the map did not recover on its own within 120 s")
+    dev.wait_for_map("map-retry-recovered")
+    credits = open_credits(dev, "map-retry-credits")
+    if "OpenFreeMap" not in credits and "VersaTiles" not in credits:
+        dev.fail(f"automatic retry did not draw a map style; credits shown: {credits!r}")
+    log(f"automatic map retry drew the map without tapping Retry (credits: {credits})")
+    dev.check_alive("map retry recovered")
+    dev.check_strict_mode("synonym-blocked, map-retry")
 
 
 def app_pid(dev):

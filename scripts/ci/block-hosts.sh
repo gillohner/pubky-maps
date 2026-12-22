@@ -26,17 +26,37 @@ start)
             exit 1
         fi
     done
-    dig +short +time=3 +tries=2 @127.0.0.2 tiles.versatiles.org A | grep -q . || {
-        echo "::error::the blocking DNS server does not resolve other names"
-        exit 1
-    }
+    probe=
+    for candidate in tiles.versatiles.org openstreetmap.org example.com; do
+        blocked=false
+        for domain in "$@"; do
+            if [ "$candidate" = "$domain" ] || [[ "$candidate" == *."$domain" ]]; then
+                blocked=true
+                break
+            fi
+        done
+        if ! $blocked; then
+            probe=$candidate
+            break
+        fi
+    done
+    if [ -n "$probe" ]; then
+        dig +short +time=3 +tries=2 @127.0.0.2 "$probe" A | grep -q . || {
+            echo "::error::the blocking DNS server does not resolve other names ($probe)"
+            exit 1
+        }
+    fi
     echo "blocking: $*"
     ;;
 stop)
     if [ -f "$dir/dnsmasq.pid" ]; then
-        sudo kill "$(cat "$dir/dnsmasq.pid")" 2> /dev/null || true
+        pid=$(cat "$dir/dnsmasq.pid")
+        sudo kill "$pid" 2> /dev/null || true
+        for _ in $(seq 1 50); do
+            sudo kill -0 "$pid" 2> /dev/null || break
+            sleep 0.1
+        done
         sudo rm -f "$dir/dnsmasq.pid"
-        sleep 1
     fi
     ;;
 *)

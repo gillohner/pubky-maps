@@ -58,6 +58,7 @@ Format and how to add one: [README](README.md).
 
 ## Unit, host and screenshot tests
 
+- 2026-12-22 **Automatic map retry is tested in Compose through `MapStyleRetry` (`onStyleFailed`/`onStyleReady` without MapLibre types) and end-to-end on the emulator inside `synonym-blocked`'s `openfreemap` boot by restarting `dnsmasq` after `pm clear`.** `MapLibre` cannot draw on the JVM and `:androidApp` tests do not depend on `maplibre-compose`, while `openfreemap` already runs with `-dns-server 127.0.0.2` and verified network, saving another 2–3 minute emulator boot.
 - 2026-11-25 **No Kotlin round trips against a Pubky testnet.** Kotlin is a thin mapping of core calls that `core.yml` already round-trips, and a Kotlin testnet test would need Ring's signer in the JVM. Host tests run the real core's builders through the bindings instead.
 - 2026-11-25 **Licence screenshots and parse tests use a fixed sample list, not the generated one; the parse tests run on Robolectric.** References then do not change with every dependency bump, and AboutLibraries parses with `org.json` on Android.
 - 2026-11-25 **Screens with a running progress indicator are captured through a Compose test rule with the clock stopped (`SignInScreenshotTest`, `OpeningLinkScreenshotTest`).** Roborazzi's composable capture waits for an idle looper that a spinner never gives: minutes per shot, and out-of-memory errors on slower machines.
