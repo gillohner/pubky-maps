@@ -474,7 +474,9 @@ adb shell input keyevent KEYCODE_BACK
 wait_for "Search" 10 > /dev/null || fail "no search bar after Enge's coordinates"
 sleep 5
 screenshot wheelchair-before
-green() { python3 -I "$here/png_spots.py" "$out/$1.png" 0.03 0.14 0.82 0.5 '#157332,#188038' 400; }
+# green NAME: the badges of screenshot NAME, in the open map from under the search bar to above the Map layers
+# button. Which badges win their place changes from run to run, so the upper half alone can hold only one.
+green() { python3 -I "$here/png_spots.py" "$out/$1.png" 0.03 0.11 0.97 0.78 '#157332,#188038' 400; }
 green wheelchair-before > "$out/wheelchair-before.txt" || fail "png_spots could not read wheelchair-before.png"
 before=$(head -1 "$out/wheelchair-before.txt")
 wheelchair_switch true
