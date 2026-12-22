@@ -13,7 +13,9 @@
 # and lists them as rows, a mark's tap and a row's tap each open its café; "restaurants" at zoom 14
 # marks and lists some, without two marks touching. Then the Outdoor essentials layer, turned on in
 # Map layers over the old town at zoom 16, draws its blue badges (png_spots.py counts them) and a
-# badge's tap opens its place, named by its kind.
+# badge's tap opens its place, named by its kind. Last, the Wheelchair access layer over Enge at zoom
+# 16 asks the recorded Overpass answer for its grid cell (1,358 places) and draws green badges that
+# give way to each other (no two touch), and a green badge's tap opens a place "Wheelchair accessible".
 # Usage: emulator-search.sh <apk> <out dir>
 set -euo pipefail
 
@@ -65,7 +67,8 @@ adb reverse "tcp:$port" "tcp:$port"
 cat > "$out/settings.json" <<JSON
 {"schemaVersion": 1, "servers": {
   "photon": [{"name": "Down", "url": "http://127.0.0.1:$dead_port"}, {"name": "Fixtures", "url": "http://127.0.0.1:$port"}],
-  "pinakes": [{"name": "Fixtures", "url": "http://127.0.0.1:$port"}]}}
+  "pinakes": [{"name": "Fixtures", "url": "http://127.0.0.1:$port"}],
+  "overpass": [{"name": "Fixtures", "url": "http://127.0.0.1:$port/api/interpreter"}]}}
 JSON
 adb push "$out/settings.json" /data/local/tmp/pubky-maps-settings.json > /dev/null
 adb shell chmod 644 /data/local/tmp/pubky-maps-settings.json
@@ -442,6 +445,95 @@ check_alive "outdoor card"
 adb shell input keyevent KEYCODE_BACK
 wait_for "Search" 10 > /dev/null || fail "back from the outdoor badge's place did not return to the map"
 outdoor_switch false
+
+# Wheelchair access: over Enge at zoom 16 (typed coordinates), inside the grid cell (546, 3031) whose
+# recorded Overpass answer holds 1,358 places (465 accessible), turning the layer on in Map layers asks
+# the fixture server for the cell (by its box, not the typed point) and draws the accessible places'
+# green badges (#188038, or #157332 at 90 %). They give way to each other where they crowd: each new
+# green spot is one badge (a 20 dp badge is ~1300 pixels as Outdoor essentials'; badges drawn over
+# each other made spots of two and more). A green badge's tap opens its place, accessible.
+wheelchair_switch() {
+    local xy state dump
+    xy=$(wait_for "Map layers" 15) || fail "no Map layers button for Wheelchair access"
+    xy=$(tap_to "$xy" "Map layers" "Wheelchair access" 10) || fail "the layers panel did not open or has no Wheelchair access"
+    adb shell input tap $xy  # not tap_to: a switch
+    sleep 1
+    dump=$(dump_ui "wheelchair-$1") || exit 1
+    state=$(checked_of "$dump" "Wheelchair access") || true
+    [ "$state" = "$1" ] || fail "the switch did not turn Wheelchair access to $1 (it is ${state:-not found})"
+    adb shell input keyevent KEYCODE_BACK
+    wait_gone "Wheelchair access" 5 || fail "Back did not close the layers panel"
+}
+xy=$(wait_for "Search" 10) || fail "no search bar for Wheelchair access"
+tap_to "$xy" "Search" "Back" 10 > /dev/null || fail "the search bar did not open (no Back)"
+sleep 1
+adb shell input text "47.3672,8.5391"
+adb shell input keyevent KEYCODE_ENTER
+wait_for "Coordinates" 15 > /dev/null || fail "Enge's coordinates did not open a card"
+adb shell input keyevent KEYCODE_BACK
+wait_for "Search" 10 > /dev/null || fail "no search bar after Enge's coordinates"
+sleep 5
+screenshot wheelchair-before
+# green NAME: the badges of screenshot NAME, in the open map from under the search bar to above the Map layers
+# button. Which badges win their place changes from run to run, so the upper half alone can hold only one.
+green() { python3 -I "$here/png_spots.py" "$out/$1.png" 0.03 0.11 0.97 0.78 '#157332,#188038' 400; }
+green wheelchair-before > "$out/wheelchair-before.txt" || fail "png_spots could not read wheelchair-before.png"
+before=$(head -1 "$out/wheelchair-before.txt")
+wheelchair_switch true
+for take in 1 2 3 4 5 6; do
+    sleep 2
+    screenshot wheelchair
+    found=$(green wheelchair) || fail "png_spots could not read wheelchair.png"
+    badges=$(head -1 <<< "$found")
+    echo "wheelchair badges, take $take: $badges (before the layer: $before)"
+    [ "$((badges - before))" -ge 5 ] && break
+done
+check_alive "wheelchair access"
+[ "$((badges - before))" -ge 5 ] || fail "only $((badges - before)) green wheelchair badges in Enge at zoom 16 (wheelchair.png)"
+python3 -I -c "
+import json, sys
+asked = [json.loads(l) for l in open(sys.argv[1]) if l.strip()]
+boxes = [l['bbox'] for l in asked if l['path'] == '/api/interpreter']
+assert '47.359375,8.531250,47.375000,8.546875' in boxes, f'the cell was not asked by its box: {boxes}'
+assert all(l['ua'].startswith('PubkyMaps/') for l in asked if l['path'] == '/api/interpreter'), 'an Overpass request without the app User-Agent'
+" "$log" || fail "the wheelchair layer did not ask Overpass for Enge's cell as expected"
+sizes=$(python3 -I -c "
+import sys
+before = [tuple(map(int, l.split())) for l in open(sys.argv[1]).read().splitlines()[1:]]
+spots = [tuple(map(int, l.split())) for l in sys.argv[2].splitlines()[1:]]
+new = sorted(s[2] for s in spots if all(abs(s[0] - b[0]) > 20 or abs(s[1] - b[1]) > 20 for b in before))
+print(new[-1], new[len(new) // 2])" "$out/wheelchair-before.txt" "$found") || fail "no wheelchair badge to measure"
+read -r largest median <<< "$sizes"
+echo "wheelchair badges: largest spot $largest, median $median green pixels"
+[ "$largest" -le $((median * 3 / 2)) ] || fail "wheelchair badges overlap at zoom 16: a spot of $largest green pixels, the median $median (wheelchair.png)"
+badge=$(python3 -I -c "
+import sys
+before = [tuple(map(int, l.split())) for l in open(sys.argv[1]).read().splitlines()[1:]]
+spots = [tuple(map(int, l.split())) for l in sys.argv[2].splitlines()[1:]]
+new = [s for s in spots if all(abs(s[0] - b[0]) > 20 or abs(s[1] - b[1]) > 20 for b in before)]
+one = sorted(new, key=lambda s: s[2])[len(new) // 2]
+print(one[0], one[1])" "$out/wheelchair-before.txt" "$found") || fail "no wheelchair badge to tap"
+adb shell input tap $badge  # not tap_to: a point of the map, with no label to find it by again
+wait_for "Directions" 15 > /dev/null || fail "tapping a green wheelchair badge opened no place page (no Directions)"
+# The access is a row of the page's details, under the sheet's lowest stop: the handle raises the
+# sheet a stop at a tap until the row is in view.
+shown=""
+for _ in 1 2 3; do
+    dump=$(dump_ui "wheelchair-card") || exit 1
+    if grep -q 'text="Wheelchair accessible"' "$dump"; then
+        shown=1
+        break
+    fi
+    xy=$(wait_for "Drag handle" 3) || fail "no handle on the wheelchair badge's place sheet"
+    adb shell input tap $xy  # not tap_to: it raises the sheet a stop
+    sleep 2
+done
+[ -n "$shown" ] || fail "tapping a green wheelchair badge opened no place that is wheelchair accessible (wheelchair-card.xml)"
+screenshot wheelchair-card
+check_alive "wheelchair card"
+adb shell input keyevent KEYCODE_BACK
+wait_for "Search" 10 > /dev/null || fail "back from the wheelchair badge's place did not return to the map"
+wheelchair_switch false
 
 check_alive "end"
 

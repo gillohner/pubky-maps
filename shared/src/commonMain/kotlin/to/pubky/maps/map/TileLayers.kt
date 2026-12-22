@@ -219,18 +219,21 @@ fun MapLayerChoice.tileServices(): Set<Service> =
  * The lists of the layers shown whose tiles are not on the map, which the Layers button does not
  * count ([MapLayerChoice.notDrawn]): a tile list until it is [TileLayerState.Shown] (asked, or no
  * server answered), Panoramax while street-level photos are on without tiles ([streetPhotosDrawn]), and
- * BTC Map while Bitcoin is on with no places on the map ([bitcoinDrawn]).
+ * BTC Map while Bitcoin is on with no places on the map ([bitcoinDrawn]), and Overpass while
+ * wheelchair access is on and no server answered for the view ([wheelchairUnreachable]).
  */
 fun notDrawnLists(
     choice: MapLayerChoice,
     tileStates: Map<Service, TileLayerState>,
     streetPhotosDrawn: Boolean,
     bitcoinDrawn: Boolean = false,
+    wheelchairUnreachable: Boolean = false,
 ): Set<Service> =
     choice.tileServices().filter { tileStates[it] !is TileLayerState.Shown }.toSet() +
         listOfNotNull(
             Service.Panoramax.takeIf { MapDetail.StreetPhotos in choice.shownDetails && !streetPhotosDrawn },
             Service.BtcMap.takeIf { MapDetail.Bitcoin in choice.shownDetails && !bitcoinDrawn },
+            Service.Overpass.takeIf { MapDetail.Wheelchair in choice.shownDetails && wheelchairUnreachable },
         )
 
 /** The names of the layers shown whose servers did not answer, in the panel's order, for its one line. */
@@ -240,6 +243,8 @@ fun unreachableLayers(
     tileStates: Map<Service, TileLayerState>,
     /** Bitcoin is on, the phone has none of its places, and no BTC Map server answered. */
     bitcoinUnreachable: Boolean = false,
+    /** Wheelchair access is on and no Overpass server answered for a part of the view. */
+    wheelchairUnreachable: Boolean = false,
 ): List<String> {
     fun unreachable(service: Service?) = service != null && tileStates[service] == TileLayerState.Unreachable
     val type = choice.shownType.takeIf { unreachable(it.service) }?.let { "the ${it.title.lowercase()} map" }
@@ -248,6 +253,7 @@ fun unreachableLayers(
             when (detail) {
                 MapDetail.StreetPhotos -> streetPhotosUnreachable
                 MapDetail.Bitcoin -> bitcoinUnreachable
+                MapDetail.Wheelchair -> wheelchairUnreachable
                 else -> unreachable(detail.service)
             }
         }

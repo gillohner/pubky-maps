@@ -1,0 +1,535 @@
+package to.pubky.maps.place
+
+import io.ktor.client.HttpClient
+import io.ktor.client.engine.mock.MockEngine
+import io.ktor.client.engine.mock.respond
+import io.ktor.client.engine.mock.respondError
+import io.ktor.http.HttpStatusCode
+import io.ktor.http.content.OutgoingContent
+import io.ktor.http.decodeURLQueryComponent
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
+import okio.FileSystem
+import okio.Path.Companion.toPath
+import to.pubky.maps.config.AttributionLink
+import to.pubky.maps.config.ServerDefaults
+import to.pubky.maps.links.OsmId
+import to.pubky.maps.links.OsmType
+import to.pubky.maps.map.mapCreditsOf
+import to.pubky.maps.map.wheelchairBadgeLayers
+import to.pubky.maps.map.wheelchairPinFeatures
+import to.pubky.maps.map.wheelchairPlaceOfPin
+import to.pubky.maps.search.SourceAnswer
+import to.pubky.maps.status.ServiceHealth
+import to.pubky.maps.status.ServicePart
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertIs
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+import kotlin.time.Clock
+import kotlin.time.Duration.Companion.days
+import kotlin.time.Duration.Companion.minutes
+import kotlin.time.Instant
+
+/**
+ * The map's wheelchair access layer. `fixtures/overpass/wheelchair-zurich-cell.tsv` is 20 lines of
+ * ovp.dresel.systems' answer to [overpassWheelchairQuery] for the grid cell (546, 3031), Zürich's
+ * Enge and Selnau (2026-12-16: 1,358 places, 79 kB, 7 s): named nodes, two public toilets without a
+ * name, ways, a multipolygon, one way whose centre lies south of the cell, the probe and the end line.
+ */
+class WheelchairPlacesTest {
+    private val answer = FileSystem.SYSTEM.read("src/commonTest/fixtures/overpass/wheelchair-zurich-cell.tsv".toPath()) { readUtf8() }
+    private val cell = WheelchairCell(546, 3031)
+    private val server = "https://ovp.dresel.systems/api/interpreter"
+
+    @Test
+    fun aCellIsASixtyFourthOfADegree() {
+        assertEquals(GeoBox(west = 8.53125, south = 47.359375, east = 8.546875, north = 47.375), cell.box)
+    }
+
+    @Test
+    fun aViewAsksTheCellsItTouchesTheOneAtItsCentreFirst() {
+        // A phone's view at zoom 16 in Zürich's centre: inside one cell.
+        assertEquals(listOf(cell), cellsOf(GeoBox(west = 8.535, south = 47.362, east = 8.539, north = 47.368)))
+        // Across a corner of four cells, nearest the centre (north-east of the corner) first.
+        val corner = cellsOf(GeoBox(west = 8.544, south = 47.372, east = 8.5525, north = 47.379))
+        assertEquals(WheelchairCell(547, 3032), corner.first())
+        assertEquals(setOf(546, 547), corner.map { it.x }.toSet())
+        assertEquals(setOf(3031, 3032), corner.map { it.y }.toSet())
+        // A view whose east edge lies on the grid touches no cell beyond it.
+        assertEquals(listOf(cell), cellsOf(GeoBox(west = 8.535, south = 47.362, east = 8.546875, north = 47.368)))
+        // South and west of 0°, the cells count down.
+        assertEquals(listOf(WheelchairCell(-1, -1)), cellsOf(GeoBox(west = -0.01, south = -0.01, east = -0.005, north = -0.005)))
+    }
+
+    @Test
+    fun theQueryNamesTheCellAndLeavesOutStreetsPlatformsStopPositionsAndRoutes() {
+        val access = "[wheelchair~\"^(yes|limited|no)$\"]"
+        assertEquals(
+            "[out:csv(::type,::id,::lat,::lon,name,amenity,wheelchair;false)][timeout:20][bbox:47.359375,8.531250,47.375000,8.546875];" +
+                "(node$access[name][public_transport!=stop_position];" +
+                "way$access[name][!highway][railway!=platform][public_transport!=platform];" +
+                "relation$access[name][type=multipolygon];nwr[amenity=toilets]$access[!name];);" +
+                "out center qt 3000;way[highway];make probe name=count(ways);out;make end;out;",
+            overpassWheelchairQuery(cell.box),
+        )
+    }
+
+    @Test
+    fun anAnswerGivesThePlacesWhoseCentreIsInTheCell() {
+        val parsed = assertNotNull(parseOverpassWheelchair(answer, cell.box))
+        assertTrue(parsed.mapped)
+        // 18 places, less the way whose centre lies south of the cell (another cell's).
+        assertEquals(17, parsed.places.size)
+        assertNull(parsed.places.find { it.osm == OsmId(OsmType.Way, 509201280) })
+        assertEquals(
+            WheelchairPlace(OsmId(OsmType.Node, 92612575), 47.3648083, 8.5313604, "Burgermeister", Wheelchair.Yes),
+            parsed.places.find { it.name == "Burgermeister" },
+        )
+        assertEquals(Wheelchair.No, parsed.places.find { it.name == "Art of Flowers" }?.access)
+        assertEquals(Wheelchair.Limited, parsed.places.find { it.name == "Lago Montagna" }?.access)
+        // A quoted name keeps its quotes.
+        assertNotNull(parsed.places.find { it.name == "Brunnen mit \"wasserspeiendem Schwan\"" })
+        // A way and a relation come as their centre.
+        assertEquals(47.3607154, parsed.places.find { it.osm == OsmId(OsmType.Way, 507576676) }?.lat)
+        assertEquals("Kongresshaus Zürich", parsed.places.find { it.osm.type == OsmType.Relation }?.name)
+        // Public toilets without a name are marked, and their page says what they are.
+        val toilets = parsed.places.filter { it.toilets }
+        assertEquals(2, toilets.size)
+        assertEquals(listOf(null, null), toilets.map { it.name })
+        assertEquals("Toilets", toilets.first().toPlaceRef().name)
+        assertEquals("https://www.openstreetmap.org/node/1032369187", toilets.first().toPlaceRef().uri)
+        assertEquals(PlaceSource.Map, toilets.first().toPlaceRef().source)
+    }
+
+    @Test
+    fun anAnswerCutOffOrAnErrorPageIsNoAnswer() {
+        assertNull(parseOverpassWheelchair(answer.substringBefore("probe"), cell.box))
+        // The end line without the probe: not this query's answer.
+        assertNull(parseOverpassWheelchair(answer.lines().filterNot { it.startsWith("probe") }.joinToString("\n"), cell.box))
+        assertNull(parseOverpassWheelchair("<?xml version=\"1.0\"?>\n<html><body>runtime error</body></html>", cell.box))
+        // A server with no street in the cell holds no map there.
+        val unmapped = assertNotNull(parseOverpassWheelchair("probe\t1\t\t\t0\t\t\nend\t2\t\t\t\t\t\n", cell.box))
+        assertFalse(unmapped.mapped)
+        assertEquals(emptyList(), unmapped.places)
+    }
+
+    @Test
+    fun aServerThatFailsOrHoldsNoMapOfTheCellHandsOverToTheNext() =
+        runTest {
+            val asked = mutableListOf<String>()
+            val queries = mutableListOf<String>()
+            val engine =
+                MockEngine { request ->
+                    asked += request.url.host
+                    queries += (request.body as OutgoingContent.ByteArrayContent).bytes().decodeToString()
+                    when (request.url.host) {
+                        "down.test" -> respondError(HttpStatusCode.GatewayTimeout)
+                        "europe.test" -> respond("probe\t1\t\t\t0\t\t\nend\t2\t\t\t\t\t\n")
+                        "cut.test" -> respond(answer.substringBefore("probe"))
+                        else -> respond(answer)
+                    }
+                }
+            val servers = listOf("https://down.test/api/interpreter", "https://europe.test/api/interpreter", "https://cut.test/i", server)
+            val result =
+                assertIs<SourceAnswer.Answered<List<WheelchairPlace>>>(OverpassWheelchair(HttpClient(engine)).placesIn(servers, cell.box))
+            assertEquals(server, result.server)
+            assertEquals(17, result.value.size)
+            assertEquals(listOf("down.test", "europe.test", "cut.test", "ovp.dresel.systems"), asked)
+            // Posted as Overpass' data form field.
+            assertEquals("data=" + overpassWheelchairQuery(cell.box), queries.first().replace('+', ' ').decodeURLQueryComponent())
+        }
+
+    @Test
+    fun aCellNoServerHoldsAMapOfIsEmpty() =
+        runTest {
+            val engine = MockEngine { respond("probe\t1\t\t\t0\t\t\nend\t2\t\t\t\t\t\n") }
+            val servers = listOf("https://a.test/i", "https://b.test/i")
+            val result =
+                assertIs<SourceAnswer.Answered<List<WheelchairPlace>>>(OverpassWheelchair(HttpClient(engine)).placesIn(servers, cell.box))
+            assertEquals(emptyList(), result.value)
+            // One server failing and the other holding no map: unreachable, asked again later.
+            val mixed =
+                MockEngine { request ->
+                    if (request.url.host ==
+                        "a.test"
+                    ) {
+                        respondError(HttpStatusCode.ServiceUnavailable)
+                    } else {
+                        respond("probe\t1\t\t\t0\t\t\nend\t2\t\t\t\t\t\n")
+                    }
+                }
+            assertEquals(SourceAnswer.Unreachable, OverpassWheelchair(HttpClient(mixed)).placesIn(servers, cell.box))
+        }
+
+    @Test
+    fun nothingIsAskedFurtherOutThanZoomSixteen() =
+        runTest {
+            val run = LayerRun(this)
+            run.layer.onCameraIdle(enge, zoom = 15.9, servers = listOf(server))
+            runCurrent()
+            assertEquals(emptyList(), run.source.asked)
+            assertTrue(run.layer.state.value.zoomedOut)
+        }
+
+    @Test
+    fun theCellsInViewAreAskedOneAtATimeAndDrawnAsTheyCome() =
+        runTest {
+            val run = LayerRun(this, hold = true)
+            val view = GeoBox(west = 8.544, south = 47.372, east = 8.5525, north = 47.379)
+            run.layer.onCameraIdle(view, zoom = 16.5, servers = listOf(server))
+            runCurrent()
+            assertFalse(run.layer.state.value.zoomedOut)
+            // One request at a time, the centre's cell first.
+            assertEquals(listOf(WheelchairCell(547, 3032).box), run.source.asked)
+            run.source.release(placeIn(WheelchairCell(547, 3032), "Kunsthaus"))
+            runCurrent()
+            assertEquals(
+                listOf("Kunsthaus"),
+                run.layer.state.value.places
+                    .map { it.name },
+            )
+            assertEquals(2, run.source.asked.size)
+            repeat(3) { i ->
+                run.source.release(placeIn(cellsOf(view)[i + 1], "Place $i"))
+                runCurrent()
+            }
+            assertEquals(4, run.source.asked.size)
+            assertEquals(4, run.layer.state.value.places.size)
+            // Back over the same streets: nothing is asked again.
+            run.layer.onCameraIdle(view, zoom = 17.0, servers = listOf(server))
+            runCurrent()
+            assertEquals(4, run.source.asked.size)
+            assertEquals(4, run.layer.state.value.places.size)
+        }
+
+    @Test
+    fun aViewThatMovesOnWhileACellIsAskedAsksItsOwnCellsNext() =
+        runTest {
+            val run = LayerRun(this, hold = true)
+            run.layer.onCameraIdle(enge, zoom = 16.0, servers = listOf(server))
+            runCurrent()
+            assertEquals(listOf(cell.box), run.source.asked)
+            // The user pans one cell east before the answer came: the running request is not cancelled
+            // (Overpass refuses the same query twice at once), the new view's cell is asked after it.
+            val east = WheelchairCell(547, 3031)
+            run.layer.onCameraIdle(GeoBox(8.548, 47.362, 8.552, 47.368), zoom = 16.0, servers = listOf(server))
+            runCurrent()
+            assertEquals(1, run.source.asked.size)
+            run.source.release(placeIn(cell, "Enge"))
+            runCurrent()
+            assertEquals(listOf(cell.box, east.box), run.source.asked)
+            // The old view's places are not drawn in the new one.
+            assertEquals(emptyList(), run.layer.state.value.places)
+            run.source.release(placeIn(east, "Seefeld"))
+            runCurrent()
+            assertEquals(
+                listOf("Seefeld"),
+                run.layer.state.value.places
+                    .map { it.name },
+            )
+        }
+
+    @Test
+    fun aCellNoServerAnsweredIsNamedOnTheMapAndAskedAgainOnlyAfterAMinuteOrTryAgain() =
+        runTest {
+            val health = ServiceHealth()
+            val clock = MovableClock(Instant.parse("2026-12-16T09:00:00Z"))
+            val run = LayerRun(this, health = health, clock = clock, answer = SourceAnswer.Unreachable)
+            run.layer.onCameraIdle(enge, zoom = 16.0, servers = listOf(server))
+            runCurrent()
+            assertTrue(run.layer.state.value.unreachable)
+            assertEquals(setOf(ServicePart.Wheelchair), health.missing.value)
+            // The next rest of the camera within the minute asks nothing.
+            run.layer.onCameraIdle(enge, zoom = 16.2, servers = listOf(server))
+            runCurrent()
+            assertEquals(1, run.source.asked.size)
+            // Try again asks at once; an answer takes the line back.
+            run.source.answer = SourceAnswer.Answered(listOf(placeIn(cell, "Enge")), server)
+            health.tryAgain()
+            runCurrent()
+            assertEquals(2, run.source.asked.size)
+            assertFalse(run.layer.state.value.unreachable)
+            assertEquals(emptySet(), health.missing.value)
+            assertEquals(
+                listOf("Enge"),
+                run.layer.state.value.places
+                    .map { it.name },
+            )
+        }
+
+    @Test
+    fun aTryAgainThatFailsAgainSaysSoAtOnce() =
+        runTest {
+            val health = ServiceHealth()
+            val run = LayerRun(this, health = health, answer = SourceAnswer.Unreachable)
+            run.layer.onCameraIdle(enge, zoom = 16.0, servers = listOf(server))
+            runCurrent()
+            health.tryAgain()
+            assertEquals(setOf(ServicePart.Wheelchair), health.retrying.value)
+            runCurrent()
+            assertEquals(2, run.source.asked.size)
+            // The chip's list does not wait on "Trying again…": the part failed again.
+            assertEquals(emptySet(), health.retrying.value)
+            assertEquals(setOf(ServicePart.Wheelchair), health.missing.value)
+            assertTrue(run.layer.state.value.unreachable)
+        }
+
+    @Test
+    fun theOutageIsTakenBackWhenNoCellInViewIsMissing() =
+        runTest {
+            val health = ServiceHealth()
+            val run = LayerRun(this, health = health, answer = SourceAnswer.Unreachable)
+            run.layer.onCameraIdle(enge, zoom = 16.0, servers = listOf(server))
+            runCurrent()
+            assertEquals(setOf(ServicePart.Wheelchair), health.missing.value)
+            // Zoomed out, nothing of the layer is drawn or missing.
+            run.layer.onCameraIdle(enge, zoom = 14.0, servers = listOf(server))
+            assertFalse(run.layer.state.value.unreachable)
+            assertEquals(emptySet(), health.missing.value)
+            assertFalse(run.layer.tryAgain())
+            // Back in, within the minute: the failed cell is missing again, and said so.
+            run.layer.onCameraIdle(enge, zoom = 16.0, servers = listOf(server))
+            assertTrue(run.layer.state.value.unreachable)
+            assertEquals(setOf(ServicePart.Wheelchair), health.missing.value)
+            assertEquals(1, run.source.asked.size)
+            // Over a kept cell elsewhere, nothing is missing.
+            val east = WheelchairCell(547, 3031)
+            run.source.answer = SourceAnswer.Answered(listOf(placeIn(east, "Seefeld")), server)
+            run.layer.onCameraIdle(GeoBox(8.548, 47.362, 8.552, 47.368), zoom = 16.0, servers = listOf(server))
+            runCurrent()
+            assertFalse(run.layer.state.value.unreachable)
+            assertEquals(emptySet(), health.missing.value)
+        }
+
+    @Test
+    fun turnedOffAndOnWhileACellIsAskedItsQueryIsNotSentTwice() =
+        runTest {
+            val run = LayerRun(this, hold = true)
+            run.layer.onCameraIdle(enge, zoom = 16.0, servers = listOf(server))
+            runCurrent()
+            run.layer.hide()
+            run.layer.onCameraIdle(enge, zoom = 16.0, servers = listOf(server))
+            runCurrent()
+            // Overpass would refuse the same query while the first runs: the running one is let finish.
+            assertEquals(1, run.source.asked.size)
+            run.source.release(placeIn(cell, "Enge"))
+            runCurrent()
+            assertEquals(
+                listOf("Enge"),
+                run.layer.state.value.places
+                    .map { it.name },
+            )
+            assertEquals(1, run.source.asked.size)
+        }
+
+    @Test
+    fun anAnswerThatComesAfterTheLayerWasTurnedOffDrawsNothing() =
+        runTest {
+            val run = LayerRun(this, hold = true)
+            run.layer.onCameraIdle(enge, zoom = 16.0, servers = listOf(server))
+            runCurrent()
+            run.layer.hide()
+            run.source.release(placeIn(cell, "Enge"))
+            runCurrent()
+            assertEquals(WheelchairLayerState(), run.layer.state.value)
+            // Kept for the next time.
+            assertNotNull(run.layer.detailsOf(placeIn(cell, "Enge").osm))
+        }
+
+    @Test
+    fun aFailedCellIsAskedAgainAtARestAfterTheMinute() =
+        runTest {
+            val clock = MovableClock(Instant.parse("2026-12-16T09:00:00Z"))
+            val run = LayerRun(this, clock = clock, answer = SourceAnswer.Unreachable)
+            run.layer.onCameraIdle(enge, zoom = 16.0, servers = listOf(server))
+            runCurrent()
+            clock.at += 1.minutes
+            run.layer.onCameraIdle(enge, zoom = 16.0, servers = listOf(server))
+            runCurrent()
+            assertEquals(2, run.source.asked.size)
+        }
+
+    @Test
+    fun aKeptCellIsAskedAgainAfterADay() =
+        runTest {
+            val clock = MovableClock(Instant.parse("2026-12-16T09:00:00Z"))
+            val run = LayerRun(this, clock = clock)
+            run.layer.onCameraIdle(enge, zoom = 16.0, servers = listOf(server))
+            runCurrent()
+            clock.at += 23.minutes * 60
+            run.layer.onCameraIdle(enge, zoom = 16.0, servers = listOf(server))
+            runCurrent()
+            assertEquals(1, run.source.asked.size)
+            clock.at += 1.days
+            run.layer.onCameraIdle(enge, zoom = 16.0, servers = listOf(server))
+            runCurrent()
+            assertEquals(2, run.source.asked.size)
+        }
+
+    @Test
+    fun turnedOffTheLayerDrawsNothingTakesItsLineBackAndKeepsItsCells() =
+        runTest {
+            val health = ServiceHealth()
+            val run = LayerRun(this, health = health, answer = SourceAnswer.Unreachable)
+            run.layer.onCameraIdle(enge, zoom = 16.0, servers = listOf(server))
+            runCurrent()
+            assertEquals(setOf(ServicePart.Wheelchair), health.missing.value)
+            run.layer.hide()
+            assertEquals(WheelchairLayerState(), run.layer.state.value)
+            assertEquals(emptySet(), health.missing.value)
+            // Nothing to try again while it is off.
+            assertFalse(run.layer.tryAgain())
+
+            run.source.answer = SourceAnswer.Answered(listOf(placeIn(cell, "Enge")), server)
+            run.layer.onCameraIdle(enge, zoom = 16.0, servers = listOf(server))
+            runCurrent()
+            run.layer.hide()
+            run.layer.onCameraIdle(enge, zoom = 16.0, servers = listOf(server))
+            runCurrent()
+            // The cell was kept: drawn again without a request.
+            assertEquals(2, run.source.asked.size)
+            assertEquals(
+                listOf("Enge"),
+                run.layer.state.value.places
+                    .map { it.name },
+            )
+        }
+
+    @Test
+    fun theOldestCellsOutOfViewGoFirstPastTheCap() =
+        runTest {
+            val clock = MovableClock(Instant.parse("2026-12-16T09:00:00Z"))
+            val run = LayerRun(this, clock = clock, maxCells = 2, perCell = true)
+            val cells = listOf(WheelchairCell(540, 3031), WheelchairCell(541, 3031), WheelchairCell(542, 3031))
+            for (c in cells) {
+                clock.at += 1.minutes
+                run.layer.onCameraIdle(c.inner(), zoom = 16.0, servers = listOf(server))
+                runCurrent()
+            }
+            assertEquals(3, run.source.asked.size)
+            // The first cell went; the second is still kept.
+            run.layer.onCameraIdle(cells[1].inner(), zoom = 16.0, servers = listOf(server))
+            runCurrent()
+            assertEquals(3, run.source.asked.size)
+            run.layer.onCameraIdle(cells[0].inner(), zoom = 16.0, servers = listOf(server))
+            runCurrent()
+            assertEquals(4, run.source.asked.size)
+        }
+
+    @Test
+    fun thePageOfAPlaceTheLayerDrewSaysItsAccess() =
+        runTest {
+            val run =
+                LayerRun(this, answer = SourceAnswer.Answered(assertNotNull(parseOverpassWheelchair(answer, cell.box)).places, server))
+            val starbucks = OsmId(OsmType.Node, 305017101)
+            assertNull(run.layer.detailsOf(starbucks))
+            run.layer.onCameraIdle(enge, zoom = 16.0, servers = listOf(server))
+            runCurrent()
+            val kept = assertNotNull(run.layer.detailsOf(starbucks))
+            assertEquals(mapOf("wheelchair" to "yes"), kept.facts)
+            assertEquals(Wheelchair.Yes, OsmDetails.from(kept.facts)?.wheelchair)
+            assertEquals(mapOf("wheelchair" to "limited"), run.layer.detailsOf(OsmId(OsmType.Node, 1418197176))?.facts)
+            assertNull(run.layer.detailsOf(OsmId(OsmType.Node, 1)))
+        }
+
+    @Test
+    fun aBadgeTapOpensItsPlace() {
+        val places = assertNotNull(parseOverpassWheelchair(answer, cell.box)).places
+        val features = wheelchairPinFeatures(places)
+        assertEquals(places.size, features.features.size)
+        val amara = places.first { it.name == "Amara" }
+        val feature = features.features[places.indexOf(amara)]
+        assertEquals("Yes", feature.properties?.get("access")?.let { (it as kotlinx.serialization.json.JsonPrimitive).content })
+        assertEquals(amara, wheelchairPlaceOfPin(listOf(feature.properties), places))
+        assertNull(wheelchairPlaceOfPin(listOf(null), places))
+    }
+
+    @Test
+    fun badgesGiveWayToEachOtherAccessibleFirst() {
+        // The last layer composed is the upper one, which MapLibre places first.
+        assertEquals(listOf(Wheelchair.No, Wheelchair.Limited, Wheelchair.Yes), wheelchairBadgeLayers.map { it.access })
+        assertEquals(listOf("pubky-wheelchair-no", "pubky-wheelchair-limited", "pubky-wheelchair-yes"), wheelchairBadgeLayers.map { it.id })
+        // A badge that ignored placement would be seen by no other badge, and none would give way.
+        assertTrue(wheelchairBadgeLayers.none { it.ignorePlacement || it.allowOverlap })
+    }
+
+    @Test
+    fun theBadgesCreditOpenStreetMapOnce() {
+        val plain = listOf(AttributionLink("My tiles", "https://tiles.example.org"))
+        assertEquals(plain, mapCreditsOf(plain, emptyList(), wheelchair = false))
+        assertEquals(plain + ServerDefaults.openStreetMap, mapCreditsOf(plain, emptyList(), wheelchair = true))
+        // A style and a layer that credit OpenStreetMap already show it once.
+        val style = plain + ServerDefaults.openStreetMap
+        assertEquals(style, mapCreditsOf(style, listOf(ServerDefaults.openStreetMap), wheelchair = true))
+    }
+
+    /** A view inside the cell (546, 3031), as a phone at zoom 16 over Enge. */
+    private val enge = GeoBox(west = 8.535, south = 47.362, east = 8.539, north = 47.368)
+
+    private fun WheelchairCell.inner(): GeoBox = GeoBox(box.west + 0.001, box.south + 0.001, box.east - 0.001, box.north - 0.001)
+
+    private fun placeIn(
+        cell: WheelchairCell,
+        name: String,
+    ): WheelchairPlace {
+        val box = cell.box
+        val id = (cell.x * 10_000L + cell.y)
+        return WheelchairPlace(OsmId(OsmType.Node, id), (box.south + box.north) / 2, (box.west + box.east) / 2, name, Wheelchair.Yes)
+    }
+
+    private inner class LayerRun(
+        scope: TestScope,
+        hold: Boolean = false,
+        health: ServiceHealth? = null,
+        clock: Clock = MovableClock(Instant.parse("2026-12-16T09:00:00Z")),
+        answer: SourceAnswer<List<WheelchairPlace>> = SourceAnswer.Answered(emptyList(), server),
+        maxCells: Int = WheelchairLayer.MAX_CELLS,
+        perCell: Boolean = false,
+    ) {
+        val source = FakeSource(answer, hold, perCell)
+        val layer = WheelchairLayer(source, scope.backgroundScope, health = health, clock = clock, maxCells = maxCells)
+    }
+
+    private inner class FakeSource(
+        var answer: SourceAnswer<List<WheelchairPlace>>,
+        private val hold: Boolean,
+        private val perCell: Boolean,
+    ) : WheelchairSource {
+        val asked = mutableListOf<GeoBox>()
+        private var waiting: CompletableDeferred<WheelchairPlace>? = null
+
+        /** Answers the request held with [place]. */
+        fun release(place: WheelchairPlace) {
+            assertNotNull(waiting).complete(place)
+        }
+
+        override suspend fun placesIn(
+            servers: List<String>,
+            box: GeoBox,
+        ): SourceAnswer<List<WheelchairPlace>> {
+            asked += box
+            if (hold) {
+                val held = CompletableDeferred<WheelchairPlace>()
+                waiting = held
+                return SourceAnswer.Answered(listOf(held.await()), server)
+            }
+            if (perCell) {
+                val c = cellsOf(box).first()
+                return SourceAnswer.Answered(listOf(placeIn(c, "${c.x}")), server)
+            }
+            return answer
+        }
+    }
+
+    private class MovableClock(
+        var at: Instant,
+    ) : Clock {
+        override fun now(): Instant = at
+    }
+}

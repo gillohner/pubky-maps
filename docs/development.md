@@ -236,7 +236,10 @@ the fallback to the next server, the User-Agent, typed coordinates (no request),
 the view's box (a list with no result in view has no "Elsewhere" title), "Search this area", and a kind of place: its badges on the map
 and in the list, a badge and a row each opening their place, crowded badges giving way. Then
 Outdoor essentials, turned on in Map layers over Zürich's old town at zoom 16: its blue badges drawn
-from the base map's tiles (`png_spots.py`) and a badge's tap opening a place named by its kind.
+from the base map's tiles (`png_spots.py`) and a badge's tap opening a place named by its kind. Last,
+Wheelchair access over Enge at zoom 16, against a recorded Overpass answer for its grid cell (1,358
+places): the cell asked by its box with the app's User-Agent, green badges drawn without two
+touching, and a green badge's tap opening a place "Wheelchair accessible".
 
 ### Place page (`scripts/ci/emulator-place.sh`)
 
