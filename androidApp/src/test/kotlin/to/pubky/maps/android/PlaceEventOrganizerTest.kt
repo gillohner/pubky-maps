@@ -29,6 +29,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
 import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.place.CardEvent
 import to.pubky.maps.place.EventOrganizer
@@ -48,6 +49,7 @@ import to.pubky.maps.ui.PubkyMapsTheme
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(qualifiers = "w412dp-h915dp-notnight-mdpi")
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
 class PlaceEventOrganizerTest {
     @get:Rule
     val compose = createComposeRule()
