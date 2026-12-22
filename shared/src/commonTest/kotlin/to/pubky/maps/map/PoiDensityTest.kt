@@ -161,13 +161,73 @@ class PoiDensityTest {
                     }
                 }.isSuccess
             }
-            repeat(POI_EDIT_TRIES) { assertTrue(!tryOnce()) }
-            // Left as it is from now on: the next try makes the others and ends the retries.
+            repeat(POI_EDIT_TRIES - 1) { assertTrue(!tryOnce()) }
+            // On the last refusal it gives up on that layer and edits the others in the same pass.
+            assertTrue(tryOnce())
+            // A later call does not try the refused layer again.
             assertTrue(tryOnce())
             assertEquals(POI_EDIT_TRIES, refusals)
             for (edit in edits.values.filter { it.id != refused }) {
                 assertEquals(POI_TOP_FROM_ZOOM, layers.getValue(edit.id).spec.minZoom, edit.id)
             }
+        }
+
+    @Test
+    fun aLaterLayerFailingOnTheSamePassIsStillTriedAndFinishedOnTheNext() =
+        runTest {
+            val layers = liberty.associate { it.id to FakeLayer(it) }
+            val ordered = edits.keys.toList()
+            val alwaysRefused = ordered[0]
+            val failsOnce = ordered[1]
+            val plan = PoiEditsOfStyle()
+            var refusedTries = 0
+            var failSecond = true
+            val tryOnce: suspend () -> Boolean = {
+                runCatching {
+                    plan.make(layers, spec = { it.spec }) { layer, edit ->
+                        if (edit.id == alwaysRefused) refusedTries++
+                        val failAt =
+                            when {
+                                edit.id == alwaysRefused -> "minzoom"
+                                edit.id == failsOnce && failSecond -> "minzoom"
+                                else -> null
+                            }
+                        write(layer, edit, failAt)
+                    }
+                }.isSuccess
+            }
+            repeat(POI_EDIT_TRIES - 1) { assertTrue(!tryOnce()) }
+            // Pass 3: gives up on the first layer, tries the second (which fails once), so the pass fails.
+            assertTrue(!tryOnce())
+            assertEquals(POI_EDIT_TRIES, refusedTries)
+            // The second layer was reached on pass 3 (filter written before minzoom threw).
+            assertEquals(edits.getValue(failsOnce).filter, layers.getValue(failsOnce).spec.filter)
+            failSecond = false
+            assertTrue(tryOnce())
+            assertEquals(POI_EDIT_TRIES, refusedTries)
+            for (edit in edits.values.filter { it.id != alwaysRefused }) {
+                assertEquals(POI_TOP_FROM_ZOOM, layers.getValue(edit.id).spec.minZoom, edit.id)
+            }
+        }
+
+    @Test
+    fun theLastLayerRefusedThreeTimesEndsTheRetriesOnThatPass() =
+        runTest {
+            val layers = liberty.associate { it.id to FakeLayer(it) }
+            val refused = edits.keys.last()
+            val plan = PoiEditsOfStyle()
+            var refusals = 0
+            val tryOnce: suspend () -> Boolean = {
+                runCatching {
+                    plan.make(layers, spec = { it.spec }) { layer, edit ->
+                        if (edit.id == refused) refusals++
+                        write(layer, edit, "minzoom".takeIf { edit.id == refused })
+                    }
+                }.isSuccess
+            }
+            repeat(POI_EDIT_TRIES - 1) { assertTrue(!tryOnce()) }
+            assertTrue(tryOnce())
+            assertEquals(POI_EDIT_TRIES, refusals)
         }
 
     /** A point of OpenMapTiles' `poi` layer. */
