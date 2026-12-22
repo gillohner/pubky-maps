@@ -21,6 +21,7 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotDisplayed
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.StateRestorationTester
@@ -42,6 +43,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import to.pubky.maps.ui.MapSheet
 import to.pubky.maps.ui.PubkyMapsTheme
+import to.pubky.maps.ui.RideFade
 import to.pubky.maps.ui.SHEET_HANDLE
 import to.pubky.maps.ui.SheetHeights
 import to.pubky.maps.ui.SheetStop
@@ -371,6 +373,235 @@ class MapSheetTest {
         compose.waitForIdle()
         assertEquals(1, closed)
     }
+
+    @Test
+    fun ridingControlsFinishFadingOutWhenAShortFullStopRestsInTheFadeSpan() {
+        val ride = RideFade()
+        val bottoms = mutableListOf<Float>()
+        stop = SheetStop.Half
+        compose.setContent {
+            PubkyMapsTheme {
+                Box(Modifier.fillMaxSize()) {
+                    MapSheet(
+                        stop = stop,
+                        onStopChange = { stop = it },
+                        paneTitle = "Route",
+                        topSpace = 128.dp,
+                        bottomInset = 0.dp,
+                        ride = ride,
+                        above = { Box(Modifier.fillMaxWidth().height(56.dp)) { Text("My location") } },
+                        onMapBottom = { bottoms += it.value },
+                        sheetModifier = Modifier.testTag("sheet"),
+                        header = { Box(Modifier.fillMaxWidth().height(100.dp)) { Text("5 min") } },
+                        // Whole height 48 + 100 + 560 + 16 (bottom padding) = 724 dp: rests at top
+                        // 191 dp, 63 dp under topSpace, so the 56 dp controls sit 7 dp past topSpace.
+                        body = { Box(Modifier.fillMaxWidth().height(560.dp)) },
+                    )
+                }
+            }
+        }
+        compose.waitForIdle()
+        assertEquals(1f, ride.alpha, 0.01f)
+        compose.onNodeWithText("My location").assertIsDisplayed()
+        assertEquals(915f - (915f - 128f) * 0.5f - 56f, bottoms.last(), 1f)
+
+        // Raised to Full: once settled in the lower half of the fade span, the controls finish fading
+        // out instead of staying half-faded, and the uncovered map reaches the sheet's top.
+        ask(SheetStop.Full)
+        compose.waitForIdle()
+        assertEquals(724f, sheetHeight().value, 1f)
+        assertEquals(0f, ride.alpha, 0.01f)
+        compose.onNodeWithText("My location").assertIsNotDisplayed()
+        assertEquals(915f - 724f, bottoms.last(), 1f)
+
+        // Dragging down starts from 0 (no 1-frame jump back to half-faded) and fades back in at Half.
+        compose.mainClock.autoAdvance = false
+        val handle = compose.onNodeWithContentDescription(SHEET_HANDLE).getUnclippedBoundsInRoot()
+        val x = (handle.left.value + handle.right.value) / 2
+        val y = (handle.top.value + handle.bottom.value) / 2
+        compose.onRoot().performTouchInput {
+            down(Offset(x, y))
+            moveBy(Offset(0f, 24f))
+        }
+        compose.mainClock.advanceTimeByFrame()
+        assertEquals(0f, ride.alpha, 0.01f)
+        compose.onRoot().performTouchInput {
+            moveBy(Offset(0f, 300f))
+            up()
+        }
+        compose.mainClock.autoAdvance = true
+        compose.waitForIdle()
+        assertEquals(SheetStop.Half, stop)
+        assertEquals(1f, ride.alpha, 0.01f)
+        compose.onNodeWithText("My location").assertIsDisplayed()
+    }
+
+    @Test
+    fun ridingControlsFinishFadingInWhenARestingStopSitsInTheUpperHalfOfTheFadeSpan() {
+        val ride = RideFade()
+        val bottoms = mutableListOf<Float>()
+        stop = SheetStop.Half
+        compose.setContent {
+            PubkyMapsTheme {
+                Box(Modifier.fillMaxSize()) {
+                    MapSheet(
+                        stop = stop,
+                        onStopChange = { stop = it },
+                        paneTitle = "Place",
+                        topSpace = 128.dp,
+                        bottomInset = 0.dp,
+                        ride = ride,
+                        above = { Box(Modifier.fillMaxWidth().height(56.dp)) { Text("My location") } },
+                        onMapBottom = { bottoms += it.value },
+                        sheetModifier = Modifier.testTag("sheet"),
+                        header = { Box(Modifier.fillMaxWidth().height(100.dp)) { Text("Place") } },
+                        // Whole height 48 + 100 + 520 + 16 = 684 dp: rests at top 231 dp, so the 56 dp
+                        // controls sit at 175 dp (47 dp past topSpace, raw fade 0.73 >= 0.5).
+                        body = { Box(Modifier.fillMaxWidth().height(520.dp)) },
+                    )
+                }
+            }
+        }
+        compose.waitForIdle()
+        ask(SheetStop.Full)
+        assertEquals(SheetStop.Full, stop)
+        compose.waitForIdle()
+        assertEquals(684f, sheetHeight().value, 1f)
+        assertEquals(1f, ride.alpha, 0.01f)
+        compose.onNodeWithText("My location").assertIsDisplayed()
+        assertEquals(915f - 684f - 56f, bottoms.last(), 1f)
+    }
+
+    @Test
+    fun ridingControlsBlendSmoothlyWhenALoadedCardShrinksTheSheetThroughHalfFade() {
+        val ride = RideFade()
+        var lengthUnknown by mutableStateOf(true)
+        var showAbove by mutableStateOf(true)
+        stop = SheetStop.Full
+        compose.setContent {
+            PubkyMapsTheme {
+                Box(Modifier.fillMaxSize()) {
+                    MapSheet(
+                        stop = stop,
+                        onStopChange = { stop = it },
+                        paneTitle = "Place",
+                        topSpace = 128.dp,
+                        bottomInset = 0.dp,
+                        lengthUnknown = lengthUnknown,
+                        ride = ride,
+                        above = if (showAbove) ({ Box(Modifier.fillMaxWidth().height(56.dp)) { Text("My location") } }) else null,
+                        onClosed = { closed++ },
+                        sheetModifier = Modifier.testTag("sheet"),
+                        header = { Box(Modifier.fillMaxWidth().height(100.dp)) { Text("Place") } },
+                        body = { Box(Modifier.fillMaxWidth().height(520.dp)) },
+                    )
+                }
+            }
+        }
+        compose.waitForIdle()
+        assertEquals(0f, ride.alpha, 0.01f)
+
+        // Card arrives: full shrinks from maxSheet down to 684 dp (atTarget crosses 0 -> 0.5 -> 0.73).
+        // Alpha must rise smoothly without a 1-frame jump when restAlphaTarget switches 0f -> 1f.
+        compose.mainClock.autoAdvance = false
+        compose.runOnUiThread {
+            lengthUnknown = false
+            Snapshot.sendApplyNotifications()
+        }
+        val alphas = mutableListOf<Float>()
+        repeat(40) {
+            compose.mainClock.advanceTimeByFrame()
+            alphas += ride.alpha
+        }
+        for (i in 1 until alphas.size) {
+            val step = alphas[i] - alphas[i - 1]
+            // Alpha may dip briefly as atTarget crosses (0, 0.5) before restTargetAnim blends 0 -> 1,
+            // never jumping in one frame.
+            assertTrue("alpha jumped at frame $i: ${alphas[i - 1]} -> ${alphas[i]}", step in -0.15f..0.25f)
+        }
+        compose.mainClock.autoAdvance = true
+        compose.waitForIdle()
+        assertEquals(1f, ride.alpha, 0.01f)
+
+        // Clearing above while resting in the fade span hides it cleanly; Back closes cleanly.
+        compose.runOnUiThread {
+            showAbove = false
+            Snapshot.sendApplyNotifications()
+        }
+        compose.waitForIdle()
+        assertEquals(0f, ride.alpha, 0.01f)
+        ask(SheetStop.Hidden)
+        compose.waitForIdle()
+        assertEquals(1, closed)
+    }
+
+    @Test
+    fun aRestoredSheetRestingInTheFadeSpanSettlesRidingControlsAtOnceWithoutFlashing() {
+        val restoration = StateRestorationTester(compose)
+        val ride = RideFade()
+        val seenAlphas = mutableListOf<Float>()
+        stop = SheetStop.Full
+        restoration.setContent {
+            PubkyMapsTheme {
+                Box(Modifier.fillMaxSize()) {
+                    MapSheet(
+                        stop = stop,
+                        onStopChange = { stop = it },
+                        paneTitle = "Route",
+                        topSpace = 128.dp,
+                        bottomInset = 0.dp,
+                        ride = ride,
+                        above = { Box(Modifier.fillMaxWidth().height(56.dp)) { Text("My location") } },
+                        sheetModifier = Modifier.testTag("sheet"),
+                        header = { Box(Modifier.fillMaxWidth().height(100.dp)) { Text("5 min") } },
+                        body = { Box(Modifier.fillMaxWidth().height(560.dp)) },
+                    )
+                }
+            }
+        }
+        compose.waitForIdle()
+        assertEquals(0f, ride.alpha, 0.01f)
+
+        compose.mainClock.autoAdvance = false
+        restoration.emulateSavedInstanceStateRestore()
+        repeat(6) {
+            compose.mainClock.advanceTimeByFrame()
+            if (sheetHeight().value > 0f) seenAlphas += ride.alpha
+        }
+        compose.mainClock.autoAdvance = true
+        compose.waitForIdle()
+        assertEquals(0f, ride.alpha, 0.01f)
+        compose.onNodeWithText("My location").assertIsNotDisplayed()
+        assertTrue(
+            "alphas after restore should stay hidden on every frame: $seenAlphas",
+            seenAlphas.isNotEmpty() && seenAlphas.all { it <= 0.01f },
+        )
+    }
+
+    @Test
+    fun aPanelWithoutRideKeepsItsRidingSnackbarVisibleInTheLowerFadeSpan() {
+        stop = SheetStop.Lowest
+        compose.setContent {
+            PubkyMapsTheme {
+                Box(Modifier.fillMaxSize()) {
+                    MapSheet(
+                        stop = stop,
+                        onStopChange = { stop = it },
+                        paneTitle = "Map layers",
+                        topSpace = 128.dp,
+                        bottomInset = 0.dp,
+                        heights = SheetHeights.One,
+                        above = { Box(Modifier.fillMaxWidth().height(56.dp)) { Text("Snackbar") } },
+                        sheetModifier = Modifier.testTag("sheet"),
+                        header = { Box(Modifier.fillMaxWidth().height(100.dp)) { Text("Map layers") } },
+                        body = { Box(Modifier.fillMaxWidth().height(560.dp)) },
+                    )
+                }
+            }
+        }
+        compose.waitForIdle()
+        compose.onNodeWithText("Snackbar").assertIsDisplayed()
+    }
 }
 
 /**
@@ -436,5 +667,38 @@ class MapSheetWithoutAnimationsTest {
         assertEquals(0f, sheetHeight().value, 1f)
         compose.mainClock.advanceTimeByFrame()
         assertEquals(1, closed)
+    }
+
+    @Test
+    fun ridingControlsInTheFadeSpanHideAtOnceWithoutAnimations() {
+        val ride = RideFade()
+        stop = SheetStop.Half
+        compose.mainClock.autoAdvance = false
+        compose.setContent {
+            PubkyMapsTheme {
+                Box(Modifier.fillMaxSize()) {
+                    MapSheet(
+                        stop = stop,
+                        onStopChange = { stop = it },
+                        paneTitle = "Route",
+                        topSpace = 128.dp,
+                        bottomInset = 0.dp,
+                        ride = ride,
+                        above = { Box(Modifier.fillMaxWidth().height(56.dp)) { Text("My location") } },
+                        sheetModifier = Modifier.testTag("sheet"),
+                        header = { Box(Modifier.fillMaxWidth().height(100.dp)) },
+                        body = { Box(Modifier.fillMaxWidth().height(560.dp)) },
+                    )
+                }
+            }
+        }
+        threeFrames()
+        assertEquals(1f, ride.alpha, 0.01f)
+        compose.onNodeWithText("My location").assertIsDisplayed()
+        ask(SheetStop.Full)
+        // Two frames for the sheet's move, two for restMix, one for layout.
+        repeat(5) { compose.mainClock.advanceTimeByFrame() }
+        assertEquals(0f, ride.alpha, 0.01f)
+        compose.onNodeWithText("My location").assertIsNotDisplayed()
     }
 }

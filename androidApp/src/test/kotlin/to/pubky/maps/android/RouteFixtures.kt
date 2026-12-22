@@ -10,6 +10,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.unit.DpRect
 import kotlinx.datetime.LocalDate
 import kotlinx.datetime.LocalDateTime
 import kotlinx.datetime.LocalTime
@@ -160,6 +161,7 @@ internal fun RouteScreen(
     missing: Set<ServicePart> = emptySet(),
     page: PlacePageState = RouteFixtures.page,
     guidance: GuidanceUi? = null,
+    onUncoveredMap: (DpRect?) -> Unit = {},
 ) {
     val dark = isSystemInDarkTheme()
     val actions = RouteFixtures.placeActions(route)
@@ -174,6 +176,7 @@ internal fun RouteScreen(
         onRetryMap = {},
         onMyLocation = {},
         onOpenSettings = {},
+        onUncoveredMap = onUncoveredMap,
         missing = missing,
         search = MapSearch(SearchState(), recents = emptyList(), userLocation = null, actions = SearchActions()),
         layers = MapLayersUi(MapLayerChoice.atStart()),

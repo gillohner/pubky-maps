@@ -31,6 +31,8 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipe
+import androidx.compose.ui.unit.DpRect
+import androidx.compose.ui.unit.dp
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -559,6 +561,35 @@ class RoutePlanningTest {
         // The place's sheet takes its place, at the stop it had.
         compose.onNode(hasText("Directions") and hasClickAction()).assertIsDisplayed()
         assertTrue("the place's sheet is back up: ${sheetHeight()}", sheetHeight().value > 200f)
+    }
+
+    @Test
+    fun aShortRouteAtItsTopStopHidesTheRidingControlsInTheGap() {
+        var uncovered: DpRect? = null
+        stop = SheetStop.Half
+        compose.setContent {
+            PubkyMapsTheme {
+                RouteScreen(
+                    RouteFixtures.ui(tapped = tapped),
+                    stop,
+                    { stop = it },
+                    missing = missing,
+                    onUncoveredMap = { uncovered = it },
+                )
+            }
+        }
+        compose.waitForIdle()
+        for (target in onTheMap) compose.onNodeWithContentDescription(target).assertIsDisplayed()
+        val halfSheetTop = compose.onNodeWithTag("sheet").getUnclippedBoundsInRoot().top
+        val myLocationTop = compose.onNodeWithContentDescription("Show my location").getUnclippedBoundsInRoot().top
+        assertTrue("at Half the uncovered map ends above the controls: $uncovered", uncovered!!.bottom <= myLocationTop + 1.dp)
+        assertTrue("at Half the controls are above the sheet", myLocationTop < halfSheetTop)
+
+        stop = SheetStop.Full
+        compose.waitForIdle()
+        for (target in onTheMap) compose.onNodeWithContentDescription(target).assertDoesNotExist()
+        val fullSheetTop = compose.onNodeWithTag("sheet").getUnclippedBoundsInRoot().top
+        assertEquals("at Full the uncovered map reaches the sheet's top", fullSheetTop.value, uncovered!!.bottom.value, 1f)
     }
 }
 
