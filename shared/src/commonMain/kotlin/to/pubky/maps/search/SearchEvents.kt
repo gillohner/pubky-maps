@@ -69,6 +69,9 @@ private val HALF_DAY = 12.hours
  */
 fun isEventSearch(text: String): Boolean = normalizeForMatch(text) in EVENT_WORDS
 
+/** What the search page's Events entry calls itself and searches when tapped ([isEventSearch]). */
+internal const val EVENTS_QUERY = "Events"
+
 private val EVENT_WORDS = setOf("event", "events", "upcoming events")
 
 /**

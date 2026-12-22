@@ -131,6 +131,8 @@ data class SearchActions(
     val onRemoveRecent: ((RecentSearch) -> Unit)? = null,
     /** A tile of the search page's grid: its kind of place is searched at once. */
     val onKind: (SearchGridKind) -> Unit = {},
+    /** The search page's Events row: upcoming events around the map are searched at once. */
+    val onEvents: () -> Unit = {},
 )
 
 /**
@@ -232,8 +234,8 @@ fun SearchBar(
 
 /**
  * The list under the bar. With an empty bar it is where search starts: the [grid] of kinds of place
- * ([SEARCH_GRID]), Bookmarks, then the recent searches (those that start with the text while it is
- * too short to search). Else the results come first: the chips only while they change the list
+ * ([SEARCH_GRID]) and the Events row, Bookmarks, then the recent searches (those that start with the
+ * text while it is too short to search). Else the results come first: the chips only while they change the list
  * ([SearchState.offersScope]), then the rows, then one line on what is missing ([statusLine]). While
  * a search with nothing listed yet runs, grey rows hold the results' place and cross-fade to them;
  * rows that join or move slide into place.
@@ -278,7 +280,10 @@ fun SearchList(
                 item(key = STATUS_KEY) { StatusLine(line, offline = state.linesOffline, Modifier.rowMotion(this)) }
             }
             if (state.query.isBlank()) {
-                if (grid) item(key = "grid") { KindGrid(actions.onKind, Modifier.rowMotion(this)) }
+                if (grid) {
+                    item(key = "grid") { KindGrid(actions.onKind, Modifier.rowMotion(this)) }
+                    item(key = "events") { EventsRow(actions.onEvents, Modifier.rowMotion(this)) }
+                }
                 actions.onOpenSaved?.let { openSaved -> item(key = "saved") { BookmarksRow(openSaved, Modifier.rowMotion(this)) } }
                 if (shownRecents.isNotEmpty()) item(key = "recent-title") { ListTitle("Recent searches", Modifier.rowMotion(this)) }
             }
@@ -887,6 +892,17 @@ private fun KindTile(
             maxLines = 2,
             modifier = Modifier.padding(top = Space.xs),
         )
+    }
+}
+
+/** The row that searches for upcoming events around the map. */
+@Composable
+private fun EventsRow(
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    ListRow(PlaceKind.Event.icon, EVENTS_QUERY, modifier.clickable(onClick = onClick), quiet = true) {
+        RowLine("Upcoming events around the map")
     }
 }
 

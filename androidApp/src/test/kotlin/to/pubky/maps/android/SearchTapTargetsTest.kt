@@ -143,16 +143,16 @@ class SearchTapTargetsTest {
     private val results5 = listOf("Kunsthaus", "Kunsthaus", "Kunsthaus", "Kunsthaus Zürich Shop", "Kunsthaus Aarau")
 
     /**
-     * The search page: Back, the field, the grid's 8 kinds, Bookmarks and the 5 recent searches. Before
-     * the redesign 10: without the grid, and with the map's credits chip and My location still in
-     * reach under the page, which covers them.
+     * The search page: Back, the field, the grid's 8 kinds, Events, Bookmarks and the 5 recent
+     * searches. Before the redesign 10: without the grid, and with the map's credits chip and My
+     * location still in reach under the page, which covers them.
      */
     @Test
-    fun theSearchPageHasSixteenTapTargetsAndNoneOfTheMapUnderIt() {
+    fun theSearchPageHasSeventeenTapTargetsAndNoneOfTheMapUnderIt() {
         show(SearchState(mode = SearchMode.Editing))
         assertEquals(
             listOf("Back", "Search") + SEARCH_GRID.map { it.label } +
-                listOf("Bookmarks", "Conditorei Schober", "zoo", "Uetliberg", "47.37, 8.54", "bahnhofstrasse 1"),
+                listOf("Events", "Bookmarks", "Conditorei Schober", "zoo", "Uetliberg", "47.37, 8.54", "bahnhofstrasse 1"),
             tapTargets(),
         )
     }

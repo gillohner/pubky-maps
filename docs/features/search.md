@@ -10,7 +10,8 @@ referenced on Pubky). Without a connection, and in Offline mode, it answers from
 - Tap the search bar and pick one of eight kinds of place (Restaurants, Cafés, Bars, Supermarkets,
   Bakeries, Hotels, Pharmacies, Petrol stations) to see them around the map.
 - Type a name, address, street or town and pick a result. Its [place page](places.md) opens.
-- Type "events" to see what is on around the map, soonest first ([Events](#events)).
+- Tap **Events** on the search page, or type "events", to see what is on around the map, soonest
+  first ([Events](#events)).
 - Narrow the list to **This area** or widen it to **Everywhere**.
 - Move the map and tap **Search this area** to search the new view.
 - Type coordinates, a `geo:` URI or a plus code to open a pin without any request. Paste a plus code
@@ -30,16 +31,18 @@ With an empty field the page shows, in this order:
    Where the longest word ("Supermarkets") does not fit a quarter of the width, as from a font size
    of about 130 % on a phone, the grid is two tiles wide, and one where it does not fit half: no
    word is broken.
-2. **Bookmarks**, which opens your Bookmarks and Collections.
-3. **Recent searches**.
+2. **Events**, which searches at once for upcoming events around the map ([Events](#events)), without
+   adding "Events" to your recent searches.
+3. **Bookmarks**, which opens your Bookmarks and Collections.
+4. **Recent searches**.
 
 - A tile searches its word at once, as if you had typed it and pressed Search, and shows the results
   on the map ([A kind of place](#a-kind-of-place)). A tile's search is not added to the recent
   searches: the grid is always there.
-- Typed text takes the grid and Bookmarks away. Under 3 characters the list shows the recent
+- Typed text takes the grid, **Events** and **Bookmarks** away. Under 3 characters the list shows the recent
   searches that start with the text; from 3 on, the results.
 - The search for an end of a route ([Another start or destination](directions.md#another-start-or-destination))
-  has the same page without the grid and Bookmarks: an end is a place, not a kind of place.
+  has the same page without the grid, **Events** and **Bookmarks**: an end is a place, not a kind of place or an event.
 - Under the page nothing of the map is in reach, for a finger or for TalkBack. The page's field has
   the focus, so the keyboard stays up while the bar grows into the page.
 
@@ -188,8 +191,9 @@ place of that kind the map's tiles hold in view, beyond the list's pins.
 
 ### Events
 
-Type "events" (or "event", "upcoming events") to list the events people referenced on Pubky around the map, soonest
-first: concerts, meetups, talks, with a place and a start time.
+Tap **Events** on the search page, or type "events" (or "event", "upcoming events"), to list the events
+people referenced on Pubky around the map, soonest first: concerts, meetups, talks, with a place
+and a start time.
 
 - Only Pinakes is asked, for the events (`type=Event`, with its kinds such as concerts) around the
   map's centre and in view, from a day back (`from=now-1d&sort=start`), up to 30 each. Events that

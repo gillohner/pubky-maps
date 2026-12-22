@@ -153,6 +153,27 @@ class SearchControllerTest {
             assertEquals(emptyList<RecentSearch>(), recents.entries.value)
         }
 
+    /** The search page's Events row asks Pinakes alone at once, keeps a lone event in the list, and is no recent search. */
+    @Test
+    fun theEventsEntrySearchesPinakesAtOnceAndIsNoRecentSearch() =
+        runTest {
+            search.pinakesCards = Fixtures.pinakes("events-zurich").take(1)
+            val c = controller()
+            c.startEditing()
+            c.searchEvents(area)
+            // No typing pause: asked before any time has passed.
+            runCurrent()
+            assertEquals(emptyList<String>(), search.photonQueries)
+            assertEquals(listOf("Events"), search.pinakesQueries.map { it.first }.distinct())
+            advanceUntilIdle()
+            val s = c.state.value
+            assertEquals(SearchMode.Results, s.mode)
+            assertEquals("Events", s.query)
+            assertEquals(1, s.textSetBySearch)
+            assertEquals(1, s.listed.size)
+            assertEquals(emptyList<RecentSearch>(), recents.entries.value)
+        }
+
     /** The lines on what is missing name no server software. */
     @Test
     fun theStatusLinesNameNoServerSoftware() {

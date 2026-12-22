@@ -53,8 +53,8 @@ import to.pubky.maps.ui.TouchTarget
  * the map beside it. Its bar says which end it picks ("Choose start"); with
  * [StartSearch.onYourLocation] its first row is **Your location**. It fades in and rises a little as
  * it opens, and fades out with what it last showed. It has the search page's look (its fill on a
- * phone, no divider, rows under the field's text) without the grid of kinds of place: an end of a
- * route is a place. [reach] is for the list's line when no server answers ([SearchList]).
+ * phone, no divider, rows under the field's text) without the grid of kinds of place or Events: an
+ * end of a route is a place. [reach] is for the list's line when no server answers ([SearchList]).
  */
 @Composable
 internal fun StartSearchOverlay(
