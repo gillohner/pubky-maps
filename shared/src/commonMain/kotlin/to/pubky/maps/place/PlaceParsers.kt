@@ -117,7 +117,15 @@ private fun PinakesCardRead.event(): CardEvent? {
                 else -> EventStatus.Scheduled
             },
         venue = venue?.name?.trim()?.ifEmpty { null },
+        organizer = organizer?.toEventOrganizer(),
     )
+}
+
+private fun PinakesOrganizer.toEventOrganizer(): EventOrganizer? {
+    val cleanName = name?.trim()?.ifEmpty { null }
+    val cleanUrl = httpLink(url)
+    if (cleanName == null && cleanUrl == null) return null
+    return EventOrganizer(name = cleanName, url = cleanUrl)
 }
 
 /** The text of each plain value (strings, numbers, booleans); nested values are left out. */
@@ -346,11 +354,18 @@ private data class PinakesCardRead(
     /** `scheduled`, `cancelled`, `postponed`, `rescheduled` or `moved_online`. */
     @SerialName("event_status") val eventStatus: String? = null,
     val venue: PinakesVenue? = null,
+    val organizer: PinakesOrganizer? = null,
 )
 
 @Serializable
 private data class PinakesVenue(
     val name: String? = null,
+)
+
+@Serializable
+private data class PinakesOrganizer(
+    val name: String? = null,
+    val url: String? = null,
 )
 
 @Serializable

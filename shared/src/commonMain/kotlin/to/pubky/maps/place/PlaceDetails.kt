@@ -81,6 +81,13 @@ data class PlaceCardInfo(
     fun credit(field: String): PlaceCredit? = credits.firstOrNull { it.field == field }
 }
 
+/** Who organises an event, as its Pinakes card read says. */
+@Serializable
+data class EventOrganizer(
+    val name: String? = null,
+    val url: String? = null,
+)
+
 /** When an event takes place, where, and whether it still does, as its Pinakes card read says. */
 @Serializable
 data class CardEvent(
@@ -95,6 +102,8 @@ data class CardEvent(
     val status: EventStatus = EventStatus.Scheduled,
     /** Where it is held, as its page names it ("Hallenstadion", "Löwenstrasse 64"). */
     val venue: String? = null,
+    /** Who organises it, as its page names them; null when its card gives neither name nor web link. */
+    val organizer: EventOrganizer? = null,
 )
 
 /**

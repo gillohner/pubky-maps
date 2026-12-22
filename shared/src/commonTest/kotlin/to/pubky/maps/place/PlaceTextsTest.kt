@@ -526,4 +526,26 @@ class PlaceTextsTest {
         assertNull(page.streetAddress, "a long press copies no venue as an address")
         assertEquals("Löwenstrasse 64, 8001 Zürich", page.copy(card = card.copy(address = "Löwenstrasse 64, 8001 Zürich")).address)
     }
+
+    @Test
+    fun anEventsOrganiserLineUsesItsNameOrItsWebAddress() {
+        assertEquals(
+            "Organised by Bitcoin Switzerland",
+            organizerText(EventOrganizer("Bitcoin Switzerland", "https://www.meetup.com/bitcoin-meetup-switzerland/")),
+        )
+        assertEquals(
+            "Organised by Bitcoin Switzerland",
+            organizerText(EventOrganizer("Bitcoin Switzerland", null)),
+        )
+        assertEquals(
+            "Organised by luma.com/gdgzrh",
+            organizerText(EventOrganizer(null, "https://luma.com/gdgzrh/")),
+        )
+        assertEquals(
+            "Organised by luma.com/gdgzrh",
+            organizerText(EventOrganizer(null, "HTTPS://luma.com/gdgzrh/")),
+        )
+        assertEquals("example.org", webUrlDisplayText("HTTP://example.org/"))
+        assertNull(organizerText(EventOrganizer(null, null)))
+    }
 }

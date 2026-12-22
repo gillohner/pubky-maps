@@ -437,12 +437,15 @@ fun PlaceSections(
                 // A place has a card's text, else its file's (a GPX waypoint's description).
                 (card?.description ?: page.place.description)?.let { Description(it) }
                 val osm = page.osm
+                val organizer = card?.event?.organizer?.takeIf { organizerText(it) != null }
                 // The details come with the card: with no card shown yet, a section of coordinates alone would
                 // grow and then jump when the card's rows arrive above them. A card from the cache is the page as it will
                 // stay, so its coordinates show at once: waiting for the fresh card would push every section
                 // under Details down by a row when it comes.
                 val coordinates = page.coordinatesText
-                if (osm != null || coordinates != null) DetailsSection(osm, coordinates, context, actions)
+                if (osm != null || organizer != null || coordinates != null) {
+                    DetailsSection(osm, organizer, coordinates, context, actions)
+                }
             }
         }
         val addable = mutableListOf<AddKind>()
@@ -776,19 +779,36 @@ private fun Description(text: String) {
     Text(text, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.padding(horizontal = Space.lg, vertical = Space.sm))
 }
 
-/** OpenStreetMap's details of the place, then its coordinates (last, as CoMaps and OsmAnd list them). */
+/** OpenStreetMap's details and event organiser of the place, then its coordinates (last, as CoMaps and OsmAnd list them). */
 @Composable
 private fun DetailsSection(
     osm: OsmDetails?,
+    organizer: EventOrganizer?,
     coordinates: String?,
     context: PlacePageContext,
     actions: PlacePageActions,
 ) {
     Column {
         SectionTitle("Details")
+        organizer?.let { OrganizerRow(it, actions) }
         osm?.let { OsmDetailRows(it, context, actions) }
         coordinates?.let { CoordinatesRow(it) }
     }
+}
+
+@Composable
+private fun OrganizerRow(
+    organizer: EventOrganizer,
+    actions: PlacePageActions,
+) {
+    val text = organizerText(organizer) ?: return
+    val url = organizer.url
+    DetailRow(
+        icon = AppIcons.Business,
+        text = text,
+        clickLabel = if (url != null) "Open the organiser's page" else null,
+        onClick = url?.let { { actions.onOpenLink(it) } },
+    )
 }
 
 @Composable
@@ -805,7 +825,7 @@ private fun OsmDetailRows(
         osm.website?.let { site ->
             DetailRow(
                 AppIcons.Website,
-                site.removePrefix("https://").removePrefix("http://").trimEnd('/'),
+                webUrlDisplayText(site),
                 "Open the website",
             ) { actions.onOpenLink(site) }
         }

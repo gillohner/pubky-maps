@@ -104,7 +104,9 @@ With Android's animations removed the sheet stands at each stop on the frame aft
    it is over ("Ended"), cancelled ("Cancelled · Wed 6 Jan, 19:00–22:00", just "Cancelled" once its
    time has begun) or postponed ("Postponed", with no time: the card's is the old one). One moved online says "Online · …"; an
    all-day event says only its days ("Sat 19 Dec – Sun 20 Dec"). Its venue as its card names it
-   ("Löwenstrasse 64", "Hallenstadion") stands where an address goes.
+   ("Löwenstrasse 64", "Hallenstadion") stands where an address goes, and its organiser, when its
+   card names one ("Organised by Bitcoin Switzerland"), stands under Details and opens its web page
+   when the card gives one.
 2. The actions (see below), then the address (else its district and town, and for a link the app
    it came from; a long press copies the address), the offline note, and "Directions to other
    places start here." while the place is the chosen start.
@@ -153,10 +155,11 @@ sent (a Tag, a Post, a collection) has a clock; one line under the actions says 
 means ("Waiting for a connection"), and TalkBack reads the clock as "Not sent yet".
 
 With TalkBack, a tap on the opening hours says "Show the week" or "Hide the week" and the row says
-"Expanded" or "Collapsed". The phone, website and email rows say "Call", "Open the website" and
-"Write an email". When signed in, the Tag pills, "Add tag" and "Add photo" are buttons; a sent photo
-is a button that says "Open the photo", and "More posts" is a button. A credit line says "Open the
-licence", or "Open the source" when it has no licence page.
+"Expanded" or "Collapsed". The phone, website, email and event organiser rows say "Call",
+"Open the website", "Write an email" and "Open the organiser's page". When signed in, the Tag pills,
+"Add tag" and "Add photo" are buttons; a sent photo is a button that says "Open the photo", and
+"More posts" is a button. A credit line says "Open the licence", or "Open the source" when it has
+no licence page.
 
 ### Actions
 

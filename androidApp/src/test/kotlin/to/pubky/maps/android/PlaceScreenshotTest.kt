@@ -40,6 +40,7 @@ import to.pubky.maps.map.routeCredits
 import to.pubky.maps.map.waypointPlace
 import to.pubky.maps.place.AlsoOnLink
 import to.pubky.maps.place.CardEvent
+import to.pubky.maps.place.EventOrganizer
 import to.pubky.maps.place.EventStatus
 import to.pubky.maps.place.KeptDetails
 import to.pubky.maps.place.LocalRemoteImage
@@ -369,6 +370,11 @@ class PlaceScreenshotTest {
                                 endMillis = 1_795_640_400_000,
                                 zone = "Europe/Zurich",
                                 venue = "Löwenstrasse 64",
+                                organizer =
+                                    EventOrganizer(
+                                        "Bitcoin Switzerland 🇨🇭",
+                                        "https://www.meetup.com/bitcoin-meetup-switzerland/",
+                                    ),
                             ),
                     ),
                 loading = emptySet(),
