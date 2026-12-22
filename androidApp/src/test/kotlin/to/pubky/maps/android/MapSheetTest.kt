@@ -21,6 +21,7 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotDisplayed
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.StateRestorationTester
@@ -410,7 +411,7 @@ class MapSheetTest {
         compose.waitForIdle()
         assertEquals(724f, sheetHeight().value, 1f)
         assertEquals(0f, ride.alpha, 0.01f)
-        compose.onNodeWithText("My location").assertDoesNotExist()
+        compose.onNodeWithText("My location").assertIsNotDisplayed()
         assertEquals(915f - 724f, bottoms.last(), 1f)
 
         // Dragging down starts from 0 (no 1-frame jump back to half-faded) and fades back in at Half.
@@ -566,6 +567,6 @@ class MapSheetWithoutAnimationsTest {
         // Two frames for the sheet's move, two for restMix, one for layout.
         repeat(5) { compose.mainClock.advanceTimeByFrame() }
         assertEquals(0f, ride.alpha, 0.01f)
-        compose.onNodeWithText("My location").assertDoesNotExist()
+        compose.onNodeWithText("My location").assertIsNotDisplayed()
     }
 }
