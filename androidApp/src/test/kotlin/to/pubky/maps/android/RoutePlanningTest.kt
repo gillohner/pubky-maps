@@ -560,6 +560,15 @@ class RoutePlanningTest {
         compose.onNode(hasText("Directions") and hasClickAction()).assertIsDisplayed()
         assertTrue("the place's sheet is back up: ${sheetHeight()}", sheetHeight().value > 200f)
     }
+
+    @Test
+    fun aShortRouteAtItsTopStopHidesTheRidingControlsInTheGap() {
+        show(at = SheetStop.Half)
+        for (target in onTheMap) compose.onNodeWithContentDescription(target).assertIsDisplayed()
+        stop = SheetStop.Full
+        compose.waitForIdle()
+        for (target in onTheMap) compose.onNodeWithContentDescription(target).assertDoesNotExist()
+    }
 }
 
 /** Route planning on a wide screen: the route panel over the side panel, which holds the route's time, Start, More and the steps. */
