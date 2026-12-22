@@ -47,6 +47,7 @@ class CoreServersTest {
         override val settings: StateFlow<AppSettings?> = MutableStateFlow(AppSettings.afterLostFile())
         val storedSettings = MutableSharedFlow<AppSettings>(replay = 1)
         override val stored: Flow<AppSettings> = storedSettings
+        override val storedState: StateFlow<AppSettings?> = MutableStateFlow(null)
 
         override fun update(transform: (AppSettings) -> AppSettings): Job = error("not used")
     }

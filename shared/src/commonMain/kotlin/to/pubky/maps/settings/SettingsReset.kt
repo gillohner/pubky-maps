@@ -76,3 +76,12 @@ internal const val RESET_KEEPS =
 
 /** The snackbar after a reset, with Undo. */
 internal const val SETTINGS_RESET = "Settings reset"
+
+/** The Reset settings row's line while the settings file cannot be read from the phone. */
+internal const val SETTINGS_UNREADABLE = "The settings file could not be read"
+
+/** The snackbar when storing a reset fails, as on a full disk. */
+internal const val RESET_FAILED = "Could not reset settings"
+
+/** The snackbar when storing Undo after a reset fails, as on a full disk. */
+internal const val RESET_UNDO_FAILED = "Could not restore settings"

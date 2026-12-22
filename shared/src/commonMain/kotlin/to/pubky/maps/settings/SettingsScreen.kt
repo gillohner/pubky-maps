@@ -61,7 +61,9 @@ private const val LICENCE_URL = "$SOURCE_URL/blob/main/LICENSE"
  * waiting on the phone while some do ([notesWaiting], their line, not null)); Servers (Server lists,
  * Experimental); About, with the update rows in builds that update themselves ([updates] not null)
  * and, last, Reset settings where settings can be changed ([onUpdateSettings] not null): it asks
- * first, listing what goes back to its default, then puts every setting back and offers Undo.
+ * first, listing what goes back to its default, then puts every setting back and offers Undo. While
+ * the settings file cannot be read from the phone ([settingsStored] is false), Reset settings says
+ * so and takes no tap instead of reading the stand-in as a changed setting.
  * An update ready to install also shows as a card above every group, with Install
  * ([onInstallUpdate]). Every row is a [ListRow]: its end says whether a tap opens a page, a link,
  * flips a switch or (nothing) opens a dialog or only informs.
@@ -90,7 +92,8 @@ fun SettingsScreen(
     onOpenNotesWaiting: () -> Unit = {},
     onOpenExperimental: () -> Unit = {},
     onZoomButtonsChange: (Boolean) -> Unit = {},
-    onUpdateSettings: (((AppSettings) -> AppSettings) -> Unit)? = null,
+    onUpdateSettings: (suspend ((AppSettings) -> AppSettings, afterStored: () -> Unit) -> Boolean)? = null,
+    settingsStored: Boolean = true,
 ) {
     val openLink = rememberSafeLinkOpener()
     var confirmClear by remember { mutableStateOf(false) }
@@ -101,9 +104,15 @@ fun SettingsScreen(
     val toReset = settingsToReset(settings, autoCheckOff)
     var resetDone by remember { mutableStateOf<ResetDone?>(null) }
     // A change after the reset ends the Undo offer: Undo would silently take that change back too.
-    LaunchedEffect(settings, resetDone) {
+    LaunchedEffect(settings, updates?.autoCheck, resetDone) {
         val done = resetDone ?: return@LaunchedEffect
-        if (settings != done.before && settings != done.after) {
+        val autoCheck = updates?.autoCheck
+        if (!done.autoCheckSettled && autoCheck == done.autoCheckAfter) {
+            done.autoCheckSettled = true
+        }
+        val settingsChanged = settings != done.before && settings != done.after
+        val autoCheckChanged = done.autoCheckSettled && autoCheck != done.autoCheckAfter
+        if (settingsChanged || autoCheckChanged) {
             resetDone = null
             snackbars.currentSnackbarData?.dismiss()
         }
@@ -241,11 +250,11 @@ fun SettingsScreen(
                     item {
                         ListRow(
                             title = "Reset settings",
-                            summary = resetSummary(toReset.size),
+                            summary = if (settingsStored) resetSummary(toReset.size) else SETTINGS_UNREADABLE,
                             end = RowEnd.None,
                             icon = AppIcons.RestartAlt,
-                            // With nothing to put back, the row only says so, as Clear search history.
-                            onClick = if (toReset.isNotEmpty()) ({ confirmReset = true }) else null,
+                            // With nothing to put back, or while the file could not be read, the row only says so.
+                            onClick = if (settingsStored && toReset.isNotEmpty()) ({ confirmReset = true }) else null,
                             onClickLabel = "Reset",
                         )
                     }
@@ -268,24 +277,51 @@ fun SettingsScreen(
             onDismiss = { choosingTheme = false },
         )
     }
-    if (confirmReset && onUpdateSettings != null) {
+    if (confirmReset && settingsStored && onUpdateSettings != null) {
         ResetSettingsDialog(
             toReset = toReset,
             onReset = {
                 confirmReset = false
                 resetDone = null
-                // The stored settings, as the change gets them, not this screen's copy: while the file
-                // cannot be read the screen shows a stand-in, which Undo must never write.
-                onUpdateSettings { stored -> stored.resetToDefaults().also { resetDone = ResetDone(stored, it) } }
-                if (autoCheckOff) onAutoCheckUpdatesChange(true)
+                val turnedAutoCheckOn = autoCheckOff
+                val autoCheckBefore = updates?.autoCheck
+                val autoCheckAfter = if (turnedAutoCheckOn) true else autoCheckBefore
                 scope.launch {
+                    var pending: ResetDone? = null
+                    // The stored settings, as the change gets them, not this screen's copy: while the file
+                    // cannot be read the screen shows a stand-in, which Undo must never write.
+                    val saved =
+                        onUpdateSettings(
+                            { stored ->
+                                stored.resetToDefaults().also {
+                                    pending = ResetDone(stored, it, autoCheckAfter, autoCheckBefore == autoCheckAfter)
+                                }
+                            },
+                            { if (turnedAutoCheckOn) onAutoCheckUpdatesChange(true) },
+                        )
+                    val done = pending
+                    if (!saved || done == null) {
+                        snackbars.currentSnackbarData?.dismiss()
+                        snackbars.showSnackbar(RESET_FAILED)
+                        return@launch
+                    }
+                    resetDone = done
                     snackbars.currentSnackbarData?.dismiss()
                     // Long: 10 s to see what changed and take it back.
                     val undo = snackbars.showSnackbar(SETTINGS_RESET, actionLabel = "Undo", duration = SnackbarDuration.Long)
-                    val done = resetDone
-                    if (undo == SnackbarResult.ActionPerformed && done != null) {
-                        onUpdateSettings { done.before }
-                        if (autoCheckOff) onAutoCheckUpdatesChange(false)
+                    val active = resetDone
+                    if (undo == SnackbarResult.ActionPerformed && active != null) {
+                        resetDone = null
+                        val restored =
+                            onUpdateSettings(
+                                { active.before },
+                                { if (turnedAutoCheckOn) onAutoCheckUpdatesChange(false) },
+                            )
+                        if (!restored) {
+                            snackbars.showSnackbar(RESET_UNDO_FAILED)
+                        }
+                    } else if (resetDone == done) {
+                        resetDone = null
                     }
                 }
             },
@@ -384,8 +420,10 @@ private fun ResetSettingsDialog(
     )
 }
 
-/** The stored settings a reset found ([before]) and put in their place ([after]), for Undo. */
+/** The stored settings and update-check state a reset left, for Undo. */
 private class ResetDone(
     val before: AppSettings,
     val after: AppSettings,
+    val autoCheckAfter: Boolean?,
+    var autoCheckSettled: Boolean,
 )

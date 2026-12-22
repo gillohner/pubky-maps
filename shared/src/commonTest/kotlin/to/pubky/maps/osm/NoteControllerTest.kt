@@ -420,6 +420,7 @@ class NoteControllerTest {
                     // The moment the user's list is read but the list in use still holds the built-in one.
                     override val settings = MutableStateFlow<AppSettings?>(AppSettings.afterLostFile())
                     override val stored = MutableStateFlow(ownOsmApi)
+                    override val storedState = stored
 
                     override fun update(transform: (AppSettings) -> AppSettings) = error("not changed")
                 }

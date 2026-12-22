@@ -9,6 +9,7 @@ import androidx.datastore.core.okio.OkioStorage
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -46,12 +47,27 @@ interface SettingsRepository {
     val stored: Flow<AppSettings>
 
     /**
+     * What was last read from the phone or stored, or null while the file has not been read yet
+     * (including while it cannot be opened at all and [settings] shows the stand-in).
+     */
+    val storedState: StateFlow<AppSettings?>
+
+    /**
      * Changes the settings and stores them, in the repository's own scope, so leaving a screen or
      * turning the phone does not cancel a change on its way to disk. [transform] gets the stored
      * settings at that moment. When the file cannot be written (a full disk), nothing changes, so the
      * screens keep showing what is stored.
      */
     fun update(transform: (AppSettings) -> AppSettings): Job
+
+    /**
+     * Like [update], suspending until the write finishes and returning whether the new settings were
+     * stored.
+     */
+    suspend fun tryUpdate(transform: (AppSettings) -> AppSettings): Boolean {
+        update(transform).join()
+        return true
+    }
 }
 
 /**
@@ -114,17 +130,24 @@ class DataStoreSettingsRepository(
 
     override val stored: Flow<AppSettings> = read.filterNotNull()
 
-    override fun update(transform: (AppSettings) -> AppSettings): Job =
-        scope.launch {
-            try {
-                store.updateData(transform)
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                // Not stored (disk full, or a change that no longer applies); the settings flow still
-                // holds the stored state, so the screens show it.
-            }
-        }
+    override val storedState: StateFlow<AppSettings?> = read
+
+    override fun update(transform: (AppSettings) -> AppSettings): Job = scope.launch { tryUpdate(transform) }
+
+    override suspend fun tryUpdate(transform: (AppSettings) -> AppSettings): Boolean =
+        scope
+            .async {
+                try {
+                    store.updateData(transform)
+                    true
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    // Not stored (disk full, or a change that no longer applies); the settings flow still
+                    // holds the stored state, so the screens show it.
+                    false
+                }
+            }.await()
 
     private companion object {
         const val READ_RETRY_DELAY_MS = 1_000L
