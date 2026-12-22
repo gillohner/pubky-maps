@@ -534,6 +534,74 @@ class MapSheetTest {
         compose.waitForIdle()
         assertEquals(1, closed)
     }
+
+    @Test
+    fun aRestoredSheetRestingInTheFadeSpanSettlesRidingControlsAtOnceWithoutFlashing() {
+        val restoration = StateRestorationTester(compose)
+        val ride = RideFade()
+        val seenAlphas = mutableListOf<Float>()
+        stop = SheetStop.Full
+        restoration.setContent {
+            PubkyMapsTheme {
+                Box(Modifier.fillMaxSize()) {
+                    MapSheet(
+                        stop = stop,
+                        onStopChange = { stop = it },
+                        paneTitle = "Route",
+                        topSpace = 128.dp,
+                        bottomInset = 0.dp,
+                        ride = ride,
+                        above = { Box(Modifier.fillMaxWidth().height(56.dp)) { Text("My location") } },
+                        sheetModifier = Modifier.testTag("sheet"),
+                        header = { Box(Modifier.fillMaxWidth().height(100.dp)) { Text("5 min") } },
+                        body = { Box(Modifier.fillMaxWidth().height(560.dp)) },
+                    )
+                }
+            }
+        }
+        compose.waitForIdle()
+        assertEquals(0f, ride.alpha, 0.01f)
+
+        compose.mainClock.autoAdvance = false
+        restoration.emulateSavedInstanceStateRestore()
+        repeat(6) {
+            compose.mainClock.advanceTimeByFrame()
+            if (sheetHeight().value > 0f) seenAlphas += ride.alpha
+        }
+        compose.mainClock.autoAdvance = true
+        compose.waitForIdle()
+        assertEquals(0f, ride.alpha, 0.01f)
+        compose.onNodeWithText("My location").assertIsNotDisplayed()
+        assertTrue(
+            "alphas after restore should stay hidden on every frame: $seenAlphas",
+            seenAlphas.isNotEmpty() && seenAlphas.all { it <= 0.01f },
+        )
+    }
+
+    @Test
+    fun aPanelWithoutRideKeepsItsRidingSnackbarVisibleInTheLowerFadeSpan() {
+        stop = SheetStop.Lowest
+        compose.setContent {
+            PubkyMapsTheme {
+                Box(Modifier.fillMaxSize()) {
+                    MapSheet(
+                        stop = stop,
+                        onStopChange = { stop = it },
+                        paneTitle = "Map layers",
+                        topSpace = 128.dp,
+                        bottomInset = 0.dp,
+                        heights = SheetHeights.One,
+                        above = { Box(Modifier.fillMaxWidth().height(56.dp)) { Text("Snackbar") } },
+                        sheetModifier = Modifier.testTag("sheet"),
+                        header = { Box(Modifier.fillMaxWidth().height(100.dp)) { Text("Map layers") } },
+                        body = { Box(Modifier.fillMaxWidth().height(560.dp)) },
+                    )
+                }
+            }
+        }
+        compose.waitForIdle()
+        compose.onNodeWithText("Snackbar").assertIsDisplayed()
+    }
 }
 
 /**

@@ -134,8 +134,8 @@ const val SHEET_HANDLE = "Drag handle"
  * - TalkBack: the sheet is a pane titled [paneTitle]; the handle says its state ("Collapsed", "Half
  *   open", "Open") and has the actions Expand, Collapse and Close.
  * - [above] (the credits and the round buttons) rides on its top edge, fades over the
- *   [RideFadeSpan] before it would reach into [topSpace] ([ride] is told how far), and settles to
- *   fully shown or hidden when the sheet rests inside that span. [snackbars] show
+ *   [RideFadeSpan] before it would reach into [topSpace] ([ride] is told how far), and when [ride]
+ *   is given settles to fully shown or hidden when the sheet rests inside that span. [snackbars] show
  *   over [above], else at the bottom over the sheet, [snackbarSpace] over the edge.
  * - [onMapBottom] is told where the map left in view ends when the sheet rests (the top of [above],
  *   else of the sheet, at the stop it is going to): not on each frame of a drag.
@@ -289,9 +289,12 @@ fun MapSheet(
             shownOnce = true
             if (restored || atOnce) {
                 snapRestFade = true
-                state.snapTo(wantedStop)
-                repeat(2) { withFrameNanos {} }
-                snapRestFade = false
+                try {
+                    state.snapTo(wantedStop)
+                    repeat(2) { withFrameNanos {} }
+                } finally {
+                    snapRestFade = false
+                }
             } else {
                 state.animateTo(wantedStop, Motion.sheet())
             }
@@ -463,10 +466,10 @@ fun MapSheet(
         // A sheet whose resting top lands with the riding controls inside the fade zone would leave
         // them partly faded in the gap under the bar: settle them cleanly to hidden (< 0.5, where
         // they take no tap) or fully shown (>= 0.5) once they enter that zone for such a stop.
-        val restAlphaTarget by remember(rideSpanPx, topLimitPx) {
+        val restAlphaTarget by remember(ride, rideSpanPx, topLimitPx) {
             derivedStateOf {
                 val target = state.targetValue
-                if (dragging || abovePx <= 0 || target == SheetStop.Hidden) return@derivedStateOf null
+                if (dragging || ride == null || abovePx <= 0 || target == SheetStop.Hidden) return@derivedStateOf null
                 val targetTop = state.anchors.positionOf(target)
                 if (targetTop.isNaN()) return@derivedStateOf null
                 val atTarget = rideAlpha(targetTop.roundToInt() - abovePx, topLimitPx, rideSpanPx)
@@ -628,10 +631,10 @@ fun MapSheet(
                 // unplaced (so neither drawn nor touchable) from there.
                 val rawAlpha = abovePlaced?.let { rideAlpha(offset - it.height, top, rideSpanPx) } ?: 0f
                 val alpha =
-                    if (abovePlaced == null) {
-                        0f
-                    } else {
-                        (rawAlpha + (restTargetAnim.value - rawAlpha) * restMix.value).coerceIn(0f, 1f)
+                    when {
+                        abovePlaced == null -> 0f
+                        snapRestFade -> restAlphaTarget ?: rawAlpha
+                        else -> (rawAlpha + (restTargetAnim.value - rawAlpha) * restMix.value).coerceIn(0f, 1f)
                     }
                 ride?.alpha = alpha
                 val shownAbove = abovePlaced?.takeIf { alpha > 0f }
@@ -647,7 +650,10 @@ fun MapSheet(
                 if (!restTop.isNaN()) {
                     reportedTop = restTop
                     val aboveAtRest =
-                        abovePlaced?.takeIf { rideAlpha(restTop.roundToInt() - it.height, top, rideSpanPx) >= 0.5f }
+                        abovePlaced?.takeIf {
+                            val atRest = rideAlpha(restTop.roundToInt() - it.height, top, rideSpanPx)
+                            if (ride != null) atRest >= 0.5f else atRest > 0f
+                        }
                     onMapBottom((restTop - (aboveAtRest?.height ?: 0)).toDp())
                 }
                 if (snackbar != null) {
