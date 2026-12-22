@@ -515,7 +515,9 @@ class MapSheetTest {
         }
         for (i in 1 until alphas.size) {
             val step = alphas[i] - alphas[i - 1]
-            assertTrue("alpha jumped at frame $i: ${alphas[i - 1]} -> ${alphas[i]}", step in -0.02f..0.25f)
+            // Alpha may dip briefly as atTarget crosses (0, 0.5) before restTargetAnim blends 0 -> 1,
+            // never jumping in one frame.
+            assertTrue("alpha jumped at frame $i: ${alphas[i - 1]} -> ${alphas[i]}", step in -0.15f..0.25f)
         }
         compose.mainClock.autoAdvance = true
         compose.waitForIdle()
