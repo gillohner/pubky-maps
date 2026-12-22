@@ -392,8 +392,8 @@ class MapSheetTest {
                         onMapBottom = { bottoms += it.value },
                         sheetModifier = Modifier.testTag("sheet"),
                         header = { Box(Modifier.fillMaxWidth().height(100.dp)) { Text("5 min") } },
-                        // Whole height 48 + 100 + 560 = 708 dp: rests at top 207 dp, 79 dp under
-                        // topSpace, so the 56 dp controls sit 23 dp past topSpace inside the 64 dp fade span.
+                        // Whole height 48 + 100 + 560 + 16 (bottom padding) = 724 dp: rests at top
+                        // 191 dp, 63 dp under topSpace, so the 56 dp controls sit 7 dp past topSpace.
                         body = { Box(Modifier.fillMaxWidth().height(560.dp)) },
                     )
                 }
@@ -404,14 +404,14 @@ class MapSheetTest {
         compose.onNodeWithText("My location").assertIsDisplayed()
         assertEquals(915f - (915f - 128f) * 0.5f - 56f, bottoms.last(), 1f)
 
-        // Raised to Full: once settled in the fade span, the controls finish fading out instead of
-        // staying half-faded, and the uncovered map reaches the sheet's top.
+        // Raised to Full: once settled in the lower half of the fade span, the controls finish fading
+        // out instead of staying half-faded, and the uncovered map reaches the sheet's top.
         ask(SheetStop.Full)
         compose.waitForIdle()
-        assertEquals(708f, sheetHeight().value, 1f)
+        assertEquals(724f, sheetHeight().value, 1f)
         assertEquals(0f, ride.alpha, 0.01f)
         compose.onNodeWithText("My location").assertDoesNotExist()
-        assertEquals(915f - 708f, bottoms.last(), 1f)
+        assertEquals(915f - 724f, bottoms.last(), 1f)
 
         // Dragging down starts from 0 (no 1-frame jump back to half-faded) and fades back in at Half.
         compose.mainClock.autoAdvance = false
@@ -433,6 +433,41 @@ class MapSheetTest {
         assertEquals(SheetStop.Half, stop)
         assertEquals(1f, ride.alpha, 0.01f)
         compose.onNodeWithText("My location").assertIsDisplayed()
+    }
+
+    @Test
+    fun ridingControlsFinishFadingInWhenARestingStopSitsInTheUpperHalfOfTheFadeSpan() {
+        val ride = RideFade()
+        val bottoms = mutableListOf<Float>()
+        stop = SheetStop.Half
+        compose.setContent {
+            PubkyMapsTheme {
+                Box(Modifier.fillMaxSize()) {
+                    MapSheet(
+                        stop = stop,
+                        onStopChange = { stop = it },
+                        paneTitle = "Place",
+                        topSpace = 128.dp,
+                        bottomInset = 0.dp,
+                        ride = ride,
+                        above = { Box(Modifier.fillMaxWidth().height(56.dp)) { Text("My location") } },
+                        onMapBottom = { bottoms += it.value },
+                        sheetModifier = Modifier.testTag("sheet"),
+                        header = { Box(Modifier.fillMaxWidth().height(100.dp)) { Text("Place") } },
+                        // Whole height 48 + 100 + 520 + 16 = 684 dp: rests at top 231 dp, so the 56 dp
+                        // controls sit at 175 dp (47 dp past topSpace, raw fade 0.73 >= 0.5).
+                        body = { Box(Modifier.fillMaxWidth().height(520.dp)) },
+                    )
+                }
+            }
+        }
+        compose.waitForIdle()
+        ask(SheetStop.Full)
+        compose.waitForIdle()
+        assertEquals(684f, sheetHeight().value, 1f)
+        assertEquals(1f, ride.alpha, 0.01f)
+        compose.onNodeWithText("My location").assertIsDisplayed()
+        assertEquals(915f - 684f - 56f, bottoms.last(), 1f)
     }
 }
 
@@ -528,7 +563,8 @@ class MapSheetWithoutAnimationsTest {
         assertEquals(1f, ride.alpha, 0.01f)
         compose.onNodeWithText("My location").assertIsDisplayed()
         ask(SheetStop.Full)
-        repeat(4) { compose.mainClock.advanceTimeByFrame() }
+        // Two frames for the sheet's move, two for restMix, one for layout.
+        repeat(5) { compose.mainClock.advanceTimeByFrame() }
         assertEquals(0f, ride.alpha, 0.01f)
         compose.onNodeWithText("My location").assertDoesNotExist()
     }

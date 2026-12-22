@@ -135,8 +135,8 @@ const val SHEET_HANDLE = "Drag handle"
  * - TalkBack: the sheet is a pane titled [paneTitle]; the handle says its state ("Collapsed", "Half
  *   open", "Open") and has the actions Expand, Collapse and Close.
  * - [above] (the credits and the round buttons) rides on its top edge, fades over the
- *   [RideFadeSpan] before it would reach into [topSpace] ([ride] is told how far), and finishes
- *   fading out when the sheet rests in that span. [snackbars] show
+ *   [RideFadeSpan] before it would reach into [topSpace] ([ride] is told how far), and settles to
+ *   fully shown or hidden when the sheet rests inside that span. [snackbars] show
  *   over [above], else at the bottom over the sheet, [snackbarSpace] over the edge.
  * - [onMapBottom] is told where the map left in view ends when the sheet rests (the top of [above],
  *   else of the sheet, at the stop it is going to): not on each frame of a drag.
@@ -454,21 +454,27 @@ fun MapSheet(
         val rideSpanPx = with(density) { RideFadeSpan.roundToPx() }
         val topLimitPx = with(density) { topSpace.roundToPx() }
         // A sheet whose resting top lands with the riding controls inside the fade zone would leave
-        // them half-faded and untappable in the narrow gap under the bar: once they enter that zone
-        // on their way to such a stop, finish fading them out.
-        val hideAtRest by remember(rideSpanPx, topLimitPx) {
+        // them partly faded in the gap under the bar: settle them cleanly to hidden (< 0.5, where
+        // they take no tap) or fully shown (>= 0.5) once they enter that zone for such a stop.
+        val restAlphaTarget by remember(rideSpanPx, topLimitPx) {
             derivedStateOf {
                 val target = state.targetValue
-                if (dragging || abovePx <= 0 || target == SheetStop.Hidden) return@derivedStateOf false
+                if (dragging || abovePx <= 0 || target == SheetStop.Hidden) return@derivedStateOf null
                 val targetTop = state.anchors.positionOf(target)
                 val current = state.offset
-                !targetTop.isNaN() &&
-                    !current.isNaN() &&
-                    rideAlpha(targetTop.roundToInt() - abovePx, topLimitPx, rideSpanPx) < 1f &&
-                    rideAlpha(current.roundToInt() - abovePx, topLimitPx, rideSpanPx) < 1f
+                if (targetTop.isNaN() || current.isNaN()) return@derivedStateOf null
+                val atTarget = rideAlpha(targetTop.roundToInt() - abovePx, topLimitPx, rideSpanPx)
+                val atCurrent = rideAlpha(current.roundToInt() - abovePx, topLimitPx, rideSpanPx)
+                if (atTarget > 0f && atTarget < 1f && atCurrent < 1f && (atCurrent > 0f || atTarget < 0.5f)) {
+                    if (atTarget >= 0.5f) 1f else 0f
+                } else {
+                    null
+                }
             }
         }
-        val restFade = animateFloatAsState(if (hideAtRest) 0f else 1f, Motion.effects(), label = "ride rest fade")
+        val restMix = animateFloatAsState(if (restAlphaTarget != null) 1f else 0f, Motion.effects(), label = "ride rest fade")
+        val lastRestTarget = remember { mutableFloatStateOf(0f) }
+        if (restAlphaTarget != null) lastRestTarget.floatValue = restAlphaTarget!!
         Layout(
             contents =
                 listOf(
@@ -597,7 +603,13 @@ fun MapSheet(
                 sheet.place((width - sheetWidth) / 2, offset)
                 // Fading over the last RideFadeSpan before it would reach under the search bar, and left
                 // unplaced (so neither drawn nor touchable) from there.
-                val alpha = abovePlaced?.let { rideAlpha(offset - it.height, top, rideSpanPx) * restFade.value } ?: 0f
+                val rawAlpha = abovePlaced?.let { rideAlpha(offset - it.height, top, rideSpanPx) } ?: 0f
+                val alpha =
+                    if (abovePlaced == null) {
+                        0f
+                    } else {
+                        (rawAlpha + (lastRestTarget.floatValue - rawAlpha) * restMix.value).coerceIn(0f, 1f)
+                    }
                 ride?.alpha = alpha
                 val shownAbove = abovePlaced?.takeIf { alpha > 0f }
                 shownAbove?.placeWithLayer(0, offset - shownAbove.height) { this.alpha = alpha }
@@ -612,7 +624,7 @@ fun MapSheet(
                 if (!restTop.isNaN()) {
                     reportedTop = restTop
                     val aboveAtRest =
-                        abovePlaced?.takeIf { rideAlpha(restTop.roundToInt() - it.height, top, rideSpanPx) >= 1f }
+                        abovePlaced?.takeIf { rideAlpha(restTop.roundToInt() - it.height, top, rideSpanPx) >= 0.5f }
                     onMapBottom((restTop - (aboveAtRest?.height ?: 0)).toDp())
                 }
                 if (snackbar != null) {
