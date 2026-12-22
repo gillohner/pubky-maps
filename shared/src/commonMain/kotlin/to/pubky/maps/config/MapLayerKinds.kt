@@ -72,8 +72,11 @@ enum class MapDetail(
     /** Drinking water, toilets, shelters and picnic sites, from the base map's own tiles (no server of its own). */
     Outdoor("outdoor", "Outdoor essentials", onByDefault = false, service = null, needsConnection = false),
 
-    /** How wheelchair users get into the places in view, from OpenStreetMap's `wheelchair` through Overpass. */
-    Wheelchair("wheelchair", "Wheelchair access", onByDefault = false, service = Service.Overpass, needsConnection = true),
+    /**
+     * How wheelchair users get into the places in view: from OpenStreetMap's `wheelchair` through
+     * Overpass online, and from the downloaded regions' and custom areas' kept details offline.
+     */
+    Wheelchair("wheelchair", "Wheelchair access", onByDefault = false, service = Service.Overpass, needsConnection = false),
     ;
 
     companion object {

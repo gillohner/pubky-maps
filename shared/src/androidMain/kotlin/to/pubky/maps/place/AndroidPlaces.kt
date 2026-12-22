@@ -77,6 +77,8 @@ fun androidPlaceServices(
     pinakesLimits: (server: String) -> PinakesLimits? = { null },
     /** The kinds of link each Pinakes said it reads on demand (see [to.pubky.maps.search.PinakesCardShapes.resolvesOf]). */
     pinakesResolves: (server: String) -> Set<String>? = { null },
+    /** Kept wheelchair places of the downloaded regions and custom areas, drawn without a connection. */
+    wheelchairOffline: KeptWheelchairPlaces? = null,
 ): PlaceServices {
     fun servers(service: Service): List<String> = (settings.settings.value ?: AppSettings()).servers[service].map { it.url }
     val client = searchHttpClient(appVersion)
@@ -92,7 +94,7 @@ fun androidPlaceServices(
     val driver = AndroidSqliteDriver(PlaceCacheDatabase.Schema, context, File(context.noBackupFilesDir, "place-cache.db").path)
     // State lives on the main thread; requests run on Ktor's own threads, the cache on IO.
     val main = CoroutineScope(scope.coroutineContext + Dispatchers.Main.immediate)
-    val wheelchair = WheelchairLayer(OverpassWheelchair(client), main, health)
+    val wheelchair = WheelchairLayer(OverpassWheelchair(client), main, health, offline = wheelchairOffline)
     return PlaceServices(
         pages =
             PlacePageController(

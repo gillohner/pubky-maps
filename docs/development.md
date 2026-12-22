@@ -333,7 +333,9 @@ Runs in the `region-pack` job after the region pack, on the same emulator:
 5. Still in flight mode, "kunstmuseum" typed into the bar must list "Kunstmuseum Liechtenstein"
    as a museum at "Städtle 32, 9490 Vaduz", with the note that the places are from the offline
    maps; its page, raised by its handle, must show the phone number the search file keeps. "stadtle 32" must list the house "Städtle 32" with "9490 Vaduz". StrictMode is read
-   after the page.
+   after the page. Then at Vaduz zoom 16, Wheelchair access switched on in Map layers draws green
+   badges from Liechtenstein's search file with no outage notice, and tapping one opens a place
+   "Wheelchair accessible".
 6. On Zürich at zoom 10, with no region there on the phone, the map must offer "Download
    Switzerland".
 7. Switzerland's search file is copied into the app as a region on the phone (its search file

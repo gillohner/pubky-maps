@@ -275,8 +275,7 @@ class MapLayersTest {
         mapType("Satellite").assertIsNotEnabled().assert(stateIs("Not selected, needs a connection"))
         mapType("Default").assertIsEnabled()
         detail("Hiking").assertIsNotEnabled().assert(stateIs("On, needs a connection"))
-        // Wheelchair access asks Overpass for the places in view.
-        for (name in listOf("Street view", "Transit", "Cycling", "Wheelchair access")) {
+        for (name in listOf("Street view", "Transit", "Cycling")) {
             detail(name).assertIsNotEnabled().assert(stateIs("Off, needs a connection"))
         }
         // What the phone holds stays: the Pubky places of the regions, the bookmarks.
@@ -286,6 +285,8 @@ class MapLayersTest {
         detail("Bitcoin").assertIsEnabled().assertIsOn()
         // And the water taps and toilets, drawn from the base map's tiles the regions hold.
         detail("Outdoor essentials").assertIsEnabled().assertIsOff()
+        // And wheelchair access, drawn from the regions' and areas' kept place details.
+        detail("Wheelchair access").assertIsEnabled().assertIsOff()
         captureScreenRoboImage("screenshots/map-layers-offline-greyed-phone-light.png")
         detail("Hiking").performClick()
         assertEquals(emptyList<String>(), changes)

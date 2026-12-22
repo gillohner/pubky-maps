@@ -691,9 +691,10 @@ fun MapRoute(
         }
     }
 
-    // The wheelchair access layer asks Overpass for the view when the camera rests.
+    // The wheelchair access layer asks Overpass for the view when the camera rests, or draws kept
+    // regions and areas offline.
     if (wheelchairLayer != null && wheelchairOn) {
-        LaunchedEffect(mapState, wheelchairLayer, overpassServers) {
+        LaunchedEffect(mapState, wheelchairLayer, overpassServers, layerChoice.usable) {
             snapshotFlow { if (mapState.isCameraMoving) null else mapState.viewport }
                 .filterNotNull()
                 .collectLatest { viewport ->
@@ -703,7 +704,7 @@ fun MapRoute(
                     val bounds = viewport.visibleBounds
                     // A view across the antimeridian is left out (no box can say it to Overpass).
                     val view = viewBox(bounds.west, bounds.south, bounds.east, bounds.north) ?: return@collectLatest
-                    wheelchairLayer.onCameraIdle(view, viewport.cameraPosition.zoom, overpassServers)
+                    wheelchairLayer.onCameraIdle(view, viewport.cameraPosition.zoom, overpassServers, online = layerChoice.usable)
                 }
         }
     }

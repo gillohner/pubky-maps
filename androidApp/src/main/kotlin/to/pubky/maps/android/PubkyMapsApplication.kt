@@ -111,6 +111,7 @@ class PubkyMapsApplication : Application() {
             areas = offlinePlaces,
             areaDetails = offlineDetails,
             areaLocalities = offlinePlaces,
+            areaWheelchair = offlineDetails,
         )
     }
 
@@ -164,6 +165,7 @@ class PubkyMapsApplication : Application() {
             readablePinakes = pinakesShapes::readable,
             pinakesLimits = pinakesShapes::limitsOf,
             pinakesResolves = pinakesShapes::resolvesOf,
+            wheelchairOffline = offlineSources,
         )
     }
 

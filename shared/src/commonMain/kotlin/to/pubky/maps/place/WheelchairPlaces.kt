@@ -8,8 +8,10 @@ import io.ktor.http.HttpHeaders
 import io.ktor.http.isSuccess
 import io.ktor.http.parameters
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.IO
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -179,6 +181,71 @@ internal fun parseOverpassWheelchair(
     return WheelchairAnswer(places, mapped = probed > 0).takeIf { complete }
 }
 
+/**
+ * Places with known wheelchair access held on the phone (downloaded regions and custom offline
+ * areas), read without a connection. Calls may block on disk.
+ */
+fun interface KeptWheelchairPlaces {
+    fun wheelchairIn(box: GeoBox): List<WheelchairPlace>
+}
+
+/**
+ * An element's kept wheelchair access paired with when its details were fetched ([fetchedAt], epoch
+ * ms). [place] is null when the newest details held for [osm] carry no `wheelchair` tag, so it
+ * suppresses older sources' badges for that element too.
+ */
+data class TimedWheelchair(
+    val osm: OsmId,
+    val place: WheelchairPlace?,
+    val fetchedAt: Long,
+)
+
+/**
+ * [KeptWheelchairPlaces] that also names when each place's details were fetched, so custom areas
+ * and downloaded regions can prefer whichever has newer data for the same element.
+ */
+interface TimedWheelchairPlaces : KeptWheelchairPlaces {
+    fun timedWheelchairIn(box: GeoBox): List<TimedWheelchair>
+
+    override fun wheelchairIn(box: GeoBox): List<WheelchairPlace> =
+        timedWheelchairIn(box)
+            .sortedByDescending { it.fetchedAt }
+            .distinctBy { it.osm }
+            .mapNotNull { it.place }
+}
+
+/**
+ * Whether an offline place of OpenStreetMap tag ([key], [value], [line]) is drawn by the
+ * wheelchair access layer: streets, paths, platforms, stop positions and routes are left out, while
+ * bus stops and elevators stay, matching [overpassWheelchairQuery].
+ */
+internal fun isWheelchairPlaceKind(
+    key: String?,
+    value: String?,
+    line: Boolean = false,
+): Boolean =
+    !(
+        (key == "highway" && (line || (value != "bus_stop" && value != "elevator"))) ||
+            value == "platform" ||
+            value == "stop_position" ||
+            key == "route"
+    )
+
+/** The 1/64° grid cell that holds ([lat], [lon]), matching [cellsOf] and [parseOverpassWheelchair]. */
+internal fun wheelchairCellOf(
+    lat: Double,
+    lon: Double,
+): WheelchairCell = WheelchairCell(floor(lon / WheelchairCell.STEP).toInt(), floor(lat / WheelchairCell.STEP).toInt())
+
+/** The smallest box that holds every cell in [cells] (non-empty). */
+internal fun boxOf(cells: List<WheelchairCell>): GeoBox =
+    GeoBox(
+        west = cells.minOf { it.box.west },
+        south = cells.minOf { it.box.south },
+        east = cells.maxOf { it.box.east },
+        north = cells.maxOf { it.box.north },
+    )
+
 /** Where the wheelchair access of the places in a cell comes from. */
 fun interface WheelchairSource {
     suspend fun placesIn(
@@ -254,13 +321,17 @@ data class WheelchairLayerState(
 )
 
 /**
- * Runs the map's wheelchair access layer. When the camera rests at [MIN_ZOOM] or closer, the grid
- * cells in view ([cellsOf]) that the phone does not hold are asked of Overpass one at a time, the one
- * nearest the centre first; each answer is drawn as it comes and kept while the app runs (up to
- * [maxCells] cells, each for [maxAge]), so panning back asks nothing. A cell no server answered is
- * not asked again for [retryAfter] (or until Try again), and the layer names the outage in [health]
- * while a cell in view has no answer. The places kept also answer [detailsOf], so the page of a place tapped on the
- * layer says its wheelchair access when its card has no OpenStreetMap details. Call it on the main thread.
+ * Runs the map's wheelchair access layer. When the camera rests at [MIN_ZOOM] or closer with a
+ * connection ([online]), the grid cells in view ([cellsOf]) that the phone does not hold are asked
+ * of Overpass one at a time, the one nearest the centre first; each answer is drawn as it comes and
+ * kept while the app runs (up to [maxCells] cells, each for [maxAge]), so panning back asks nothing.
+ * Without a connection or in Offline mode, and while Overpass has not answered a cell yet, the
+ * layer draws the wheelchair places kept on the phone ([offline]: downloaded regions and custom
+ * offline areas), asking no server and reporting no outage. A cell no server answered online is not
+ * asked again for [retryAfter] (or until Try again), and the layer names the outage in [health]
+ * while a cell in view has no answer. The places kept also answer [detailsOf], so the page of a
+ * place tapped on the layer says its wheelchair access when its card has no OpenStreetMap details.
+ * Call it on the main thread.
  */
 class WheelchairLayer(
     private val source: WheelchairSource,
@@ -270,6 +341,8 @@ class WheelchairLayer(
     private val maxAge: Duration = 1.days,
     private val retryAfter: Duration = 1.minutes,
     private val maxCells: Int = MAX_CELLS,
+    private val offline: KeptWheelchairPlaces? = null,
+    private val io: CoroutineDispatcher = Dispatchers.IO,
 ) : KeptPlaceDetails {
     private val mutableState = MutableStateFlow(WheelchairLayerState())
     val state: StateFlow<WheelchairLayerState> = mutableState.asStateFlow()
@@ -285,10 +358,15 @@ class WheelchairLayer(
     private val failedAt = HashMap<WheelchairCell, Instant>()
 
     private var job: Job? = null
+    private var offlineJob: Job? = null
 
     /** The cells of the view the camera last rested on, nearest the centre first. */
     private var inView: List<WheelchairCell> = emptyList()
+
+    /** Offline places for cells in [inView] without a fresh Overpass answer in [kept]. */
+    private var offlineInView: Map<WheelchairCell, List<WheelchairPlace>> = emptyMap()
     private var servers: List<String> = emptyList()
+    private var online = true
 
     /** The layer is on: [hide] was not called since the last [onCameraIdle]. */
     private var shown = false
@@ -299,10 +377,15 @@ class WheelchairLayer(
     }
 
     /**
-     * Asks the cells of the view that failed again now (Try again); false when none in view failed or
-     * the layer is off or zoomed out: nothing is missing then, and the outage it named is taken back.
+     * Asks the cells of the view that failed again now (Try again); false when offline, none in view
+     * failed, or the layer is off or zoomed out: nothing is missing then, and the outage it named is
+     * taken back.
      */
     fun tryAgain(): Boolean {
+        if (!online) {
+            showFailures()
+            return false
+        }
         val retried = inView.filter { it in failedAt }
         if (retried.isEmpty()) {
             showFailures()
@@ -319,16 +402,25 @@ class WheelchairLayer(
         view: GeoBox,
         zoom: Double,
         servers: List<String>,
+        online: Boolean = true,
     ) {
         shown = true
         this.servers = servers
+        this.online = online
+        if (!online) failedAt.clear()
         if (zoom < MIN_ZOOM) {
             inView = emptyList()
+            offlineInView = emptyMap()
+            offlineJob?.cancel()
             mutableState.value = mutableState.value.copy(places = emptyList(), zoomedOut = true)
         } else {
             inView = cellsOf(view).take(MAX_VIEW_CELLS)
+            val now = clock.now()
+            val missing = inView.filter { freshKept(it, now) == null }
+            offlineInView = offlineInView.filterKeys { it in missing }
             mutableState.value = mutableState.value.copy(places = placesInView(), zoomedOut = false)
-            if (job?.isActive != true) job = scope.launch { askMissing() }
+            refreshOffline(missing)
+            if (online && job?.isActive != true) job = scope.launch { askMissing() }
         }
         showFailures()
     }
@@ -342,6 +434,8 @@ class WheelchairLayer(
         shown = false
         failedAt.clear()
         inView = emptyList()
+        offlineInView = emptyMap()
+        offlineJob?.cancel()
         mutableState.value = WheelchairLayerState()
         recoverOutage()
     }
@@ -351,15 +445,47 @@ class WheelchairLayer(
             cell.byElement[osm]?.let { place -> KeptDetails(mapOf("wheelchair" to place.access.tag), cell.at.toEpochMilliseconds()) }
         }
 
+    private fun refreshOffline(missing: List<WheelchairCell>) {
+        offlineJob?.cancel()
+        val keptOffline = offline
+        if (keptOffline == null || missing.isEmpty()) {
+            offlineInView = emptyMap()
+            return
+        }
+        val cells = missing.toSet()
+        val box = boxOf(missing)
+        offlineJob =
+            scope.launch {
+                val loaded =
+                    withContext(io) {
+                        try {
+                            keptOffline.wheelchairIn(box)
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (e: Exception) {
+                            emptyList()
+                        }
+                    }
+                if (!shown) return@launch
+                offlineInView = loaded.groupBy { wheelchairCellOf(it.lat, it.lon) }.filterKeys { it in cells }
+                mutableState.value = mutableState.value.copy(places = placesInView())
+            }
+    }
+
+    private fun freshKept(
+        cell: WheelchairCell,
+        now: Instant,
+    ): Kept? = kept.value[cell]?.takeIf { now - it.at < maxAge }
+
     /** The cells in view that need asking, one at a time, until none is left; the view may move meanwhile. */
     private suspend fun askMissing() {
-        while (true) {
+        while (online) {
             val now = clock.now()
             val cell =
                 inView.firstOrNull { cell ->
-                    val held = kept.value[cell]
+                    val held = freshKept(cell, now)
                     val failed = failedAt[cell]
-                    (held == null || now - held.at >= maxAge) && (failed == null || now - failed >= retryAfter)
+                    held == null && (failed == null || now - failed >= retryAfter)
                 } ?: return
             val answer =
                 if (servers.isEmpty()) {
@@ -383,7 +509,7 @@ class WheelchairLayer(
 
                 SourceAnswer.Unreachable -> {
                     // Turned off meanwhile: turned on again, the cell is asked at once.
-                    if (shown) failedAt[cell] = clock.now()
+                    if (shown && online) failedAt[cell] = clock.now()
                     showFailures(justFailed = true)
                     // The other cells would most likely fail alike: asked at the next rest or Try again.
                     return
@@ -395,10 +521,10 @@ class WheelchairLayer(
     /**
      * Whether a cell in view has no answer because no server gave one: said in [state] and in [health]
      * when it starts and each time a cell fails ([justFailed], also after Try again, which waits for
-     * that word); taken back once none in view has.
+     * that word); taken back once none in view has or the phone goes offline.
      */
     private fun showFailures(justFailed: Boolean = false) {
-        val failing = shown && inView.any { it in failedAt }
+        val failing = online && shown && inView.any { it in failedAt }
         mutableState.value = mutableState.value.copy(unreachable = failing)
         if (!failing) {
             recoverOutage()
@@ -429,7 +555,10 @@ class WheelchairLayer(
             }
     }
 
-    private fun placesInView(): List<WheelchairPlace> = inView.flatMap { kept.value[it]?.places.orEmpty() }
+    private fun placesInView(): List<WheelchairPlace> {
+        val now = clock.now()
+        return inView.flatMap { cell -> freshKept(cell, now)?.places ?: offlineInView[cell].orEmpty() }
+    }
 
     private fun recoverOutage() {
         if (!reportedOutage) return

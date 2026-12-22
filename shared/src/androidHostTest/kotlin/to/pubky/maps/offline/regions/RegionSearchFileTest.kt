@@ -9,6 +9,7 @@ import to.pubky.maps.offline.OfflinePlace
 import to.pubky.maps.offline.WordSearch
 import to.pubky.maps.offline.wordsOf
 import to.pubky.maps.place.GeoBox
+import to.pubky.maps.place.Wheelchair
 import to.pubky.maps.search.SearchArea
 import java.io.File
 import java.nio.file.Files
@@ -330,6 +331,73 @@ class RegionSearchFileTest {
         assertNull(file.detailsOf(node(19)), "a place without any")
         assertNull(file.detailsOf(way(10)), "another element with the id")
         assertNull(file.detailsOf(node(999)))
+    }
+
+    @Test
+    fun wheelchairPlacesInABoxReadFromDetailsAndSkipOutside() {
+        val found = file.wheelchairIn(seldwyla.view!!).associateBy { it.osm }
+        assertEquals(
+            setOf(node(10), way(100), OsmId(OsmType.Relation, 200)),
+            found.keys,
+        )
+        assertEquals(Wheelchair.Yes, found[node(10)]?.access)
+        assertEquals("Café Zürcher Stübli", found[node(10)]?.name)
+        assertEquals(Wheelchair.Limited, found[way(100)]?.access)
+        assertEquals("Gasthaus Krone", found[way(100)]?.name)
+        assertEquals(Wheelchair.Yes, found[OsmId(OsmType.Relation, 200)]?.access)
+        assertEquals(emptyList(), file.wheelchairIn(GeoBox(west = 8.07, south = 47.0, east = 8.09, north = 47.01)))
+    }
+
+    @Test
+    fun wheelchairInBoxFiltersNonPlaceKindsAndKeepsSouthWestEdgesOnly() {
+        val dbPath = File(dir, "edges-kinds.search.db")
+        DriverManager.getConnection("jdbc:sqlite:${dbPath.path}").use { db ->
+            db.createStatement().use { st ->
+                listOf(
+                    "PRAGMA application_id = ${RegionSearchFile.APPLICATION_ID}",
+                    "PRAGMA user_version = ${RegionSearchFile.FORMAT}",
+                    "CREATE TABLE meta (key TEXT NOT NULL PRIMARY KEY, value TEXT NOT NULL) WITHOUT ROWID",
+                    "CREATE TABLE kind (id INTEGER PRIMARY KEY, tag_key TEXT NOT NULL, tag_value TEXT NOT NULL, " +
+                        "line INTEGER NOT NULL, places INTEGER NOT NULL)",
+                    "CREATE TABLE cell (id INTEGER PRIMARY KEY, first INTEGER NOT NULL, places INTEGER NOT NULL)",
+                    "CREATE TABLE place (id INTEGER PRIMARY KEY, name TEXT NOT NULL, alt TEXT, osm_type INTEGER NOT NULL, " +
+                        "osm_id INTEGER NOT NULL, kind INTEGER NOT NULL, lat INTEGER NOT NULL, lon INTEGER NOT NULL, " +
+                        "locality INTEGER, street INTEGER, number TEXT, area INTEGER)",
+                    "CREATE TABLE details (osm_id INTEGER NOT NULL, osm_type INTEGER NOT NULL, facts TEXT NOT NULL, " +
+                        "PRIMARY KEY (osm_id, osm_type)) WITHOUT ROWID",
+                    "INSERT INTO meta VALUES ('west','80000000'),('south','470000000'),('east','80200000'),('north','470200000')",
+                    "INSERT INTO kind VALUES (1,'highway','bus_stop',0,1),(2,'highway','elevator',0,1)," +
+                        "(3,'highway','footway',1,1),(4,'railway','platform',0,1),(5,'public_transport','stop_position',0,1)," +
+                        "(6,'route','bus',0,1),(7,'amenity','cafe',0,1)",
+                    "INSERT INTO cell VALUES (897862000, 1, 9)",
+                    // South/west inclusive (node 1), north/east exclusive (nodes 8, 9), plus kind filters.
+                    "INSERT INTO place VALUES " +
+                        "(1,'SW Stop',NULL,0,1,1,470000000,80000000,NULL,NULL,NULL,NULL)," +
+                        "(2,'Lift',NULL,0,2,2,470010000,80010000,NULL,NULL,NULL,NULL)," +
+                        "(3,'Path',NULL,1,3,3,470010000,80010000,NULL,NULL,NULL,NULL)," +
+                        "(4,'Plat',NULL,1,4,4,470010000,80010000,NULL,NULL,NULL,NULL)," +
+                        "(5,'StopPos',NULL,0,5,5,470010000,80010000,NULL,NULL,NULL,NULL)," +
+                        "(6,'BusRoute',NULL,2,6,6,470010000,80010000,NULL,NULL,NULL,NULL)," +
+                        "(7,'Café',NULL,0,7,7,470010000,80010000,NULL,NULL,NULL,NULL)," +
+                        "(8,'NorthEdge',NULL,0,8,7,470050000,80010000,NULL,NULL,NULL,NULL)," +
+                        "(9,'EastEdge',NULL,0,9,7,470010000,80050000,NULL,NULL,NULL,NULL)",
+                    "INSERT INTO details VALUES " +
+                        "(1,0,'{\"wheelchair\":\"yes\"}'),(2,0,'{\"wheelchair\":\"yes\"}'),(3,1,'{\"wheelchair\":\"no\"}')," +
+                        "(4,1,'{\"wheelchair\":\"yes\"}'),(5,0,'{\"wheelchair\":\"yes\"}'),(6,2,'{\"wheelchair\":\"yes\"}')," +
+                        "(7,0,'{\"wheelchair\":\"limited\"}'),(8,0,'{\"wheelchair\":\"yes\"}'),(9,0,'{\"wheelchair\":\"yes\"}')",
+                ).forEach(st::execute)
+            }
+        }
+        val custom = RegionSearchFile.open(JdbcSqliteReader(dbPath.toOkioPath()))
+        try {
+            val found = custom.wheelchairIn(GeoBox(west = 8.0, south = 47.0, east = 8.005, north = 47.005)).associateBy { it.osm }
+            assertEquals(setOf(node(1), node(2), node(7)), found.keys)
+            assertEquals(Wheelchair.Yes, found[node(1)]?.access)
+            assertEquals(Wheelchair.Yes, found[node(2)]?.access)
+            assertEquals(Wheelchair.Limited, found[node(7)]?.access)
+        } finally {
+            custom.close()
+        }
     }
 
     @Test

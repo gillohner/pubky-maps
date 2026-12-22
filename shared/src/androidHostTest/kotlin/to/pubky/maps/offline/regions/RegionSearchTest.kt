@@ -14,6 +14,10 @@ import to.pubky.maps.place.GeoBox
 import to.pubky.maps.place.KeptDetails
 import to.pubky.maps.place.KeptPlaceDetails
 import to.pubky.maps.place.OfflineLocality
+import to.pubky.maps.place.TimedWheelchair
+import to.pubky.maps.place.TimedWheelchairPlaces
+import to.pubky.maps.place.Wheelchair
+import to.pubky.maps.place.WheelchairPlace
 import to.pubky.maps.search.SearchArea
 import java.io.File
 import java.io.IOException
@@ -352,6 +356,7 @@ class RegionSearchTest {
 
     private var areaPlaces: List<OfflinePlace>? = null
     private var areaDetails: KeptDetails? = null
+    private var areaWheelchair: List<TimedWheelchair> = emptyList()
     private var areaLocality: String? = "From the area's labels"
     private val sources =
         OfflineSources(
@@ -359,6 +364,10 @@ class RegionSearchTest {
             areas = OfflinePlaceSearch { _, _ -> areaPlaces },
             areaDetails = KeptPlaceDetails { areaDetails },
             areaLocalities = OfflineLocality { _, _, _ -> areaLocality },
+            areaWheelchair =
+                object : TimedWheelchairPlaces {
+                    override fun timedWheelchairIn(box: GeoBox) = areaWheelchair
+                },
         )
 
     private fun both(query: String) = runBlocking { sources.search(query, seldwyla) }
@@ -458,5 +467,39 @@ class RegionSearchTest {
         // Inside the box of the region's places, but with none of them within 500 m: a neighbour
         // country under a country's box. The custom area there names its own.
         assertEquals("From the area's labels", sources.localityOf(null, GeoPoint(47.035, 8.07), null))
+    }
+
+    @Test
+    fun wheelchairPlacesInViewMergeRegionsAndAreasByNewestFetch() {
+        val box = seldwyla.view!!
+        phone.value = RegionsState(loaded = true, installed = listOf(region("seldwyla", mapData = 1_000)))
+        val fromRegions = regions.wheelchairIn(box).associateBy { it.osm }
+        assertEquals(setOf(node(10), OsmId(OsmType.Way, 100), OsmId(OsmType.Relation, 200)), fromRegions.keys)
+        assertEquals(Wheelchair.Yes, fromRegions[node(10)]?.access)
+
+        val extra = WheelchairPlace(node(999), 47.001, 8.001, "Extra", Wheelchair.No)
+        // Newer area overrides node(10), suppresses way(100) when it has no wheelchair tag, and adds extra.
+        areaWheelchair =
+            listOf(
+                TimedWheelchair(node(10), WheelchairPlace(node(10), 47.0012, 8.0012, "Café Zürcher Stübli", Wheelchair.No), 2_000L),
+                TimedWheelchair(OsmId(OsmType.Way, 100), null, 2_000L),
+                TimedWheelchair(extra.osm, extra, 2_000L),
+            )
+        val mergedNewArea = sources.wheelchairIn(box).associateBy { it.osm }
+        assertEquals(Wheelchair.No, mergedNewArea[node(10)]?.access)
+        assertNull(mergedNewArea[OsmId(OsmType.Way, 100)], "newer area without wheelchair suppresses older region")
+        assertEquals(Wheelchair.No, mergedNewArea[node(999)]?.access)
+
+        // Older area yields to the region's newer map data for node(10) and way(100), while area-only places stay.
+        areaWheelchair =
+            listOf(
+                TimedWheelchair(node(10), WheelchairPlace(node(10), 47.0012, 8.0012, "Café Zürcher Stübli", Wheelchair.No), 500L),
+                TimedWheelchair(OsmId(OsmType.Way, 100), null, 500L),
+                TimedWheelchair(extra.osm, extra, 500L),
+            )
+        val mergedNewRegion = sources.wheelchairIn(box).associateBy { it.osm }
+        assertEquals(Wheelchair.Yes, mergedNewRegion[node(10)]?.access)
+        assertEquals(Wheelchair.Limited, mergedNewRegion[OsmId(OsmType.Way, 100)]?.access)
+        assertEquals(Wheelchair.No, mergedNewRegion[node(999)]?.access)
     }
 }

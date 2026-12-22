@@ -146,7 +146,7 @@ do not fit on one line), and on a list page the server has the badge under its a
 | Search | Photon, Pinakes | The next server takes over on an error, a timeout or "too many requests" |
 | Place pages, the map's Pubky places | Pinakes, Nexus | The same way |
 | Offline areas' place details | Place details and wheelchair access (Overpass) | The same way |
-| The Layers panel's [Wheelchair access](map.md#wheelchair-access) | Place details and wheelchair access (Overpass) | The same way for each cell in view; a server with no map of the cell hands over too; none answering is said in the panel with Try again |
+| The Layers panel's [Wheelchair access](map.md#wheelchair-access) | Place details and wheelchair access (Overpass) | Online, the same way for each cell in view; a server with no map of the cell hands over too; none answering is said in the panel with Try again, and kept regions and areas draw as fallback and in Offline mode without asking |
 | Offline regions | Offline regions | Every server is asked; the newest signed list wins. A region's files are asked for beside each address first (a mirror), then where the list names them |
 | Directions | Valhalla | The same way |
 | Map notes | OpenStreetMap API | The same way |

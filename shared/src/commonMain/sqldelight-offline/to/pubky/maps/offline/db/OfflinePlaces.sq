@@ -191,3 +191,13 @@ SELECT details.facts, details_area.fetched_at FROM details JOIN details_area ON 
 WHERE details.osm_id = :id AND details.osm_type = :type
 ORDER BY details_area.fetched_at DESC
 LIMIT 1;
+
+-- The places in a box with OSM details, newest details fetch first, to draw wheelchair access offline.
+wheelchairIn:
+SELECT p.osm_type, p.osm_id, p.lat, p.lon, p.name, p.tag_key, p.tag_value, d.facts, a.fetched_at
+FROM place p
+JOIN details d ON d.osm_id = p.osm_id AND d.osm_type = p.osm_type
+JOIN details_area a ON a.id = d.area
+WHERE p.osm_id IS NOT NULL
+AND p.lat >= :south AND p.lat < :north AND p.lon >= :west AND p.lon < :east
+ORDER BY a.fetched_at DESC;

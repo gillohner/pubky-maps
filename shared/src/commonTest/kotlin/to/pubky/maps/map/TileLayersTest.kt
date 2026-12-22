@@ -281,15 +281,18 @@ class TileLayersTest {
     }
 
     @Test
-    fun wheelchairAccessIsAskedForTheViewNotAsTilesAndNeedsAConnection() {
+    fun wheelchairAccessIsAskedForTheViewNotAsTilesAndStaysDrawnOffline() {
         // Its list is Overpass, never a tile address the tile layers would ask.
         assertEquals(false, Service.Overpass in TILE_LAYER_SERVICES)
         val online = MapLayerChoice(MapType.Default, setOf(MapDetail.Wheelchair), usable = true)
         assertEquals(listOf(MapDetail.Wheelchair), online.shownDetails)
         assertEquals(emptySet(), online.tileServices())
-        // Offline mode or no connection: kept chosen, not drawn.
-        assertEquals(emptyList(), online.copy(usable = false).shownDetails)
-        // The button counts it unless no server answered for the view.
+        // Offline mode or no connection: still shown (drawn from kept regions and areas).
+        val offline = online.copy(usable = false)
+        assertEquals(listOf(MapDetail.Wheelchair), offline.shownDetails)
+        assertEquals("Wheelchair access on", offline.changedFromDefault)
+        assertEquals(emptySet(), notDrawnLists(offline, emptyMap(), streetPhotosDrawn = false))
+        // Online, the button counts it unless no server answered for the view.
         assertEquals(emptySet(), notDrawnLists(online, emptyMap(), streetPhotosDrawn = false))
         assertEquals("Wheelchair access on", online.changedFromDefault)
         val failed = notDrawnLists(online, emptyMap(), streetPhotosDrawn = false, wheelchairUnreachable = true)

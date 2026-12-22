@@ -242,12 +242,13 @@ sheet:
 | Cycling, Hiking | Tiles at 90 % opacity, to zoom 18 | Cycling layer, Hiking layer: Waymarked Trails |
 | Bitcoin | Amber badges, dots where they crowd ([below](#bitcoin)) | Bitcoin layer: BTC Map |
 | Outdoor essentials | Blue badges from zoom 15 ([below](#outdoor-essentials)) | The base map's own tiles: no server of its own |
-| Wheelchair access | Green, yellow and red badges from zoom 16 ([below](#wheelchair-access)) | Place details and wheelchair access: Overpass |
+| Wheelchair access | Green, yellow and red badges from zoom 16 ([below](#wheelchair-access)) | Place details and wheelchair access: Overpass online, and your regions and areas offline |
 
 - The choice is kept in the settings, and the map opens with it the next time.
 - Each tile layer is drawn from the first server of its list that serves a tile ([Settings and
   servers](settings-and-servers.md)); Bitcoin draws from the phone, Outdoor essentials from the
-  base map's tiles and Wheelchair access from Overpass (below). A layer's credit shows in **Map data** while it is drawn. A layer
+  base map's tiles and Wheelchair access from Overpass online or from your regions and areas offline
+  (below). A layer's credit shows in **Map data** while it is drawn. A layer
   that is off asks nothing. Pubky places off also stops asking Pinakes for the places in view.
 - When no server of a layer's list answers, one line under the toggles names every such layer
   ("Can't reach the terrain map and the hiking layer") with **Try again**, and the map's notice
@@ -257,10 +258,11 @@ sheet:
   switched off. Bitcoin counts as missing only while the phone has none of its places: with a list
   on the phone it keeps drawing that one.
 - In Offline mode or without a connection, what needs a connection (Terrain, Satellite,
-  Street view, Transit, Cycling, Hiking, Wheelchair access) is greyed out, asks nothing and is not drawn, and
+  Street view, Transit, Cycling, Hiking) is greyed out, asks nothing and is not drawn, and
   one line says why: "Greyed-out layers need a connection." The choice stays, and the map draws it
   again with the connection. Pubky places (of your regions and areas), Bookmarks, Bitcoin (the
-  list on the phone) and Outdoor essentials (in your regions and areas) stay.
+  list on the phone), Outdoor essentials (in your regions and areas) and Wheelchair access (in
+  your regions and areas) stay.
 - The Layers button is tinted while the map draws differently from how it starts (another map
   type, or a layer that is off by default switched on, once it is on the map (its tiles or places
   drawn): not while its servers are asked or when none answered). TalkBack reads that state:
@@ -321,15 +323,19 @@ view, as OpenStreetMap says it (`wheelchair=yes`, `limited` or `no`), in Wheelma
 with the wheelchair sign, green for accessible, yellow for partly accessible, red for not.
 
 - Marked: named places (shops, cafés, stations, stops, museums, buildings), and public toilets
-  with or without a name. Streets, paths and platforms mapped as a line or an area (a train's
+  with or without a name (unnamed public toilets come from Overpass online). Streets, paths and platforms mapped as a line or an area (a train's
   platform) are not, nor a stop's position on the road, nor train and bus routes.
-- When the map rests, the app asks the first server of the Overpass list for each 1/64° cell of the
+- When the map rests with a connection and Offline mode off, the app asks the first server of the Overpass list for each 1/64° cell of the
   grid in view (about 1.2 by 1.7 km in Zürich; 1 to 4 cells on a phone), the cell at the centre
   first, one at a time; each cell's badges show as its answer comes. Zürich's busiest cell has some
   1,850 places (about 100 kB, 1 to 7 s). Cells are kept while the app runs (up to 32, each for a
-  day), so going back asks nothing.
+  day), so going back asks nothing. While Overpass has not answered a cell yet, or when no server
+  answers, the layer draws the wheelchair places kept in your downloaded [regions](offline.md) and
+  custom offline areas there, newest fetch winning per element.
 - A server that holds no map of the cell (no street in it: ovp.dresel.systems holds Europe only)
   hands over to the next.
+- In Offline mode and without a connection, the layer draws from the downloaded regions' search
+  files and custom areas' kept details without asking Overpass or reporting an outage.
 - Where they crowd, the badges give way to each other: accessible places first, then partly, then
   not; zooming in shows those that gave way. Street and place names and the Pubky places'
   highlights come first: a badge in their way is left out until you zoom in. A badge hides the base
@@ -339,14 +345,14 @@ with the wheelchair sign, green for accessible, yellow for partly accessible, re
 - **Map data** credits OpenStreetMap while the badges are drawn.
 - A tap on a badge opens the place's page. When Pinakes has no card with the place's OpenStreetMap
   details, the page still says "Wheelchair accessible", "Partly wheelchair accessible" or "Not
-  wheelchair accessible" from the layer's answer.
-- When no server answers for a cell in view, the map's notice says "Can't reach wheelchair access"
+  wheelchair accessible" from your regions and areas or from the layer's answer.
+- When no server answers for a cell in view online, the map's notice says "Can't reach wheelchair access"
   and the panel "Can't reach the wheelchair access layer", each with **Try again**, until the cells
-  in view have answers (zoomed out below 16, nothing is missing). A failed cell is asked again when
+  in view have answers (zoomed out below 16, nothing is missing, and switching to Offline mode or
+  losing the connection clears the outage). A failed cell is asked again when
   the map rests there a minute later, at Try again, or when you turn the layer off and on.
 - The layer asks nothing while the page of typed coordinates or a dropped pin is open and you have
   not moved the map, as the Pubky places layer: those points never leave the phone.
-- The layer needs a connection: in Offline mode it is greyed out.
 
 ## Credits and Map data
 
@@ -458,7 +464,7 @@ Paths are under `shared/src/commonMain/kotlin/to/pubky/maps/`.
 - `map/MapLayers.kt`, `map/StyleFallback.kt`, `map/MapRetry.kt`: layers panel, style list fallback,
   the list tried again by itself.
 - `place/BitcoinPlaces.kt`, `map/BitcoinPins.kt`: the Bitcoin layer's list on the phone and its badges.
-- `place/WheelchairPlaces.kt`, `map/WheelchairPins.kt`: the wheelchair access layer's cells from Overpass and its badges.
+- `place/WheelchairPlaces.kt`, `map/WheelchairPins.kt`: the wheelchair access layer's cells from Overpass online, its offline reads from regions and areas, and its badges.
 
 ## Decisions
 
