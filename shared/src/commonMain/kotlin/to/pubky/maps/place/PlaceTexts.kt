@@ -366,7 +366,15 @@ fun httpLink(value: String?): String? {
 val PlaceCredit.link: String? get() = httpLink(licenseUrl) ?: httpLink(sourceUrl)
 
 /** A web address without its scheme or trailing slash, as shown on the Details website and organiser rows. */
-internal fun webUrlDisplayText(url: String): String = url.removePrefix("https://").removePrefix("http://").trimEnd('/')
+internal fun webUrlDisplayText(url: String): String {
+    val withoutScheme =
+        when {
+            url.startsWith("https://", ignoreCase = true) -> url.drop(8)
+            url.startsWith("http://", ignoreCase = true) -> url.drop(7)
+            else -> url
+        }
+    return withoutScheme.trimEnd('/')
+}
 
 /**
  * How an event's organiser is shown in Details ("Organised by Bitcoin Switzerland"); uses the stripped

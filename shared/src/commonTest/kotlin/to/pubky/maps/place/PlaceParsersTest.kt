@@ -3,6 +3,7 @@ package to.pubky.maps.place
 import kotlinx.serialization.json.JsonPrimitive
 import okio.FileSystem
 import okio.Path.Companion.toPath
+import to.pubky.maps.search.SearchJson
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -351,6 +352,11 @@ class PlaceParsersTest {
         )
         assertEquals(
             EventOrganizer("GDG Cloud Zürich", null),
+            event(""", "organizer": {"name": "GDG Cloud Zürich", "url": "pubkyauth://relay"}""").organizer,
+            "pubkyauth links are dropped",
+        )
+        assertEquals(
+            EventOrganizer("GDG Cloud Zürich", null),
             event(""", "organizer": {"name": "GDG Cloud Zürich"}""").organizer,
         )
         assertEquals(
@@ -359,6 +365,42 @@ class PlaceParsersTest {
         )
         assertNull(event(""", "organizer": {"name": "  ", "url": "intent://x"}""").organizer)
         assertNull(event("").organizer)
+        val nonEvent =
+            """{"id": "p", "uri": "https://example.org/p", "type": "Place", "start": "2026-12-19T18:00:00Z",
+            "organizer": {"name": "Not an event", "url": "https://example.org"}}"""
+        assertNull(parsePinakesCard(nonEvent).event, "non-event cards ignore organizer")
+    }
+
+    @Test
+    fun aCachedEventSnapshotWithoutOrganizerStillReads() {
+        val legacySnapshot =
+            """{
+            "uri": "https://www.meetup.com/e",
+            "card": {
+                "id": "e",
+                "uri": "https://www.meetup.com/e",
+                "name": "Meetup",
+                "type": "Event",
+                "category": null,
+                "address": null,
+                "lat": 47.37,
+                "lon": 8.54,
+                "description": null,
+                "image": null,
+                "credits": [],
+                "attribution": null,
+                "alsoOn": [],
+                "refs": ["https://www.meetup.com/e"],
+                "collections": 0,
+                "facts": {},
+                "event": {"startMillis": 1795629600000}
+            },
+            "savedAt": 1000
+        }"""
+        val snapshot = SearchJson.decodeFromString(PlaceSnapshot.serializer(), legacySnapshot)
+        val event = snapshot.card?.event!!
+        assertEquals(1_795_629_600_000L, event.startMillis)
+        assertNull(event.organizer)
     }
 
     @Test

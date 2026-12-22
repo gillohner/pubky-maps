@@ -437,7 +437,7 @@ fun PlaceSections(
                 // A place has a card's text, else its file's (a GPX waypoint's description).
                 (card?.description ?: page.place.description)?.let { Description(it) }
                 val osm = page.osm
-                val organizer = card?.event?.organizer
+                val organizer = card?.event?.organizer?.takeIf { organizerText(it) != null }
                 // The details come with the card: with no card shown yet, a section of coordinates alone would
                 // grow and then jump when the card's rows arrive above them. A card from the cache is the page as it will
                 // stay, so its coordinates show at once: waiting for the fresh card would push every section

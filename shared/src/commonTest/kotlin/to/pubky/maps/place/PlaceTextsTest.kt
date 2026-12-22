@@ -541,6 +541,11 @@ class PlaceTextsTest {
             "Organised by luma.com/gdgzrh",
             organizerText(EventOrganizer(null, "https://luma.com/gdgzrh/")),
         )
+        assertEquals(
+            "Organised by luma.com/gdgzrh",
+            organizerText(EventOrganizer(null, "HTTPS://luma.com/gdgzrh/")),
+        )
+        assertEquals("example.org", webUrlDisplayText("HTTP://example.org/"))
         assertNull(organizerText(EventOrganizer(null, null)))
     }
 }
