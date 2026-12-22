@@ -224,6 +224,65 @@ wait_for "Städtle 32" 30 > /dev/null || fail "search did not find the house by 
 wait_for "9490 Vaduz" 5 > /dev/null || fail "the house's row does not show its postcode and town"
 check_alive "house search in the region"
 
+# 4b. Wheelchair access in Offline mode and flight mode from Liechtenstein's kept details.
+open_map "$vaduz_lat" "$vaduz_lon" 16
+wheelchair_switch() {
+    local xy state dump
+    xy=$(wait_for "Map layers" 15) || fail "no Map layers button for offline wheelchair"
+    xy=$(tap_to "$xy" "Map layers" "Wheelchair access" 10) || fail "the layers panel did not open or has no Wheelchair access"
+    adb shell input tap $xy  # not tap_to: a switch
+    sleep 1
+    dump=$(dump_ui "region-wheelchair-$1") || exit 1
+    state=$(checked_of "$dump" "Wheelchair access") || true
+    [ "$state" = "$1" ] || fail "the switch did not turn Wheelchair access to $1 in Offline mode (it is ${state:-not found})"
+    adb shell input keyevent KEYCODE_BACK
+    wait_gone "Wheelchair access" 5 || fail "Back did not close the layers panel"
+}
+green_spots() { python3 -I "$here/png_spots.py" "$out/$1.png" 0.03 0.11 0.97 0.78 '#157332,#188038' 400; }
+expect_drawn region-wheelchair-before 10 0.97
+check_alive "before offline wheelchair"
+green_spots region-wheelchair-before > "$out/region-wheelchair-before.txt" || fail "png_spots could not read region-wheelchair-before.png"
+before=$(head -1 "$out/region-wheelchair-before.txt")
+wheelchair_switch true
+for take in 1 2 3 4 5; do
+    sleep 2
+    screenshot region-wheelchair
+    found=$(green_spots region-wheelchair) || fail "png_spots could not read region-wheelchair.png"
+    badges=$(head -1 <<< "$found")
+    echo "offline wheelchair badges, take $take: $badges (before the layer: $before)"
+    [ "$((badges - before))" -ge 5 ] && break
+done
+[ "$((badges - before))" -ge 5 ] || fail "only $((badges - before)) green wheelchair badges in Vaduz at zoom 16 (region-wheelchair.png)"
+dump=$(dump_ui "region-wheelchair-map") || exit 1
+if grep -q "Can't reach wheelchair access" "$dump"; then fail "Offline mode reported an Overpass outage for wheelchair access"; fi
+badge=$(python3 -I -c "
+import sys
+before = [tuple(map(int, l.split())) for l in open(sys.argv[1]).read().splitlines()[1:]]
+spots = [tuple(map(int, l.split())) for l in sys.argv[2].splitlines()[1:]]
+new = [s for s in spots if all(abs(s[0] - b[0]) > 20 or abs(s[1] - b[1]) > 20 for b in before)]
+one = sorted(new, key=lambda s: s[2])[len(new) // 2]
+print(one[0], one[1])" "$out/region-wheelchair-before.txt" "$found") || fail "no offline wheelchair badge to tap"
+adb shell input tap $badge  # not tap_to: a point of the map, with no label to find it by again
+wait_for "Directions" 15 > /dev/null || fail "tapping an offline green wheelchair badge opened no place page"
+shown=""
+for _ in 1 2 3; do
+    dump=$(dump_ui "region-wheelchair-card") || exit 1
+    if grep -q 'text="Wheelchair accessible"' "$dump"; then
+        shown=1
+        break
+    fi
+    xy=$(wait_for "Drag handle" 3) || fail "no handle on the offline wheelchair badge's place sheet"
+    adb shell input tap $xy  # not tap_to: it raises the sheet a stop
+    sleep 2
+done
+[ -n "$shown" ] || fail "tapping an offline green wheelchair badge opened no place that is wheelchair accessible"
+screenshot region-wheelchair-card
+check_alive "offline wheelchair access"
+check_strict_mode "offline wheelchair access"
+adb shell input keyevent KEYCODE_BACK
+wait_for "Search offline" 10 > /dev/null || fail "back from the offline wheelchair place did not return to the map"
+wheelchair_switch false
+
 # 5. A view without a region: the download chip.
 open_map 47.3769 8.5417 10
 wait_text "Download Switzerland" 30 || fail "no download chip on Zürich"

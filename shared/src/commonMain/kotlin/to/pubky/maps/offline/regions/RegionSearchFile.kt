@@ -11,6 +11,9 @@ import to.pubky.maps.offline.OfflinePlace
 import to.pubky.maps.offline.PlaceWords
 import to.pubky.maps.offline.until
 import to.pubky.maps.place.GeoBox
+import to.pubky.maps.place.WheelchairPlace
+import to.pubky.maps.place.isWheelchairPlaceKind
+import to.pubky.maps.place.wheelchairFromFacts
 import to.pubky.maps.search.SearchJson
 import to.pubky.maps.search.categoryOf
 import to.pubky.maps.search.distanceMeters
@@ -92,6 +95,7 @@ internal class RegionSearchFile private constructor(
         val value: String,
         val category: String?,
         val places: Long,
+        val line: Boolean,
     ) {
         val words: List<String> = normalizeForMatch(category.orEmpty()).split(' ').filter { it.isNotEmpty() }
     }
@@ -762,6 +766,45 @@ internal class RegionSearchFile private constructor(
 
     // Details and locality
 
+    /**
+     * The places in [box] (`south <= lat < north`, `west <= lon < east`) whose OpenStreetMap details
+     * hold a `wheelchair` value the app reads (`yes`, `designated`, `limited`, `no`), read through
+     * the file's place grid cells and joined with `details`. Streets, paths and platforms are left out.
+     */
+    fun wheelchairIn(box: GeoBox): List<WheelchairPlace> {
+        val cells = Cells.of(box, this) ?: return emptyList()
+        val southE7 = e7(box.south)
+        val northE7 = e7(box.north)
+        val westE7 = e7(box.west)
+        val eastE7 = e7(box.east)
+        return db
+            .query(
+                "$BAND SELECT p.osm_type, p.osm_id, p.lat, p.lon, p.name, p.kind, d.facts " +
+                    "FROM $BAND_CELLS CROSS JOIN place p ON p.id BETWEEN c.first AND c.first + c.places - 1 " +
+                    "CROSS JOIN details d ON d.osm_id = p.osm_id AND d.osm_type = p.osm_type " +
+                    "WHERE p.lat >= ? AND p.lat < ? AND p.lon >= ? AND p.lon < ? AND d.facts LIKE '%\"wheelchair\"%'",
+                cells.args + listOf(southE7, northE7, westE7, eastE7),
+            ) { row ->
+                val osm = osmOf(row.long(0), row.long(1)) ?: return@query null
+                val kind = kinds[row.long(5)]
+                if (kind != null && !isWheelchairPlaceKind(kind.key, kind.value, kind.line)) {
+                    return@query null
+                }
+                val access = wheelchairFromFacts(row.text(6)) ?: return@query null
+                val lat = (row.long(2) ?: return@query null) / E7
+                val lon = (row.long(3) ?: return@query null) / E7
+                WheelchairPlace(
+                    osm = osm,
+                    lat = lat,
+                    lon = lon,
+                    name = row.text(4)?.trim()?.ifEmpty { null },
+                    access = access,
+                    toilets = kind?.key == "amenity" && kind.value == "toilets",
+                )
+            }.filterNotNull()
+            .distinctBy { it.osm }
+    }
+
     /** The OpenStreetMap details the file keeps for the element [osm] (tag names to values); null when it has none. */
     fun detailsOf(osm: OsmId): Map<String, String>? {
         val facts =
@@ -905,8 +948,10 @@ internal class RegionSearchFile private constructor(
                         .query("SELECT id, tag_key, tag_value, line, places FROM kind") { row ->
                             val key = row.text(1).orEmpty()
                             val value = row.text(2).orEmpty()
-                            val street = key == "highway" && row.long(3) == 1L
-                            (row.long(0) ?: 0) to Kind(key, value, categoryOf(key, value, if (street) "street" else null), row.long(4) ?: 0)
+                            val line = row.long(3) == 1L
+                            val street = key == "highway" && line
+                            (row.long(0) ?: 0) to
+                                Kind(key, value, categoryOf(key, value, if (street) "street" else null), row.long(4) ?: 0, line)
                         }.toMap()
                 return RegionSearchFile(db, edge("west"), edge("south"), edge("east"), edge("north"), kinds)
             } catch (e: SqliteDamagedException) {

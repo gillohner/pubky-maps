@@ -7,7 +7,9 @@ import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.links.OsmId
 import to.pubky.maps.links.OsmType
 import to.pubky.maps.offline.db.OfflinePlacesDatabase
+import to.pubky.maps.place.GeoBox
 import to.pubky.maps.place.KeptDetails
+import to.pubky.maps.place.Wheelchair
 import java.io.File
 import java.nio.file.Files
 import java.util.Properties
@@ -156,5 +158,64 @@ class OfflineDetailsDatabaseTest {
         // every round.
         val read = fastestOf { repeat(100) { assertNotNull(store.detailsOf(node(42_000L + it))) } }
         assertTrue(read.inWholeMilliseconds < 100, "100 reads took $read at best")
+    }
+
+    @Test
+    fun wheelchairInBoxReadsKeptDetailsNewestFirstAndSkipsStreets() {
+        val driver = driver()
+        OfflinePlacesDatabase.Schema.create(driver)
+        val index = SqlOfflinePlaceIndex(driver, io = Dispatchers.Unconfined)
+        val store = SqlOfflineDetails(driver)
+        index.replace(
+            "a1",
+            1,
+            sequenceOf(
+                OfflinePlace("Café", node(1), "amenity", "cafe", "Café", GeoPoint(47.370, 8.540)),
+                OfflinePlace("Bistro", OsmId(OsmType.Way, 2), "amenity", "restaurant", "Restaurant", GeoPoint(47.371, 8.541)),
+                OfflinePlace("Bahnhofstrasse", OsmId(OsmType.Way, 3), "highway", "residential", "Street", GeoPoint(47.372, 8.542)),
+                OfflinePlace("WC", node(4), "amenity", "toilets", "Toilets", GeoPoint(47.373, 8.543)),
+                OfflinePlace("Stop", node(6), "highway", "bus_stop", "Stop", GeoPoint(47.360, 8.530)),
+                OfflinePlace("Lift", node(7), "highway", "elevator", "Elevator", GeoPoint(47.374, 8.544)),
+                OfflinePlace("Platform", OsmId(OsmType.Way, 8), "railway", "platform", null, GeoPoint(47.374, 8.544)),
+                OfflinePlace("StopPos", node(9), "public_transport", "stop_position", null, GeoPoint(47.374, 8.544)),
+                OfflinePlace("North", node(10), "amenity", "cafe", "Café", GeoPoint(47.380, 8.540)),
+                OfflinePlace("East", node(11), "amenity", "cafe", "Café", GeoPoint(47.370, 8.550)),
+                OfflinePlace("Far", node(5), "amenity", "cafe", "Café", GeoPoint(47.500, 8.540)),
+            ),
+        )
+        store.replace(
+            "a1",
+            100,
+            listOf(
+                ElementDetails(node(1), mapOf("wheelchair" to "yes")),
+                ElementDetails(OsmId(OsmType.Way, 2), mapOf("wheelchair" to "yes")),
+                ElementDetails(OsmId(OsmType.Way, 3), mapOf("wheelchair" to "no")),
+                ElementDetails(node(4), mapOf("wheelchair" to "designated")),
+                ElementDetails(node(6), mapOf("wheelchair" to "yes")),
+                ElementDetails(node(7), mapOf("wheelchair" to "yes")),
+                ElementDetails(OsmId(OsmType.Way, 8), mapOf("wheelchair" to "yes")),
+                ElementDetails(node(9), mapOf("wheelchair" to "yes")),
+                ElementDetails(node(10), mapOf("wheelchair" to "yes")),
+                ElementDetails(node(11), mapOf("wheelchair" to "yes")),
+                ElementDetails(node(5), mapOf("wheelchair" to "yes")),
+            ),
+        )
+        // Newer area updates node(1) to limited and drops wheelchair from way(2).
+        store.replace(
+            "a2",
+            200,
+            listOf(
+                ElementDetails(node(1), mapOf("wheelchair" to "limited")),
+                ElementDetails(OsmId(OsmType.Way, 2), mapOf("phone" to "+41 44 000 00 00")),
+            ),
+        )
+        val box = GeoBox(west = 8.53, south = 47.36, east = 8.55, north = 47.38)
+        val found = store.wheelchairIn(box).associateBy { it.osm }
+        assertEquals(setOf(node(1), node(4), node(6), node(7)), found.keys)
+        assertEquals(Wheelchair.Limited, found[node(1)]?.access)
+        assertEquals(Wheelchair.Yes, found[node(4)]?.access)
+        assertEquals(true, found[node(4)]?.toilets)
+        assertEquals(Wheelchair.Yes, found[node(6)]?.access)
+        assertEquals(Wheelchair.Yes, found[node(7)]?.access)
     }
 }

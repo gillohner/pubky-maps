@@ -16,9 +16,12 @@ import to.pubky.maps.offline.OfflinePlace
 import to.pubky.maps.offline.OfflinePlaceSearch
 import to.pubky.maps.offline.WordSearch
 import to.pubky.maps.offline.isNamed
+import to.pubky.maps.place.GeoBox
 import to.pubky.maps.place.KeptDetails
 import to.pubky.maps.place.KeptPlaceDetails
 import to.pubky.maps.place.OfflineLocality
+import to.pubky.maps.place.TimedWheelchair
+import to.pubky.maps.place.TimedWheelchairPlaces
 import to.pubky.maps.search.SearchArea
 import to.pubky.maps.search.distanceMeters
 import to.pubky.maps.search.normalizeForMatch
@@ -44,7 +47,7 @@ interface Lock {
  * this app does not read, or one SQLite finds damaged, is left out and not tried again until its
  * region changes: the region then draws but is not searched. A file that could not be opened or
  * read for another reason (its SD card is out of the phone) is tried again at a question
- * [retryAfter] later. [detailsOf] and [localityOf] block on disk.
+ * [retryAfter] later. [detailsOf], [localityOf] and [timedWheelchairIn] block on disk.
  */
 class RegionSearch(
     private val phone: StateFlow<RegionsState>,
@@ -58,7 +61,8 @@ class RegionSearch(
     private val retryAfter: Duration = 10.seconds,
 ) : OfflinePlaceSearch,
     KeptPlaceDetails,
-    OfflineLocality {
+    OfflineLocality,
+    TimedWheelchairPlaces {
     /** A region's search file as opened: [file] is null when it is in a format this app does not read. */
     private class Opened(
         val pack: RegionPack,
@@ -177,6 +181,15 @@ class RegionSearch(
                 KeptDetails(facts, fetchedAt = open.pack.mapData ?: open.pack.built)
             }
 
+    /** The places in [box] whose wheelchair access the regions keep, paired with each region's data time. */
+    override fun timedWheelchairIn(box: GeoBox): List<TimedWheelchair> =
+        files()
+            .sortedByDescending { it.pack.mapData ?: it.pack.built }
+            .flatMap { open ->
+                val at = open.pack.mapData ?: open.pack.built
+                runCatching { open.file?.wheelchairIn(box) }.getOrNull().orEmpty().map { TimedWheelchair(it.osm, it, at) }
+            }
+
     /** The district and town of [point] by the labels of the first region that has places around it; null when none has. */
     override fun localityOf(
         osm: OsmId?,
@@ -237,9 +250,14 @@ class OfflineSources(
     private val areas: OfflinePlaceSearch,
     private val areaDetails: KeptPlaceDetails,
     private val areaLocalities: OfflineLocality,
+    private val areaWheelchair: TimedWheelchairPlaces =
+        object : TimedWheelchairPlaces {
+            override fun timedWheelchairIn(box: GeoBox): List<TimedWheelchair> = emptyList()
+        },
 ) : OfflinePlaceSearch,
     KeptPlaceDetails,
-    OfflineLocality {
+    OfflineLocality,
+    TimedWheelchairPlaces {
     override suspend fun search(
         query: String,
         area: SearchArea,
@@ -270,6 +288,9 @@ class OfflineSources(
         val area = areaDetails.detailsOf(osm)
         return listOfNotNull(area, region).maxByOrNull { it.fetchedAt }
     }
+
+    override fun timedWheelchairIn(box: GeoBox): List<TimedWheelchair> =
+        regions.timedWheelchairIn(box) + areaWheelchair.timedWheelchairIn(box)
 
     override fun localityOf(
         osm: OsmId?,

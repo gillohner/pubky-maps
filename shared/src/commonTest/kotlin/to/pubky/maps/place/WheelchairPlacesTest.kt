@@ -8,6 +8,9 @@ import io.ktor.http.HttpStatusCode
 import io.ktor.http.content.OutgoingContent
 import io.ktor.http.decodeURLQueryComponent
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Runnable
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
@@ -24,6 +27,7 @@ import to.pubky.maps.map.wheelchairPlaceOfPin
 import to.pubky.maps.search.SourceAnswer
 import to.pubky.maps.status.ServiceHealth
 import to.pubky.maps.status.ServicePart
+import kotlin.coroutines.CoroutineContext
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -469,6 +473,117 @@ class WheelchairPlacesTest {
         assertEquals(style, mapCreditsOf(style, listOf(ServerDefaults.openStreetMap), wheelchair = true))
     }
 
+    @Test
+    fun offlineModeDrawsKeptPlacesWithoutAskingOverpassAndReportsNoOutage() =
+        runTest {
+            val health = ServiceHealth()
+            val keptOffline =
+                listOf(
+                    placeIn(cell, "Offline Café"),
+                    placeIn(WheelchairCell(547, 3032), "Elsewhere"),
+                )
+            val run = LayerRun(this, health = health, offline = KeptWheelchairPlaces { keptOffline })
+            run.layer.onCameraIdle(enge, zoom = 16.0, servers = listOf(server), online = false)
+            runCurrent()
+            assertEquals(emptyList(), run.source.asked)
+            assertEquals(
+                listOf("Offline Café"),
+                run.layer.state.value.places
+                    .map { it.name },
+            )
+            assertFalse(run.layer.state.value.unreachable)
+            assertEquals(emptySet(), health.missing.value)
+            assertFalse(run.layer.tryAgain())
+        }
+
+    @Test
+    fun keptOfflinePlacesShowWhileOverpassFailsAndOverpassReplacesThemWhenOnline() =
+        runTest {
+            val health = ServiceHealth()
+            val east = WheelchairCell(547, 3031)
+            val view = GeoBox(west = 8.535, south = 47.362, east = 8.552, north = 47.368)
+            val offlineList = listOf(placeIn(cell, "Region Enge"), placeIn(east, "Region Seefeld"))
+            val run =
+                LayerRun(
+                    this,
+                    health = health,
+                    answer = SourceAnswer.Unreachable,
+                    offline = KeptWheelchairPlaces { offlineList },
+                )
+            // Online with Overpass down: kept offline places draw, and the online outage is named.
+            run.layer.onCameraIdle(view, zoom = 16.0, servers = listOf(server), online = true)
+            runCurrent()
+            assertEquals(
+                listOf("Region Enge", "Region Seefeld"),
+                run.layer.state.value.places
+                    .map { it.name },
+            )
+            assertTrue(run.layer.state.value.unreachable)
+            assertEquals(setOf(ServicePart.Wheelchair), health.missing.value)
+
+            // Offline mode: outage is cleared and kept places stay drawn.
+            run.layer.onCameraIdle(view, zoom = 16.0, servers = listOf(server), online = false)
+            runCurrent()
+            assertFalse(run.layer.state.value.unreachable)
+            assertEquals(emptySet(), health.missing.value)
+            assertEquals(
+                listOf("Region Enge", "Region Seefeld"),
+                run.layer.state.value.places
+                    .map { it.name },
+            )
+
+            // Back online with Overpass answering Enge and failing on Seefeld: Live Enge replaces Region Enge, Seefeld keeps offline fallback.
+            run.source.byCell[cell] = SourceAnswer.Answered(listOf(placeIn(cell, "Live Enge")), server)
+            run.source.byCell[east] = SourceAnswer.Unreachable
+            run.layer.onCameraIdle(view, zoom = 16.0, servers = listOf(server), online = true)
+            runCurrent()
+            assertEquals(
+                listOf("Live Enge", "Region Seefeld"),
+                run.layer.state.value.places
+                    .map { it.name },
+            )
+            assertTrue(run.layer.state.value.unreachable)
+
+            // Seefeld answers: outage clears.
+            run.source.byCell[east] = SourceAnswer.Answered(listOf(placeIn(east, "Live Seefeld")), server)
+            health.tryAgain()
+            runCurrent()
+            assertEquals(
+                listOf("Live Enge", "Live Seefeld"),
+                run.layer.state.value.places
+                    .map { it.name },
+            )
+            assertFalse(run.layer.state.value.unreachable)
+        }
+
+    @Test
+    fun hidingBeforeOfflineReadFinishesDrawsNothing() =
+        runTest {
+            val queued = ArrayDeque<Runnable>()
+            val heldIo =
+                object : CoroutineDispatcher() {
+                    override fun dispatch(
+                        context: CoroutineContext,
+                        block: Runnable,
+                    ) {
+                        queued += block
+                    }
+                }
+            val run =
+                LayerRun(
+                    this,
+                    offline = KeptWheelchairPlaces { listOf(placeIn(cell, "Late Café")) },
+                    io = heldIo,
+                )
+            run.layer.onCameraIdle(enge, zoom = 16.0, servers = listOf(server), online = false)
+            runCurrent()
+            assertEquals(1, queued.size)
+            run.layer.hide()
+            while (queued.isNotEmpty()) queued.removeFirst().run()
+            runCurrent()
+            assertEquals(WheelchairLayerState(), run.layer.state.value)
+        }
+
     /** A view inside the cell (546, 3031), as a phone at zoom 16 over Enge. */
     private val enge = GeoBox(west = 8.535, south = 47.362, east = 8.539, north = 47.368)
 
@@ -491,9 +606,20 @@ class WheelchairPlacesTest {
         answer: SourceAnswer<List<WheelchairPlace>> = SourceAnswer.Answered(emptyList(), server),
         maxCells: Int = WheelchairLayer.MAX_CELLS,
         perCell: Boolean = false,
+        offline: KeptWheelchairPlaces? = null,
+        io: CoroutineDispatcher = Dispatchers.Unconfined,
     ) {
         val source = FakeSource(answer, hold, perCell)
-        val layer = WheelchairLayer(source, scope.backgroundScope, health = health, clock = clock, maxCells = maxCells)
+        val layer =
+            WheelchairLayer(
+                source,
+                scope.backgroundScope,
+                health = health,
+                clock = clock,
+                maxCells = maxCells,
+                offline = offline,
+                io = io,
+            )
     }
 
     private inner class FakeSource(
@@ -502,6 +628,7 @@ class WheelchairPlacesTest {
         private val perCell: Boolean,
     ) : WheelchairSource {
         val asked = mutableListOf<GeoBox>()
+        val byCell = HashMap<WheelchairCell, SourceAnswer<List<WheelchairPlace>>>()
         private var waiting: CompletableDeferred<WheelchairPlace>? = null
 
         /** Answers the request held with [place]. */
@@ -514,13 +641,14 @@ class WheelchairPlacesTest {
             box: GeoBox,
         ): SourceAnswer<List<WheelchairPlace>> {
             asked += box
+            val c = cellsOf(box).first()
+            byCell[c]?.let { return it }
             if (hold) {
                 val held = CompletableDeferred<WheelchairPlace>()
                 waiting = held
                 return SourceAnswer.Answered(listOf(held.await()), server)
             }
             if (perCell) {
-                val c = cellsOf(box).first()
                 return SourceAnswer.Answered(listOf(placeIn(c, "${c.x}")), server)
             }
             return answer

@@ -1,5 +1,10 @@
 package to.pubky.maps.place
 
+import kotlinx.serialization.SerializationException
+import kotlinx.serialization.builtins.MapSerializer
+import kotlinx.serialization.builtins.serializer
+import to.pubky.maps.search.SearchJson
+
 /** How a place is for wheelchair users, from OSM `wheelchair`. */
 enum class Wheelchair(
     val text: String,
@@ -70,13 +75,7 @@ data class OsmDetails(
                     phone = first("phone", "contact:phone"),
                     website = first("website", "contact:website")?.let(::webLink),
                     email = first("email", "contact:email")?.takeIf { '@' in it },
-                    wheelchair =
-                        when (facts["wheelchair"]?.trim()) {
-                            "yes", "designated" -> Wheelchair.Yes
-                            "limited" -> Wheelchair.Limited
-                            "no" -> Wheelchair.No
-                            else -> null
-                        },
+                    wheelchair = wheelchairOf(facts["wheelchair"]),
                     cuisine =
                         facts["cuisine"]
                             ?.split(';')
@@ -109,5 +108,30 @@ data class OsmDetails(
         }
 
         private fun humanize(tag: String): String = tag.replace('_', ' ').replaceFirstChar { it.uppercaseChar() }
+
+        /** How [value] (an OpenStreetMap `wheelchair` tag) maps to [Wheelchair]; null when unknown. */
+        internal fun wheelchairOf(value: String?): Wheelchair? =
+            when (value?.trim()) {
+                "yes", "designated" -> Wheelchair.Yes
+                "limited" -> Wheelchair.Limited
+                "no" -> Wheelchair.No
+                else -> null
+            }
     }
+}
+
+private val factsMapSerializer = MapSerializer(String.serializer(), String.serializer())
+
+/** Reads a JSON object of OpenStreetMap tags (as kept in region search files and area details) and returns its `wheelchair` access. */
+internal fun wheelchairFromFacts(json: String?): Wheelchair? {
+    if (json == null) return null
+    val facts =
+        try {
+            SearchJson.decodeFromString(factsMapSerializer, json)
+        } catch (e: SerializationException) {
+            return null
+        } catch (e: IllegalArgumentException) {
+            return null
+        }
+    return OsmDetails.wheelchairOf(facts["wheelchair"])
 }
