@@ -2646,7 +2646,7 @@ class SearchControllerTest {
             c.type("2X32+XJ Lu")
             advanceUntilIdle()
             // Not the code with a letter or two after it as text, nor the town's first letters.
-            assertEquals(emptyList(), search.photonQueries)
+            assertEquals(emptyList<String>(), search.photonQueries)
             assertEquals(emptyList(), search.pinakesQueries)
             assertEquals(emptyList(), c.state.value.results)
         }
@@ -2862,4 +2862,70 @@ class SearchControllerTest {
         val zuerich = Fixtures.photon("zuerich")
         assertEquals(zuerich.first().point, townPoint(zuerich, emptyList(), named = "Zurich"))
     }
+
+    @Test
+    fun aTagSearchAsksPinakesAloneLeavesALoneEventInTheListAndReturnsToItOnClose() =
+        runTest {
+            val c = controller(viewer = "pk:viewer")
+            val event = Fixtures.pinakes("events-zurich").first()
+            search.pinakesCards = listOf(event)
+            c.type("#meetup")
+            advanceUntilIdle()
+            assertEquals(emptyList<String>(), search.photonQueries, "Photon has no Pubky tags")
+            assertEquals(emptyList<String>(), offlineQueries)
+            assertEquals(listOf<Pair<String, String?>>("#meetup" to "pk:viewer"), search.pinakesQueries)
+            assertEquals(SourceState.Idle, c.state.value.photon)
+            assertEquals(SourceState.Answered, c.state.value.pinakes)
+
+            c.submit(area)
+            advanceUntilIdle()
+            assertEquals(SearchMode.Results, c.state.value.mode, "a lone event stays listed")
+            assertNull(c.state.value.selected)
+
+            c.select(
+                c.state.value.listed
+                    .single(),
+            )
+            assertEquals(SearchMode.Selected, c.state.value.mode)
+            c.closeCard()
+            assertEquals(SearchMode.Results, c.state.value.mode, "closing an event returns to its row")
+
+            search.pinakesDown = true
+            c.onQueryChange("#coffee", area)
+            advanceUntilIdle()
+            assertTrue(c.state.value.linesOffline)
+            assertEquals(emptySet(), health.missing.value, "Pinakes-only searches say it in the list")
+        }
+
+    @Test
+    fun aTagSearchWithOnePlaceOpensOnSubmitAndSearchThisAreaReasksIt() =
+        runTest {
+            val c = controller()
+            val schober = Fixtures.pinakes("conditorei-schober").single()
+            val henrici = Fixtures.pinakes("cafes").single { it.name == "Henrici" }
+            search.pinakesCards = listOf(schober, henrici)
+            c.onQueryChange("#coffee", area)
+            c.submit(area)
+            advanceUntilIdle()
+            assertEquals(SearchMode.Results, c.state.value.mode)
+            c.mapMovedByUser()
+            assertTrue(c.state.value.canSearchThisArea)
+            search.pinakesQueries.clear()
+            c.searchThisArea(area)
+            advanceUntilIdle()
+            assertEquals(emptyList<String>(), search.photonQueries)
+            assertEquals(listOf<Pair<String, String?>>("#coffee" to null), search.pinakesQueries)
+
+            search.pinakesCards = listOf(schober)
+            c.onQueryChange("#cake", area)
+            c.submit(area)
+            advanceUntilIdle()
+            assertEquals(SearchMode.Selected, c.state.value.mode, "a lone place opens on Search")
+            assertEquals(
+                "Conditorei schober",
+                c.state.value.selected
+                    ?.place
+                    ?.title,
+            )
+        }
 }

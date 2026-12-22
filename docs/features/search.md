@@ -12,6 +12,7 @@ referenced on Pubky). Without a connection, and in Offline mode, it answers from
 - Type a name, address, street or town and pick a result. Its [place page](places.md) opens.
 - Tap **Events** on the search page, or type "events", to see what is on around the map, soonest
   first ([Events](#events)).
+- Search by Pubky tag (`#coffee`, `#coffee #cake`, `schober #coffee`, `events #meetup`).
 - Narrow the list to **This area** or widen it to **Everywhere**.
 - Move the map and tap **Search this area** to search the new view.
 - Type coordinates, a `geo:` URI or a plus code to open a pin without any request. Paste a plus code
@@ -54,6 +55,10 @@ With an empty field the page shows, in this order:
   OpenStreetMap tag (`category=amenity/cafe`), not for the word: "cafes" finds the Pubky cafés
   whatever their name, and Pinakes no longer looks for the word in names. A kind of several tags
   ("bars": bars and pubs) asks once per tag and lists up to 10 places of each.
+- Words starting with `#` and a letter (`#coffee`, `#coffee #cake`, up to three) ask Pinakes alone
+  for places and upcoming events with all of those Pubky tags (`tags=`, `match=all` when several,
+  `type=Place,Event`, or `type=Event&from=now-1d&sort=start` with `events`), keeping any other words
+  or category as the text or OSM tag filter; digits-only `#4` stays plain text.
 - Each source is asked both for the map in view and near its centre.
 - Signed in, places the people you follow referenced on Pubky rank higher.
 - Requests carry `User-Agent: PubkyMaps/<version>`.
@@ -96,6 +101,7 @@ With an empty field the page shows, in this order:
   | Pinakes does not answer | "Pubky places are not answering" |
   | Nothing found | "No results for “…”", in **This area** "Nothing in this area matches “…”", in your offline maps "Nothing in your offline maps matches “…”", for a kind of place "Nothing to list for “cafe”: the map marks any in view" |
   | A search for events | Pinakes not answering: "Events are not answering. Check the server lists in Settings.", without a connection "Events need a connection. Check your connection.", in Offline mode "Events need a connection: Offline mode is on"; none found: "No upcoming events nearby", in **This area** "No upcoming events in this area" |
+  | A `#tag` search | Pinakes not answering: "Pubky tags are not answering. Check the server lists in Settings.", without a connection "Pubky tags need a connection. Check your connection.", in Offline mode "Pubky tags need a connection: Offline mode is on"; none found: "No results for “…”" or "Nothing in this area matches “…”" |
 
 - Cafés (a cup), bars and pubs (a glass), bakeries (a croissant), supermarkets (a cart), hotels (a
   bed), pharmacies and petrol stations have their own icon, the one their tile of the search page
@@ -472,6 +478,7 @@ Paths are under `shared/src/commonMain/kotlin/to/pubky/maps/`.
 - `map/MapScreen.kt`: the search page and panel; `map/ResultsSheet.kt`: the results' sheet.
 - `search/SearchCategories.kt`, `map/CategoryPins.kt`: kinds of place, the grid's eight, their badges.
 - `search/SearchEvents.kt`: a search for events, its Pinakes ask and the row's time.
+- `search/SearchTags.kt`: `#tag` query parsing and Pinakes `tags=` / `type=` filters.
 - `search/PlaceKind.kt`, `search/KindIcons.kt`: a place's kind and its icon, pin and badge.
 - `map/SearchPins.kt`: the results' pins.
 - `ui/SharedBounds.kt`: what grows into what it opens.
