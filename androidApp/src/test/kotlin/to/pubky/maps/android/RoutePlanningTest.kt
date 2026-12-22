@@ -31,6 +31,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipe
+import androidx.compose.ui.unit.DpRect
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -563,11 +564,31 @@ class RoutePlanningTest {
 
     @Test
     fun aShortRouteAtItsTopStopHidesTheRidingControlsInTheGap() {
-        show(at = SheetStop.Half)
+        var uncovered: DpRect? = null
+        stop = SheetStop.Half
+        compose.setContent {
+            PubkyMapsTheme {
+                RouteScreen(
+                    RouteFixtures.ui(tapped = tapped),
+                    stop,
+                    { stop = it },
+                    missing = missing,
+                    onUncoveredMap = { uncovered = it },
+                )
+            }
+        }
+        compose.waitForIdle()
         for (target in onTheMap) compose.onNodeWithContentDescription(target).assertIsDisplayed()
+        val halfSheetTop = compose.onNodeWithTag("sheet").getUnclippedBoundsInRoot().top.value
+        val myLocationTop = compose.onNodeWithContentDescription("Show my location").getUnclippedBoundsInRoot().top.value
+        assertTrue("at Half the uncovered map ends above the controls: $uncovered", uncovered!!.bottom.value <= myLocationTop + 1f)
+        assertTrue("at Half the controls are above the sheet", myLocationTop < halfSheetTop)
+
         stop = SheetStop.Full
         compose.waitForIdle()
         for (target in onTheMap) compose.onNodeWithContentDescription(target).assertDoesNotExist()
+        val fullSheetTop = compose.onNodeWithTag("sheet").getUnclippedBoundsInRoot().top.value
+        assertEquals("at Full the uncovered map reaches the sheet's top", fullSheetTop, uncovered!!.bottom.value, 1f)
     }
 }
 

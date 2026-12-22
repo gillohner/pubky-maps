@@ -2,7 +2,6 @@ package to.pubky.maps.ui
 
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animate
-import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.MutatePriority
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -277,6 +276,7 @@ fun MapSheet(
         // over the map, a turned phone) stands at its stop at once: only a sheet that opens rises.
         var wasOpen by rememberSaveable { mutableStateOf(false) }
         var restoring by remember { mutableStateOf(wasOpen) }
+        var snapRestFade by remember { mutableStateOf(false) }
         LaunchedEffect(wantedStop, measured) {
             if (!measured && stop != SheetStop.Hidden) return@LaunchedEffect
             if (wantedStop == userTarget) return@LaunchedEffect
@@ -287,7 +287,14 @@ fun MapSheet(
             // As is a sheet that takes another's place: put at its stop the first time, not slid there.
             val atOnce = opensAtOnce && !shownOnce && wantedStop != SheetStop.Hidden
             shownOnce = true
-            if (restored || atOnce) state.snapTo(wantedStop) else state.animateTo(wantedStop, Motion.sheet())
+            if (restored || atOnce) {
+                snapRestFade = true
+                state.snapTo(wantedStop)
+                repeat(2) { withFrameNanos {} }
+                snapRestFade = false
+            } else {
+                state.animateTo(wantedStop, Motion.sheet())
+            }
         }
         // Where the sheet rests or goes: told when it changes, not while a finger moves the sheet.
         LaunchedEffect(state) {
@@ -461,20 +468,36 @@ fun MapSheet(
                 val target = state.targetValue
                 if (dragging || abovePx <= 0 || target == SheetStop.Hidden) return@derivedStateOf null
                 val targetTop = state.anchors.positionOf(target)
-                val current = state.offset
-                if (targetTop.isNaN() || current.isNaN()) return@derivedStateOf null
+                if (targetTop.isNaN()) return@derivedStateOf null
                 val atTarget = rideAlpha(targetTop.roundToInt() - abovePx, topLimitPx, rideSpanPx)
+                if (atTarget <= 0f || atTarget >= 1f) return@derivedStateOf null
+                val current = state.offset
+                if (current.isNaN()) return@derivedStateOf null
                 val atCurrent = rideAlpha(current.roundToInt() - abovePx, topLimitPx, rideSpanPx)
-                if (atTarget > 0f && atTarget < 1f && atCurrent < 1f && (atCurrent > 0f || atTarget < 0.5f)) {
+                if (atCurrent < 1f && (atCurrent > 0f || atTarget < 0.5f)) {
                     if (atTarget >= 0.5f) 1f else 0f
                 } else {
                     null
                 }
             }
         }
-        val restMix = animateFloatAsState(if (restAlphaTarget != null) 1f else 0f, Motion.effects(), label = "ride rest fade")
-        val lastRestTarget = remember { mutableFloatStateOf(0f) }
-        if (restAlphaTarget != null) lastRestTarget.floatValue = restAlphaTarget!!
+        val restMix = remember { Animatable(0f) }
+        val restTargetAnim = remember { Animatable(0f) }
+        LaunchedEffect(restAlphaTarget) {
+            val target = restAlphaTarget
+            if (target == null) {
+                snapRestFade = false
+                restMix.animateTo(0f, Motion.effects())
+            } else if (snapRestFade) {
+                snapRestFade = false
+                restTargetAnim.snapTo(target)
+                restMix.snapTo(1f)
+            } else {
+                if (restMix.value <= 0f) restTargetAnim.snapTo(target)
+                launch { restTargetAnim.animateTo(target, Motion.effects()) }
+                restMix.animateTo(1f, Motion.effects())
+            }
+        }
         Layout(
             contents =
                 listOf(
@@ -608,7 +631,7 @@ fun MapSheet(
                     if (abovePlaced == null) {
                         0f
                     } else {
-                        (rawAlpha + (lastRestTarget.floatValue - rawAlpha) * restMix.value).coerceIn(0f, 1f)
+                        (rawAlpha + (restTargetAnim.value - rawAlpha) * restMix.value).coerceIn(0f, 1f)
                     }
                 ride?.alpha = alpha
                 val shownAbove = abovePlaced?.takeIf { alpha > 0f }

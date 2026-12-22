@@ -464,11 +464,73 @@ class MapSheetTest {
         }
         compose.waitForIdle()
         ask(SheetStop.Full)
+        assertEquals(SheetStop.Full, stop)
         compose.waitForIdle()
         assertEquals(684f, sheetHeight().value, 1f)
         assertEquals(1f, ride.alpha, 0.01f)
         compose.onNodeWithText("My location").assertIsDisplayed()
         assertEquals(915f - 684f - 56f, bottoms.last(), 1f)
+    }
+
+    @Test
+    fun ridingControlsBlendSmoothlyWhenALoadedCardShrinksTheSheetThroughHalfFade() {
+        val ride = RideFade()
+        var lengthUnknown by mutableStateOf(true)
+        var showAbove by mutableStateOf(true)
+        stop = SheetStop.Full
+        compose.setContent {
+            PubkyMapsTheme {
+                Box(Modifier.fillMaxSize()) {
+                    MapSheet(
+                        stop = stop,
+                        onStopChange = { stop = it },
+                        paneTitle = "Place",
+                        topSpace = 128.dp,
+                        bottomInset = 0.dp,
+                        lengthUnknown = lengthUnknown,
+                        ride = ride,
+                        above = if (showAbove) ({ Box(Modifier.fillMaxWidth().height(56.dp)) { Text("My location") } }) else null,
+                        onClosed = { closed++ },
+                        sheetModifier = Modifier.testTag("sheet"),
+                        header = { Box(Modifier.fillMaxWidth().height(100.dp)) { Text("Place") } },
+                        body = { Box(Modifier.fillMaxWidth().height(520.dp)) },
+                    )
+                }
+            }
+        }
+        compose.waitForIdle()
+        assertEquals(0f, ride.alpha, 0.01f)
+
+        // Card arrives: full shrinks from maxSheet down to 684 dp (atTarget crosses 0 -> 0.5 -> 0.73).
+        // Alpha must rise smoothly without a 1-frame jump when restAlphaTarget switches 0f -> 1f.
+        compose.mainClock.autoAdvance = false
+        compose.runOnUiThread {
+            lengthUnknown = false
+            Snapshot.sendApplyNotifications()
+        }
+        val alphas = mutableListOf<Float>()
+        repeat(40) {
+            compose.mainClock.advanceTimeByFrame()
+            alphas += ride.alpha
+        }
+        for (i in 1 until alphas.size) {
+            val step = alphas[i] - alphas[i - 1]
+            assertTrue("alpha jumped at frame $i: ${alphas[i - 1]} -> ${alphas[i]}", step in -0.02f..0.25f)
+        }
+        compose.mainClock.autoAdvance = true
+        compose.waitForIdle()
+        assertEquals(1f, ride.alpha, 0.01f)
+
+        // Clearing above while resting in the fade span hides it cleanly; Back closes cleanly.
+        compose.runOnUiThread {
+            showAbove = false
+            Snapshot.sendApplyNotifications()
+        }
+        compose.waitForIdle()
+        assertEquals(0f, ride.alpha, 0.01f)
+        ask(SheetStop.Hidden)
+        compose.waitForIdle()
+        assertEquals(1, closed)
     }
 }
 
