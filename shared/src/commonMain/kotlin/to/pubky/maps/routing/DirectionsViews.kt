@@ -26,7 +26,6 @@ import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Button
-import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -75,6 +74,7 @@ import kotlinx.coroutines.withContext
 import to.pubky.maps.search.SearchBarHeight
 import to.pubky.maps.search.formatDistance
 import to.pubky.maps.tracks.SharedFile
+import to.pubky.maps.ui.AppDropdownMenu
 import to.pubky.maps.ui.AppIcons
 import to.pubky.maps.ui.Elevation
 import to.pubky.maps.ui.LOADING
@@ -478,7 +478,7 @@ private fun RouteMore(
     val directions = ui.directions
     Box {
         IconButton(onClick = { open = true }) { Icon(AppIcons.MoreVert, contentDescription = "More") }
-        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+        AppDropdownMenu(expanded = open, onDismissRequest = { open = false }) {
             if (shareGpx != null) {
                 DropdownMenuItem(
                     text = { Text("Share as GPX file") },

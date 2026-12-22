@@ -26,7 +26,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
@@ -85,6 +84,7 @@ import to.pubky.maps.place.OpeningSchedule
 import to.pubky.maps.place.PlaceClock
 import to.pubky.maps.place.PlaceSource
 import to.pubky.maps.place.openingLine
+import to.pubky.maps.ui.AppDropdownMenu
 import to.pubky.maps.ui.AppIcons
 import to.pubky.maps.ui.Elevation
 import to.pubky.maps.ui.LOADING
@@ -960,7 +960,7 @@ private fun RecentRow(
             }
         }
         if (onRemove != null) {
-            DropdownMenu(
+            AppDropdownMenu(
                 expanded = menuOpen,
                 onDismissRequest = { menuOpen = false },
                 offset = DpOffset(x = TouchTarget + Space.sm, y = 0.dp),

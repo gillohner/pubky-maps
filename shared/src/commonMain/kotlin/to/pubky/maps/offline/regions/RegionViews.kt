@@ -7,7 +7,6 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.size
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -33,6 +32,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.dp
 import to.pubky.maps.net.NetworkKind
+import to.pubky.maps.ui.AppDropdownMenu
 import to.pubky.maps.ui.AppIcons
 import to.pubky.maps.ui.Motion
 import to.pubky.maps.ui.TouchTarget
@@ -419,7 +419,7 @@ private fun RowMenu(
                 emptyList()
             }
         }
-    DropdownMenu(expanded = expanded && items.isNotEmpty(), onDismissRequest = onDismiss) {
+    AppDropdownMenu(expanded = expanded && items.isNotEmpty(), onDismissRequest = onDismiss) {
         for ((label, action) in items) {
             DropdownMenuItem(
                 text = { Text(label) },
