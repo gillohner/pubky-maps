@@ -153,9 +153,9 @@ private fun SearchScreen(shown: Shown) {
 }
 
 /**
- * The search page of a phone: it opens on the grid of 8 kinds of place, then Bookmarks, then the
- * recent searches; the bar grows into it and the results' sheet and a picked result follow with
- * their own motion; TalkBack hears each as a pane.
+ * The search page of a phone: it opens on the grid of 8 kinds of place, then Events, then Bookmarks,
+ * then the recent searches; the bar grows into it and the results' sheet and a picked result follow
+ * with their own motion; TalkBack hears each as a pane.
  */
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)

@@ -1033,7 +1033,7 @@ internal fun StatusBarScrim() {
 /**
  * Typing on a phone: the search bar grown into a page over the map, in the bar's own fill, with the
  * field where the bar was (saying [hint] while empty) and the list under it: the grid of kinds of
- * place, Bookmarks and the recent searches, then the results as they come.
+ * place, Events, Bookmarks and the recent searches, then the results as they come.
  */
 @Composable
 private fun SearchPage(
