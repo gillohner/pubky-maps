@@ -365,6 +365,18 @@ fun httpLink(value: String?): String? {
 /** Where a credit opens: its licence, else its source, as a web page; null when it has neither. */
 val PlaceCredit.link: String? get() = httpLink(licenseUrl) ?: httpLink(sourceUrl)
 
+/** A web address without its scheme or trailing slash, as shown on the Details website and organiser rows. */
+internal fun webUrlDisplayText(url: String): String = url.removePrefix("https://").removePrefix("http://").trimEnd('/')
+
+/**
+ * How an event's organiser is shown in Details ("Organised by Bitcoin Switzerland"); uses the stripped
+ * web address when the card gives only a link, or null when it has neither.
+ */
+internal fun organizerText(organizer: EventOrganizer): String? {
+    val label = organizer.name ?: organizer.url?.let(::webUrlDisplayText) ?: return null
+    return "Organised by $label"
+}
+
 /** What TalkBack says a tap on a credit does, after [link]: the licence, else the source; null when it opens nothing. */
 val PlaceCredit.linkLabel: String?
     get() =

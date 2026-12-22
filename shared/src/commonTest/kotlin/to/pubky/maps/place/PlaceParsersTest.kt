@@ -324,8 +324,41 @@ class PlaceParsersTest {
         assertEquals("Europe/Zurich", event.zone)
         assertEquals(EventStatus.Scheduled, event.status)
         assertEquals("Löwenstrasse 64", event.venue)
+        assertEquals(
+            EventOrganizer("Bitcoin Switzerland 🇨🇭", "https://www.meetup.com/bitcoin-meetup-switzerland/"),
+            event.organizer,
+        )
         assertNull(card.address, "an event's venue is no postal address")
         assertNull(parsePinakesCard(read("pinakes-card-kunsthaus.json")).event, "a place's card has no event")
+    }
+
+    @Test
+    fun anEventsOrganizerIsKeptOnlyWithNameOrWebLink() {
+        fun event(fields: String) =
+            parsePinakesCard(
+                """{"id": "e", "uri": "https://lu.ma/e", "type": "Event", "type_path": ["Thing", "Event"],
+                "start": "2026-12-19T18:00:00Z" $fields}""",
+            ).event!!
+
+        assertEquals(
+            EventOrganizer("GDG Cloud Zürich", "https://luma.com/gdgzrh"),
+            event(""", "organizer": {"name": " GDG Cloud Zürich ", "url": "https://luma.com/gdgzrh"}""").organizer,
+        )
+        assertEquals(
+            EventOrganizer("GDG Cloud Zürich", null),
+            event(""", "organizer": {"name": "GDG Cloud Zürich", "url": "javascript:alert(1)"}""").organizer,
+            "non-web links are dropped",
+        )
+        assertEquals(
+            EventOrganizer("GDG Cloud Zürich", null),
+            event(""", "organizer": {"name": "GDG Cloud Zürich"}""").organizer,
+        )
+        assertEquals(
+            EventOrganizer(null, "https://luma.com/gdgzrh"),
+            event(""", "organizer": {"name": "  ", "url": "https://luma.com/gdgzrh"}""").organizer,
+        )
+        assertNull(event(""", "organizer": {"name": "  ", "url": "intent://x"}""").organizer)
+        assertNull(event("").organizer)
     }
 
     @Test
