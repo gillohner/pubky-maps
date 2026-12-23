@@ -101,7 +101,7 @@ fun androidPlaceServices(
     val main = CoroutineScope(scope.coroutineContext + Dispatchers.Main.immediate)
     val wheelchair = WheelchairLayer(OverpassWheelchair(client), main, health, offline = wheelchairOffline)
     val vegan = VeganLayer(OverpassVegan(client), main, health, offline = veganOffline)
-    val foraging = ForagingLayer(HttpOpenMeteo(client), main, health)
+    val foraging = ForagingLayer(HttpOpenMeteo(client), main, health, regionSource = HttpForagingRegionSource(client))
     return PlaceServices(
         pages =
             PlacePageController(

@@ -88,6 +88,7 @@ class SettingsResetTest {
                 "Keep new regions on the SD card",
                 "Open in other apps",
                 "What is stored online: Bookmarks and Collections to Homeserver, private; Photo locations to Phone only",
+                "Follow local rules",
                 "Voice guidance",
                 "2 server lists",
                 "Typed posts (experimental)",

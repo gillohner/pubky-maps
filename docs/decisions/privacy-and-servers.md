@@ -38,7 +38,7 @@ Format and how to add one: [README](README.md).
 - 2026-12-01 **What is stored online lists only the kinds the app has (Bookmarks, Collections, Photo locations, Tags, Posts); the others keep their stored choices.** A choice nothing reads changes nothing, and a control is shown only when it works. The feature that brings a kind back shows its row again with the user's choice.
 - 2026-12-01 **The public kind "Reviews and posts" is named "Posts"; its stored key stays `reviews_and_posts`.** The app writes Posts (a review is a Post), and the wording follows pubky.app.
 - 2026-11-25 **Storage choices open a radio dialog with a one-line explanation under each option; "Homeserver, private" says it is readable by the homeserver operator.** `/priv` is not encrypted.
-- 2026-12-01 **Settings no longer shows Follow local rules; the setting stays in the file, on by default.** No feature has a country rule yet, and a control is shown only when it works; a stored choice stands once the first such feature shows it again. (Replaces: one switch in its own Local rules group.)
+- 2026-12-23 **Settings → Privacy shows Follow local rules again (on by default), governing foraging closed-day and night-ban enforcement.** Re-shown now that Foraging applies verified country and Swiss cantonal picking rules; a stored off choice takes effect at once. (Replaces: Settings no longer shows Follow local rules while no feature had a country rule, 2026-12-01.)
 
 ## Phone-only data and secrets
 

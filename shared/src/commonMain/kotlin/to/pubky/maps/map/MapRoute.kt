@@ -286,6 +286,8 @@ fun MapRoute(
     onOpenOfflineMaps: () -> Unit = {},
     /** "Download on Wi-Fi only": a download from the map's chip asks first on mobile data. */
     regionsWifiOnly: Boolean = true,
+    /** Settings → Privacy → Follow local rules: apply local foraging closed days and limits. */
+    followLocalRules: Boolean = true,
 ) {
     val dark = isAppDark
     val phone =
@@ -466,6 +468,13 @@ fun MapRoute(
             ?.value
     val foragingOn = MapDetail.Foraging in shownDetails
     val openMeteoServers = remember(servers) { servers[Service.OpenMeteo].map { it.url } }
+    val photonServers = remember(servers) { servers[Service.Photon].map { it.url } }
+    val foragingRegions =
+        foragingLayer
+            ?.regions
+            ?.collectAsStateWithLifecycle()
+            ?.value
+            .orEmpty()
     LaunchedEffect(foragingLayer, foragingOn) { if (!foragingOn) foragingLayer?.hide() }
     val foragingCells by rememberUpdatedState(
         foragingState?.takeIf { foragingOn && !it.zoomedOut }?.cells?.takeIf { it.isNotEmpty() },
@@ -475,6 +484,10 @@ fun MapRoute(
     }
     var foragingAreaPicking by remember { mutableStateOf(false) }
     LaunchedEffect(foragingOn) { if (!foragingOn) selectedForaging = null }
+    LaunchedEffect(foragingLayer, selectedForaging, photonServers, layerChoice.usable) {
+        val picked = selectedForaging ?: return@LaunchedEffect
+        if (layerChoice.usable) foragingLayer?.lookupRegion(picked.cell, photonServers)
+    }
 
     fun openForaging(forecast: to.pubky.maps.place.ForagingForecast) {
         if (guiding || foragingAreaPicking) return
@@ -1263,6 +1276,8 @@ fun MapRoute(
         onTryAgain = onTryAgain,
         retrying = retrying,
         foragingCell = selectedForaging,
+        foragingRegion = selectedForaging?.let { foragingRegions[it.cell] },
+        followLocalRules = followLocalRules,
         foragingCredits = servers[Service.OpenMeteo].flatMap { it.attribution }.distinct(),
         onCloseForagingCell = { selectedForaging = null },
         update = update,

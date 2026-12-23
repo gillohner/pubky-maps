@@ -27,6 +27,7 @@ data class PhotonPlace(
     val state: String?,
     val country: String?,
     val rank: Int,
+    val countryCode: String? = null,
 ) {
     /** "Bahnhofstrasse 21", or null without a street. */
     val streetLine: String?
@@ -102,6 +103,23 @@ fun photonSearchUrl(
 
 private const val MAX_PHOTON_ZOOM = 18
 
+/**
+ * Photon's reverse-geocoding URL on [server] for [point]: returns nearby places with their country
+ * code and state/canton.
+ */
+fun photonReverseUrl(
+    server: String,
+    point: GeoPoint,
+    language: String = "en",
+): String =
+    URLBuilder(server)
+        .apply {
+            appendPathSegments("reverse")
+            parameters.append("lat", formatCoordinate(point.lat))
+            parameters.append("lon", formatCoordinate(point.lon))
+            parameters.append("lang", language)
+        }.buildString()
+
 /** A box as Photon's and Pinakes' `bbox` take it: "west,south,east,north". */
 internal fun GeoBox.parameter(): String = listOf(west, south, east, north).joinToString(",") { formatCoordinate(it) }
 
@@ -138,6 +156,11 @@ fun parsePhoton(json: String): List<PhotonPlace> {
                 state = p.state,
                 country = p.country,
                 rank = index,
+                countryCode =
+                    p.countrycode
+                        ?.trim()
+                        ?.uppercase()
+                        ?.ifEmpty { null },
             )
     }
     return places
@@ -193,5 +216,6 @@ private data class PhotonProperties(
     val city: String? = null,
     val state: String? = null,
     val country: String? = null,
+    val countrycode: String? = null,
     val postcode: String? = null,
 )

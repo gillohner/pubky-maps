@@ -92,6 +92,7 @@ fun SettingsScreen(
     onOpenNotesWaiting: () -> Unit = {},
     onOpenExperimental: () -> Unit = {},
     onZoomButtonsChange: (Boolean) -> Unit = {},
+    onFollowLocalRulesChange: (Boolean) -> Unit = {},
     onUpdateSettings: (suspend ((AppSettings) -> AppSettings, afterStored: () -> Unit) -> Boolean)? = null,
     settingsStored: Boolean = true,
 ) {
@@ -183,6 +184,15 @@ fun SettingsScreen(
                 item { SectionHeader("Privacy") }
                 item {
                     LinkRow("What is stored online", "Phone, homeserver or public, for each kind", onOpenStoredOnline, AppIcons.Cloud)
+                }
+                item {
+                    SwitchRow(
+                        title = "Follow local rules",
+                        summary = FOLLOW_LOCAL_RULES_SUMMARY,
+                        checked = settings.followLocalRules,
+                        onCheckedChange = onFollowLocalRulesChange,
+                        icon = AppIcons.Forest,
+                    )
                 }
                 if (recentSearchCount != null) {
                     item {
@@ -346,6 +356,9 @@ fun SettingsScreen(
 
 /** The Zoom buttons switch's line. */
 internal const val ZOOM_BUTTONS_SUMMARY = "Always shown with assistive apps"
+
+/** The Follow local rules switch's line. */
+internal const val FOLLOW_LOCAL_RULES_SUMMARY = "Apply local foraging closed days and limits; off shows them as reminders"
 
 /** The Open in other apps row's line: how many of the apps a place offers. */
 internal fun openInSummary(

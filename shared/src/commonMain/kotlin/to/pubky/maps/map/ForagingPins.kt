@@ -58,12 +58,15 @@ import to.pubky.maps.config.AttributionLink
 import to.pubky.maps.config.ServerDefaults
 import to.pubky.maps.config.ServerUrl
 import to.pubky.maps.config.Service
+import to.pubky.maps.place.CellRegionLookup
 import to.pubky.maps.place.ForagingCell
 import to.pubky.maps.place.ForagingForecast
 import to.pubky.maps.place.ForagingLayer
 import to.pubky.maps.place.ForagingRating
+import to.pubky.maps.place.ForagingRuleStatus
 import to.pubky.maps.place.ForagingSpecies
 import to.pubky.maps.place.SpeciesForecast
+import to.pubky.maps.place.foragingRuleFor
 import to.pubky.maps.ui.AppIcons
 import to.pubky.maps.ui.FOREST_GLYPH
 import to.pubky.maps.ui.MapColors
@@ -72,6 +75,8 @@ import to.pubky.maps.ui.pillShape
 import to.pubky.maps.ui.rememberSafeLinkOpener
 import kotlin.math.abs
 import kotlin.math.roundToInt
+import kotlin.time.Clock
+import kotlin.time.Instant
 
 private const val RATING = "rating"
 private const val HEAT_OPACITY_LOW = 0.14f
@@ -325,12 +330,25 @@ internal fun ForagingForecastPanel(
     forecast: ForagingForecast?,
     onClose: () -> Unit,
     modifier: Modifier = Modifier,
+    region: CellRegionLookup? = null,
+    followLocalRules: Boolean = true,
+    now: Instant? = null,
     credits: List<AttributionLink> = ServerDefaults.lists[Service.OpenMeteo].first().attribution,
     snackbars: @Composable () -> Unit = {},
 ) {
-    // Keep the last non-null forecast around while MapPanel slides out on close.
+    // Keep the last non-null forecast and region around while MapPanel slides out on close.
     var shown by remember { mutableStateOf(forecast) }
-    if (forecast != null) shown = forecast
+    var shownRegion by remember { mutableStateOf(region) }
+    var wasOpen by remember { mutableStateOf(false) }
+    var openedAt by remember { mutableStateOf(now ?: Clock.System.now()) }
+    if (forecast != null) {
+        if (!wasOpen || shown != forecast) {
+            openedAt = now ?: Clock.System.now()
+        }
+        shown = forecast
+        shownRegion = region
+    }
+    wasOpen = forecast != null
     val openLink = rememberSafeLinkOpener()
     MapPanel(
         visible = forecast != null,
@@ -340,7 +358,13 @@ internal fun ForagingForecastPanel(
         snackbars = snackbars,
     ) {
         val active = shown ?: return@MapPanel
-        val (badgeColor, badgeTextColor) = active.rating.colors()
+        val evaluatedAt = now ?: openedAt
+        val rule = (shownRegion as? CellRegionLookup.Ready)?.region?.let(::foragingRuleFor)
+        val status = rule?.statusAt(evaluatedAt)
+        val closedEnforced = followLocalRules && status is ForagingRuleStatus.Closed
+        val (weatherBadgeColor, weatherBadgeTextColor) = active.rating.colors()
+        val badgeColor = if (closedEnforced) MaterialTheme.colorScheme.surfaceVariant else weatherBadgeColor
+        val badgeTextColor = if (closedEnforced) MaterialTheme.colorScheme.onSurfaceVariant else weatherBadgeTextColor
         Column(Modifier.fillMaxWidth().padding(horizontal = Space.xl)) {
             Row(
                 Modifier.fillMaxWidth(),
@@ -420,12 +444,8 @@ internal fun ForagingForecastPanel(
                 }
             }
             Spacer(Modifier.height(Space.md))
-            Text(
-                FORAGING_LOCAL_RULES,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            Spacer(Modifier.height(Space.xs))
+            ForagingLocalRulesBlock(shownRegion, followLocalRules, evaluatedAt)
+            Spacer(Modifier.height(Space.sm))
             Text(
                 FORAGING_DISCLAIMER,
                 style = MaterialTheme.typography.bodySmall,
@@ -446,5 +466,116 @@ internal fun ForagingForecastPanel(
             )
         }
         Spacer(Modifier.height(Space.sm))
+    }
+}
+
+@Composable
+private fun ForagingLocalRulesBlock(
+    lookup: CellRegionLookup?,
+    followLocalRules: Boolean,
+    now: Instant,
+) {
+    when (lookup) {
+        CellRegionLookup.Loading -> {
+            Text(
+                "Checking local picking rules…",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+
+        is CellRegionLookup.Ready -> {
+            val region = lookup.region
+            val rule = region?.let(::foragingRuleFor)
+            if (rule == null) {
+                val fallbackText =
+                    region?.country?.let { "$it · $FORAGING_LOCAL_RULES" } ?: FORAGING_LOCAL_RULES
+                Text(
+                    fallbackText,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                return
+            }
+            val status = rule.statusAt(now)
+            if (status is ForagingRuleStatus.Closed) {
+                val container =
+                    if (followLocalRules) MaterialTheme.colorScheme.errorContainer else MaterialTheme.colorScheme.surfaceContainerHigh
+                val onContainer =
+                    if (followLocalRules) MaterialTheme.colorScheme.onErrorContainer else MaterialTheme.colorScheme.onSurface
+                val detailColor =
+                    if (followLocalRules) MaterialTheme.colorScheme.onErrorContainer else MaterialTheme.colorScheme.onSurfaceVariant
+                val headingText = if (followLocalRules) status.bannerTitle else "Local rule (Follow local rules is off)"
+                val regionLine =
+                    if (status.reason in rule.summary) rule.regionLabel else "${rule.regionLabel} · ${status.reason}"
+                Surface(
+                    shape = MaterialTheme.shapes.medium,
+                    color = container,
+                    contentColor = onContainer,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Column(Modifier.padding(Space.md), verticalArrangement = Arrangement.spacedBy(Space.xs)) {
+                        Text(
+                            headingText,
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.semantics { heading() },
+                        )
+                        Text(
+                            regionLine,
+                            style = MaterialTheme.typography.bodyMedium,
+                        )
+                        Text(
+                            rule.summary,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = detailColor,
+                        )
+                        rule.extraNote?.let { note ->
+                            Text(
+                                note,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = detailColor,
+                            )
+                        }
+                    }
+                }
+            } else {
+                Column(verticalArrangement = Arrangement.spacedBy(Space.xs)) {
+                    Text(
+                        "Local picking rules",
+                        style = MaterialTheme.typography.titleSmall,
+                        color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.semantics { heading() },
+                    )
+                    val title =
+                        if (status is ForagingRuleStatus.Open) "${rule.regionLabel} · ${status.label}" else rule.regionLabel
+                    Text(
+                        title,
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.Medium,
+                    )
+                    Text(
+                        rule.summary,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    rule.extraNote?.let { note ->
+                        Text(
+                            note,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+            }
+        }
+
+        CellRegionLookup.Unavailable, null -> {
+            Text(
+                FORAGING_LOCAL_RULES,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
     }
 }

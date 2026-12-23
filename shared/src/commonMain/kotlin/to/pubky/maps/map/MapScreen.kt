@@ -256,6 +256,9 @@ fun MapScreen(
     retrying: Set<ServicePart> = emptySet(),
     /** Selected foraging grid cell forecast, opened when tapping a foraging badge on the map. */
     foragingCell: to.pubky.maps.place.ForagingForecast? = null,
+    foragingRegion: to.pubky.maps.place.CellRegionLookup? = null,
+    followLocalRules: Boolean = true,
+    foragingNow: kotlin.time.Instant? = null,
     foragingCredits: List<AttributionLink> = emptyList(),
     onCloseForagingCell: () -> Unit = {},
     map: @Composable () -> Unit,
@@ -871,6 +874,9 @@ fun MapScreen(
         ForagingForecastPanel(
             forecast = foragingCell,
             onClose = onCloseForagingCell,
+            region = foragingRegion,
+            followLocalRules = followLocalRules,
+            now = foragingNow,
             credits = foragingCredits,
             snackbars = { if (!ownHost) PanelSnackbars(snackbarHostState) },
         )

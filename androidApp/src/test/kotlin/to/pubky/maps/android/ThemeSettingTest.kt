@@ -13,6 +13,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsOff
+import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.hasScrollAction
 import androidx.compose.ui.test.hasText
@@ -26,7 +28,6 @@ import com.github.takahirom.roborazzi.ExperimentalRoborazziApi
 import com.github.takahirom.roborazzi.captureScreenRoboImage
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -72,6 +73,7 @@ class ThemeSettingTest {
                     onOpenStoredOnline = {},
                     onOpenOpenIn = {},
                     onThemeChange = { choice -> settings = settings.copy(theme = choice) },
+                    onFollowLocalRulesChange = { on -> settings = settings.copy(followLocalRules = on) },
                     onOpenLicences = {},
                     onBack = {},
                 )
@@ -109,16 +111,17 @@ class ThemeSettingTest {
 
     @Test
     @Config(qualifiers = "$PHONE-notnight-mdpi")
-    fun settingsShowNoLocalRulesSwitchWhileNoFeatureHasARule() {
+    fun settingsShowFollowLocalRulesUnderPrivacyWhileKeepingThemeFirst() {
         showSettings()
 
-        // Theme on the phone's first screen, no longer under a Local rules group.
+        // Theme stays on the phone's first screen; Follow local rules lives under Privacy.
         compose.onNodeWithText("Theme").assertIsDisplayed()
         val list = compose.onNode(hasScrollAction())
-        assertThrows(AssertionError::class.java) { list.performScrollToNode(hasText("Follow local rules")) }
-        assertThrows(AssertionError::class.java) { list.performScrollToNode(hasText("Local rules")) }
-        // The scroll went through the whole page.
-        list.performScrollToNode(hasText("Map data"))
+        list.performScrollToNode(hasText("Follow local rules"))
+        compose.onNodeWithText("Follow local rules").assertIsOn()
+        compose.onNodeWithText("Follow local rules").performClick()
+        assertFalse(settings.followLocalRules)
+        compose.onNodeWithText("Follow local rules").assertIsOff()
     }
 
     @Test

@@ -71,9 +71,11 @@ import to.pubky.maps.map.MapLayersUi
 import to.pubky.maps.map.MapScreen
 import to.pubky.maps.map.MapSearch
 import to.pubky.maps.map.OFFLINE_MODE_SUMMARY
+import to.pubky.maps.place.CellRegionLookup
 import to.pubky.maps.place.ForagingCell
 import to.pubky.maps.place.ForagingForecast
 import to.pubky.maps.place.ForagingRating
+import to.pubky.maps.place.ForagingRegion
 import to.pubky.maps.place.ForagingSpecies
 import to.pubky.maps.place.SpeciesForecast
 import to.pubky.maps.search.SearchActions
@@ -81,6 +83,7 @@ import to.pubky.maps.search.SearchMode
 import to.pubky.maps.search.SearchState
 import to.pubky.maps.ui.PubkyMapsTheme
 import to.pubky.maps.ui.SHEET_HANDLE
+import kotlin.time.Instant
 
 /**
  * The map's Layers panel: a Layers button above my location opens a panel at the bottom with the
@@ -107,6 +110,9 @@ class MapLayersTest {
     private val snackbars = SnackbarHostState()
     private var searchState by mutableStateOf(SearchState())
     private var foragingCell by mutableStateOf<ForagingForecast?>(null)
+    private var foragingRegion by mutableStateOf<CellRegionLookup?>(null)
+    private var followLocalRules by mutableStateOf(true)
+    private var foragingNow by mutableStateOf<Instant?>(null)
 
     private fun show(layers: Boolean = true) {
         compose.setContent {
@@ -124,6 +130,9 @@ class MapLayersTest {
                     onOpenSettings = {},
                     snackbarHostState = snackbars,
                     foragingCell = foragingCell,
+                    foragingRegion = foragingRegion,
+                    followLocalRules = followLocalRules,
+                    foragingNow = foragingNow,
                     onCloseForagingCell = { foragingCell = null },
                     search = MapSearch(searchState, recents = emptyList(), userLocation = null, actions = SearchActions()),
                     layers =
@@ -545,12 +554,15 @@ class MapLayersTest {
         closeByTheHandle()
 
         foragingCell = sampleForagingForecast()
+        foragingRegion = CellRegionLookup.Ready(ForagingRegion("CH", "Switzerland", "Zürich"))
+        foragingNow = Instant.parse("2026-09-15T10:00:00Z")
         compose.waitForIdle()
         compose.onNodeWithText("Foraging forecast").assertIsDisplayed()
         compose.onNodeWithText("47.35° N, 8.55° E").assertIsDisplayed()
         compose.onNodeWithText("Good · 72 / 100").assertIsDisplayed()
         compose.onNode(SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading) and hasText("In season")).assertIsDisplayed()
         compose.onNodeWithText("Chanterelle (Cantharellus cibarius)").assertIsDisplayed()
+        compose.onNodeWithText("Canton Zürich, Switzerland · Open today").assertIsDisplayed()
         compose.onNodeWithText("Open-Meteo (CC BY 4.0)").assertIsDisplayed()
         compose.onNodeWithText("open-meteo.com").assertIsDisplayed()
         captureScreenRoboImage("screenshots/foraging-forecast-phone-light.png")
@@ -564,6 +576,8 @@ class MapLayersTest {
     @Config(qualifiers = "+night")
     fun foragingForecastPhoneDark() {
         foragingCell = sampleForagingForecast()
+        foragingRegion = CellRegionLookup.Ready(ForagingRegion("CH", "Switzerland", "Zürich"))
+        foragingNow = Instant.parse("2026-09-15T10:00:00Z")
         show()
         captureScreenRoboImage("screenshots/foraging-forecast-phone-dark.png")
     }
@@ -572,6 +586,8 @@ class MapLayersTest {
     @Config(qualifiers = "w1280dp-h800dp-notnight-mdpi")
     fun foragingForecastTabletLight() {
         foragingCell = sampleForagingForecast()
+        foragingRegion = CellRegionLookup.Ready(ForagingRegion("CH", "Switzerland", "Zürich"))
+        foragingNow = Instant.parse("2026-09-15T10:00:00Z")
         show()
         captureScreenRoboImage("screenshots/foraging-forecast-tablet-light.png")
     }
@@ -580,6 +596,8 @@ class MapLayersTest {
     @Config(qualifiers = "w1280dp-h800dp-night-mdpi")
     fun foragingForecastTabletDark() {
         foragingCell = sampleForagingForecast()
+        foragingRegion = CellRegionLookup.Ready(ForagingRegion("CH", "Switzerland", "Zürich"))
+        foragingNow = Instant.parse("2026-09-15T10:00:00Z")
         show()
         captureScreenRoboImage("screenshots/foraging-forecast-tablet-dark.png")
     }
@@ -588,9 +606,66 @@ class MapLayersTest {
     fun foragingForecastLargeFontKeepsEveryTextWhole() {
         RuntimeEnvironment.setFontScale(2f)
         foragingCell = sampleForagingForecast()
+        foragingRegion = CellRegionLookup.Ready(ForagingRegion("CH", "Switzerland", "Zürich"))
+        foragingNow = Instant.parse("2026-09-15T10:00:00Z")
         show()
         compose.onNodeWithText("Foraging forecast").assertIsDisplayed()
         captureScreenRoboImage("screenshots/foraging-forecast-large-font-phone-light.png")
+    }
+
+    @Test
+    fun foragingForecastShowsClosedDayBannerAndToggle() {
+        foragingCell = sampleForagingForecast()
+        foragingRegion = CellRegionLookup.Ready(ForagingRegion("CH", "Switzerland", "Zürich"))
+        foragingNow = Instant.parse("2026-09-05T10:00:00Z")
+        followLocalRules = true
+        show()
+        compose.onNode(SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading) and hasText("Picking closed today")).assertIsDisplayed()
+        compose.onNodeWithText("Canton Zürich, Switzerland").assertIsDisplayed()
+        compose
+            .onNodeWithText("Closed 1st–10th of each month · Max 1 kg/person/day · No picking in nature reserves.")
+            .assertIsDisplayed()
+        captureScreenRoboImage("screenshots/foraging-forecast-closed-phone-light.png")
+
+        followLocalRules = false
+        compose.waitForIdle()
+        compose
+            .onNode(SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading) and hasText("Local rule (Follow local rules is off)"))
+            .assertIsDisplayed()
+        compose.onNodeWithText("Picking closed today").assertDoesNotExist()
+    }
+
+    @Test
+    @Config(qualifiers = "+night")
+    fun foragingForecastClosedPhoneDark() {
+        foragingCell = sampleForagingForecast()
+        foragingRegion = CellRegionLookup.Ready(ForagingRegion("CH", "Switzerland", "Zürich"))
+        foragingNow = Instant.parse("2026-09-05T10:00:00Z")
+        followLocalRules = true
+        show()
+        captureScreenRoboImage("screenshots/foraging-forecast-closed-phone-dark.png")
+    }
+
+    @Test
+    @Config(qualifiers = "w1280dp-h800dp-notnight-mdpi")
+    fun foragingForecastClosedTabletLight() {
+        foragingCell = sampleForagingForecast()
+        foragingRegion = CellRegionLookup.Ready(ForagingRegion("CH", "Switzerland", "Zürich"))
+        foragingNow = Instant.parse("2026-09-05T10:00:00Z")
+        followLocalRules = true
+        show()
+        captureScreenRoboImage("screenshots/foraging-forecast-closed-tablet-light.png")
+    }
+
+    @Test
+    @Config(qualifiers = "w1280dp-h800dp-night-mdpi")
+    fun foragingForecastClosedTabletDark() {
+        foragingCell = sampleForagingForecast()
+        foragingRegion = CellRegionLookup.Ready(ForagingRegion("CH", "Switzerland", "Zürich"))
+        foragingNow = Instant.parse("2026-09-05T10:00:00Z")
+        followLocalRules = true
+        show()
+        captureScreenRoboImage("screenshots/foraging-forecast-closed-tablet-dark.png")
     }
 
     private fun sampleForagingForecast(): ForagingForecast =

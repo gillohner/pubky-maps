@@ -18,6 +18,7 @@ and a row without an end opens a dialog (its line shows the current choice) or o
 | Map | Open in other apps | Choose which apps the Open in menu lists | [Open in other apps](#open-in-other-apps) |
 | Map | Map data | Opens the map's own **Map data** sheet over Settings, with the credits of every server list and **Report a map error**; Back closes it, and TalkBack reaches only the sheet while it is open | [Map](map.md#controls), [Data sources](../data-sources.md) |
 | Privacy | What is stored online | Choose where Bookmarks, Collections and photo locations go | [Privacy](privacy.md#what-is-stored-online) |
+| Privacy | Follow local rules | Apply local foraging closed days and limits; off shows them as reminders (on by default, a switch) | [Map](map.md#foraging) |
 | Privacy | Clear search history | Delete recent searches (asks first). With none, the row only says so | [Search](search.md#recent-searches) |
 | Privacy | Notes waiting | Map notes not sent yet (shown only while some wait) | [Report a map problem](map-notes.md#notes-waiting-in-settings) |
 | Servers | Server lists | Add, remove, reorder and reset the servers of each service | [Server lists](#server-lists) |
@@ -148,6 +149,7 @@ do not fit on one line), and on a list page the server has the badge under its a
 | Opening a map link | Pinakes | In order |
 | Search | Photon, Pinakes | The next server takes over on an error, a timeout or "too many requests" |
 | Place pages, the map's Pubky places | Pinakes, Nexus, Wikipedia, Wikivoyage | Pinakes and Nexus in order; Wikipedia fetches place introductions and Wikivoyage travel guides for towns, districts, sights and airports in the phone's language (else English) on page open, off in Offline mode |
+| Foraging local rules | Photon | When a foraging cell is tapped online, `/reverse` is asked once per session for that 0.1° cell centre's country and state/canton |
 | Offline areas' place details | Place details and map layers (Overpass) | The same way |
 | The Layers panel's [Wheelchair access](map.md#wheelchair-access) and [Vegan](map.md#vegan) | Place details and map layers (Overpass) | Online, the same way for each cell in view; a server with no map of the cell hands over too; none answering is said in the panel with Try again, and kept regions and areas draw as fallback and in Offline mode without asking |
 | Offline regions | Offline regions | Every server is asked; the newest signed list wins. A region's files are asked for beside each address first (a mirror), then where the list names them |
@@ -222,7 +224,7 @@ tap.
 
 A tap asks first. The dialog lists what goes back, and only what is not at its default: Theme, Zoom buttons, the map's type and layers, Offline mode, Download on Wi-Fi only,
 Keep new regions on the SD card, Open in other apps, What is stored online (naming where each kind
-goes, "Bookmarks to Homeserver, private"), Voice guidance, the server lists you changed ("2 server
+goes, "Bookmarks to Homeserver, private"), Follow local rules, Voice guidance, the server lists you changed ("2 server
 lists"), Typed posts (experimental) and Check for updates automatically (About's Check automatically). It also says what stays:
 your sign-in, Bookmarks, Collections, Tags and Posts, downloaded maps, recent searches and what waits
 to be sent. **Reset** resets, **Cancel** changes nothing. If saving the reset fails, nothing changes
