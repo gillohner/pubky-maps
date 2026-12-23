@@ -8,6 +8,7 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -18,21 +19,28 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.calculateStartPadding
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -48,38 +56,55 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.painter.ColorPainter
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.onLongClick
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.semantics.testTag
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -93,6 +118,7 @@ import to.pubky.maps.config.ServerDefaults
 import to.pubky.maps.links.LinkProvider
 import to.pubky.maps.links.OpenInAction
 import to.pubky.maps.routing.DirectionsUi
+import to.pubky.maps.ui.AppDropdownMenu
 import to.pubky.maps.ui.AppIcons
 import to.pubky.maps.ui.LOADING
 import to.pubky.maps.ui.LabelIcon
@@ -101,18 +127,20 @@ import to.pubky.maps.ui.Motion
 import to.pubky.maps.ui.SkeletonBar
 import to.pubky.maps.ui.SkeletonBlock
 import to.pubky.maps.ui.Space
+import to.pubky.maps.ui.SystemBack
 import to.pubky.maps.ui.TextIcon
 import to.pubky.maps.ui.TouchTarget
 import to.pubky.maps.ui.successColor
-import to.pubky.maps.write.Kept
-import to.pubky.maps.write.KeptBadge
 import to.pubky.maps.write.KeptLine
 import to.pubky.maps.write.OwnList
 import to.pubky.maps.write.OwnPlace
-import to.pubky.maps.write.PublicTagDialog
+import to.pubky.maps.write.inlineTagDone
+import to.pubky.maps.write.inlineTagFeedback
+import to.pubky.maps.write.inlineTagInput
 import to.pubky.maps.write.mergeOwnTags
 import to.pubky.maps.write.ownPostRows
 import to.pubky.maps.write.pendingText
+import to.pubky.maps.write.tagSuggestions
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.Instant
 
@@ -162,16 +190,15 @@ data class PlaceWriteActions(
     val viewer: String?,
     /** Saves the place, or removes it when it is saved. */
     val onToggleSave: () -> Unit,
-    /** Opens the tag page. */
+    /** Called when opening inline tagging; when [signInToTag] is true, asks the user to sign in first. */
     val onTag: () -> Unit,
     /** Tags the place with a label people used, or removes the user's own tag. */
     val onToggleTag: (String) -> Unit,
     val onPost: () -> Unit,
     val onPhoto: () -> Unit,
     val onAddToList: () -> Unit,
-    /** The user was told on this phone that tags are public; until then a one-tap tag asks first. */
-    val publicTagsExplained: Boolean = true,
-    val onPublicTagsExplained: () -> Unit = {},
+    /** Opening inline tagging or tapping a tag needs sign-in first (user is signed out). */
+    val signInToTag: Boolean = false,
     /** Writes wait for the homeserver (no connection, or [busy]). */
     val waiting: Boolean = false,
     val busy: Boolean = false,
@@ -212,7 +239,14 @@ fun PlaceHeader(
     onClose: (() -> Unit)? = null,
     /** The page under the header is out of TalkBack's reach though the sheet is above its lowest stop (a header that scrolls with it). */
     pageHidden: Boolean = false,
+    onOpenTag: (() -> Unit)? = null,
 ) {
+    val headerActions =
+        if (onOpenTag != null && actions.writes != null) {
+            actions.copy(writes = actions.writes.copy(onTag = onOpenTag))
+        } else {
+            actions
+        }
     Column(modifier.padding(start = Space.lg, end = if (onClose != null) Space.xs else Space.lg, bottom = Space.md)) {
         Row(verticalAlignment = Alignment.Top) {
             Text(
@@ -232,7 +266,7 @@ fun PlaceHeader(
             if (onClose != null) IconButton(onClick = onClose) { Icon(AppIcons.Close, contentDescription = "Close") }
         }
         PlaceLine(page, context, Modifier.padding(top = Space.xs, end = if (onClose != null) Space.md else 0.dp))
-        PlaceActionBar(placeActionBar(actions), expanded = expanded, modifier = Modifier.padding(top = Space.md))
+        PlaceActionBar(placeActionBar(headerActions), expanded = expanded, modifier = Modifier.padding(top = Space.md))
     }
 }
 
@@ -404,6 +438,8 @@ fun PlaceSections(
     context: PlacePageContext,
     actions: PlacePageActions,
     modifier: Modifier = Modifier,
+    tagEditing: Boolean? = null,
+    onTagEditingChange: ((Boolean) -> Unit)? = null,
 ) {
     Column(modifier) {
         val writes = actions.writes
@@ -427,14 +463,36 @@ fun PlaceSections(
             }
         val ownLists = writes?.own?.lists.orEmpty()
         val waiting = pendingTags.isNotEmpty() || ownRows.any { it.pending } || ownLists.any { it.pending }
+        var localTagEditing by rememberSaveable(page.place.uri) { mutableStateOf(false) }
+        val editingTag = tagEditing ?: localTagEditing
+        val setEditingTag: (Boolean) -> Unit =
+            onTagEditingChange ?: { localTagEditing = it }
+        // Grey bars say "Loading…" once on the page: the first part that loads says it.
+        var loadingSaid = page.cardLoading
+        val tagsLoading = PlacePart.Social in page.loading && tags.isEmpty()
+        val tagsSay = tagsLoading && !loadingSaid
+        loadingSaid = loadingSaid || tagsLoading
+        if (tagsLoading || tags.isNotEmpty() || writes != null) {
+            Loading(tagsLoading, skeleton = { TagsSkeleton(spoken = tagsSay) }) {
+                InlineTags(
+                    placeUri = page.place.uri,
+                    tags = tags,
+                    people = page.people,
+                    viewer = viewer,
+                    pending = pendingTags,
+                    writes = writes,
+                    suggestions = tagSuggestions(page, tags.filter { it.mine }.map { it.label }.toSet()),
+                    editing = editingTag,
+                    onEditingChange = setEditingTag,
+                )
+            }
+        }
         PlaceIntro(page, context, actions, waiting = waiting)
         val card = page.card
         // What a stop's page is opened for, as Google Maps has it first.
         actions.departures?.let { DeparturesSection(it, card?.name ?: page.place.name, context, actions.onOpenLink) }
         val wikiUrl = page.wikipedia?.url ?: card?.alsoOn?.let { alsoOnWikipediaUrl(it, context.language) }
         val hasAbout = page.wikipedia != null || card?.description != null
-        // Grey bars say "Loading…" once on the page: the first part that loads says it.
-        var loadingSaid = page.cardLoading
         Loading(page.cardLoading, skeleton = { SkeletonBlock(listOf(1f, 0.8f, 0.6f)) }) {
             Column {
                 card?.image?.let { image -> CardImage(image, card.credit("image"), actions) }
@@ -457,15 +515,6 @@ fun PlaceSections(
             }
         }
         val addable = mutableListOf<AddKind>()
-        val tagsLoading = PlacePart.Social in page.loading && tags.isEmpty()
-        val tagsSay = tagsLoading && !loadingSaid
-        loadingSaid = loadingSaid || tagsLoading
-        Loading(tagsLoading, skeleton = { SectionSkeleton(spoken = tagsSay) }) {
-            if (tags.isNotEmpty()) {
-                TagsSection(tags, page.people, viewer, pendingTags, writes)
-            }
-        }
-        if (tags.isEmpty()) addable += AddKind.Tag
         val photos = (ownRows.flatMap { it.images } + page.photos).distinctBy { it.url }
         val posts = ownRows.filter { it.images.isEmpty() || it.content.isNotEmpty() } + page.posts
         val postsLoading = PlacePart.Posts in page.loading && photos.isEmpty() && posts.isEmpty()
@@ -595,14 +644,13 @@ private fun SectionSkeleton(spoken: Boolean) {
 internal enum class AddKind(
     val label: String,
 ) {
-    Tag("Tag"),
     Photo("Photo"),
     Post("Post"),
     Collection("Collection"),
 }
 
 /**
- * One row in place of the empty Tags, Photos, Posts and Collections sections: "Add" and a button for
+ * One row in place of the empty Photos, Posts and Collections sections: "Add" and a button for
  * each, as Google Maps' "Add photos" and "Write a review" sit together under a place with none.
  */
 @OptIn(ExperimentalLayoutApi::class)
@@ -618,7 +666,6 @@ private fun AddRow(
             kinds.forEach { kind ->
                 val (icon, onClick) =
                     when (kind) {
-                        AddKind.Tag -> AppIcons.Tag to writes.onTag
                         AddKind.Photo -> AppIcons.AddPhoto to writes.onPhoto
                         AddKind.Post -> AppIcons.Post to writes.onPost
                         AddKind.Collection -> AppIcons.AddToList to writes.onAddToList
@@ -704,10 +751,10 @@ private val SectionTitleStart = 16.dp
 /** Where a [SectionAction]'s icon starts inside it: its text button's padding. */
 internal val SectionActionInset = ButtonDefaults.TextButtonContentPadding.calculateStartPadding(LayoutDirection.Ltr)
 
-/** Where a tag pill's or "Add tag"'s leading icon starts: Material's chip with a leading icon, as the Tag page's chips. */
+/** Where a tag pill's or `+ Tag`'s leading icon starts: Material's chip with a leading icon. */
 private val ChipIconStart = 8.dp
 
-/** The gap between a tag pill's or "Add tag"'s leading icon and its words, as Material's chips. */
+/** The gap between a tag pill's or `+ Tag`'s leading icon and its words, as Material's chips. */
 private val ChipIconGap = 8.dp
 
 /** A section's add button beside its title ("Write a post", "Add to collection"). */
@@ -1146,7 +1193,12 @@ private fun Avatar(
     ) {
         val initial = person?.name?.firstOrNull { it.isLetter() }
         if (initial != null) {
-            Text(initial.uppercase(), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSecondaryContainer)
+            Text(
+                initial.uppercase(),
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                modifier = Modifier.clearAndSetSemantics {},
+            )
         } else {
             Icon(
                 AppIcons.AccountCircle,
@@ -1162,179 +1214,425 @@ private fun Avatar(
     }
 }
 
-/** Pubky tags with their counts, the user's own marked; who tagged, friends first. */
+/** Grey chip placeholders while the place's tags load. */
+@Composable
+private fun TagsSkeleton(spoken: Boolean) {
+    Row(
+        Modifier
+            .padding(horizontal = Space.lg, vertical = Space.xs)
+            .clearAndSetSemantics { if (spoken) contentDescription = LOADING },
+        horizontalArrangement = Arrangement.spacedBy(Space.sm),
+    ) {
+        SkeletonBar(Modifier.width(72.dp), height = 32.dp)
+        SkeletonBar(Modifier.width(88.dp), height = 32.dp)
+    }
+}
+
+/**
+ * Inline Pubky tags right under the place page's action buttons: chips with counts (the user's own
+ * filled), one-tap add/remove with Undo in a snackbar, and a final `+ Tag` chip that turns into a
+ * text field in place with suggestion chips below while focused.
+ */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun TagsSection(
+private fun InlineTags(
+    placeUri: String,
     tags: List<PlaceTag>,
     people: Map<String, PlacePerson>,
     viewer: String?,
     pending: Set<String>,
     writes: PlaceWriteActions?,
+    suggestions: List<String>,
+    editing: Boolean,
+    onEditingChange: (Boolean) -> Unit,
 ) {
-    // A one-tap tag on a label the user has not used asks once per phone whether they know it is public.
-    var asking by remember { mutableStateOf<String?>(null) }
-    asking?.let { label ->
-        if (writes != null) {
-            PublicTagDialog(
-                label = label,
-                onConfirm = {
-                    asking = null
-                    writes.onPublicTagsExplained()
-                    writes.onToggleTag(label)
-                },
-                onDismiss = { asking = null },
-            )
+    var text by rememberSaveable(placeUri) { mutableStateOf("") }
+    // True while the inline field or one of its suggestion chips holds focus.
+    var hasFocus by remember { mutableStateOf(false) }
+    val focusRequester = remember { FocusRequester() }
+    val bringIntoViewRequester = remember { BringIntoViewRequester() }
+    var columnCoords by remember { mutableStateOf<LayoutCoordinates?>(null) }
+    var fieldCoords by remember { mutableStateOf<LayoutCoordinates?>(null) }
+    var columnSize by remember { mutableStateOf(IntSize.Zero) }
+    val imeBottomPx = WindowInsets.ime.getBottom(LocalDensity.current)
+    val active = editing && writes != null && !writes.signInToTag
+    LaunchedEffect(placeUri, active) {
+        if (!active) {
+            text = ""
+            hasFocus = false
+            fieldCoords = null
+        } else {
+            focusRequester.requestFocus()
         }
     }
-    Column {
-        // Tags are the one write a single tap sends: the section says they are public.
-        SectionTitle("Tags on Pubky", action = writes?.let { { KeptBadge(Kept.Public) } })
+    SystemBack(enabled = active) { onEditingChange(false) }
+    val mineLabels = remember(tags) { tags.filter { it.mine }.mapTo(HashSet()) { it.label } }
+    val feedback = if (active) inlineTagFeedback(text) else null
+    val submit: (String) -> Unit = { label ->
+        if (label !in mineLabels) writes?.onToggleTag?.invoke(label)
+    }
+    // Keep the open field, its count/error line and suggestion chips scrolled above the keyboard.
+    LaunchedEffect(active, hasFocus, feedback?.text, suggestions, columnSize, imeBottomPx) {
+        if (!active) return@LaunchedEffect
+        repeat(2) { withFrameNanos {} }
+        val col = columnCoords?.takeIf { it.isAttached } ?: return@LaunchedEffect
+        val field = fieldCoords?.takeIf { it.isAttached }
+        val top = field?.let { col.localPositionOf(it, Offset.Zero).y }?.coerceAtLeast(0f) ?: 0f
+        val bottom = columnSize.height.toFloat().coerceAtLeast(top + 1f)
+        val width = columnSize.width.toFloat().coerceAtLeast(1f)
+        bringIntoViewRequester.bringIntoView(Rect(0f, top, width, bottom))
+    }
+    Column(
+        Modifier
+            .padding(bottom = Space.xs)
+            .bringIntoViewRequester(bringIntoViewRequester)
+            .onGloballyPositioned {
+                columnCoords = it
+                columnSize = it.size
+            }.onFocusChanged { hasFocus = it.hasFocus },
+    ) {
         FlowRow(
             modifier = Modifier.padding(horizontal = Space.lg),
             horizontalArrangement = Arrangement.spacedBy(Space.sm),
         ) {
             tags.forEach { tag ->
-                // 48 dp tall like a touch target: s2c makes the chips toggle the user's own tag.
-                // With writes, a tap adds the same label (one-tap tag) or removes the user's own.
-                val toggle =
-                    writes?.let { w ->
-                        {
-                            if (!tag.mine && !w.publicTagsExplained) asking = tag.label else w.onToggleTag(tag.label)
-                        }
-                    }
-                Box(
-                    Modifier
-                        .heightIn(min = TouchTarget)
-                        .then(
-                            if (toggle != null) {
-                                Modifier.clickable(
-                                    onClickLabel = if (tag.mine) "Remove your tag" else "Tag it ${tag.label} too",
-                                    role = Role.Button,
-                                    onClick = toggle,
-                                )
+                TagChip(
+                    tag = tag,
+                    people = people,
+                    viewer = viewer,
+                    pending = tag.label in pending,
+                    writes = writes,
+                )
+            }
+            if (writes != null) {
+                if (active) {
+                    InlineTagField(
+                        text = text,
+                        isError = feedback?.isError == true,
+                        focusRequester = focusRequester,
+                        modifier = Modifier.onGloballyPositioned { fieldCoords = it },
+                        onValueChange = { updated ->
+                            val result = inlineTagInput(text, updated, mineLabels)
+                            text = result.text
+                            result.submit?.let(submit)
+                        },
+                        onDone = {
+                            val result = inlineTagDone(text, mineLabels)
+                            text = result.text
+                            result.submit?.let(submit)
+                            if (result.close) onEditingChange(false)
+                        },
+                        onClose = {
+                            if (text.isNotEmpty()) {
+                                text = ""
+                                focusRequester.requestFocus()
                             } else {
-                                Modifier
-                            },
-                        ),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    val colors = MaterialTheme.colorScheme
-                    Surface(
-                        shape = MaterialTheme.shapes.small,
-                        color = if (tag.mine) colors.primaryContainer else colors.surfaceContainerHigh,
-                        contentColor = if (tag.mine) colors.onPrimaryContainer else colors.onSurface,
-                    ) {
-                        val waiting = tag.label in pending
-                        Row(
-                            Modifier
-                                .heightIn(min = 36.dp)
-                                .padding(start = if (waiting) ChipIconStart else 12.dp, end = 12.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            if (waiting) {
-                                LabelIcon(
-                                    AppIcons.Schedule,
-                                    contentDescription = pendingText(writes?.waiting == true, writes?.busy == true),
-                                )
-                                Spacer(Modifier.width(ChipIconGap))
+                                onEditingChange(false)
                             }
-                            Text(tag.label, style = MaterialTheme.typography.labelLarge)
-                            Spacer(Modifier.width(6.dp))
-                            Text(tag.count.toString(), style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
-                        }
-                    }
+                        },
+                    )
+                } else {
+                    AddTagChip(
+                        onClick = {
+                            writes.onTag()
+                            if (!writes.signInToTag) onEditingChange(true)
+                        },
+                    )
                 }
             }
         }
-        if (writes != null) {
-            Box(Modifier.heightIn(min = TouchTarget).padding(start = Space.lg), contentAlignment = Alignment.CenterStart) {
-                Surface(
-                    shape = MaterialTheme.shapes.small,
-                    color = MapSurfaces.sheet,
-                    contentColor = MaterialTheme.colorScheme.primary,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
-                    modifier = Modifier.clip(MaterialTheme.shapes.small).clickable(role = Role.Button, onClick = writes.onTag),
-                ) {
-                    Row(
-                        Modifier.heightIn(min = 36.dp).padding(start = ChipIconStart, end = Space.md),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        LabelIcon(AppIcons.Add)
-                        Spacer(Modifier.width(ChipIconGap))
-                        Text("Add tag", style = MaterialTheme.typography.labelLarge)
-                    }
-                }
-            }
-        }
-        val line = taggersLine(tags, people, viewer)
-        if (line != null) {
-            Row(Modifier.padding(start = Space.lg, end = Space.lg, top = Space.sm), verticalAlignment = Alignment.CenterVertically) {
-                line.shown.forEach { id ->
-                    Avatar(people[id])
-                    Spacer(Modifier.width(Space.xs))
-                }
-                Spacer(Modifier.width(Space.xs))
-                Text(line.text, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-        }
-        val mine = tags.filter { it.mine }
-        if (mine.isNotEmpty()) {
-            SmallText(
-                "You tagged it ${mine.joinToString(", ") { it.label }}.",
-                Modifier.padding(start = Space.lg, end = Space.lg, top = Space.sm),
+        if (feedback != null) {
+            Text(
+                text = feedback.text,
+                style = MaterialTheme.typography.bodySmall,
+                color = if (feedback.isError) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier =
+                    Modifier
+                        .padding(horizontal = Space.lg, vertical = Space.xs)
+                        .semantics { liveRegion = LiveRegionMode.Polite },
             )
+        }
+        if (active && hasFocus && suggestions.isNotEmpty()) {
+            FlowRow(
+                modifier = Modifier.padding(horizontal = Space.lg),
+                horizontalArrangement = Arrangement.spacedBy(Space.sm),
+            ) {
+                suggestions.forEach { suggestion ->
+                    SuggestionTagChip(
+                        label = suggestion,
+                        onClick = {
+                            submit(suggestion)
+                            focusRequester.requestFocus()
+                        },
+                    )
+                }
+            }
         }
     }
 }
 
-/** The people shown with avatars and the line beside them; one count for both. */
-internal data class TaggersLine(
-    val shown: List<String>,
-    val text: String,
-)
+private const val SEE_WHO_TAGGED = "See who tagged"
 
-/**
- * "Tagged by Anna, Ben and 3 others": the first two people (the ones the user follows first) are
- * named and shown; the others are the distinct people over all labels, a person who used several
- * labels counted once, and the people Nexus counts on a label but does not list (it lists five per
- * label): when those could be people already counted, the line says "at least" the sure number. The user is said apart ("You tagged it …") and counted nowhere. Null when nobody but the
- * user tagged.
- */
-internal fun taggersLine(
-    tags: List<PlaceTag>,
+@Composable
+private fun TagChip(
+    tag: PlaceTag,
     people: Map<String, PlacePerson>,
     viewer: String?,
-): TaggersLine? {
-    val listed =
-        tags
-            .flatMap { it.taggers }
-            .distinct()
-            .filter { it != viewer }
-            .sortedByDescending { people[it]?.followed == true }
-    if (listed.isEmpty()) return null
-    val named = listed.take(2)
-    // Unlisted people per label; the user is one of them on a label they used but Nexus did not list them for.
-    val unlisted =
-        tags.map { tag ->
-            val hidden = (tag.count - tag.taggers.size).coerceAtLeast(0)
-            if (tag.mine && viewer !in tag.taggers) (hidden - 1).coerceAtLeast(0) else hidden
-        }
-    // At most every unlisted person is someone new; at least the largest label is (its people are
-    // distinct). Nexus does not say who the unlisted are, so a range is said as "at least".
-    val most = listed.size + unlisted.sum()
-    val least = maxOf(listed.size, tags.maxOf { tag -> tag.count - if (tag.mine) 1 else 0 })
-    val others = least - named.size
-    val atLeast = if (least < most) "at least " else ""
-    val names = named.map { personName(it, people[it]) }
-    val text =
-        "Tagged by " +
-            when {
-                others == 0 && names.size == 1 -> names[0]
-                others == 0 -> "${names[0]} and ${names[1]}"
-                else -> "${names.joinToString(", ")} and $atLeast$others ${if (others == 1) "other" else "others"}"
+    pending: Boolean,
+    writes: PlaceWriteActions?,
+) {
+    val toggle = writes?.let { w -> { w.onToggleTag(tag.label) } }
+    val taggers = remember(tag, people, viewer) { tagChipPeople(tag, people, viewer) }
+    var menuOpen by remember { mutableStateOf(false) }
+    val openTaggers: (() -> Unit)? = taggers?.let { { menuOpen = true } }
+    val haptics = LocalHapticFeedback.current
+    val gestureModifier =
+        when {
+            toggle != null -> {
+                Modifier
+                    .combinedClickable(
+                        onClickLabel = if (tag.mine) "Remove your tag" else "Tag it ${tag.label} too",
+                        role = Role.Button,
+                        onLongClickLabel = openTaggers?.let { SEE_WHO_TAGGED },
+                        onLongClick = openTaggers,
+                        onClick = toggle,
+                    ).semantics {
+                        if (openTaggers != null) {
+                            customActions =
+                                listOf(
+                                    CustomAccessibilityAction(SEE_WHO_TAGGED) {
+                                        openTaggers()
+                                        true
+                                    },
+                                )
+                        }
+                    }
             }
-    return TaggersLine(named, text)
+
+            openTaggers != null -> {
+                Modifier
+                    .pointerInput(tag.label, taggers) {
+                        detectTapGestures(
+                            onLongPress = {
+                                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                openTaggers()
+                            },
+                        )
+                    }.semantics(mergeDescendants = true) {
+                        onLongClick(SEE_WHO_TAGGED) {
+                            openTaggers()
+                            true
+                        }
+                        customActions =
+                            listOf(
+                                CustomAccessibilityAction(SEE_WHO_TAGGED) {
+                                    openTaggers()
+                                    true
+                                },
+                            )
+                    }
+            }
+
+            else -> {
+                Modifier
+            }
+        }
+    Box(
+        Modifier
+            .widthIn(min = TouchTarget)
+            .heightIn(min = TouchTarget)
+            .then(gestureModifier),
+        contentAlignment = Alignment.Center,
+    ) {
+        val colors = MaterialTheme.colorScheme
+        Surface(
+            shape = MaterialTheme.shapes.small,
+            color = if (tag.mine) colors.primaryContainer else colors.surfaceContainerHigh,
+            contentColor = if (tag.mine) colors.onPrimaryContainer else colors.onSurface,
+        ) {
+            Row(
+                Modifier
+                    .heightIn(min = 36.dp)
+                    .padding(start = if (pending) ChipIconStart else 12.dp, end = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                if (pending) {
+                    LabelIcon(
+                        AppIcons.Schedule,
+                        contentDescription = pendingText(writes?.waiting == true, writes?.busy == true),
+                    )
+                    Spacer(Modifier.width(ChipIconGap))
+                }
+                Text(tag.label, style = MaterialTheme.typography.labelLarge)
+                Spacer(Modifier.width(6.dp))
+                Text(tag.count.toString(), style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
+            }
+        }
+        if (taggers != null) {
+            AppDropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                Column(
+                    Modifier.padding(horizontal = Space.md, vertical = Space.xs),
+                    verticalArrangement = Arrangement.spacedBy(Space.sm),
+                ) {
+                    if (taggers.includeViewer) {
+                        TaggerRow(viewer?.let { people[it] }, "You")
+                    }
+                    taggers.others.forEach { id ->
+                        TaggerRow(people[id], personName(id, people[id]))
+                    }
+                    if (taggers.unlisted > 0) {
+                        val word = if (taggers.unlisted == 1) "other" else "others"
+                        SmallText("and ${taggers.unlisted} $word")
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun TaggerRow(
+    person: PlacePerson?,
+    name: String,
+) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Avatar(person, size = 24)
+        Spacer(Modifier.width(Space.sm))
+        Text(name, style = MaterialTheme.typography.bodyMedium)
+    }
+}
+
+/** Test tag on `+ Tag`'s visible word (`Text("Tag")`), whose semantics are cleared so TalkBack reads only `"Add tag"`. */
+const val ADD_TAG_WORD = "add_tag_word"
+
+@Composable
+private fun AddTagChip(onClick: () -> Unit) {
+    Box(
+        Modifier
+            .widthIn(min = TouchTarget)
+            .heightIn(min = TouchTarget)
+            .clickable(role = Role.Button, onClick = onClick)
+            .semantics { contentDescription = "Add tag" },
+        contentAlignment = Alignment.Center,
+    ) {
+        Surface(
+            shape = MaterialTheme.shapes.small,
+            color = MapSurfaces.sheet,
+            contentColor = MaterialTheme.colorScheme.primary,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+        ) {
+            Row(
+                Modifier.heightIn(min = 36.dp).padding(start = ChipIconStart, end = Space.md),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                LabelIcon(AppIcons.Add)
+                Spacer(Modifier.width(ChipIconGap))
+                Text(
+                    "Tag",
+                    style = MaterialTheme.typography.labelLarge,
+                    modifier = Modifier.clearAndSetSemantics { testTag = ADD_TAG_WORD },
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun InlineTagField(
+    text: String,
+    isError: Boolean,
+    focusRequester: FocusRequester,
+    modifier: Modifier = Modifier,
+    onValueChange: (String) -> Unit,
+    onDone: () -> Unit,
+    onClose: () -> Unit,
+) {
+    val colors = MaterialTheme.colorScheme
+    Box(modifier.heightIn(min = TouchTarget), contentAlignment = Alignment.CenterStart) {
+        Surface(
+            shape = MaterialTheme.shapes.small,
+            color = colors.surface,
+            border = BorderStroke(1.5.dp, if (isError) colors.error else colors.primary),
+        ) {
+            Row(
+                Modifier.heightIn(min = 36.dp).padding(start = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                BasicTextField(
+                    value = text,
+                    onValueChange = onValueChange,
+                    singleLine = true,
+                    textStyle = MaterialTheme.typography.labelLarge.copy(color = colors.onSurface),
+                    cursorBrush = SolidColor(colors.primary),
+                    keyboardOptions =
+                        KeyboardOptions(
+                            capitalization = KeyboardCapitalization.None,
+                            imeAction = ImeAction.Done,
+                        ),
+                    keyboardActions = KeyboardActions(onDone = { onDone() }),
+                    modifier =
+                        Modifier
+                            .widthIn(min = 84.dp)
+                            .weight(1f, fill = false)
+                            .focusRequester(focusRequester)
+                            .semantics { contentDescription = "Add tag" },
+                    decorationBox = { innerTextField ->
+                        Box(
+                            Modifier.heightIn(min = TouchTarget),
+                            contentAlignment = Alignment.CenterStart,
+                        ) {
+                            if (text.isEmpty()) {
+                                Text(
+                                    "Add tag",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = colors.onSurfaceVariant,
+                                    maxLines = 1,
+                                    modifier = Modifier.clearAndSetSemantics {},
+                                )
+                            }
+                            innerTextField()
+                        }
+                    },
+                )
+                IconButton(onClick = onClose) {
+                    Icon(
+                        AppIcons.Close,
+                        contentDescription = if (text.isEmpty()) "Close tag input" else "Clear tag",
+                        tint = colors.onSurfaceVariant,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SuggestionTagChip(
+    label: String,
+    onClick: () -> Unit,
+) {
+    val colors = MaterialTheme.colorScheme
+    Box(
+        Modifier
+            .widthIn(min = TouchTarget)
+            .heightIn(min = TouchTarget)
+            .clickable(onClickLabel = "Tag it $label", role = Role.Button, onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        Surface(
+            shape = MaterialTheme.shapes.small,
+            color = MapSurfaces.sheet,
+            contentColor = colors.onSurface,
+            border = BorderStroke(1.dp, colors.outlineVariant),
+        ) {
+            Row(
+                Modifier.heightIn(min = 36.dp).padding(horizontal = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(label, style = MaterialTheme.typography.labelLarge)
+            }
+        }
+    }
 }
 
 @Composable

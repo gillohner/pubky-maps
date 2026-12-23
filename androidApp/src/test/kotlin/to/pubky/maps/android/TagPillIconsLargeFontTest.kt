@@ -7,6 +7,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
@@ -25,6 +26,7 @@ import org.robolectric.annotation.GraphicsMode
 import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.links.OsmId
 import to.pubky.maps.links.OsmType
+import to.pubky.maps.place.ADD_TAG_WORD
 import to.pubky.maps.place.PlacePageActions
 import to.pubky.maps.place.PlacePageContext
 import to.pubky.maps.place.PlacePageState
@@ -38,10 +40,10 @@ import to.pubky.maps.write.OwnPlace
 import to.pubky.maps.write.OwnTag
 
 /**
- * The place page's Tags section sizes its pill icons as every labelled button's and chip's
- * (`LabelIcon`, 18 sp): "Add tag"'s plus and a waiting tag's clock are Material's 18 dp at the normal
- * font and 30 dp at 200 %, as the same tag's clock on the Tag page, 8 dp in from the pill's start
- * with an 8 dp gap to the words, as Material's chips with a leading icon.
+ * The place page's inline tags size their pill icons as every labelled button's and chip's
+ * (`LabelIcon`, 18 sp): `+ Tag`'s plus and a waiting tag's clock are Material's 18 dp at the normal
+ * font and 30 dp at 200 %, 8 dp in from the pill's start with an 8 dp gap to the words, as
+ * Material's chips with a leading icon.
  */
 @RunWith(RobolectricTestRunner::class)
 // Real text layout, as the other large-font tests measure it.
@@ -115,12 +117,12 @@ class TagPillIconsLargeFontTest {
             .let { it.right - it.left }
 
     /**
-     * "Add tag"'s plus has no node of its own: it is the room before the words, less the pill's
+     * `+ Tag`'s plus has no node of its own: it is the room before the words, less the pill's
      * 8 dp start and the 8 dp gap.
      */
     private fun addTagIcon(): Dp {
-        val pill = compose.onNodeWithText("Add tag").getUnclippedBoundsInRoot()
-        val words = compose.onNodeWithText("Add tag", useUnmergedTree = true).getUnclippedBoundsInRoot()
+        val pill = compose.onNodeWithContentDescription("Add tag").getUnclippedBoundsInRoot()
+        val words = compose.onNodeWithTag(ADD_TAG_WORD, useUnmergedTree = true).getUnclippedBoundsInRoot()
         return words.left - pill.left - 8.dp - 8.dp
     }
 

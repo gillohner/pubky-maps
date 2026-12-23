@@ -107,11 +107,17 @@ With Android's animations removed the sheet stands at each stop on the frame aft
    ("Löwenstrasse 64", "Hallenstadion") stands where an address goes, and its organiser, when its
    card names one ("Organised by Bitcoin Switzerland"), stands under Details and opens its web page
    when the card gives one.
-2. The actions (see below), then the address (else its district and town, and for a link the app
-   it came from; a long press copies the address), the offline note, and "Directions to other
-   places start here." while the place is the chosen start.
-3. At a public transport stop, its next [departures](departures.md).
-4. The Pinakes card's photo and **About** introduction, with their credits:
+2. The actions (see below), then inline Pubky Tags (chips with counts, your own filled, long-press
+   for who used a tag; a final **+ Tag** chip that turns into a text field in place with suggestion
+   chips below while focused, scrolled into view above the keyboard, or asks you to sign in first
+   when signed out). Tags include those on the same place's other links
+   that someone on Pubky referenced and that Pinakes groups with it (such as its OpenStreetMap
+   element or its Wikidata item), under up to five ways people wrote each of those links.
+3. The address (else its district and town, and for a link the app it came from; a long press copies
+   the address), the offline note, and "Directions to other places start here." while the place is
+   the chosen start.
+4. At a public transport stop, its next [departures](departures.md).
+5. The Pinakes card's photo and **About** introduction, with their credits:
    - Where the place has an explicit Wikipedia or Wikidata link (from the Pinakes card's "Also on",
      its card's OpenStreetMap `wikipedia` or `wikidata` tag, or kept OpenStreetMap details once
      stored), **About** fetches the full introduction from Wikipedia's `w/api.php` extracts API in
@@ -131,7 +137,7 @@ With Android's animations removed the sheet stands at each stop on the frame aft
      map link), has no card, and the page shows no offline note: Pinakes did answer. Such a place is
      read again the next time its page opens; a card kept from an earlier visit stays on the page
      while it is.
-5. OpenStreetMap details: opening hours with open or closed now, phone, website, wheelchair access,
+6. OpenStreetMap details: opening hours with open or closed now, phone, website, wheelchair access,
    cuisine, vegan options. They come from the card's facts when Pinakes serves them, or, when the
    card brings none, from those a downloaded region or a custom area
    [keeps on the phone](offline.md#place-details-without-a-connection), together with any missing
@@ -142,10 +148,6 @@ With Android's animations removed the sheet stands at each stop on the frame aft
    European Time: Switzerland, Germany, Austria, Italy, France, most of Spain, the Benelux, Czechia,
    western Poland and Hungary, Slovenia and Croatia. Elsewhere, including Denmark, Sweden, Galicia,
    eastern Poland and Belgrade, it uses the phone's zone.
-6. Pubky Tags with their counts and who tagged. People you follow come first, and your own Tags are
-   marked. They include the Tags on the same place's other links that someone on Pubky referenced
-   and that Pinakes groups with it (such as its OpenStreetMap element or its Wikidata item), under
-   up to five ways people wrote each of those links.
 7. Photos and Posts about the place from Nexus, newest first.
 8. The public collections that hold it, each with how many places it holds. Other apps' objects in
    a collection, such as pubky.app posts, are not counted, and no count is shown when none of its
@@ -155,21 +157,22 @@ With Android's animations removed the sheet stands at each stop on the frame aft
 11. **Report a map problem**, at the end.
 
 Each part loads on its own. While it loads, static grey bars of its shape stand in its place (the
-card's photo, text and details; the Tags; the Photos and Posts; the Collections), and they
+card's photo, text and details; the Tags row; the Photos and Posts; the Collections), and they
 cross-fade to it when it comes; a part that comes with nothing leaves. Section titles are
 `titleMedium`, without dividers.
 
-Signed in, the Tags, Photos, Posts and Collections that have nothing give way to one **Add** row
-once every part has answered: a button for each (Tag, Photo, Post, Collection). What waits to be
+Signed in, the Photos, Posts and Collections that have nothing give way to one **Add** row
+once every part has answered: a button for each (Photo, Post, Collection). What waits to be
 sent (a Tag, a Post, a collection) has a clock; one line under the actions says what the clock
 means ("Waiting for a connection"), and TalkBack reads the clock as "Not sent yet".
 
 With TalkBack, a tap on the opening hours says "Show the week" or "Hide the week" and the row says
 "Expanded" or "Collapsed". The phone, website, email and event organiser rows say "Call",
-"Open the website", "Write an email" and "Open the organiser's page". When signed in, the Tag pills,
-"Add tag" and "Add photo" are buttons; a sent photo is a button that says "Open the photo", and
-"More posts" is a button. A credit line says "Open the licence", or "Open the source" when it has
-no licence page.
+"Open the website", "Write an email" and "Open the organiser's page". The Tag pills,
+the **+ Tag** chip ("Add tag"), suggestion chips and "Add photo" (when signed in) are buttons; a
+Tag pill also offers "See who tagged" when people are known for it; a sent photo is a
+button that says "Open the photo", and "More posts" is a button. A credit line says "Open the
+licence", or "Open the source" when it has no licence page.
 
 ### Actions
 

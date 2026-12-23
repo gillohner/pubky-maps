@@ -30,10 +30,12 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.exclude
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
@@ -676,6 +678,7 @@ fun MapScreen(
                             // The sheet at the bottom of a phone: the results, a place or a track. One takes the
                             // other's place with a cross-fade, and a picked result's row grows into the place's header.
                             val insets = WindowInsets.safeDrawing.asPaddingValues()
+                            val barInsets = WindowInsets.safeDrawing.exclude(WindowInsets.ime).asPaddingValues()
                             // A sheet's top stop is under the bar; a place's under the route panel while that has the bar's place.
                             val underSafeTop = insets.calculateTopPadding() + MapControlMargin
                             AnimatedContent(
@@ -712,7 +715,7 @@ fun MapScreen(
                                                     frame =
                                                         SheetFrame(
                                                             topSpace = underSafeTop + SearchBarHeight + Space.sm,
-                                                            bottomInset = insets.calculateBottomPadding(),
+                                                            bottomInset = barInsets.calculateBottomPadding(),
                                                             sheetModifier = if (staying) reportsSheetTop else Modifier,
                                                             above = { riding(!mapDataOpen) },
                                                             ride = ride,
@@ -740,7 +743,7 @@ fun MapScreen(
                                             (page.takeIf { staying } ?: kept.page)?.sheet?.invoke(
                                                 SheetFrame(
                                                     topSpace = underSafeTop + barHeight + Space.sm,
-                                                    bottomInset = insets.calculateBottomPadding(),
+                                                    bottomInset = barInsets.calculateBottomPadding(),
                                                     sheetModifier = (if (staying) reportsSheetTop else Modifier).then(underStartSearch),
                                                     above = { Box(underStartSearch) { riding(false) } },
                                                     ride = ride,

@@ -815,6 +815,16 @@ class WriteControllerTest {
             assertNull(writer.signInFirst.value)
             assertNull(writer.takeSignInFirst())
 
+            writer.signInFirst(target, WriteIntent.Tag, tagLabel = "coffee")
+            assertEquals(SignInFirst(target, WriteIntent.Tag, tagLabel = "coffee"), writer.takeSignInFirst())
+
+            writer.requestInlineTag(target.uri)
+            assertEquals(target.uri, writer.inlineTagRequested.value)
+            writer.clearInlineTagRequest("https://www.openstreetmap.org/node/999")
+            assertEquals(target.uri, writer.inlineTagRequested.value)
+            writer.clearInlineTagRequest(target.uri)
+            assertNull(writer.inlineTagRequested.value)
+
             // A write that slips through while signed out goes nowhere.
             writer.tag(target, "coffee")
             runCurrent()
@@ -1840,21 +1850,6 @@ class WriteControllerTest {
             writer.leftSignIn()
 
             assertEquals(SignInFirst(target, WriteIntent.Tag), writer.takeSignInFirst())
-        }
-
-    @Test
-    fun theUserIsToldOnceOnThisPhoneThatTagsArePublic() =
-        runTest {
-            signedIn()
-            val first = controller()
-            assertFalse(first.publicTagsExplained.value)
-
-            first.markPublicTagsExplained()
-            runCurrent()
-
-            assertTrue(first.publicTagsExplained.value)
-            assertEquals(setOf(PUBLIC_TAGS_EXPLAINED), phone.flags)
-            assertTrue(controller().publicTagsExplained.value, "kept on the phone for the next start")
         }
 
     @Test

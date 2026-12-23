@@ -107,13 +107,12 @@ You must be signed in. A write that needs the homeserver opens the sign-in first
 after it.
 
 - The page's action row has **Bookmark**, **Tag**, **Post** and **Add to collection**.
-- Its sections have **Add tag**, **Add photo**, **Write a post** and **Add to collection**.
+- Tags sit inline right under the action row (`+ Tag` to type one); the other sections have **Add photo**, **Write a post** and **Add to collection**.
 - Every object is built by the core's spec builders.
-- Public writes show a Public badge first.
-- The Post, photo and Collection fields show how many characters they hold ("16 / 2000"). Past the
-  limit the field turns red and the page's button (**Post**, **Create collection with this place**)
-  turns off. The limits: a Post and a photo's caption 2000 characters, a photo's description 1000, a
-  Collection's title 100 and its description 500. The Tag field counts too, see [Tags](#tags).
+- The Post, photo and Collection pages show a Public badge first, and how many characters their
+  fields hold ("16 / 2000"). Past the limit the field turns red and the page's button (**Post**,
+  **Create collection with this place**) turns off. The limits: a Post and a photo's caption 2000
+  characters, a photo's description 1000, a Collection's title 100 and its description 500.
 - A count never splits over two lines: at a large font the note wraps before "16 / 2000", not
   inside it.
 - On a screen wider than 640 dp (a tablet, a phone in landscape) a write page is a 640 dp column in
@@ -121,19 +120,25 @@ after it.
 
 ### Tags
 
-Tags go on the link you had: the OpenStreetMap element when picked on the map, or a pasted Google or
-Apple link as pasted.
+Tags go directly on the place page in a row right under the action buttons, on the link you had
+(the OpenStreetMap element when picked on the map, or a pasted Google or Apple link as pasted).
 
-- One tap on a label people used, or on a suggestion, tags the place. Suggestions are the place's
-  top Tags, its OpenStreetMap category and cuisine, folded to ASCII by the spec's label rules.
-- A tap on your own Tag removes it.
-- A typed label loses the whitespace around it; whitespace inside, also a no-break or a Japanese
-  full-width space, becomes `-` (`ラーメン　屋` is tagged `ラーメン-屋`), as the spec forbids whitespace
-  in a label. Its 1 to 20 characters are counted in code points, as the spec counts them.
-- Under the field, the page counts the characters of the Tag the typing makes ("10 / 20" for
-  `Café crème`, tagged as `cafe-creme`), as the Post, photo and Collection fields count theirs. Past
-  20, or with nothing left of the Tag (`:,`), the line turns red, says why, and **Add** turns off.
-  **Add** is off too for a Tag you already gave the place.
+- One tap on any Tag chip adds it without a confirmation dialog, and a second tap on your own
+  filled chip removes it; each change shows an Undo snackbar ("Tagged “cafe”. Tags are public.").
+  A long press on a Tag chip (or its TalkBack action) shows who used that tag.
+- Tapping **+ Tag** (or **Tag** under More) turns the last chip into an inline text field in place,
+  expanding the phone sheet to full height above the keyboard, with up to 6 suggestion chips under
+  it while focused. Suggestions are the place's top Tags, its OpenStreetMap category and cuisine,
+  folded to ASCII by the spec's label rules.
+- Pressing Done, comma or space adds the tag and keeps the field open and focused; pressing Done on
+  an empty field, tapping its close button when empty, or pressing Back closes the field.
+- The label is normalised silently: whitespace around it is trimmed, whitespace inside pasted text
+  (also a no-break or a Japanese full-width space, since typing a space or comma adds the tag)
+  becomes `-` (`ラーメン　屋` is tagged `ラーメン-屋`), and `:` and `,` are dropped. Its 1 to 20
+  characters are counted in code points, as the spec counts them.
+- The character counter (`16 / 20`) appears under the field only from 16 of 20 characters (red past
+  20); an error shows only when non-whitespace typing leaves nothing usable left (`:,`) or goes past
+  20 characters.
 
 ### Posts
 
@@ -366,7 +371,7 @@ Paths are under `shared/src/commonMain/kotlin/to/pubky/maps/` unless they start 
   opens it (`PubkyPassport.android.kt`: a Custom Tab).
 - `account/WebPagePlaces.kt`, `account/AccountPlaces.kt`: web-page checks and naming places.
 - `write/WriteController.kt`, `write/PubkyWrites.kt`: writes and the outbox.
-- `write/TagPage.kt`, `write/PostPage.kt`, `write/PhotoPage.kt`, `write/ListPage.kt`: write pages.
+- `write/PostPage.kt`, `write/PhotoPage.kt`, `write/ListPage.kt`: write pages (`write/TagLabels.kt`: inline tag normalisation, feedback and suggestions).
 - `write/SavedScreen.kt`: the Bookmarks screen; `write/PlacesGpx.kt`: the Bookmarked places or a
   collection as a GPX file (`tracks/GpxWriter.kt`).
 - `androidApp/src/main/kotlin/to/pubky/maps/android/OutboxJob.kt`: the background job.

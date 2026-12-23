@@ -2,44 +2,41 @@ package to.pubky.maps.write
 
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertNull
 
-/** The line under the Tag page's field counts the tag it makes, as the other write fields count theirs. */
+/** The line under the inline tag field shows only from 16 of 20 characters or when nothing usable is left. */
 class TagFieldNoteTest {
     @Test
-    fun anEmptyFieldSaysWhatToTypeAndItsLimit() {
-        assertEquals(TagFieldNote("One word or a few. 0\u00A0/\u00A020", error = false), tagFieldNote(""))
+    fun anEmptyOrShortValidFieldShowsNoLineAndNormalisesSilently() {
+        assertNull(inlineTagFeedback(""))
         // Only the spec's whitespace is no tag yet, and no error.
-        assertEquals(TagFieldNote("One word or a few. 0\u00A0/\u00A020", error = false), tagFieldNote(" ${Char(0x3000)}"))
+        assertNull(inlineTagFeedback(" ${Char(0x3000)}"))
+        assertNull(inlineTagFeedback("cozy"))
+        assertNull(inlineTagFeedback("Café crème"))
+        assertNull(inlineTagFeedback("a".repeat(15)))
     }
 
     @Test
-    fun aTagTypedAsItIsSentIsCounted() {
-        assertEquals(TagFieldNote("One word or a few. 4\u00A0/\u00A020", error = false), tagFieldNote("cozy"))
-        assertEquals(TagFieldNote("One word or a few. 20\u00A0/\u00A020", error = false), tagFieldNote("a".repeat(20)))
+    fun aCounterAppearsFromSixteenOfTwentyCharacters() {
+        assertEquals(InlineTagFeedback("16\u00A0/\u00A020", isError = false), inlineTagFeedback("a".repeat(16)))
+        assertEquals(InlineTagFeedback("20\u00A0/\u00A020", isError = false), inlineTagFeedback("a".repeat(20)))
         // Whitespace around it is trimmed, so it is not counted.
-        assertEquals(TagFieldNote("One word or a few. 4\u00A0/\u00A020", error = false), tagFieldNote("  cozy "))
-    }
-
-    @Test
-    fun aFoldedTagIsNamedAndItsOwnLengthCounted() {
-        assertEquals(TagFieldNote("Tagged as “cafe-creme”. 10\u00A0/\u00A020", error = false), tagFieldNote("Café crème"))
+        assertEquals(InlineTagFeedback("16\u00A0/\u00A020", isError = false), inlineTagFeedback("  " + "a".repeat(16) + " "))
         // ß folds to two letters, which count against the limit; the colon is dropped and not counted.
-        assertEquals(TagFieldNote("Tagged as “strasse”. 7\u00A0/\u00A020", error = false), tagFieldNote("Straße:"))
+        assertEquals(InlineTagFeedback("17\u00A0/\u00A020", isError = false), inlineTagFeedback("Straße:" + "a".repeat(10)))
     }
 
     @Test
     fun charactersAreCountedAsTheSpecCountsThem() {
         // One code point each, though an emoji is two UTF-16 chars.
-        assertEquals(TagFieldNote("One word or a few. 2\u00A0/\u00A020", error = false), tagFieldNote("咖啡"))
-        assertEquals(TagFieldNote("One word or a few. 1\u00A0/\u00A020", error = false), tagFieldNote("🍰"))
+        assertNull(inlineTagFeedback("咖啡"))
+        assertEquals(InlineTagFeedback("16\u00A0/\u00A020", isError = false), inlineTagFeedback("🍰".repeat(16)))
+        assertEquals(InlineTagFeedback("21\u00A0/\u00A020", isError = true), inlineTagFeedback("🍰".repeat(21)))
     }
 
     @Test
     fun aTagThatCannotBeSentSaysWhyInRed() {
-        assertEquals(
-            TagFieldNote("A tag has at most 20 characters (21 now).", error = true),
-            tagFieldNote("a".repeat(21)),
-        )
-        assertEquals(TagFieldNote("Type a word for the tag.", error = true), tagFieldNote(":,"))
+        assertEquals(InlineTagFeedback("21\u00A0/\u00A020", isError = true), inlineTagFeedback("a".repeat(21)))
+        assertEquals(InlineTagFeedback("Type a word for the tag.", isError = true), inlineTagFeedback(":,"))
     }
 }

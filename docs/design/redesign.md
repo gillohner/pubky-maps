@@ -204,7 +204,7 @@ What a slice still does with them on the screens it rebuilds:
 - **Type.** No text sets a size or a weight of its own. Section titles inside a sheet or page are
   `titleMedium` (today 22 sp SemiBold).
 - **Touch targets.** Everything tappable is at least `TouchTarget` (48 dp). This includes the
-  credits chip, the sheet handle and the "Add tag" pill, which are under 48 today.
+  credits chip, the sheet handle and the `+ Tag` chip, which all sit inside 48 dp touch boxes.
 - **Page width.** Full pages on a wide screen are 720 wide, write pages 640, as today.
 - **Containers.** A notice chip is `surfaceContainerHighest`; `errorContainer` when the map cannot
   load and `primaryContainer` for the download chip ([Notices](#notices)). The download chip and the

@@ -132,8 +132,7 @@ if grep -q "Error" <<< "$started"; then fail "the link did not reach the app: $s
 
 wait_for "Conditorei schober" 60 > /dev/null || fail "no place page for the Conditorei Schober"
 wait_for_start "Café" 15 > /dev/null || fail "the place page does not say what the place is (the Pinakes card)"
-wait_for "Tags on Pubky" 20 > /dev/null || fail "no Pubky tags on the place page (Nexus)"
-wait_for "coffee" 5 > /dev/null || fail "the coffee tag is missing"
+wait_for "coffee" 20 > /dev/null || fail "no Pubky tags on the place page (Nexus)"
 sleep 3
 screenshot place-half
 check_alive "place page"
