@@ -38,6 +38,7 @@ import to.pubky.maps.ui.AppIcons
 import to.pubky.maps.ui.Badge
 import to.pubky.maps.ui.BadgeTone
 import to.pubky.maps.ui.PageBar
+import to.pubky.maps.ui.PageBarTitle
 import to.pubky.maps.ui.PageIntro
 import to.pubky.maps.ui.SectionHeader
 
@@ -54,6 +55,9 @@ private val MaxWriteWidth = 640.dp
  * from the bar's end; with this it ends 16 dp from it, in line with the fields' end.
  */
 private val WriteActionEndPadding = 12.dp
+
+/** Most lines a [WriteBar] place subtitle wraps across at large fonts before cutting with an ellipsis. */
+private const val WRITE_BAR_PLACE_MAX_LINES = 2
 
 /** Where a thing of the user's is kept, in two words: "Public", "Private", "On this phone". */
 val Kept.badgeText: String
@@ -273,13 +277,13 @@ private fun WriteBar(
         maxWidth = MaxWriteWidth,
         title = {
             Column {
-                Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                PageBarTitle(title)
                 place?.let {
                     Text(
                         it,
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
+                        maxLines = WRITE_BAR_PLACE_MAX_LINES,
                         overflow = TextOverflow.Ellipsis,
                     )
                 }

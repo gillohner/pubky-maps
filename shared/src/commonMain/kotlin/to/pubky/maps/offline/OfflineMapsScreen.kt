@@ -35,7 +35,6 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emptyFlow
@@ -60,6 +59,7 @@ import to.pubky.maps.ui.AppDropdownMenu
 import to.pubky.maps.ui.AppIcons
 import to.pubky.maps.ui.ListRow
 import to.pubky.maps.ui.PageBar
+import to.pubky.maps.ui.PageBarTitle
 import to.pubky.maps.ui.PageIntro
 import to.pubky.maps.ui.PageWidth
 import to.pubky.maps.ui.RowEnd
@@ -311,7 +311,7 @@ private fun RegionsScaffold(
                     if (search != null && search.open) {
                         SearchField(search.query, search.onQueryChange)
                     } else {
-                        Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        PageBarTitle(title)
                     }
                 },
                 navigationIcon = {

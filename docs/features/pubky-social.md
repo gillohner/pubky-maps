@@ -250,7 +250,7 @@ through Android's share sheet: OsmAnd, CoMaps, a watch's app, a message, a file.
 - The file waits in the app's cache for the app you picked and is deleted after a day; a file that
   cannot be written (the phone's storage is full) says so.
 - The button shows only when a place has a point, and not on the Bookmarks overview. At the largest
-  font the page's title ends in "…" beside it.
+  font the page's title wraps up to three lines beside it.
 - The file is made on the phone; no server is asked.
 
 Left out of the Bookmarked places:
