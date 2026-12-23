@@ -549,20 +549,84 @@ internal fun schemaTypeLabel(type: String): String? {
  * spaces, single spaces.
  */
 fun normalizeForMatch(text: String): String {
+    if (text.isEmpty()) return ""
     val out = StringBuilder(text.length)
-    for (c in text.lowercase()) {
-        val folded = FOLDS[c]
-        when {
-            folded != null -> out.append(folded)
-            c.isLetterOrDigit() -> out.append(c)
-            else -> out.append(' ')
+    var needSpace = false
+    var hasWord = false
+
+    fun beforeWordChar() {
+        if (needSpace && hasWord) out.append(' ')
+        needSpace = false
+        hasWord = true
+    }
+
+    fun appendAsciiOrSpace(c: Char): Boolean {
+        val lower = if (c in 'A'..'Z') (c + 32) else c
+        if (lower in 'a'..'z' || lower in '0'..'9') {
+            beforeWordChar()
+            out.append(lower)
+            return true
+        }
+        return false
+    }
+
+    var allAscii = true
+    for (i in text.indices) {
+        val c = text[i]
+        if (c >= '\u0080') {
+            allAscii = false
+            break
+        }
+        if (!appendAsciiOrSpace(c)) needSpace = true
+    }
+    if (!allAscii) {
+        out.setLength(0)
+        needSpace = false
+        hasWord = false
+        for (c in text.lowercase()) {
+            if (c < '\u0080') {
+                if (!appendAsciiOrSpace(c)) needSpace = true
+                continue
+            }
+            val folded = FOLDS[c]
+            when {
+                folded != null -> {
+                    beforeWordChar()
+                    out.append(folded)
+                }
+
+                c.isLetterOrDigit() -> {
+                    beforeWordChar()
+                    out.append(c)
+                }
+
+                else -> {
+                    needSpace = true
+                }
+            }
         }
     }
-    return out
-        .toString()
-        .split(' ')
-        .filter { it.isNotEmpty() }
-        .joinToString(" ")
+    return out.toString()
+}
+
+/**
+ * Whether [normalized] (already passed through [normalizeForMatch]) has a word starting with
+ * [prefix], where [prefix] is a single non-empty normalized word (no spaces).
+ */
+internal fun hasNormalizedWordStartingWith(
+    normalized: String,
+    prefix: String,
+): Boolean {
+    if (normalized.isEmpty() || prefix.isEmpty()) return false
+    if (normalized.startsWith(prefix)) return true
+    var i = 0
+    while (true) {
+        val space = normalized.indexOf(' ', i)
+        if (space < 0) return false
+        val start = space + 1
+        if (normalized.startsWith(prefix, startIndex = start)) return true
+        i = start
+    }
 }
 
 private val FOLDS: Map<Char, String> =

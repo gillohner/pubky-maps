@@ -4,6 +4,7 @@ import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.place.GeoBox
 import to.pubky.maps.search.SearchArea
 import to.pubky.maps.search.distanceMeters
+import to.pubky.maps.search.hasNormalizedWordStartingWith
 import to.pubky.maps.search.normalizeForMatch
 import kotlin.math.sqrt
 
@@ -118,31 +119,45 @@ internal class WordSearch(
         // with the most typed words, then the nearest. Both are looked around: a hamlet named Biel
         // does not hide the city's shops.
         val labels = nearCentre.filter { it.key == "place" && Localities.names(it.value) }.distinct()
-        val whole = labels.mapNotNull { Town.byName(it, words) }.minByOrNull { distanceMeters(it.label.point, centre) }
+        val wholeCandidates = labels.map { it to Town.byName(it, words) }
+        val whole = wholeCandidates.mapNotNull { it.second }.minByOrNull { distanceMeters(it.label.point, centre) }
+        // Skip other whole-name matches once a city or town matched in full so identical town names do not run twice.
         val byPart =
-            labels
-                .filter { it != whole?.label }
-                .mapNotNull { Town.byPart(it, words) }
+            wholeCandidates
+                .filter { (label, asWhole) -> label != whole?.label && (whole?.label?.value !in TOWNS || asWhole == null) }
+                .mapNotNull { (label, _) -> Town.byPart(label, words) }
                 .minWithOrNull(compareByDescending<Town> { it.typed.size }.thenBy { distanceMeters(it.label.point, centre) })
         val aroundTown = words.filter { it in asked || it.length >= MIN_COMMON_LETTERS }
         val nearTown =
             listOfNotNull(whole, byPart).flatMap { town ->
                 (aroundTown - town.typed).flatMap { named(it, town.label.point, counts.getValue(it)) }
             }
-        val found = (nearCentre + nearTown + inView).distinct().sortedBy { distanceMeters(it.point, centre) }
+        val found = (nearCentre + nearTown + inView).distinct()
         // "coop genf": the places of Genève have "Genève" as their town, so there the word typed for
         // the town by another of its names stands for the town's own.
         val townName = byPart?.label?.let(::nameWordsOf).orEmpty()
         val otherName = byPart?.typed.orEmpty().filter { word -> townName.none { it.startsWith(word) } }
+        // Categories and localities repeat across candidates, so normalize each distinct string once per search.
+        val normalized = HashMap<String, String>()
+
+        fun norm(text: String?): String = if (text.isNullOrEmpty()) "" else normalized.getOrPut(text) { normalizeForMatch(text) }
 
         fun matching(otherName: List<String>) =
             found
                 .filter { place ->
-                    val where = localityWords(place.locality)
-                    val placeWords = wordsOf(place) + where
-                    val inTown = otherName.isNotEmpty() && where.containsAll(townName)
-                    words.all { w -> placeWords.any { it.startsWith(w) } || (inTown && w in otherName) }
-                }
+                    val name = normalizeForMatch(place.name)
+                    val category = norm(place.category)
+                    val locality = norm(place.locality)
+                    val other = place.otherWords.orEmpty()
+                    val inTown = otherName.isNotEmpty() && locality.isNotEmpty() && locality.split(' ').containsAll(townName)
+                    words.all { w ->
+                        hasNormalizedWordStartingWith(name, w) ||
+                            hasNormalizedWordStartingWith(category, w) ||
+                            hasNormalizedWordStartingWith(other, w) ||
+                            hasNormalizedWordStartingWith(locality, w) ||
+                            (inTown && w in otherName)
+                    }
+                }.sortedBy { distanceMeters(it.point, centre) }
         // Only when nothing has the words as typed: a town's other names are a bag of words ("arbor
         // felix" for Arbon), and "restaurant felix" is the restaurant named Felix, not Arbon's restaurants.
         val matching = matching(emptyList()).ifEmpty { if (otherName.isEmpty()) emptyList() else matching(otherName) }
@@ -206,6 +221,7 @@ internal class WordSearch(
         // the word itself ("Uster", not "Usterstrasse") are looked up too, town and
         // district labels first.
         val exact = index.count(word)
+        if (exact == 0L) return Candidates(starting)
         if (exact <= boxFrom) return Candidates(starting, index.exact(word, at, CANDIDATES))
         val labels = index.labels(word, at, CANDIDATES)
         if (labels.size >= CANDIDATES) return Candidates(starting, labels)
