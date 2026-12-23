@@ -208,7 +208,7 @@ class GuidanceViewsTest {
             ),
         )
         compose.onNodeWithText("No new route").assertIsDisplayed()
-        // Said in the banner, and not again in a line under it.
+        // Said in the banner, and not again in the notice under it.
         assertEquals(1, compose.onAllNodes(hasText("Can't reach routing")).fetchSemanticsNodes().size)
         compose.onNodeWithText("Find a new route").performClick()
         assertEquals(listOf("new route"), tapped)

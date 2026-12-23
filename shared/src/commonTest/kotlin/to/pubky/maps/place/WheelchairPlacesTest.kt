@@ -253,7 +253,7 @@ class WheelchairPlacesTest {
             run.layer.onCameraIdle(enge, zoom = 16.2, servers = listOf(server))
             runCurrent()
             assertEquals(1, run.source.asked.size)
-            // Try again asks at once; an answer takes the line back.
+            // Try again asks at once; an answer takes the notice back.
             run.source.answer = SourceAnswer.Answered(listOf(placeIn(cell, "Enge")), server)
             health.tryAgain()
             runCurrent()

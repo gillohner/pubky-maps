@@ -40,7 +40,7 @@ class TypedPostsInputs(
  * Place pages for the app process: Pinakes and Nexus through the user's server lists in [settings],
  * the place cache in the no-backup folder (never in an Android backup), and the Pubky places layer.
  * [viewer] is the signed-in user's pubky id, null when signed out; [health] gets the layer's Pinakes
- * outages for the map's degraded line; the layer shows the Pubky places of the offline areas
+ * outages for the map's notice; the layer shows the Pubky places of the offline areas
  * ([offline]) when Pinakes cannot be reached, and a page their tags when Nexus cannot; a page with
  * no address names its district and town from the offline areas' labels ([localities]), a page
  * with no card shows the OSM details the offline areas keep ([details]), and directions to a place

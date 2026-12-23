@@ -239,7 +239,7 @@ data class SearchState(
  * Photon cannot be reached, the places of the offline maps ([offline]) answer in its place, so search
  * still finds places, towns and streets in the downloaded areas without a connection. When neither
  * online source answers (or Photon, the only one asked for a plus code's town), [health] names search
- * as missing (the map's degraded line) until one does.
+ * as missing in [ServiceHealth] until one does (search outages are shown in the results, not on the map's notice).
  * A result whose OSM element has opening hours kept by an offline area ([hours]) carries them, online
  * too: Photon and Pinakes' search answers have none.
  * A search for events ([isEventSearch]) or for Pubky tags ([parseTagSearch]) asks Pinakes alone:

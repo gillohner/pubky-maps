@@ -392,7 +392,7 @@ class WheelchairLayer(
             return false
         }
         retried.forEach(failedAt::remove)
-        // Still missing until the answer: the line stays and is told again by the answer.
+        // Still missing until the answer: the notice stays and is told again by the answer.
         if (job?.isActive != true) job = scope.launch { askMissing() }
         return true
     }

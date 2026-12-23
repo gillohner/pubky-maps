@@ -201,7 +201,7 @@ data class StartSearch(
  * end with the data credits under it in the bottom start corner, and the sheet of [placePage], else
  * of [track], at the bottom of a phone with them riding on it (a panel on a wide screen). A soft scrim under the status bar
  * keeps its icons readable. [missing] parts of the app (a service whose every server failed) show
- * in a line under the bar, wrapped when they do not fit. Search: typing opens a full-screen page on
+ * in the notice chip under the bar. Search: typing opens a full-screen page on
  * a phone and a panel beside the map on a wide screen; results show as pins and in a list (a sheet
  * at the bottom on a phone, the panel on a wide screen). [search] is null where search is not
  * available. While [areaPicker] is set, the map shows only the area picker over it. While a place

@@ -79,8 +79,8 @@ class HttpTileProbe(
  * of its list that serves a tile. [show] asks the list once and keeps the answer while the list stays
  * the same, also while the layer is off; [hide] forgets only the state. MapLibre loads the tiles and
  * does not tell when one fails, so a server that answered keeps the layer while the app runs. While a
- * layer that is on has no server answering, [health] names [ServicePart.MapLayers] (the map's status
- * line), until it is shown or switched off; the notice's Try again asks those lists again
+ * layer that is on has no server answering, [health] names [ServicePart.MapLayers] (the map's
+ * notice), until it is shown or switched off; the notice's Try again asks those lists again
  * ([ServiceHealth.whenTriedAgain]), and the part stays missing until they answer. Call it on the main
  * thread.
  */
@@ -184,7 +184,7 @@ class TileLayers(
         reportHealth(answered)
     }
 
-    /** Whether this runner named the outage in [health], so it takes back only its own line. */
+    /** Whether this runner named the outage in [health], so it takes back only its own outage. */
     private var reportedOutage = false
 
     /**

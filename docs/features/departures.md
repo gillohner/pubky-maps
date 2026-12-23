@@ -47,10 +47,10 @@ Google Maps lists them on a stop's page.
 ## When the timetable is not reachable
 
 - When every server of the Departures list fails, the section is left out, or keeps the
-  departures already shown with "Not updated: can't reach the timetable". The map's line of
-  missing parts names departures.
-- A later answer with no stop for the place keeps the departures shown with "Not updated": the
-  timetable was reached, so the map's line of missing parts no longer names departures.
+  departures already shown with "Not updated: can't reach the timetable". The map's notice leaves
+  departures out: a missing timetable is said only on the stop's page.
+- A later answer with no stop for the place keeps the departures shown with "Not updated", as the
+  timetable was reached.
 
 ## Servers and requests
 

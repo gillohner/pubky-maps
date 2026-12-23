@@ -263,7 +263,7 @@ sealed interface BitcoinLayerState {
  * Offline mode too. From [MIN_OSM_ZOOM], [onCameraIdle] also reads kept regions and custom offline
  * areas ([offline]) for OpenStreetMap bitcoin places (`currency:XBT`, `payment:lightning*`,
  * `payment:onchain`) that BTC Map lacks, with no network request. When no BTC Map server answers and
- * the phone has no BTC Map copy, the layer names the outage in [health] (the map's one line) and is
+ * the phone has no BTC Map copy, the layer names the outage in [health] (the map's notice) and is
  * asked again at the next [show] or Try again, while still drawing any [offline] places in view; with
  * BTC Map's copy on the phone it keeps drawing it. Call it on the main thread.
  */
@@ -301,7 +301,7 @@ class BitcoinLayer(
     private var runningFor: Pair<List<String>, Boolean>? = null
     private var btcMapFailed = false
 
-    /** Whether this layer named the outage in [health], so only it takes the line back. */
+    /** Whether this layer named the outage in [health], so only it takes the outage back. */
     private var reportedOutage = false
 
     init {
@@ -411,7 +411,7 @@ class BitcoinLayer(
         if (shown) refreshOffline(view)
     }
 
-    /** Stops drawing the layer; an outage it named leaves the map's line. */
+    /** Stops drawing the layer; an outage it named leaves the map's notice. */
     fun hide() {
         shown = false
         job?.cancel()

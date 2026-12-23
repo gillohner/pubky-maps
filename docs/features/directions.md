@@ -46,8 +46,7 @@ width on a wide screen). It slides down from the top and fades in while the bar 
   ellipsis only where it does not fit a line of its own.
 - TalkBack reads the ends as "Start: Your location" and "Destination: Kunsthaus", each with what a
   tap does ("Choose start", "Choose destination"), and each tab as a tab, selected or not.
-- While route planning is open, the map's line of missing parts leaves routing out: a route that
-  fails says so in the route sheet.
+- The map's notice leaves routing out: a route that fails says so in the route sheet.
 
 ### The route sheet
 
@@ -197,8 +196,8 @@ planning fades out under them; when it ends they slide out again and route plann
 - On a wide screen the banner and the bar are as wide as the side panel, at the start, with the
   credits beside the bar and the buttons at the screen's end.
 - While all goes well the screen has three tap targets: the voice, **End** and the credits.
-- A missing part of the app is named in a line under the banner, but not routing: when a new route
-  cannot be had, the banner says so ("No new route", "Can't reach routing").
+- A missing part of the app is named in the map's notice chip under the banner, but not routing:
+  when a new route cannot be had, the banner says so ("No new route", "Can't reach routing").
 - At a larger font size the turn's icon grows with the distance beside it (60 dp instead of 40 dp
   at 200 %), and **End** goes under the time left when it does not fit beside it. The round buttons
   keep the size of the map's others.

@@ -62,8 +62,8 @@ With an empty field the page shows, in this order:
 - Each source is asked both for the map in view and near its centre.
 - Signed in, places the people you follow referenced on Pubky rank higher.
 - Requests carry `User-Agent: PubkyMaps/<version>`.
-- Either source failing never holds back the other. With both unreachable, the list and the map's
-  degraded line say search is offline, and pressing Search asks again.
+- Either source failing never holds back the other. With both unreachable, the list says search is
+  offline (the map's notice leaves search out), and pressing Search asks again.
 - Each server list is used in order: the next server takes over on an error, a timeout or "too many
   requests" (see [Settings and servers](settings-and-servers.md#server-lists)).
 
@@ -249,10 +249,10 @@ The town is looked up once it has 3 characters. While you type, the pin shows on
 exactly as the town typed so far (`Zurich` finds Zürich, `Zür` shows nothing yet); Search takes the
 first town found, else the first answer. With no town found Search says so: "No town “Atlantis”
 found to place the plus code 9G8F+6X.", or, when search is not answering, that the town cannot be
-looked up and that searching the code alone places it near the map's centre. Photon is the only server a town is
-asked of, so with Photon not answering the map's degraded line says search is offline, also when
-your offline maps place the code; pressing Search then asks Photon again and opens the point once
-Photon or your offline maps answer.
+looked up and that searching the code alone places it near the map's centre. Photon is the only
+server a town is asked of, so when Photon does not answer (also when your offline maps place the
+code), pressing Search asks Photon again and opens the point once Photon or your offline maps
+answer.
 
 Degrees, minutes and seconds open their pin once the first coordinate is whole: `47° 22` and
 `47°22'1` are still being typed (a bare number of up to 2 digits after `47°` is its minutes, after

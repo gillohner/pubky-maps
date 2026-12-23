@@ -19,7 +19,8 @@ import java.util.Locale
  * Search for the app process: Photon and Pinakes through the user's server lists in [settings], and
  * the recent searches in the app's no-backup folder, so they never leave the phone, not even in an
  * Android backup. [viewer] is the signed-in user's pubky id (null when signed out), for Pinakes'
- * friends ranking; [health] gets search's outages for the map's degraded line; [offline] answers
+ * friends ranking; [health] tracks search's outages in [ServiceHealth] (held apart from the map's
+ * notice, since search says outages in its results); [offline] answers
  * from the offline maps' places when Photon cannot be reached; [hours] gives results the opening
  * hours the offline areas keep. The route panel's search for an end asks the same sources. Each Pinakes
  * of the list is asked for its `/v1/info` once in the run ([pinakesShapes]), and one that sends
@@ -65,7 +66,7 @@ fun androidSearchServices(
     fun controller(health: ServiceHealth?) =
         SearchController(search, recents, controllerScope, viewer = viewer, health = health, offline = offline, hours = hours)
     // The start search's page covers the map and says itself when search is offline; closing it would
-    // also tell the map's line that search is back while the map's own search still fails.
+    // also mark search recovered in [health] while the map's own search still fails.
     return SearchServices(
         controller(health),
         recents,

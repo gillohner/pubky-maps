@@ -478,7 +478,7 @@ class SearchControllerTest {
             assertTrue(street.place.uri.startsWith("geo:47.37"), street.place.uri)
             assertEquals(null, street.place.locality)
             assertEquals("Street" to null, resultFacts(street, distance = null) to resultAddress(street))
-            // Online search is still missing: the map's line says so.
+            // Online search is still missing in ServiceHealth (the results say it, not the map's notice).
             assertEquals(setOf(ServicePart.Search), health.missing.value)
             assertEquals(
                 "Search is offline: places from your offline maps",
@@ -2672,13 +2672,13 @@ class SearchControllerTest {
         }
 
     @Test
-    fun aPlusCodesTownLookedUpWithoutPhotonNamesSearchOfflineOnTheMap() =
+    fun aPlusCodesTownLookedUpWithoutPhotonMarksSearchMissingInServiceHealth() =
         runTest {
             search.photonDown = true
             offlinePlaces = listOf(OfflinePlace("Lugano", null, "place", "city", null, GeoPoint(46.0038, 8.9512)))
             val c = controller()
-            // Photon is the only server a plus code's town is asked of: the map says search is offline,
-            // as typed and on Search, also when the offline maps place the code.
+            // Photon is the only server a plus code's town is asked of: ServiceHealth records search
+            // as missing, as typed and on Search, also when the offline maps place the code.
             c.type("2X32+XJ Lugano")
             advanceUntilIdle()
             assertInLugano(
