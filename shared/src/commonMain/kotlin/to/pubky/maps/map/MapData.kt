@@ -5,15 +5,19 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Icon
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.ListItemDefaults
+import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.unit.Constraints
 import to.pubky.maps.config.AttributionLink
 import to.pubky.maps.config.ServerDefaults
 import to.pubky.maps.ui.AppIcons
@@ -21,6 +25,7 @@ import to.pubky.maps.ui.Space
 import to.pubky.maps.ui.TouchTarget
 import to.pubky.maps.ui.pillShape
 import to.pubky.maps.ui.rememberSafeLinkOpener
+import kotlin.math.ceil
 
 /**
  * The credits of what the map shows now: the map style's (its server-list entry's), search's while
@@ -73,6 +78,8 @@ internal fun CreditsChip(
     enabled: Boolean = true,
 ) {
     val text = creditsChipText(map)
+    val style = LocalTextStyle.current.merge(MaterialTheme.typography.labelSmall)
+    val measurer = rememberTextMeasurer()
     // A clickable Surface is a 48 dp touch target around its smaller chip (minimumInteractiveComponentSize).
     Surface(
         onClick = onClick,
@@ -82,11 +89,40 @@ internal fun CreditsChip(
         color = MaterialTheme.colorScheme.surface.copy(alpha = 0.75f),
         contentColor = MaterialTheme.colorScheme.onSurface,
     ) {
-        Text(
-            text = text,
-            style = MaterialTheme.typography.labelSmall,
+        // When wrapped onto two or more lines, Compose's Text takes the full available width instead
+        // of its longest line, so narrow the chip to that line on the first frame.
+        Layout(
+            content = { Text(text = text, style = style) },
             modifier = Modifier.padding(horizontal = Space.sm, vertical = Space.xs),
-        )
+        ) { measurables, constraints ->
+            val maxTextWidth =
+                if (constraints.hasBoundedWidth && text.isNotEmpty()) {
+                    val measured = measurer.measure(text, style, constraints = Constraints(maxWidth = constraints.maxWidth))
+                    if (measured.lineCount > 1) {
+                        val longest =
+                            (0 until measured.lineCount)
+                                .maxOf { ceil(measured.getLineRight(it) - measured.getLineLeft(it)).toInt() }
+                                .coerceIn(constraints.minWidth, constraints.maxWidth)
+                        val rechecked = measurer.measure(text, style, constraints = Constraints(maxWidth = longest))
+                        when {
+                            rechecked.lineCount <= measured.lineCount -> longest
+
+                            longest < constraints.maxWidth &&
+                                measurer
+                                    .measure(text, style, constraints = Constraints(maxWidth = longest + 1))
+                                    .lineCount <= measured.lineCount -> longest + 1
+
+                            else -> constraints.maxWidth
+                        }
+                    } else {
+                        constraints.maxWidth
+                    }
+                } else {
+                    constraints.maxWidth
+                }
+            val placeable = measurables.single().measure(constraints.copy(maxWidth = maxTextWidth))
+            layout(placeable.width, placeable.height) { placeable.placeRelative(0, 0) }
+        }
     }
 }
 
