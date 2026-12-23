@@ -77,7 +77,10 @@ the median time to the first frame and to the map drawn, the fastest and slowest
 profile saves and how many of the ten starts were read from their traces
 (`scripts/ci/startup_benchmark.py`); the results are the `startup-benchmark` artifact, each job's
 `logcat.txt` in its reports artifact (`generate-reports` on failure, `measure-reports` always), and
-any failure or Pubky Maps ANR prints the app's last log lines into the job log. The job fails when Macrobenchmark left a start out (its trace
+any failure or Pubky Maps ANR prints the app's last log lines into the job log. Before starting
+either run, `scripts/ci/benchmark-run.sh` waits up to 120 s for `tiles.openfreemap.org` and
+`tiles.versatiles.org` to keep resolving on the phone for 10 s, and fails naming the missing network
+and the Wi-Fi state when they do not (`scripts/ci/benchmark-run-check.py`). The job fails when Macrobenchmark left a start out (its trace
 holds no fully drawn), after writing the summary. Each start is traced in `StartupTraceConfig.kt`:
 Macrobenchmark's own config without its `track_event` source, which app processes serve.
 The emulator draws with a software GPU and the tiles come over the network, so these are slower than

@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
 """Checks scripts/ci/benchmark-run.sh, scripts/ci/anr-lib.sh, scripts/ci/frame-timing.sh,
 StartSteps.kt / StartupBenchmark.kt, and .github/workflows/baseline-profile.yml: benchmark and
-Baseline Profile runs hide other apps' "isn't responding" dialogs (hide_error_dialogs 1) before
-starting the app, do not clear logcat between iterations, save logcat.txt, fail on an ANR of
-to.pubky.maps (also when the command exited 0), and print the app's last log lines (app_log.py)
-on any failure or own ANR.
+Baseline Profile runs wait for the default map tile hosts to resolve on the phone before starting
+(failing with the missing network and Wi-Fi state when they do not), hide other apps' "isn't
+responding" dialogs (hide_error_dialogs 1) before starting the app, do not clear logcat between
+iterations, save logcat.txt, fail on an ANR of to.pubky.maps (also when the command exited 0), and
+print the app's last log lines (app_log.py) on any failure or own ANR.
 CI: android.yml, build job.
 
 Usage: benchmark-run-check.py
@@ -38,15 +39,58 @@ FAKE_ADB = r"""#!/usr/bin/env bash
 state="$FAKE_ADB_STATE"
 echo "$*" >> "$state/calls"
 if [ -e "$state/adb_fail" ]; then exit 1; fi
+if [ -e "$state/log_adb_fail" ]; then
+    case "$*" in
+        *settings*|*logcat*) exit 1 ;;
+    esac
+fi
 case "$*" in
     "shell settings get global hide_error_dialogs") echo "1" ;;
     "logcat -d") cat "$state/logcat" ;;
+    "shell cmd wifi status")
+        if [ -e "$state/wifi_status" ]; then
+            cat "$state/wifi_status"
+        else
+            printf 'Wifi is enabled\nWifi is connected to "AndroidWifi"\n'
+        fi
+        ;;
+    "shell ping -c 1 -W 2 "*)
+        args="$*"
+        host="${args##* }"
+        count=$(( $(cat "$state/pings_$host" 2>/dev/null || echo 0) + 1 ))
+        echo "$count" > "$state/pings_$host"
+        if [ -e "$state/dns_never" ]; then
+            echo "ping: unknown host $host" >&2
+            exit 2
+        fi
+        if [ -e "$state/dns_fail_host" ] && [ "$(cat "$state/dns_fail_host")" = "$host" ]; then
+            echo "ping: unknown host $host" >&2
+            exit 2
+        fi
+        if [ -e "$state/resolve_after" ] && [ "$count" -le "$(cat "$state/resolve_after")" ]; then
+            echo "ping: unknown host $host" >&2
+            exit 2
+        fi
+        if [ -e "$state/drop_on" ] && [ "$count" = "$(cat "$state/drop_on")" ]; then
+            echo "ping: unknown host $host" >&2
+            exit 2
+        fi
+        if [ -e "$state/drop_after" ] && [ "$count" -gt "$(cat "$state/drop_after")" ]; then
+            echo "ping: unknown host $host" >&2
+            exit 2
+        fi
+        echo "PING $host (127.0.0.1): 56 data bytes"
+        if [ -e "$state/icmp_blocked" ]; then exit 1; fi
+        ;;
 esac
 exit 0
 """
 
 
-def run(command_script, logcat="", extra_args=(), adb_fail=False):
+def run(command_script, logcat="", extra_args=(), adb_fail=False, log_adb_fail=False,
+        dns_never=False, dns_fail_host=None, resolve_after=None, drop_on=None,
+        drop_after=None, icmp_blocked=False, wifi_status=None,
+        wait_s="1", settle_s="0", poll_s="0"):
     with tempfile.TemporaryDirectory() as tmp:
         tmp = Path(tmp)
         (tmp / "bin").mkdir()
@@ -62,8 +106,31 @@ def run(command_script, logcat="", extra_args=(), adb_fail=False):
         (state / "logcat").write_text(logcat)
         if adb_fail:
             (state / "adb_fail").write_text("1")
+        if log_adb_fail:
+            (state / "log_adb_fail").write_text("1")
+        if dns_never:
+            (state / "dns_never").write_text("1")
+        if dns_fail_host is not None:
+            (state / "dns_fail_host").write_text(dns_fail_host)
+        if resolve_after is not None:
+            (state / "resolve_after").write_text(str(resolve_after))
+        if drop_on is not None:
+            (state / "drop_on").write_text(str(drop_on))
+        if drop_after is not None:
+            (state / "drop_after").write_text(str(drop_after))
+        if icmp_blocked:
+            (state / "icmp_blocked").write_text("1")
+        if wifi_status is not None:
+            (state / "wifi_status").write_text(wifi_status)
         out = tmp / "out"
-        env = {**os.environ, "PATH": f"{tmp / 'bin'}:{os.environ['PATH']}", "FAKE_ADB_STATE": str(state)}
+        env = {
+            **os.environ,
+            "PATH": f"{tmp / 'bin'}:{os.environ['PATH']}",
+            "FAKE_ADB_STATE": str(state),
+            "BENCHMARK_DNS_WAIT_S": str(wait_s),
+            "BENCHMARK_DNS_SETTLE_S": str(settle_s),
+            "BENCHMARK_DNS_POLL_S": str(poll_s),
+        }
         done = subprocess.run(
             ["bash", str(BENCHMARK_RUN), str(out), "benchmark failed", str(cmd), *extra_args],
             capture_output=True, text=True, env=env, timeout=30,
@@ -156,7 +223,13 @@ expect(code == 0, f"passing run failed: {code} {out} {err}")
 expect("hide_error_dialogs: 1" in err, f"hide_error_dialogs not logged: {err!r}")
 expect("cmd:hello world --flag" in calls, f"arguments with spaces not preserved: {calls}")
 cmd_idx = next(i for i, c in enumerate(calls) if c.startswith("cmd:"))
-for step in ("shell settings put global hide_error_dialogs 1", "logcat -G 16M", "logcat -c"):
+for step in (
+    "shell ping -c 1 -W 2 tiles.openfreemap.org",
+    "shell ping -c 1 -W 2 tiles.versatiles.org",
+    "shell settings put global hide_error_dialogs 1",
+    "logcat -G 16M",
+    "logcat -c",
+):
     expect(step in calls and calls.index(step) < cmd_idx,
            f"{step!r} did not run before the command: {calls}")
 expect("logcat -d" in calls and cmd_idx < calls.index("logcat -d"),
@@ -193,12 +266,85 @@ for anr_label, anr_line in (("main", OWN_ANR), ("secondary", SECONDARY_ANR)):
 code, out, err, calls, _ = run("exit 0", f"{START}\n{APP_LINE}\n{OTHER_ANRS}")
 expect(code == 0 and "::error::" not in out, f"other app ANR failed the run: {code} {out!r}")
 
-# Failing adb calls do not crash a passing or failing run.
-code, out, err, _, _ = run("exit 0", adb_fail=True)
-expect(code == 0, f"adb failure broke passing run: {code} {out} {err}")
-code, out, err, _, _ = run("exit 3", adb_fail=True)
+# Failing settings/logcat adb calls do not crash a passing or failing run.
+code, out, err, _, _ = run("exit 0", log_adb_fail=True)
+expect(code == 0, f"log adb failure broke passing run: {code} {out} {err}")
+code, out, err, _, _ = run("exit 3", log_adb_fail=True)
 expect(code == 3 and "::error::benchmark failed" in out and "::group::The app's last log lines" in out,
-       f"adb failure broke error reporting: {code} {out!r}")
+       f"log adb failure broke error reporting: {code} {out!r}")
+
+# DNS wait: tile hosts resolve even when ICMP echo fails (exit 1 with PING header).
+code, out, err, calls, _ = run("exit 0", icmp_blocked=True)
+expect(code == 0 and any(c.startswith("cmd:") for c in calls),
+       f"ICMP-blocked ping prevented run: {code} {out} {err}")
+
+# DNS wait: fake adb that resolves on the third try waits and then runs the command.
+code, out, err, calls, logcat_text = run(
+    "exit 0", f"{START}\n{APP_LINE}\n",
+    resolve_after=2, wait_s="5", settle_s="0.04", poll_s="0.01",
+)
+expect(code == 0, f"resolve on third try failed: {code} {out} {err}")
+expect("missed checks: 2" in err and "the phone's network is up:" in err,
+       f"resolve on third try wait log missing: {err!r}")
+expect(calls.count("shell ping -c 1 -W 2 tiles.openfreemap.org") >= 3
+       and calls.count("shell ping -c 1 -W 2 tiles.versatiles.org") >= 3,
+       f"resolve on third try did not retry enough: {calls}")
+expect(any(c.startswith("cmd:") for c in calls) and logcat_text is not None,
+       f"resolve on third try did not run command and save logcat: {calls}")
+
+# DNS wait: a drop resets the settle timer and still runs once stable again.
+code, out, err, calls, _ = run(
+    "exit 0", drop_on=2, wait_s="5", settle_s="0.04", poll_s="0.01",
+)
+expect(code == 0 and "missed checks: 1" in err and any(c.startswith("cmd:") for c in calls),
+       f"drop then settle failed: {code} {out} {err}")
+
+# DNS wait: fake adb that never resolves fails naming the missing network and does not run the command.
+code, out, err, calls, logcat_text = run(
+    "exit 0", f"{START}\n", dns_never=True,
+    wifi_status="Wifi is enabled\nWifi is not connected\n",
+    wait_s="0.05", settle_s="0", poll_s="0.01",
+)
+expect(code == 1, f"never-resolves exited {code}, expected 1")
+expect(not any(c.startswith("cmd:") for c in calls), f"never-resolves still ran command: {calls}")
+expect("::error::tiles.openfreemap.org, tiles.versatiles.org do not resolve on the phone after 0.05 s" in out
+       and "Wi-Fi: Wifi is enabled; Wifi is not connected" in out
+       and "no network, cannot reach the map tile hosts" in out,
+       f"never-resolves error message wrong: {out!r}")
+expect(logcat_text is not None and START in logcat_text, "never-resolves did not save logcat.txt")
+
+# DNS wait: one host failing names only that host.
+code, out, _, calls, _ = run(
+    "exit 0", dns_fail_host="tiles.versatiles.org",
+    wait_s="0.05", settle_s="0", poll_s="0.01",
+)
+expect(code == 1 and not any(c.startswith("cmd:") for c in calls)
+       and "::error::tiles.versatiles.org does not resolve on the phone after 0.05 s" in out,
+       f"single missing host error wrong: {code} {out!r}")
+
+# DNS wait: a host that resolves initially then drops until the deadline reports it did not stay up.
+code, out, _, calls, _ = run(
+    "exit 0", drop_after=1,
+    wait_s="0.04", settle_s="0.1", poll_s="0.01",
+)
+expect(code == 1 and not any(c.startswith("cmd:") for c in calls)
+       and "the phone's network did not stay up for 0.1 s in 0.04 s" in out
+       and "no network, cannot reach the map tile hosts" in out,
+       f"drop-after error wrong: {code} {out!r}")
+
+# DNS wait: total adb failure fails the DNS wait cleanly without running the command.
+code, out, _, calls, _ = run("exit 0", adb_fail=True, wait_s="0.05", settle_s="0", poll_s="0.01")
+expect(code == 1 and not any(c.startswith("cmd:") for c in calls)
+       and "cmd wifi status failed" in out
+       and "no network, cannot reach the map tile hosts" in out,
+       f"adb failure during DNS wait wrong: {code} {out!r}")
+
+# DNS wait: invalid timing override fails cleanly without running the command.
+for bad in ("-1", "nan", "abc"):
+    code, out, _, calls, _ = run("exit 0", poll_s=bad)
+    expect(code == 1 and not any(c.startswith("cmd:") for c in calls)
+           and "BENCHMARK_DNS_POLL_S must be a non-negative finite number" in out,
+           f"invalid poll_s={bad!r} wrong: {code} {out!r}")
 
 # Live execution of frame-timing.sh against fake adb/curl/gradlew.
 code, out, err, calls, has_data, has_log = run_frame_timing(gradle_exit=0, logcat=f"{START}\n{APP_LINE}\n")
