@@ -9,6 +9,7 @@ import to.pubky.maps.offline.OfflinePlace
 import to.pubky.maps.offline.WordSearch
 import to.pubky.maps.offline.wordsOf
 import to.pubky.maps.place.GeoBox
+import to.pubky.maps.place.Vegan
 import to.pubky.maps.place.Wheelchair
 import to.pubky.maps.search.SearchArea
 import java.io.File
@@ -449,6 +450,53 @@ class RegionSearchFileTest {
         try {
             val found = custom.bitcoinIn(GeoBox(west = 8.0, south = 47.0, east = 8.005, north = 47.005)).associateBy { it.osmId }
             assertEquals(setOf(node(1), node(2), way(3), OsmId(OsmType.Relation, 4)), found.keys)
+        } finally {
+            custom.close()
+        }
+    }
+
+    @Test
+    fun veganInBoxFiltersNonPlaceKindsAndKeepsSouthWestEdgesOnly() {
+        val dbPath = File(dir, "vegan-edges.search.db")
+        DriverManager.getConnection("jdbc:sqlite:${dbPath.path}").use { db ->
+            db.createStatement().use { st ->
+                listOf(
+                    "PRAGMA application_id = ${RegionSearchFile.APPLICATION_ID}",
+                    "PRAGMA user_version = ${RegionSearchFile.FORMAT}",
+                    "CREATE TABLE meta (key TEXT NOT NULL PRIMARY KEY, value TEXT NOT NULL) WITHOUT ROWID",
+                    "CREATE TABLE kind (id INTEGER PRIMARY KEY, tag_key TEXT NOT NULL, tag_value TEXT NOT NULL, " +
+                        "line INTEGER NOT NULL, places INTEGER NOT NULL)",
+                    "CREATE TABLE cell (id INTEGER PRIMARY KEY, first INTEGER NOT NULL, places INTEGER NOT NULL)",
+                    "CREATE TABLE place (id INTEGER PRIMARY KEY, name TEXT NOT NULL, alt TEXT, osm_type INTEGER NOT NULL, " +
+                        "osm_id INTEGER NOT NULL, kind INTEGER NOT NULL, lat INTEGER NOT NULL, lon INTEGER NOT NULL, " +
+                        "locality INTEGER, street INTEGER, number TEXT, area INTEGER)",
+                    "CREATE TABLE details (osm_id INTEGER NOT NULL, osm_type INTEGER NOT NULL, facts TEXT NOT NULL, " +
+                        "PRIMARY KEY (osm_id, osm_type)) WITHOUT ROWID",
+                    "INSERT INTO meta VALUES ('west','80000000'),('south','470000000'),('east','80200000'),('north','470200000')",
+                    "INSERT INTO kind VALUES (1,'amenity','restaurant',0,1),(2,'highway','footway',1,1)",
+                    "INSERT INTO cell VALUES (897862000, 1, 7)",
+                    "INSERT INTO place VALUES " +
+                        "(1,'Roots',NULL,0,1,1,470000000,80000000,NULL,NULL,NULL,NULL)," +
+                        "(2,'Hiltl',NULL,0,2,1,470010000,80010000,NULL,NULL,NULL,NULL)," +
+                        "(3,'Limited Café',NULL,1,3,1,470010000,80010000,NULL,NULL,NULL,NULL)," +
+                        "(4,'Steakhouse',NULL,0,4,1,470010000,80010000,NULL,NULL,NULL,NULL)," +
+                        "(5,'Footpath',NULL,1,5,2,470010000,80010000,NULL,NULL,NULL,NULL)," +
+                        "(6,'NorthEdge',NULL,0,6,1,470050000,80010000,NULL,NULL,NULL,NULL)," +
+                        "(7,'EastEdge',NULL,0,7,1,470010000,80050000,NULL,NULL,NULL,NULL)",
+                    "INSERT INTO details VALUES " +
+                        "(1,0,'{\"diet:vegan\":\"only\"}'),(2,0,'{\"diet:vegan\":\"yes\"}')," +
+                        "(3,1,'{\"diet:vegan\":\"limited\"}'),(4,0,'{\"diet:vegan\":\"no\"}')," +
+                        "(5,1,'{\"diet:vegan\":\"yes\"}'),(6,0,'{\"diet:vegan\":\"yes\"}'),(7,0,'{\"diet:vegan\":\"yes\"}')",
+                ).forEach(st::execute)
+            }
+        }
+        val custom = RegionSearchFile.open(JdbcSqliteReader(dbPath.toOkioPath()))
+        try {
+            val found = custom.veganIn(GeoBox(west = 8.0, south = 47.0, east = 8.005, north = 47.005)).associateBy { it.osm }
+            assertEquals(setOf(node(1), node(2), way(3)), found.keys)
+            assertEquals(Vegan.Only, found[node(1)]?.vegan)
+            assertEquals(Vegan.Yes, found[node(2)]?.vegan)
+            assertEquals(Vegan.Limited, found[way(3)]?.vegan)
         } finally {
             custom.close()
         }

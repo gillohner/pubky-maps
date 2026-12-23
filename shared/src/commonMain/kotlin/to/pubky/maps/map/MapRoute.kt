@@ -11,6 +11,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableLongStateOf
@@ -106,6 +107,7 @@ import to.pubky.maps.offline.regions.rememberRegionQuestions
 import to.pubky.maps.offline.wholeAreaBounds
 import to.pubky.maps.osm.NoteTarget
 import to.pubky.maps.place.BitcoinLayerState
+import to.pubky.maps.place.GeoBox
 import to.pubky.maps.place.OpenInApps
 import to.pubky.maps.place.PlaceClock
 import to.pubky.maps.place.PlacePageActions
@@ -442,6 +444,18 @@ fun MapRoute(
     val wheelchairPlaces by rememberUpdatedState(
         wheelchairState?.takeIf { wheelchairOn && !it.zoomedOut }?.places?.takeIf { it.isNotEmpty() },
     )
+    // Vegan places in view, asked of Overpass when the camera rests while the layer is shown.
+    val veganLayer = places?.vegan
+    val veganState =
+        veganLayer
+            ?.state
+            ?.collectAsStateWithLifecycle()
+            ?.value
+    val veganOn = MapDetail.Vegan in shownDetails
+    LaunchedEffect(veganLayer, veganOn) { if (!veganOn) veganLayer?.hide() }
+    val veganPlaces by rememberUpdatedState(
+        veganState?.takeIf { veganOn && !it.zoomedOut }?.places?.takeIf { it.isNotEmpty() },
+    )
     // The map type's tiles and the overlays, each from the first server of its list that answers.
     val tileLayers = places?.tileLayers
     val tileStates =
@@ -512,6 +526,9 @@ fun MapRoute(
             // On the base map's icons of their places, under its street names, the Pubky highlights and every pin.
             wheelchairPlaces?.let { shown ->
                 WheelchairPins(shown, under = poiBase?.streetNames, onSelect = { place -> openTapped(place.toPlaceRef()) })
+            }
+            veganPlaces?.let { shown ->
+                VeganPins(shown, under = poiBase?.streetNames, onSelect = { place -> openTapped(place.toPlaceRef()) })
             }
             if (poiBase != null && pubkyPois.highlights.isNotEmpty()) {
                 PubkyPoiHighlights(
@@ -694,22 +711,13 @@ fun MapRoute(
         }
     }
 
-    // The wheelchair access layer asks Overpass for the view when the camera rests, or draws kept
-    // regions and areas offline.
+    // The wheelchair access and vegan layers ask Overpass for the view when the camera rests, or draw
+    // kept regions and areas offline.
     if (wheelchairLayer != null && wheelchairOn) {
-        LaunchedEffect(mapState, wheelchairLayer, overpassServers, layerChoice.usable) {
-            snapshotFlow { if (mapState.isCameraMoving) null else mapState.viewport }
-                .filterNotNull()
-                .collectLatest { viewport ->
-                    delay(CAMERA_REST_MS)
-                    // Typed coordinates and a dropped pin never leave the phone (layerMayAsk), not even as a cell.
-                    if (layerHeld.value) return@collectLatest
-                    val bounds = viewport.visibleBounds
-                    // A view across the antimeridian is left out (no box can say it to Overpass).
-                    val view = viewBox(bounds.west, bounds.south, bounds.east, bounds.north) ?: return@collectLatest
-                    wheelchairLayer.onCameraIdle(view, viewport.cameraPosition.zoom, overpassServers, online = layerChoice.usable)
-                }
-        }
+        OverpassLayerIdle(mapState, overpassServers, layerChoice.usable, layerHeld, wheelchairLayer, wheelchairLayer::onCameraIdle)
+    }
+    if (veganLayer != null && veganOn) {
+        OverpassLayerIdle(mapState, overpassServers, layerChoice.usable, layerHeld, veganLayer, veganLayer::onCameraIdle)
     }
 
     val mapSearch =
@@ -1186,7 +1194,7 @@ fun MapRoute(
                     listOfNotNull(photoTiles?.let { streetPhotoCredit(it) }) +
                     (if (btcMapPlaces != null) servers[Service.BtcMap].flatMap { it.attribution } else emptyList()),
             wheelchair = wheelchairPlaces != null,
-            openStreetMap = bitcoinOsmPlaces != null,
+            openStreetMap = bitcoinOsmPlaces != null || veganPlaces != null,
         )
     // A download from the chip that does not fit says so here, as on Offline maps.
     if (regions != null) RegionMessages(regions.messages, snackbarHostState)
@@ -1268,6 +1276,7 @@ fun MapRoute(
                                     streetPhotosDrawn = photoTiles != null,
                                     bitcoinDrawn = bitcoinDrawn,
                                     wheelchairUnreachable = wheelchairOn && wheelchairState?.unreachable == true,
+                                    veganUnreachable = veganOn && veganState?.unreachable == true,
                                 ),
                         ),
                     onMapTypeChange = onMapTypeChange,
@@ -1279,11 +1288,13 @@ fun MapRoute(
                             tileStates = tileStates,
                             bitcoinUnreachable = bitcoinUnreachable,
                             wheelchairUnreachable = wheelchairOn && wheelchairState?.unreachable == true,
+                            veganUnreachable = veganOn && veganState?.unreachable == true,
                         ),
                     onRetry = {
                         if (photoLayerState == StreetPhotoLayerState.Unreachable) photoLayer.show(panoramaxServers)
                         if (bitcoinUnreachable) bitcoinLayer.show(btcMapServers, online = layerChoice.usable)
                         wheelchairLayer?.tryAgain()
+                        veganLayer?.tryAgain()
                         for (service in tileServices) tileLayers.retry(service, servers[service])
                     },
                     bitcoinNeedsList = bitcoinNeedsList(layerChoice, needsConnection = bitcoinState == BitcoinLayerState.NeedsConnection),
@@ -2353,6 +2364,30 @@ private fun mapRegionsUi(
         onOfflineModeChange = onOfflineModeChange,
         onOpenOfflineMaps = onOpenOfflineMaps,
     )
+}
+
+@Composable
+private fun OverpassLayerIdle(
+    mapState: MapState,
+    servers: List<String>,
+    online: Boolean,
+    layerHeld: State<Boolean>,
+    key: Any,
+    onIdle: (view: GeoBox, zoom: Double, servers: List<String>, online: Boolean) -> Unit,
+) {
+    LaunchedEffect(mapState, key, servers, online) {
+        snapshotFlow { if (mapState.isCameraMoving) null else mapState.viewport }
+            .filterNotNull()
+            .collectLatest { viewport ->
+                delay(CAMERA_REST_MS)
+                // Typed coordinates and a dropped pin never leave the phone (layerMayAsk), not even as a cell.
+                if (layerHeld.value) return@collectLatest
+                val bounds = viewport.visibleBounds
+                // A view across the antimeridian is left out (no box can say it to Overpass).
+                val view = viewBox(bounds.west, bounds.south, bounds.east, bounds.north) ?: return@collectLatest
+                onIdle(view, viewport.cameraPosition.zoom, servers, online)
+            }
+    }
 }
 
 /**

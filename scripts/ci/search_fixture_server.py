@@ -2,9 +2,9 @@
 """Serves recorded Photon and Pinakes answers on 127.0.0.1 for the emulator search test, so the
 test needs no public network. A query from the fixture set (queries.json) gets its recorded answer,
 any other query an empty one; other routes (the place page's card reads) a 404, as for a link
-Pinakes does not know. The wheelchair access layer's Overpass query (a POST to /api/interpreter)
-for Zürich's grid cell (546, 3031) gets ovp.dresel.systems' whole answer for it (1,358 places,
-../overpass/wheelchair-zurich-cell-full.tsv); one for any other cell an answer that holds no map
+Pinakes does not know. The wheelchair access and vegan layers' Overpass queries (a POST to /api/interpreter)
+for Zürich's grid cell (546, 3031) get ovp.dresel.systems' recorded answers
+(../overpass/wheelchair-zurich-cell-full.tsv and ../overpass/vegan-zurich-cell.tsv); one for any other cell an answer that holds no map
 there (no street), which the app takes as "nothing there" once no server of its list has the cell.
 Every request is logged as one JSON line (path, q, uri, bbox, User-Agent; the Overpass query's bbox).
 
@@ -32,7 +32,8 @@ with open(f"{fixtures}/queries.json", encoding="utf-8") as f:
 EMPTY = {"/api": {"type": "FeatureCollection", "features": []}, "/v1/search": {"items": [], "cursor": None, "reach_truncated": False}}
 FILES = {"/api": "photon", "/v1/search": "pinakes"}
 WHEELCHAIR_CELL = "[bbox:47.359375,8.531250,47.375000,8.546875]"
-NO_MAP = "probe\t1\t\t\t0\t\t\nend\t2\t\t\t\t\t\n"
+NO_MAP_WHEELCHAIR = "probe\t1\t\t\t0\t\t\nend\t2\t\t\t\t\t\n"
+NO_MAP_VEGAN = "probe\t1\t\t\t0\t\nend\t2\t\t\t\t\n"
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -71,11 +72,13 @@ class Handler(BaseHTTPRequestHandler):
         if url.path != "/api/interpreter":
             self.send_error(404)
             return
+        vegan = "diet:vegan" in query
         if WHEELCHAIR_CELL in query:
-            with open(f"{fixtures}/../overpass/wheelchair-zurich-cell-full.tsv", "rb") as f:
+            fixture = "vegan-zurich-cell.tsv" if vegan else "wheelchair-zurich-cell-full.tsv"
+            with open(f"{fixtures}/../overpass/{fixture}", "rb") as f:
                 body = f.read()
         else:
-            body = NO_MAP.encode()
+            body = (NO_MAP_VEGAN if vegan else NO_MAP_WHEELCHAIR).encode()
         self.send_response(200)
         self.send_header("Content-Type", "text/csv; charset=utf-8")
         self.send_header("Content-Length", str(len(body)))

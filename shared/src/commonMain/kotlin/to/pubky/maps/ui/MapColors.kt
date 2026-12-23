@@ -98,6 +98,16 @@ object MapColors {
     val WheelchairLayer = WheelchairYes
 
     /**
+     * Places that cater for vegans: deep forest green for vegan-only (white glyph 7.9:1), leaf green
+     * for vegan options (white glyph 4.1:1), and amber for limited options (dark glyph 8.3:1).
+     */
+    val VeganOnly = Color(0xFF1B5E20)
+    val VeganYes = Color(0xFF558B2F)
+    val VeganLimited = WheelchairLimited
+    val VeganLimitedGlyph = WheelchairLimitedGlyph
+    val VeganLayer = VeganOnly
+
+    /**
      * The little maps of the Layers panel's map types, drawn by the app (no screenshot of a map):
      * land, water, a park and roads for Default; shaded hills for Terrain; fields and forest for
      * Satellite. One set for both themes, as a map's thumbnail is a picture.

@@ -27,9 +27,9 @@ places, the OpenStreetMap details of those places, and the Pubky places in it wi
   connection ([Place details](#place-details-without-a-connection)).
 - Use the map, search and [place pages](places.md) of downloaded custom areas without a connection.
 - See drinking water, toilets, shelters and picnic sites of your regions and areas without a
-  connection ([Outdoor essentials](map.md#outdoor-essentials)), and see wheelchair access and
-  bitcoin acceptance for their named places ([Wheelchair access](map.md#wheelchair-access),
-  [Bitcoin](map.md#bitcoin)).
+  connection ([Outdoor essentials](map.md#outdoor-essentials)), and see wheelchair access,
+  vegan options and bitcoin acceptance for their named places ([Wheelchair access](map.md#wheelchair-access),
+  [Vegan](map.md#vegan), [Bitcoin](map.md#bitcoin)).
 
 ## Offline mode
 
@@ -382,8 +382,8 @@ named places are indexed on the phone. See
 ## Place details without a connection
 
 A place page shows the OpenStreetMap details of its place without a connection: opening hours,
-phone, website, email, wheelchair access, cuisine, operator, floor and bitcoin payments (the tags a
-place page shows).
+phone, website, email, wheelchair access, cuisine, vegan options, operator, floor and bitcoin
+payments (the tags a place page shows).
 
 ### Of a region
 
@@ -425,9 +425,9 @@ How the details are kept:
 - A card with OSM details shows only its own.
 
 Search results use the kept opening hours too (see [Search](search.md#results)), the
-[Wheelchair access layer](map.md#wheelchair-access) draws the kept `wheelchair` tags of your
-regions and areas when offline or while Overpass cannot be reached, and the
-[Bitcoin layer](map.md#bitcoin) draws their kept `currency:XBT`, `payment:lightning`,
+[Wheelchair access](map.md#wheelchair-access) and [Vegan](map.md#vegan) layers draw the kept
+`wheelchair` and `diet:vegan` tags of your regions and areas when offline or while Overpass cannot
+be reached, and the [Bitcoin layer](map.md#bitcoin) draws their kept `currency:XBT`, `payment:lightning`,
 `payment:lightning_contactless` and `payment:onchain` places that BTC Map lacks.
 
 ## Code

@@ -13,9 +13,11 @@
 # and lists them as rows, a mark's tap and a row's tap each open its café; "restaurants" at zoom 14
 # marks and lists some, without two marks touching. Then the Outdoor essentials layer, turned on in
 # Map layers over the old town at zoom 16, draws its blue badges (png_spots.py counts them) and a
-# badge's tap opens its place, named by its kind. Last, the Wheelchair access layer over Enge at zoom
+# badge's tap opens its place, named by its kind. Next, the Wheelchair access layer over Enge at zoom
 # 16 asks the recorded Overpass answer for its grid cell (1,358 places) and draws green badges that
 # give way to each other (no two touch), and a green badge's tap opens a place "Wheelchair accessible".
+# Last, the Vegan layer over Sihlporte at zoom 16 asks the recorded Overpass answer for the same cell,
+# draws green badges, and a badge's tap opens a place saying "Vegan only" or "Vegan options".
 # Usage: emulator-search.sh <apk> <out dir>
 set -euo pipefail
 
@@ -386,18 +388,18 @@ wait_for "Search" 10 > /dev/null || fail "back from the crowded category search 
 # its water-blue badges (#0288D1, or #027abc at 90 % as the red marks above) from the base map's own
 # tiles, and a badge's tap opens its place, named by its kind when it has no name. The layer is
 # turned off again for the steps after (the choice is kept in the settings).
-# outdoor_switch STATE: taps the layer's switch in Map layers, expects it at STATE, closes the panel.
-outdoor_switch() {
-    local xy state dump
-    xy=$(wait_for "Map layers" 15) || fail "no Map layers button for Outdoor essentials"
-    xy=$(tap_to "$xy" "Map layers" "Outdoor essentials" 10) || fail "the layers panel did not open or has no Outdoor essentials"
+# layer_switch NAME STATE: taps the layer's switch in Map layers, expects it at STATE, closes the panel.
+layer_switch() {
+    local name="$1" want="$2" xy state dump
+    xy=$(wait_for "Map layers" 15) || fail "no Map layers button for $name"
+    xy=$(tap_to "$xy" "Map layers" "$name" 10) || fail "the layers panel did not open or has no $name"
     adb shell input tap $xy  # not tap_to: a switch
     sleep 1
-    dump=$(dump_ui "outdoor-$1") || exit 1
-    state=$(checked_of "$dump" "Outdoor essentials") || true
-    [ "$state" = "$1" ] || fail "the switch did not turn Outdoor essentials to $1 (it is ${state:-not found})"
+    dump=$(dump_ui "layer-${name// /-}-$want") || exit 1
+    state=$(checked_of "$dump" "$name") || true
+    [ "$state" = "$want" ] || fail "the switch did not turn $name to $want (it is ${state:-not found})"
     adb shell input keyevent KEYCODE_BACK
-    wait_gone "Outdoor essentials" 5 || fail "Back did not close the layers panel"
+    wait_gone "$name" 5 || fail "Back did not close the layers panel"
 }
 xy=$(wait_for "Search" 10) || fail "no search bar for Outdoor essentials"
 tap_to "$xy" "Search" "Back" 10 > /dev/null || fail "the search bar did not open (no Back)"
@@ -414,7 +416,7 @@ screenshot outdoor-before
 blue() { python3 -I "$here/png_spots.py" "$out/$1.png" 0.03 0.14 0.82 0.5 '#027abc,#0288d1' 400; }
 blue outdoor-before > "$out/outdoor-before.txt" || fail "png_spots could not read outdoor-before.png"
 before=$(head -1 "$out/outdoor-before.txt")
-outdoor_switch true
+layer_switch "Outdoor essentials" true
 for take in 1 2 3 4 5 6; do
     sleep 2
     screenshot outdoor
@@ -444,7 +446,7 @@ screenshot outdoor-card
 check_alive "outdoor card"
 adb shell input keyevent KEYCODE_BACK
 wait_for "Search" 10 > /dev/null || fail "back from the outdoor badge's place did not return to the map"
-outdoor_switch false
+layer_switch "Outdoor essentials" false
 
 # Wheelchair access: over Enge at zoom 16 (typed coordinates), inside the grid cell (546, 3031) whose
 # recorded Overpass answer holds 1,358 places (465 accessible), turning the layer on in Map layers asks
@@ -452,18 +454,6 @@ outdoor_switch false
 # green badges (#188038, or #157332 at 90 %). They give way to each other where they crowd: each new
 # green spot is one badge (a 20 dp badge is ~1300 pixels as Outdoor essentials'; badges drawn over
 # each other made spots of two and more). A green badge's tap opens its place, accessible.
-wheelchair_switch() {
-    local xy state dump
-    xy=$(wait_for "Map layers" 15) || fail "no Map layers button for Wheelchair access"
-    xy=$(tap_to "$xy" "Map layers" "Wheelchair access" 10) || fail "the layers panel did not open or has no Wheelchair access"
-    adb shell input tap $xy  # not tap_to: a switch
-    sleep 1
-    dump=$(dump_ui "wheelchair-$1") || exit 1
-    state=$(checked_of "$dump" "Wheelchair access") || true
-    [ "$state" = "$1" ] || fail "the switch did not turn Wheelchair access to $1 (it is ${state:-not found})"
-    adb shell input keyevent KEYCODE_BACK
-    wait_gone "Wheelchair access" 5 || fail "Back did not close the layers panel"
-}
 xy=$(wait_for "Search" 10) || fail "no search bar for Wheelchair access"
 tap_to "$xy" "Search" "Back" 10 > /dev/null || fail "the search bar did not open (no Back)"
 sleep 1
@@ -479,7 +469,7 @@ screenshot wheelchair-before
 green() { python3 -I "$here/png_spots.py" "$out/$1.png" 0.03 0.11 0.97 0.78 '#157332,#188038' 400; }
 green wheelchair-before > "$out/wheelchair-before.txt" || fail "png_spots could not read wheelchair-before.png"
 before=$(head -1 "$out/wheelchair-before.txt")
-wheelchair_switch true
+layer_switch "Wheelchair access" true
 for take in 1 2 3 4 5 6; do
     sleep 2
     screenshot wheelchair
@@ -533,7 +523,61 @@ screenshot wheelchair-card
 check_alive "wheelchair card"
 adb shell input keyevent KEYCODE_BACK
 wait_for "Search" 10 > /dev/null || fail "back from the wheelchair badge's place did not return to the map"
-wheelchair_switch false
+layer_switch "Wheelchair access" false
+
+# Vegan: over Sihlporte / Talstrasse at zoom 16 (inside the same cell 546, 3031), turning Vegan on
+# in Map layers draws the green badges (#1B5E20 / #558B2F) and a badge's tap opens its place with
+# "Vegan only" or "Vegan options".
+xy=$(wait_for "Search" 10) || fail "no search bar for Vegan"
+tap_to "$xy" "Search" "Back" 10 > /dev/null || fail "the search bar did not open (no Back)"
+sleep 1
+adb shell input text "47.3705,8.5365"
+adb shell input keyevent KEYCODE_ENTER
+wait_for "Coordinates" 15 > /dev/null || fail "Sihlporte's coordinates did not open a card"
+adb shell input keyevent KEYCODE_BACK
+wait_for "Search" 10 > /dev/null || fail "no search bar after Sihlporte's coordinates"
+sleep 5
+screenshot vegan-before
+vegan_green() { python3 -I "$here/png_spots.py" "$out/$1.png" 0.03 0.11 0.97 0.78 '#18551C,#1B5E20,#4D7D2A,#558B2F' 400; }
+vegan_green vegan-before > "$out/vegan-before.txt" || fail "png_spots could not read vegan-before.png"
+before=$(head -1 "$out/vegan-before.txt")
+layer_switch "Vegan" true
+for take in 1 2 3 4 5 6; do
+    sleep 2
+    screenshot vegan
+    found=$(vegan_green vegan) || fail "png_spots could not read vegan.png"
+    badges=$(head -1 <<< "$found")
+    echo "vegan badges, take $take: $badges (before the layer: $before)"
+    [ "$((badges - before))" -ge 3 ] && break
+done
+check_alive "vegan"
+[ "$((badges - before))" -ge 3 ] || fail "only $((badges - before)) vegan badges at Sihlporte zoom 16 (vegan.png)"
+badge=$(python3 -I -c "
+import sys
+before = [tuple(map(int, l.split())) for l in open(sys.argv[1]).read().splitlines()[1:]]
+spots = [tuple(map(int, l.split())) for l in sys.argv[2].splitlines()[1:]]
+new = [s for s in spots if all(abs(s[0] - b[0]) > 20 or abs(s[1] - b[1]) > 20 for b in before)]
+one = sorted(new, key=lambda s: s[2])[len(new) // 2]
+print(one[0], one[1])" "$out/vegan-before.txt" "$found") || fail "no vegan badge to tap"
+adb shell input tap $badge  # not tap_to: a point of the map, with no label to find it by again
+wait_for "Directions" 15 > /dev/null || fail "tapping a vegan badge opened no place page (no Directions)"
+shown=""
+for _ in 1 2 3; do
+    dump=$(dump_ui "vegan-card") || exit 1
+    if grep -qE 'text="Vegan (only|options)"' "$dump"; then
+        shown=1
+        break
+    fi
+    xy=$(wait_for "Drag handle" 3) || fail "no handle on the vegan badge's place sheet"
+    adb shell input tap $xy  # not tap_to: it raises the sheet a stop
+    sleep 2
+done
+[ -n "$shown" ] || fail "tapping a vegan badge opened no place saying Vegan only/options (vegan-card.xml)"
+screenshot vegan-card
+check_alive "vegan card"
+adb shell input keyevent KEYCODE_BACK
+wait_for "Search" 10 > /dev/null || fail "back from the vegan badge's place did not return to the map"
+layer_switch "Vegan" false
 
 check_alive "end"
 

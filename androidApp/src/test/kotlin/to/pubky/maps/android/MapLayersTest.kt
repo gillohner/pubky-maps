@@ -212,7 +212,7 @@ class MapLayersTest {
         openLayers()
         detail("Pubky places").assertIsOn()
         detail("Bookmarks").assertIsOn()
-        for (name in listOf("Street view", "Transit", "Cycling", "Hiking", "Bitcoin", "Outdoor essentials", "Wheelchair access")) {
+        for (name in listOf("Street view", "Transit", "Cycling", "Hiking", "Bitcoin", "Outdoor essentials", "Wheelchair access", "Vegan")) {
             detail(name).assertIsOff()
         }
         detail("Hiking").performClick()
@@ -285,8 +285,9 @@ class MapLayersTest {
         detail("Bitcoin").assertIsEnabled().assertIsOn()
         // And the water taps and toilets, drawn from the base map's tiles the regions hold.
         detail("Outdoor essentials").assertIsEnabled().assertIsOff()
-        // And wheelchair access, drawn from the regions' and areas' kept place details.
+        // And wheelchair access and vegan places, drawn from the regions' and areas' kept place details.
         detail("Wheelchair access").assertIsEnabled().assertIsOff()
+        detail("Vegan").assertIsEnabled().assertIsOff()
         captureScreenRoboImage("screenshots/map-layers-offline-greyed-phone-light.png")
         detail("Hiking").performClick()
         assertEquals(emptyList<String>(), changes)

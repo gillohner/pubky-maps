@@ -137,6 +137,18 @@ class PlaceDetailsWhileLoadingTest {
         assertEquals(true, coordinatesShown())
     }
 
+    @Test
+    fun veganDetailsShowOnThePlacePage() {
+        show(
+            PlacePageState(
+                place = place,
+                card = card.copy(facts = mapOf("diet:vegan" to "only")),
+                loading = emptySet(),
+            ),
+        )
+        compose.onNodeWithText("Vegan only").assertExists()
+    }
+
     private companion object {
         const val COORDINATES = "47.3701, 8.5481"
     }

@@ -9,6 +9,7 @@ import to.pubky.maps.links.OsmType
 import to.pubky.maps.offline.db.OfflinePlacesDatabase
 import to.pubky.maps.place.GeoBox
 import to.pubky.maps.place.KeptDetails
+import to.pubky.maps.place.Vegan
 import to.pubky.maps.place.Wheelchair
 import java.io.File
 import java.nio.file.Files
@@ -280,5 +281,49 @@ class OfflineDetailsDatabaseTest {
         assertEquals(setOf(node(1), OsmId(OsmType.Relation, 3)), found.keys)
         assertEquals("Café", found[node(1)]?.name)
         assertEquals("Hotel", found[OsmId(OsmType.Relation, 3)]?.name)
+    }
+
+    @Test
+    fun veganInBoxReadsKeptDetailsNewestFirstAndSkipsStreets() {
+        val driver = driver()
+        OfflinePlacesDatabase.Schema.create(driver)
+        val index = SqlOfflinePlaceIndex(driver, io = Dispatchers.Unconfined)
+        val store = SqlOfflineDetails(driver)
+        index.replace(
+            "a1",
+            1,
+            sequenceOf(
+                OfflinePlace("roots", node(1), "amenity", "restaurant", "Restaurant", GeoPoint(47.370, 8.540)),
+                OfflinePlace("Café", node(2), "amenity", "cafe", "Café", GeoPoint(47.371, 8.541)),
+                OfflinePlace("Bistro", OsmId(OsmType.Way, 3), "amenity", "restaurant", "Restaurant", GeoPoint(47.372, 8.542)),
+                OfflinePlace("Street", OsmId(OsmType.Way, 4), "highway", "footway", null, GeoPoint(47.373, 8.543)),
+                OfflinePlace("Far", node(5), "amenity", "cafe", "Café", GeoPoint(47.500, 8.540)),
+            ),
+        )
+        store.replace(
+            "a1",
+            100,
+            listOf(
+                ElementDetails(node(1), mapOf("diet:vegan" to "only")),
+                ElementDetails(node(2), mapOf("diet:vegan" to "yes")),
+                ElementDetails(OsmId(OsmType.Way, 3), mapOf("diet:vegan" to "no")),
+                ElementDetails(OsmId(OsmType.Way, 4), mapOf("diet:vegan" to "yes")),
+                ElementDetails(node(5), mapOf("diet:vegan" to "only")),
+            ),
+        )
+        // Newer area changes node(1) to limited and drops diet:vegan from node(2).
+        store.replace(
+            "a2",
+            200,
+            listOf(
+                ElementDetails(node(1), mapOf("diet:vegan" to "limited")),
+                ElementDetails(node(2), mapOf("phone" to "+41 44 000 00 00")),
+            ),
+        )
+        val box = GeoBox(west = 8.53, south = 47.36, east = 8.55, north = 47.38)
+        val found = store.veganIn(box).associateBy { it.osm }
+        assertEquals(setOf(node(1)), found.keys)
+        assertEquals(Vegan.Limited, found[node(1)]?.vegan)
+        assertEquals("roots", found[node(1)]?.name)
     }
 }

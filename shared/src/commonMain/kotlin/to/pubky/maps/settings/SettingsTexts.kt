@@ -16,7 +16,7 @@ internal val Service.title: String
             Service.Photon -> "Search"
             Service.Pinakes -> "Places"
             Service.Nexus -> "Tags and posts"
-            Service.Overpass -> "Place details and wheelchair access"
+            Service.Overpass -> "Place details and map layers"
             Service.Valhalla -> "Routes"
             Service.OsmApi -> "Map notes"
             Service.Panoramax -> "Street-level photos"
@@ -64,8 +64,8 @@ internal val Service.description: String
 
             Service.Overpass -> {
                 "Overpass servers: opening hours, phone numbers and websites of the places in your offline maps, " +
-                    "and the wheelchair access of the places in view while that layer is on. " +
-                    "They learn which areas you keep, and which part of the map you look at while the layer is on."
+                    "and the wheelchair access and vegan places in view while those layers are on. " +
+                    "They learn which areas you keep, and which part of the map you look at while a layer is on."
             }
 
             Service.Valhalla -> {

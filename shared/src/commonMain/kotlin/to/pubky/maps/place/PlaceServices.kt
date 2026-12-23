@@ -39,6 +39,8 @@ class PlaceServices(
     val bitcoin: BitcoinLayer? = null,
     /** The Layers panel's wheelchair access layer, from Overpass for the part of the map in view. */
     val wheelchair: WheelchairLayer? = null,
+    /** The Layers panel's vegan layer, from Overpass for the part of the map in view. */
+    val vegan: VeganLayer? = null,
     /** Typed posts (experimental) of the open place and the app index; they ask nothing while their switch is off. */
     val typed: to.pubky.maps.typed.TypedServices? = null,
 )

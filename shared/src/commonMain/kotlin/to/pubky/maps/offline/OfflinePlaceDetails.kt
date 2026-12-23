@@ -39,12 +39,17 @@ import to.pubky.maps.place.KeptPlaceDetails
 import to.pubky.maps.place.OsmDetails
 import to.pubky.maps.place.TimedBitcoin
 import to.pubky.maps.place.TimedBitcoinPlaces
+import to.pubky.maps.place.TimedVegan
+import to.pubky.maps.place.TimedVeganPlaces
 import to.pubky.maps.place.TimedWheelchair
 import to.pubky.maps.place.TimedWheelchairPlaces
+import to.pubky.maps.place.VeganPlace
 import to.pubky.maps.place.WheelchairPlace
 import to.pubky.maps.place.hasBitcoinFromFacts
+import to.pubky.maps.place.isPoiDetailsKind
 import to.pubky.maps.place.isWheelchairPlaceKind
 import to.pubky.maps.place.osmBitcoinPlace
+import to.pubky.maps.place.veganFromFacts
 import to.pubky.maps.place.wheelchairFromFacts
 import to.pubky.maps.search.SearchHttpException
 import to.pubky.maps.search.SearchJson
@@ -441,7 +446,8 @@ class SqlOfflineDetails(
     driver: SqlDriver,
 ) : OfflineDetailsStore,
     TimedWheelchairPlaces,
-    TimedBitcoinPlaces {
+    TimedBitcoinPlaces,
+    TimedVeganPlaces {
     private val queries = OfflinePlacesDatabase(driver).offlinePlacesQueries
 
     override fun areas(): Map<String, Long> = queries.detailsAreas().executeAsList().associate { it.id to it.fetched_at }
@@ -503,6 +509,22 @@ class SqlOfflineDetails(
                     null
                 }
             TimedBitcoin(osm, place, row.fetched_at)
+        }
+
+    override fun timedVeganIn(box: GeoBox): List<TimedVegan> =
+        newestDetailsIn(box) { osm, row ->
+            if (!isPoiDetailsKind(row.tag_key, row.tag_value)) return@newestDetailsIn null
+            val place =
+                veganFromFacts(row.facts)?.let { vegan ->
+                    VeganPlace(
+                        osm = osm,
+                        lat = row.lat,
+                        lon = row.lon,
+                        name = row.name.trim().ifEmpty { null },
+                        vegan = vegan,
+                    )
+                }
+            TimedVegan(osm, place, row.fetched_at)
         }
 
     private inline fun <T> newestDetailsIn(

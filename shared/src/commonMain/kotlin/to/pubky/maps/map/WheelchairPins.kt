@@ -4,9 +4,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.graphics.vector.PathParser
 import androidx.compose.ui.graphics.vector.rememberVectorPainter
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
@@ -37,9 +35,6 @@ private const val ACCESS = "access"
 
 /** As the Outdoor essentials' badges: small enough to leave the streets readable between them. */
 private val WheelchairPinSize = DpSize(20.dp, 20.dp)
-
-private const val CIRCLE = "M12 1a11 11 0 1 0 0 22a11 11 0 1 0 0-22z"
-private const val GLYPH_SCALE = 0.62f
 
 /** The map's points of [places], each with its access and its element's link (for [wheelchairPlaceOfPin]). */
 internal fun wheelchairPinFeatures(places: List<WheelchairPlace>): FeatureCollection<Point, JsonObject> =
@@ -146,20 +141,5 @@ private fun WheelchairLayers(
 
 private fun wheelchairBadge(access: Wheelchair): ImageVector {
     val (fill, glyph) = access.badgeColors()
-    return ImageVector
-        .Builder(name = "Wheelchair${access.name}", defaultWidth = 20.dp, defaultHeight = 20.dp, viewportWidth = 24f, viewportHeight = 24f)
-        .addPath(
-            PathParser().parsePathString(CIRCLE).toNodes(),
-            fill = SolidColor(fill),
-            stroke = SolidColor(Color.White),
-            strokeLineWidth = 2f,
-        ).addGroup(
-            // The glyph is drawn on Material Symbols' 960 grid, whose y runs from -960 to 0.
-            scaleX = GLYPH_SCALE * 24f / 960f,
-            scaleY = GLYPH_SCALE * 24f / 960f,
-            translationX = 12f - 12f * GLYPH_SCALE,
-            translationY = 12f - 12f * GLYPH_SCALE + 24f * GLYPH_SCALE,
-        ).addPath(PathParser().parsePathString(ACCESSIBLE_GLYPH).toNodes(), fill = SolidColor(glyph))
-        .clearGroup()
-        .build()
+    return circleGlyphBadge("Wheelchair${access.name}", fill, glyph, ACCESSIBLE_GLYPH)
 }

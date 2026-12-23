@@ -14,6 +14,15 @@ enum class Wheelchair(
     No("Not wheelchair accessible"),
 }
 
+/** How a place caters for vegans, from OSM `diet:vegan`. */
+enum class Vegan(
+    val text: String,
+) {
+    Only("Vegan only"),
+    Yes("Vegan options"),
+    Limited("Limited vegan options"),
+}
+
 /**
  * A place's OpenStreetMap details, from the OSM tags on its Pinakes card or those an offline area
  * keeps for it. Only what the page shows;
@@ -33,11 +42,12 @@ data class OsmDetails(
     val level: String?,
     /** Payments in bitcoin, as OSM `payment:lightning`, `payment:onchain` and `currency:XBT` say. */
     val bitcoin: List<String>,
+    val vegan: Vegan? = null,
 ) {
     val isEmpty: Boolean
         get() =
             openingHours == null && phone == null && website == null && email == null && wheelchair == null &&
-                cuisine.isEmpty() && operator == null && level == null && bitcoin.isEmpty()
+                cuisine.isEmpty() && operator == null && level == null && bitcoin.isEmpty() && vegan == null
 
     companion object {
         /** Every OSM tag [from] reads: the offline areas keep these of their places. */
@@ -58,6 +68,7 @@ data class OsmDetails(
                 "payment:lightning_contactless",
                 "payment:onchain",
                 "currency:XBT",
+                "diet:vegan",
             )
 
         /** The details in [facts] (OSM tag names as keys); null when there are none. */
@@ -86,6 +97,7 @@ data class OsmDetails(
                     operator = first("operator"),
                     level = first("level")?.let { "Floor $it" },
                     bitcoin = bitcoinPayments(facts),
+                    vegan = veganOf(facts["diet:vegan"]),
                 )
             return details.takeUnless { it.isEmpty }
         }
@@ -120,6 +132,15 @@ data class OsmDetails(
                 "no" -> Wheelchair.No
                 else -> null
             }
+
+        /** How [value] (an OpenStreetMap `diet:vegan` tag) maps to [Vegan]; null when unknown. */
+        internal fun veganOf(value: String?): Vegan? =
+            when (value?.trim()) {
+                "only" -> Vegan.Only
+                "yes" -> Vegan.Yes
+                "limited" -> Vegan.Limited
+                else -> null
+            }
     }
 }
 
@@ -144,3 +165,6 @@ internal fun wheelchairFromFacts(json: String?): Wheelchair? = OsmDetails.wheelc
  * `payment:lightning*` or `payment:onchain`).
  */
 internal fun hasBitcoinFromFacts(json: String?): Boolean = decodeFacts(json)?.let { OsmDetails.bitcoinPayments(it).isNotEmpty() } == true
+
+/** Reads a JSON object of OpenStreetMap tags (as kept in region search files and area details) and returns its `diet:vegan` value. */
+internal fun veganFromFacts(json: String?): Vegan? = OsmDetails.veganOf(decodeFacts(json)?.get("diet:vegan"))

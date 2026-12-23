@@ -16,8 +16,12 @@ import to.pubky.maps.place.KeptPlaceDetails
 import to.pubky.maps.place.OfflineLocality
 import to.pubky.maps.place.TimedBitcoin
 import to.pubky.maps.place.TimedBitcoinPlaces
+import to.pubky.maps.place.TimedVegan
+import to.pubky.maps.place.TimedVeganPlaces
 import to.pubky.maps.place.TimedWheelchair
 import to.pubky.maps.place.TimedWheelchairPlaces
+import to.pubky.maps.place.Vegan
+import to.pubky.maps.place.VeganPlace
 import to.pubky.maps.place.Wheelchair
 import to.pubky.maps.place.WheelchairPlace
 import to.pubky.maps.place.osmBitcoinPlace
@@ -361,6 +365,7 @@ class RegionSearchTest {
     private var areaDetails: KeptDetails? = null
     private var areaWheelchair: List<TimedWheelchair> = emptyList()
     private var areaBitcoin: List<TimedBitcoin> = emptyList()
+    private var areaVegan: List<TimedVegan> = emptyList()
     private var areaLocality: String? = "From the area's labels"
     private val sources =
         OfflineSources(
@@ -375,6 +380,10 @@ class RegionSearchTest {
             areaBitcoin =
                 object : TimedBitcoinPlaces {
                     override fun timedBitcoinIn(box: GeoBox) = areaBitcoin
+                },
+            areaVegan =
+                object : TimedVeganPlaces {
+                    override fun timedVeganIn(box: GeoBox) = areaVegan
                 },
         )
 
@@ -538,5 +547,20 @@ class RegionSearchTest {
         val mergedNewRegion = sources.bitcoinIn(box).associateBy { it.osmId }
         assertEquals("Café Zürcher Stübli", mergedNewRegion[node(10)]?.name)
         assertEquals("Extra XBT", mergedNewRegion[node(999)]?.name)
+    }
+
+    @Test
+    fun veganPlacesInViewMergeAreasByNewestFetch() {
+        val box = seldwyla.view!!
+        val extra = VeganPlace(node(999), 47.001, 8.001, "Extra Vegan", Vegan.Only)
+        areaVegan =
+            listOf(
+                TimedVegan(node(999), extra, 1_000L),
+                TimedVegan(node(999), null, 2_000L),
+                TimedVegan(node(1000), VeganPlace(node(1000), 47.001, 8.001, "Kept Vegan", Vegan.Yes), 2_000L),
+            )
+        val merged = sources.veganIn(box).associateBy { it.osm }
+        assertNull(merged[node(999)], "newer fetch without diet:vegan suppresses older one")
+        assertEquals(Vegan.Yes, merged[node(1000)]?.vegan)
     }
 }

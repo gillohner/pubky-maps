@@ -228,13 +228,25 @@ fun notDrawnLists(
     streetPhotosDrawn: Boolean,
     bitcoinDrawn: Boolean = false,
     wheelchairUnreachable: Boolean = false,
-): Set<Service> =
-    choice.tileServices().filter { tileStates[it] !is TileLayerState.Shown }.toSet() +
+    veganUnreachable: Boolean = false,
+): Set<Service> {
+    val overpassDetails = choice.shownDetails.filter { it.service == Service.Overpass }
+    val overpassNotDrawn =
+        overpassDetails.isNotEmpty() &&
+            overpassDetails.all { detail ->
+                when (detail) {
+                    MapDetail.Wheelchair -> wheelchairUnreachable
+                    MapDetail.Vegan -> veganUnreachable
+                    else -> false
+                }
+            }
+    return choice.tileServices().filter { tileStates[it] !is TileLayerState.Shown }.toSet() +
         listOfNotNull(
             Service.Panoramax.takeIf { MapDetail.StreetPhotos in choice.shownDetails && !streetPhotosDrawn },
             Service.BtcMap.takeIf { MapDetail.Bitcoin in choice.shownDetails && !bitcoinDrawn },
-            Service.Overpass.takeIf { MapDetail.Wheelchair in choice.shownDetails && wheelchairUnreachable },
+            Service.Overpass.takeIf { overpassNotDrawn },
         )
+}
 
 /** The names of the layers shown whose servers did not answer, in the panel's order, for its one line. */
 fun unreachableLayers(
@@ -245,6 +257,8 @@ fun unreachableLayers(
     bitcoinUnreachable: Boolean = false,
     /** Wheelchair access is on and no Overpass server answered for a part of the view. */
     wheelchairUnreachable: Boolean = false,
+    /** Vegan is on and no Overpass server answered for a part of the view. */
+    veganUnreachable: Boolean = false,
 ): List<String> {
     fun unreachable(service: Service?) = service != null && tileStates[service] == TileLayerState.Unreachable
     val type = choice.shownType.takeIf { unreachable(it.service) }?.let { "the ${it.title.lowercase()} map" }
@@ -254,6 +268,7 @@ fun unreachableLayers(
                 MapDetail.StreetPhotos -> streetPhotosUnreachable
                 MapDetail.Bitcoin -> bitcoinUnreachable
                 MapDetail.Wheelchair -> wheelchairUnreachable
+                MapDetail.Vegan -> veganUnreachable
                 else -> unreachable(detail.service)
             }
         }
