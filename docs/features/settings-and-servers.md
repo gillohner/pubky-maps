@@ -79,13 +79,14 @@ Every service has an ordered list of servers:
 - Panoramax
 - Terrain map, Satellite map, Transit layer, Cycling layer, Hiking layer (the Layers panel's tiles)
 - Bitcoin layer (BTC Map)
+- Foraging forecast (Open-Meteo)
 - Departures (Transport API)
 - Pkarr relays
 - sign-in relay
 - Pubky Passport (the web page that approves a sign-in without Ring)
 
-Server lists shows them in groups: Map, Map layers (the five lists of the Layers panel's tiles and
-the Bitcoin layer's),
+Server lists shows them in groups: Map, Map layers (the five lists of the Layers panel's tiles,
+the Bitcoin layer's and the Foraging forecast's),
 Search and places, Directions, OpenStreetMap and Pubky. You can add, remove, reorder and reset them. A server you add to the Places (Pinakes) list is
 asked for its `/v1/info` first, with the search timeouts (5 s to connect, 8 s in all), while the
 button says "Checking…":
@@ -155,12 +156,13 @@ do not fit on one line), and on a list page the server has the badge under its a
 | A stop's [departures](departures.md) | Departures | The same way |
 | The [Layers panel](map.md#layers)'s Terrain, Satellite, Transit, Cycling and Hiking | Terrain map, Satellite map, Transit layer, Cycling layer, Hiking layer | While the layer is on: the first server that serves a tile (zoom 2 over Europe) draws it for the rest of the run, or until its list changes; none answering is said in the panel with Try again |
 | The Layers panel's Bitcoin | Bitcoin layer | When the map shows the layer online and the list on the phone is a day old: the first server that answers with a list of places; none answering, with no list on the phone yet, is said in the panel with Try again |
+| The [Layers panel](map.md#foraging)'s Foraging | Foraging forecast | Online from zoom 10 with Offline mode off: Open-Meteo is asked once per batch of uncached 0.1° cell centres in view (up to 96), kept 6 hours; none answering is said in the panel with Try again |
 
 The update feeds are a server list too (`ServerDefaults.updateFeeds`), but they are fixed per
 build and not part of your settings (see [Updates](updates.md)).
 
 The Experimental Nexus list (for [typed posts](typed-posts.md#servers)) is on Settings →
-Experimental, not under Server lists, and not counted in Server lists' "5 of 21 lists use Synonym
+Experimental, not under Server lists, and not counted in Server lists' "5 of 22 lists use Synonym
 servers". It is asked only while typed posts are on.
 
 The defaults live in `shared/src/commonMain/kotlin/to/pubky/maps/config/ServerDefaults.kt`. The

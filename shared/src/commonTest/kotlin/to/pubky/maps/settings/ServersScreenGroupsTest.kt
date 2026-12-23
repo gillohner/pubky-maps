@@ -16,7 +16,7 @@ class ServersScreenGroupsTest {
     @Test
     fun theLayersPanelsListsAreTheirOwnGroup() {
         assertEquals(
-            listOf(Service.Terrain, Service.Satellite, Service.Transit, Service.Cycling, Service.Hiking, Service.BtcMap),
+            listOf(Service.Terrain, Service.Satellite, Service.Transit, Service.Cycling, Service.Hiking, Service.BtcMap, Service.OpenMeteo),
             serviceGroups.single { it.first == "Map layers" }.second,
         )
     }

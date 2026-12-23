@@ -28,6 +28,7 @@ internal val Service.title: String
             Service.Cycling -> "Cycling layer"
             Service.Hiking -> "Hiking layer"
             Service.BtcMap -> "Bitcoin layer"
+            Service.OpenMeteo -> "Foraging forecast"
             Service.PkarrRelay -> "Finding homeservers"
             Service.AuthRelay -> "Sign-in relay"
             Service.Passport -> "Pubky Passport"
@@ -116,6 +117,11 @@ internal val Service.description: String
             Service.BtcMap -> {
                 "BTC Map servers: the places that take bitcoin, while the Bitcoin layer is on. The whole list (about 4 MB) " +
                     "comes once and is brought up to date when a day old, so they never learn which part of the map you look at."
+            }
+
+            Service.OpenMeteo -> {
+                "Open-Meteo servers: the last 14 days of rain and temperature for the Foraging layer, asked by 0.1° " +
+                    "grid cells (~11 km) rather than your exact view. Off in Offline mode."
             }
 
             Service.Departures -> {

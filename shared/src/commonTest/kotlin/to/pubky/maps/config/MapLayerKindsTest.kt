@@ -77,6 +77,8 @@ class MapLayerKindsTest {
             listOf(MapDetail.PubkyPlaces, MapDetail.Bookmarks, MapDetail.Bitcoin, MapDetail.Outdoor, MapDetail.Wheelchair, MapDetail.Vegan),
             offline.shownDetails,
         )
+        assertTrue(offline.available(MapDetail.Vegan))
+        assertFalse(offline.available(MapDetail.Foraging))
         assertTrue(offline.available(MapType.Default))
         assertFalse(offline.available(MapType.Terrain))
         assertFalse(offline.available(MapDetail.StreetPhotos))
@@ -128,6 +130,9 @@ class MapLayerKindsTest {
         assertFalse(MapDetail.Wheelchair.needsConnection)
         assertEquals(Service.Overpass, MapDetail.Vegan.service)
         assertFalse(MapDetail.Vegan.needsConnection)
+        assertEquals(Service.OpenMeteo, MapDetail.Foraging.service)
+        assertTrue(MapDetail.Foraging.needsConnection)
+        assertFalse(Service.OpenMeteo.isTileTemplate)
     }
 
     @Test

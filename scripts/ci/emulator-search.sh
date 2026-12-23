@@ -17,7 +17,9 @@
 # 16 asks the recorded Overpass answer for its grid cell (1,358 places) and draws green badges that
 # give way to each other (no two touch), and a green badge's tap opens a place "Wheelchair accessible".
 # Last, the Vegan layer over Sihlporte at zoom 16 asks the recorded Overpass answer for the same cell,
-# draws green badges, and a badge's tap opens a place saying "Vegan only" or "Vegan options".
+# draws green badges, and a badge's tap opens a place saying "Vegan only" or "Vegan options". Then
+# the Foraging layer over Zürich cell (473, 85) asks the recorded Open-Meteo answer and draws the
+# cell's badge, whose tap opens the Foraging forecast sheet with its disclaimer and Open-Meteo credit.
 # Usage: emulator-search.sh <apk> <out dir>
 set -euo pipefail
 
@@ -70,7 +72,8 @@ cat > "$out/settings.json" <<JSON
 {"schemaVersion": 1, "servers": {
   "photon": [{"name": "Down", "url": "http://127.0.0.1:$dead_port"}, {"name": "Fixtures", "url": "http://127.0.0.1:$port"}],
   "pinakes": [{"name": "Fixtures", "url": "http://127.0.0.1:$port"}],
-  "overpass": [{"name": "Fixtures", "url": "http://127.0.0.1:$port/api/interpreter"}]}}
+  "overpass": [{"name": "Fixtures", "url": "http://127.0.0.1:$port/api/interpreter"}],
+  "open_meteo": [{"name": "Fixtures", "url": "http://127.0.0.1:$port"}]}}
 JSON
 adb push "$out/settings.json" /data/local/tmp/pubky-maps-settings.json > /dev/null
 adb shell chmod 644 /data/local/tmp/pubky-maps-settings.json
@@ -578,6 +581,58 @@ check_alive "vegan card"
 adb shell input keyevent KEYCODE_BACK
 wait_for "Search" 10 > /dev/null || fail "back from the vegan badge's place did not return to the map"
 layer_switch "Vegan" false
+
+# Foraging: over Zürich cell (473, 85) centre (47.35, 8.55), turning Foraging on asks Open-Meteo
+# for the 14-day history and draws the cell's badge, whose tap opens the Foraging forecast sheet.
+xy=$(wait_for "Search" 10) || fail "no search bar for Foraging"
+tap_to "$xy" "Search" "Back" 10 > /dev/null || fail "the search bar did not open (no Back)"
+sleep 1
+adb shell input text "47.35,8.55"
+adb shell input keyevent KEYCODE_ENTER
+wait_for "Coordinates" 15 > /dev/null || fail "Foraging cell coordinates did not open a card"
+adb shell input keyevent KEYCODE_BACK
+wait_for "Search" 10 > /dev/null || fail "no search bar after Foraging coordinates"
+sleep 5
+screenshot foraging-before
+foraging_spots() {
+    python3 -I "$here/png_spots.py" "$out/$1.png" 0.03 0.11 0.97 0.78 \
+        '#8E8D20,#9E9D24,#E2AD29,#FBC02D,#BB3810,#D03E12,#B22424,#C62828' 400
+}
+foraging_spots foraging-before > "$out/foraging-before.txt" || fail "png_spots could not read foraging-before.png"
+before=$(head -1 "$out/foraging-before.txt")
+layer_switch "Foraging" true
+for take in 1 2 3 4 5 6; do
+    sleep 2
+    screenshot foraging
+    found=$(foraging_spots foraging) || fail "png_spots could not read foraging.png"
+    badges=$(head -1 <<< "$found")
+    echo "foraging badges, take $take: $badges (before the layer: $before)"
+    [ "$((badges - before))" -ge 1 ] && break
+done
+check_alive "foraging"
+[ "$((badges - before))" -ge 1 ] || fail "no foraging badge drawn over 47.35, 8.55 (foraging.png)"
+python3 -I -c "
+import json, sys
+asked = [json.loads(l) for l in open(sys.argv[1]) if l.strip()]
+om = [l for l in asked if l['path'] == '/v1/forecast']
+assert om, 'Foraging layer did not query Open-Meteo /v1/forecast'
+assert all(l['ua'].startswith('PubkyMaps/') for l in om), 'an Open-Meteo request without the app User-Agent'
+" "$log" || fail "the foraging layer did not query Open-Meteo as expected"
+badge=$(python3 -I -c "
+import sys
+before = [tuple(map(int, l.split())) for l in open(sys.argv[1]).read().splitlines()[1:]]
+spots = [tuple(map(int, l.split())) for l in sys.argv[2].splitlines()[1:]]
+new = [s for s in spots if all(abs(s[0] - b[0]) > 20 or abs(s[1] - b[1]) > 20 for b in before)]
+one = sorted(new, key=lambda s: s[2])[len(new) // 2]
+print(one[0], one[1])" "$out/foraging-before.txt" "$found") || fail "no foraging badge to tap"
+adb shell input tap $badge  # not tap_to: a point of the map, with no label to find it by again
+wait_for "Foraging forecast" 15 > /dev/null || fail "tapping a foraging badge did not open Foraging forecast"
+wait_for "Open-Meteo (CC BY 4.0)" 5 > /dev/null || fail "Foraging forecast sheet missing Open-Meteo credit"
+screenshot foraging-sheet
+check_alive "foraging sheet"
+adb shell input keyevent KEYCODE_BACK
+wait_for "Search" 10 > /dev/null || fail "back from Foraging forecast did not return to the map"
+layer_switch "Foraging" false
 
 check_alive "end"
 

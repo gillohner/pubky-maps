@@ -333,4 +333,27 @@ class TileLayersTest {
         assertEquals(emptySet(), notDrawnLists(both, emptyMap(), streetPhotosDrawn = false, veganUnreachable = true))
         assertEquals(setOf(Service.Overpass), notDrawnLists(both, emptyMap(), false, wheelchairUnreachable = true, veganUnreachable = true))
     }
+
+    @Test
+    fun foragingIsAskedOnlineOnlyAndNamedWhenUnreachable() {
+        assertEquals(false, Service.OpenMeteo in TILE_LAYER_SERVICES)
+        val online = MapLayerChoice(MapType.Default, setOf(MapDetail.Foraging), usable = true)
+        assertEquals(listOf(MapDetail.Foraging), online.shownDetails)
+        assertEquals("Foraging on", online.changedFromDefault)
+        assertEquals(emptySet(), notDrawnLists(online, emptyMap(), streetPhotosDrawn = false))
+        val failed = notDrawnLists(online, emptyMap(), streetPhotosDrawn = false, foragingUnreachable = true)
+        assertEquals(setOf(Service.OpenMeteo), failed)
+        assertEquals(null, online.copy(notDrawn = failed).changedFromDefault)
+        assertEquals(
+            "Can't reach the foraging forecast",
+            cantReachLine(
+                unreachableLayers(online, streetPhotosUnreachable = false, tileStates = emptyMap(), foragingUnreachable = true),
+            ),
+        )
+        // Offline mode greys out Foraging and leaves it out of shownDetails and outages.
+        val offline = online.copy(usable = false)
+        assertEquals(emptyList(), offline.shownDetails)
+        assertEquals(null, offline.changedFromDefault)
+        assertEquals(emptyList(), unreachableLayers(offline, false, emptyMap(), foragingUnreachable = true))
+    }
 }

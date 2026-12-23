@@ -223,8 +223,8 @@ sheet:
    **Pubky places** and **Bookmarks** are on until you turn them off; **Street view**,
    **Transit** (railways, trams, subways and stations), **Cycling** (signed cycle routes),
    **Hiking** (signed hiking trails), **Bitcoin** (places that take bitcoin), **Outdoor
-   essentials** (drinking water, toilets, shelters and picnic sites), **Wheelchair access** and
-   **Vegan** are off until you turn them on.
+   essentials** (drinking water, toilets, shelters and picnic sites), **Wheelchair access**,
+   **Vegan** and **Foraging** (mushroom fruiting forecast) are off until you turn them on.
 
 | Layer | Drawn | Source (server list) |
 | --- | --- | --- |
@@ -238,23 +238,24 @@ sheet:
 | Outdoor essentials | Blue badges from zoom 15 ([below](#outdoor-essentials)) | The base map's own tiles: no server of its own |
 | Wheelchair access | Green, yellow and red badges from zoom 16 ([below](#wheelchair-access)) | Place details and map layers: Overpass online, and your regions and areas offline |
 | Vegan | Dark green, green and yellow badges from zoom 16 ([below](#vegan)) | Place details and map layers: Overpass online, and your regions and areas offline |
+| Foraging | Tinted 0.1° heat cells (zoom 10–13) and centre badges from zoom 10 ([below](#foraging)) | Foraging forecast: Open-Meteo |
 
 - The choice is kept in the settings, and the map opens with it the next time.
 - Each tile layer is drawn from the first server of its list that serves a tile ([Settings and
   servers](settings-and-servers.md)); Bitcoin draws from the phone, Outdoor essentials from the
-  base map's tiles and Wheelchair access and Vegan from Overpass online or from your regions and
-  areas offline (below). A layer's credit shows in **Map data** while it is drawn. A layer
+  base map's tiles, Wheelchair access and Vegan from Overpass online or from your regions and
+  areas offline (below), and Foraging from Open-Meteo online from zoom 10. A layer's credit shows in **Map data** while it is drawn. A layer
   that is off asks nothing. Pubky places off also stops asking Pinakes for the places in view.
 - When no server of a layer's list answers, one line under the toggles names every such layer
   ("Can't reach the terrain map and the hiking layer") with **Try again**, and the map's notice
   says "Can't reach map layers" (street-level photos keep their own "Can't reach street-level
   photos", Bitcoin "Can't reach the Bitcoin layer", Wheelchair access "Can't reach wheelchair
-  access" and Vegan "Can't reach the vegan layer") until a server answers or the layer is
+  access", Vegan "Can't reach the vegan layer" and Foraging "Can't reach the foraging forecast") until a server answers or the layer is
   switched off. Bitcoin counts as missing only while the phone has none of BTC Map's places: with
   a BTC Map list on the phone it keeps drawing that one, and with kept OpenStreetMap places in
   view it still draws those while reporting that BTC Map could not be reached.
 - In Offline mode or without a connection, what needs a connection (Terrain, Satellite,
-  Street view, Transit, Cycling, Hiking) is greyed out, asks nothing and is not drawn, and
+  Street view, Transit, Cycling, Hiking, Foraging) is greyed out, asks nothing and is not drawn, and
   one line says why: "Greyed-out layers need a connection." The choice stays, and the map draws it
   again with the connection. Pubky places (of your regions and areas), Bookmarks, Bitcoin (the
   list on the phone, plus your regions and areas), Outdoor essentials (in your regions and areas),
@@ -380,6 +381,32 @@ green for vegan options, and yellow for limited options.
 - The layer asks nothing while the page of typed coordinates or a dropped pin is open and you have
   not moved the map.
 
+### Foraging
+
+Turn on **Foraging** to see, from zoom 10, a mushroom fruiting forecast per 0.1° grid cell (about
+11 km north–south): tinted heat cells and a forest badge at each cell's centre coloured from olive
+(Low) and amber (Fair) to orange-red (Good) and crimson (Peak). The heat tint fades out between
+zoom 12 and 13 as one cell fills the screen, while the centre badge stays visible at street zooms.
+
+- Online with Offline mode off, when the map rests at zoom 10 or closer, the app asks the
+  [Foraging forecast](settings-and-servers.md#server-lists) server list (Open-Meteo) once for all
+  uncached 0.1° cell centres in view (up to 96 cells per view, filling phones and tablets from zoom
+  10, kept 6 hours in memory up to 256 cells), requesting the last 14 days of rain and mean/minimum
+  temperature.
+- Each cell's score combines soaking rain (4–10 days ago and the last 5 days), 7-day mean and
+  minimum temperature (with a frost penalty), and the hemisphere-adjusted calendar season of four
+  temperate mushroom groups (Chanterelle, Porcini, Morel, Oyster mushroom).
+- In Offline mode or without a connection the toggle is greyed out and asks nothing.
+- **Map data** and the forecast sheet credit Open-Meteo (CC BY 4.0) while shown.
+- Tapping a cell's centre badge opens **Foraging forecast**, showing the 14-day rain and 7-day
+  temperature summary, in-season species with their habitat and scores, a reminder to check local
+  picking rules, and **"Forecast, not a guarantee. Never eat any wild mushroom unless you are
+  certain of its identity."**
+- When no Open-Meteo server answers for a cell in view, the map's notice says "Can't reach the
+  foraging forecast" and the panel says the same with **Try again**.
+- The layer asks nothing while the page of typed coordinates or a dropped pin is open and you have
+  not moved the map.
+
 ## Credits and Map data
 
 The map always shows the copyright credits of the style it draws, from its server-list entry, as one
@@ -436,9 +463,9 @@ missing parts, Offline maps) ends with a chevron, and the update chip with **Ins
   that goes missing raises it again, and so does a part that answers and later goes missing again.
 - In Offline mode or without a connection, no missing service is named: the offline icon in the
   search bar says it once.
-- The chip names seven parts: "Can't reach your homeserver", "Can't reach Pubky places", "Can't
+- The chip names eight parts: "Can't reach your homeserver", "Can't reach Pubky places", "Can't
   reach street-level photos", "Can't reach map layers" (a [map layer](#layers) you chose), "Can't
-  reach the Bitcoin layer", "Can't reach wheelchair access" and "Can't reach the vegan layer". A failed search says so in its
+  reach the Bitcoin layer", "Can't reach wheelchair access", "Can't reach the vegan layer" and "Can't reach the foraging forecast". A failed search says so in its
   results, a failed route in the route sheet, a stop's missing departures on its page, and each
   only there. While the open results say that Pubky places do not answer, the chip leaves them out
   too.
@@ -490,6 +517,7 @@ Paths are under `shared/src/commonMain/kotlin/to/pubky/maps/`.
 - `place/BitcoinPlaces.kt`, `map/BitcoinPins.kt`: the Bitcoin layer's list on the phone and its badges.
 - `place/WheelchairPlaces.kt`, `map/WheelchairPins.kt`: the wheelchair access layer's cells from Overpass online, its offline reads from regions and areas, and its badges.
 - `place/OverpassCells.kt`, `place/VeganPlaces.kt`, `map/VeganPins.kt`: shared Overpass cell grid and the vegan layer.
+- `place/ForagingForecast.kt`, `map/ForagingPins.kt`: Open-Meteo 0.1° foraging forecast, heat cells and sheet.
 
 ## Decisions
 

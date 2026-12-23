@@ -66,6 +66,12 @@ enum class Service(
      * the phone, then what changed since, never asked for an area.
      */
     BtcMap("btcmap"),
+
+    /**
+     * Open-Meteo weather forecast API, for the Foraging layer: the last 14 days of rain and
+     * temperature per 0.1° grid cell centroid.
+     */
+    OpenMeteo("open_meteo"),
     Departures("departures"),
     PkarrRelay("pkarr_relay"),
     AuthRelay("auth_relay"),

@@ -41,6 +41,8 @@ class PlaceServices(
     val wheelchair: WheelchairLayer? = null,
     /** The Layers panel's vegan layer, from Overpass for the part of the map in view. */
     val vegan: VeganLayer? = null,
+    /** The Layers panel's foraging layer, from Open-Meteo per 0.1° grid cell in view. */
+    val foraging: ForagingLayer? = null,
     /** Typed posts (experimental) of the open place and the app index; they ask nothing while their switch is off. */
     val typed: to.pubky.maps.typed.TypedServices? = null,
 )

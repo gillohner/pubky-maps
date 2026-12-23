@@ -229,6 +229,7 @@ fun notDrawnLists(
     bitcoinDrawn: Boolean = false,
     wheelchairUnreachable: Boolean = false,
     veganUnreachable: Boolean = false,
+    foragingUnreachable: Boolean = false,
 ): Set<Service> {
     val overpassDetails = choice.shownDetails.filter { it.service == Service.Overpass }
     val overpassNotDrawn =
@@ -245,6 +246,7 @@ fun notDrawnLists(
             Service.Panoramax.takeIf { MapDetail.StreetPhotos in choice.shownDetails && !streetPhotosDrawn },
             Service.BtcMap.takeIf { MapDetail.Bitcoin in choice.shownDetails && !bitcoinDrawn },
             Service.Overpass.takeIf { overpassNotDrawn },
+            Service.OpenMeteo.takeIf { MapDetail.Foraging in choice.shownDetails && foragingUnreachable },
         )
 }
 
@@ -259,6 +261,8 @@ fun unreachableLayers(
     wheelchairUnreachable: Boolean = false,
     /** Vegan is on and no Overpass server answered for a part of the view. */
     veganUnreachable: Boolean = false,
+    /** Foraging is on and no Open-Meteo server answered for a part of the view. */
+    foragingUnreachable: Boolean = false,
 ): List<String> {
     fun unreachable(service: Service?) = service != null && tileStates[service] == TileLayerState.Unreachable
     val type = choice.shownType.takeIf { unreachable(it.service) }?.let { "the ${it.title.lowercase()} map" }
@@ -269,6 +273,7 @@ fun unreachableLayers(
                 MapDetail.Bitcoin -> bitcoinUnreachable
                 MapDetail.Wheelchair -> wheelchairUnreachable
                 MapDetail.Vegan -> veganUnreachable
+                MapDetail.Foraging -> foragingUnreachable
                 else -> unreachable(detail.service)
             }
         }
@@ -290,5 +295,6 @@ internal val MapDetail.reachName: String
         when (this) {
             MapDetail.StreetPhotos -> "street-level photos"
             MapDetail.Bitcoin -> "the Bitcoin layer"
+            MapDetail.Foraging -> "the foraging forecast"
             else -> "the ${title.lowercase()} layer"
         }

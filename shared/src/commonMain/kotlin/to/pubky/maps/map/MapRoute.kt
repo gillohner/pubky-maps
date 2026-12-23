@@ -456,6 +456,32 @@ fun MapRoute(
     val veganPlaces by rememberUpdatedState(
         veganState?.takeIf { veganOn && !it.zoomedOut }?.places?.takeIf { it.isNotEmpty() },
     )
+    // Mushroom & foraging fruiting forecast per 0.1° grid cell from Open-Meteo while the layer is shown.
+    val foragingLayer = places?.foraging
+    val foragingState =
+        foragingLayer
+            ?.state
+            ?.collectAsStateWithLifecycle()
+            ?.value
+    val foragingOn = MapDetail.Foraging in shownDetails
+    val openMeteoServers = remember(servers) { servers[Service.OpenMeteo].map { it.url } }
+    LaunchedEffect(foragingLayer, foragingOn) { if (!foragingOn) foragingLayer?.hide() }
+    val foragingCells by rememberUpdatedState(
+        foragingState?.takeIf { foragingOn && !it.zoomedOut }?.cells?.takeIf { it.isNotEmpty() },
+    )
+    var selectedForaging by rememberSaveable(stateSaver = ForagingForecastSaver) {
+        mutableStateOf<to.pubky.maps.place.ForagingForecast?>(null)
+    }
+    var foragingAreaPicking by remember { mutableStateOf(false) }
+    LaunchedEffect(foragingOn) { if (!foragingOn) selectedForaging = null }
+
+    fun openForaging(forecast: to.pubky.maps.place.ForagingForecast) {
+        if (guiding || foragingAreaPicking) return
+        search?.controller?.close()
+        onClosePlace()
+        tapped = null
+        selectedForaging = forecast
+    }
     // The map type's tiles and the overlays, each from the first server of its list that answers.
     val tileLayers = places?.tileLayers
     val tileStates =
@@ -529,6 +555,9 @@ fun MapRoute(
             }
             veganPlaces?.let { shown ->
                 VeganPins(shown, under = poiBase?.streetNames, onSelect = { place -> openTapped(place.toPlaceRef()) })
+            }
+            foragingCells?.let { shown ->
+                ForagingPins(shown, under = poiBase?.streetNames, onSelect = ::openForaging)
             }
             if (poiBase != null && pubkyPois.highlights.isNotEmpty()) {
                 PubkyPoiHighlights(
@@ -713,6 +742,9 @@ fun MapRoute(
     if (veganLayer != null && veganOn) {
         OverpassLayerIdle(mapState, overpassServers, layerChoice.usable, layerHeld, veganLayer, veganLayer::onCameraIdle)
     }
+    if (foragingLayer != null && foragingOn) {
+        OverpassLayerIdle(mapState, openMeteoServers, layerChoice.usable, layerHeld, foragingLayer, foragingLayer::onCameraIdle)
+    }
 
     val mapSearch =
         if (search != null && searchState != null) {
@@ -735,6 +767,11 @@ fun MapRoute(
     // Searching closes a tapped place.
     val searchOpen = searchState != null && searchState.mode != SearchMode.Idle
     LaunchedEffect(searchOpen) { if (searchOpen) tapped = null }
+    LaunchedEffect(searchOpen, linkedPlace.opening, place, tapped, guiding) {
+        if (searchOpen || linkedPlace.opening || (place != null && !place.viewOnly) || tapped != null || guiding) {
+            selectedForaging = null
+        }
+    }
 
     // The place page: a search pick, else a place a link opened, else a tapped one.
     val shown: ShownPlace? =
@@ -1087,6 +1124,7 @@ fun MapRoute(
         search?.controller?.close()
         onClosePlace()
         tapped = null
+        selectedForaging = null
     }
     // An offline map's area the user asked to see (its row in Offline maps): the map frames it, with no
     // place open over it, above an open track's card as a track's fit does. The move waits for the map,
@@ -1117,6 +1155,7 @@ fun MapRoute(
     // Updated for the MapInteractions callback, which is remembered across recompositions.
     val currentShown by rememberUpdatedState(shown)
     val currentRouteUri by rememberUpdatedState(directionsState?.placeUri)
+    SideEffect { foragingAreaPicking = areaPicker != null }
     // An update offered on the map: the chip's swipe puts it away until the app starts again.
     var updateDismissed by rememberSaveable { mutableLongStateOf(0L) }
     val update =
@@ -1189,7 +1228,8 @@ fun MapRoute(
                 typeTiles?.second?.attribution.orEmpty() +
                     overlayTiles.flatMap { it.second.attribution } +
                     listOfNotNull(photoTiles?.let { streetPhotoCredit(it) }) +
-                    (if (btcMapPlaces != null) servers[Service.BtcMap].flatMap { it.attribution } else emptyList()),
+                    (if (btcMapPlaces != null) servers[Service.BtcMap].flatMap { it.attribution } else emptyList()) +
+                    (if (foragingCells != null) servers[Service.OpenMeteo].flatMap { it.attribution } else emptyList()),
             wheelchair = wheelchairPlaces != null,
             openStreetMap = bitcoinOsmPlaces != null || veganPlaces != null,
         )
@@ -1221,6 +1261,9 @@ fun MapRoute(
         missing = missing,
         onTryAgain = onTryAgain,
         retrying = retrying,
+        foragingCell = selectedForaging,
+        foragingCredits = servers[Service.OpenMeteo].flatMap { it.attribution }.distinct(),
+        onCloseForagingCell = { selectedForaging = null },
         update = update,
         snackbarHostState = snackbarHostState,
         search = mapSearch,
@@ -1274,6 +1317,7 @@ fun MapRoute(
                                     bitcoinDrawn = bitcoinDrawn,
                                     wheelchairUnreachable = wheelchairOn && wheelchairState?.unreachable == true,
                                     veganUnreachable = veganOn && veganState?.unreachable == true,
+                                    foragingUnreachable = foragingOn && foragingState?.unreachable == true,
                                 ),
                         ),
                     onMapTypeChange = onMapTypeChange,
@@ -1286,12 +1330,14 @@ fun MapRoute(
                             bitcoinUnreachable = bitcoinUnreachable,
                             wheelchairUnreachable = wheelchairOn && wheelchairState?.unreachable == true,
                             veganUnreachable = veganOn && veganState?.unreachable == true,
+                            foragingUnreachable = foragingOn && foragingState?.unreachable == true,
                         ),
                     onRetry = {
                         if (photoLayerState == StreetPhotoLayerState.Unreachable) photoLayer.show(panoramaxServers)
                         if (bitcoinUnreachable) bitcoinLayer.show(btcMapServers, online = layerChoice.usable)
                         wheelchairLayer?.tryAgain()
                         veganLayer?.tryAgain()
+                        foragingLayer?.tryAgain()
                         for (service in tileServices) tileLayers.retry(service, servers[service])
                     },
                     bitcoinNeedsList = bitcoinNeedsList(layerChoice, needsConnection = bitcoinState == BitcoinLayerState.NeedsConnection),

@@ -66,10 +66,16 @@ import to.pubky.maps.config.MapDetail
 import to.pubky.maps.config.MapLayerChoice
 import to.pubky.maps.config.MapType
 import to.pubky.maps.config.ServerDefaults
+import to.pubky.maps.map.FORAGING_LAYER_NOTE
 import to.pubky.maps.map.MapLayersUi
 import to.pubky.maps.map.MapScreen
 import to.pubky.maps.map.MapSearch
 import to.pubky.maps.map.OFFLINE_MODE_SUMMARY
+import to.pubky.maps.place.ForagingCell
+import to.pubky.maps.place.ForagingForecast
+import to.pubky.maps.place.ForagingRating
+import to.pubky.maps.place.ForagingSpecies
+import to.pubky.maps.place.SpeciesForecast
 import to.pubky.maps.search.SearchActions
 import to.pubky.maps.search.SearchMode
 import to.pubky.maps.search.SearchState
@@ -100,6 +106,7 @@ class MapLayersTest {
     private var retries = 0
     private val snackbars = SnackbarHostState()
     private var searchState by mutableStateOf(SearchState())
+    private var foragingCell by mutableStateOf<ForagingForecast?>(null)
 
     private fun show(layers: Boolean = true) {
         compose.setContent {
@@ -116,6 +123,8 @@ class MapLayersTest {
                     onMyLocation = {},
                     onOpenSettings = {},
                     snackbarHostState = snackbars,
+                    foragingCell = foragingCell,
+                    onCloseForagingCell = { foragingCell = null },
                     search = MapSearch(searchState, recents = emptyList(), userLocation = null, actions = SearchActions()),
                     layers =
                         if (layers) {
@@ -212,7 +221,19 @@ class MapLayersTest {
         openLayers()
         detail("Pubky places").assertIsOn()
         detail("Bookmarks").assertIsOn()
-        for (name in listOf("Street view", "Transit", "Cycling", "Hiking", "Bitcoin", "Outdoor essentials", "Wheelchair access", "Vegan")) {
+        val off =
+            listOf(
+                "Street view",
+                "Transit",
+                "Cycling",
+                "Hiking",
+                "Bitcoin",
+                "Outdoor essentials",
+                "Wheelchair access",
+                "Vegan",
+                "Foraging",
+            )
+        for (name in off) {
             detail(name).assertIsOff()
         }
         detail("Hiking").performClick()
@@ -275,7 +296,7 @@ class MapLayersTest {
         mapType("Satellite").assertIsNotEnabled().assert(stateIs("Not selected, needs a connection"))
         mapType("Default").assertIsEnabled()
         detail("Hiking").assertIsNotEnabled().assert(stateIs("On, needs a connection"))
-        for (name in listOf("Street view", "Transit", "Cycling")) {
+        for (name in listOf("Street view", "Transit", "Cycling", "Foraging")) {
             detail(name).assertIsNotEnabled().assert(stateIs("Off, needs a connection"))
         }
         // What the phone holds stays: the Pubky places of the regions, the bookmarks.
@@ -514,6 +535,80 @@ class MapLayersTest {
         assertTrue(line.bottom <= compose.onRoot().getUnclippedBoundsInRoot().bottom)
         captureScreenRoboImage("screenshots/map-layers-large-font-end-phone-light.png")
     }
+
+    @Test
+    fun foragingLayerShowsForecastDisclaimerAndForecastPanel() {
+        details = details + MapDetail.Foraging
+        show()
+        openLayers()
+        compose.onNodeWithText(FORAGING_LAYER_NOTE).assertIsDisplayed()
+        closeByTheHandle()
+
+        foragingCell = sampleForagingForecast()
+        compose.waitForIdle()
+        compose.onNodeWithText("Foraging forecast").assertIsDisplayed()
+        compose.onNodeWithText("47.35° N, 8.55° E").assertIsDisplayed()
+        compose.onNodeWithText("Good · 72 / 100").assertIsDisplayed()
+        compose.onNode(SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading) and hasText("In season")).assertIsDisplayed()
+        compose.onNodeWithText("Chanterelle (Cantharellus cibarius)").assertIsDisplayed()
+        compose.onNodeWithText("Open-Meteo (CC BY 4.0)").assertIsDisplayed()
+        compose.onNodeWithText("open-meteo.com").assertIsDisplayed()
+        captureScreenRoboImage("screenshots/foraging-forecast-phone-light.png")
+
+        compose.runOnUiThread { compose.activity.onBackPressedDispatcher.onBackPressed() }
+        compose.waitForIdle()
+        compose.onNodeWithText("Foraging forecast").assertDoesNotExist()
+    }
+
+    @Test
+    @Config(qualifiers = "+night")
+    fun foragingForecastPhoneDark() {
+        foragingCell = sampleForagingForecast()
+        show()
+        captureScreenRoboImage("screenshots/foraging-forecast-phone-dark.png")
+    }
+
+    @Test
+    @Config(qualifiers = "w1280dp-h800dp-notnight-mdpi")
+    fun foragingForecastTabletLight() {
+        foragingCell = sampleForagingForecast()
+        show()
+        captureScreenRoboImage("screenshots/foraging-forecast-tablet-light.png")
+    }
+
+    @Test
+    @Config(qualifiers = "w1280dp-h800dp-night-mdpi")
+    fun foragingForecastTabletDark() {
+        foragingCell = sampleForagingForecast()
+        show()
+        captureScreenRoboImage("screenshots/foraging-forecast-tablet-dark.png")
+    }
+
+    @Test
+    fun foragingForecastLargeFontKeepsEveryTextWhole() {
+        RuntimeEnvironment.setFontScale(2f)
+        foragingCell = sampleForagingForecast()
+        show()
+        compose.onNodeWithText("Foraging forecast").assertIsDisplayed()
+        captureScreenRoboImage("screenshots/foraging-forecast-large-font-phone-light.png")
+    }
+
+    private fun sampleForagingForecast(): ForagingForecast =
+        ForagingForecast(
+            cell = ForagingCell(473, 85),
+            score = 72,
+            rating = ForagingRating.Good,
+            rain14dMm = 42.0,
+            rainRecent5dMm = 14.0,
+            tempMean7dC = 14.0,
+            tempMin7dC = 8.0,
+            inSeason =
+                listOf(
+                    SpeciesForecast(ForagingSpecies.Chanterelle, 72, ForagingRating.Good),
+                    SpeciesForecast(ForagingSpecies.Porcini, 68, ForagingRating.Good),
+                ),
+            fetchedAt = 1_700_000_000_000L,
+        )
 
     private fun handleActions(): List<String> =
         compose

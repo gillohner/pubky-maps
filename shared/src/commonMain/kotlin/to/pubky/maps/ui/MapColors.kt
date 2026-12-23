@@ -108,6 +108,18 @@ object MapColors {
     val VeganLayer = VeganOnly
 
     /**
+     * Mushrooms and foraging: warm chanterelle brown for the layer toggle, and a yellow-to-crimson
+     * heat palette for cell fruiting forecasts (low, fair, good, peak). Good (#D03E12, 4.8:1) and
+     * Peak (#C62828, 5.6:1) pass WCAG AA with white pill text.
+     */
+    val ForagingLayer = Color(0xFF8D4E2A)
+    val ForagingLow = Color(0xFF9E9D24)
+    val ForagingFair = Color(0xFFFBC02D)
+    val ForagingGood = Color(0xFFD03E12)
+    val ForagingPeak = Color(0xFFC62828)
+    val ForagingDarkGlyph = WheelchairLimitedGlyph
+
+    /**
      * The little maps of the Layers panel's map types, drawn by the app (no screenshot of a map):
      * land, water, a park and roads for Default; shaded hills for Terrain; fields and forest for
      * Satellite. One set for both themes, as a map's thumbnail is a picture.

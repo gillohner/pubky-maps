@@ -83,6 +83,12 @@ enum class MapDetail(
      * and from the downloaded regions' and custom areas' kept details offline.
      */
     Vegan("vegan", "Vegan", onByDefault = false, service = Service.Overpass, needsConnection = false),
+
+    /**
+     * Mushroom and foraging fruiting forecast from the last 14 days of rain and temperature
+     * (Open-Meteo, per 0.1° grid cell) and species season.
+     */
+    Foraging("foraging", "Foraging", onByDefault = false, service = Service.OpenMeteo, needsConnection = true),
     ;
 
     companion object {
