@@ -93,6 +93,7 @@ fun pinakesEventsUrl(
     server: String,
     area: SearchArea,
     within: GeoBox? = null,
+    tags: List<String> = emptyList(),
 ): String =
     URLBuilder(server)
         .apply {
@@ -100,6 +101,10 @@ fun pinakesEventsUrl(
             parameters.append("type", "Event")
             parameters.append("from", "now-1d")
             parameters.append("sort", "start")
+            if (tags.isNotEmpty()) {
+                parameters.append("tags", tags.joinToString(","))
+                if (tags.size > 1) parameters.append("match", "all")
+            }
             if (within != null) {
                 parameters.append("bbox", within.parameter())
             } else {

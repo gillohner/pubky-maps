@@ -338,4 +338,61 @@ class HttpPlaceSearchTest {
             assertNull(asked.parameters["q"])
             assertNull(asked.parameters["viewer"], "sort=start takes no boost, so the viewer is not sent")
         }
+
+    @Test
+    fun aTagSearchAsksPinakesWithTagsTypesAndDropsEndedEvents() =
+        runTest {
+            val mixed =
+                """
+                {"items":[
+                  {"uri":"https://www.openstreetmap.org/node/270803095","type":"CafeOrCoffeeShop","type_path":["Thing","Place","CafeOrCoffeeShop"],"name":"Conditorei schober","point":{"lat":47.37087,"lon":8.54182},"collections":3},
+                  {"uri":"https://events.example/past","type":"Event","type_path":["Thing","Event"],"name":"Past Cupping","point":{"lat":47.371,"lon":8.542},"start":"2026-11-10T18:00:00Z","end":"2026-11-10T20:00:00Z"},
+                  {"uri":"https://events.example/future","type":"Event","type_path":["Thing","Event"],"name":"Future Cupping","point":{"lat":47.371,"lon":8.542},"start":"2026-12-20T18:00:00Z"}
+                ]}
+                """.trimIndent()
+            val engine =
+                MockEngine { request ->
+                    requests += request.url.toString()
+                    respond(mixed, HttpStatusCode.OK, json)
+                }
+            val s =
+                HttpPlaceSearch(
+                    HttpClient(engine),
+                    { emptyList() },
+                    { listOf("https://pinakes.example") },
+                    { "en" },
+                    TestClock(Instant.parse("2026-11-11T18:30:00Z")),
+                )
+
+            val single = s.pinakes("#coffee", Fixtures.zurich, viewer = "pk:viewer") as SourceAnswer.Answered
+            assertEquals(listOf("Conditorei schober", "Future Cupping"), single.value.map { it.name })
+            val u1 = Url(requests.last())
+            assertEquals("coffee", u1.parameters["tags"])
+            assertEquals("Place,Event", u1.parameters["type"])
+            assertEquals("30", u1.parameters["limit"])
+            assertNull(u1.parameters["q"])
+            assertNull(u1.parameters["match"])
+            assertEquals("pk:viewer", u1.parameters["viewer"])
+
+            s.pinakes("#coffee #cake", Fixtures.zurich, viewer = null)
+            val u2 = Url(requests.last())
+            assertEquals("coffee,cake", u2.parameters["tags"])
+            assertEquals("all", u2.parameters["match"])
+            assertEquals("Place,Event", u2.parameters["type"])
+
+            s.pinakes("cafes #coffee", Fixtures.zurich, viewer = null)
+            val u3 = Url(requests.last())
+            assertEquals("amenity/cafe", u3.parameters["category"])
+            assertEquals("coffee", u3.parameters["tags"])
+            assertNull(u3.parameters["q"])
+
+            val eventsOnly = s.pinakes("events #coffee", Fixtures.zurich, viewer = "pk:viewer") as SourceAnswer.Answered
+            val u4 = Url(requests.last())
+            assertEquals("coffee", u4.parameters["tags"])
+            assertEquals("Event", u4.parameters["type"])
+            assertEquals("now-1d", u4.parameters["from"])
+            assertEquals("start", u4.parameters["sort"])
+            assertNull(u4.parameters["viewer"])
+            assertEquals(listOf("Future Cupping"), eventsOnly.value.map { it.name })
+        }
 }

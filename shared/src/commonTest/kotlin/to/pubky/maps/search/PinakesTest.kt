@@ -113,6 +113,50 @@ class PinakesTest {
     }
 
     @Test
+    fun tagSearchAsksTagsAndTypesWithOptionalWordsOrCategory() {
+        val single =
+            pinakesSearchUrl(
+                "https://pinakes.example.org",
+                "",
+                Fixtures.zurich,
+                viewer = null,
+                tags = listOf("coffee"),
+                type = "Place,Event",
+            )
+        assertEquals(
+            "https://pinakes.example.org/v1/search?tags=coffee&type=Place%2CEvent&near=47.3769%2C8.5417&radius=10000&limit=10",
+            single,
+        )
+        val multi =
+            pinakesSearchUrl(
+                "https://pinakes.example.org",
+                "schober",
+                Fixtures.zurich,
+                viewer = null,
+                tags = listOf("coffee", "cake"),
+                type = "Place,Event",
+            )
+        assertEquals(
+            "https://pinakes.example.org/v1/search?q=schober&tags=coffee%2Ccake&match=all&type=Place%2CEvent&near=47.3769%2C8.5417&radius=10000&limit=10",
+            multi,
+        )
+        val cat =
+            pinakesSearchUrl(
+                "https://pinakes.example.org",
+                "",
+                Fixtures.zurich,
+                viewer = null,
+                category = OsmTag("amenity", "cafe"),
+                tags = listOf("coffee"),
+                type = "Place,Event",
+            )
+        assertEquals(
+            "https://pinakes.example.org/v1/search?category=amenity%2Fcafe&tags=coffee&type=Place%2CEvent&near=47.3769%2C8.5417&radius=10000&limit=10",
+            cat,
+        )
+    }
+
+    @Test
     fun theRadiusFollowsTheMap() {
         assertEquals(10_000, Fixtures.zurich.pinakesRadiusMeters)
         assertEquals(30_000, Fixtures.zurich.copy(halfDiagonalMeters = 10_000.0).pinakesRadiusMeters)

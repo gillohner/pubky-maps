@@ -43,9 +43,11 @@ internal val SearchJson = Json { ignoreUnknownKeys = true }
  * [within] inside that box (Pinakes takes `bbox` or `near`, not both). With a [category] (one tag of
  * a kind of place the query names, [searchCategoryOf]) it asks for the places of that OSM tag
  * (`category=amenity/cafe`) in place of the text: Pinakes' text search reads names and
- * descriptions, so "cafes" finds no café whose name lacks the word. With a [viewer] (the signed-in
- * user's pubky id), places the people they follow referenced rank higher (`boost=following`, which
- * leaves nothing out).
+ * descriptions, so "cafes" finds no café whose name lacks the word. With [tags] (`#tag` search) it
+ * filters to cards tagged with all of them (`tags=`, `match=all` when several) across [type]
+ * (default `Place`, `Place,Event` for `#tag` searches). With a [viewer] (the signed-in user's pubky
+ * id), places the people they follow referenced rank higher (`boost=following`, which leaves nothing
+ * out).
  */
 fun pinakesSearchUrl(
     server: String,
@@ -55,16 +57,22 @@ fun pinakesSearchUrl(
     limit: Int = RESULTS_PER_SOURCE,
     within: GeoBox? = null,
     category: OsmTag? = null,
+    tags: List<String> = emptyList(),
+    type: String = PLACE_TYPE,
 ): String =
     URLBuilder(server)
         .apply {
             appendPathSegments("v1", "search")
             if (category != null) {
                 parameters.append("category", "${category.key}/${category.value}")
-            } else {
+            } else if (query.isNotEmpty() || tags.isEmpty()) {
                 parameters.append("q", query)
             }
-            parameters.append("type", "Place")
+            if (tags.isNotEmpty()) {
+                parameters.append("tags", tags.joinToString(","))
+                if (tags.size > 1) parameters.append("match", "all")
+            }
+            parameters.append("type", type)
             if (within != null) {
                 parameters.append("bbox", within.parameter())
             } else {
@@ -77,6 +85,8 @@ fun pinakesSearchUrl(
                 parameters.append("viewer", viewer)
             }
         }.buildString()
+
+private const val PLACE_TYPE = "Place"
 
 /** Reads Pinakes' search answer. Cards without a point cannot be shown on the map and are dropped. */
 fun parsePinakes(json: String): List<PinakesPlace> =

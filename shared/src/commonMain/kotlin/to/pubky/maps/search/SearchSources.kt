@@ -103,27 +103,89 @@ class HttpPlaceSearch(
                 withContext(Dispatchers.Default) { parsePinakes(json).filter { it.event?.upcomingAt(now) == true } }
             }
         }
+        val tagSearch = parseTagSearch(query)
+        if (tagSearch != null) {
+            return pinakesFallback.first(pinakesServers()) { server ->
+                val now = clock.now()
+                if (tagSearch.eventsOnly) {
+                    val json = getText(pinakesEventsUrl(server, area, within, tags = tagSearch.tags))
+                    return@first withContext(Dispatchers.Default) {
+                        parsePinakes(json).filter { it.event?.upcomingAt(now) == true }
+                    }
+                }
+                val text = tagSearch.text
+                val category = text?.let(::searchCategoryOf)
+                val cards =
+                    if (category == null) {
+                        val json =
+                            getText(
+                                pinakesSearchUrl(
+                                    server,
+                                    text.orEmpty(),
+                                    area,
+                                    viewer,
+                                    limit = TAG_SEARCH_PER_ASK,
+                                    within = within,
+                                    tags = tagSearch.tags,
+                                    type = "Place,Event",
+                                ),
+                            )
+                        withContext(Dispatchers.Default) { parsePinakes(json) }
+                    } else {
+                        pinakesCategory(server, category, area, viewer, within, tagSearch.tags, "Place,Event", TAG_SEARCH_PER_ASK)
+                    }
+                cards.filter { it.event == null || it.event.upcomingAt(now) }
+            }
+        }
         val category = searchCategoryOf(query)
         return pinakesFallback.first(pinakesServers()) { server ->
             if (category == null) {
                 val json = getText(pinakesSearchUrl(server, query, area, viewer, within = within))
                 withContext(Dispatchers.Default) { parsePinakes(json) }
             } else {
-                // Pinakes takes one category per search: a kind of several tags ("bar": bars and
-                // pubs) asks once per tag, all of the same server, which answers for each or fails.
-                val answers =
-                    coroutineScope {
-                        category.tags
-                            .map { tag ->
-                                async {
-                                    val json = getText(pinakesSearchUrl(server, query, area, viewer, within = within, category = tag))
-                                    withContext(Dispatchers.Default) { parsePinakes(json) }
-                                }
-                            }.awaitAll()
-                    }
-                mergeCategoryAnswers(answers)
+                pinakesCategory(server, category, area, viewer, within, tags = emptyList(), type = "Place", limit = RESULTS_PER_SOURCE)
             }
         }
+    }
+
+    /**
+     * Pinakes takes one category per search: a kind of several tags ("bar": bars and pubs) asks once
+     * per tag, all of the same server, which answers for each or fails.
+     */
+    private suspend fun pinakesCategory(
+        server: String,
+        category: SearchCategory,
+        area: SearchArea,
+        viewer: String?,
+        within: GeoBox?,
+        tags: List<String>,
+        type: String,
+        limit: Int,
+    ): List<PinakesPlace> {
+        val answers =
+            coroutineScope {
+                category.tags
+                    .map { tag ->
+                        async {
+                            val json =
+                                getText(
+                                    pinakesSearchUrl(
+                                        server,
+                                        "",
+                                        area,
+                                        viewer,
+                                        limit = limit,
+                                        within = within,
+                                        category = tag,
+                                        tags = tags,
+                                        type = type,
+                                    ),
+                                )
+                            withContext(Dispatchers.Default) { parsePinakes(json) }
+                        }
+                    }.awaitAll()
+            }
+        return mergeCategoryAnswers(answers)
     }
 
     private suspend fun getText(url: String): String {

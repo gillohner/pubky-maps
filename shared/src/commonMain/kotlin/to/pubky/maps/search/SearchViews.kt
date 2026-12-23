@@ -499,7 +499,9 @@ internal fun statusLine(
     val text = state.query.trim()
     if (state.waitsForSearch) return "Press Search to look up “$text”"
     townNotFound(state)?.let { return it }
-    if (isEventSearch(text)) return eventsLine(state, reach)
+    val queryText = searchQueryText(text)
+    if (isEventSearch(queryText)) return eventsLine(state, reach)
+    parseTagSearch(queryText)?.let { return tagSearchLine(state, queryText, it, reach) }
     return when {
         state.offline && state.offlineMaps == SourceState.Answered -> {
             if (state.listed.isEmpty() && state.resultsAreCurrent) {
@@ -584,6 +586,40 @@ private fun eventsLine(
             null
         }
     }
+
+/**
+ * The line of a `#tag` search ([parseTagSearch]), which asks Pinakes alone: none of its servers
+ * answering (what to check, as for events), or no matching place or upcoming event.
+ */
+private fun tagSearchLine(
+    state: SearchState,
+    rawText: String,
+    tagSearch: TagSearch,
+    reach: SearchReach,
+): String? {
+    if (tagSearch.eventsOnly) return eventsLine(state, reach)
+    return when {
+        state.pinakes == SourceState.Unreachable -> {
+            when (reach) {
+                SearchReach.Online -> "Pubky tags are not answering. Check the server lists in Settings."
+                SearchReach.NoConnection -> "Pubky tags need a connection. Check your connection."
+                SearchReach.OfflineMode -> "Pubky tags need a connection: Offline mode is on"
+            }
+        }
+
+        !state.searching && state.resultsAreCurrent && state.listed.isEmpty() && state.pinakes == SourceState.Answered -> {
+            if (state.listedScope == SearchScope.ThisArea && state.resultsViewKnown) {
+                "Nothing in this area matches “$rawText”"
+            } else {
+                "No results for “$rawText”"
+            }
+        }
+
+        else -> {
+            null
+        }
+    }
+}
 
 /** Why a short plus code with its town ([plusCodeNearTown]), also in a `geo:` URI's `q=`, shows no point: its town was not found. */
 private fun townNotFound(state: SearchState): String? {

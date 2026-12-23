@@ -133,18 +133,33 @@ object SearchRanking {
         offline: List<OfflinePlace> = emptyList(),
         scope: SearchScope = SearchScope.AreaFirst,
     ): List<SearchResult> {
-        val q = normalizeForMatch(query)
+        val tagSearch = parseTagSearch(query)
         val ranked =
-            if (isEventSearch(query)) {
-                // What a search for events asks is when: soonest first, and only events, each its own
-                // row with its own link, never merged into its venue's OSM element.
-                merge(emptyList(), pinakes.filter { it.event != null }.map { it.copy(osm = null) }.distinctBy { it.uri })
-                    .sortedWith(compareBy<SearchResult> { it.event?.start }.thenBy { it.place.title })
-            } else {
-                merge(photon, pinakes, offline)
-                    .map { it.copy(score = score(q, area, it)) }
-                    .sortedWith(compareByDescending<SearchResult> { it.score }.thenBy { it.place.title })
-                    .withoutRepeatedStops()
+            when {
+                isEventSearch(query) || tagSearch?.eventsOnly == true -> {
+                    // What a search for events asks is when: soonest first, and only events, each its own
+                    // row with its own link, never merged into its venue's OSM element.
+                    merge(emptyList(), pinakes.filter { it.event != null }.map { it.copy(osm = null) }.distinctBy { it.uri })
+                        .sortedWith(compareBy<SearchResult> { it.event?.start }.thenBy { it.place.title })
+                }
+
+                tagSearch != null -> {
+                    val q = normalizeForMatch(tagSearch.text.orEmpty())
+                    // Events tagged on Pubky keep their own row and never merge into their venue's OSM element.
+                    val cards = pinakes.map { if (it.event != null) it.copy(osm = null) else it }.distinctBy { it.uri }
+                    merge(photon, cards, offline)
+                        .map { it.copy(score = score(q, area, it)) }
+                        .sortedWith(compareByDescending<SearchResult> { it.score }.thenBy { it.place.title })
+                        .withoutRepeatedStops()
+                }
+
+                else -> {
+                    val q = normalizeForMatch(query)
+                    merge(photon, pinakes, offline)
+                        .map { it.copy(score = score(q, area, it)) }
+                        .sortedWith(compareByDescending<SearchResult> { it.score }.thenBy { it.place.title })
+                        .withoutRepeatedStops()
+                }
             }
         val view = area.view ?: return ranked.take(MAX_RESULTS)
         val marked = ranked.map { row -> row.copy(inView = row.place.point?.let(view::contains) == true) }

@@ -761,6 +761,78 @@ class SearchScreenshotTest {
     @Test
     fun eventsLargeFontPhoneLight() = capture("search-events", Device.Phone, dark = false, largeFont = true) { Events() }
 
+    /** `#coffee` over Zürich's old town: tagged places and an upcoming tagged event together. */
+    private val tagSearch: SearchState
+        get() {
+            val view = GeoBox(west = 8.53, south = 47.365, east = 8.55, north = 47.38)
+            val area = SearchArea(centre = GeoPoint(47.3725, 8.543), zoom = 14.5, halfDiagonalMeters = 1200.0, view = view)
+            val cards =
+                listOf(
+                    PinakesPlace(
+                        uri = "https://www.openstreetmap.org/node/270803095",
+                        name = "Conditorei schober",
+                        point = GeoPoint(47.3708689, 8.5418241),
+                        type = "CafeOrCoffeeShop",
+                        osm = OsmId(OsmType.Node, 270803095),
+                        collections = 3,
+                        rank = 0,
+                        typePath = listOf("Thing", "Place", "LocalBusiness", "FoodEstablishment", "CafeOrCoffeeShop"),
+                    ),
+                    PinakesPlace(
+                        uri = "https://www.openstreetmap.org/node/633601362",
+                        name = "Henrici",
+                        point = GeoPoint(47.3726776, 8.5436817),
+                        type = "CafeOrCoffeeShop",
+                        osm = OsmId(OsmType.Node, 633601362),
+                        collections = 1,
+                        rank = 1,
+                        typePath = listOf("Thing", "Place", "LocalBusiness", "FoodEstablishment", "CafeOrCoffeeShop"),
+                    ),
+                    PinakesPlace(
+                        uri = "https://events.example/cupping",
+                        name = "Coffee Cupping",
+                        point = GeoPoint(47.3735, 8.544),
+                        type = "Event",
+                        osm = null,
+                        collections = 1,
+                        rank = 2,
+                        typePath = listOf("Thing", "Event"),
+                        event =
+                            EventTime(
+                                kotlin.time.Instant.parse("2026-12-16T18:00:00Z"),
+                                kotlin.time.Instant.parse("2026-12-16T20:00:00Z"),
+                                "Meetup",
+                            ),
+                    ),
+                )
+            return SearchState(
+                mode = SearchMode.Results,
+                query = "#coffee",
+                resultsQuery = "#coffee",
+                results = SearchRanking.rank("#coffee", area, emptyList(), cards),
+                pinakes = SourceState.Answered,
+                resultsViewKnown = true,
+            )
+        }
+
+    @Composable
+    private fun TagSearch() = Map(tagSearch, now = tuesdayEvening)
+
+    @Test
+    fun tagSearchPhoneLight() = capture("search-tag", Device.Phone, dark = false) { TagSearch() }
+
+    @Test
+    fun tagSearchPhoneDark() = capture("search-tag", Device.Phone, dark = true) { TagSearch() }
+
+    @Test
+    fun tagSearchTabletLight() = capture("search-tag", Device.Tablet, dark = false) { TagSearch() }
+
+    @Test
+    fun tagSearchTabletDark() = capture("search-tag", Device.Tablet, dark = true) { TagSearch() }
+
+    @Test
+    fun tagSearchLargeFontPhoneLight() = capture("search-tag", Device.Phone, dark = false, largeFont = true) { TagSearch() }
+
     /** The user stands in the middle of the old town's view. */
     private val oldTown = GeoPoint(47.3725, 8.544)
 

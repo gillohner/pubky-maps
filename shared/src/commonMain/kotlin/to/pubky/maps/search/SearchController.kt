@@ -214,8 +214,12 @@ data class SearchState(
     /** Neither source could be reached: search is offline. */
     val offline: Boolean get() = photon == SourceState.Unreachable && pinakes == SourceState.Unreachable
 
-    /** The list says it reached no server: search offline, or a search for events (Pinakes alone) unanswered. */
-    val linesOffline: Boolean get() = offline || (isEventSearch(query) && pinakes == SourceState.Unreachable)
+    /** The list says it reached no server: search offline, or a Pinakes-only search (events or `#tag`) unanswered. */
+    val linesOffline: Boolean
+        get() {
+            val text = searchQueryText(query)
+            return offline || ((isEventSearch(text) || parseTagSearch(text) != null) && pinakes == SourceState.Unreachable)
+        }
 
     /** True when [results] answer the text in the bar (spaces around it do not count). */
     val resultsAreCurrent: Boolean get() = resultsQuery.trim() == query.trim()
@@ -238,8 +242,10 @@ data class SearchState(
  * as missing (the map's degraded line) until one does.
  * A result whose OSM element has opening hours kept by an offline area ([hours]) carries them, online
  * too: Photon and Pinakes' search answers have none.
- * A search for events ([isEventSearch]) asks Pinakes alone, for the events of the area not over yet,
- * listed soonest first ([SearchRanking]); Search leaves a lone event in the list, whose row says when it is.
+ * A search for events ([isEventSearch]) or for Pubky tags ([parseTagSearch]) asks Pinakes alone:
+ * events for the area not over yet, listed soonest first ([SearchRanking]); `#tag` searches with
+ * `tags=` and `type=Place,Event` (or `type=Event` with `events #tag`). Search leaves a lone event
+ * in the list, whose row says when it is.
  */
 class SearchController(
     private val search: PlaceSearch,
@@ -395,9 +401,10 @@ class SearchController(
                 if (plusCodeNearTown(searchText) != null) {
                     current.results.isNotEmpty() && placedWithoutPhoton != current.resultsQuery
                 } else {
-                    // A search for events asks Pinakes alone.
+                    // A search for events or Pubky `#tag`s asks Pinakes alone.
+                    val pinakesOnly = isEventSearch(searchText) || parseTagSearch(searchText) != null
                     val photonDone =
-                        current.photon == SourceState.Answered || (isEventSearch(searchText) && current.photon == SourceState.Idle)
+                        current.photon == SourceState.Answered || (pinakesOnly && current.photon == SourceState.Idle)
                     photonDone && current.pinakes == SourceState.Answered
                 }
         // A search for this very text that is already on its way is awaited, not asked again; but not
@@ -418,7 +425,10 @@ class SearchController(
                 // kind of place is marked all over the map ([categoryOnMap]): the list stays with its marks.
                 // A lone event stays a row: its row says when it is.
                 val lone = now.results.size == 1 && now.mode == SearchMode.Results
-                if (lone && now.listedScope != SearchScope.ThisArea && now.categoryOnMap == null && !isEventSearch(now.resultsQuery)) {
+                val loneEvent = lone && now.results.single().event != null
+                if (lone && now.listedScope != SearchScope.ThisArea && now.categoryOnMap == null && !isEventSearch(now.resultsQuery) &&
+                    !loneEvent
+                ) {
                     select(now.results.single())
                 }
             }
@@ -660,7 +670,7 @@ class SearchController(
     fun closeCard() {
         val s = state.value
         // The chips stay to go back to while a scope lists a lone place of the search.
-        if (s.listed.size > 1 || s.offersScope || s.categoryOnMap != null || isEventSearch(s.resultsQuery)) {
+        if (s.listed.size > 1 || s.offersScope || s.categoryOnMap != null || isEventSearch(s.resultsQuery) || s.selected?.event != null) {
             _state.update { it.copy(mode = SearchMode.Results, selected = null) }
         } else {
             close()
@@ -822,13 +832,13 @@ class SearchController(
     ) {
         plusCodeNearTown(text)?.let { return placeNearTown(it, area, typing) }
         val query = state.value.query
-        // Events are Pinakes' alone: Photon (and the offline maps for it) would list places named so.
-        val events = isEventSearch(text)
+        // Events and Pubky `#tag` searches are Pinakes' alone: Photon (and the offline maps) have no tags or events.
+        val pinakesOnly = isEventSearch(text) || parseTagSearch(text) != null
         val viewState = if (area.viewToAsk != null) SourceState.Loading else SourceState.Idle
         val photonAnswers =
             SourceAnswers<PhotonPlace>(
-                nearState = if (events) SourceState.Idle else SourceState.Loading,
-                inViewState = if (events) SourceState.Idle else viewState,
+                nearState = if (pinakesOnly) SourceState.Idle else SourceState.Loading,
+                inViewState = if (pinakesOnly) SourceState.Idle else viewState,
             )
         val answers = MutableStateFlow(Answers(photonAnswers, SourceAnswers<PinakesPlace>(inViewState = viewState)))
         // Only if the text is still the same: a search cancelled in between must not leave a spinner.
@@ -836,7 +846,7 @@ class SearchController(
         _state.update {
             if (it.stillFor(query)) {
                 it.copy(
-                    photon = if (events) SourceState.Idle else SourceState.Loading,
+                    photon = if (pinakesOnly) SourceState.Idle else SourceState.Loading,
                     pinakes = SourceState.Loading,
                     mapMovedSinceAsked = false,
                     scopePickedFor = null,
@@ -882,7 +892,7 @@ class SearchController(
                 else -> {}
             }
         }
-        searchBoth(text, area, answers, ::publish, askPhoton = !events)
+        searchBoth(text, area, answers, ::publish, askPhoton = !pinakesOnly)
     }
 
     /**
