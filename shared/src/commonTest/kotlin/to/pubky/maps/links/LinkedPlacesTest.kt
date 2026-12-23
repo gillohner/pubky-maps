@@ -281,7 +281,7 @@ class LinkedPlacesTest {
         }
 
     @Test
-    fun pinakesReachabilityGoesToTheMissingLine() =
+    fun pinakesReachabilityGoesToServiceHealth() =
         runTest(StandardTestDispatcher()) {
             var unreachable = true
             val links = FakeMapLinks { openedLink(source = it, pinakesUnreachable = unreachable) }

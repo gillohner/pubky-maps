@@ -298,7 +298,7 @@ internal fun trackFitPadding(
     return DpPadding(left = across, top = TRACK_FIT_TOP * scale, right = across, bottom = bottom * scale)
 }
 
-/** Under the search bar and the line of missing parts under it. */
+/** Under the search bar and the map's notice under it. */
 private val TRACK_FIT_TOP: Dp = 112.dp
 
 /**

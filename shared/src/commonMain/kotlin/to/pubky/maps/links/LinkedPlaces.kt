@@ -43,7 +43,7 @@ data class LinkedPlaceState(
  * follows a short link and asks Pinakes, and the result refines the place where it is. Lives as long
  * as the app process, so a place survives the activity being recreated. A saved point is shown
  * through [show] instead, read by no core. [onPinakesReachable] hears
- * whether the Pinakes servers answered, for the map's "missing" line.
+ * whether the Pinakes servers answered, for the map's notice.
  */
 class LinkedPlaces(
     private val links: MapLinks,

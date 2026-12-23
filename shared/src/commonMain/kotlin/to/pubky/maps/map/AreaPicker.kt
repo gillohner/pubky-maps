@@ -67,7 +67,7 @@ data class AreaPickerUi(
 
 /**
  * The margins inside which the map frames an offline map's area shown from Offline maps: under the
- * search bar and the line of missing parts, above the map's credits, and clear of the screen's sides.
+ * search bar and the map's notice under it, above the map's credits, and clear of the screen's sides.
  * On a map too small for them, they shrink to leave the area at least half of it each way.
  */
 internal fun areaFitPadding(size: DpSize): DpPadding {
@@ -77,7 +77,7 @@ internal fun areaFitPadding(size: DpSize): DpPadding {
     return DpPadding(left = side, top = AREA_FIT_TOP * downScale, right = side, bottom = AREA_FIT_BOTTOM * downScale)
 }
 
-/** Under the search bar and the line of missing parts under it, as for a track. */
+/** Under the search bar and the map's notice under it, as for a track. */
 private val AREA_FIT_TOP: Dp = 112.dp
 
 /** Above the map's credits; my location's buttons on the right may cover the area's lowest corner. */

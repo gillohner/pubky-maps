@@ -149,8 +149,8 @@ fun osmNotesUrl(server: String): String = URLBuilder(server).apply { appendPathS
  * may be on the map already. Which failures came before the request went out is the platform's to say
  * ([failedBeforeSending]; Android's engine throws a plain socket timeout when connecting a note). When
  * every server failed, the answer is [NoteAnswer.Unreachable] only if the request reached none of them,
- * else [NoteAnswer.Failed]. A failed note is not reported to the map's ServiceHealth line: it is the
- * user's own action, and its page says what happened.
+ * else [NoteAnswer.Failed]. A failed note is not reported to [to.pubky.maps.status.ServiceHealth] or the
+ * map's notice: it is the user's own action, and its page says what happened.
  */
 class HttpOsmNotes(
     private val client: HttpClient,
