@@ -113,11 +113,12 @@ With Android's animations removed the sheet stands at each stop on the frame aft
 3. At a public transport stop, its next [departures](departures.md).
 4. The Pinakes card's photo and **About** introduction, with their credits:
    - Where the place has an explicit Wikipedia or Wikidata link (from the Pinakes card's "Also on",
-     or, for a place without a card, from its own OpenStreetMap `wikipedia` or `wikidata` tag in
-     kept details), **About** fetches the full introduction from Wikipedia's REST summary in the
-     phone's language (else English), collapsed to four lines with **More** to expand in place,
+     its card's OpenStreetMap `wikipedia` or `wikidata` tag, or kept OpenStreetMap details once
+     stored), **About** fetches the full introduction from Wikipedia's `w/api.php` extracts API in
+     the phone's language (else English), collapsed to four lines with **More** to expand in place,
      **Read on Wikipedia**, and the credit **Wikipedia, CC BY-SA 4.0**. Disambiguation pages and
      missing articles leave no section, and the app never guesses an article from the place's name.
+     (Downloaded regions and custom offline areas do not store `wikipedia` or `wikidata` tags yet.)
    - Pinakes' own summary shows immediately while Wikipedia loads (and stays when Wikipedia cannot
      be reached, with its own credit).
    - An OpenStreetMap place nobody on Pubky has referenced yet has no card in Pinakes: the page
@@ -231,7 +232,7 @@ by `scripts/place/record-fixtures.py`).
 Paths are under `shared/src/commonMain/kotlin/to/pubky/maps/`.
 
 - `place/PlacePageController.kt`, `place/PlacePage.kt`, `place/PlaceSheet.kt`: loading and layout.
-- `place/Wikipedia.kt`: Wikipedia REST summaries in the phone's language (else English).
+- `place/Wikipedia.kt`: Wikipedia introductions in the phone's language (else English).
 - `ui/MapSheet.kt`, `ui/SheetStops.kt`: the sheet, its stops and its rules; `ui/SidePanel.kt`: the
   panel beside the map; `ui/Skeleton.kt`: the grey bars.
 - `place/PlaceActionRow.kt`: the actions.

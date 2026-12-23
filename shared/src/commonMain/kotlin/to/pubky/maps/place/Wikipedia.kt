@@ -14,7 +14,6 @@ import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.contentOrNull
-import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import to.pubky.maps.config.ServerDefaults
@@ -25,14 +24,14 @@ import to.pubky.maps.search.ServerFallback
 import to.pubky.maps.search.SourceAnswer
 import kotlin.time.Duration.Companion.seconds
 
-/** An article introduction from Wikipedia's REST summary API, kept in the place cache. */
+/** An article introduction from Wikipedia's extracts API, kept in the place cache. */
 @Serializable
 data class WikipediaSummary(
     /** Plain-text introduction (`extract`), never blank. */
     val extract: String,
     /** Web URL of the article ("Read on Wikipedia"), always http(s). */
     val url: String,
-    /** ISO 639-1 language code of the article (`"de"`, `"en"`). */
+    /** ISO 639-1 / edition language code of the article (`"de"`, `"en"`). */
     val lang: String,
     /** Article title as returned by Wikipedia. */
     val title: String,
@@ -57,7 +56,7 @@ fun interface WikipediaSource {
     /**
      * Fetches the introduction in [language] (else English) from [targets] in order, returning
      * `SourceAnswer.Answered(null)` when no article exists or the page is a disambiguation page,
-     * and [SourceAnswer.Unreachable] when no server could be reached.
+     * and [SourceAnswer.Unreachable] when a needed request failed without finding an article.
      */
     suspend fun summary(
         targets: List<WikipediaTarget>,
@@ -66,8 +65,8 @@ fun interface WikipediaSource {
 }
 
 /**
- * [WikipediaSource] over HTTP using Wikimedia's REST summary endpoint
- * (`/api/rest_v1/page/summary/{title}`) on the user's Wikipedia server list.
+ * [WikipediaSource] over HTTP using MediaWiki's query extracts API (`w/api.php` with
+ * `prop=extracts|pageprops|info` and `exintro=1`) on the user's Wikipedia server list.
  */
 class HttpWikipedia(
     private val client: HttpClient,
@@ -83,23 +82,21 @@ class HttpWikipedia(
         val preferred = normalizePhoneLanguage(language)
         val candidates = listOf(preferred, "en").distinct()
         var lastAnsweredServer: String? = null
+        var anyUnreachable = false
 
         for (target in targets) {
             when (target) {
                 is WikipediaTarget.Article -> {
-                    val resolved = resolveArticle(target, candidates)
-                    val summary =
-                        when (resolved) {
-                            is SourceAnswer.Answered -> {
-                                lastAnsweredServer = resolved.server
-                                resolved.value
-                            }
-
-                            SourceAnswer.Unreachable -> {
-                                continue
-                            }
+                    when (val resolved = resolveArticle(target, candidates)) {
+                        is SourceAnswer.Answered -> {
+                            lastAnsweredServer = resolved.server
+                            if (resolved.value != null) return resolved
                         }
-                    if (summary != null) return SourceAnswer.Answered(summary, lastAnsweredServer)
+
+                        SourceAnswer.Unreachable -> {
+                            anyUnreachable = true
+                        }
+                    }
                 }
 
                 is WikipediaTarget.Wikidata -> {
@@ -111,23 +108,29 @@ class HttpWikipedia(
                             }
 
                             SourceAnswer.Unreachable -> {
+                                anyUnreachable = true
                                 continue
                             }
                         }
                     for (lang in candidates) {
                         val title = sitelinks[lang] ?: continue
-                        when (val answer = fetchSummary(lang, title, fallbackUrl = null)) {
+                        when (val answer = fetchPage(lang, title, langLinkFor = null, fallbackUrl = null)) {
                             is SourceAnswer.Answered -> {
                                 lastAnsweredServer = answer.server
-                                if (answer.value != null) return answer
+                                if (answer.value.summary != null) {
+                                    return SourceAnswer.Answered(answer.value.summary, answer.server)
+                                }
                             }
 
-                            SourceAnswer.Unreachable -> {}
+                            SourceAnswer.Unreachable -> {
+                                anyUnreachable = true
+                            }
                         }
                     }
                 }
             }
         }
+        if (anyUnreachable) return SourceAnswer.Unreachable
         return lastAnsweredServer?.let { SourceAnswer.Answered(null, it) } ?: SourceAnswer.Unreachable
     }
 
@@ -136,51 +139,66 @@ class HttpWikipedia(
         candidates: List<String>,
     ): SourceAnswer<WikipediaSummary?> {
         val tagLang = normalizeWikiEdition(target.lang)
+        if (!isValidWikiEdition(tagLang)) return SourceAnswer.Answered(null, "")
+        val preferred = candidates.first()
         if (tagLang in candidates) {
-            if (target.checkLangLinks && tagLang != candidates.first()) {
-                val langLinked = fetchViaLangLinks(tagLang, target.title, candidates.first())
-                if (langLinked is SourceAnswer.Answered && langLinked.value != null) return langLinked
+            if (target.checkLangLinks && tagLang != preferred) {
+                when (val sourceAnswer = fetchPage(tagLang, target.title, langLinkFor = preferred, fallbackUrl = target.url)) {
+                    SourceAnswer.Unreachable -> {
+                        return SourceAnswer.Unreachable
+                    }
+
+                    is SourceAnswer.Answered -> {
+                        val page = sourceAnswer.value
+                        val targetTitle = page.langLinkTitle
+                        if (targetTitle != null) {
+                            when (val prefAnswer = fetchPage(preferred, targetTitle, langLinkFor = null, fallbackUrl = null)) {
+                                SourceAnswer.Unreachable -> {
+                                    return SourceAnswer.Unreachable
+                                }
+
+                                is SourceAnswer.Answered -> {
+                                    prefAnswer.value.summary?.let { return SourceAnswer.Answered(it, prefAnswer.server) }
+                                }
+                            }
+                        }
+                        return SourceAnswer.Answered(page.summary, sourceAnswer.server)
+                    }
+                }
             }
-            return fetchSummary(tagLang, target.title, target.url)
+            return when (val answer = fetchPage(tagLang, target.title, langLinkFor = null, fallbackUrl = target.url)) {
+                SourceAnswer.Unreachable -> SourceAnswer.Unreachable
+                is SourceAnswer.Answered -> SourceAnswer.Answered(answer.value.summary, answer.server)
+            }
         }
+
         // Tag is in another language (e.g. "de:..." on a "fr" phone): check phone's language then "en".
         var lastServer: String? = null
+        var anyUnreachable = false
         for (lang in candidates) {
-            when (val linked = fetchViaLangLinks(tagLang, target.title, lang)) {
-                is SourceAnswer.Answered -> {
-                    lastServer = linked.server
-                    if (linked.value != null) return linked
+            when (val sourceAnswer = fetchPage(tagLang, target.title, langLinkFor = lang, fallbackUrl = null)) {
+                SourceAnswer.Unreachable -> {
+                    anyUnreachable = true
                 }
 
-                SourceAnswer.Unreachable -> {}
+                is SourceAnswer.Answered -> {
+                    lastServer = sourceAnswer.server
+                    val targetTitle = sourceAnswer.value.langLinkTitle ?: continue
+                    when (val linked = fetchPage(lang, targetTitle, langLinkFor = null, fallbackUrl = null)) {
+                        SourceAnswer.Unreachable -> {
+                            anyUnreachable = true
+                        }
+
+                        is SourceAnswer.Answered -> {
+                            lastServer = linked.server
+                            linked.value.summary?.let { return SourceAnswer.Answered(it, linked.server) }
+                        }
+                    }
+                }
             }
         }
+        if (anyUnreachable) return SourceAnswer.Unreachable
         return lastServer?.let { SourceAnswer.Answered(null, it) } ?: SourceAnswer.Unreachable
-    }
-
-    private suspend fun fetchViaLangLinks(
-        sourceLang: String,
-        sourceTitle: String,
-        targetLang: String,
-    ): SourceAnswer<WikipediaSummary?> {
-        val titleAnswer =
-            fallback.first(servers()) { server ->
-                val url = wikipediaLangLinksUrl(server, sourceLang, sourceTitle, targetLang)
-                val response = client.get(url) { header(HttpHeaders.Accept, "application/json") }
-                if (response.status == HttpStatusCode.NotFound) return@first null
-                if (!response.status.isSuccess()) throw httpError(response)
-                parseWikipediaLangLink(response.bodyAsText(), targetLang)
-            }
-        return when (titleAnswer) {
-            is SourceAnswer.Answered -> {
-                val targetTitle = titleAnswer.value ?: return SourceAnswer.Answered(null, titleAnswer.server)
-                fetchSummary(targetLang, targetTitle, fallbackUrl = null)
-            }
-
-            SourceAnswer.Unreachable -> {
-                SourceAnswer.Unreachable
-            }
-        }
     }
 
     private suspend fun fetchWikidataSitelinks(
@@ -197,18 +215,23 @@ class HttpWikipedia(
             parseWikidataSitelinks(response.bodyAsText(), qid, languages)
         }
 
-    private suspend fun fetchSummary(
+    private suspend fun fetchPage(
         lang: String,
         title: String,
+        langLinkFor: String?,
         fallbackUrl: String?,
-    ): SourceAnswer<WikipediaSummary?> =
+    ): SourceAnswer<WikipediaQueryResult> =
         fallback.first(servers()) { server ->
-            val url = wikipediaSummaryUrl(server, lang, title)
+            val url =
+                wikipediaApiUrl(server, lang, title, langLinkFor)
+                    ?: return@first WikipediaQueryResult(summary = null, langLinkTitle = null)
             val response = client.get(url) { header(HttpHeaders.Accept, "application/json") }
-            if (response.status == HttpStatusCode.NotFound) return@first null
+            if (response.status == HttpStatusCode.NotFound) {
+                return@first WikipediaQueryResult(summary = null, langLinkTitle = null)
+            }
             if (!response.status.isSuccess()) throw httpError(response)
             val articleFallback = fallbackUrl ?: defaultWikipediaArticleUrl(server, lang, title)
-            parseWikipediaSummary(response.bodyAsText(), lang, articleFallback)
+            parseWikipediaQuery(response.bodyAsText(), lang, articleFallback, langLinkFor)
         }
 
     private fun httpError(response: io.ktor.client.statement.HttpResponse): SearchHttpException {
@@ -242,6 +265,7 @@ fun wikipediaTargets(
         checkLangLinks: Boolean = false,
     ) {
         val normLang = normalizeWikiEdition(lang)
+        if (!isValidWikiEdition(normLang)) return
         val cleanTitle = title.trim().replace(' ', '_')
         if (cleanTitle.isEmpty()) return
         val key = "article:$normLang:$cleanTitle"
@@ -283,7 +307,7 @@ fun wikipediaTargets(
 
 /**
  * The Wikipedia URL from `alsoOn` matching [language] (else English) for "Read on Wikipedia" while
- * the full summary loads or when Wikipedia cannot be reached.
+ * the introduction loads or when Wikipedia cannot be reached.
  */
 fun alsoOnWikipediaUrl(
     links: List<AlsoOnLink>,
@@ -295,6 +319,14 @@ fun alsoOnWikipediaUrl(
         ?: safeLinks.firstOrNull { it.site == "Wikipedia (en)" }?.uri
 }
 
+private val wikiEditionPattern = Regex("^[a-z]{2,12}(-[a-z0-9]{1,12})*$")
+
+/** True when [lang] is a valid Wikipedia edition subdomain label (and never `"www"` or `"m"`). */
+internal fun isValidWikiEdition(lang: String): Boolean {
+    val norm = lang.trim().lowercase()
+    return norm != "www" && norm != "m" && wikiEditionPattern.matches(norm)
+}
+
 /** Normalizes a phone locale language tag (`"de-CH"` -> `"de"`, legacy Java `"iw"` -> `"he"`). */
 internal fun normalizePhoneLanguage(language: String): String {
     val base =
@@ -303,17 +335,18 @@ internal fun normalizePhoneLanguage(language: String): String {
             .lowercase()
             .substringBefore('-')
             .substringBefore('_')
-    return when (base) {
-        "iw" -> "he"
-        "in" -> "id"
-        "ji" -> "yi"
-        "" -> "en"
-        else -> base
-    }
+    val mapped =
+        when (base) {
+            "iw" -> "he"
+            "in" -> "id"
+            "ji" -> "yi"
+            else -> base
+        }
+    return mapped.takeIf(::isValidWikiEdition) ?: "en"
 }
 
 /** Normalizes a Wikipedia edition subdomain (`"BE-TARASK"` -> `"be-tarask"`), preserving hyphens. */
-internal fun normalizeWikiEdition(lang: String): String = lang.trim().lowercase().ifEmpty { "en" }
+internal fun normalizeWikiEdition(lang: String): String = lang.trim().lowercase()
 
 /**
  * Parses an OSM `wikipedia` tag (`"de:Kunsthaus Zürich"`, `"https://de.wikipedia.org/wiki/..."`,
@@ -329,39 +362,48 @@ internal fun parseWikipediaTag(
     }
     val withoutFragment = trimmed.substringBefore('#').trim().ifEmpty { return null }
     val colon = withoutFragment.indexOf(':')
-    if (colon in 2..12) {
+    if (colon in 1..12) {
         val prefix = withoutFragment.substring(0, colon).lowercase()
         val rest = withoutFragment.substring(colon + 1).trim()
-        if (prefix.all { it in 'a'..'z' || it == '-' } && rest.isNotEmpty()) {
-            return Triple(normalizeWikiEdition(prefix), rest.replace(' ', '_'), null)
+        if (prefix.all { it in 'a'..'z' || it in '0'..'9' || it == '-' }) {
+            if (!isValidWikiEdition(prefix) || rest.isEmpty()) return null
+            return Triple(prefix, rest.replace(' ', '_'), null)
         }
     }
-    return Triple(normalizePhoneLanguage(defaultLang), withoutFragment.replace(' ', '_'), null)
+    val normDefault = normalizePhoneLanguage(defaultLang)
+    if (!isValidWikiEdition(normDefault)) return null
+    return Triple(normDefault, withoutFragment.replace(' ', '_'), null)
 }
 
 /** Parses `https://<lang>.wikipedia.org/wiki/<title>` into `(lang, title)`. */
 internal fun parseWikipediaUrl(url: String): Pair<String, String>? {
     val trimmed = url.trim()
-    val afterScheme =
-        when {
-            trimmed.startsWith("https://", ignoreCase = true) -> trimmed.drop(8)
-            trimmed.startsWith("http://", ignoreCase = true) -> trimmed.drop(7)
-            else -> return null
-        }
-    val host = afterScheme.substringBefore('/').substringBefore(':').lowercase()
+    val withoutFragment = trimmed.substringBefore('#')
+    val host = ServerUrl.hostOf(withoutFragment) ?: return null
+    val afterScheme = withoutFragment.substringAfter("://", "")
+    val authority = afterScheme.substringBefore('/').substringBefore('?')
+    if (':' in authority) return null
     val lang =
         when {
             host.endsWith(".m.wikipedia.org") -> host.removeSuffix(".m.wikipedia.org")
             host.endsWith(".wikipedia.org") -> host.removeSuffix(".wikipedia.org")
             else -> return null
         }
-    if (lang.isEmpty() || lang == "www") return null
-    val path = afterScheme.substringAfter('/', "")
+    if (!isValidWikiEdition(lang)) return null
+    val beforeQuery = afterScheme.substringBefore('?')
+    val path = beforeQuery.substringAfter('/', "")
     if (!path.startsWith("wiki/")) return null
-    val rawTitle = path.removePrefix("wiki/").substringBefore('#').substringBefore('?')
+    val rawTitle = path.removePrefix("wiki/")
     if (rawTitle.isEmpty()) return null
-    val decoded = rawTitle.decodeURLPart().replace(' ', '_')
-    return normalizeWikiEdition(lang) to decoded
+    val decoded =
+        try {
+            rawTitle.decodeURLPart()
+        } catch (_: Exception) {
+            return null
+        }
+    val clean = decoded.replace(' ', '_').trim()
+    if (clean.isEmpty()) return null
+    return lang to clean
 }
 
 private val wikidataPattern = Regex("Q[1-9][0-9]*")
@@ -390,34 +432,40 @@ private fun isWikimediaHost(server: String): Boolean {
 private fun wikiOrigin(
     server: String,
     lang: String,
-): String = if (isWikimediaHost(server)) "https://$lang.wikipedia.org" else server
+): String? {
+    val norm = normalizeWikiEdition(lang)
+    if (!isValidWikiEdition(norm)) return null
+    return if (isWikimediaHost(server)) "https://$norm.wikipedia.org" else server
+}
 
-internal fun wikipediaSummaryUrl(
+internal fun wikipediaApiUrl(
     server: String,
     lang: String,
     title: String,
-): String =
-    URLBuilder(wikiOrigin(server, lang))
-        .apply {
-            appendPathSegments(listOf("api", "rest_v1", "page", "summary", title.replace(' ', '_')), encodeSlash = true)
-        }.buildString()
-
-internal fun wikipediaLangLinksUrl(
-    server: String,
-    sourceLang: String,
-    sourceTitle: String,
-    targetLang: String,
-): String =
-    URLBuilder(wikiOrigin(server, sourceLang))
+    langLinkFor: String? = null,
+): String? {
+    val origin = wikiOrigin(server, lang) ?: return null
+    val targetLang =
+        langLinkFor?.let {
+            normalizeWikiEdition(it).takeIf(::isValidWikiEdition) ?: return null
+        }
+    val prop = if (targetLang != null) "extracts|pageprops|info|langlinks" else "extracts|pageprops|info"
+    return URLBuilder(origin)
         .apply {
             appendPathSegments("w", "api.php")
             parameters.append("action", "query")
-            parameters.append("titles", sourceTitle.replace(' ', '_'))
-            parameters.append("prop", "langlinks")
-            parameters.append("lllang", targetLang)
+            parameters.append("prop", prop)
+            parameters.append("exintro", "1")
+            parameters.append("explaintext", "1")
+            parameters.append("ppprop", "disambiguation")
+            parameters.append("inprop", "url")
+            if (targetLang != null) parameters.append("lllang", targetLang)
             parameters.append("redirects", "1")
             parameters.append("format", "json")
+            parameters.append("formatversion", "2")
+            parameters.append("titles", title.replace(' ', '_'))
         }.buildString()
+}
 
 /**
  * Wikidata `wbgetentities` URL when the active server is Wikimedia's default Wikipedia host (or a
@@ -428,6 +476,8 @@ internal fun wikidataSitelinksUrl(
     qid: String,
     languages: List<String>,
 ): String? {
+    val validLanguages = languages.map(::normalizeWikiEdition).filter(::isValidWikiEdition)
+    if (validLanguages.isEmpty()) return null
     val base =
         when {
             isWikimediaHost(server) -> ServerDefaults.WIKIDATA_COMPANION_URL
@@ -440,7 +490,7 @@ internal fun wikidataSitelinksUrl(
             parameters.append("action", "wbgetentities")
             parameters.append("ids", qid)
             parameters.append("props", "sitelinks")
-            parameters.append("sitefilter", languages.joinToString("|") { "${it}wiki" })
+            parameters.append("sitefilter", validLanguages.joinToString("|") { "${it}wiki" })
             parameters.append("format", "json")
         }.buildString()
 }
@@ -449,64 +499,94 @@ private fun defaultWikipediaArticleUrl(
     server: String,
     lang: String,
     title: String,
-): String =
-    URLBuilder(if (isWikimediaHost(server)) "https://$lang.wikipedia.org" else server)
+): String? {
+    val origin = wikiOrigin(server, lang) ?: return null
+    return URLBuilder(origin)
         .apply {
             appendPathSegments(listOf("wiki", title.replace(' ', '_')), encodeSlash = true)
         }.buildString()
-
-/**
- * Reads a Wikipedia REST summary JSON response; null for disambiguation pages, non-article pages,
- * or answers with blank text.
- */
-internal fun parseWikipediaSummary(
-    json: String,
-    requestedLang: String,
-    fallbackUrl: String,
-): WikipediaSummary? {
-    val dto =
-        try {
-            SearchJson.decodeFromString(WikipediaSummaryDto.serializer(), json)
-        } catch (_: Exception) {
-            return null
-        }
-    if (dto.type != "standard") return null
-    val extract = dto.extract?.trim()?.ifEmpty { null } ?: return null
-    val url =
-        httpLink(dto.contentUrls?.desktop?.page)
-            ?: httpLink(dto.contentUrls?.mobile?.page)
-            ?: httpLink(fallbackUrl)
-            ?: return null
-    val lang = dto.lang?.let(::normalizeWikiEdition) ?: normalizeWikiEdition(requestedLang)
-    val title = dto.title?.trim()?.ifEmpty { null } ?: return null
-    return WikipediaSummary(extract = extract, url = url, lang = lang, title = title)
 }
 
-internal fun parseWikipediaLangLink(
-    json: String,
-    targetLang: String,
-): String? {
-    val root =
-        try {
-            SearchJson.parseToJsonElement(json).jsonObject
-        } catch (_: Exception) {
-            return null
-        }
-    val pages = root["query"]?.jsonObject?.get("pages")?.jsonObject ?: return null
-    for ((_, page) in pages) {
-        val links = page.jsonObject["langlinks"]?.jsonArray ?: continue
-        for (item in links) {
-            val obj = item.jsonObject
-            if (obj["lang"]?.jsonPrimitive?.contentOrNull == targetLang) {
-                return obj["*"]
-                    ?.jsonPrimitive
-                    ?.contentOrNull
-                    ?.trim()
-                    ?.ifEmpty { null }
+internal data class WikipediaQueryResult(
+    val summary: WikipediaSummary?,
+    val langLinkTitle: String?,
+)
+
+private val multiSpacePattern = Regex("[ \\t]+")
+private val openParenSepPattern = Regex("\\(\\s*[;,]\\s*")
+private val closeParenSepPattern = Regex("\\s*[;,]\\s*\\)")
+private val openParenSpacePattern = Regex("\\(\\s+")
+private val spaceCloseParenPattern = Regex("\\s+\\)")
+private val emptyParenPattern = Regex("\\(\\s*\\)")
+
+/** Formats a plain-text `exintro` extract with blank lines between paragraphs and clean parentheses. */
+internal fun formatWikipediaExtract(raw: String): String? {
+    val paragraphs =
+        raw
+            .replace("\r\n", "\n")
+            .split('\n')
+            .mapNotNull { line ->
+                var clean = line.trim().replace(multiSpacePattern, " ")
+                if (clean.isEmpty()) return@mapNotNull null
+                // MediaWiki strips audio/IPA templates inside parentheses, leaving "(  ; ...)" or "( )".
+                clean = clean.replace(openParenSepPattern, "(")
+                clean = clean.replace(closeParenSepPattern, ")")
+                clean = clean.replace(openParenSpacePattern, "(")
+                clean = clean.replace(spaceCloseParenPattern, ")")
+                clean = clean.replace(emptyParenPattern, "")
+                clean = clean.replace(multiSpacePattern, " ").trim()
+                clean.ifEmpty { null }
             }
+    return paragraphs.joinToString("\n\n").ifEmpty { null }
+}
+
+/**
+ * Reads a MediaWiki `w/api.php?action=query&prop=extracts|pageprops|info...&formatversion=2` JSON
+ * response; `summary` is null for missing or disambiguation pages or blank extracts. Throws on
+ * unreadable JSON or responses missing `query.pages` so [ServerFallback] tries the next server.
+ */
+internal fun parseWikipediaQuery(
+    json: String,
+    requestedLang: String,
+    fallbackUrl: String?,
+    targetLangLink: String? = null,
+): WikipediaQueryResult {
+    val dto = SearchJson.decodeFromString(WikipediaQueryEnvelopeDto.serializer(), json)
+    val pages = dto.query?.pages ?: throw IllegalStateException("Missing query.pages in Wikipedia response")
+    val page = pages.firstOrNull() ?: return WikipediaQueryResult(summary = null, langLinkTitle = null)
+    val langLinkTitle =
+        targetLangLink?.let { target ->
+            val normTarget = normalizeWikiEdition(target)
+            page.langlinks
+                ?.firstOrNull { it.lang?.let(::normalizeWikiEdition) == normTarget }
+                ?.title
+                ?.trim()
+                ?.ifEmpty { null }
         }
+    if (page.missing == true || page.pageprops?.containsKey("disambiguation") == true) {
+        return WikipediaQueryResult(summary = null, langLinkTitle = langLinkTitle)
     }
-    return null
+    val extract =
+        page.extract?.let(::formatWikipediaExtract)
+            ?: return WikipediaQueryResult(summary = null, langLinkTitle = langLinkTitle)
+    val url =
+        httpLink(page.fullurl)
+            ?: httpLink(page.canonicalurl)
+            ?: httpLink(fallbackUrl)
+            ?: return WikipediaQueryResult(summary = null, langLinkTitle = langLinkTitle)
+    val lang =
+        page.pagelanguage
+            ?.let(::normalizeWikiEdition)
+            ?.takeIf(::isValidWikiEdition)
+            ?: normalizeWikiEdition(requestedLang)
+    if (!isValidWikiEdition(lang)) return WikipediaQueryResult(summary = null, langLinkTitle = langLinkTitle)
+    val title =
+        page.title?.trim()?.ifEmpty { null }
+            ?: return WikipediaQueryResult(summary = null, langLinkTitle = langLinkTitle)
+    return WikipediaQueryResult(
+        summary = WikipediaSummary(extract = extract, url = url, lang = lang, title = title),
+        langLinkTitle = langLinkTitle,
+    )
 }
 
 internal fun parseWikidataSitelinks(
@@ -514,15 +594,12 @@ internal fun parseWikidataSitelinks(
     qid: String,
     languages: List<String>,
 ): Map<String, String> {
-    val root =
-        try {
-            SearchJson.parseToJsonElement(json).jsonObject
-        } catch (_: Exception) {
-            return emptyMap()
-        }
+    val root = SearchJson.parseToJsonElement(json).jsonObject
+    val entities =
+        root["entities"] as? JsonObject
+            ?: throw IllegalStateException("Missing entities in Wikidata response")
     val sitelinks =
-        (root["entities"] as? JsonObject)
-            ?.get(qid)
+        entities[qid]
             ?.jsonObject
             ?.get("sitelinks")
             ?.jsonObject
@@ -543,21 +620,29 @@ internal fun parseWikidataSitelinks(
 }
 
 @Serializable
-private data class WikipediaSummaryDto(
-    val type: String? = null,
+private data class WikipediaQueryEnvelopeDto(
+    val query: WikipediaQueryDto? = null,
+)
+
+@Serializable
+private data class WikipediaQueryDto(
+    val pages: List<WikipediaQueryPageDto>? = null,
+)
+
+@Serializable
+private data class WikipediaQueryPageDto(
     val title: String? = null,
     val extract: String? = null,
+    val missing: Boolean? = null,
+    val pageprops: JsonObject? = null,
+    val pagelanguage: String? = null,
+    val fullurl: String? = null,
+    val canonicalurl: String? = null,
+    val langlinks: List<WikipediaLangLinkDto>? = null,
+)
+
+@Serializable
+private data class WikipediaLangLinkDto(
     val lang: String? = null,
-    @SerialName("content_urls") val contentUrls: WikipediaContentUrls? = null,
-)
-
-@Serializable
-private data class WikipediaContentUrls(
-    val desktop: WikipediaPageUrl? = null,
-    val mobile: WikipediaPageUrl? = null,
-)
-
-@Serializable
-private data class WikipediaPageUrl(
-    val page: String? = null,
+    @SerialName("title") val title: String? = null,
 )

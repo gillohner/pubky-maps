@@ -1311,4 +1311,131 @@ class PlacePageControllerTest {
             )
             assertEquals("Ein Café in Schötz.", cache.read(cafe8.uri)?.wikipedia?.extract)
         }
+
+    @Test
+    fun badPercentEncodingInAlsoOnWikipediaUrlStillLoadsThePage() =
+        runTest {
+            val badCard =
+                PlaceCardInfo(
+                    id = "card-bad-pct",
+                    uri = "https://www.openstreetmap.org/node/42",
+                    name = "100% Café",
+                    type = "Café",
+                    category = "amenity/cafe",
+                    address = null,
+                    lat = 47.37,
+                    lon = 8.54,
+                    description = "Instant description",
+                    image = null,
+                    credits = emptyList(),
+                    attribution = null,
+                    alsoOn =
+                        listOf(
+                            AlsoOnLink("Wikipedia (en)", "https://en.wikipedia.org/wiki/100%_Caf%C3%A9", derived = true),
+                            AlsoOnLink("Wikipedia (de)", "https://de.wikipedia.org/wiki/Caf%C3%A9%", derived = true),
+                        ),
+                    refs = listOf("https://www.openstreetmap.org/node/42"),
+                    collections = 0,
+                    facts = emptyMap(),
+                )
+            val data =
+                object : PlaceData by FakePlaceData() {
+                    override suspend fun card(uris: List<String>) = SourceAnswer.Answered(badCard, "pinakes")
+                }
+            val place =
+                PlaceRef(
+                    uri = "https://www.openstreetmap.org/node/42",
+                    name = "100% Café",
+                    point = GeoPoint(47.37, 8.54),
+                    osm = OsmId(OsmType.Node, 42),
+                    source = PlaceSource.Pinakes,
+                )
+            val pages = controller(data, wikipedia = WikipediaSource { _, _ -> SourceAnswer.Answered(null, "wiki") }, language = "en")
+            pages.open(place)
+            advanceUntilIdle()
+            assertEquals(
+                "100% Café",
+                pages.state.value
+                    ?.card
+                    ?.name,
+            )
+            assertNull(pages.state.value?.wikipedia)
+        }
+
+    @Test
+    fun unreachableWikipediaPreservesCachedSummaryEvenWhenPinakesCardAnswers() =
+        runTest {
+            val cache = MemoryPlaceCache()
+            val place =
+                PlaceRef(
+                    uri = "https://www.openstreetmap.org/relation/3768127",
+                    name = "Kunsthaus",
+                    point = GeoPoint(47.3702241, 8.5479797),
+                    osm = OsmId(OsmType.Relation, 3768127),
+                    source = PlaceSource.Pinakes,
+                )
+            val cachedSummary =
+                WikipediaSummary(
+                    extract = "Cached German intro.",
+                    url = "https://de.wikipedia.org/wiki/Kunsthaus_Z%C3%BCrich",
+                    lang = "de",
+                    title = "Kunsthaus Zürich",
+                )
+            val card =
+                PlaceCardInfo(
+                    id = "card-kunsthaus",
+                    uri = place.uri,
+                    name = "Kunsthaus",
+                    type = "Museum",
+                    category = "tourism/museum",
+                    address = null,
+                    lat = 47.3702241,
+                    lon = 8.5479797,
+                    description = "Pinakes instant summary",
+                    image = null,
+                    credits = emptyList(),
+                    attribution = null,
+                    alsoOn = listOf(AlsoOnLink("Wikipedia (de)", "https://de.wikipedia.org/wiki/Kunsthaus_Z%C3%BCrich", derived = true)),
+                    refs = listOf(place.uri),
+                    collections = 0,
+                    facts = emptyMap(),
+                )
+            cache.write(
+                PlaceSnapshot(
+                    uri = place.uri,
+                    card = card,
+                    social = null,
+                    people = emptyList(),
+                    posts = emptyList(),
+                    photos = emptyList(),
+                    lists = emptyList(),
+                    savedAt = 10_000,
+                    wikipedia = cachedSummary,
+                    wikipediaAt = 10_000,
+                ),
+            )
+            val data =
+                object : PlaceData by FakePlaceData() {
+                    override suspend fun card(uris: List<String>) = SourceAnswer.Answered(card, "pinakes")
+                }
+            val pages =
+                controller(
+                    data,
+                    cache,
+                    wikipedia = WikipediaSource { _, _ -> SourceAnswer.Unreachable },
+                    language = "de",
+                    clock = TestClock(25_000),
+                )
+            pages.open(place)
+            advanceUntilIdle()
+            assertEquals(
+                "Cached German intro.",
+                pages.state.value
+                    ?.wikipedia
+                    ?.extract,
+            )
+            assertEquals(10_000, pages.state.value?.wikipediaAt)
+            assertEquals("Cached German intro.", cache.read(place.uri)?.wikipedia?.extract)
+            assertEquals(10_000, cache.read(place.uri)?.wikipediaAt)
+        }
 }

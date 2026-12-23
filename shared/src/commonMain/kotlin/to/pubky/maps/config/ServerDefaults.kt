@@ -87,8 +87,8 @@ object ServerDefaults {
                 Service.Photon to listOf(ServerEntry("Photon by Komoot", "https://photon.komoot.io", listOf(photon, openStreetMap))),
                 Service.Pinakes to
                     listOf(ServerEntry("Pinakes (development)", "https://8092--main--pinakes--gil.coder.riginode.xyz")),
-                // Wikipedia REST summaries in the phone's language (else English), fetched when a
-                // place page opens. Off in Offline mode except cached summaries.
+                // Wikipedia introductions in the phone's language (else English), fetched when a
+                // place page opens. Off in Offline mode except cached introductions.
                 Service.Wikipedia to listOf(ServerEntry("Wikipedia", WIKIPEDIA_DEFAULT_URL)),
                 Service.Nexus to
                     listOf(ServerEntry("Nexus (development)", "https://8080--main--pubky-staging--gil.coder.riginode.xyz")),
