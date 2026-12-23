@@ -12,29 +12,70 @@ import io.ktor.http.decodeURLPart
 import io.ktor.http.isSuccess
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.Transient
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import to.pubky.maps.config.ServerDefaults
 import to.pubky.maps.config.ServerUrl
+import to.pubky.maps.search.BAKERY_SHOPS
+import to.pubky.maps.search.BAR_AMENITIES
+import to.pubky.maps.search.EDUCATION_AMENITIES
+import to.pubky.maps.search.FOOD_AMENITIES
+import to.pubky.maps.search.FOOD_SHOPS
+import to.pubky.maps.search.HOTEL_TOURISM
+import to.pubky.maps.search.PlaceKind
 import to.pubky.maps.search.SearchHttpException
 import to.pubky.maps.search.SearchJson
 import to.pubky.maps.search.ServerFallback
 import to.pubky.maps.search.SourceAnswer
+import to.pubky.maps.search.TAG_LABELS
+import to.pubky.maps.search.categoryOf
+import to.pubky.maps.search.isEventType
+import to.pubky.maps.search.placeKindOf
 import kotlin.time.Duration.Companion.seconds
 
-/** An article introduction from Wikipedia's extracts API, kept in the place cache. */
+/** Which Wikimedia wiki a MediaWiki extracts reader fetches from. */
+enum class WikiSite(
+    internal val hostSuffix: String,
+    internal val sitelinkSuffix: String,
+    internal val alsoOnPrefix: String,
+    internal val defaultHosts: Set<String>,
+    internal val osmTagKey: String,
+) {
+    Wikipedia(
+        hostSuffix = "wikipedia.org",
+        sitelinkSuffix = "wiki",
+        alsoOnPrefix = "Wikipedia (",
+        defaultHosts = setOf("wikipedia.org", "www.wikipedia.org"),
+        osmTagKey = "wikipedia",
+    ),
+    Wikivoyage(
+        hostSuffix = "wikivoyage.org",
+        sitelinkSuffix = "wikivoyage",
+        alsoOnPrefix = "Wikivoyage (",
+        defaultHosts = setOf("wikivoyage.org", "www.wikivoyage.org"),
+        osmTagKey = "wikivoyage",
+    ),
+}
+
+/** An article introduction from Wikipedia's or Wikivoyage's extracts API, kept in the place cache. */
 @Serializable
 data class WikipediaSummary(
     /** Plain-text introduction (`extract`), never blank. */
     val extract: String,
-    /** Web URL of the article ("Read on Wikipedia"), always http(s). */
+    /** Web URL of the article ("Read on Wikipedia" / "Read on Wikivoyage"), always http(s). */
     val url: String,
     /** ISO 639-1 / edition language code of the article (`"de"`, `"en"`). */
     val lang: String,
-    /** Article title as returned by Wikipedia. */
+    /** Article title as returned by Wikipedia or Wikivoyage. */
     val title: String,
+    /** Wikidata entity id (`Q...`) from Wikipedia `pageprops.wikibase_item`, when returned. */
+    val wikibaseItem: String? = null,
+    /** True when an earlier preferred-language request failed before falling back to English. */
+    @Transient
+    val partialFallback: Boolean = false,
 )
 
 /** How a place points to an explicit Wikipedia or Wikidata article (never guessed by name). */
@@ -66,11 +107,12 @@ fun interface WikipediaSource {
 
 /**
  * [WikipediaSource] over HTTP using MediaWiki's query extracts API (`w/api.php` with
- * `prop=extracts|pageprops|info` and `exintro=1`) on the user's Wikipedia server list.
+ * `prop=extracts|pageprops|info` and `exintro=1`) on the user's Wikipedia or Wikivoyage server list.
  */
 class HttpWikipedia(
     private val client: HttpClient,
     private val servers: () -> List<String>,
+    private val site: WikiSite = WikiSite.Wikipedia,
 ) : WikipediaSource {
     private val fallback = ServerFallback()
 
@@ -90,7 +132,12 @@ class HttpWikipedia(
                     when (val resolved = resolveArticle(target, candidates)) {
                         is SourceAnswer.Answered -> {
                             lastAnsweredServer = resolved.server
-                            if (resolved.value != null) return resolved
+                            resolved.value?.let {
+                                return SourceAnswer.Answered(
+                                    it.withFallbackFlag(anyUnreachable, preferred),
+                                    resolved.server,
+                                )
+                            }
                         }
 
                         SourceAnswer.Unreachable -> {
@@ -117,8 +164,8 @@ class HttpWikipedia(
                         when (val answer = fetchPage(lang, title, langLinkFor = null, fallbackUrl = null)) {
                             is SourceAnswer.Answered -> {
                                 lastAnsweredServer = answer.server
-                                if (answer.value.summary != null) {
-                                    return SourceAnswer.Answered(answer.value.summary, answer.server)
+                                answer.value.summary?.let {
+                                    return SourceAnswer.Answered(it.withFallbackFlag(anyUnreachable, preferred), answer.server)
                                 }
                             }
 
@@ -133,6 +180,11 @@ class HttpWikipedia(
         if (anyUnreachable) return SourceAnswer.Unreachable
         return lastAnsweredServer?.let { SourceAnswer.Answered(null, it) } ?: SourceAnswer.Unreachable
     }
+
+    private fun WikipediaSummary.withFallbackFlag(
+        hadUnreachable: Boolean,
+        preferred: String,
+    ): WikipediaSummary = if (hadUnreachable && lang != preferred) copy(partialFallback = true) else this
 
     private suspend fun resolveArticle(
         target: WikipediaTarget.Article,
@@ -154,7 +206,14 @@ class HttpWikipedia(
                         if (targetTitle != null) {
                             when (val prefAnswer = fetchPage(preferred, targetTitle, langLinkFor = null, fallbackUrl = null)) {
                                 SourceAnswer.Unreachable -> {
-                                    return SourceAnswer.Unreachable
+                                    // We already have the English article: return it marked as partialFallback
+                                    // so cached preferred-language text stays while a fresh page still gets English.
+                                    return page.summary?.let {
+                                        SourceAnswer.Answered(
+                                            it.withFallbackFlag(hadUnreachable = true, preferred = preferred),
+                                            sourceAnswer.server,
+                                        )
+                                    } ?: SourceAnswer.Unreachable
                                 }
 
                                 is SourceAnswer.Answered -> {
@@ -191,7 +250,9 @@ class HttpWikipedia(
 
                         is SourceAnswer.Answered -> {
                             lastServer = linked.server
-                            linked.value.summary?.let { return SourceAnswer.Answered(it, linked.server) }
+                            linked.value.summary?.let {
+                                return SourceAnswer.Answered(it.withFallbackFlag(anyUnreachable, preferred), linked.server)
+                            }
                         }
                     }
                 }
@@ -207,12 +268,12 @@ class HttpWikipedia(
     ): SourceAnswer<Map<String, String>> =
         fallback.first(servers()) { server ->
             val url =
-                wikidataSitelinksUrl(server, qid, languages)
+                wikidataSitelinksUrl(server, qid, languages, site)
                     ?: return@first emptyMap()
             val response = client.get(url) { header(HttpHeaders.Accept, "application/json") }
             if (response.status == HttpStatusCode.NotFound) return@first emptyMap()
             if (!response.status.isSuccess()) throw httpError(response)
-            parseWikidataSitelinks(response.bodyAsText(), qid, languages)
+            parseWikidataSitelinks(response.bodyAsText(), qid, languages, site)
         }
 
     private suspend fun fetchPage(
@@ -223,14 +284,14 @@ class HttpWikipedia(
     ): SourceAnswer<WikipediaQueryResult> =
         fallback.first(servers()) { server ->
             val url =
-                wikipediaApiUrl(server, lang, title, langLinkFor)
+                wikipediaApiUrl(server, lang, title, langLinkFor, site)
                     ?: return@first WikipediaQueryResult(summary = null, langLinkTitle = null)
             val response = client.get(url) { header(HttpHeaders.Accept, "application/json") }
             if (response.status == HttpStatusCode.NotFound) {
                 return@first WikipediaQueryResult(summary = null, langLinkTitle = null)
             }
             if (!response.status.isSuccess()) throw httpError(response)
-            val articleFallback = fallbackUrl ?: defaultWikipediaArticleUrl(server, lang, title)
+            val articleFallback = fallbackUrl ?: defaultWikipediaArticleUrl(server, lang, title, site)
             parseWikipediaQuery(response.bodyAsText(), lang, articleFallback, langLinkFor)
         }
 
@@ -253,6 +314,103 @@ fun wikipediaTargets(
     card: PlaceCardInfo?,
     facts: Map<String, String>?,
     language: String,
+): List<WikipediaTarget> = wikiTargets(WikiSite.Wikipedia, card, facts, language)
+
+/**
+ * Picks the ordered [WikipediaTarget]s for a Wikivoyage travel guide in [language] (else English)
+ * from Pinakes' `alsoOn` links, explicit `wikivoyage`/`wikidata` tags, and/or Wikipedia's
+ * [wikibaseItem]. Never guesses an article from the place's name.
+ */
+fun wikivoyageTargets(
+    card: PlaceCardInfo?,
+    facts: Map<String, String>?,
+    language: String,
+    wikibaseItem: String? = null,
+): List<WikipediaTarget> = wikiTargets(WikiSite.Wikivoyage, card, facts, language, wikibaseItem)
+
+/**
+ * Whether [place] / [card] has an explicit Wikivoyage link or tag, or belongs to a kind that has
+ * travel guides (towns, districts, sights, airports, and unclassified places; not shops, cafés or
+ * events).
+ */
+fun isTravelGuidePlace(
+    place: PlaceRef,
+    card: PlaceCardInfo?,
+    facts: Map<String, String>? = null,
+): Boolean {
+    if (card?.event != null || isEventType(card?.type, card?.typePath.orEmpty())) return false
+    if (hasExplicitWikivoyage(card, facts)) return true
+    val cardCategory = card?.category
+    val cardKey = cardCategory?.substringBefore('/')?.ifEmpty { null }
+    val cardValue = cardCategory?.substringAfter('/', "")?.ifEmpty { null }
+    val cardCategoryKind = if (cardKey != null && cardValue != null) placeKindOf(cardKey, cardValue, photonType = null) else PlaceKind.Other
+    val typePath = card?.typePath?.ifEmpty { listOfNotNull(card.type) }.orEmpty()
+    val typeKind = if (typePath.isNotEmpty()) placeKindOf(typePath) else PlaceKind.Other
+    val cardKind = if (cardCategoryKind != PlaceKind.Other) cardCategoryKind else typeKind
+    if (cardKind != PlaceKind.Other) return isGuideKind(cardKind, cardKey, typePath)
+
+    val placeCategory = place.category ?: return true
+    if ('/' in placeCategory) {
+        val key = placeCategory.substringBefore('/').ifEmpty { null }
+        val value = placeCategory.substringAfter('/', "").ifEmpty { null }
+        return isGuideKind(placeKindOf(key, value, photonType = null), key, typePath)
+    }
+    if (isTransitStop(cardCategory = null, cardTypes = emptyList(), category = placeCategory)) return false
+    return placeCategory !in NON_GUIDE_LABELS && !placeCategory.endsWith(" shop")
+}
+
+private fun isGuideKind(
+    kind: PlaceKind,
+    key: String?,
+    typePath: List<String>,
+): Boolean =
+    when (kind) {
+        PlaceKind.Area, PlaceKind.Culture, PlaceKind.Nature, PlaceKind.Other -> true
+        PlaceKind.Transit -> key == "aeroway" || "Airport" in typePath
+        else -> false
+    }
+
+/** Human-readable category labels ([categoryOf]) for non-guide places (food, shops, hotels, schools, streets). */
+private val NON_GUIDE_LABELS: Set<String> =
+    (
+        FOOD_AMENITIES.mapNotNull { categoryOf("amenity", it, photonType = null) } +
+            BAR_AMENITIES.mapNotNull { categoryOf("amenity", it, photonType = null) } +
+            BAKERY_SHOPS.mapNotNull { categoryOf("shop", it, photonType = null) } +
+            FOOD_SHOPS.mapNotNull { categoryOf("shop", it, photonType = null) } +
+            HOTEL_TOURISM.mapNotNull { categoryOf("tourism", it, photonType = null) } +
+            EDUCATION_AMENITIES.mapNotNull { categoryOf("amenity", it, photonType = null) } +
+            TAG_LABELS.entries.filter { (tag, _) -> tag.startsWith("shop/") }.map { it.value } +
+            listOfNotNull(
+                categoryOf("amenity", "cafe", photonType = null),
+                categoryOf("shop", "coffee", photonType = null),
+                categoryOf("amenity", "pharmacy", photonType = null),
+                categoryOf("amenity", "fuel", photonType = null),
+                categoryOf("amenity", "atm", photonType = null),
+                categoryOf("amenity", "doctors", photonType = null),
+                categoryOf("amenity", "veterinary", photonType = null),
+                categoryOf("amenity", "bureau_de_change", photonType = null),
+                categoryOf("shop", "yes", photonType = null),
+                categoryOf("highway", "residential", photonType = "street"),
+            )
+    ).toSet()
+
+private fun hasExplicitWikivoyage(
+    card: PlaceCardInfo?,
+    facts: Map<String, String>?,
+): Boolean {
+    if (card?.facts?.get("wikivoyage")?.isNotBlank() == true) return true
+    if (facts?.get("wikivoyage")?.isNotBlank() == true) return true
+    return card?.alsoOn.orEmpty().any { link ->
+        httpLink(link.uri)?.let { parseWikipediaUrl(it, WikiSite.Wikivoyage) } != null
+    }
+}
+
+private fun wikiTargets(
+    site: WikiSite,
+    card: PlaceCardInfo?,
+    facts: Map<String, String>?,
+    language: String,
+    extraWikidataId: String? = null,
 ): List<WikipediaTarget> {
     val preferred = normalizePhoneLanguage(language)
     val targets = mutableListOf<WikipediaTarget>()
@@ -279,18 +437,18 @@ fun wikipediaTargets(
     }
 
     val alsoOn = card?.alsoOn.orEmpty()
-    // Prefer Pinakes' exact link in the phone's language, then OSM wikipedia tags (which resolve to
+    // Prefer Pinakes' exact link in the phone's language, then explicit OSM tags (which resolve to
     // the phone's language via langlinks before falling back), then Pinakes' English link.
     val parsedAlsoOn =
         alsoOn.mapNotNull { link ->
             val safe = httpLink(link.uri) ?: return@mapNotNull null
-            parseWikipediaUrl(safe)?.let { (lang, title) -> Triple(lang, title, safe) }
+            parseWikipediaUrl(safe, site)?.let { (lang, title) -> Triple(lang, title, safe) }
         }
     parsedAlsoOn.firstOrNull { it.first == preferred }?.let { (l, title, url) -> addArticle(l, title, url) }
 
-    // Explicit OSM wikipedia tags (card facts first, then kept offline area/region facts).
-    listOfNotNull(card?.facts?.get("wikipedia"), facts?.get("wikipedia")).forEach { raw ->
-        parseWikipediaTag(raw, preferred)?.let { (lang, title, url) -> addArticle(lang, title, url, checkLangLinks = true) }
+    // Explicit OSM tags (card facts first, then kept offline area/region facts).
+    listOfNotNull(card?.facts?.get(site.osmTagKey), facts?.get(site.osmTagKey)).forEach { raw ->
+        parseWikipediaTag(raw, preferred, site)?.let { (lang, title, url) -> addArticle(lang, title, url, checkLangLinks = true) }
     }
 
     if (preferred != "en") {
@@ -301,22 +459,32 @@ fun wikipediaTargets(
     alsoOn.firstOrNull { it.site == "Wikidata" }?.let { addWikidata(it.uri) }
     addWikidata(card?.facts?.get("wikidata"))
     addWikidata(facts?.get("wikidata"))
+    addWikidata(extraWikidataId)
 
     return targets
 }
 
 /**
- * The Wikipedia URL from `alsoOn` matching [language] (else English) for "Read on Wikipedia" while
- * the introduction loads or when Wikipedia cannot be reached.
+ * The Wikipedia or Wikivoyage URL from `alsoOn` matching [language] (else English) for
+ * "Read on Wikipedia" / "Read on Wikivoyage" while the introduction loads or when the service
+ * cannot be reached.
  */
 fun alsoOnWikipediaUrl(
     links: List<AlsoOnLink>,
     language: String,
-): String? {
+    site: WikiSite = WikiSite.Wikipedia,
+): String? = alsoOnWikiLink(links, language, site)?.uri
+
+/** The single `alsoOn` entry for [site] in [language] (else English), validated as http(s). */
+internal fun alsoOnWikiLink(
+    links: List<AlsoOnLink>,
+    language: String,
+    site: WikiSite,
+): AlsoOnLink? {
     val preferred = normalizePhoneLanguage(language)
     val safeLinks = links.mapNotNull { link -> httpLink(link.uri)?.let { link.copy(uri = it) } }
-    return safeLinks.firstOrNull { it.site == "Wikipedia ($preferred)" }?.uri
-        ?: safeLinks.firstOrNull { it.site == "Wikipedia (en)" }?.uri
+    return safeLinks.firstOrNull { it.site == "${site.alsoOnPrefix}$preferred)" }
+        ?: safeLinks.firstOrNull { it.site == "${site.alsoOnPrefix}en)" }
 }
 
 private val wikiEditionPattern = Regex("^[a-z]{2,12}(-[a-z0-9]{1,12})*$")
@@ -349,16 +517,18 @@ internal fun normalizePhoneLanguage(language: String): String {
 internal fun normalizeWikiEdition(lang: String): String = lang.trim().lowercase()
 
 /**
- * Parses an OSM `wikipedia` tag (`"de:Kunsthaus Zürich"`, `"https://de.wikipedia.org/wiki/..."`,
- * or `"Kunsthaus Zürich"` using [defaultLang]) into `(lang, title, url)`.
+ * Parses an OSM `wikipedia` / `wikivoyage` tag (`"de:Kunsthaus Zürich"`,
+ * `"https://de.wikipedia.org/wiki/..."`, or `"Kunsthaus Zürich"` using [defaultLang]) into
+ * `(lang, title, url)`.
  */
 internal fun parseWikipediaTag(
     raw: String?,
     defaultLang: String = "en",
+    site: WikiSite = WikiSite.Wikipedia,
 ): Triple<String, String, String?>? {
     val trimmed = raw?.trim()?.ifEmpty { null } ?: return null
     httpLink(trimmed)?.let { url ->
-        return parseWikipediaUrl(url)?.let { (lang, title) -> Triple(lang, title, url) }
+        return parseWikipediaUrl(url, site)?.let { (lang, title) -> Triple(lang, title, url) }
     }
     val withoutFragment = trimmed.substringBefore('#').trim().ifEmpty { return null }
     val colon = withoutFragment.indexOf(':')
@@ -375,18 +545,23 @@ internal fun parseWikipediaTag(
     return Triple(normDefault, withoutFragment.replace(' ', '_'), null)
 }
 
-/** Parses `https://<lang>.wikipedia.org/wiki/<title>` into `(lang, title)`. */
-internal fun parseWikipediaUrl(url: String): Pair<String, String>? {
+/** Parses `https://<lang>.(wikipedia|wikivoyage).org/wiki/<title>` into `(lang, title)`. */
+internal fun parseWikipediaUrl(
+    url: String,
+    site: WikiSite = WikiSite.Wikipedia,
+): Pair<String, String>? {
     val trimmed = url.trim()
     val withoutFragment = trimmed.substringBefore('#')
     val host = ServerUrl.hostOf(withoutFragment) ?: return null
     val afterScheme = withoutFragment.substringAfter("://", "")
     val authority = afterScheme.substringBefore('/').substringBefore('?')
     if (':' in authority) return null
+    val mobileSuffix = ".m.${site.hostSuffix}"
+    val desktopSuffix = ".${site.hostSuffix}"
     val lang =
         when {
-            host.endsWith(".m.wikipedia.org") -> host.removeSuffix(".m.wikipedia.org")
-            host.endsWith(".wikipedia.org") -> host.removeSuffix(".wikipedia.org")
+            host.endsWith(mobileSuffix) -> host.removeSuffix(mobileSuffix)
+            host.endsWith(desktopSuffix) -> host.removeSuffix(desktopSuffix)
             else -> return null
         }
     if (!isValidWikiEdition(lang)) return null
@@ -424,18 +599,22 @@ internal fun parseWikidataId(raw: String?): String? {
     return last.takeIf { wikidataPattern.matches(it) }
 }
 
-private fun isWikimediaHost(server: String): Boolean {
+private fun isWikimediaHost(
+    server: String,
+    site: WikiSite = WikiSite.Wikipedia,
+): Boolean {
     val host = ServerUrl.hostOf(server) ?: return false
-    return host == "wikipedia.org" || host == "www.wikipedia.org"
+    return host in site.defaultHosts
 }
 
 private fun wikiOrigin(
     server: String,
     lang: String,
+    site: WikiSite = WikiSite.Wikipedia,
 ): String? {
     val norm = normalizeWikiEdition(lang)
     if (!isValidWikiEdition(norm)) return null
-    return if (isWikimediaHost(server)) "https://$norm.wikipedia.org" else server
+    return if (isWikimediaHost(server, site)) "https://$norm.${site.hostSuffix}" else server
 }
 
 internal fun wikipediaApiUrl(
@@ -443,13 +622,15 @@ internal fun wikipediaApiUrl(
     lang: String,
     title: String,
     langLinkFor: String? = null,
+    site: WikiSite = WikiSite.Wikipedia,
 ): String? {
-    val origin = wikiOrigin(server, lang) ?: return null
+    val origin = wikiOrigin(server, lang, site) ?: return null
     val targetLang =
         langLinkFor?.let {
             normalizeWikiEdition(it).takeIf(::isValidWikiEdition) ?: return null
         }
     val prop = if (targetLang != null) "extracts|pageprops|info|langlinks" else "extracts|pageprops|info"
+    val ppprop = if (site == WikiSite.Wikipedia) "disambiguation|wikibase_item" else "disambiguation"
     return URLBuilder(origin)
         .apply {
             appendPathSegments("w", "api.php")
@@ -457,7 +638,7 @@ internal fun wikipediaApiUrl(
             parameters.append("prop", prop)
             parameters.append("exintro", "1")
             parameters.append("explaintext", "1")
-            parameters.append("ppprop", "disambiguation")
+            parameters.append("ppprop", ppprop)
             parameters.append("inprop", "url")
             if (targetLang != null) parameters.append("lllang", targetLang)
             parameters.append("redirects", "1")
@@ -468,19 +649,20 @@ internal fun wikipediaApiUrl(
 }
 
 /**
- * Wikidata `wbgetentities` URL when the active server is Wikimedia's default Wikipedia host (or a
- * local test server), else null so a user's custom Wikipedia mirror never leaks to Wikidata.
+ * Wikidata `wbgetentities` URL when the active server is Wikimedia's default host (or a local test
+ * server), else null so a user's custom mirror never leaks to Wikidata.
  */
 internal fun wikidataSitelinksUrl(
     server: String,
     qid: String,
     languages: List<String>,
+    site: WikiSite = WikiSite.Wikipedia,
 ): String? {
     val validLanguages = languages.map(::normalizeWikiEdition).filter(::isValidWikiEdition)
     if (validLanguages.isEmpty()) return null
     val base =
         when {
-            isWikimediaHost(server) -> ServerDefaults.WIKIDATA_COMPANION_URL
+            isWikimediaHost(server, site) -> ServerDefaults.WIKIDATA_COMPANION_URL
             ServerUrl.hostOf(server) in ServerUrl.cleartextHosts -> server
             else -> return null
         }
@@ -490,7 +672,7 @@ internal fun wikidataSitelinksUrl(
             parameters.append("action", "wbgetentities")
             parameters.append("ids", qid)
             parameters.append("props", "sitelinks")
-            parameters.append("sitefilter", validLanguages.joinToString("|") { "${it}wiki" })
+            parameters.append("sitefilter", validLanguages.joinToString("|") { "$it${site.sitelinkSuffix}" })
             parameters.append("format", "json")
         }.buildString()
 }
@@ -499,8 +681,9 @@ private fun defaultWikipediaArticleUrl(
     server: String,
     lang: String,
     title: String,
+    site: WikiSite = WikiSite.Wikipedia,
 ): String? {
-    val origin = wikiOrigin(server, lang) ?: return null
+    val origin = wikiOrigin(server, lang, site) ?: return null
     return URLBuilder(origin)
         .apply {
             appendPathSegments(listOf("wiki", title.replace(' ', '_')), encodeSlash = true)
@@ -583,8 +766,14 @@ internal fun parseWikipediaQuery(
     val title =
         page.title?.trim()?.ifEmpty { null }
             ?: return WikipediaQueryResult(summary = null, langLinkTitle = langLinkTitle)
+    val wikibaseItem =
+        page.pageprops
+            ?.get("wikibase_item")
+            ?.jsonPrimitive
+            ?.contentOrNull
+            ?.let(::parseWikidataId)
     return WikipediaQueryResult(
-        summary = WikipediaSummary(extract = extract, url = url, lang = lang, title = title),
+        summary = WikipediaSummary(extract = extract, url = url, lang = lang, title = title, wikibaseItem = wikibaseItem),
         langLinkTitle = langLinkTitle,
     )
 }
@@ -593,6 +782,7 @@ internal fun parseWikidataSitelinks(
     json: String,
     qid: String,
     languages: List<String>,
+    site: WikiSite = WikiSite.Wikipedia,
 ): Map<String, String> {
     val root = SearchJson.parseToJsonElement(json).jsonObject
     val entities =
@@ -607,7 +797,7 @@ internal fun parseWikidataSitelinks(
     return buildMap {
         for (lang in languages) {
             val title =
-                sitelinks["${lang}wiki"]
+                sitelinks["$lang${site.sitelinkSuffix}"]
                     ?.jsonObject
                     ?.get("title")
                     ?.jsonPrimitive

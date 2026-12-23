@@ -44,6 +44,7 @@ enum class Service(
     Photon("photon"),
     Pinakes("pinakes"),
     Wikipedia("wikipedia"),
+    Wikivoyage("wikivoyage"),
     Nexus("nexus"),
     Overpass("overpass"),
     Valhalla("valhalla"),

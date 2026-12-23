@@ -402,6 +402,59 @@ class PlaceScreenshotTest {
                 ),
         )
 
+    /** A town with both an About introduction and a Travel guide section from Wikivoyage. */
+    private val travelGuidePage =
+        PlacePageState(
+            place =
+                PlaceRef(
+                    uri = "https://www.openstreetmap.org/relation/1682248",
+                    name = "Zürich",
+                    point = GeoPoint(47.3769, 8.5417),
+                    osm = OsmId(OsmType.Relation, 1682248),
+                    source = PlaceSource.Pinakes,
+                    category = "place/city",
+                ),
+            card =
+                PlaceCardInfo(
+                    id = "card-zurich",
+                    uri = "https://www.openstreetmap.org/relation/1682248",
+                    name = "Zürich",
+                    type = "City",
+                    category = "place/city",
+                    address = null,
+                    lat = 47.3769,
+                    lon = 8.5417,
+                    description = null,
+                    image = null,
+                    credits = emptyList(),
+                    attribution = "© OpenStreetMap contributors (ODbL)",
+                    alsoOn = emptyList(),
+                    refs = listOf("https://www.openstreetmap.org/relation/1682248"),
+                    collections = 0,
+                    facts = emptyMap(),
+                    typePath = listOf("Thing", "Place", "AdministrativeArea", "City"),
+                ),
+            wikipedia =
+                WikipediaSummary(
+                    extract = "Zurich is the largest city in Switzerland and the capital of the canton of Zurich.",
+                    url = "https://en.wikipedia.org/wiki/Zurich",
+                    lang = "en",
+                    title = "Zurich",
+                ),
+            wikivoyage =
+                WikipediaSummary(
+                    extract =
+                        "Zurich (German: Zürich, Swiss German: Züri) is the largest city in Switzerland and an " +
+                            "international financial centre. Zurich is close to some excellent skiing resorts and " +
+                            "many people headed for the Swiss Alps don't spend much time in Zurich itself, but " +
+                            "you'd be missing a lot if you don't explore its old town, lakeside promenades, and museums.",
+                    url = "https://en.wikivoyage.org/wiki/Zurich",
+                    lang = "en",
+                    title = "Zurich",
+                ),
+            loading = emptySet(),
+        )
+
     private val actions =
         PlacePageActions(
             onClose = {},
@@ -626,6 +679,18 @@ class PlaceScreenshotTest {
 
     @Test
     fun aboutWikipediaTabletDark() = capture("place-about-wikipedia", Device.Tablet, dark = true) { Page(aboutWikipediaPage) }
+
+    @Test
+    fun travelGuidePhoneLight() = capture("place-travel-guide", Device.Phone, dark = false) { Page(travelGuidePage, SheetStop.Full) }
+
+    @Test
+    fun travelGuidePhoneDark() = capture("place-travel-guide", Device.Phone, dark = true) { Page(travelGuidePage, SheetStop.Full) }
+
+    @Test
+    fun travelGuideTabletLight() = capture("place-travel-guide", Device.Tablet, dark = false) { Page(travelGuidePage) }
+
+    @Test
+    fun travelGuideTabletDark() = capture("place-travel-guide", Device.Tablet, dark = true) { Page(travelGuidePage) }
 }
 
 /** Images load over the network, which tests do not use: a drawn stand-in (sky over a roof line). */

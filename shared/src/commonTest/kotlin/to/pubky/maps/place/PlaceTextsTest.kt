@@ -506,4 +506,34 @@ class PlaceTextsTest {
         assertEquals("example.org", webUrlDisplayText("HTTP://example.org/"))
         assertNull(organizerText(EventOrganizer(null, null)))
     }
+
+    @Test
+    fun alsoOnShownPicksOneWikivoyageInLanguageOrHidesWhenTravelGuideShows() {
+        val links =
+            listOf(
+                AlsoOnLink("Wikipedia (en)", "https://en.wikipedia.org/wiki/Zurich", derived = true),
+                AlsoOnLink("Wikipedia (de)", "https://de.wikipedia.org/wiki/Z%C3%BCrich", derived = true),
+                AlsoOnLink("Wikivoyage (en)", "https://en.wikivoyage.org/wiki/Zurich", derived = true),
+                AlsoOnLink("Wikivoyage (de)", "https://de.wikivoyage.org/wiki/Z%C3%BCrich", derived = true),
+                AlsoOnLink("Wikidata", "https://www.wikidata.org/wiki/Q72", derived = true),
+            )
+        assertEquals(
+            listOf("Wikidata", "Wikipedia (de)", "Wikivoyage (de)"),
+            alsoOnShown(links, "https://www.openstreetmap.org/relation/1682248", "de-CH").map { it.site },
+        )
+        assertEquals(
+            listOf("Wikidata", "Wikipedia (en)", "Wikivoyage (en)"),
+            alsoOnShown(links, "https://www.openstreetmap.org/relation/1682248", "fr").map { it.site },
+        )
+        assertEquals(
+            listOf("Wikidata"),
+            alsoOnShown(
+                links,
+                "https://www.openstreetmap.org/relation/1682248",
+                "de",
+                hasWikipedia = true,
+                hasWikivoyage = true,
+            ).map { it.site },
+        )
+    }
 }

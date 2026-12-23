@@ -70,6 +70,13 @@ data class PlacePageState(
     val wikipedia: WikipediaSummary? = null,
     /** When [wikipedia] was fetched (epoch ms), when it came from the cache; null when fetched now or absent. */
     val wikipediaAt: Long? = null,
+    /**
+     * Wikivoyage travel guide introduction in the phone's language (else English), fetched on open
+     * or loaded from the place cache; null when absent or not yet loaded.
+     */
+    val wikivoyage: WikipediaSummary? = null,
+    /** When [wikivoyage] was fetched (epoch ms), when it came from the cache; null when fetched now or absent. */
+    val wikivoyageAt: Long? = null,
 ) {
     /** Some part could not be loaded: the page shows saved data, or less. */
     val offline: Boolean get() = failed.isNotEmpty()
@@ -88,6 +95,7 @@ data class PlacePageState(
                 socialAt,
                 keptDetails?.takeIf { cardOsm == null && osm != null }?.fetchedAt,
                 wikipedia?.let { wikipediaAt },
+                wikivoyage?.let { wikivoyageAt },
             ).minOrNull()
 
     /** Nexus and Pinakes answered and nobody tagged, wrote about or listed the place. */
@@ -142,7 +150,8 @@ class PlacePageController(
     private val localities: OfflineLocality? = null,
     private val details: KeptPlaceDetails? = null,
     private val wikipedia: WikipediaSource? = null,
-    /** The phone's ISO 639-1 language code, for choosing the Wikipedia article language. */
+    private val wikivoyage: WikipediaSource? = null,
+    /** The phone's ISO 639-1 language code, for choosing the Wikipedia and Wikivoyage language. */
     private val language: () -> String = { "en" },
 ) {
     private val _state = MutableStateFlow<PlacePageState?>(null)
@@ -282,6 +291,8 @@ class PlacePageController(
                     socialAt = cached.social?.let { cached.socialAt ?: cached.savedAt },
                     wikipedia = cached.wikipedia,
                     wikipediaAt = cached.wikipedia?.let { cached.wikipediaAt ?: cached.savedAt },
+                    wikivoyage = cached.wikivoyage,
+                    wikivoyageAt = cached.wikivoyage?.let { cached.wikivoyageAt ?: cached.savedAt },
                 )
             }
         }
@@ -311,7 +322,7 @@ class PlacePageController(
             if (resolveLink != null) {
                 launch { loadResolved(place, resolveLink, keptFacts) }
             } else {
-                launch { loadWikipedia(place, card, keptFacts, clearIfEmpty = answer is SourceAnswer.Answered) }
+                launch { loadGuides(place, card, keptFacts, clearIfEmpty = answer is SourceAnswer.Answered) }
             }
             launch { loadSocial(place, card, viewer) }
             launch { loadLists(place, card, viewer) }
@@ -332,7 +343,22 @@ class PlacePageController(
         val resolved = data.resolve(link)
         val card = (resolved as? SourceAnswer.Answered)?.value
         update(place) { it.copy(card = card, loading = it.loading - PlacePart.Card) }
-        loadWikipedia(place, card, keptFacts, clearIfEmpty = resolved is SourceAnswer.Answered)
+        loadGuides(place, card, keptFacts, clearIfEmpty = resolved is SourceAnswer.Answered)
+    }
+
+    private suspend fun loadGuides(
+        place: PlaceRef,
+        card: PlaceCardInfo?,
+        keptFacts: Map<String, String>?,
+        clearIfEmpty: Boolean,
+    ) = coroutineScope {
+        val lang = language()
+        val wikiJob = launch { loadWikipedia(place, card, keptFacts, lang, clearIfEmpty) }
+        if (wikivoyageTargets(card, keptFacts, lang).isEmpty()) {
+            // No Wikidata or Wikivoyage link yet: Wikipedia's pageprops may bring a Wikidata id.
+            wikiJob.join()
+        }
+        loadWikivoyage(place, card, keptFacts, lang, clearIfEmpty)
     }
 
     /**
@@ -343,9 +369,9 @@ class PlacePageController(
         place: PlaceRef,
         card: PlaceCardInfo?,
         keptFacts: Map<String, String>?,
+        lang: String,
         clearIfEmpty: Boolean,
     ) {
-        val lang = language()
         val targets = wikipediaTargets(card, keptFacts, lang)
         if (targets.isEmpty()) {
             if (clearIfEmpty) update(place) { it.copy(wikipedia = null, wikipediaAt = null) }
@@ -354,12 +380,65 @@ class PlacePageController(
         val source = wikipedia ?: return
         when (val answer = source.summary(targets, lang)) {
             is SourceAnswer.Answered -> {
-                update(place) { it.copy(wikipedia = answer.value, wikipediaAt = null) }
+                update(place) { state ->
+                    if (keepCachedSummary(state.wikipedia, answer.value, lang)) {
+                        state
+                    } else {
+                        state.copy(wikipedia = answer.value, wikipediaAt = null)
+                    }
+                }
             }
 
             SourceAnswer.Unreachable -> {}
         }
     }
+
+    /**
+     * Wikivoyage's travel guide introduction in the phone's language (else English), for towns,
+     * districts, sights and places with an explicit Wikivoyage link or tag.
+     */
+    private suspend fun loadWikivoyage(
+        place: PlaceRef,
+        card: PlaceCardInfo?,
+        keptFacts: Map<String, String>?,
+        lang: String,
+        clearIfEmpty: Boolean,
+    ) {
+        if (!isTravelGuidePlace(place, card, keptFacts)) {
+            if (clearIfEmpty) update(place) { it.copy(wikivoyage = null, wikivoyageAt = null) }
+            return
+        }
+        val wikibaseItem =
+            _state.value
+                ?.takeIf { it.place.uri == place.uri }
+                ?.wikipedia
+                ?.wikibaseItem
+        val targets = wikivoyageTargets(card, keptFacts, lang, wikibaseItem)
+        if (targets.isEmpty()) {
+            if (clearIfEmpty) update(place) { it.copy(wikivoyage = null, wikivoyageAt = null) }
+            return
+        }
+        val source = wikivoyage ?: return
+        when (val answer = source.summary(targets, lang)) {
+            is SourceAnswer.Answered -> {
+                update(place) { state ->
+                    if (keepCachedSummary(state.wikivoyage, answer.value, lang)) {
+                        state
+                    } else {
+                        state.copy(wikivoyage = answer.value, wikivoyageAt = null)
+                    }
+                }
+            }
+
+            SourceAnswer.Unreachable -> {}
+        }
+    }
+
+    private fun keepCachedSummary(
+        cached: WikipediaSummary?,
+        incoming: WikipediaSummary?,
+        language: String,
+    ): Boolean = cached != null && cached.lang == normalizePhoneLanguage(language) && incoming?.partialFallback == true
 
     /** Tags and counts of every link of the place, then its posts and photos, then the people in them. */
     private suspend fun loadSocial(
@@ -501,9 +580,10 @@ class PlacePageController(
 
     private suspend fun save(place: PlaceRef) {
         val page = _state.value?.takeIf { it.place.uri == place.uri } ?: return
-        // Nothing new to keep when every part failed and no fresh Wikipedia summary came in.
+        // Nothing new to keep when every part failed and no fresh guide summary came in.
         if (page.failed.containsAll(listOf(PlacePart.Card, PlacePart.Social)) &&
-            (page.wikipedia == null || page.wikipediaAt != null)
+            (page.wikipedia == null || page.wikipediaAt != null) &&
+            (page.wikivoyage == null || page.wikivoyageAt != null)
         ) {
             return
         }
@@ -525,6 +605,8 @@ class PlacePageController(
                 viewer = page.viewer,
                 wikipedia = page.wikipedia,
                 wikipediaAt = page.wikipedia?.let { page.wikipediaAt ?: now },
+                wikivoyage = page.wikivoyage,
+                wikivoyageAt = page.wikivoyage?.let { page.wikivoyageAt ?: now },
             )
         cache?.let { withContext(io) { runCatching { it.write(snapshot) } } }
     }

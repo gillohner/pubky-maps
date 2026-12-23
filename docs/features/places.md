@@ -127,6 +127,13 @@ With Android's animations removed the sheet stands at each stop on the frame aft
      (Downloaded regions and custom offline areas do not store `wikipedia` or `wikidata` tags yet.)
    - Pinakes' own summary shows immediately while Wikipedia loads (and stays when Wikipedia cannot
      be reached, with its own credit).
+   - For towns, districts, sights, airports and unclassified places (or any place with an explicit
+     Wikivoyage link or `wikivoyage` tag), **Travel guide** fetches the Wikivoyage introduction
+     through the Wikivoyage server list (from an explicit Wikivoyage link or tag, else via its
+     Wikidata item or Wikipedia's `wikibase_item`) in the phone's language (else English),
+     collapsed to four lines with **More**, **Read on Wikivoyage**, and the credit
+     **Wikivoyage, CC BY-SA 4.0**. Disambiguation pages and missing articles leave no section, and
+     a cached same-language summary stays if the phone's language fails and only English answers.
    - An OpenStreetMap place nobody on Pubky has referenced yet has no card in Pinakes: the page
      then asks Pinakes to read its OpenStreetMap element (`POST /v1/resolve`, a few seconds at most;
      only servers of the Places list that [say they read them](settings-and-servers.md#server-lists)
@@ -213,8 +220,9 @@ public place, read with its card and Tags.
 ## How the page loads
 
 `PlacePageController` loads each part on its own: the Pinakes card (read on demand when Pinakes
-does not know the place yet), the Wikipedia introduction from `HttpWikipedia` (off in
-[Offline mode](offline.md#offline-mode)), then Nexus Tags, Posts and people for every link of the
+does not know the place yet), the Wikipedia introduction and Wikivoyage travel guide from
+`HttpWikipedia` (off in [Offline mode](offline.md#offline-mode)), then Nexus Tags, Posts and
+people for every link of the
 place, then the collections. The links of the place are the one the user had, its OpenStreetMap element, the
 card's own link and the spellings people referenced for it, the card's "Also on" links people
 referenced (the other members of its Pinakes group) and the spellings each of those carries, at
@@ -235,7 +243,7 @@ by `scripts/place/record-fixtures.py`).
 Paths are under `shared/src/commonMain/kotlin/to/pubky/maps/`.
 
 - `place/PlacePageController.kt`, `place/PlacePage.kt`, `place/PlaceSheet.kt`: loading and layout.
-- `place/Wikipedia.kt`: Wikipedia introductions in the phone's language (else English).
+- `place/Wikipedia.kt`: Wikipedia introductions and Wikivoyage travel guides in the phone's language (else English).
 - `ui/MapSheet.kt`, `ui/SheetStops.kt`: the sheet, its stops and its rules; `ui/SidePanel.kt`: the
   panel beside the map; `ui/Skeleton.kt`: the grey bars.
 - `place/PlaceActionRow.kt`: the actions.

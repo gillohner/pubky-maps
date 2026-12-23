@@ -113,7 +113,8 @@ fun androidPlaceServices(
                 localities = localities,
                 // A place the wheelchair access or vegan layer drew says so when its card has no OSM details.
                 details = { osm -> mergeKeptDetails(details.detailsOf(osm), wheelchair.detailsOf(osm), vegan.detailsOf(osm)) },
-                wikipedia = HttpWikipedia(client) { servers(Service.Wikipedia) },
+                wikipedia = HttpWikipedia(client, { servers(Service.Wikipedia) }),
+                wikivoyage = HttpWikipedia(client, { servers(Service.Wikivoyage) }, site = WikiSite.Wikivoyage),
                 language = { Locale.getDefault().language },
             ),
         layer = MapPlacesLayer(data, main, health = health, offline = offline),

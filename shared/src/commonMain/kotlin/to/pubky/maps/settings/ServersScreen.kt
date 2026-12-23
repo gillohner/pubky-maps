@@ -15,7 +15,8 @@ internal val serviceGroups =
         "Map" to listOf(Service.MapStyleLight, Service.MapStyleDark, Service.Regions),
         "Map layers" to
             listOf(Service.Terrain, Service.Satellite, Service.Transit, Service.Cycling, Service.Hiking, Service.BtcMap, Service.OpenMeteo),
-        "Search and places" to listOf(Service.Photon, Service.Pinakes, Service.Wikipedia, Service.Overpass, Service.Panoramax),
+        "Search and places" to
+            listOf(Service.Photon, Service.Pinakes, Service.Wikipedia, Service.Wikivoyage, Service.Overpass, Service.Panoramax),
         "Directions" to listOf(Service.Valhalla, Service.Departures),
         "OpenStreetMap" to listOf(Service.OsmApi),
         "Pubky" to listOf(Service.Nexus, Service.PkarrRelay, Service.AuthRelay, Service.Passport),

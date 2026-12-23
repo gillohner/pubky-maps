@@ -222,6 +222,10 @@ data class PlaceSnapshot(
     val wikipedia: WikipediaSummary? = null,
     /** When [wikipedia] was fetched (epoch ms); null when absent or in copies saved before this field ([savedAt]). */
     val wikipediaAt: Long? = null,
+    /** Wikivoyage travel guide introduction cached for offline reopening; null when the place had none. */
+    val wikivoyage: WikipediaSummary? = null,
+    /** When [wikivoyage] was fetched (epoch ms); null when absent or in copies saved before this field ([savedAt]). */
+    val wikivoyageAt: Long? = null,
 ) {
     /**
      * This snapshot as [viewer] may see it: for someone else (another account, or signed out), nothing

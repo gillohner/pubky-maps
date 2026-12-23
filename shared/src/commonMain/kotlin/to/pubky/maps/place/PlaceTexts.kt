@@ -329,9 +329,9 @@ fun placeListLine(
 
 /**
  * The "Also on" links worth a row: one Wikipedia (the phone's language, else English, left out
- * when [hasWikipedia] is already shown in About), every other service once, not the link the page
- * is about, and not Wikidata's "Official website" when the details already have a website row
- * ([hasWebsite]).
+ * when [hasWikipedia] is already shown in About), one Wikivoyage (left out when [hasWikivoyage] is
+ * already shown in Travel guide), every other service once, not the link the page is about, and
+ * not Wikidata's "Official website" when the details already have a website row ([hasWebsite]).
  */
 fun alsoOnShown(
     links: List<AlsoOnLink>,
@@ -339,19 +339,21 @@ fun alsoOnShown(
     language: String,
     hasWebsite: Boolean = false,
     hasWikipedia: Boolean = false,
+    hasWikivoyage: Boolean = false,
 ): List<AlsoOnLink> {
-    val (wikipedias, others) =
+    val safeLinks =
         links
             // Only web pages: a link from card data must never open another app's scheme.
             .mapNotNull { link -> httpLink(link.uri)?.let { link.copy(uri = it) } }
             .filter { it.uri != pageUri && !(hasWebsite && it.site == "Official website") }
-            .partition { it.site.startsWith("Wikipedia (") }
-    if (hasWikipedia) return others.distinctBy { it.site }
-    val normalized = normalizePhoneLanguage(language)
-    val wikipedia =
-        wikipedias.firstOrNull { it.site == "Wikipedia ($normalized)" }
-            ?: wikipedias.firstOrNull { it.site == "Wikipedia (en)" }
-    return (others + listOfNotNull(wikipedia)).distinctBy { it.site }
+    val others =
+        safeLinks.filterNot {
+            it.site.startsWith(WikiSite.Wikipedia.alsoOnPrefix) ||
+                it.site.startsWith(WikiSite.Wikivoyage.alsoOnPrefix)
+        }
+    val wikipedia = if (hasWikipedia) null else alsoOnWikiLink(safeLinks, language, WikiSite.Wikipedia)
+    val wikivoyage = if (hasWikivoyage) null else alsoOnWikiLink(safeLinks, language, WikiSite.Wikivoyage)
+    return (others + listOfNotNull(wikipedia, wikivoyage)).distinctBy { it.site }
 }
 
 /**
