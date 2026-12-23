@@ -156,6 +156,7 @@ jobs:
           python3 -I scripts/ci/rust-licences-check.py
           python3 -I scripts/ci/frame-timing-check.py
           python3 -I scripts/ci/benchmark-run-check.py
+          python3 -I scripts/ci/ktlint-cache-self-check.py
       # The screenshot run's reference check and the pruning of Roborazzi's copy hang on Roborazzi's
       # task names (androidApp/build.gradle.kts); a rename would turn them off without failing, so the
       # step also fails when either did not print its line.
@@ -171,9 +172,11 @@ jobs:
           if-no-files-found: error
           retention-days: 14
       # Checkouts on one machine share a build cache, and ktlint's results name absolute paths:
-      # two copies of this tree each lint and format their own files (about 30 s).
+      # two copies of this tree each lint and format their own files (about 30 s). Runs offline
+      # since `libraries` and `check` already fetched every dependency into the Gradle cache.
       - name: ktlint with a shared build cache
-        run: python3 -I scripts/ci/ktlint-cache-check.py
+        timeout-minutes: 10
+        run: python3 -I scripts/ci/ktlint-cache-check.py --offline
       - if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

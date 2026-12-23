@@ -14,10 +14,13 @@ build cache), puts the same badly formatted file into both, and:
    formatted, not as the cache left it;
 3. breaks A's file and changes B's, still well formatted: B's check must pass and name no file of A.
 
-Usage: ktlint-cache-check.py
+Usage: ktlint-cache-check.py [--offline] [--timeout SECONDS]
 """
+import argparse
+import math
 import os
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -30,6 +33,7 @@ CHECK = ":shared:ktlintCommonTestSourceSetCheck"
 # Cacheable and the same in both checkouts: B taking it from the cache proves the two share one.
 REPORTERS = ":shared:loadKtlintReporters"
 CACHE_PROPERTY = "ktlintCacheCheck.dir"
+DEFAULT_GRADLE_TIMEOUT = 180
 BADLY_FORMATTED = "val ktlintCacheProbe   =    1\n"
 FORMATTED = "val ktlintCacheProbe = 1\n"
 CHANGED = "val ktlintCacheProbe = 2\n"
@@ -62,26 +66,92 @@ def copy_tree(dest):
         shutil.copy2(source, target)
 
 
-def gradle(checkout, init_script, cache, *tasks):
-    """Runs tasks in one checkout; returns (ok, output)."""
-    result = subprocess.run(
-        [
-            str(checkout / "gradlew"),
-            "--build-cache",
-            "--init-script",
-            str(init_script),
-            f"-D{CACHE_PROPERTY}={cache}",
-            "--console=plain",
-            *tasks,
-        ],
-        cwd=checkout,
-        capture_output=True,
-        text=True,
+def run_gradle_once(checkout, init_script, cache, *tasks, offline=False, timeout=DEFAULT_GRADLE_TIMEOUT):
+    """Runs tasks once in one checkout; returns (ok, timed_out, output)."""
+    cmd = [
+        str(checkout / "gradlew"),
+        "--build-cache",
+        "--init-script",
+        str(init_script),
+        f"-D{CACHE_PROPERTY}={cache}",
+        "--console=plain",
+    ]
+    if offline:
+        cmd.append("--offline")
+    cmd.extend(tasks)
+    with tempfile.TemporaryFile(mode="w+b") as log:
+        proc = subprocess.Popen(
+            cmd,
+            cwd=checkout,
+            stdin=subprocess.DEVNULL,
+            stdout=log,
+            stderr=subprocess.STDOUT,
+            start_new_session=True,
+        )
+        timed_out = False
+        try:
+            returncode = proc.wait(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            timed_out = True
+            returncode = 1
+            try:
+                os.killpg(proc.pid, signal.SIGTERM)
+            except ProcessLookupError:
+                pass
+            try:
+                proc.wait(timeout=2)
+            except subprocess.TimeoutExpired:
+                try:
+                    os.killpg(proc.pid, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
+                proc.wait()
+        log.seek(0)
+        output = log.read().decode("utf-8", errors="replace")
+    return returncode == 0 and not timed_out, timed_out, output
+
+
+def gradle(checkout, init_script, cache, *tasks, offline=False, timeout=DEFAULT_GRADLE_TIMEOUT):
+    """Runs tasks in one checkout, printing partial output and retrying once on timeout."""
+    label = " ".join(tasks) or "gradlew"
+    ok, timed_out, output = run_gradle_once(
+        checkout, init_script, cache, *tasks, offline=offline, timeout=timeout
     )
-    return result.returncode == 0, result.stdout + result.stderr
+    if not timed_out:
+        return ok, output
+    if output:
+        print(output[-6000:], file=sys.stderr)
+    print(
+        f"ktlint-cache-check: {label} in {checkout.name} timed out after {timeout:g}s (attempt 1/2), retrying",
+        file=sys.stderr,
+    )
+    ok, timed_out, output = run_gradle_once(
+        checkout, init_script, cache, *tasks, offline=offline, timeout=timeout
+    )
+    if timed_out:
+        note = f"ktlint-cache-check: {label} in {checkout.name} timed out after {timeout:g}s (attempt 2/2)\n"
+        output = f"{output}\n{note}" if output else note
+        return False, output
+    return ok, output
 
 
-def main():
+def parse_args(argv=None):
+    parser = argparse.ArgumentParser(description="Check ktlint with a shared Gradle build cache.")
+    parser.add_argument("--offline", action="store_true", help="Pass --offline to ./gradlew.")
+    parser.add_argument(
+        "--timeout",
+        type=float,
+        default=DEFAULT_GRADLE_TIMEOUT,
+        help=f"Seconds before killing a hung ./gradlew call (default: {DEFAULT_GRADLE_TIMEOUT}).",
+    )
+    args = parser.parse_args(argv)
+    if not math.isfinite(args.timeout) or args.timeout <= 0:
+        parser.error("--timeout must be finite and positive")
+    return args
+
+
+def main(argv=None):
+    args = parse_args(argv)
     with tempfile.TemporaryDirectory(prefix="ktlint-cache-check-") as temp:
         temp = Path(temp)
         cache = temp / "build-cache"
@@ -97,17 +167,20 @@ def main():
             copy_tree(checkout)
             (checkout / PROBE).write_text(BADLY_FORMATTED)
 
-        ok, output = gradle(a, init_script, cache, FORMAT)
+        def run_gradle(checkout, *tasks):
+            return gradle(checkout, init_script, cache, *tasks, offline=args.offline, timeout=args.timeout)
+
+        ok, output = run_gradle(a, FORMAT)
         if not ok:
             fail("formatting checkout A failed", output)
         if (a / PROBE).read_text() != FORMATTED:
             got = (a / PROBE).read_text()
             fail(f"ktlint did not format A's {PROBE} as this script expects: {got!r}")
-        ok, output = gradle(a, init_script, cache, CHECK)
+        ok, output = run_gradle(a, CHECK)
         if not ok:
             fail("checking checkout A failed after its format", output)
 
-        ok, output = gradle(b, init_script, cache, FORMAT)
+        ok, output = run_gradle(b, FORMAT)
         if not ok:
             fail("formatting checkout B failed", output)
         if f"> Task {REPORTERS} FROM-CACHE" not in output:
@@ -118,13 +191,13 @@ def main():
                 f"({FORMAT} {'FROM-CACHE' if f'> Task {FORMAT} FROM-CACHE' in output else 'ran'})",
                 output,
             )
-        ok, output = gradle(b, init_script, cache, CHECK)
+        ok, output = run_gradle(b, CHECK)
         if not ok:
             fail("checking checkout B failed after its format", output)
 
         (a / PROBE).write_text(BROKEN)
         (b / PROBE).write_text(CHANGED)
-        ok, output = gradle(b, init_script, cache, CHECK)
+        ok, output = run_gradle(b, CHECK)
         if not ok or f"{a}{os.sep}" in output:
             fail(f"B's check read A's {PROBE} (half-written in A, fine in B)", output)
     print("ktlint-cache-check: two checkouts sharing a build cache lint and format their own files")

@@ -601,7 +601,10 @@ libraries in steps it can try again, and the emulator tests never download any:
   `*TestedApks` configuration downloads no jar, and that no workflow sets a repository property
   Gradle does not read.
 - The build job of `android.yml` runs it in its own step before `check`, tried again after 1, 2 and
-  3 minutes. That job alone saves the Gradle cache, so the cache holds these libraries too.
+  3 minutes. That job alone saves the Gradle cache, so the cache holds these libraries too. Its
+  shared-cache ktlint check (`scripts/ci/ktlint-cache-check.py`) runs `--offline` after `check` with
+  a 10-minute step limit and a 180 s limit per Gradle call (printing output so far and retrying once
+  on timeout), verified by `scripts/ci/ktlint-cache-self-check.py`.
 - The frame-timing job and both jobs of `baseline-profile.yml` run it with their build, in the same
   loop, then run the emulator test with `--offline`. A library the test run would fetch then fails
   every run, not only a busy one.
