@@ -1571,6 +1571,8 @@ private fun rememberMapSearch(
                 onBack = { controller.back() },
                 onSearchThisArea = { controller.searchThisArea(mapState.searchArea()) },
                 onScopeChange = controller::setScope,
+                onTypeFilterChange = controller::setTypeFilter,
+                onToggleTagFilter = controller::toggleTagFilter,
                 onKind = { controller.searchKind(it, mapState.searchArea()) },
                 onEvents = { controller.searchEvents(mapState.searchArea()) },
             )

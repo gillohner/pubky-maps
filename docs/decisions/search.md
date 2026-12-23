@@ -59,6 +59,7 @@ Format and how to add one: [README](README.md).
 - 2026-11-30 **"Search this area" shows after any gesture of yours (pan, zoom, also during a fling) with results open, not after the app's own moves, My location or typed coordinates.** Only a move you steer changes the area you mean; Google Maps offers it on the first move.
 - 2026-11-30 **Its tap asks the same text again at once for the map as it is, keeps the old rows until answers come, adds no recent search and does not fit the map.** You chose this view, and a fit would take it away.
 - 2026-11-30 **The button is a 40 dp pill (48 dp touch target) under the bar and notices, centred over the map in view, hidden over a place card or page.** That is where Google Maps and Organic Maps put theirs.
+- 2026-12-23 **Every Pinakes search asks `facet=tags`; offered `#tag` chips (up to 5 unpicked, within the 3-tag `match=all` cap) and `Places` / `Events` chips (when both appear or one is picked) sit with `This area` / `Everywhere` in one horizontal chip strip, re-ask Pinakes alone without moving the map, and reset when the query changes.** Typing `#tag` or `events #tag` is hidden until learned; surfacing Pinakes' own tag counts and type split over results makes them one tap, a single scrolling row keeps the first result visible at 200 % font, and asking Pinakes alone prevents untagged Photon or tile-badge rows from diluting a tag-filtered list.
 
 ## Category searches
 

@@ -52,7 +52,8 @@ interface PlaceSearch {
         area: SearchArea,
         viewer: String?,
         within: GeoBox? = null,
-    ): SourceAnswer<List<PinakesPlace>>
+        filters: SearchFilters = SearchFilters(),
+    ): SourceAnswer<PinakesAnswer>
 }
 
 /** A server answered, but not with a usable answer. */
@@ -95,55 +96,52 @@ class HttpPlaceSearch(
         area: SearchArea,
         viewer: String?,
         within: GeoBox?,
-    ): SourceAnswer<List<PinakesPlace>> {
-        if (isEventSearch(query)) {
-            return pinakesFallback.first(pinakesServers()) { server ->
-                val json = getText(pinakesEventsUrl(server, area, within))
-                val now = clock.now()
-                withContext(Dispatchers.Default) { parsePinakes(json).filter { it.event?.upcomingAt(now) == true } }
-            }
-        }
+        filters: SearchFilters,
+    ): SourceAnswer<PinakesAnswer> {
         val tagSearch = parseTagSearch(query)
-        if (tagSearch != null) {
+        val allTags = (tagSearch?.tags.orEmpty() + filters.tags).distinct().take(MAX_TAG_FILTERS)
+        val text = if (tagSearch != null) tagSearch.text else query.trim().takeIf { !isEventSearch(it) }
+        val eventsOnly = isEventSearch(query) || tagSearch?.eventsOnly == true || filters.type == SearchTypeFilter.Events
+        if (eventsOnly) {
             return pinakesFallback.first(pinakesServers()) { server ->
+                val json = getText(pinakesEventsUrl(server, area, within, tags = allTags, query = text, facet = TAG_FACET))
                 val now = clock.now()
-                if (tagSearch.eventsOnly) {
-                    val json = getText(pinakesEventsUrl(server, area, within, tags = tagSearch.tags))
-                    return@first withContext(Dispatchers.Default) {
-                        parsePinakes(json).filter { it.event?.upcomingAt(now) == true }
-                    }
+                withContext(Dispatchers.Default) {
+                    val decoded = parsePinakesAnswer(json)
+                    decoded.copy(items = decoded.items.filter { it.event?.upcomingAt(now) == true })
                 }
-                val text = tagSearch.text
-                val category = text?.let(::searchCategoryOf)
-                val cards =
-                    if (category == null) {
-                        val json =
-                            getText(
-                                pinakesSearchUrl(
-                                    server,
-                                    text.orEmpty(),
-                                    area,
-                                    viewer,
-                                    limit = TAG_SEARCH_PER_ASK,
-                                    within = within,
-                                    tags = tagSearch.tags,
-                                    type = "Place,Event",
-                                ),
-                            )
-                        withContext(Dispatchers.Default) { parsePinakes(json) }
-                    } else {
-                        pinakesCategory(server, category, area, viewer, within, tagSearch.tags, "Place,Event", TAG_SEARCH_PER_ASK)
-                    }
-                cards.filter { it.event == null || it.event.upcomingAt(now) }
             }
         }
-        val category = searchCategoryOf(query)
+        val category = text?.let(::searchCategoryOf)
+        val hasTags = allTags.isNotEmpty()
+        val type = if (filters.type == SearchTypeFilter.Places || !hasTags) "Place" else "Place,Event"
+        val limit = if (hasTags) TAG_SEARCH_PER_ASK else RESULTS_PER_SOURCE
         return pinakesFallback.first(pinakesServers()) { server ->
-            if (category == null) {
-                val json = getText(pinakesSearchUrl(server, query, area, viewer, within = within))
-                withContext(Dispatchers.Default) { parsePinakes(json) }
+            val now = clock.now()
+            val decoded =
+                if (category == null) {
+                    val json =
+                        getText(
+                            pinakesSearchUrl(
+                                server,
+                                text.orEmpty(),
+                                area,
+                                viewer,
+                                limit = limit,
+                                within = within,
+                                tags = allTags,
+                                type = type,
+                                facet = TAG_FACET,
+                            ),
+                        )
+                    withContext(Dispatchers.Default) { parsePinakesAnswer(json) }
+                } else {
+                    pinakesCategory(server, category, area, viewer, within, allTags, type, limit)
+                }
+            if (hasTags && filters.type != SearchTypeFilter.Places) {
+                decoded.copy(items = decoded.items.filter { it.event == null || it.event.upcomingAt(now) })
             } else {
-                pinakesCategory(server, category, area, viewer, within, tags = emptyList(), type = "Place", limit = RESULTS_PER_SOURCE)
+                decoded
             }
         }
     }
@@ -161,7 +159,7 @@ class HttpPlaceSearch(
         tags: List<String>,
         type: String,
         limit: Int,
-    ): List<PinakesPlace> {
+    ): PinakesAnswer {
         val answers =
             coroutineScope {
                 category.tags
@@ -179,13 +177,21 @@ class HttpPlaceSearch(
                                         category = tag,
                                         tags = tags,
                                         type = type,
+                                        facet = TAG_FACET,
                                     ),
                                 )
-                            withContext(Dispatchers.Default) { parsePinakes(json) }
+                            withContext(Dispatchers.Default) { parsePinakesAnswer(json) }
                         }
                     }.awaitAll()
             }
-        return mergeCategoryAnswers(answers)
+        return PinakesAnswer(
+            items = mergeCategoryAnswers(answers.map { it.items }),
+            tagFacets = mergeTagFacets(answers.map { it.tagFacets }),
+        )
+    }
+
+    private companion object {
+        const val TAG_FACET = "tags"
     }
 
     private suspend fun getText(url: String): String {

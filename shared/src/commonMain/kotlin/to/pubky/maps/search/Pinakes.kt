@@ -10,6 +10,8 @@ import to.pubky.maps.links.OsmId
 import to.pubky.maps.links.OsmType
 import to.pubky.maps.place.GeoBox
 import to.pubky.maps.place.formatCoordinate
+import to.pubky.maps.write.LabelResult
+import to.pubky.maps.write.tagLabel
 import kotlin.time.Instant
 
 /**
@@ -33,6 +35,18 @@ data class PinakesPlace(
     val typePath: List<String> = emptyList(),
     /** When it takes place, for a card of an event (its type an `Event`) whose start Pinakes knows. */
     val event: EventTime? = null,
+)
+
+/** One tag facet Pinakes returned for a search (`facets.tags`), with how many matching cards carry it. */
+data class PinakesTagFacet(
+    val label: String,
+    val count: Int,
+)
+
+/** Pinakes' decoded search response: the matching cards with points, and the tag facets over the matching set. */
+data class PinakesAnswer(
+    val items: List<PinakesPlace> = emptyList(),
+    val tagFacets: List<PinakesTagFacet> = emptyList(),
 )
 
 /** Shared by the search parsers: unknown fields are expected, both APIs grow. */
@@ -59,6 +73,7 @@ fun pinakesSearchUrl(
     category: OsmTag? = null,
     tags: List<String> = emptyList(),
     type: String = PLACE_TYPE,
+    facet: String? = null,
 ): String =
     URLBuilder(server)
         .apply {
@@ -73,6 +88,7 @@ fun pinakesSearchUrl(
                 if (tags.size > 1) parameters.append("match", "all")
             }
             parameters.append("type", type)
+            if (facet != null) parameters.append("facet", facet)
             if (within != null) {
                 parameters.append("bbox", within.parameter())
             } else {
@@ -88,12 +104,11 @@ fun pinakesSearchUrl(
 
 private const val PLACE_TYPE = "Place"
 
-/** Reads Pinakes' search answer. Cards without a point cannot be shown on the map and are dropped. */
-fun parsePinakes(json: String): List<PinakesPlace> =
-    SearchJson
-        .decodeFromString(PinakesResponse.serializer(), json)
-        .items
-        .mapIndexedNotNull { index, card ->
+/** Reads Pinakes' search answer (cards with points and valid tag facets). */
+fun parsePinakesAnswer(json: String): PinakesAnswer {
+    val decoded = SearchJson.decodeFromString(PinakesResponse.serializer(), json)
+    val items =
+        decoded.items.mapIndexedNotNull { index, card ->
             val point = card.point?.let { geoPointOrNull(it.lat, it.lon) } ?: return@mapIndexedNotNull null
             PinakesPlace(
                 uri = card.uri,
@@ -107,6 +122,22 @@ fun parsePinakes(json: String): List<PinakesPlace> =
                 event = card.eventTime(),
             )
         }
+    val tagFacets =
+        mergeTagFacets(
+            listOf(
+                decoded.facets?.tags.orEmpty().mapNotNull { entry ->
+                    if (entry.count <= 0) return@mapNotNull null
+                    val label = (tagLabel(entry.label) as? LabelResult.Valid)?.label ?: return@mapNotNull null
+                    if ('#' in label) return@mapNotNull null
+                    PinakesTagFacet(label, entry.count)
+                },
+            ),
+        )
+    return PinakesAnswer(items, tagFacets)
+}
+
+/** Reads Pinakes' search answer. Cards without a point cannot be shown on the map and are dropped. */
+fun parsePinakes(json: String): List<PinakesPlace> = parsePinakesAnswer(json).items
 
 /** The card's [EventTime]: only an event's, and only with a start Pinakes could read (RFC 3339). */
 private fun PinakesCard.eventTime(): EventTime? {
@@ -138,6 +169,21 @@ internal fun mergeCategoryAnswers(answers: List<List<PinakesPlace>>): List<Pinak
     return best.values.sortedBy { it.rank }
 }
 
+/** Merges tag facet lists by keeping the highest count per label, ordered most common then alphabetically. */
+internal fun mergeTagFacets(lists: List<List<PinakesTagFacet>>): List<PinakesTagFacet> {
+    val merged = LinkedHashMap<String, Int>()
+    for (list in lists) {
+        for (facet in list) {
+            if (facet.count <= 0) continue
+            val held = merged[facet.label]
+            if (held == null || facet.count > held) merged[facet.label] = facet.count
+        }
+    }
+    return merged.entries
+        .map { PinakesTagFacet(it.key, it.value) }
+        .sortedWith(compareByDescending<PinakesTagFacet> { it.count }.thenBy { it.label })
+}
+
 private val OSM_ELEMENT_URL = Regex("^https?://(?:www\\.)?openstreetmap\\.org/(node|way|relation)/([0-9]{1,18})/?$")
 
 /** The OpenStreetMap element an `https://www.openstreetmap.org/{type}/{id}` link names (any spelling). */
@@ -165,6 +211,18 @@ private fun PinakesCard.osmId(): OsmId? =
 @Serializable
 private data class PinakesResponse(
     val items: List<PinakesCard> = emptyList(),
+    val facets: PinakesFacets? = null,
+)
+
+@Serializable
+private data class PinakesFacets(
+    val tags: List<PinakesTagFacetJson> = emptyList(),
+)
+
+@Serializable
+private data class PinakesTagFacetJson(
+    val label: String,
+    val count: Int = 0,
 )
 
 @Serializable

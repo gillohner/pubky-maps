@@ -19,6 +19,8 @@ import to.pubky.maps.place.PlaceSource
 import to.pubky.maps.place.formatCoordinate
 import to.pubky.maps.status.ServiceHealth
 import to.pubky.maps.status.ServicePart
+import to.pubky.maps.write.LabelResult
+import to.pubky.maps.write.tagLabel
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
 
@@ -119,6 +121,12 @@ data class SearchState(
      * it up (statusLine) rather than staying empty.
      */
     val waitsForSearch: Boolean = false,
+    /** Active filter chips picked over the results (`type=` and `tags=`). */
+    val filters: SearchFilters = SearchFilters(),
+    /** Tag facets Pinakes returned for the current results ([PinakesAnswer.tagFacets]). */
+    val tagFacets: List<PinakesTagFacet> = emptyList(),
+    /** How many Pinakes items were returned before [SearchRanking.MAX_RESULTS] capped the list. */
+    val pinakesItemCount: Int = 0,
 ) {
     /**
      * Which places the results list: the user's pick ([scope]), but a search for a kind of place
@@ -131,7 +139,7 @@ data class SearchState(
      */
     val listedScope: SearchScope
         get() =
-            if (scope == SearchScope.AreaFirst && !fittedElsewhere &&
+            if (!filters.pinakesOnly && scope == SearchScope.AreaFirst && !fittedElsewhere &&
                 listsAreaByDefault(resultsQuery, resultsViewKnown, scopePickedFor) &&
                 (results.any { it.inView == true } || marked.any { it.liesIn(markedArea) })
             ) {
@@ -211,15 +219,57 @@ data class SearchState(
                         (listed.any { it.inView == true } && listed.any { it.inView == false })
                 )
 
+    /**
+     * The type filter chips (Places / Events) show when the current results hold both places and
+     * upcoming events, or when one of them is picked so it can be switched or unpicked.
+     */
+    val offersTypeFilter: Boolean
+        get() {
+            if (!resultsAreCurrent) return false
+            val queryText = searchQueryText(resultsQuery)
+            if (isEventSearch(queryText) || parseTagSearch(queryText)?.eventsOnly == true) return false
+            if (photon == SourceState.Idle && pinakes == SourceState.Idle) return false
+            return filters.type != null || (listed.any { it.event == null } && listed.any { it.event != null })
+        }
+
+    /**
+     * Tag filter chips shown over results: any currently picked tag chips first, then the top tag
+     * facets from Pinakes that are not already typed in the query, while under [MAX_TAG_FILTERS].
+     */
+    val offeredTags: List<String>
+        get() {
+            if (!resultsAreCurrent) return emptyList()
+            if (photon == SourceState.Idle && pinakes == SourceState.Idle) return emptyList()
+            val queryText = searchQueryText(resultsQuery)
+            val typed = parseTagSearch(queryText)?.tags.orEmpty()
+            val picked = filters.tags
+            val room = (MAX_TAG_FILTERS - typed.size - picked.size).coerceAtLeast(0)
+            if (room == 0) return picked
+            val hasNonPinakes = photon == SourceState.Answered || offlineMaps == SourceState.Answered || marked.isNotEmpty()
+            val totalItems = maxOf(listed.size, pinakesItemCount)
+            val suggestions =
+                tagFacets
+                    .asSequence()
+                    .filter { it.label !in typed && it.label !in picked }
+                    .filter { hasNonPinakes || it.count < totalItems }
+                    .map { it.label }
+                    .take(MAX_TAG_CHIPS)
+                    .toList()
+            return picked + suggestions
+        }
+
+    /** True when any chip row (scope, type or tag filter) is shown over the results. */
+    val offersChips: Boolean get() = offersScope || offersTypeFilter || offeredTags.isNotEmpty()
+
     /** Neither source could be reached: search is offline. */
     val offline: Boolean get() = photon == SourceState.Unreachable && pinakes == SourceState.Unreachable
 
-    /** The list says it reached no server: search offline, or a Pinakes-only search (events or `#tag`) unanswered. */
+    /** True when [text] combined with [filters] asks Pinakes alone (no Photon or offline places). */
+    internal fun asksPinakesOnly(text: String): Boolean = isEventSearch(text) || parseTagSearch(text) != null || filters.pinakesOnly
+
+    /** The list says it reached no server: search offline, or a Pinakes-only search (events, `#tag`, or filtered) unanswered. */
     val linesOffline: Boolean
-        get() {
-            val text = searchQueryText(query)
-            return offline || ((isEventSearch(text) || parseTagSearch(text) != null) && pinakes == SourceState.Unreachable)
-        }
+        get() = offline || (asksPinakesOnly(searchQueryText(query)) && pinakes == SourceState.Unreachable)
 
     /** True when [results] answer the text in the bar (spaces around it do not count). */
     val resultsAreCurrent: Boolean get() = resultsQuery.trim() == query.trim()
@@ -304,7 +354,17 @@ class SearchController(
             return
         }
         cancelSearch()
-        _state.update { it.copy(query = text, mode = SearchMode.Editing, selected = null, waitsForSearch = false) }
+        _state.update {
+            it.copy(
+                query = text,
+                mode = SearchMode.Editing,
+                selected = null,
+                waitsForSearch = false,
+                filters = SearchFilters(),
+                tagFacets = emptyList(),
+                pinakesItemCount = 0,
+            )
+        }
         val geoLink = trimmed.startsWith("geo:", ignoreCase = true)
         when (val geo = parseGeoInput(trimmed, area.centre)) {
             is GeoInput.Point -> {
@@ -368,7 +428,15 @@ class SearchController(
     ) {
         cancelSearch()
         _state.update {
-            it.copy(query = query, mode = SearchMode.Editing, selected = null, textSetBySearch = it.textSetBySearch + 1)
+            it.copy(
+                query = query,
+                mode = SearchMode.Editing,
+                selected = null,
+                textSetBySearch = it.textSetBySearch + 1,
+                filters = SearchFilters(),
+                tagFacets = emptyList(),
+                pinakesItemCount = 0,
+            )
         }
         submit(area, remember = false)
     }
@@ -401,8 +469,8 @@ class SearchController(
                 if (plusCodeNearTown(searchText) != null) {
                     current.results.isNotEmpty() && placedWithoutPhoton != current.resultsQuery
                 } else {
-                    // A search for events or Pubky `#tag`s asks Pinakes alone.
-                    val pinakesOnly = isEventSearch(searchText) || parseTagSearch(searchText) != null
+                    // A search for events, Pubky `#tag`s, or tag/event filter chips asks Pinakes alone.
+                    val pinakesOnly = current.asksPinakesOnly(searchText)
                     val photonDone =
                         current.photon == SourceState.Answered || (pinakesOnly && current.photon == SourceState.Idle)
                     photonDone && current.pinakes == SourceState.Answered
@@ -423,11 +491,11 @@ class SearchController(
                 val now = state.value
                 // A lone place in "This area" is one of many elsewhere: the list stays, with its chips. A
                 // kind of place is marked all over the map ([categoryOnMap]): the list stays with its marks.
-                // A lone event stays a row: its row says when it is.
+                // A lone event or active filter chips stay a row so the user can see or adjust the chips.
                 val lone = now.results.size == 1 && now.mode == SearchMode.Results
                 val loneEvent = lone && now.results.single().event != null
                 if (lone && now.listedScope != SearchScope.ThisArea && now.categoryOnMap == null && !isEventSearch(now.resultsQuery) &&
-                    !loneEvent
+                    !loneEvent && !now.filters.active
                 ) {
                     select(now.results.single())
                 }
@@ -588,22 +656,72 @@ class SearchController(
             if (from == null) {
                 s.copy(scope = scope)
             } else {
-                val again = from.copy(results = ranked(from.text, from.area, from.answers, scope))
+                val again = from.copy(results = ranked(from.text, from.area, from.answers, scope, s.filters))
                 listed = again
                 // The bar's text, as fitting and the chips compare it (a source may be asked a text parsed from it).
                 val text = s.resultsQuery.trim().takeIf { s.resultsAreCurrent }
-                s.copy(
-                    scope = scope,
-                    results = again.results,
-                    elsewhereLeftOut = false,
-                    // Only results on the map: a tap while typing moved nothing, and Search then still fits them.
-                    fittedQuery = text?.takeIf { s.mode == SearchMode.Results } ?: s.fittedQuery,
-                    // Also for a tap while typing: these answers list the scope tapped, not This area by default.
-                    scopePickedFor = s.resultsQuery.trim(),
+                val next =
+                    s.copy(
+                        scope = scope,
+                        results = again.results,
+                        elsewhereLeftOut = false,
+                        // Only results on the map: a tap while typing moved nothing, and Search then still fits them.
+                        fittedQuery = text?.takeIf { s.mode == SearchMode.Results } ?: s.fittedQuery,
+                        // Also for a tap while typing: these answers list the scope tapped, not This area by default.
+                        scopePickedFor = s.resultsQuery.trim(),
+                    )
+                next.copy(
+                    tagFacets = activeFacets(from.answers, next.listedScope),
+                    pinakesItemCount = activePinakesCount(from.answers, next.listedScope),
                 )
             }
         }
         listed?.let { shown = it }
+    }
+
+    /** Filters the current search by resource [type] (Places, Events, or null for all) without moving the map. */
+    fun setTypeFilter(type: SearchTypeFilter?) {
+        val current = state.value
+        val next = current.filters.copy(type = type)
+        if (next == current.filters) return
+        applyFilters(next)
+    }
+
+    /** Toggles a Pubky [tag] filter chip over the current results without moving the map. */
+    fun toggleTagFilter(tag: String) {
+        val normalized = (tagLabel(tag) as? LabelResult.Valid)?.label ?: return
+        val current = state.value
+        val typed = parseTagSearch(searchQueryText(current.resultsQuery))?.tags.orEmpty()
+        val picked = current.filters.tags
+        if (normalized in typed && normalized !in picked) return
+        val nextTags =
+            if (normalized in picked) {
+                picked - normalized
+            } else if (typed.size + picked.size < MAX_TAG_FILTERS) {
+                picked + normalized
+            } else {
+                return
+            }
+        applyFilters(current.filters.copy(tags = nextTags))
+    }
+
+    private fun applyFilters(next: SearchFilters) {
+        val current = state.value
+        val area = shown?.area ?: current.markedArea ?: return
+        val text = current.resultsQuery.trim().ifEmpty { current.query.trim() }
+        if (text.isEmpty()) return
+        val searchText = (parseGeoInput(text, area.centre) as? GeoInput.Query)?.text ?: text
+        cancelSearch()
+        _state.update {
+            it.copy(
+                filters = next,
+                fittedQuery = if (current.mode == SearchMode.Results) text else it.fittedQuery,
+                marked = if (next.pinakesOnly) emptyList() else it.marked,
+                markedArea = if (next.pinakesOnly) null else it.markedArea,
+                marksRead = if (next.pinakesOnly) false else it.marksRead,
+            )
+        }
+        startSearch(searchText, area, wait = false, keepUserMoved = true)
     }
 
     /** A recent search was picked: a place opens again, a text is searched again. */
@@ -616,7 +734,15 @@ class SearchController(
             // Searched at once, like pressing Search: no typing pause to wait for.
             cancelSearch()
             _state.update {
-                it.copy(query = entry.query, mode = SearchMode.Editing, selected = null, textSetBySearch = it.textSetBySearch + 1)
+                it.copy(
+                    query = entry.query,
+                    mode = SearchMode.Editing,
+                    selected = null,
+                    textSetBySearch = it.textSetBySearch + 1,
+                    filters = SearchFilters(),
+                    tagFacets = emptyList(),
+                    pinakesItemCount = 0,
+                )
             }
             submit(area)
             return
@@ -669,8 +795,8 @@ class SearchController(
      */
     fun closeCard() {
         val s = state.value
-        // The chips stay to go back to while a scope lists a lone place of the search.
-        if (s.listed.size > 1 || s.offersScope || s.categoryOnMap != null || isEventSearch(s.resultsQuery) || s.selected?.event != null) {
+        // The chips stay to go back to while a scope or filter lists a lone place of the search.
+        if (s.listed.size > 1 || s.offersChips || s.categoryOnMap != null || isEventSearch(s.resultsQuery) || s.selected?.event != null) {
             _state.update { it.copy(mode = SearchMode.Results, selected = null) }
         } else {
             close()
@@ -692,7 +818,7 @@ class SearchController(
             SearchMode.Editing -> {
                 when {
                     s.selected != null -> _state.update { it.copy(mode = SearchMode.Selected) }
-                    (s.listed.isNotEmpty() || s.offersScope) && s.resultsAreCurrent -> _state.update { it.copy(mode = SearchMode.Results) }
+                    (s.listed.isNotEmpty() || s.offersChips) && s.resultsAreCurrent -> _state.update { it.copy(mode = SearchMode.Results) }
                     else -> close()
                 }
             }
@@ -717,12 +843,13 @@ class SearchController(
         text: String,
         area: SearchArea,
         wait: Boolean,
+        keepUserMoved: Boolean = false,
     ) {
         searchText = text
         searchJob =
             scope.launch {
                 if (wait) delay(debounce)
-                run(text, area, typing = wait)
+                run(text, area, typing = wait, keepUserMoved = keepUserMoved)
             }
     }
 
@@ -759,6 +886,8 @@ class SearchController(
             marked = emptyList(),
             elsewhereLeftOut = false,
             fittedElsewhere = false,
+            tagFacets = emptyList(),
+            pinakesItemCount = 0,
         )
 
     private fun showOnly(
@@ -781,6 +910,8 @@ class SearchController(
         marked = emptyList(),
         elsewhereLeftOut = false,
         fittedElsewhere = false,
+        tagFacets = emptyList(),
+        pinakesItemCount = 0,
     )
 
     /** The results [a] give for [text] searched in [area], listed for [scope]. */
@@ -789,6 +920,7 @@ class SearchController(
         area: SearchArea,
         a: Answers,
         scope: SearchScope,
+        filters: SearchFilters,
     ): List<SearchResult> =
         SearchRanking
             .rank(
@@ -798,6 +930,7 @@ class SearchController(
                 mergePinakesAnswers(a.pinakes.inView, a.pinakes.near),
                 a.offline,
                 scope,
+                filters,
             ).map { r -> r.withHours(a.hours) }
 
     /**
@@ -815,10 +948,11 @@ class SearchController(
         marked: List<SearchResult>,
     ): Pair<List<SearchResult>, Boolean> {
         val byDefault =
-            s.scope == SearchScope.AreaFirst && !s.fittedElsewhere && listsAreaByDefault(query, area.view != null, s.scopePickedFor)
-        if (!byDefault) return ranked(text, area, a, s.scope) to false
-        val both = ranked(text, area, a, SearchScope.AreaFirst)
-        val inArea = ranked(text, area, a, SearchScope.ThisArea)
+            !s.filters.pinakesOnly && s.scope == SearchScope.AreaFirst && !s.fittedElsewhere &&
+                listsAreaByDefault(query, area.view != null, s.scopePickedFor)
+        if (!byDefault) return ranked(text, area, a, s.scope, s.filters) to false
+        val both = ranked(text, area, a, SearchScope.AreaFirst, s.filters)
+        val inArea = ranked(text, area, a, SearchScope.ThisArea, s.filters)
         // The rows "Search this area" keeps of the area before are no place in this one.
         if (inArea.isEmpty() && marked.none { it.liesIn(area) }) return both to false
         return inArea to both.any { it.inView == false }
@@ -829,11 +963,14 @@ class SearchController(
         text: String,
         area: SearchArea,
         typing: Boolean,
+        keepUserMoved: Boolean = false,
     ) {
         plusCodeNearTown(text)?.let { return placeNearTown(it, area, typing) }
-        val query = state.value.query
-        // Events and Pubky `#tag` searches are Pinakes' alone: Photon (and the offline maps) have no tags or events.
-        val pinakesOnly = isEventSearch(text) || parseTagSearch(text) != null
+        val current = state.value
+        val query = current.query
+        val filters = current.filters
+        // Events, Pubky `#tag` searches and active tag/event filter chips ask Pinakes alone.
+        val pinakesOnly = current.asksPinakesOnly(text)
         val viewState = if (area.viewToAsk != null) SourceState.Loading else SourceState.Idle
         val photonAnswers =
             SourceAnswers<PhotonPlace>(
@@ -848,9 +985,9 @@ class SearchController(
                 it.copy(
                     photon = if (pinakesOnly) SourceState.Idle else SourceState.Loading,
                     pinakes = SourceState.Loading,
-                    mapMovedSinceAsked = false,
+                    mapMovedSinceAsked = if (keepUserMoved) it.mapMovedSinceAsked else false,
                     scopePickedFor = null,
-                    markedArea = area,
+                    markedArea = if (filters.pinakesOnly || (keepUserMoved && it.mapMovedSinceAsked)) null else area,
                     marksRead = false,
                     fittedElsewhere = false,
                 )
@@ -864,19 +1001,24 @@ class SearchController(
             _state.update {
                 if (!it.stillFor(query)) return@update it
                 // The marks of another text's search are no places of this one.
-                val marked = if (it.resultsQuery.trim() == query.trim()) it.marked else emptyList()
+                val marked = if (!it.filters.pinakesOnly && it.resultsQuery.trim() == query.trim()) it.marked else emptyList()
                 val (results, elsewhereLeftOut) = rankedFor(it, query, text, area, a, marked)
                 val now = Shown(text, area, a, results)
                 listed = now
-                it.copy(
-                    results = now.results,
-                    marked = marked,
-                    elsewhereLeftOut = elsewhereLeftOut,
-                    resultsQuery = query,
-                    photon = a.photon.state,
-                    pinakes = a.pinakes.state,
-                    offlineMaps = a.offlineState,
-                    resultsViewKnown = area.view != null,
+                val next =
+                    it.copy(
+                        results = now.results,
+                        marked = marked,
+                        elsewhereLeftOut = elsewhereLeftOut,
+                        resultsQuery = query,
+                        photon = a.photon.state,
+                        pinakes = a.pinakes.state,
+                        offlineMaps = a.offlineState,
+                        resultsViewKnown = area.view != null,
+                    )
+                next.copy(
+                    tagFacets = activeFacets(a, next.listedScope),
+                    pinakesItemCount = activePinakesCount(a, next.listedScope),
                 )
             }
             listed?.let { shown = it }
@@ -892,7 +1034,7 @@ class SearchController(
                 else -> {}
             }
         }
-        searchBoth(text, area, answers, ::publish, askPhoton = !pinakesOnly)
+        searchBoth(text, area, filters, answers, ::publish, askPhoton = !pinakesOnly)
     }
 
     /**
@@ -970,6 +1112,7 @@ class SearchController(
     private suspend fun searchBoth(
         text: String,
         area: SearchArea,
+        filters: SearchFilters,
         answers: MutableStateFlow<Answers>,
         publish: (Answers) -> Unit,
         askPhoton: Boolean,
@@ -996,12 +1139,14 @@ class SearchController(
                 }
             }
             launch {
-                val answer = search.pinakes(text, area, viewer())
-                val kept = keptHours(answer.valueOrEmpty().map { it.osm })
+                val answer = search.pinakes(text, area, viewer(), filters = filters)
+                val items = answer.pinakesItems()
+                val facets = answer.pinakesFacets()
+                val kept = keptHours(items.map { it.osm })
                 publish(
                     answers.updateAndGet {
                         it.copy(
-                            pinakes = it.pinakes.copy(near = answer.valueOrEmpty(), nearState = answer.state()),
+                            pinakes = it.pinakes.copy(near = items, nearFacets = facets, nearState = answer.state()),
                             hours = it.hours + kept,
                         )
                     },
@@ -1026,12 +1171,14 @@ class SearchController(
                 }
             }
             launch {
-                val answer = search.pinakes(text, area, viewer(), within = view)
-                val kept = keptHours(answer.valueOrEmpty().map { it.osm })
+                val answer = search.pinakes(text, area, viewer(), within = view, filters = filters)
+                val items = answer.pinakesItems()
+                val facets = answer.pinakesFacets()
+                val kept = keptHours(items.map { it.osm })
                 publish(
                     answers.updateAndGet {
                         it.copy(
-                            pinakes = it.pinakes.copy(inView = answer.valueOrEmpty(), inViewState = answer.state()),
+                            pinakes = it.pinakes.copy(inView = items, inViewFacets = facets, inViewState = answer.state()),
                             hours = it.hours + kept,
                         )
                     },
@@ -1088,11 +1235,33 @@ class SearchController(
      * view is not asked). The source is loading while either is, answered once either answered, and
      * Idle when neither is asked (Photon for a search for events).
      */
+    private fun activeFacets(
+        a: Answers,
+        scope: SearchScope,
+    ): List<PinakesTagFacet> =
+        if (scope == SearchScope.ThisArea && a.pinakes.inViewState == SourceState.Answered) {
+            a.pinakes.inViewFacets
+        } else {
+            mergeTagFacets(listOf(a.pinakes.inViewFacets, a.pinakes.nearFacets))
+        }
+
+    private fun activePinakesCount(
+        a: Answers,
+        scope: SearchScope,
+    ): Int =
+        if (scope == SearchScope.ThisArea && a.pinakes.inViewState == SourceState.Answered) {
+            a.pinakes.inView.size
+        } else {
+            mergePinakesAnswers(a.pinakes.inView, a.pinakes.near).size
+        }
+
     private data class SourceAnswers<T>(
         val near: List<T> = emptyList(),
         val nearState: SourceState = SourceState.Loading,
         val inView: List<T> = emptyList(),
         val inViewState: SourceState = SourceState.Idle,
+        val nearFacets: List<PinakesTagFacet> = emptyList(),
+        val inViewFacets: List<PinakesTagFacet> = emptyList(),
     ) {
         val state: SourceState
             get() =
@@ -1136,6 +1305,11 @@ private fun SearchResult.withHours(hours: Map<OsmId, String>): SearchResult =
     place.osm?.let(hours::get)?.let { copy(openingHours = it) } ?: this
 
 private fun <T> SourceAnswer<List<T>>.valueOrEmpty(): List<T> = (this as? SourceAnswer.Answered)?.value.orEmpty()
+
+private fun SourceAnswer<PinakesAnswer>.pinakesItems(): List<PinakesPlace> = (this as? SourceAnswer.Answered)?.value?.items.orEmpty()
+
+private fun SourceAnswer<PinakesAnswer>.pinakesFacets(): List<PinakesTagFacet> =
+    (this as? SourceAnswer.Answered)?.value?.tagFacets.orEmpty()
 
 private fun SourceAnswer<*>.state(): SourceState =
     when (this) {

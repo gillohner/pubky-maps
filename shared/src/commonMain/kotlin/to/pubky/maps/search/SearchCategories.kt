@@ -178,7 +178,7 @@ val SearchState.categoryOnMap: SearchCategory?
                 SearchMode.Editing -> resultsAreCurrent
                 SearchMode.Idle -> false
             }
-        if (!shown || (photon == SourceState.Idle && pinakes == SourceState.Idle)) return null
+        if (!shown || filters.pinakesOnly || (photon == SourceState.Idle && pinakes == SourceState.Idle)) return null
         return searchCategoryOf(resultsQuery)
     }
 

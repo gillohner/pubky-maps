@@ -139,5 +139,46 @@ class SearchTagsTest {
             "Events are not answering. Check the server lists in Settings.",
             statusLine(failing.copy(query = "events #meetup", resultsQuery = "events #meetup"), SearchReach.Online),
         )
+        val filteredEmpty =
+            SearchState(
+                mode = SearchMode.Results,
+                query = "cafes",
+                resultsQuery = "cafes",
+                pinakes = SourceState.Answered,
+                resultsViewKnown = true,
+                scope = SearchScope.ThisArea,
+                filters = SearchFilters(tags = listOf("brunch")),
+            )
+        assertEquals("Nothing in this area matches “cafes #brunch”", statusLine(filteredEmpty))
+        assertEquals(
+            "No upcoming events in this area",
+            statusLine(filteredEmpty.copy(filters = SearchFilters(type = SearchTypeFilter.Events))),
+        )
+    }
+
+    @Test
+    fun rankingRespectsTypeAndTagFilters() {
+        val schober = Fixtures.pinakes("conditorei-schober").single()
+        val event = Fixtures.pinakes("events-zurich").first()
+        val onlyPlaces =
+            SearchRanking.rank(
+                "#coffee",
+                Fixtures.zurich,
+                emptyList(),
+                listOf(schober, event),
+                filters = SearchFilters(type = SearchTypeFilter.Places),
+            )
+        assertEquals(listOf("Conditorei schober"), onlyPlaces.map { it.place.title })
+
+        val onlyEvents =
+            SearchRanking.rank(
+                "#coffee",
+                Fixtures.zurich,
+                emptyList(),
+                listOf(schober, event),
+                filters = SearchFilters(type = SearchTypeFilter.Events),
+            )
+        assertEquals(listOf(event.name), onlyEvents.map { it.place.title })
+        assertTrue(onlyEvents.single().event != null)
     }
 }
