@@ -16,13 +16,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.Layout
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
 import to.pubky.maps.ui.AppIcons
 import to.pubky.maps.ui.Badge
 import to.pubky.maps.ui.BadgeTone
 import to.pubky.maps.ui.ListRow
 import to.pubky.maps.ui.PageBar
+import to.pubky.maps.ui.PageBarTitle
 import to.pubky.maps.ui.PageColumnBox
 import to.pubky.maps.ui.PageWidth
 import to.pubky.maps.ui.RowEnd
@@ -57,7 +57,7 @@ internal fun SettingsScaffold(
         topBar = {
             PageBar(
                 maxWidth = PageWidth,
-                title = { Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                title = { PageBarTitle(title) },
                 navigationIcon = {
                     IconButton(onClick = onBack) {
                         Icon(AppIcons.ArrowBack, contentDescription = "Back")

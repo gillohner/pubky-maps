@@ -49,6 +49,7 @@ import io.github.alexzhirkevich.qrose.rememberQrCodePainter
 import to.pubky.maps.ui.AppIcons
 import to.pubky.maps.ui.ListRow
 import to.pubky.maps.ui.PageBar
+import to.pubky.maps.ui.PageBarTitle
 import to.pubky.maps.ui.PageColumnBox
 import to.pubky.maps.ui.PageIntro
 import to.pubky.maps.ui.PageWidth
@@ -110,7 +111,7 @@ fun AccountScreen(
             // back arrow sits over the text's start and Refresh ends where the rows do.
             PageBar(
                 maxWidth = PageWidth,
-                title = { Text("Account") },
+                title = { PageBarTitle("Account") },
                 navigationIcon = {
                     IconButton(onClick = onBack) {
                         Icon(AppIcons.ArrowBack, contentDescription = "Back")

@@ -48,6 +48,7 @@ import to.pubky.maps.tracks.SharedFile
 import to.pubky.maps.ui.AppIcons
 import to.pubky.maps.ui.ListRow
 import to.pubky.maps.ui.PageBar
+import to.pubky.maps.ui.PageBarTitle
 import to.pubky.maps.ui.PageColumnBox
 import to.pubky.maps.ui.PageIntro
 import to.pubky.maps.ui.PageWidth
@@ -177,10 +178,8 @@ fun SavedScreen(
             PageBar(
                 maxWidth = PageWidth,
                 title = {
-                    Text(
+                    PageBarTitle(
                         open?.name ?: if (bookmarksOpen) BOOKMARKED_PLACES else "Bookmarks",
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.semantics { heading() },
                     )
                 },
