@@ -192,8 +192,9 @@ WHERE details.osm_id = :id AND details.osm_type = :type
 ORDER BY details_area.fetched_at DESC
 LIMIT 1;
 
--- The places in a box with OSM details, newest details fetch first, to draw wheelchair access offline.
-wheelchairIn:
+-- The places in a box with OSM details, newest details fetch first, to draw wheelchair access
+-- and bitcoin acceptance offline.
+detailsInBox:
 SELECT p.osm_type, p.osm_id, p.lat, p.lon, p.name, p.tag_key, p.tag_value, d.facts, a.fetched_at
 FROM place p
 JOIN details d ON d.osm_id = p.osm_id AND d.osm_type = p.osm_type

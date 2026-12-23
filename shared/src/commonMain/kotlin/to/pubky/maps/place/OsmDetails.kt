@@ -85,16 +85,19 @@ data class OsmDetails(
                             .orEmpty(),
                     operator = first("operator"),
                     level = first("level")?.let { "Floor $it" },
-                    bitcoin =
-                        buildList {
-                            if (facts["payment:lightning"] == "yes") add("Lightning")
-                            if (facts["payment:lightning_contactless"] == "yes") add("Lightning contactless")
-                            if (facts["payment:onchain"] == "yes") add("Bitcoin on-chain")
-                            if (isEmpty() && facts["currency:XBT"] == "yes") add("Bitcoin")
-                        },
+                    bitcoin = bitcoinPayments(facts),
                 )
             return details.takeUnless { it.isEmpty }
         }
+
+        /** Bitcoin payment methods recorded in [facts] (`payment:lightning*`, `payment:onchain`, `currency:XBT`). */
+        internal fun bitcoinPayments(facts: Map<String, String>): List<String> =
+            buildList {
+                if (facts["payment:lightning"] == "yes") add("Lightning")
+                if (facts["payment:lightning_contactless"] == "yes") add("Lightning contactless")
+                if (facts["payment:onchain"] == "yes") add("Bitcoin on-chain")
+                if (isEmpty() && facts["currency:XBT"] == "yes") add("Bitcoin")
+            }
 
         /** A website as OSM has it ("www.example.ch" or "https://..."), as a link the app may open. */
         internal fun webLink(value: String): String? {
@@ -122,16 +125,22 @@ data class OsmDetails(
 
 private val factsMapSerializer = MapSerializer(String.serializer(), String.serializer())
 
-/** Reads a JSON object of OpenStreetMap tags (as kept in region search files and area details) and returns its `wheelchair` access. */
-internal fun wheelchairFromFacts(json: String?): Wheelchair? {
+private fun decodeFacts(json: String?): Map<String, String>? {
     if (json == null) return null
-    val facts =
-        try {
-            SearchJson.decodeFromString(factsMapSerializer, json)
-        } catch (e: SerializationException) {
-            return null
-        } catch (e: IllegalArgumentException) {
-            return null
-        }
-    return OsmDetails.wheelchairOf(facts["wheelchair"])
+    return try {
+        SearchJson.decodeFromString(factsMapSerializer, json)
+    } catch (e: SerializationException) {
+        null
+    } catch (e: IllegalArgumentException) {
+        null
+    }
 }
+
+/** Reads a JSON object of OpenStreetMap tags (as kept in region search files and area details) and returns its `wheelchair` access. */
+internal fun wheelchairFromFacts(json: String?): Wheelchair? = OsmDetails.wheelchairOf(decodeFacts(json)?.get("wheelchair"))
+
+/**
+ * Whether a JSON object of OpenStreetMap tags says the place accepts bitcoin (`currency:XBT`,
+ * `payment:lightning*` or `payment:onchain`).
+ */
+internal fun hasBitcoinFromFacts(json: String?): Boolean = decodeFacts(json)?.let { OsmDetails.bitcoinPayments(it).isNotEmpty() } == true

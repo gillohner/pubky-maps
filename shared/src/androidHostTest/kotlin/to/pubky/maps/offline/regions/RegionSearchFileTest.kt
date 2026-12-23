@@ -401,6 +401,60 @@ class RegionSearchFileTest {
     }
 
     @Test
+    fun bitcoinPlacesInABoxReadFromDetailsAndSkipOutside() {
+        val found = file.bitcoinIn(seldwyla.view!!).associateBy { it.osmId }
+        assertEquals(setOf(node(10)), found.keys)
+        assertEquals("Café Zürcher Stübli", found[node(10)]?.name)
+        assertEquals(emptyList(), file.bitcoinIn(GeoBox(west = 8.07, south = 47.0, east = 8.09, north = 47.01)))
+    }
+
+    @Test
+    fun bitcoinInBoxFiltersLinesAndKeepsSouthWestEdgesOnly() {
+        val dbPath = File(dir, "bitcoin-edges.search.db")
+        DriverManager.getConnection("jdbc:sqlite:${dbPath.path}").use { db ->
+            db.createStatement().use { st ->
+                listOf(
+                    "PRAGMA application_id = ${RegionSearchFile.APPLICATION_ID}",
+                    "PRAGMA user_version = ${RegionSearchFile.FORMAT}",
+                    "CREATE TABLE meta (key TEXT NOT NULL PRIMARY KEY, value TEXT NOT NULL) WITHOUT ROWID",
+                    "CREATE TABLE kind (id INTEGER PRIMARY KEY, tag_key TEXT NOT NULL, tag_value TEXT NOT NULL, " +
+                        "line INTEGER NOT NULL, places INTEGER NOT NULL)",
+                    "CREATE TABLE cell (id INTEGER PRIMARY KEY, first INTEGER NOT NULL, places INTEGER NOT NULL)",
+                    "CREATE TABLE place (id INTEGER PRIMARY KEY, name TEXT NOT NULL, alt TEXT, osm_type INTEGER NOT NULL, " +
+                        "osm_id INTEGER NOT NULL, kind INTEGER NOT NULL, lat INTEGER NOT NULL, lon INTEGER NOT NULL, " +
+                        "locality INTEGER, street INTEGER, number TEXT, area INTEGER)",
+                    "CREATE TABLE details (osm_id INTEGER NOT NULL, osm_type INTEGER NOT NULL, facts TEXT NOT NULL, " +
+                        "PRIMARY KEY (osm_id, osm_type)) WITHOUT ROWID",
+                    "INSERT INTO meta VALUES ('west','80000000'),('south','470000000'),('east','80200000'),('north','470200000')",
+                    "INSERT INTO kind VALUES (1,'amenity','cafe',0,1),(2,'highway','residential',1,1),(3,'route','bus',0,1)",
+                    "INSERT INTO cell VALUES (897862000, 1, 8)",
+                    "INSERT INTO place VALUES " +
+                        "(1,'XBT Café',NULL,0,1,1,470000000,80000000,NULL,NULL,NULL,NULL)," +
+                        "(2,'Lightning Bar',NULL,0,2,1,470010000,80010000,NULL,NULL,NULL,NULL)," +
+                        "(3,'Tap Shop',NULL,1,3,1,470010000,80010000,NULL,NULL,NULL,NULL)," +
+                        "(4,'Onchain Inn',NULL,2,4,1,470010000,80010000,NULL,NULL,NULL,NULL)," +
+                        "(5,'Street',NULL,1,5,2,470010000,80010000,NULL,NULL,NULL,NULL)," +
+                        "(6,'BusRoute',NULL,2,6,3,470010000,80010000,NULL,NULL,NULL,NULL)," +
+                        "(7,'NorthEdge',NULL,0,7,1,470050000,80010000,NULL,NULL,NULL,NULL)," +
+                        "(8,'EastEdge',NULL,0,8,1,470010000,80050000,NULL,NULL,NULL,NULL)",
+                    "INSERT INTO details VALUES " +
+                        "(1,0,'{\"currency:XBT\":\"yes\"}'),(2,0,'{\"payment:lightning\":\"yes\"}')," +
+                        "(3,1,'{\"payment:lightning_contactless\":\"yes\"}'),(4,2,'{\"payment:onchain\":\"yes\"}')," +
+                        "(5,1,'{\"currency:XBT\":\"yes\"}'),(6,2,'{\"payment:lightning\":\"yes\"}')," +
+                        "(7,0,'{\"currency:XBT\":\"yes\"}'),(8,0,'{\"currency:XBT\":\"yes\"}')",
+                ).forEach(st::execute)
+            }
+        }
+        val custom = RegionSearchFile.open(JdbcSqliteReader(dbPath.toOkioPath()))
+        try {
+            val found = custom.bitcoinIn(GeoBox(west = 8.0, south = 47.0, east = 8.005, north = 47.005)).associateBy { it.osmId }
+            assertEquals(setOf(node(1), node(2), way(3), OsmId(OsmType.Relation, 4)), found.keys)
+        } finally {
+            custom.close()
+        }
+    }
+
+    @Test
     fun theDistrictAndTownOfAPoint() {
         assertEquals("Altstadt, Seldwyla", file.localityOf(GeoPoint(47.0013, 8.0011), "Some pin")?.name)
         assertEquals("Altstadt, Seldwyla", file.localityOf(GeoPoint(47.0013, 8.0011), null)?.name)

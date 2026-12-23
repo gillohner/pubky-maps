@@ -27,8 +27,9 @@ places, the OpenStreetMap details of those places, and the Pubky places in it wi
   connection ([Place details](#place-details-without-a-connection)).
 - Use the map, search and [place pages](places.md) of downloaded custom areas without a connection.
 - See drinking water, toilets, shelters and picnic sites of your regions and areas without a
-  connection ([Outdoor essentials](map.md#outdoor-essentials)), and see wheelchair access for their
-  named places ([Wheelchair access](map.md#wheelchair-access)).
+  connection ([Outdoor essentials](map.md#outdoor-essentials)), and see wheelchair access and
+  bitcoin acceptance for their named places ([Wheelchair access](map.md#wheelchair-access),
+  [Bitcoin](map.md#bitcoin)).
 
 ## Offline mode
 
@@ -423,9 +424,11 @@ How the details are kept:
 - The offline note then says when they were fetched (for a region's: the date of its data).
 - A card with OSM details shows only its own.
 
-Search results use the kept opening hours too (see [Search](search.md#results)), and the
+Search results use the kept opening hours too (see [Search](search.md#results)), the
 [Wheelchair access layer](map.md#wheelchair-access) draws the kept `wheelchair` tags of your
-regions and areas when offline or while Overpass cannot be reached.
+regions and areas when offline or while Overpass cannot be reached, and the
+[Bitcoin layer](map.md#bitcoin) draws their kept `currency:XBT`, `payment:lightning`,
+`payment:lightning_contactless` and `payment:onchain` places that BTC Map lacks.
 
 ## Code
 

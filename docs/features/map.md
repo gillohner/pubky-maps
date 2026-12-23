@@ -240,7 +240,7 @@ sheet:
 | Street view | [Street view](street-level-photos.md#map-layer): blue coverage, a tap opens street view | Street-level photos (Panoramax) |
 | Transit | Tiles at 90 % opacity, to zoom 18 | Transit layer: OpenRailwayMap |
 | Cycling, Hiking | Tiles at 90 % opacity, to zoom 18 | Cycling layer, Hiking layer: Waymarked Trails |
-| Bitcoin | Amber badges, dots where they crowd ([below](#bitcoin)) | Bitcoin layer: BTC Map |
+| Bitcoin | Amber badges, dots where they crowd ([below](#bitcoin)) | Bitcoin layer: BTC Map, and your regions and areas offline |
 | Outdoor essentials | Blue badges from zoom 15 ([below](#outdoor-essentials)) | The base map's own tiles: no server of its own |
 | Wheelchair access | Green, yellow and red badges from zoom 16 ([below](#wheelchair-access)) | Place details and wheelchair access: Overpass online, and your regions and areas offline |
 
@@ -255,13 +255,14 @@ sheet:
   says "Can't reach map layers" (street-level photos keep their own "Can't reach street-level
   photos", Bitcoin "Can't reach the Bitcoin layer" and Wheelchair access "Can't reach wheelchair
   access") until a server answers or the layer is
-  switched off. Bitcoin counts as missing only while the phone has none of its places: with a list
-  on the phone it keeps drawing that one.
+  switched off. Bitcoin counts as missing only while the phone has none of BTC Map's places: with
+  a BTC Map list on the phone it keeps drawing that one, and with kept OpenStreetMap places in
+  view it still draws those while reporting that BTC Map could not be reached.
 - In Offline mode or without a connection, what needs a connection (Terrain, Satellite,
   Street view, Transit, Cycling, Hiking) is greyed out, asks nothing and is not drawn, and
   one line says why: "Greyed-out layers need a connection." The choice stays, and the map draws it
   again with the connection. Pubky places (of your regions and areas), Bookmarks, Bitcoin (the
-  list on the phone), Outdoor essentials (in your regions and areas) and Wheelchair access (in
+  list on the phone, plus your regions and areas), Outdoor essentials (in your regions and areas) and Wheelchair access (in
   your regions and areas) stay.
 - The Layers button is tinted while the map draws differently from how it starts (another map
   type, or a layer that is off by default switched on, once it is on the map (its tiles or places
@@ -278,18 +279,26 @@ sheet:
 ### Bitcoin
 
 Turn on **Bitcoin** to see the places that [BTC Map](https://btcmap.org) lists as taking bitcoin
-(the OpenStreetMap places tagged for it, some 30,000 worldwide): an amber badge with the Bitcoin
-sign on each place, amber dots where they crowd, until zoom 14.
+(the OpenStreetMap places tagged for it, some 30,000 worldwide) together with OpenStreetMap
+places tagged `currency:XBT`, `payment:lightning`, `payment:lightning_contactless` or
+`payment:onchain` in your downloaded [regions](offline.md) and custom offline areas that BTC Map
+lacks: an amber badge with the Bitcoin sign on each place, amber dots where BTC Map's places crowd,
+until zoom 14.
 
 - The first time you turn it on, the app fetches the whole list (about 4 MB) and keeps it on the
   phone; after that it asks only for what changed (some 20 kB a day). It checks whether the list is
   a day old when the map shows the layer: when you turn it on, open the map, change its servers or
   the connection comes back (also after a try that failed).
-- Without a connection and with no list on the phone yet, the Layers panel says "The Bitcoin layer
-  needs a connection once to get its places."
+- From zoom 14, when the map rests, the layer also reads your downloaded regions' search files and
+  custom areas' kept details for places tagged in OpenStreetMap that BTC Map lacks (newest fetch
+  winning per element), with no network request. They credit OpenStreetMap in **Map data**.
+- Without a connection and with no list on the phone yet (and none of those places in view), the
+  Layers panel says "The Bitcoin layer needs a connection once to get its places." With places in a
+  downloaded region or area in view, those places draw at once even before BTC Map's list is on
+  the phone.
 - The request names no place or area, so the server never learns where you look.
 - The map draws from the phone, so the layer works in Offline mode and without a connection once
-  the list is in.
+  the list is in (and in downloaded regions and areas even without it).
 - A tap on a badge opens the place's page; a tap on a dot zooms in.
 - The list on the phone is kept when you turn the layer off.
 

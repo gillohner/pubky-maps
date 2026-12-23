@@ -38,13 +38,16 @@ private val BitcoinPinSize = DpSize(20.dp, 20.dp)
 private const val CIRCLE = "M12 1a11 11 0 1 0 0 22a11 11 0 1 0 0-22z"
 private const val GLYPH_SCALE = 0.6f
 
-/** The map's points of [places] that have a place page, each with its place's number (for [bitcoinPlaceOfPin]). */
+/** The unique key a badge carries for a tap: BTC Map's id when present, else its OpenStreetMap element. */
+internal fun bitcoinTapKey(place: BitcoinPlace): String = if (place.id > 0) place.id.toString() else place.osm
+
+/** The map's points of [places] that have a place page, each with its tap key (for [bitcoinPlaceOfPin]). */
 internal fun bitcoinPinFeatures(places: List<BitcoinPlace>): FeatureCollection<Point, JsonObject> =
     FeatureCollection(
         places.filter { it.osmId != null }.map { place ->
             Feature(
                 geometry = Point(Position(longitude = place.lon, latitude = place.lat)),
-                properties = JsonObject(mapOf(tapKeyProperty(place.id.toString()))),
+                properties = JsonObject(mapOf(tapKeyProperty(bitcoinTapKey(place)))),
             )
         },
     )
@@ -53,70 +56,98 @@ internal fun bitcoinPinFeatures(places: List<BitcoinPlace>): FeatureCollection<P
 internal fun bitcoinPlaceOfPin(
     properties: List<JsonObject?>,
     places: List<BitcoinPlace>,
-): BitcoinPlace? = tappedItem(properties, places) { it.id.toString() }
+): BitcoinPlace? = tappedItem(properties, places, ::bitcoinTapKey)
 
 /**
  * The Bitcoin layer: an amber badge with the Bitcoin sign on each place that takes bitcoin, as BTC
- * Map draws them, clustered by MapLibre (radius 50 px, up to zoom 14) into amber dots where they
- * crowd, so the whole world's places stay readable at any zoom. Like the bookmarks' badges they carry
- * no text and never push the map's labels away. Tapping a badge opens the place; tapping a cluster
- * zooms in on it ([onCluster] gets its position).
+ * Map draws them (clustered by MapLibre up to zoom 14 into amber dots where they crowd), together
+ * with any OpenStreetMap bitcoin places in kept regions and areas ([osmPlaces]) that BTC Map lacks.
+ * Like the bookmarks' badges they carry no text and never push the map's labels away. Tapping a
+ * badge opens the place; tapping a cluster zooms in on it ([onCluster] gets its position).
  */
 @Composable
 internal fun BitcoinPins(
     places: List<BitcoinPlace>,
+    osmPlaces: List<BitcoinPlace> = emptyList(),
     onSelect: (BitcoinPlace) -> Unit,
     onCluster: (Position) -> Unit,
 ) {
-    // Some 30,000 points: made off the main thread, and the map draws nothing of the layer until then.
-    val features by produceState<FeatureCollection<Point, JsonObject>?>(null, places) {
-        value = withContext(Dispatchers.Default) { bitcoinPinFeatures(places) }
-    }
-    val shown = features ?: return
-    val source =
-        rememberGeoJsonSource(GeoJsonData.Features(shown)) {
-            cluster = true
-            clusterRadius = 50
-            clusterMaxZoom = 14
-        }
     val painter = rememberVectorPainter(remember { bitcoinPinIcon() })
-    CircleLayer(
-        id = "bitcoin-place-clusters",
-        source = source,
-        filter = feature.has("point_count"),
-        radius = step(feature["point_count"].asNumber(), const(10.dp), 10 to const(13.dp), 100 to const(16.dp)),
-        color = const(MapColors.Bitcoin),
-        opacity = const(0.85f),
-        strokeColor = const(Color.White),
-        strokeWidth = const(2.dp),
-        onClick = { clicked ->
-            val point = clicked.firstOrNull()?.geometry as? Point
-            if (point != null) {
-                onCluster(point.coordinates)
-                ClickResult.Consume
-            } else {
-                ClickResult.Pass
-            }
-        },
-    )
-    SymbolLayer(
-        id = "bitcoin-places",
-        source = source,
-        filter = !feature.has("point_count"),
-        iconImage = image(painter, BitcoinPinSize),
-        iconAllowOverlap = const(true),
-        // The map's own labels (the place's name among them) are placed as if the badges were not there.
-        iconIgnorePlacement = const(true),
-        onClick = { clicked ->
-            val place = bitcoinPlaceOfPin(clicked.map { it.properties }, places)
-            if (place != null) {
-                onSelect(place)
-                ClickResult.Consume
-            } else {
-                ClickResult.Pass
-            }
-        },
-    )
+    if (places.isNotEmpty()) {
+        // Some 30,000 points: made off the main thread, and the map draws nothing of the layer until then.
+        val features by produceState<FeatureCollection<Point, JsonObject>?>(null, places) {
+            value = withContext(Dispatchers.Default) { bitcoinPinFeatures(places) }
+        }
+        features?.let { shown ->
+            val source =
+                rememberGeoJsonSource(GeoJsonData.Features(shown)) {
+                    cluster = true
+                    clusterRadius = 50
+                    clusterMaxZoom = 14
+                }
+            CircleLayer(
+                id = "bitcoin-place-clusters",
+                source = source,
+                filter = feature.has("point_count"),
+                radius = step(feature["point_count"].asNumber(), const(10.dp), 10 to const(13.dp), 100 to const(16.dp)),
+                color = const(MapColors.Bitcoin),
+                opacity = const(0.85f),
+                strokeColor = const(Color.White),
+                strokeWidth = const(2.dp),
+                onClick = { clicked ->
+                    val point = clicked.firstOrNull()?.geometry as? Point
+                    if (point != null) {
+                        onCluster(point.coordinates)
+                        ClickResult.Consume
+                    } else {
+                        ClickResult.Pass
+                    }
+                },
+            )
+            SymbolLayer(
+                id = "bitcoin-places",
+                source = source,
+                filter = !feature.has("point_count"),
+                iconImage = image(painter, BitcoinPinSize),
+                iconAllowOverlap = const(true),
+                // The map's own labels (the place's name among them) are placed as if the badges were not there.
+                iconIgnorePlacement = const(true),
+                onClick = { clicked ->
+                    val place = bitcoinPlaceOfPin(clicked.map { it.properties }, places)
+                    if (place != null) {
+                        onSelect(place)
+                        ClickResult.Consume
+                    } else {
+                        ClickResult.Pass
+                    }
+                },
+            )
+        }
+    }
+    if (osmPlaces.isNotEmpty()) {
+        val features by produceState<FeatureCollection<Point, JsonObject>?>(null, osmPlaces) {
+            value = withContext(Dispatchers.Default) { bitcoinPinFeatures(osmPlaces) }
+        }
+        features?.let { shown ->
+            val source = rememberGeoJsonSource(GeoJsonData.Features(shown))
+            SymbolLayer(
+                id = "bitcoin-osm-places",
+                source = source,
+                iconImage = image(painter, BitcoinPinSize),
+                iconAllowOverlap = const(true),
+                iconIgnorePlacement = const(true),
+                onClick = { clicked ->
+                    val place = bitcoinPlaceOfPin(clicked.map { it.properties }, osmPlaces)
+                    if (place != null) {
+                        onSelect(place)
+                        ClickResult.Consume
+                    } else {
+                        ClickResult.Pass
+                    }
+                },
+            )
+        }
+    }
 }
 
 private fun bitcoinPinIcon(): ImageVector =
