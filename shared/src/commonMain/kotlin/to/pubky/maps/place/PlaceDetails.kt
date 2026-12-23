@@ -218,6 +218,10 @@ data class PlaceSnapshot(
      * whom they follow are true only for them.
      */
     val viewer: String? = null,
+    /** Wikipedia article introduction cached for offline reopening; null when the place had none. */
+    val wikipedia: WikipediaSummary? = null,
+    /** When [wikipedia] was fetched (epoch ms); null when absent or in copies saved before this field ([savedAt]). */
+    val wikipediaAt: Long? = null,
 ) {
     /**
      * This snapshot as [viewer] may see it: for someone else (another account, or signed out), nothing

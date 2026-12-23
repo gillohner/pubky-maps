@@ -62,6 +62,7 @@ import to.pubky.maps.place.PlaceSource
 import to.pubky.maps.place.PlaceTag
 import to.pubky.maps.place.RemoteImageContent
 import to.pubky.maps.place.RouteStartChoice
+import to.pubky.maps.place.WikipediaSummary
 import to.pubky.maps.tracks.Waypoint
 import to.pubky.maps.ui.SheetStop
 
@@ -385,6 +386,22 @@ class PlaceScreenshotTest {
     private val cancelledEventPage =
         eventPage.copy(card = eventPage.card!!.copy(event = eventPage.card!!.event!!.copy(status = EventStatus.Cancelled)))
 
+    /** A place with a full Wikipedia introduction (> 4 lines) collapsed with More, Read on Wikipedia and credit. */
+    private val aboutWikipediaPage =
+        rich.copy(
+            wikipedia =
+                WikipediaSummary(
+                    extract =
+                        "The Kunsthaus Zürich is an art museum in Zurich. It is the biggest art museum in Switzerland " +
+                            "by area and houses one of the most important art collections in Switzerland, ranging from " +
+                            "the Middle Ages to contemporary art, with particular emphasis on Swiss art, Dada, " +
+                            "Edvard Munch, and modern sculpture including Alberto Giacometti.",
+                    url = "https://en.wikipedia.org/wiki/Kunsthaus_Z%C3%BCrich",
+                    lang = "en",
+                    title = "Kunsthaus Zürich",
+                ),
+        )
+
     private val actions =
         PlacePageActions(
             onClose = {},
@@ -596,6 +613,19 @@ class PlaceScreenshotTest {
     @Test
     fun cancelledEventPhoneDark() =
         capture("place-event-cancelled", Device.Phone, dark = true) { Page(cancelledEventPage, SheetStop.Lowest) }
+
+    @Test
+    fun aboutWikipediaPhoneLight() =
+        capture("place-about-wikipedia", Device.Phone, dark = false) { Page(aboutWikipediaPage, SheetStop.Full) }
+
+    @Test
+    fun aboutWikipediaPhoneDark() = capture("place-about-wikipedia", Device.Phone, dark = true) { Page(aboutWikipediaPage, SheetStop.Full) }
+
+    @Test
+    fun aboutWikipediaTabletLight() = capture("place-about-wikipedia", Device.Tablet, dark = false) { Page(aboutWikipediaPage) }
+
+    @Test
+    fun aboutWikipediaTabletDark() = capture("place-about-wikipedia", Device.Tablet, dark = true) { Page(aboutWikipediaPage) }
 }
 
 /** Images load over the network, which tests do not use: a drawn stand-in (sky over a roof line). */

@@ -63,6 +63,13 @@ data class PlacePageState(
      * loaded, Pinakes has none, or it brings no OSM details); null when no area keeps any for the place.
      */
     val keptDetails: KeptDetails? = null,
+    /**
+     * Wikipedia introduction in the phone's language (else English), fetched on open or loaded from
+     * the place cache; null when absent or not yet loaded.
+     */
+    val wikipedia: WikipediaSummary? = null,
+    /** When [wikipedia] was fetched (epoch ms), when it came from the cache; null when fetched now or absent. */
+    val wikipediaAt: Long? = null,
 ) {
     /** Some part could not be loaded: the page shows saved data, or less. */
     val offline: Boolean get() = failed.isNotEmpty()
@@ -75,7 +82,13 @@ data class PlacePageState(
 
     /** The date of the oldest saved or kept part shown (epoch ms), for the offline note; null when none is. */
     val shownAt: Long?
-        get() = listOfNotNull(savedAt, socialAt, keptDetails?.takeIf { cardOsm == null && osm != null }?.fetchedAt).minOrNull()
+        get() =
+            listOfNotNull(
+                savedAt,
+                socialAt,
+                keptDetails?.takeIf { cardOsm == null && osm != null }?.fetchedAt,
+                wikipedia?.let { wikipediaAt },
+            ).minOrNull()
 
     /** Nexus and Pinakes answered and nobody tagged, wrote about or listed the place. */
     val nothingOnPubky: Boolean
@@ -128,6 +141,9 @@ class PlacePageController(
     private val io: CoroutineDispatcher = Dispatchers.IO,
     private val localities: OfflineLocality? = null,
     private val details: KeptPlaceDetails? = null,
+    private val wikipedia: WikipediaSource? = null,
+    /** The phone's ISO 639-1 language code, for choosing the Wikipedia article language. */
+    private val language: () -> String = { "en" },
 ) {
     private val _state = MutableStateFlow<PlacePageState?>(null)
 
@@ -264,6 +280,8 @@ class PlacePageController(
                     lists = cached.lists,
                     savedAt = cached.contentAt ?: cached.savedAt,
                     socialAt = cached.social?.let { cached.socialAt ?: cached.savedAt },
+                    wikipedia = cached.wikipedia,
+                    wikipediaAt = cached.wikipedia?.let { cached.wikipediaAt ?: cached.savedAt },
                 )
             }
         }
@@ -287,9 +305,14 @@ class PlacePageController(
                 SourceAnswer.Unreachable -> it.copy(loading = it.loading - PlacePart.Card, failed = it.failed + PlacePart.Card)
             }.copy(keptDetails = kept ?: it.keptDetails)
         }
+        val keptFacts = (keptEarly ?: kept)?.facts
         coroutineScope {
             // Its tags and lists need no card: a link nobody referenced has none, and the place's own links are asked.
-            if (resolveLink != null) launch { loadResolved(place, resolveLink) }
+            if (resolveLink != null) {
+                launch { loadResolved(place, resolveLink, keptFacts) }
+            } else {
+                launch { loadWikipedia(place, card, keptFacts, clearIfEmpty = answer is SourceAnswer.Answered) }
+            }
             launch { loadSocial(place, card, viewer) }
             launch { loadLists(place, card, viewer) }
         }
@@ -304,9 +327,38 @@ class PlacePageController(
     private suspend fun loadResolved(
         place: PlaceRef,
         link: String,
+        keptFacts: Map<String, String>?,
     ) {
-        val card = (data.resolve(link) as? SourceAnswer.Answered)?.value
+        val resolved = data.resolve(link)
+        val card = (resolved as? SourceAnswer.Answered)?.value
         update(place) { it.copy(card = card, loading = it.loading - PlacePart.Card) }
+        loadWikipedia(place, card, keptFacts, clearIfEmpty = resolved is SourceAnswer.Answered)
+    }
+
+    /**
+     * Wikipedia's introduction in the phone's language (else English), from the card's links or the
+     * place's explicit OSM `wikipedia`/`wikidata` tag.
+     */
+    private suspend fun loadWikipedia(
+        place: PlaceRef,
+        card: PlaceCardInfo?,
+        keptFacts: Map<String, String>?,
+        clearIfEmpty: Boolean,
+    ) {
+        val lang = language()
+        val targets = wikipediaTargets(card, keptFacts, lang)
+        if (targets.isEmpty()) {
+            if (clearIfEmpty) update(place) { it.copy(wikipedia = null, wikipediaAt = null) }
+            return
+        }
+        val source = wikipedia ?: return
+        when (val answer = source.summary(targets, lang)) {
+            is SourceAnswer.Answered -> {
+                update(place) { it.copy(wikipedia = answer.value, wikipediaAt = null) }
+            }
+
+            SourceAnswer.Unreachable -> {}
+        }
     }
 
     /** Tags and counts of every link of the place, then its posts and photos, then the people in them. */
@@ -449,8 +501,12 @@ class PlacePageController(
 
     private suspend fun save(place: PlaceRef) {
         val page = _state.value?.takeIf { it.place.uri == place.uri } ?: return
-        // Nothing new to keep when every part failed.
-        if (page.failed.containsAll(listOf(PlacePart.Card, PlacePart.Social))) return
+        // Nothing new to keep when every part failed and no fresh Wikipedia summary came in.
+        if (page.failed.containsAll(listOf(PlacePart.Card, PlacePart.Social)) &&
+            (page.wikipedia == null || page.wikipediaAt != null)
+        ) {
+            return
+        }
         val now = clock.now().toEpochMilliseconds()
         val snapshot =
             PlaceSnapshot(
@@ -467,6 +523,8 @@ class PlacePageController(
                 contentAt = page.savedAt?.takeIf { page.failed.any { it != PlacePart.Social } } ?: now,
                 socialAt = page.social?.let { page.socialAt ?: now },
                 viewer = page.viewer,
+                wikipedia = page.wikipedia,
+                wikipediaAt = page.wikipedia?.let { page.wikipediaAt ?: now },
             )
         cache?.let { withContext(io) { runCatching { it.write(snapshot) } } }
     }

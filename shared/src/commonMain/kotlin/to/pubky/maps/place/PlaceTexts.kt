@@ -328,15 +328,17 @@ fun placeListLine(
     }
 
 /**
- * The "Also on" links worth a row: one Wikipedia (the phone's language, else English), every other
- * service once, not the link the page is about, and not Wikidata's "Official website" when the
- * details already have a website row ([hasWebsite]).
+ * The "Also on" links worth a row: one Wikipedia (the phone's language, else English, left out
+ * when [hasWikipedia] is already shown in About), every other service once, not the link the page
+ * is about, and not Wikidata's "Official website" when the details already have a website row
+ * ([hasWebsite]).
  */
 fun alsoOnShown(
     links: List<AlsoOnLink>,
     pageUri: String,
     language: String,
     hasWebsite: Boolean = false,
+    hasWikipedia: Boolean = false,
 ): List<AlsoOnLink> {
     val (wikipedias, others) =
         links
@@ -344,8 +346,10 @@ fun alsoOnShown(
             .mapNotNull { link -> httpLink(link.uri)?.let { link.copy(uri = it) } }
             .filter { it.uri != pageUri && !(hasWebsite && it.site == "Official website") }
             .partition { it.site.startsWith("Wikipedia (") }
+    if (hasWikipedia) return others.distinctBy { it.site }
+    val normalized = normalizePhoneLanguage(language)
     val wikipedia =
-        wikipedias.firstOrNull { it.site == "Wikipedia ($language)" }
+        wikipedias.firstOrNull { it.site == "Wikipedia ($normalized)" }
             ?: wikipedias.firstOrNull { it.site == "Wikipedia (en)" }
     return (others + listOfNotNull(wikipedia)).distinctBy { it.site }
 }
