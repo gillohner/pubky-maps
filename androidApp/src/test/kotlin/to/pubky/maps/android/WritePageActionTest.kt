@@ -22,10 +22,12 @@ import org.robolectric.annotation.GraphicsMode
 import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.osm.NotePage
 import to.pubky.maps.osm.NoteTarget
+import to.pubky.maps.settings.TypedPostsGrant
 import to.pubky.maps.ui.PubkyMapsTheme
-import to.pubky.maps.write.PhotoPage
-import to.pubky.maps.write.PhotoPageState
-import to.pubky.maps.write.PostPage
+import to.pubky.maps.write.FoundChoices
+import to.pubky.maps.write.TypedForm
+import to.pubky.maps.write.TypedKind
+import to.pubky.maps.write.TypedPostPage
 
 /**
  * The button at the end of a write page's bar (Post, Send) ends 16 dp from the screen's edge (the
@@ -53,8 +55,17 @@ class WritePageActionTest {
         }
     }
 
-    private val post: @Composable () -> Unit = {
-        PostPage(placeName = "Conditorei Schober", text = "Lovely terrace", onTextChange = {}, onPost = {}, onClose = {})
+    private val typedPost: @Composable () -> Unit = {
+        TypedPostPage(
+            placeName = "Conditorei Schober",
+            form = TypedForm(kind = TypedKind.Review, rating = 4),
+            onFormChange = {},
+            choices = FoundChoices(osmArea = false, point = null),
+            grant = TypedPostsGrant.Allowed,
+            onPost = {},
+            onSignInAgain = {},
+            onClose = {},
+        )
     }
 
     @Composable
@@ -78,13 +89,13 @@ class WritePageActionTest {
 
     @Test
     fun postKeepsThePageMargin() {
-        show(page = post)
+        show(page = typedPost)
         assertEndGap16("Post")
     }
 
     @Test
     fun postLinesUpWithTheTextField() {
-        show(page = post)
+        show(page = typedPost)
         val field = compose.onNode(hasSetTextAction()).getUnclippedBoundsInRoot()
         assertEquals(
             field.right.value,
@@ -99,14 +110,14 @@ class WritePageActionTest {
     @Test
     @Config(qualifiers = "w360dp-h780dp")
     fun postKeepsThePageMarginAtTheLargestFont() {
-        show(fontScale = 2f, page = post)
+        show(fontScale = 2f, page = typedPost)
         assertEndGap16("Post")
     }
 
     @Test
     @Config(qualifiers = "w1280dp-h800dp")
     fun onATabletPostEndsAndCloseStartsWithTheTextField() {
-        show(page = post)
+        show(page = typedPost)
         val field = compose.onNode(hasSetTextAction()).getUnclippedBoundsInRoot()
         val postButton = compose.onNodeWithText("Post").getUnclippedBoundsInRoot()
         // Close's 24 dp icon is centred in its button.
@@ -129,12 +140,6 @@ class WritePageActionTest {
                 .right.value,
             0.5f,
         )
-    }
-
-    @Test
-    fun aPhotosPostKeepsThePageMargin() {
-        show { PhotoPage(PhotoPageState(placeName = "Conditorei Schober"), {}, {}, {}, {}, {}, {}) }
-        assertEndGap16("Post")
     }
 
     @Test

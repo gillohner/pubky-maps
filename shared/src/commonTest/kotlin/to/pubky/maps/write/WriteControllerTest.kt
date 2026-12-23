@@ -1921,4 +1921,156 @@ class WriteControllerTest {
             )
             assertFalse(messages.any { it.contains("already holds") })
         }
+
+    @Test
+    fun composeTextOnlySendsOnePost() =
+        runTest {
+            signedIn()
+            val writer = controller()
+
+            writer.compose(target, "  Great coffee.  ", photos = emptyList(), rating = 0)
+            runCurrent()
+
+            assertEquals(1, sent.size)
+            assertTrue(sent.single().startsWith("put(/pub/social/v1/posts/"))
+            assertEquals(
+                "Great coffee.",
+                writer.own.value.posts
+                    .single()
+                    .text,
+            )
+        }
+
+    @Test
+    fun composeMultiplePhotosPutsCaptionOnFirstOnly() =
+        runTest {
+            signedIn()
+            val writer = controller()
+            val p1 = PreparedPhoto(byteArrayOf(1, 2), "image/jpeg", 4, 3, keptLocation = false, removedLocation = false)
+            val p2 = PreparedPhoto(byteArrayOf(3, 4), "image/jpeg", 4, 3, keptLocation = false, removedLocation = false)
+
+            writer.compose(
+                target,
+                "Sunny terrace",
+                photos = listOf(ComposerPhoto(1, p1, "Table outside"), ComposerPhoto(2, p2, "")),
+                rating = 0,
+            )
+            runCurrent()
+
+            val mine = writer.own.value.forPlace(setOf(OSM))
+            assertEquals(2, mine.photos.size)
+            assertEquals("Sunny terrace", mine.photos[0].text)
+            assertEquals("", mine.photos[1].text)
+            assertEquals(4, sent.size)
+            assertTrue(sent[0].startsWith("putFile("))
+            assertTrue(sent[2].startsWith("putFile("))
+        }
+
+    @Test
+    fun composeWithStarsAndPhotosSendsTypedReviewAndPhotos() =
+        runTest {
+            signedIn()
+            val writer = controller()
+            val p1 = PreparedPhoto(byteArrayOf(5, 6), "image/jpeg", 4, 3, keptLocation = false, removedLocation = false)
+
+            writer.compose(
+                target,
+                "Best hot chocolate",
+                photos = listOf(ComposerPhoto(1, p1, "Cup")),
+                rating = 5,
+            )
+            runCurrent()
+
+            val mine = writer.own.value.forPlace(setOf(OSM))
+            val typed = mine.typedPosts.single()
+            assertEquals(TypedKind.Review, typed.kind)
+            assertTrue(typed.summary.contains("Best hot chocolate"))
+            assertEquals(1, mine.photos.size)
+            assertEquals("", mine.photos.single().text)
+            assertTrue(sent.any { it.startsWith("putTyped(") })
+        }
+
+    @Test
+    fun composeWithStarsAndLongTextSplitsReviewAndPost() =
+        runTest {
+            signedIn()
+            val writer = controller()
+            val longText = "a".repeat(TypedLimits.REVIEW_TEXT + 50)
+
+            writer.compose(target, longText, photos = emptyList(), rating = 4)
+            runCurrent()
+
+            assertEquals(1, writer.own.value.typedPosts.size)
+            assertEquals(1, writer.own.value.posts.size)
+            assertEquals(
+                longText,
+                writer.own.value.posts
+                    .single()
+                    .text,
+            )
+        }
+
+    @Test
+    fun composeFailureLeavesNothingQueuedOrWritten() =
+        runTest {
+            signedIn()
+            val base = FakePubkyWrites()
+            val failOnSecond =
+                object : PubkyWrites by base {
+                    private var count = 0
+
+                    override fun buildPhoto(
+                        author: String,
+                        place: String,
+                        image: ByteArray,
+                        mimeType: String,
+                        alt: String?,
+                        caption: String?,
+                    ): BuiltPhoto {
+                        count++
+                        if (count == 2) throw CoreFailure.Other("bad photo")
+                        return base.buildPhoto(author, place, image, mimeType, alt, caption)
+                    }
+                }
+            val writer =
+                WriteController(
+                    writes = { failOnSecond },
+                    store = store,
+                    phone = phone,
+                    files = files,
+                    account = account,
+                    updateAccount = {},
+                    refreshAccount = {},
+                    settings = { settings },
+                    scope = backgroundScope,
+                    io = StandardTestDispatcher(testScheduler),
+                    now = { 1_000L },
+                    webPages = NoWebPages,
+                )
+            val seenMessages = mutableListOf<String>()
+            backgroundScope.launch { writer.messages.collect { seenMessages += it.text } }
+            runCurrent()
+            val p1 = PreparedPhoto(byteArrayOf(1), "image/jpeg", 4, 3, keptLocation = false, removedLocation = false)
+            val p2 = PreparedPhoto(byteArrayOf(2), "image/jpeg", 4, 3, keptLocation = false, removedLocation = false)
+
+            writer.compose(target, "Nice", photos = listOf(ComposerPhoto(1, p1), ComposerPhoto(2, p2)), rating = 0)
+            runCurrent()
+
+            assertTrue(store.outbox.isEmpty())
+            assertTrue(files.files.isEmpty())
+            assertTrue(seenMessages.last().contains("bad photo"))
+        }
+
+    @Test
+    fun composerRequestSetsAndClearsByPlaceUri() =
+        runTest {
+            val writer = controller()
+            assertNull(writer.composerRequested.value)
+            writer.requestComposer(OSM)
+            assertEquals(OSM, writer.composerRequested.value)
+            writer.clearComposerRequest("https://other.example")
+            assertEquals(OSM, writer.composerRequested.value)
+            writer.clearComposerRequest(OSM)
+            assertNull(writer.composerRequested.value)
+        }
 }

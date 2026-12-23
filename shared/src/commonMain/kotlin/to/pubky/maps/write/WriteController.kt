@@ -151,6 +151,11 @@ class WriteController(
     /** Place URI whose inline tag field should open once its place page is back in view (after sign-in). */
     val inlineTagRequested: StateFlow<String?> = mutableInlineTagRequested.asStateFlow()
 
+    private val mutableComposerRequested = MutableStateFlow<String?>(null)
+
+    /** Place URI whose composer sheet should open once its place page is back in view (after sign-in). */
+    val composerRequested: StateFlow<String?> = mutableComposerRequested.asStateFlow()
+
     private val mutableWaiting = MutableStateFlow<Boolean?>(null)
 
     /**
@@ -354,6 +359,16 @@ class WriteController(
         if (mutableInlineTagRequested.value == placeUri) mutableInlineTagRequested.value = null
     }
 
+    /** Marks [placeUri] to open its composer sheet when the place page is shown after sign-in. */
+    fun requestComposer(placeUri: String) {
+        mutableComposerRequested.value = placeUri
+    }
+
+    /** Clears the pending composer request once the place page has opened the sheet. */
+    fun clearComposerRequest(placeUri: String) {
+        if (mutableComposerRequested.value == placeUri) mutableComposerRequested.value = null
+    }
+
     /** The waiting write, once: the app continues with it after the sign-in. */
     fun takeSignInFirst(): SignInFirst? = mutableSignInFirst.value.also { mutableSignInFirst.value = null }
 
@@ -470,6 +485,93 @@ class WriteController(
                 json = built.post.json,
             ),
         )
+        send()
+    }
+
+    /**
+     * Posts from the unified composer: optional star [rating] (when experimental typed posts are on),
+     * optional [text], and zero or more [photos] (each with optional alt text). Builds every object
+     * before writing photo bytes or queueing anything, so a validation refusal leaves nothing partial.
+     */
+    fun compose(
+        target: WriteTarget,
+        text: String,
+        photos: List<ComposerPhoto>,
+        rating: Int = 0,
+    ) = enqueue {
+        val trimmed = frozenTrim(text)
+        val hasText = trimmed.isNotEmpty()
+        val hasRating = rating in 1..5
+        val reviewText = if (hasRating && hasText && codePointCount(trimmed) <= TypedLimits.REVIEW_TEXT) trimmed else null
+        val postText = if (hasText && reviewText == null) trimmed else null
+        val at = now()
+        val prepared =
+            build { core, author ->
+                val review =
+                    if (hasRating) {
+                        val draft = TypedDraft.Review(rating, reviewText)
+                        draft to core.buildTypedPost(author, target.uri, draft)
+                    } else {
+                        null
+                    }
+                val builtPhotos =
+                    photos.mapIndexed { index, item ->
+                        val caption = if (index == 0) postText else null
+                        val builtPhoto =
+                            core.buildPhoto(
+                                author,
+                                target.uri,
+                                item.photo.bytes,
+                                item.photo.mimeType,
+                                photoAlt(item.alt),
+                                caption,
+                            )
+                        Triple(item.photo.bytes, caption, builtPhoto)
+                    }
+                val builtPost = if (photos.isEmpty() && postText != null) core.buildPost(author, target.uri, postText) else null
+                Triple(review, builtPhotos, builtPost)
+            } ?: return@enqueue
+        val (review, builtPhotos, builtPost) = prepared
+        if (review == null && builtPhotos.isEmpty() && builtPost == null) return@enqueue
+        val writtenFiles =
+            if (builtPhotos.isEmpty()) {
+                emptyList()
+            } else {
+                io {
+                    val written = ArrayList<String>(builtPhotos.size)
+                    try {
+                        for ((bytes, _, _) in builtPhotos) {
+                            written += files.write(bytes)
+                        }
+                        written
+                    } catch (e: Throwable) {
+                        written.forEach { path -> runCatching { files.delete(path) } }
+                        throw e
+                    }
+                }
+            }
+        review?.let { (draft, built) ->
+            add(target, WriteOp.TypedPost(target.uri, draft, at, built.path, built.uri, built.json))
+        }
+        writtenFiles.forEachIndexed { index, file ->
+            val (_, caption, built) = builtPhotos[index]
+            add(
+                target,
+                WriteOp.Photo(
+                    place = target.uri,
+                    file = file,
+                    caption = caption,
+                    at = at,
+                    filePath = built.filePath,
+                    path = built.post.path,
+                    uri = built.post.uri,
+                    json = built.post.json,
+                ),
+            )
+        }
+        builtPost?.let { built ->
+            add(target, WriteOp.Post(target.uri, postText!!, at, built.path, built.uri, built.json))
+        }
         send()
     }
 

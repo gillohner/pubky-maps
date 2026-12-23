@@ -25,10 +25,13 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import to.pubky.maps.settings.TypedPostsGrant
 import to.pubky.maps.ui.PubkyMapsTheme
+import to.pubky.maps.write.FoundChoices
 import to.pubky.maps.write.Kept
 import to.pubky.maps.write.KeptNote
-import to.pubky.maps.write.PostPage
+import to.pubky.maps.write.TypedForm
+import to.pubky.maps.write.TypedPostPage
 
 /**
  * The "Public" note of the write pages on a 412 dp phone: at the normal font its sentence sits beside
@@ -54,8 +57,17 @@ class KeptNoteLargeFontTest {
         }
     }
 
-    private val post: @Composable () -> Unit = {
-        PostPage(placeName = "Conditorei Schober", text = "", onTextChange = {}, onPost = {}, onClose = {})
+    private val typedPost: @Composable () -> Unit = {
+        TypedPostPage(
+            placeName = "Conditorei Schober",
+            form = TypedForm(),
+            onFormChange = {},
+            choices = FoundChoices(osmArea = false, point = null),
+            grant = TypedPostsGrant.Allowed,
+            onPost = {},
+            onSignInAgain = {},
+            onClose = {},
+        )
     }
 
     private fun badge(): DpRect = compose.onNodeWithText("Public", useUnmergedTree = true).getUnclippedBoundsInRoot()
@@ -78,14 +90,14 @@ class KeptNoteLargeFontTest {
     }
 
     @Test
-    fun atLargeFontThePostPageNoteGoesUnderTheBadge() {
-        show(2f, post)
+    fun atLargeFontTheTypedPostPageNoteGoesUnderTheBadge() {
+        show(2f, typedPost)
         assertUnder()
     }
 
     @Test
-    fun atTheNormalFontThePostPageNoteStaysBesideTheBadge() {
-        show(1f, post)
+    fun atTheNormalFontTheTypedPostPageNoteStaysBesideTheBadge() {
+        show(1f, typedPost)
         assertBeside()
     }
 

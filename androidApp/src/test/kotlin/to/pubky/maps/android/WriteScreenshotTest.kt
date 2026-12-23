@@ -46,6 +46,7 @@ import to.pubky.maps.place.PlaceSource
 import to.pubky.maps.place.PlaceTag
 import to.pubky.maps.place.PlaceWriteActions
 import to.pubky.maps.ui.SheetStop
+import to.pubky.maps.write.ComposerPhoto
 import to.pubky.maps.write.Kept
 import to.pubky.maps.write.ListChoice
 import to.pubky.maps.write.ListPage
@@ -54,9 +55,8 @@ import to.pubky.maps.write.OwnList
 import to.pubky.maps.write.OwnPlace
 import to.pubky.maps.write.OwnPost
 import to.pubky.maps.write.OwnTag
-import to.pubky.maps.write.PhotoPage
-import to.pubky.maps.write.PhotoPageState
-import to.pubky.maps.write.PostPage
+import to.pubky.maps.write.PlaceComposerDraft
+import to.pubky.maps.write.PlaceComposerSheet
 import to.pubky.maps.write.PreparedPhoto
 import to.pubky.maps.write.SavedEntry
 import to.pubky.maps.write.SavedRow
@@ -67,8 +67,8 @@ import to.pubky.maps.write.signInReason
 
 /**
  * Screenshots of the writes (phone 412x915 dp, tablet 1280x800 dp, light and dark): the place page
- * with its inline tags and write actions, the post, photo and list pages, the Saved screen, and the
- * sign-in a write asks for first.
+ * with its inline tags and write actions, the composer bottom sheet over the place page, the list
+ * page, the Saved screen, and the sign-in a write asks for first.
  */
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
@@ -212,6 +212,9 @@ class WriteScreenshotTest {
         own: OwnPlace,
         stop: SheetStop = SheetStop.Half,
         initialTagEditing: Boolean = false,
+        composerOpen: Boolean = false,
+        composerDraft: PlaceComposerDraft = PlaceComposerDraft(),
+        typedPosts: Boolean = false,
     ) {
         val dark = isSystemInDarkTheme()
         val actions = actions(own)
@@ -232,6 +235,25 @@ class WriteScreenshotTest {
                         PlaceSheet(page, context, actions, stop, {}, frame, initialTagEditing = initialTagEditing)
                     },
                     panel = { modifier -> PlacePanel(page, context, actions, modifier, initialTagEditing = initialTagEditing) },
+                    composerOpen = composerOpen,
+                    composer = { snackbars ->
+                        PlaceComposerSheet(
+                            visible = composerOpen,
+                            placeName = page.place.name,
+                            draft = composerDraft,
+                            onTextChange = {},
+                            onRatingChange = {},
+                            onChoosePhotos = {},
+                            onTakePhoto = {},
+                            onRemovePhoto = {},
+                            onAltChange = { _, _ -> },
+                            onPost = {},
+                            onClose = {},
+                            typedPosts = typedPosts,
+                            focusOnOpen = false,
+                            snackbars = snackbars,
+                        )
+                    },
                 ),
         ) {
             Box(
@@ -343,101 +365,79 @@ class WriteScreenshotTest {
     @Test
     fun inlineTagLargeFontPhoneDark() = capture("write-inline-tag", Device.Phone, dark = true, largeFont = true) { InlineTagShot() }
 
-    @Composable
-    private fun PostPageShot() {
-        PostPage(
-            placeName = "Conditorei Schober",
+    private val sampleComposerDraft =
+        PlaceComposerDraft(
             text = "Lovely terrace in summer, cosy inside in winter. The hot chocolate is thick and not too sweet.",
-            onTextChange = {},
-            onPost = {},
-            onClose = {},
-        )
-    }
-
-    @Test
-    fun postPagePhoneLight() = capture("write-post", Device.Phone, dark = false) { PostPageShot() }
-
-    @Test
-    fun postPagePhoneDark() = capture("write-post", Device.Phone, dark = true) { PostPageShot() }
-
-    @Test
-    fun postPageTabletLight() = capture("write-post", Device.Tablet, dark = false) { PostPageShot() }
-
-    @Test
-    fun postPageTabletDark() = capture("write-post", Device.Tablet, dark = true) { PostPageShot() }
-
-    /** At the largest font size (200 %) the "Public" note goes under its badge, on the page's whole width. */
-    @Test
-    fun postPageLargeFontPhoneLight() = capture("write-post", Device.Phone, dark = false, largeFont = true) { PostPageShot() }
-
-    @Test
-    fun postPageLargeFontPhoneDark() = capture("write-post", Device.Phone, dark = true, largeFont = true) { PostPageShot() }
-
-    @Composable
-    private fun PhotoPageEmptyShot() {
-        PhotoPage(PhotoPageState(placeName = "Conditorei Schober"), {}, {}, {}, {}, {}, {})
-    }
-
-    @Test
-    fun photoPageEmptyPhoneLight() = capture("write-photo-choose", Device.Phone, dark = false) { PhotoPageEmptyShot() }
-
-    @Test
-    fun photoPageEmptyPhoneDark() = capture("write-photo-choose", Device.Phone, dark = true) { PhotoPageEmptyShot() }
-
-    @Test
-    fun photoPageEmptyTabletLight() = capture("write-photo-choose", Device.Tablet, dark = false) { PhotoPageEmptyShot() }
-
-    @Test
-    fun photoPageEmptyTabletDark() = capture("write-photo-choose", Device.Tablet, dark = true) { PhotoPageEmptyShot() }
-
-    /** At the largest font size (200 %) "Take a photo" goes below "Choose a photo", its label whole. */
-    @Test
-    fun photoPageEmptyLargeFontPhoneLight() =
-        capture("write-photo-choose", Device.Phone, dark = false, largeFont = true) { PhotoPageEmptyShot() }
-
-    @Test
-    fun photoPageEmptyLargeFontPhoneDark() =
-        capture("write-photo-choose", Device.Phone, dark = true, largeFont = true) { PhotoPageEmptyShot() }
-
-    @Composable
-    private fun PhotoPageReadyShot() {
-        PhotoPage(
-            state =
-                PhotoPageState(
-                    placeName = "Conditorei Schober",
-                    // No bytes: the preview stays grey, so the screenshot never depends on decoding.
-                    photo = PreparedPhoto(ByteArray(0), "image/jpeg", 4, 3, keptLocation = false, removedLocation = true),
-                    alt = "Two cups of hot chocolate on a marble table",
-                    caption = "Sunday afternoon",
+            photos =
+                listOf(
+                    ComposerPhoto(
+                        id = 1,
+                        photo = PreparedPhoto(ByteArray(0), "image/jpeg", 4, 3, keptLocation = false, removedLocation = true),
+                        alt = "Two cups of hot chocolate",
+                    ),
+                    ComposerPhoto(
+                        id = 2,
+                        photo = PreparedPhoto(ByteArray(0), "image/jpeg", 4, 3, keptLocation = false, removedLocation = false),
+                    ),
                 ),
-            onChoose = {},
-            onTake = {},
-            onAltChange = {},
-            onCaptionChange = {},
-            onPost = {},
-            onClose = {},
+            nextPhotoId = 3,
+        )
+
+    @Composable
+    private fun ComposerShot(typedPosts: Boolean = false) {
+        Page(
+            page,
+            ownPlace,
+            stop = SheetStop.Full,
+            composerOpen = true,
+            composerDraft = if (typedPosts) sampleComposerDraft.copy(rating = 4) else sampleComposerDraft,
+            typedPosts = typedPosts,
         )
     }
 
     @Test
-    fun photoPageReadyPhoneLight() = capture("write-photo-ready", Device.Phone, dark = false) { PhotoPageReadyShot() }
+    fun composerPhoneLight() = capture("write-composer", Device.Phone, dark = false) { ComposerShot() }
 
     @Test
-    fun photoPageReadyPhoneDark() = capture("write-photo-ready", Device.Phone, dark = true) { PhotoPageReadyShot() }
+    fun composerPhoneDark() = capture("write-composer", Device.Phone, dark = true) { ComposerShot() }
 
     @Test
-    fun photoPageReadyTabletLight() = capture("write-photo-ready", Device.Tablet, dark = false) { PhotoPageReadyShot() }
+    fun composerSmallPhoneLight() = capture("write-composer", Device.SmallPhone, dark = false) { ComposerShot() }
 
     @Test
-    fun photoPageReadyTabletDark() = capture("write-photo-ready", Device.Tablet, dark = true) { PhotoPageReadyShot() }
+    fun composerSmallPhoneDark() = capture("write-composer", Device.SmallPhone, dark = true) { ComposerShot() }
 
     @Test
-    fun photoPageReadyLargeFontPhoneLight() =
-        capture("write-photo-ready", Device.Phone, dark = false, largeFont = true) { PhotoPageReadyShot() }
+    fun composerTabletLight() = capture("write-composer", Device.Tablet, dark = false) { ComposerShot() }
 
     @Test
-    fun photoPageReadyLargeFontPhoneDark() =
-        capture("write-photo-ready", Device.Phone, dark = true, largeFont = true) { PhotoPageReadyShot() }
+    fun composerTabletDark() = capture("write-composer", Device.Tablet, dark = true) { ComposerShot() }
+
+    @Test
+    fun composerLargeFontPhoneLight() = capture("write-composer", Device.Phone, dark = false, largeFont = true) { ComposerShot() }
+
+    @Test
+    fun composerLargeFontPhoneDark() = capture("write-composer", Device.Phone, dark = true, largeFont = true) { ComposerShot() }
+
+    @Test
+    fun composerStarsPhoneLight() = capture("write-composer-stars", Device.Phone, dark = false) { ComposerShot(typedPosts = true) }
+
+    @Test
+    fun composerStarsPhoneDark() = capture("write-composer-stars", Device.Phone, dark = true) { ComposerShot(typedPosts = true) }
+
+    @Test
+    fun composerStarsTabletLight() = capture("write-composer-stars", Device.Tablet, dark = false) { ComposerShot(typedPosts = true) }
+
+    @Test
+    fun composerStarsTabletDark() = capture("write-composer-stars", Device.Tablet, dark = true) { ComposerShot(typedPosts = true) }
+
+    @Test
+    fun composerStarsLargeFontPhoneLight() =
+        capture("write-composer-stars", Device.Phone, dark = false, largeFont = true) { ComposerShot(typedPosts = true) }
+
+    @Test
+    fun composerStarsLargeFontPhoneDark() =
+        capture("write-composer-stars", Device.Phone, dark = true, largeFont = true) { ComposerShot(typedPosts = true) }
 
     @Composable
     private fun ListPageShot(newOpen: Boolean = false) {

@@ -62,12 +62,38 @@ private fun rememberAndroidPhotoLaunchers(onResult: (PhotoResult) -> Unit): Phot
         }
     }
 
+    fun prepareMany(uris: List<Uri>) {
+        report(PhotoResult.Preparing)
+        scope.launch {
+            val prepared = mutableListOf<PreparedPhoto>()
+            var failure: String? = null
+            withContext(Dispatchers.Default) {
+                for (uri in uris) {
+                    try {
+                        prepared += PhotoPreparer.prepare(context.contentResolver, uri, keepLocation)
+                    } catch (e: PhotoException) {
+                        if (failure == null) failure = e.message
+                    } catch (e: OutOfMemoryError) {
+                        if (failure == null) failure = "The photo is too large for this phone (${e.message ?: "out of memory"})."
+                    } catch (
+                        // Anything else a photo app or a decoder throws must not take the app down.
+                        @Suppress("TooGenericExceptionCaught") e: Exception,
+                    ) {
+                        if (failure == null) failure = "The photo could not be read (${e.message ?: e::class.simpleName})."
+                    }
+                }
+            }
+            if (prepared.isNotEmpty()) report(PhotoResult.Ready(prepared))
+            failure?.let { report(PhotoResult.Failed(it)) }
+        }
+    }
+
     val picker =
-        rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri: Uri? ->
-            if (uri == null) {
+        rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia()) { uris: List<Uri> ->
+            if (uris.isEmpty()) {
                 report(PhotoResult.Cancelled)
             } else {
-                prepare { PhotoPreparer.prepare(context.contentResolver, uri, keepLocation) }
+                prepareMany(uris)
             }
         }
     val camera =

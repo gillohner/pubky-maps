@@ -12,8 +12,9 @@ homeserver, as a reply to the place. This is an experiment: the format may chang
   conditions, "Paid with Bitcoin here", the rating, access facts and species found. They come from
   you and the people you follow, and from the Experimental Nexus.
 - See current conditions as dots on the map: green for OK, red for closed, dirty, broken or dry.
-- Signed in, add a typed post on a place's page: **Add** in its **Typed posts** section, and delete
-  your own.
+- Signed in, add a typed post on a place's page: **Add** in its **Typed posts** section (all five
+  kinds), or tap stars directly at the top of the place composer sheet (**Post** / **Add photo**)
+  for a **Review**, and delete your own.
 - Pick one of five kinds and fill in a few fields:
 
 | Kind | What it says | Fields |
