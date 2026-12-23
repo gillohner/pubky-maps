@@ -106,6 +106,18 @@ class SearchRankingTest {
     fun normalizationIgnoresCaseAccentsAndPunctuation() {
         assertEquals("strasse 1 zurich", normalizeForMatch("  Straße  1,Zürich "))
         assertEquals("eth zurich zentrum", normalizeForMatch("ETH Zürich, Zentrum"))
+        assertEquals("", normalizeForMatch(""))
+        assertEquals("", normalizeForMatch("  -- , . "))
+        assertEquals("cafe 42", normalizeForMatch("CAFE-42!"))
+        assertEquals("cafe zurich", normalizeForMatch(" --cafe Zürich--"))
+        assertTrue(hasNormalizedWordStartingWith("grand cafe odeon", "gra"))
+        assertTrue(hasNormalizedWordStartingWith("grand cafe odeon", "caf"))
+        assertTrue(hasNormalizedWordStartingWith("grand cafe odeon", "ode"))
+        assertTrue(!hasNormalizedWordStartingWith("grand cafe odeon", "feo"))
+        assertTrue(!hasNormalizedWordStartingWith("grand cafe odeon", "odeonx"))
+        assertTrue(!hasNormalizedWordStartingWith("grand cafe odeon", "grandc"))
+        assertTrue(!hasNormalizedWordStartingWith("grand cafe odeon", ""))
+        assertTrue(!hasNormalizedWordStartingWith("", "a"))
     }
 
     @Test

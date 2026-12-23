@@ -19,6 +19,8 @@ class WordSearchTest {
         val places: List<OfflinePlace>,
     ) : PlaceWords {
         var everywhere = 0
+        var exactCalls = 0
+        val fromAt = ArrayList<Pair<String, GeoPoint>>()
         val boxes = ArrayList<Double>()
 
         private fun has(
@@ -46,6 +48,7 @@ class WordSearchTest {
             limit: Long,
         ): List<OfflinePlace> {
             everywhere++
+            fromAt += word to at
             return nearest(places.filter { has(it, word) }, at, limit)
         }
 
@@ -71,6 +74,7 @@ class WordSearchTest {
             at: GeoPoint,
             limit: Long,
         ): List<OfflinePlace> {
+            exactCalls++
             val (labels, others) = places.filter { has(it, word, whole = true) }.partition { it.key == "place" }
             return (nearest(labels, at, limit) + nearest(others, at, limit)).take(limit.toInt())
         }
@@ -120,6 +124,43 @@ class WordSearchTest {
     fun aTownStillNarrowsTheSearchByItsNameAlone() {
         val city = OfflinePlace("Bern", OsmId(OsmType.Node, 1), "place", "city", "City", bern)
         assertEquals(3, WordSearch(Places(chain + city)).search("coop bern", zurich).size)
+    }
+
+    @Test
+    fun twoTownsWithTheSameNameLookUpOtherWordsOnlyAroundTheNearest() {
+        val nearer = OfflinePlace("Bern", OsmId(OsmType.Node, 1), "place", "city", "City", bern)
+        val farther = OfflinePlace("Bern", OsmId(OsmType.Node, 2), "place", "city", "City", GeoPoint(46.85, 7.35))
+        val index = Places(chain + nearer + farther)
+        val found = WordSearch(index).search("coop bern", zurich)
+        assertEquals(3, found.size)
+        // Only the nearest "Bern" triggers a lookup for "coop"; the second identical town is not searched again.
+        assertEquals(listOf("bern" to zurich.centre, "coop" to zurich.centre, "coop" to bern), index.fromAt)
+
+        // When the nearest match is a hamlet (not a city/town), a farther city with the same name is still searched.
+        val hamlet = OfflinePlace("Bern", OsmId(OsmType.Node, 3), "place", "hamlet", "Hamlet", GeoPoint(47.25, 8.30))
+        val withHamlet = Places(chain + hamlet + nearer)
+        assertEquals(3, WordSearch(withHamlet).search("coop bern", zurich).size)
+        assertEquals(
+            listOf("bern" to zurich.centre, "coop" to zurich.centre, "coop" to hamlet.point, "coop" to bern),
+            withHamlet.fromAt,
+        )
+
+        // When a single-name city matches in full, a farther two-name city with one matching word is still searched.
+        val biel = GeoPoint(47.1368, 7.2468)
+        val bielCity = OfflinePlace("Biel", OsmId(OsmType.Node, 4), "place", "city", "City", GeoPoint(47.25, 8.30))
+        val bielBienne = OfflinePlace("Biel/Bienne", OsmId(OsmType.Node, 5), "place", "city", "City", biel)
+        val bielShop = shop(6_000L, "Coop", biel, "Biel/Bienne")
+        assertEquals(
+            listOf(6_000L),
+            WordSearch(Places(chain + bielCity + bielBienne + bielShop)).search("coop biel", zurich).map { it.osm?.id },
+        )
+    }
+
+    @Test
+    fun aPrefixWithNoExactMatchesSkipsExactLookup() {
+        val index = Places(chain)
+        assertEquals(30, WordSearch(index).search("coo", zurich).size)
+        assertEquals(0, index.exactCalls)
     }
 
     @Test
