@@ -56,9 +56,11 @@ sealed interface ForagingRuleStatus {
 }
 
 /**
- * Verified local foraging rules for a country or sub-national region (such as a Swiss canton or
- * Austrian state). When [closedDaysOfMonth] or [nightClosedHours] is present, [statusAt]
- * evaluates whether picking is open or closed right now in [timeZoneId].
+ * Verified local foraging rules for a country or sub-national region (such as a Swiss canton,
+ * Liechtenstein, or an Austrian state). When [closedDaysOfMonth] or [nightClosedHours] is present,
+ * [statusAt] evaluates whether picking is open or closed right now in [timeZoneId]. When
+ * [closedAtNightNoHours] is true, the ordinance closes picking at night without fixed clock hours,
+ * so open days say "Open today, not at night".
  */
 data class ForagingRule(
     val regionLabel: String,
@@ -67,6 +69,7 @@ data class ForagingRule(
     val timeZoneId: String? = null,
     val closedDaysOfMonth: IntRange? = null,
     val nightClosedHours: Pair<Int, Int>? = null,
+    val closedAtNightNoHours: Boolean = false,
 ) {
     fun statusAt(instant: Instant): ForagingRuleStatus {
         if (closedDaysOfMonth == null && nightClosedHours == null) return ForagingRuleStatus.General
@@ -93,7 +96,13 @@ data class ForagingRule(
                 )
             }
         }
-        return ForagingRuleStatus.Open(if (closedDaysOfMonth != null) "Open today" else "Open now")
+        val label =
+            when {
+                closedAtNightNoHours -> "Open today, not at night"
+                nightClosedHours != null -> "Open now"
+                else -> "Open today"
+            }
+        return ForagingRuleStatus.Open(label)
     }
 }
 
@@ -187,6 +196,18 @@ fun foragingRuleFor(region: ForagingRegion): ForagingRule? {
             swissRule(region.state)
         }
 
+        "LI" -> {
+            ForagingRule(
+                regionLabel = "Liechtenstein",
+                summary =
+                    "Closed 1st–10th of each month and 20:00–08:00 · Max 2 kg/person/day " +
+                        "(max 1 kg porcini and chanterelles, or 1 kg morels) · No organised picking.",
+                timeZoneId = CH_ZONE,
+                closedDaysOfMonth = 1..10,
+                nightClosedHours = 20 to 8,
+            )
+        }
+
         "DE" -> {
             ForagingRule(
                 regionLabel = "Germany",
@@ -204,8 +225,8 @@ fun foragingRuleFor(region: ForagingRegion): ForagingRule? {
             ForagingRule(
                 regionLabel = "France",
                 summary =
-                    "State forests (ONF): personal consumption only (~5 L/person/day guideline) in daylight; " +
-                        "private forests require the owner's permission. Check municipal decrees.",
+                    "State forests (ONF / Code forestier Art. R163-5): personal consumption tolerated up to " +
+                        "5 L/person/day; private forests require the owner's permission. Check municipal decrees.",
             )
         }
 
@@ -213,8 +234,8 @@ fun foragingRuleFor(region: ForagingRegion): ForagingRule? {
             ForagingRule(
                 regionLabel = "Italy",
                 summary =
-                    "Regional daily limits apply (often 1–3 kg/person/day) and most regions require a paid permit " +
-                        "(tesserino). No rakes or hooks; carry finds in open baskets.",
+                    "Regional daily limits apply (up to 3 kg/person/day under Law 352/1993) and most regions " +
+                        "require a paid permit (tesserino). No rakes or hooks; carry finds in open baskets.",
             )
         }
 
@@ -241,6 +262,7 @@ private fun normalizedCountryCode(region: ForagingRegion): String? {
         ?.let { return it }
     return when (normalizeKey(region.country ?: return null)) {
         "switzerland", "schweiz", "suisse", "svizzera", "svizra" -> "CH"
+        "liechtenstein", "furstentum liechtenstein" -> "LI"
         "germany", "deutschland" -> "DE"
         "austria", "osterreich" -> "AT"
         "france" -> "FR"
@@ -265,12 +287,13 @@ private fun austrianRule(state: String?): ForagingRule {
         ForagingRule(
             regionLabel = "Austria",
             summary =
-                "Up to 2 kg/person/day for personal use (Forstgesetz) unless the landowner posts a ban or fee; " +
+                "Up to 2 kg/person/day for personal use (Forstgesetz § 174) unless the landowner posts a ban or fee; " +
                     "commercial or organised picking requires a permit.",
         )
     }
 }
 
+// Cantonal rules from VAPKO: https://www.vapko.ch/de/oekologie/kantonale-und-kommunale-pilzsammelbestimmungen (read 2026-12-23).
 private fun swissRule(state: String?): ForagingRule {
     val canton = state?.let(::swissCantonCode)
     return when (canton) {
@@ -288,8 +311,8 @@ private fun swissRule(state: String?): ForagingRule {
             ForagingRule(
                 regionLabel = "Canton Graubünden, Switzerland",
                 summary =
-                    "Closed 1st–10th of each month · Max 2 kg/person/day · No groups over 3 (except families), " +
-                        "no rakes or hooks · No picking in nature or mushroom reserves.",
+                    "Closed 1st–10th of each month · Max 2 kg/person/day · No groups over 3 (except families) · " +
+                        "No picking in nature reserves.",
                 extraNote = CH_VAPKO_NOTE,
                 timeZoneId = CH_ZONE,
                 closedDaysOfMonth = 1..10,
@@ -324,23 +347,12 @@ private fun swissRule(state: String?): ForagingRule {
             ForagingRule(
                 regionLabel = "Canton Obwalden, Switzerland",
                 summary =
-                    "Closed 1st–7th of each month · Daylight only · Max 2 kg/person/day (max 0.5 kg morels) · " +
-                        "No organised picking or picking in nature reserves.",
+                    "Closed 1st–7th of each month and at night · Max 2 kg/person/day (max 0.5 kg morels) · " +
+                        "No organised or commercial picking · No picking in nature reserves.",
                 extraNote = CH_VAPKO_NOTE,
                 timeZoneId = CH_ZONE,
                 closedDaysOfMonth = 1..7,
-            )
-        }
-
-        "SO" -> {
-            ForagingRule(
-                regionLabel = "Canton Solothurn, Switzerland",
-                summary =
-                    "Closed 1st–7th of each month · Max 2 kg/person/day · No rakes, hooks or organised picking · " +
-                        "No picking in nature reserves.",
-                extraNote = CH_VAPKO_NOTE,
-                timeZoneId = CH_ZONE,
-                closedDaysOfMonth = 1..7,
+                closedAtNightNoHours = true,
             )
         }
 
@@ -358,7 +370,19 @@ private fun swissRule(state: String?): ForagingRule {
             ForagingRule(
                 regionLabel = "Canton Ticino, Switzerland",
                 summary =
-                    "No picking at night (20:00–07:00) · Check municipal closed days and daily limits · " +
+                    "No picking at night (20:00–07:00) · Max 3 kg/person/day · Pick carefully by hand · " +
+                        "No picking in nature reserves.",
+                extraNote = CH_VAPKO_NOTE,
+                timeZoneId = CH_ZONE,
+                nightClosedHours = 20 to 7,
+            )
+        }
+
+        "VD" -> {
+            ForagingRule(
+                regionLabel = "Canton Vaud, Switzerland",
+                summary =
+                    "No picking at night (20:00–07:00) · Max 2 kg/person/day · Commercial picking requires a permit · " +
                         "No picking in nature reserves.",
                 extraNote = CH_VAPKO_NOTE,
                 timeZoneId = CH_ZONE,
@@ -374,12 +398,32 @@ private fun swissRule(state: String?): ForagingRule {
             )
         }
 
+        "NW" -> {
+            ForagingRule(
+                regionLabel = "Canton Nidwalden, Switzerland",
+                summary =
+                    "No cantonal closed days · Max 1 kg/person/day · No organised picking; commercial picking " +
+                        "requires a permit · No picking in nature reserves.",
+                extraNote = CH_VAPKO_NOTE,
+            )
+        }
+
+        "SZ" -> {
+            ForagingRule(
+                regionLabel = "Canton Schwyz, Switzerland",
+                summary =
+                    "No cantonal closed days · Max 2 kg/person/day (max 1 kg morels) · No organised picking events · " +
+                        "No picking in nature reserves.",
+                extraNote = CH_VAPKO_NOTE,
+            )
+        }
+
         "AG" -> {
             ForagingRule(
                 regionLabel = "Canton Aargau, Switzerland",
                 summary =
-                    "No cantonal closed days · Customary personal amounts only · Organised picking prohibited · " +
-                        "No picking in nature reserves.",
+                    "No cantonal closed days or weight limits · Organised picking prohibited; commercial picking " +
+                        "requires a permit · No picking in nature reserves.",
                 extraNote = CH_VAPKO_NOTE,
             )
         }
@@ -388,8 +432,18 @@ private fun swissRule(state: String?): ForagingRule {
             ForagingRule(
                 regionLabel = "Canton Schaffhausen, Switzerland",
                 summary =
-                    "No canton-wide closed days, but several municipalities (such as Buchberg and Rüdlingen) close " +
-                        "1st–10th of each month with a 1 kg/day limit · No picking in nature reserves.",
+                    "No canton-wide closed days, except Buchberg and Rüdlingen (closed 1st–10th, max 1 kg/person/day) · " +
+                        "No picking in nature reserves.",
+                extraNote = CH_VAPKO_NOTE,
+            )
+        }
+
+        "SO" -> {
+            ForagingRule(
+                regionLabel = "Canton Solothurn, Switzerland",
+                summary =
+                    "No cantonal closed days or weight limits (1998 ordinance repealed); customary personal amounts " +
+                        "outside nature reserves.",
                 extraNote = CH_VAPKO_NOTE,
             )
         }
@@ -398,29 +452,54 @@ private fun swissRule(state: String?): ForagingRule {
             ForagingRule(
                 regionLabel = "Canton Uri, Switzerland",
                 summary =
-                    "No morels before 1 April; daily and species limits apply · No picking in nature reserves.",
+                    "Max 3 kg/person/day (max 0.5 kg morels or 2 kg chanterelles) · No morels before 1 April · " +
+                        "No tools or organised picking · No picking in nature reserves.",
                 extraNote = CH_VAPKO_NOTE,
             )
         }
 
-        "BE", "AI", "AR", "GE", "JU", "BS", "BL" -> {
-            val cantonName = SWISS_CANTON_NAMES[canton] ?: canton
+        "SG" -> {
+            ForagingRule(
+                regionLabel = "Canton St. Gallen, Switzerland",
+                summary = "No canton-wide closed days; rules vary by municipality · No picking in nature reserves.",
+                extraNote = CH_VAPKO_NOTE,
+            )
+        }
+
+        "AI", "AR", "BE", "GE", "JU" -> {
+            val cantonName = SWISS_CANTON_NAMES.getValue(canton)
+            val detail =
+                when (canton) {
+                    "AI" -> "Pick mature mushrooms carefully by hand · "
+                    "AR" -> "Pick mature mushrooms carefully by hand · No commercial or organised picking (except study) · "
+                    "BE" -> "No organised picking (except guided education) · "
+                    "JU" -> "No organised picking · Pick carefully by hand · "
+                    else -> ""
+                }
+            ForagingRule(
+                regionLabel = "Canton $cantonName, Switzerland",
+                summary = "No cantonal closed days · Max 2 kg/person/day · ${detail}No picking in nature reserves.",
+                extraNote = CH_VAPKO_NOTE,
+            )
+        }
+
+        "BL", "BS", "NE", "VS", "ZG" -> {
+            val cantonName = SWISS_CANTON_NAMES.getValue(canton)
             ForagingRule(
                 regionLabel = "Canton $cantonName, Switzerland",
                 summary =
-                    "No cantonal closed days · Max 2 kg/person/day · Check municipal rules · " +
-                        "No picking in nature reserves.",
+                    "No special cantonal rules (customary personal amounts under Swiss Civil Code Art. 699); " +
+                        "check municipal rules · No picking in nature reserves.",
                 extraNote = CH_VAPKO_NOTE,
             )
         }
 
         else -> {
-            val label = canton?.let { SWISS_CANTON_NAMES[it] }?.let { "Canton $it, Switzerland" } ?: "Switzerland"
             ForagingRule(
-                regionLabel = label,
+                regionLabel = "Switzerland",
                 summary =
                     "Customary personal amounts allowed outside nature and plant reserves (Swiss Civil Code Art. 699); " +
-                        "check municipal closed days and daily limits.",
+                        "check cantonal and municipal closed days and daily limits.",
                 extraNote = CH_VAPKO_NOTE,
             )
         }
@@ -458,45 +537,50 @@ private val SWISS_CANTON_NAMES =
     )
 
 internal fun swissCantonCode(state: String): String? {
-    val norm =
-        normalizeKey(state)
-            .removePrefix("canton of the ")
-            .removePrefix("canton of ")
-            .removePrefix("canton de ")
-            .removePrefix("canton du ")
-            .removePrefix("canton d'")
-            .removePrefix("cantone ")
-            .removePrefix("kanton ")
-            .trim()
-    return when (norm) {
-        "zurich" -> "ZH"
-        "graubunden", "grisons", "grigioni", "grischun" -> "GR"
-        "glarus", "glaris", "glarona" -> "GL"
-        "luzern", "lucerne", "lucerna" -> "LU"
-        "obwalden", "obwald", "obvaldo" -> "OW"
-        "nidwalden", "nidwald", "nidvaldo" -> "NW"
-        "solothurn", "soleure", "soletta" -> "SO"
-        "fribourg", "freiburg", "friburgo" -> "FR"
-        "ticino", "tessin" -> "TI"
-        "thurgau", "thurgovie", "turgovia" -> "TG"
-        "aargau", "argovie", "argovia" -> "AG"
-        "schaffhausen", "schaffhouse", "sciaffusa" -> "SH"
-        "uri" -> "UR"
-        "bern", "berne", "berna" -> "BE"
-        "appenzell innerrhoden", "appenzell inner-rhodes", "appenzell rhodes-interieures" -> "AI"
-        "appenzell ausserrhoden", "appenzell outer-rhodes", "appenzell rhodes-exterieures" -> "AR"
-        "geneva", "geneve", "genf", "ginevra" -> "GE"
-        "jura", "giura" -> "JU"
-        "basel-stadt", "basel-city", "bale-ville", "basilea citta" -> "BS"
-        "basel-landschaft", "basel-country", "bale-campagne", "basilea campagna" -> "BL"
-        "schwyz", "schwytz", "svitto" -> "SZ"
-        "zug", "zoug", "zugo" -> "ZG"
-        "valais", "wallis", "vallese" -> "VS"
-        "st. gallen", "st gallen", "saint-gall", "sankt gallen", "san gallo" -> "SG"
-        "vaud", "waadt" -> "VD"
-        "neuchatel", "neuenburg" -> "NE"
-        else -> null
+    for (part in state.split('/')) {
+        val norm =
+            normalizeKey(part)
+                .removePrefix("canton of the ")
+                .removePrefix("canton of ")
+                .removePrefix("canton de ")
+                .removePrefix("canton du ")
+                .removePrefix("canton d'")
+                .removePrefix("cantone ")
+                .removePrefix("kanton ")
+                .trim()
+        val code =
+            when (norm) {
+                "zurich" -> "ZH"
+                "graubunden", "grisons", "grigioni", "grischun" -> "GR"
+                "glarus", "glaris", "glarona" -> "GL"
+                "luzern", "lucerne", "lucerna" -> "LU"
+                "obwalden", "obwald", "obvaldo" -> "OW"
+                "nidwalden", "nidwald", "nidvaldo" -> "NW"
+                "solothurn", "soleure", "soletta" -> "SO"
+                "fribourg", "freiburg", "friburgo" -> "FR"
+                "ticino", "tessin" -> "TI"
+                "thurgau", "thurgovie", "turgovia" -> "TG"
+                "aargau", "argovie", "argovia" -> "AG"
+                "schaffhausen", "schaffhouse", "sciaffusa" -> "SH"
+                "uri" -> "UR"
+                "bern", "berne", "berna" -> "BE"
+                "appenzell innerrhoden", "appenzell inner-rhodes", "appenzell rhodes-interieures" -> "AI"
+                "appenzell ausserrhoden", "appenzell outer-rhodes", "appenzell rhodes-exterieures" -> "AR"
+                "geneva", "geneve", "genf", "ginevra" -> "GE"
+                "jura", "giura" -> "JU"
+                "basel-stadt", "basel-city", "bale-ville", "basilea citta" -> "BS"
+                "basel-landschaft", "basel-country", "bale-campagne", "basilea campagna" -> "BL"
+                "schwyz", "schwytz", "svitto" -> "SZ"
+                "zug", "zoug", "zugo" -> "ZG"
+                "valais", "wallis", "vallese" -> "VS"
+                "st. gallen", "st gallen", "saint-gall", "sankt gallen", "san gallo" -> "SG"
+                "vaud", "waadt" -> "VD"
+                "neuchatel", "neuenburg" -> "NE"
+                else -> null
+            }
+        if (code != null) return code
     }
+    return null
 }
 
 private fun normalizeKey(raw: String): String =

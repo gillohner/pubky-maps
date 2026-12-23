@@ -400,9 +400,10 @@ zoom 12 and 13 as one cell fills the screen, while the centre badge stays visibl
 - **Map data** and the forecast sheet credit Open-Meteo (CC BY 4.0) while shown.
 - Tapping a cell's centre badge opens **Foraging forecast**, showing the 14-day rain and 7-day
   temperature summary, in-season species with their habitat and scores, verified local picking rules
-  for the cell's region (closed days, night restrictions, daily limits, protected areas and, in
-  Switzerland, VAPKO inspection advice), and **"Forecast, not a guarantee. Never eat any wild
-  mushroom unless you are certain of its identity."**
+  for the region at the cell's centre (noting that another canton or country can start inside the
+  ~11 km cell; closed days, night restrictions, daily limits, protected areas and, in Switzerland,
+  VAPKO inspection advice), and **"Forecast, not a guarantee. Never eat any wild mushroom unless you
+  are certain of its identity."**
 - When a cell is tapped online, the app looks up the country and state/canton of that 0.1° cell's
   centre once per session via Search (Photon `/reverse`). When Settings → Privacy → **Follow local
   rules** is on (the default) and local law closes picking today or at night, the sheet highlights

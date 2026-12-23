@@ -56,18 +56,10 @@ class ForagingRulesTest {
         assertEquals("GE", swissCantonCode("Genève"))
         assertEquals("VD", swissCantonCode("Waadt"))
         assertEquals("VS", swissCantonCode("Wallis"))
+        assertEquals("VS", swissCantonCode("Valais/Wallis"))
+        assertEquals("FR", swissCantonCode("Fribourg/Freiburg"))
+        assertEquals("BE", swissCantonCode("Bern/Berne"))
         assertEquals("SG", swissCantonCode("Sankt Gallen"))
-
-        val gr = foragingRuleFor(ForagingRegion("CH", "Switzerland", "Grisons"))!!
-        assertEquals(1..10, gr.closedDaysOfMonth)
-        assertTrue("groups over 3" in gr.summary, gr.summary)
-
-        val lu = foragingRuleFor(ForagingRegion("CH", "Switzerland", "Lucerne"))!!
-        assertEquals(1..7, lu.closedDaysOfMonth)
-        assertTrue("0.5 kg morels" in lu.summary, lu.summary)
-
-        val sz = foragingRuleFor(ForagingRegion("CH", "Switzerland", "Schwyz"))!!
-        assertTrue("Art. 699" in sz.summary, sz.summary)
 
         val de = foragingRuleFor(ForagingRegion("DE", "Germany", "Baden-Württemberg"))!!
         assertTrue("BNatSchG" in de.summary, de.summary)
@@ -88,6 +80,132 @@ class ForagingRulesTest {
         assertTrue("Theft Act 1968" in gb.summary, gb.summary)
 
         assertNull(foragingRuleFor(ForagingRegion("US", "United States", "Oregon")))
+    }
+
+    @Test
+    fun all26SwissCantonsAndLiechtensteinMatchVapkoTable() {
+        // Source: https://www.vapko.ch/de/oekologie/kantonale-und-kommunale-pilzsammelbestimmungen (read 2026-12-23).
+        data class ExpectedRow(
+            val countryCode: String,
+            val state: String?,
+            val label: String,
+            val closedDays: IntRange? = null,
+            val nightHours: Pair<Int, Int>? = null,
+            val nightNoHours: Boolean = false,
+            val textMustContain: List<String> = emptyList(),
+        )
+
+        val rows =
+            listOf(
+                ExpectedRow("CH", "Aargau", "Canton Aargau, Switzerland", textMustContain = listOf("Organised picking prohibited")),
+                ExpectedRow(
+                    "CH",
+                    "Appenzell Innerrhoden",
+                    "Canton Appenzell Innerrhoden, Switzerland",
+                    textMustContain = listOf("2 kg/person/day"),
+                ),
+                ExpectedRow(
+                    "CH",
+                    "Appenzell Ausserrhoden",
+                    "Canton Appenzell Ausserrhoden, Switzerland",
+                    textMustContain = listOf("2 kg/person/day"),
+                ),
+                ExpectedRow("CH", "Bern", "Canton Bern, Switzerland", textMustContain = listOf("2 kg/person/day")),
+                ExpectedRow(
+                    "CH",
+                    "Basel-Landschaft",
+                    "Canton Basel-Landschaft, Switzerland",
+                    textMustContain = listOf("No special cantonal rules"),
+                ),
+                ExpectedRow("CH", "Basel-Stadt", "Canton Basel-Stadt, Switzerland", textMustContain = listOf("No special cantonal rules")),
+                ExpectedRow(
+                    "CH",
+                    "Fribourg",
+                    "Canton Fribourg, Switzerland",
+                    nightHours = 20 to 7,
+                    textMustContain = listOf("2 kg/person/day"),
+                ),
+                ExpectedRow("CH", "Geneva", "Canton Geneva, Switzerland", textMustContain = listOf("2 kg/person/day")),
+                ExpectedRow("CH", "Glarus", "Canton Glarus, Switzerland", closedDays = 1..10, textMustContain = listOf("2 kg/person/day")),
+                ExpectedRow(
+                    "CH",
+                    "Grisons",
+                    "Canton Graubünden, Switzerland",
+                    closedDays = 1..10,
+                    textMustContain = listOf("2 kg/person/day", "groups over 3"),
+                ),
+                ExpectedRow("CH", "Jura", "Canton Jura, Switzerland", textMustContain = listOf("2 kg/person/day")),
+                ExpectedRow(
+                    "CH",
+                    "Lucerne",
+                    "Canton Luzern, Switzerland",
+                    closedDays = 1..7,
+                    textMustContain = listOf("2 kg/person/day", "0.5 kg morels"),
+                ),
+                ExpectedRow("CH", "Neuchâtel", "Canton Neuchâtel, Switzerland", textMustContain = listOf("No special cantonal rules")),
+                ExpectedRow(
+                    "CH",
+                    "Nidwalden",
+                    "Canton Nidwalden, Switzerland",
+                    textMustContain = listOf("1 kg/person/day", "No organised picking"),
+                ),
+                ExpectedRow(
+                    "CH",
+                    "Obwalden",
+                    "Canton Obwalden, Switzerland",
+                    closedDays = 1..7,
+                    nightNoHours = true,
+                    textMustContain = listOf("2 kg/person/day", "0.5 kg morels"),
+                ),
+                ExpectedRow("CH", "St. Gallen", "Canton St. Gallen, Switzerland", textMustContain = listOf("rules vary by municipality")),
+                ExpectedRow("CH", "Schaffhausen", "Canton Schaffhausen, Switzerland", textMustContain = listOf("Buchberg and Rüdlingen")),
+                ExpectedRow("CH", "Solothurn", "Canton Solothurn, Switzerland", textMustContain = listOf("1998 ordinance repealed")),
+                ExpectedRow(
+                    "CH",
+                    "Schwyz",
+                    "Canton Schwyz, Switzerland",
+                    textMustContain = listOf("2 kg/person/day", "1 kg morels", "No organised picking"),
+                ),
+                ExpectedRow("CH", "Thurgau", "Canton Thurgau, Switzerland", textMustContain = listOf("1 kg/person/day")),
+                ExpectedRow(
+                    "CH",
+                    "Ticino",
+                    "Canton Ticino, Switzerland",
+                    nightHours = 20 to 7,
+                    textMustContain = listOf("3 kg/person/day"),
+                ),
+                ExpectedRow(
+                    "CH",
+                    "Uri",
+                    "Canton Uri, Switzerland",
+                    textMustContain = listOf("3 kg/person/day", "0.5 kg morels", "2 kg chanterelles", "1 April"),
+                ),
+                ExpectedRow("CH", "Vaud", "Canton Vaud, Switzerland", nightHours = 20 to 7, textMustContain = listOf("2 kg/person/day")),
+                ExpectedRow("CH", "Valais/Wallis", "Canton Valais, Switzerland", textMustContain = listOf("No special cantonal rules")),
+                ExpectedRow("CH", "Zug", "Canton Zug, Switzerland", textMustContain = listOf("No special cantonal rules")),
+                ExpectedRow("CH", "Zürich", "Canton Zürich, Switzerland", closedDays = 1..10, textMustContain = listOf("1 kg/person/day")),
+                ExpectedRow(
+                    "LI",
+                    null,
+                    "Liechtenstein",
+                    closedDays = 1..10,
+                    nightHours = 20 to 8,
+                    textMustContain = listOf("2 kg/person/day", "1 kg porcini", "No organised picking"),
+                ),
+            )
+
+        assertEquals(27, rows.size)
+        for (row in rows) {
+            val rule = foragingRuleFor(ForagingRegion(row.countryCode, null, row.state))
+            assertNotNull(rule, "Missing rule for ${row.countryCode}/${row.state}")
+            assertEquals(row.label, rule.regionLabel, row.state ?: row.countryCode)
+            assertEquals(row.closedDays, rule.closedDaysOfMonth, row.label)
+            assertEquals(row.nightHours, rule.nightClosedHours, row.label)
+            assertEquals(row.nightNoHours, rule.closedAtNightNoHours, row.label)
+            for (fragment in row.textMustContain) {
+                assertTrue(fragment in rule.summary, "${row.label}: expected '$fragment' in '${rule.summary}'")
+            }
+        }
     }
 
     @Test
@@ -114,6 +232,19 @@ class ForagingRulesTest {
         val tirol = foragingRuleFor(ForagingRegion("AT", "Austria", "Tyrol"))!!
         assertIs<ForagingRuleStatus.Closed>(tirol.statusAt(Instant.parse("2026-09-15T18:00:00Z"))) // 20:00 CEST
         assertEquals(ForagingRuleStatus.Open("Open now"), tirol.statusAt(Instant.parse("2026-09-15T08:00:00Z"))) // 10:00 CEST
+
+        val ow = foragingRuleFor(ForagingRegion("CH", "Switzerland", "Obwalden"))!!
+        // 15th at 23:00 CEST -> closed days passed, night hours not specified in VAPKO table.
+        assertEquals(ForagingRuleStatus.Open("Open today, not at night"), ow.statusAt(Instant.parse("2026-09-15T21:00:00Z")))
+        assertIs<ForagingRuleStatus.Closed>(ow.statusAt(Instant.parse("2026-09-05T10:00:00Z")))
+
+        val li = foragingRuleFor(ForagingRegion("LI", null, null))!!
+        assertIs<ForagingRuleStatus.Closed>(li.statusAt(Instant.parse("2026-09-05T10:00:00Z")))
+        assertIs<ForagingRuleStatus.Closed>(li.statusAt(Instant.parse("2026-09-15T05:30:00Z"))) // 07:30 CEST (20:00–08:00)
+        assertEquals(ForagingRuleStatus.Open("Open now"), li.statusAt(Instant.parse("2026-09-15T10:00:00Z"))) // 12:00 CEST
+
+        val so = foragingRuleFor(ForagingRegion("CH", "Switzerland", "Solothurn"))!!
+        assertEquals(ForagingRuleStatus.General, so.statusAt(Instant.parse("2026-09-05T10:00:00Z")))
 
         val de = foragingRuleFor(ForagingRegion("DE", "Germany", null))!!
         assertEquals(ForagingRuleStatus.General, de.statusAt(Instant.parse("2026-09-05T10:00:00Z")))

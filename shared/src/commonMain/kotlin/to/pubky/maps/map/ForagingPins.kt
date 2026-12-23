@@ -90,6 +90,8 @@ private val ForagingBadgeSize = DpSize(24.dp, 24.dp)
 
 internal const val FORAGING_DISCLAIMER = "Forecast, not a guarantee. Never eat any wild mushroom unless you are certain of its identity."
 internal const val FORAGING_LOCAL_RULES = "Check local picking rules (closed days, daily limits, and protected areas)."
+internal const val FORAGING_CELL_BOUNDARY_NOTE =
+    "Rules are for the cell centre (~11 km grid); another canton or country may start inside it."
 
 /** Polygon heat cells for [forecasts], one 0.1° rectangle per cell. */
 internal fun foragingHeatFeatures(forecasts: List<ForagingForecast>): FeatureCollection<Polygon, JsonObject> =
@@ -537,6 +539,11 @@ private fun ForagingLocalRulesBlock(
                                 color = detailColor,
                             )
                         }
+                        Text(
+                            FORAGING_CELL_BOUNDARY_NOTE,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = detailColor,
+                        )
                     }
                 }
             } else {
@@ -566,6 +573,11 @@ private fun ForagingLocalRulesBlock(
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
+                    Text(
+                        FORAGING_CELL_BOUNDARY_NOTE,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
                 }
             }
         }
