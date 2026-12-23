@@ -3182,4 +3182,97 @@ class SearchControllerTest {
             c.toggleTagFilter("coffee")
             assertEquals(emptyList(), c.state.value.filters.tags)
         }
+
+    @Test
+    fun singleMergedPlaceOffersNoTagChipsAndCloseLeavesSearch() =
+        runTest {
+            search.fixture = "conditorei-schober"
+            search.pinakesFacets = listOf(PinakesTagFacet("coffee", 1), PinakesTagFacet("cake", 1))
+            val c = controller()
+            c.onQueryChange("conditorei schober", area)
+            c.submit(area)
+            advanceUntilIdle()
+
+            assertEquals(1, c.state.value.listed.size)
+            assertEquals(SourceState.Answered, c.state.value.photon)
+            assertEquals(SourceState.Answered, c.state.value.pinakes)
+            assertEquals(emptyList(), c.state.value.offeredTags)
+            assertFalse(c.state.value.offersChips)
+            assertEquals(SearchMode.Selected, c.state.value.mode)
+
+            c.closeCard()
+            assertEquals(SearchMode.Idle, c.state.value.mode)
+        }
+
+    @Test
+    fun emptyPhotonAndOfflineStillHideTagsCarriedByEveryListedRow() =
+        runTest {
+            val schober = Fixtures.pinakes("conditorei-schober").single()
+            val henrici = Fixtures.pinakes("cafes").single { it.name == "Henrici" }
+            search.photonEmpty = true
+            search.pinakesCards = listOf(schober, henrici)
+            search.pinakesFacets = listOf(PinakesTagFacet("coffee", 2), PinakesTagFacet("cake", 1))
+            val c = controller()
+            c.onQueryChange("schober", area)
+            c.submit(area)
+            advanceUntilIdle()
+
+            assertEquals(SourceState.Answered, c.state.value.photon)
+            assertEquals(2, c.state.value.listed.size)
+            assertEquals(listOf("cake"), c.state.value.offeredTags)
+
+            // Same when Photon is unreachable and offline maps answered empty.
+            search.photonDown = true
+            offlinePlaces = emptyList()
+            c.onQueryChange("henrici", area)
+            c.submit(area)
+            advanceUntilIdle()
+
+            assertEquals(SourceState.Answered, c.state.value.offlineMaps)
+            assertEquals(listOf("cake"), c.state.value.offeredTags)
+        }
+
+    @Test
+    fun editingBackReturnsToEmptyResultsOnlyWithScopeOrActiveFilter() =
+        runTest {
+            val schober = Fixtures.pinakes("conditorei-schober").single()
+            val henrici = Fixtures.pinakes("cafes").single { it.name == "Henrici" }
+            search.photonEmpty = true
+            search.pinakesResponder = { _, _, filters ->
+                if ("coffee" in filters.tags) {
+                    PinakesAnswer(items = emptyList(), tagFacets = emptyList())
+                } else {
+                    PinakesAnswer(
+                        items = listOf(schober, henrici),
+                        tagFacets = listOf(PinakesTagFacet("coffee", 1)),
+                    )
+                }
+            }
+            val c = controller()
+            c.onQueryChange("schober", area)
+            c.submit(area)
+            advanceUntilIdle()
+
+            // Active filter narrowing to 0 rows stays reachable on Back from Editing.
+            c.toggleTagFilter("coffee")
+            advanceUntilIdle()
+            assertEquals(emptyList(), c.state.value.listed)
+            assertTrue(c.state.value.filters.active)
+            c.startEditing()
+            assertTrue(c.back())
+            assertEquals(SearchMode.Results, c.state.value.mode)
+
+            // With no results, no scope chip, and no active filter, Back leaves search.
+            c.toggleTagFilter("coffee")
+            advanceUntilIdle()
+            search.pinakesResponder = { _, _, _ -> PinakesAnswer(items = emptyList(), tagFacets = emptyList()) }
+            c.onQueryChange("nothing", area)
+            c.submit(area)
+            advanceUntilIdle()
+            assertEquals(emptyList(), c.state.value.listed)
+            assertFalse(c.state.value.offersChips)
+            c.startEditing()
+            assertTrue(c.back())
+            assertEquals(SearchMode.Idle, c.state.value.mode)
+        }
 }

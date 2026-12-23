@@ -161,13 +161,14 @@ widen it to **Everywhere** (the best matches wherever they are, as one list), or
   [A kind of place](#a-kind-of-place)).
 - **Places** and **Events** show when the list holds both places and upcoming events (such as a
   `#tag` search) or while one of them is picked; **Places** filters to places (`type=Place`) and
-  **Events** asks Pinakes for upcoming events (`type=Event&from=now-1d&sort=start`).
+  **Events** asks Pinakes alone for upcoming events (`type=Event&from=now-1d&sort=start`).
 - Tag chips come from Pinakes' tag counts (`facet=tags`) for the current results, up to five
   suggestions besides any picked chips (and up to three tags in all, typed `#tag`s included).
-  Tapping a tag chip or **Places** / **Events** re-asks Pinakes alone (`tags=`, `type=`) without
-  moving the map, keeps the chip across **Search this area**, and resets when you change the text
-  or close search. While a tag or **Events** filter chip is picked, category searches do not add
-  untagged map badges to the list.
+  Tapping a tag chip or **Events** re-asks Pinakes alone (`tags=`, `type=`), and **Places**
+  re-asks with `type=Place` (Pinakes alone when `#tag` is in the bar), without moving the map;
+  chips stay across **Search this area** and reset when you change the text or close search. While
+  a tag or **Events** filter chip is picked, category searches do not add untagged map badges to
+  the list.
 
 ### Search this area
 

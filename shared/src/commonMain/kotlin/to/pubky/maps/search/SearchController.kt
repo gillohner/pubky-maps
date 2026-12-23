@@ -244,8 +244,8 @@ data class SearchState(
             val typed = parseTagSearch(queryText)?.tags.orEmpty()
             val picked = filters.tags
             val room = (MAX_TAG_FILTERS - typed.size - picked.size).coerceAtLeast(0)
-            if (room == 0) return picked
-            val hasNonPinakes = photon == SourceState.Answered || offlineMaps == SourceState.Answered || marked.isNotEmpty()
+            if (room == 0 || listed.size <= 1) return picked
+            val hasNonPinakes = listed.any { it.place.source != PlaceSource.Pinakes }
             val totalItems = maxOf(listed.size, pinakesItemCount)
             val suggestions =
                 tagFacets
@@ -795,8 +795,11 @@ class SearchController(
      */
     fun closeCard() {
         val s = state.value
-        // The chips stay to go back to while a scope or filter lists a lone place of the search.
-        if (s.listed.size > 1 || s.offersChips || s.categoryOnMap != null || isEventSearch(s.resultsQuery) || s.selected?.event != null) {
+        // The chips stay to go back to while a scope or active filter lists a lone place of the search.
+        if (
+            s.listed.size > 1 || s.offersScope || s.filters.active ||
+            s.categoryOnMap != null || isEventSearch(s.resultsQuery) || s.selected?.event != null
+        ) {
             _state.update { it.copy(mode = SearchMode.Results, selected = null) }
         } else {
             close()
@@ -817,9 +820,17 @@ class SearchController(
 
             SearchMode.Editing -> {
                 when {
-                    s.selected != null -> _state.update { it.copy(mode = SearchMode.Selected) }
-                    (s.listed.isNotEmpty() || s.offersChips) && s.resultsAreCurrent -> _state.update { it.copy(mode = SearchMode.Results) }
-                    else -> close()
+                    s.selected != null -> {
+                        _state.update { it.copy(mode = SearchMode.Selected) }
+                    }
+
+                    (s.listed.isNotEmpty() || s.offersScope || s.filters.active) && s.resultsAreCurrent -> {
+                        _state.update { it.copy(mode = SearchMode.Results) }
+                    }
+
+                    else -> {
+                        close()
+                    }
                 }
             }
 
@@ -1230,11 +1241,6 @@ class SearchController(
         val hours: Map<OsmId, String> = emptyMap(),
     )
 
-    /**
-     * One source's two answers: near the centre, and for the map in view ([inViewState] Idle when the
-     * view is not asked). The source is loading while either is, answered once either answered, and
-     * Idle when neither is asked (Photon for a search for events).
-     */
     private fun activeFacets(
         a: Answers,
         scope: SearchScope,
@@ -1255,6 +1261,11 @@ class SearchController(
             mergePinakesAnswers(a.pinakes.inView, a.pinakes.near).size
         }
 
+    /**
+     * One source's two answers: near the centre, and for the map in view ([inViewState] Idle when the
+     * view is not asked). The source is loading while either is, answered once either answered, and
+     * Idle when neither is asked (Photon for a search for events).
+     */
     private data class SourceAnswers<T>(
         val near: List<T> = emptyList(),
         val nearState: SourceState = SourceState.Loading,
