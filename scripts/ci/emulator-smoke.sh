@@ -243,6 +243,19 @@ sleep 3
 screenshot map-after-back
 check_alive "back to the map"
 
+# An empty map tap and a pan/fling keep the controls visible and Map layers tappable.
+adb shell input tap 540 900  # not tap_to: tapping the empty map
+xy=$(wait_for "Map layers" 5) || fail "Map layers disappeared after an empty map tap"
+tap_to "$xy" "Map layers" "Street view" 10 > /dev/null || fail "Map layers did not open after an empty map tap"
+adb shell input keyevent KEYCODE_BACK
+wait_gone "Street view" 5 || fail "Back did not close Map layers after an empty tap"
+
+adb shell input swipe 540 1600 540 700 250
+xy=$(wait_for "Map layers" 5) || fail "Map layers disappeared after a pan"
+tap_to "$xy" "Map layers" "Street view" 10 > /dev/null || fail "Map layers did not open after a pan"
+adb shell input keyevent KEYCODE_BACK
+wait_gone "Street view" 5 || fail "Back did not close Map layers after a pan"
+
 # "outage" when the map's notice says no Panoramax server answered, in dump $1, alone ("Can't reach
 # street-level photos") or with another missing part ("Some services can't be reached"); else fails.
 street_photos_outage() {
@@ -319,9 +332,10 @@ switch_street_photos() {
 # in the settings, so it goes off again for the steps after.
 started=$(adb shell am start -W -a android.intent.action.VIEW -d "'geo:48.8606,2.3376?z=16'" -p "$pkg" 2>&1) || true
 if grep -q "Error" <<< "$started"; then fail "the map link to Paris did not reach the app: $started"; fi
-# The link opens its point's page in the sheet, where my location (and Layers above it) ride on the
-# sheet without Layers; closing it leaves the map at Paris.
+# The link opens its point's page in the sheet, where Layers and my location ride on the sheet;
+# closing it leaves the map at Paris.
 wait_for "Drag handle" 20 > /dev/null || fail "the map link to Paris opened no page"
+wait_for "Map layers" 5 > /dev/null || fail "Map layers did not show over the Paris place sheet"
 adb shell input keyevent KEYCODE_BACK
 wait_gone "Drag handle" 5 || fail "Back did not close the page of the map link to Paris"
 switch_street_photos true

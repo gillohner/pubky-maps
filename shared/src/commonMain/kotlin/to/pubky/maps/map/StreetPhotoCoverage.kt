@@ -208,7 +208,7 @@ internal sealed interface MapTap<out P> {
         val start: StreetViewStart,
     ) : MapTap<Nothing>
 
-    /** Neither: the tap takes the controls away, or brings them back. */
+    /** Neither: closes an open place sheet, or does nothing. */
     data object Empty : MapTap<Nothing>
 }
 

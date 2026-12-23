@@ -28,10 +28,12 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import to.pubky.maps.config.MapLayerChoice
 import to.pubky.maps.config.ServerDefaults
 import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.links.OsmId
 import to.pubky.maps.links.OsmType
+import to.pubky.maps.map.MapLayersUi
 import to.pubky.maps.map.MapScreen
 import to.pubky.maps.map.PlacePageSlot
 import to.pubky.maps.place.PlacePageActions
@@ -88,6 +90,7 @@ class UncoveredMapTest {
     private var atTop: Boolean? = null
     private var shown by mutableStateOf(true)
     private var sheetFull by mutableStateOf(false)
+    private var withLayers by mutableStateOf(false)
 
     private fun show(
         placeShown: Boolean,
@@ -95,9 +98,11 @@ class UncoveredMapTest {
         missing: Set<ServicePart> = emptySet(),
         mapUnavailable: Boolean = false,
         full: Boolean = false,
+        layers: Boolean = false,
     ) {
         shown = placeShown
         sheetFull = full
+        withLayers = layers
         compose.setContent {
             CompositionLocalProvider(LocalLayoutDirection provides direction) {
                 PubkyMapsTheme {
@@ -112,6 +117,7 @@ class UncoveredMapTest {
                         missing = missing,
                         onMyLocation = {},
                         onOpenSettings = {},
+                        layers = if (withLayers) MapLayersUi(MapLayerChoice.atStart()) else null,
                         placePage =
                             if (shown) {
                                 PlacePageSlot(
@@ -153,6 +159,17 @@ class UncoveredMapTest {
         assertTrue("the room ends at ${room.bottom}, the sheet's header at ${name.top}", room.bottom < name.top)
         assertEquals(0f, room.left.value, 0f)
         assertEquals(412f, room.right.value, 0f)
+    }
+
+    @Test
+    @Config(qualifiers = "w412dp-h915dp-notnight-mdpi")
+    fun onAPhoneWithLayersTheMapInViewEndsAboveLayersRidingOnTheSheet() {
+        show(placeShown = true, layers = true)
+        val room = checkNotNull(reported)
+        val layers = bounds("Map layers")
+        val myLocation = bounds("Show my location")
+        assertTrue("Layers sits above My location: $layers, $myLocation", layers.bottom < myLocation.top)
+        assertEquals(layers.top.value, room.bottom.value, 1f)
     }
 
     @Test

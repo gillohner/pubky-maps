@@ -397,6 +397,29 @@ class MapLayersTest {
         compose.onNodeWithContentDescription("Show my location").assertIsDisplayed()
     }
 
+    @Test
+    fun tappingLayersOverAResultsSheetOpensThePanelOverItAndHidesTheSheetFromTalkBack() {
+        searchState =
+            SearchState(
+                mode = SearchMode.Results,
+                query = "Cafe",
+                resultsQuery = "Cafe",
+            )
+        show()
+        compose.waitForIdle()
+        openLayers()
+        compose.onNode(SemanticsMatcher.expectValue(SemanticsProperties.PaneTitle, "Map layers")).assertIsDisplayed()
+        compose.onNodeWithText("Street view").assertIsDisplayed()
+        // While Map layers is open over the results sheet, the sheet and its controls are out of TalkBack's reach.
+        compose.onNodeWithContentDescription("Show my location").assertDoesNotExist()
+        compose.onNodeWithContentDescription("Map layers").assertDoesNotExist()
+        compose.runOnUiThread { compose.activity.onBackPressedDispatcher.onBackPressed() }
+        compose.waitForIdle()
+        compose.onNodeWithText("Map layers").assertDoesNotExist()
+        compose.onNodeWithContentDescription("Map layers").assertIsDisplayed()
+        compose.onNodeWithContentDescription("Show my location").assertIsDisplayed()
+    }
+
     private fun someChosen() {
         type = MapType.Terrain
         details = details + MapDetail.StreetPhotos + MapDetail.Hiking

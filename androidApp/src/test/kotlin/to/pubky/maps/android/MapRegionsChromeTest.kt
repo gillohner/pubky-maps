@@ -15,11 +15,15 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.click
 import androidx.compose.ui.test.isEnabled
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeLeft
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -43,8 +47,8 @@ import to.pubky.maps.ui.PubkyMapsTheme
 
 /**
  * Offline mode and the regions in the map's chrome: the offline icon in the search bar opens the
- * offline sheet, the download chip is a notice that fades and hides with the buttons, and "No map
- * of this area on this phone" stays in the map alone.
+ * offline sheet, and the download chip and "No map of this area on this phone" stay visible with
+ * the map's buttons when the map is tapped or panned.
  */
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
@@ -148,38 +152,23 @@ class MapRegionsChromeTest {
     }
 
     @Test
-    fun theDownloadChipFadesWhileTheMapMovesAndComesBackAfterItRests() {
+    fun theDownloadChipStaysVisibleAcrossAnEmptyMapTapAndAPan() {
         show(download)
         assertTrue("the chip: ${tapTargets()}", chip in tapTargets())
-        compose.mainClock.autoAdvance = false
-        compose.runOnIdle { chrome.gestureMoving = true }
-        compose.mainClock.advanceTimeBy(1_000)
-        assertTrue("a faded chip takes no tap: ${tapTargets()}", chip !in tapTargets())
-        compose.runOnIdle { chrome.gestureMoving = false }
-        compose.mainClock.advanceTimeBy(300)
-        assertTrue("still faded before 400 ms of rest", chip !in tapTargets())
-        compose.mainClock.advanceTimeBy(600)
-        assertTrue("the chip: ${tapTargets()}", chip in tapTargets())
+        compose.onRoot().performTouchInput { click(center) }
+        compose.waitForIdle()
+        assertTrue("the chip stays on empty tap: ${tapTargets()}", chip in tapTargets() && "Show my location" in tapTargets())
+        compose.onRoot().performTouchInput { swipeLeft() }
+        compose.waitForIdle()
+        assertTrue("the chip and buttons stay after pan: ${tapTargets()}", chip in tapTargets() && "Map layers" in tapTargets())
     }
 
     @Test
-    fun aTapOnTheEmptyMapTakesTheDownloadChipAwayWithTheButtons() {
-        show(download)
-        compose.runOnIdle { chrome.onEmptyMapTap() }
-        compose.waitForIdle()
-        val alone = tapTargets()
-        assertTrue("the chip left with the buttons: $alone", chip !in alone && "Show my location" !in alone)
-        compose.runOnIdle { chrome.onEmptyMapTap() }
-        compose.waitForIdle()
-        assertTrue("the chip: ${tapTargets()}", chip in tapTargets())
-    }
-
-    @Test
-    fun theMapAloneKeepsNoMapOfThisArea() {
+    fun noMapOfThisAreaStaysWithTheButtons() {
         show(RegionNotice.NoMap)
-        compose.runOnIdle { chrome.onEmptyMapTap() }
+        compose.onRoot().performTouchInput { click(center) }
         compose.waitForIdle()
-        assertTrue("Show my location" !in tapTargets())
+        assertTrue("Show my location" in tapTargets() && "Map layers" in tapTargets())
         compose.onNodeWithText("No map of this area on this phone").assertIsDisplayed()
     }
 }

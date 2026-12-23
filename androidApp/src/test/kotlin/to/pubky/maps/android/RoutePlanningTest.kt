@@ -138,7 +138,7 @@ class RoutePlanningTest {
             .filter { it.boundsInRoot.height > 0f && it.boundsInRoot.width > 0f }
             .map(::label)
 
-    private val onTheMap = listOf("Map data: © OpenMapTiles © OpenStreetMap", "Show my location")
+    private val onTheMap = listOf("Map data: ©\u00A0OpenMapTiles ©\u00A0OpenStreetMap", "Map layers", "Show my location")
 
     private fun sheetHeight() = compose.onNodeWithTag("sheet").getUnclippedBoundsInRoot().let { it.bottom - it.top }
 
@@ -169,7 +169,7 @@ class RoutePlanningTest {
         // The search bar has left for the panel, and the place's own actions for the route's.
         compose.onNodeWithContentDescription("Settings").assertDoesNotExist()
         compose.onNode(hasText("Directions") and hasClickAction()).assertDoesNotExist()
-        assertEquals(12, tapTargets().size)
+        assertEquals(13, tapTargets().size)
     }
 
     @Test

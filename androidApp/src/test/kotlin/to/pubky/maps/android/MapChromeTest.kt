@@ -36,6 +36,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeLeft
 import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.espresso.Espresso
@@ -66,9 +67,9 @@ import to.pubky.maps.status.ServicePart
 import to.pubky.maps.ui.PubkyMapsTheme
 
 /**
- * The controls over the map ([to.pubky.maps.map.MapChrome]): what the idle map shows, the map alone
- * after a tap on it, the fade while the user moves it, the zoom buttons, the credits chip and its Map
- * data panel, the offline icon, and how each behaves with TalkBack.
+ * The controls over the map ([to.pubky.maps.map.MapChrome]): what the idle map shows, staying
+ * visible and tappable after an empty tap or pan/interrupted fling, the zoom buttons, the credits
+ * chip and its Map data panel, the offline icon, and how each behaves with TalkBack.
  */
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
@@ -146,95 +147,78 @@ class MapChromeTest {
     }
 
     @Test
-    fun aTapOnTheEmptyMapLeavesTheMapAndTheCreditsAndAnotherTapBringsTheControlsBack() {
+    fun tappingTheEmptyMapKeepsEveryControlVisibleAndTappable() {
         show()
-        compose.runOnIdle { chrome.onEmptyMapTap() }
+        compose.onRoot().performTouchInput { click(center) }
         compose.waitForIdle()
-        assertEquals(listOf("Map data: ©\u00A0OpenMapTiles ©\u00A0OpenStreetMap"), tapTargets())
-        compose.runOnIdle { chrome.onEmptyMapTap() }
+        assertEquals(1, mapTaps)
+        assertEquals(
+            setOf("Search", "Settings", "Map layers", "Show my location", "Map data: ©\u00A0OpenMapTiles ©\u00A0OpenStreetMap"),
+            tapTargets().toSet(),
+        )
+        compose.onNodeWithContentDescription("Show my location").assertIsDisplayed().performClick()
+        assertEquals(1, myLocationTaps)
+        compose.onNodeWithContentDescription("Map layers").assertIsDisplayed().performClick()
         compose.waitForIdle()
-        assertEquals(5, tapTargets().size)
+        compose.onNodeWithText("Street view").assertIsDisplayed()
     }
 
     @Test
-    fun backBringsTheControlsBack() {
+    fun panAndInterruptedFlingKeepEveryButtonVisibleAndTappable() {
+        controls = MapControlsUi(zoomButtons = true, onZoomIn = { zoomTaps += "in" }, onZoomOut = { zoomTaps += "out" })
         show()
-        compose.runOnIdle { chrome.onEmptyMapTap() }
+        compose.mainClock.autoAdvance = false
+        compose.onRoot().performTouchInput { swipeLeft() }
+        compose.mainClock.advanceTimeBy(300)
+        // Interrupted fling: touch down mid-fling and release.
+        compose.onRoot().performTouchInput {
+            down(center)
+            moveBy(Offset(-20f, 0f))
+            up()
+        }
+        compose.mainClock.advanceTimeBy(500)
+        val targets = tapTargets()
+        assertTrue(
+            "all buttons stay visible and tappable: $targets",
+            targets.containsAll(listOf("Settings", "Map layers", "Show my location", "Zoom in", "Zoom out")),
+        )
+        compose.mainClock.autoAdvance = true
+        compose.onNodeWithContentDescription("Show my location").performClick()
+        compose.onNodeWithContentDescription("Zoom in").performClick()
+        assertEquals(1, myLocationTaps)
+        assertEquals(listOf("in"), zoomTaps)
+        compose.onNodeWithContentDescription("Map layers").performClick()
         compose.waitForIdle()
-        Espresso.pressBack()
-        compose.waitForIdle()
-        compose.onNodeWithContentDescription("Show my location").assertIsDisplayed()
-        compose.onNodeWithContentDescription("Settings").assertIsDisplayed()
+        compose.onNodeWithText("Street view").assertIsDisplayed()
     }
 
     @Test
-    fun theMapAloneKeepsTheNoticeThatSaysWhyTheMapIsBlank() {
+    fun priorityOneAndLowerNoticesStayVisibleAlongsideTheButtons() {
         mapUnavailable = true
         show()
-        compose.runOnIdle { chrome.onEmptyMapTap() }
+        compose.onRoot().performTouchInput { click(center) }
         compose.waitForIdle()
         compose.onNodeWithText("The map could not load").assertIsDisplayed()
         assertTrue("Retry is still there: ${tapTargets()}", "Retry" in tapTargets())
-    }
+        assertTrue("Map layers" in tapTargets() && "Show my location" in tapTargets())
 
-    @Test
-    fun theMapAloneTakesANoticeOfLowerPriorityAway() {
+        mapUnavailable = false
         missing = setOf(ServicePart.Homeserver)
-        show()
-        compose.onNodeWithText(ServicePart.Homeserver.missingText).assertIsDisplayed()
-        compose.runOnIdle { chrome.onEmptyMapTap() }
         compose.waitForIdle()
-        // Faded out and out of TalkBack's reach.
-        assertEquals(listOf("Map data: ©\u00A0OpenMapTiles ©\u00A0OpenStreetMap"), tapTargets())
-        compose.runOnIdle { chrome.onEmptyMapTap() }
+        compose.onRoot().performTouchInput { click(center) }
         compose.waitForIdle()
         compose.onNodeWithText(ServicePart.Homeserver.missingText).assertIsDisplayed()
+        assertTrue("Map layers" in tapTargets() && "Show my location" in tapTargets())
     }
 
     @Test
-    fun movingTheMapFadesTheButtonsAfter250MsAndBringsThemBack400MsAfterItRests() {
-        show()
-        compose.mainClock.autoAdvance = false
-        compose.runOnIdle { chrome.gestureMoving = true }
-        compose.mainClock.advanceTimeBy(200)
-        assertTrue(tapTargets().contains("Show my location"))
-        compose.mainClock.advanceTimeBy(400)
-        val moving = tapTargets()
-        assertTrue("faded buttons take no tap: $moving", "Show my location" !in moving && "Map layers" !in moving)
-        assertTrue("the bar and the credits stay: $moving", "Settings" in moving && moving.any { it.startsWith("Map data") })
-        compose.runOnIdle { chrome.gestureMoving = false }
-        compose.mainClock.advanceTimeBy(300)
-        assertTrue("Show my location" !in tapTargets())
-        compose.mainClock.advanceTimeBy(600)
-        assertTrue(tapTargets().contains("Show my location"))
-    }
-
-    @Test
-    fun aFadedButtonTakesNoTouchAndTheTouchReachesTheMap() {
-        show()
-        val myLocation = compose.onNodeWithContentDescription("Show my location").getUnclippedBoundsInRoot()
-        compose.mainClock.autoAdvance = false
-        compose.runOnIdle { chrome.gestureMoving = true }
-        compose.mainClock.advanceTimeBy(1_000)
-        compose.onRoot().performTouchInput {
-            click(Offset(((myLocation.left + myLocation.right) / 2).toPx(), ((myLocation.top + myLocation.bottom) / 2).toPx()))
-        }
-        compose.mainClock.advanceTimeBy(500)
-        assertEquals("the faded button took the tap", 0, myLocationTaps)
-        assertEquals("the map under it got the tap", 1, mapTaps)
-    }
-
-    @Test
-    fun withTalkBackNothingFadesOrHidesAndTheZoomButtonsShow() {
+    fun withTalkBackTheZoomButtonsAndAllControlsShow() {
         val manager = ApplicationProvider.getApplicationContext<Context>().getSystemService(AccessibilityManager::class.java)
         shadowOf(manager).setEnabled(true)
         shadowOf(manager).setTouchExplorationEnabled(true)
         show()
-        compose.runOnIdle {
-            chrome.gestureMoving = true
-            chrome.onEmptyMapTap()
-        }
-        compose.mainClock.advanceTimeBy(2_000)
+        compose.onRoot().performTouchInput { click(center) }
+        compose.waitForIdle()
         val targets = tapTargets()
         assertTrue("everything stays: $targets", targets.containsAll(listOf("Search", "Settings", "Map layers", "Show my location")))
         assertTrue("TalkBack takes the map's gestures: $targets", targets.containsAll(listOf("Zoom in", "Zoom out")))
@@ -286,7 +270,7 @@ class MapChromeTest {
     }
 }
 
-/** With Android's "Remove animations" the controls never fade or hide, and a panel is open on its first frame. */
+/** With Android's "Remove animations" a panel is open on its first frame. */
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(sdk = [36], qualifiers = "w412dp-h915dp-notnight-mdpi")
@@ -301,7 +285,7 @@ class MapChromeAnimationsRemovedTest {
     private val chrome = MapChromeState()
 
     @Test
-    fun nothingFadesOrHidesAndTheLayersPanelIsThereAtOnce() {
+    fun theLayersPanelIsThereAtOnce() {
         compose.setContent {
             PubkyMapsTheme {
                 MapScreen(
@@ -322,11 +306,6 @@ class MapChromeAnimationsRemovedTest {
         }
         compose.waitForIdle()
         compose.mainClock.autoAdvance = false
-        compose.runOnIdle {
-            chrome.gestureMoving = true
-            chrome.onEmptyMapTap()
-        }
-        compose.mainClock.advanceTimeBy(2_000)
         compose.onNodeWithContentDescription("Show my location").assertIsDisplayed()
         compose.onNodeWithContentDescription("Settings").assertIsDisplayed()
         compose.onNodeWithContentDescription("Map layers").performSemanticsAction(SemanticsActions.OnClick)
@@ -353,7 +332,7 @@ class MapChromeAnimationsRemovedTest {
     }
 }
 
-/** Reference screenshots of the map's controls in their states: the map alone, the zoom buttons with the compass, no connection, Map data. */
+/** Reference screenshots of the map's controls in their states: the zoom buttons with the compass, no connection, Map data. */
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(sdk = [36], qualifiers = "w412dp-h915dp-notnight-mdpi")
@@ -395,13 +374,6 @@ class MapChromeScreenshotTest {
         compose.waitForIdle()
     }
 
-    private fun alone(name: String) {
-        show(mapUnavailable = true)
-        compose.runOnIdle { chrome.onEmptyMapTap() }
-        compose.waitForIdle()
-        captureScreenRoboImage("screenshots/$name.png")
-    }
-
     /** Turned by 30°, so the compass shows over the zoom buttons; the map follows the user. */
     private fun tools(name: String) {
         chrome.turned = true
@@ -419,26 +391,6 @@ class MapChromeScreenshotTest {
         compose.onNodeWithContentDescription("Map data: © OpenMapTiles © OpenStreetMap").performClick()
         compose.waitForIdle()
         captureScreenRoboImage("screenshots/$name.png")
-    }
-
-    @Test fun aloneWithTheNoticePhoneLight() = alone("map-alone-phone-light")
-
-    @Test
-    @Config(qualifiers = "+night")
-    fun aloneWithTheNoticePhoneDark() = alone("map-alone-phone-dark")
-
-    @Test
-    @Config(qualifiers = "w1280dp-h800dp-notnight-mdpi")
-    fun aloneWithTheNoticeTabletLight() = alone("map-alone-tablet-light")
-
-    @Test
-    @Config(qualifiers = "w1280dp-h800dp-night-mdpi")
-    fun aloneWithTheNoticeTabletDark() = alone("map-alone-tablet-dark")
-
-    @Test
-    fun aloneWithTheNoticeLargeFont() {
-        RuntimeEnvironment.setFontScale(2f)
-        alone("map-alone-large-font-phone-light")
     }
 
     @Test fun toolsPhoneLight() = tools("map-tools-phone-light")

@@ -53,24 +53,6 @@ class FrameTimingBenchmark {
             settle(ZOOM_SETTLE_MS)
         }
 
-    /**
-     * Taps on the empty map: each takes the search bar and the round buttons away (they slide up and
-     * fade), and the next brings them back.
-     */
-    @Test
-    fun mapAlone() =
-        measure(Servers.SEARCH) {
-            repeat(ALONE_TAPS) { i ->
-                device.click(device.displayWidth / 2, device.displayHeight * 2 / 5)
-                val alone = i % 2 == 0
-                val done = if (alone) device.wait(Until.gone(SETTINGS), WAIT_MS) else device.wait(Until.hasObject(SETTINGS), WAIT_MS)
-                check(
-                    done,
-                ) { if (alone) "a tap on the empty map left the controls" else "a tap on the map alone did not bring the controls back" }
-                settle(ALONE_SETTLE_MS)
-            }
-        }
-
     /** A place opened from its link, its sheet dragged to each stop, then closed by a drag down. */
     @Test
     fun placeSheet() =
@@ -455,7 +437,6 @@ class FrameTimingBenchmark {
         const val SEARCH_HINT = "Search"
 
         val MY_LOCATION: BySelector = By.desc("Show my location")
-        val SETTINGS: BySelector = By.descStartsWith("Settings")
 
         /** The handle of the one sheet on the map: a place's, or the results'. */
         val SHEET_HANDLE: BySelector = By.desc("Drag handle")
@@ -480,7 +461,6 @@ class FrameTimingBenchmark {
             listOf("android.permission.ACCESS_FINE_LOCATION", "android.permission.ACCESS_COARSE_LOCATION")
 
         const val PAN_SWIPES = 6
-        const val ALONE_TAPS = 6
         const val NOTICE_ROUNDS = 2
         const val LAYERS_ROUNDS = 3
 
@@ -498,7 +478,6 @@ class FrameTimingBenchmark {
         const val LONG_WAIT_MS = 40_000L
         const val START_SETTLE_MS = 2_000L
         const val SWIPE_SETTLE_MS = 1_200L
-        const val ALONE_SETTLE_MS = 1_000L
         const val PANEL_SETTLE_MS = 1_000L
         const val MODE_SETTLE_MS = 2_500L
         const val GUIDANCE_MS = 10_000L

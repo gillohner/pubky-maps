@@ -57,7 +57,7 @@ stops:
   cross-fading with the place's, and the route panel the search bar's place
   ([Directions](directions.md#route-planning)). Leaving route planning brings the place's page back
   at the stop it had.
-- My location and the credits ride on the sheet's top edge (see [Map](map.md#when-the-controls-fade-and-hide)).
+- Layers, My location and the credits ride on the sheet's top edge (see [Map](map.md#when-the-controls-show)).
 
 Without a signed-in account there is no Bookmark: the lowest stop has Directions alone, and a place
 with neither Directions nor Bookmark has Share there.

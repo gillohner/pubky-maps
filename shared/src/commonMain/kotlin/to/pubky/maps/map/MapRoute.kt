@@ -607,14 +607,8 @@ fun MapRoute(
         }
 
     val moves = rememberCameraMoves(mapState)
-    // The controls over the map fade while the user's fingers move it, and the compass shows while it is turned or tilted.
+    // The compass shows while the map is turned or tilted.
     val chrome = rememberMapChromeState()
-    LaunchedEffect(mapState) {
-        snapshotFlow { mapState.isCameraMoving && mapState.cameraMoveReason == CameraMoveReason.Gesture }.collect {
-            chrome.gestureMoving =
-                it
-        }
-    }
     LaunchedEffect(mapState) {
         snapshotFlow { mapState.cameraPosition.let { it.bearing != 0.0 || it.pitch != 0.0 } }.collect { chrome.turned = it }
     }
@@ -1120,6 +1114,9 @@ fun MapRoute(
     }
     // While the area picker is open the map only frames the area: a long-press drops no pin.
     val pickingArea by rememberUpdatedState(areaPicker != null)
+    // Updated for the MapInteractions callback, which is remembered across recompositions.
+    val currentShown by rememberUpdatedState(shown)
+    val currentRouteUri by rememberUpdatedState(directionsState?.placeUri)
     // An update offered on the map: the chip's swipe puts it away until the app starts again.
     var updateDismissed by rememberSaveable { mutableLongStateOf(0L) }
     val update =
@@ -1355,13 +1352,13 @@ fun MapRoute(
                         callbacks {
                             click {
                                 onUnhandled { event ->
-                                    if (places != null && !guiding) {
+                                    if (places != null && !guiding && !pickingArea) {
                                         // Read now: the highlights the map is about to draw count as drawn.
                                         val highlighted = poiTiles.split(pubkyPlaces).highlights
                                         val coverage = photoTiles != null
                                         scope.launch {
                                             // A place at the tap opens; else street view's coverage opens street view there;
-                                            // a tap on neither takes the controls away (or brings them back).
+                                            // a tap on neither closes an open place sheet (outside route planning) or does nothing.
                                             when (
                                                 val tap =
                                                     mapTapAt(
@@ -1370,9 +1367,24 @@ fun MapRoute(
                                                         streetAt = { mapState.streetViewAt(event.screenOffset) },
                                                     )
                                             ) {
-                                                is MapTap.Place -> openTapped(tap.place)
-                                                is MapTap.Street -> openStreetView(tap.start)
-                                                MapTap.Empty -> chrome.onEmptyMapTap()
+                                                is MapTap.Place -> {
+                                                    openTapped(tap.place)
+                                                }
+
+                                                is MapTap.Street -> {
+                                                    openStreetView(tap.start)
+                                                }
+
+                                                MapTap.Empty -> {
+                                                    val open = currentShown
+                                                    if (open != null) {
+                                                        closeOnEmptyMapTap(
+                                                            placeOpen = true,
+                                                            routeOpen = open.place.uri == currentRouteUri,
+                                                            closePlace = open.onClose,
+                                                        )
+                                                    }
+                                                }
                                             }
                                         }
                                     }
@@ -2402,3 +2414,17 @@ fun mapStylesShown(servers: ServerLists): List<ServerEntry> = servers.mapStyles(
 
 /** A point as the key its grown pin is remembered by. */
 private fun GeoPoint.pinKey(): String = "$lat,$lon"
+
+/**
+ * Handles a tap on the empty map: closes an open place sheet/panel when not in route planning,
+ * or does nothing.
+ */
+internal fun closeOnEmptyMapTap(
+    placeOpen: Boolean,
+    routeOpen: Boolean,
+    closePlace: () -> Unit,
+): Boolean {
+    if (!placeOpen || routeOpen) return false
+    closePlace()
+    return true
+}

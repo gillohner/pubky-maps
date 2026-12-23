@@ -116,9 +116,8 @@ the search bar names the smallest region around the map's centre (the list's bou
   starts again. The waiting, progress, failed and ready chips answer a download you started and do
   not go with a swipe.
 - The chip is the map's notice ([Map](map.md#notices)): one at a time, after "The map could not load"
-  and "No map of this area on this phone" and before every other notice. It fades with the buttons
-  while you move the map, and a tap on the empty map takes it away with them. "No map of this area
-  on this phone" says why the map is blank, so it stays in the map alone.
+  and "No map of this area on this phone" and before every other notice. Both stay visible while you
+  move or tap the map.
 - Where the phone has no map and no region can be offered (no list or boundaries yet, out at sea
   with no world map, a dismissed chip, further out than zoom 7 with nothing downloaded), the notice
   says "No map of this area on this phone"; a tap opens Offline maps. Without a connection, a map

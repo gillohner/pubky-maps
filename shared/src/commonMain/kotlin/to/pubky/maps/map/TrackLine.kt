@@ -272,7 +272,7 @@ private const val TRACK_MIN_SPAN_DEGREES = 0.002
 
 /**
  * The padding that fits a track into the map left in view on a map of [size]: under the search bar,
- * beside a wide screen's panel, above a phone's track sheet with my location and the credits over it ([cardCover] high from the map's
+ * beside a wide screen's panel, above a phone's track sheet with Layers, my location and the credits over it ([cardCover] high from the map's
  * bottom edge as laid out, so a card at a large font keeps the track's end in view; when not known,
  * as high as they are at the usual font size), a margin at the sides. On a map too low for both (a
  * phone on its side, a small phone at a large font), each shrinks so the track keeps
@@ -302,8 +302,8 @@ internal fun trackFitPadding(
 private val TRACK_FIT_TOP: Dp = 112.dp
 
 /**
- * The track's sheet at its lowest stop (about 160 dp with the navigation bar), my location and the
- * credits above it, and a margin, at the usual font size: for a fit before the sheet was laid out.
+ * The track's sheet at its lowest stop (about 160 dp with the navigation bar), Layers, my location
+ * and the credits above it, and a margin, at the usual font size: for a fit before the sheet was laid out.
  */
 private val TRACK_FIT_BOTTOM: Dp = 304.dp
 

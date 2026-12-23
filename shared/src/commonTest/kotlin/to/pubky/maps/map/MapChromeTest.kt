@@ -3,12 +3,6 @@ package to.pubky.maps.map
 import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
-import kotlinx.coroutines.ExperimentalCoroutinesApi
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.test.advanceTimeBy
-import kotlinx.coroutines.test.runCurrent
-import kotlinx.coroutines.test.runTest
 import org.maplibre.compose.camera.CameraAnimation
 import to.pubky.maps.config.AttributionLink
 import to.pubky.maps.config.ServerDefaults
@@ -22,91 +16,18 @@ import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 /** What shows over the map when, how the camera travels, and the credits chip's words. */
-@OptIn(ExperimentalCoroutinesApi::class)
-class MapChromeRulesTest {
+class MapChromeTest {
     @Test
-    fun aGestureFadesTheControlsOnceItLasted250MsAndTheyComeBack400MsAfterTheMapRests() =
-        runTest {
-            val moving = MutableStateFlow(false)
-            val faded = mutableListOf<Boolean>()
-            val job = launch { fadedWhileMoving(moving).collect { faded += it } }
-            runCurrent()
-            assertEquals(listOf(false), faded)
-            moving.value = true
-            advanceTimeBy(249)
-            runCurrent()
-            assertEquals(listOf(false), faded, "not yet: a tap's jiggle is no move")
-            advanceTimeBy(2)
-            runCurrent()
-            assertEquals(listOf(false, true), faded)
-            moving.value = false
-            advanceTimeBy(399)
-            runCurrent()
-            assertEquals(listOf(false, true), faded, "still away right after the map rests")
-            advanceTimeBy(2)
-            runCurrent()
-            assertEquals(listOf(false, true, false), faded)
-            job.cancel()
-        }
+    fun emptyMapTapClosesAnOpenPlaceSheetUnlessRoutePlanning() {
+        var closed = 0
+        assertFalse(closeOnEmptyMapTap(placeOpen = false, routeOpen = false) { closed++ })
+        assertEquals(0, closed)
 
-    @Test
-    fun aShortMoveFadesNothingAndAMoveAgainBeforeTheReturnKeepsThemAway() =
-        runTest {
-            val moving = MutableStateFlow(false)
-            val faded = mutableListOf<Boolean>()
-            val job = launch { fadedWhileMoving(moving).collect { faded += it } }
-            runCurrent()
-            moving.value = true
-            advanceTimeBy(100)
-            moving.value = false
-            advanceTimeBy(1_000)
-            runCurrent()
-            assertEquals(listOf(false), faded, "a 100 ms move fades nothing")
-            moving.value = true
-            advanceTimeBy(300)
-            moving.value = false
-            advanceTimeBy(200)
-            moving.value = true
-            advanceTimeBy(1_000)
-            runCurrent()
-            assertEquals(listOf(false, true), faded, "they stay away while the user moves again")
-            job.cancel()
-        }
+        assertFalse(closeOnEmptyMapTap(placeOpen = true, routeOpen = true) { closed++ })
+        assertEquals(0, closed)
 
-    @Test
-    fun theMapsOwnRulesHoldOnlyWithoutAnAssistiveServiceWithAnimationsAndOutsideGuidance() {
-        assertEquals(
-            ChromeRules(fadeOnMove = true, tapHides = true),
-            chromeRules(assistive = false, reducedMotion = false, guidance = false),
-        )
-        val none = ChromeRules(fadeOnMove = false, tapHides = false)
-        assertEquals(none, chromeRules(assistive = true, reducedMotion = false, guidance = false))
-        assertEquals(none, chromeRules(assistive = false, reducedMotion = true, guidance = false))
-        assertEquals(none, chromeRules(assistive = false, reducedMotion = false, guidance = true))
-    }
-
-    @Test
-    fun theMapAloneKeepsTheCreditsAndAPriorityOneNotice() {
-        val alone = chromeShown(mapAlone = true, faded = false, turned = true)
-        assertFalse(alone.bar)
-        assertFalse(alone.buttons)
-        assertFalse(alone.compass)
-        assertFalse(alone.notice)
-        assertTrue(alone.urgentNotice, "a blank map always says why")
-    }
-
-    @Test
-    fun aMoveFadesTheButtonsAndTheNoticesWhileTheBarAndTheCompassStay() {
-        val moving = chromeShown(mapAlone = false, faded = true, turned = true)
-        assertTrue(moving.bar)
-        assertTrue(moving.compass)
-        assertFalse(moving.buttons)
-        assertFalse(moving.notice)
-        assertFalse(moving.urgentNotice)
-        assertEquals(
-            ChromeShown(bar = true, buttons = true, compass = false, notice = true, urgentNotice = true),
-            chromeShown(false, false, false),
-        )
+        assertTrue(closeOnEmptyMapTap(placeOpen = true, routeOpen = false) { closed++ })
+        assertEquals(1, closed)
     }
 
     @Test
@@ -114,21 +35,6 @@ class MapChromeRulesTest {
         assertFalse(zoomButtonsShown(setting = false, assistive = false))
         assertTrue(zoomButtonsShown(setting = true, assistive = false))
         assertTrue(zoomButtonsShown(setting = false, assistive = true))
-    }
-
-    @Test
-    fun aTapOnTheEmptyMapHidesTheControlsOnlyWhileItMayAndAnotherTapBringsThemBack() {
-        val chrome = MapChromeState()
-        chrome.onEmptyMapTap()
-        assertFalse(chrome.mapAlone, "nothing may hide yet")
-        chrome.tapMayHide = true
-        chrome.onEmptyMapTap()
-        assertTrue(chrome.mapAlone)
-        chrome.onEmptyMapTap()
-        assertFalse(chrome.mapAlone)
-        chrome.onEmptyMapTap()
-        chrome.showControls()
-        assertFalse(chrome.mapAlone, "Back brings them back")
     }
 
     @Test

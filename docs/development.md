@@ -260,7 +260,7 @@ Back to the place), street view from the place's first photo (its Report, its ar
 photo, a step that asks for the photo after it ahead, Back to the page), a dropped pin, Start here,
 Your location in the search for the start, and guidance with rerouting as the GPS moves. The place
 sheet is found by its handle ("Drag handle"); its stop is told by what it shows, as uiautomator
-does not read a state description: More only over the lowest stop, my location riding on it only
+does not read a state description: More only over the lowest stop, Layers and my location riding on it only
 under the top. A slow drag from half to the lowest stop leaves the map above the sheet where it was
 (`png_same.py` on the two screenshots, at least 90 % alike).
 
@@ -471,8 +471,7 @@ times on the API 35 emulator, with animations on:
 
 | Path | What it does |
 | --- | --- |
-| `mapPan` | 6 swipes over the idle map, then a pinch out and in. The map draws itself on its own thread, so a pan alone gives the app next to no frames; a zoom shows the scale bar, and the round buttons fade out and back |
-| `mapAlone` | 6 taps on the empty map: the search bar slides up and the buttons fade, and back |
+| `mapPan` | 6 swipes over the idle map, then a pinch out and in. The map draws itself on its own thread, so a pan alone gives the app next to no frames; a zoom shows the scale bar |
 | `placeSheet` | Opens a place from its link, drags its sheet to each stop, closes it |
 | `searchOpen` | Opens search (the bar grows into the page, its tiles come in), types "kunsthaus", shows the results on the map, drags their sheet, picks a result (its row grows into the place's sheet), goes back to the results and to the map |
 | `routePlan` | Directions to a place (the route panel slides in, the route takes the sheet), each mode's tab, the sheet dragged up to the steps, Start, 10 s of guidance along a moving GPS, End |
