@@ -12,7 +12,7 @@ points of interest and the places people referenced on Pubky, and switch on extr
 - Turn the map north up with the compass, which shows while the map is turned or tilted.
 - Tap a point of interest or a Pubky place to open its [place page](places.md).
 - Long-press anywhere to drop a pin (see [Place pages](places.md#dropped-pins)).
-- Tap the empty map to see the map alone; tap again or press Back for the controls.
+- Tap the empty map to close an open place sheet.
 - Open the **Layers** panel to switch on [street view](street-level-photos.md) coverage, and tap it to walk the street.
 - Tap the credits to see every source of what the map shows in **Map data**.
 
@@ -172,30 +172,23 @@ The phone has no connection when Android has no default network, or its default 
 reach the internet (it lacks `NET_CAPABILITY_INTERNET`). A network Android has not validated (behind
 a captive portal) counts as a connection; a server that does not answer is a missing service.
 
-### When the controls fade and hide
+### When the controls show
 
 | When | What happens |
 | --- | --- |
-| You move the map with your fingers for 250 ms or longer (a pan, zoom or turn) | Layers, My location, the zoom buttons and the notices under the search bar fade out. They fade back 400 ms after the map rests. The search bar, the credits and the compass stay. A move the app makes (a search's results, My location) fades nothing |
-| You tap the map where there is no place, with nothing open on it | The search bar slides up and away, and the buttons and notices fade: the map, the credits and a priority 1 notice ("The map could not load", "No map of this area on this phone") stay. Another tap on the map or Back brings the controls back. Anything that opens over the map brings them back too |
-| A results, place, route or track sheet is under its top stop | The buttons and the credits ride on the sheet's top edge, 12 dp over it |
+| Idle map, panning or zooming | The search bar, Settings, Layers, My location, the zoom buttons (when on), the compass (while turned), the credits and the notices always show: nothing fades on a pan or hides on an empty map tap |
+| You tap the map where there is no place or street-level photo | Closes an open place sheet (outside route planning), or does nothing |
+| A results, place, route or track sheet is under its top stop | Layers, My location, the zoom buttons, the compass and the credits ride on the sheet's top edge, 12 dp over it |
 | The sheet rises over half | They fade over the 64 dp before their top would reach under the search bar, and are left out from there up; when the sheet rests in that span, they settle cleanly to hidden (under half opacity) or fully shown |
-| Route planning | The route panel takes the search bar's place; the buttons and the credits ride on the route sheet |
-| Guidance | The banner takes the search bar's place. Over the bar at the bottom: the credits at its start; at its end the voice's round button, and Re-centre over it once you moved the map. No Layers and no compass; nothing fades while you move the map |
+| Route planning | The route panel takes the search bar's place; Layers, My location, the zoom buttons, the compass and the credits ride on the route sheet |
+| Guidance | The banner takes the search bar's place. Over the bar at the bottom: the credits at its start; at its end the voice's round button, and Re-centre over it once you moved the map. No Layers and no compass |
 | Area picker | Only the picker's bar and card, and the credits under the card |
-| An assistive service is on, or Android's animations are removed | Nothing fades on a move and a tap on the map hides nothing |
 
-A faded control takes no tap from under half its opacity and TalkBack does not reach it. Fully
-faded, it is not drawn, so a touch there moves the map.
+A control riding on a rising sheet takes no tap from under half its opacity and TalkBack does not reach it. Fully faded under a full-height sheet, it is not drawn.
 
 ### Motion
 
-The controls fade with the effects springs of [Look and motion](theme.md#motion) (out quickly, in
-with `Motion.effects()`), the search bar slides with `Motion.spatial()`, and a changed icon (My
-location starting to follow) cross-fades and grows from 80 %. The Layers and Map data panels are
-sheets of one height (`ui/MapSheet.kt`): they rise from the bottom edge with the sheet spring while
-their 32 % shade fades in with them, at most 640 dp wide and centred. A drag down, a tap on the
-shade, Back or TalkBack's Close on their handle slides them out; they have no Close button.
+The search bar slides with `Motion.spatial()`, and a changed icon (My location starting to follow) cross-fades and grows from 80 %. The Layers and Map data panels are sheets of one height (`ui/MapSheet.kt`): they rise from the bottom edge with the sheet spring while their 32 % shade fades in with them, at most 640 dp wide and centred. A drag down, a tap on the shade, Back or TalkBack's Close on their handle slides them out; they have no Close button.
 
 Every move the app makes with the camera has its animation (`map/CameraMoves.kt`):
 
@@ -216,8 +209,9 @@ end state on their first frame.
 
 ## Layers
 
-The **Layers** button sits above My location wherever My location does not ride on a results,
-place or track sheet: on the map alone, or beside a wide screen's panel. It opens **Map layers**, a
+The **Layers** button sits above My location on the map, riding on a peeking or half sheet on a
+phone and beside a wide screen's panel; it leaves only under a full-height sheet, a full-screen
+page, guidance or the area picker. It opens **Map layers**, a
 sheet of one height at the bottom (a panel at most 640 wide on a wide screen), as Google Maps' Layers
 sheet:
 
@@ -434,8 +428,7 @@ missing parts, Offline maps) ends with a chevron, and the update chip with **Ins
 
 - A chip waits while one of a higher priority shows, and shows when that one leaves. "Search this
   area" is an action, so it also shows under a priority 1 chip, 8 dp under it.
-- A priority 1 chip says why the map is blank: it cannot be put away and stays in the map alone. The
-  two never meet. A build without regions keeps the older sentence without a connection: "The map
+- A priority 1 chip says why the map is blank: it cannot be put away. A build without regions keeps the older sentence without a connection: "The map
   could not load. Check your connection." with **Retry**.
 - A swipe to the side puts away a chip of priority 2 ("Download …"), 4 or 5; TalkBack has the action
   Dismiss. A download chip stays away for that region, and the update chip, until the app starts
@@ -476,8 +469,7 @@ missing parts, Offline maps) ends with a chevron, and the update chip with **Ins
   takes its new size (`Motion.spatialFast()`); a download's percent changes in place.
 - With Android's animations removed, a chip shows and leaves at once.
 - A new chip is a polite live region; a download's percent is not read out. A chip's tap says what
-  it does ("Show what is missing", "Install", "Download", "Open offline maps"). A chip that faded
-  out with the buttons is out of TalkBack's reach.
+  it does ("Show what is missing", "Install", "Download", "Open offline maps").
 
 ## Code
 
@@ -485,7 +477,7 @@ Paths are under `shared/src/commonMain/kotlin/to/pubky/maps/`.
 
 - `map/MapScreen.kt`, `map/MapRoute.kt`: the map screen and its live map.
 - `map/MapNotices.kt`: which notice shows, the chip, and the list of missing parts.
-- `map/MapChrome.kt`: which controls show when (fades, the map alone, the zoom buttons).
+- `map/MapChrome.kt`: whether the map is turned or tilted, and when the zoom buttons show.
 - `map/CameraMoves.kt`: every camera move with its animation, and following your location.
 - `map/MapData.kt`: the credits chip and the Map data panel.
 - `net/Connection.kt`: whether the phone has a connection.

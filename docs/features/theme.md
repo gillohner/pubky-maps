@@ -153,7 +153,7 @@ own. The springs have the values of Material 3's standard motion scheme, written
 internal. Spatial springs move and size things; effects springs fade and tint them.
 
 The licence list (a row unfolding), a server row lifted for a drag, the map's controls (every
-camera move, the fades and the map alone, the Layers and Map data panels: see
+camera move, the Layers and Map data panels: see
 [Map](map.md#motion)), the map's sheet ([Place pages](places.md#layout)), search
 ([Search](search.md#motion-and-talkback)) and route planning and guidance
 ([Directions](directions.md)) use them.

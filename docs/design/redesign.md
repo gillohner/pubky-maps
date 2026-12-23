@@ -6,8 +6,8 @@ This is the spec for the redesign of Pubky Maps. It is built in seven slices, on
 each, in the order of [Slices](#slices). Each slice moves the behaviour it builds into the matching
 `docs/features/*.md`; this file then keeps only what is still to build. Built so far: the tokens are
 in [Look and motion](../features/theme.md), the frame timing in
-[Frame timing in CI](../development.md#frame-timing-in-ci), the map's controls, their fades,
-the map alone, the credits chip and the camera moves in [Map](../features/map.md#controls), the
+[Frame timing in CI](../development.md#frame-timing-in-ci), the map's controls,
+the credits chip and the camera moves in [Map](../features/map.md#controls), the
 one sheet with the place page on it in [Place pages](../features/places.md#layout), the search
 page, the results and their sheet in [Search](../features/search.md#the-search-page), route
 planning and guidance in [Directions and guidance](../features/directions.md), the list pages'
@@ -37,7 +37,7 @@ and the code.
 | Screen | Tap targets today | After |
 | --- | --- | --- |
 | Idle map | 7: search bar, Settings, Layers, My location, 3 credit links. Plus 2 always-on texts, 66 characters: the search hint and the credits line | 5: search bar, Settings in the bar, Layers, My location, credits. Plus 2 texts, 36 characters |
-| Idle map while you move it | 7 | 3: search bar, Settings, credits |
+| Idle map while you move it | 7 | 5: search bar, Settings, Layers, My location, credits |
 | Place sheet at its lowest height, signed in | 10: handle, Close, 8 icon actions | 3: handle, Directions, Bookmark |
 | Directions at the sheet's lowest height | 18 in the sheet, 12 of them in the directions card (46 % of the screen, 76 % at the largest font) | 3 in the sheet (handle, Start, More), 7 in the top panel (Back, the two ends, swap, three tabs) |
 | Guidance | 7, with 4 credit links and Report a map error | 3: voice, End, credits |
@@ -61,11 +61,9 @@ The idle map is already sparse. The clutter is in the states that add to it:
 
 ## Map chrome
 
-Built: the controls on the idle map, when they fade and hide, the credits chip and **Map data**,
+Built: the controls on the idle map, when they show, the credits chip and **Map data**,
 the zoom buttons and the camera moves, and what route planning and guidance show
-([Map](../features/map.md#controls)), and since slice 7 the one notice chip, which fades with the
-buttons while you move the map, a priority 1 chip staying in the map alone
-([Map](../features/map.md#notices)).
+([Map](../features/map.md#controls)), and since slice 7 the one notice chip ([Map](../features/map.md#notices)).
 
 "Without a connection" is one state everywhere (the offline icon, the notices, the download chip):
 Android has no default network, or its default network lacks `NET_CAPABILITY_INTERNET`; a network
@@ -222,7 +220,7 @@ The springs and the camera animations are tokens in `ui/Motion.kt`
 `spatialFast()` (200 ms), `spatialSlow()` (450 ms), `effects()` (200 ms), `effectsFast()` (100 ms)
 and `sheet()` (400 ms, the one that overshoots). Spatial springs move and size things; effects
 springs fade and tint them. Each slice builds its rows of this table. Built in slice 2 (see
-[Map](../features/map.md#motion)): the buttons' fade while you move the map, the map alone, the
+[Map](../features/map.md#motion)): the
 compass (the app's own round button, so it stands in the buttons' column) and the scale bar, the
 three camera moves, My location's icon, and the Layers panel's slide. Built in slice 3 (see
 [Place pages](../features/places.md#layout)): the sheet opening and settling, a map pin becoming the
@@ -243,7 +241,7 @@ the notice chip coming in, leaving and changing.
 | A map pin becomes the place sheet | The place's pin grows from nothing to its size in 250 ms while the sheet opens. MapLibre draws the pin, so it cannot share bounds with Compose | `CircleLayer(radiusTransition = …)` |
 | Search opens | The search bar grows into the search page: spatial slow. The 8 category tiles fade and scale from 0.92, 20 ms apart | `SharedTransitionLayout` + `sharedBounds`; `Modifier.animateEnterExit` |
 | Results come in | Skeleton rows cross-fade to results: effects. Rows that move or join: spatial fast | `LazyColumn` + `Modifier.animateItem()` for both: the grey rows and the results are rows of one list, as the sheet scrolls and measures it by one list state |
-| Route panel in | The panel slides down from the top and fades in as the search bar fades out: spatial | Two `AnimatedVisibility` side by side (the panel: `slideInVertically + fadeIn`; the bar keeps its own exit, which also serves the map alone) |
+| Route panel in | The panel slides down from the top and fades in as the search bar fades out: spatial | Two `AnimatedVisibility` side by side (the panel: `slideInVertically + fadeIn`; the bar keeps its own exit) |
 | Route line draws in | Start to end in 600 ms, standard easing | `LineLayer(gradient = …)` on a source made with `GeoJsonOptions { lineMetrics = true }`, the gradient's stop driven by `Animatable` (a gradient has no transition of its own) |
 | Marker drops or scales in | Result pins fade in and settle 8 dp down into place in 200 ms; the picked result gets a ring that grows in 250 ms. A dropped pin grows in as a place's pin does | `SymbolLayer(iconOpacityTransition, iconTranslateTransition)`; `CircleLayer(radiusTransition)`. An icon's size is a layout property and has no transition, so no pin animates its icon size |
 | Notice chip in and out | In: fade and slide down 8 dp, effects. Out: effects fast. A changed text cross-fades and resizes | `AnimatedVisibility`; `AnimatedContent` with `SizeTransform` |
@@ -275,10 +273,7 @@ Android's "Remove animations" sets the animator duration scale to 0.
   ends on its first frame, the sheet's settle and the route line included.
 - maplibre-compose follows the same scale for camera animations and layer transitions: the camera
   jumps and pins show at full size.
-- Two rules are the app's own, through `reducedMotion()` in `ui/Motion.kt`, which reads
-  `MotionDurationScale` (built and used by the map's controls): controls do not fade when you move
-  the map, and a tap on the map hides nothing. A control that blinks in and out is worse than one
-  that stays.
+- Compose and maplibre-compose read the system's animator duration scale directly: every transition in the table ends on its first frame, the sheet's settle, camera moves, layer transitions and the route line included.
 
 A test runs each animated screen with the scale at 0 and checks that one frame later it shows its
 end state; the emulator test does the same for a camera move.
@@ -288,8 +283,7 @@ end state; the emulator test does the same for a camera move.
 - Every control has a label; a control with a state says it (My location: "Following", the sheet's
   handle, a download's row).
 - A new notice is a polite live region. A sheet is a pane with a title.
-- Nothing is hidden only for the eye: what fades out is removed from the semantics tree, and while
-  an assistive service is on nothing fades by itself.
+- Nothing is hidden only for the eye: what fades out (a dialog's scrim, the map under end search on a wide screen, or controls as a sheet rises past half height) is removed from the semantics tree.
 - The zoom buttons show, since TalkBack takes the map's gestures.
 
 ## Notices
@@ -424,7 +418,7 @@ frame timing harness with today's baseline ([Measuring](#measuring)).
 ### 2. Map chrome
 
 Built ([Map](../features/map.md#controls)): Settings in the 56 dp search bar, the 48 dp round
-buttons on one axis, the credits chip and **Map data**, the fades and the map alone, the compass and
+buttons on one axis, the credits chip and **Map data**, the compass and
 scale bar, the zoom buttons with Settings → Map → **Zoom buttons**, the three camera moves and My
 location following you, the offline icon without a connection, and the Layers panel's slide. The
 idle map has 5 tap targets and 2 texts of 36 characters (`MapChromeTest`). Two details changed while
@@ -540,7 +534,7 @@ they are gated.
 - **A slice's part.** A slice that animates a path keeps it within the gate, extends the path in
   `FrameTimingBenchmark` when it adds a state to it; the gate's baseline is recorded again on main
   after a slice that changed a path, and the table here when a slice brings a path under 32 ms.
-  Slice 2 adds `mapAlone`.
+  The table in [Measuring](#measuring) holds the pre-redesign measurements.
 - **What it does not see.** MapLibre renders the map on its own thread, so the time to draw a
   camera move, the route line and the pins is not in these numbers. Their check is the emulator
   tests' screenshots at the start and the end of each move.
@@ -551,7 +545,6 @@ Baseline on CI's emulator (API 35, software GPU), three runs of one commit befor
 | Benchmark | Path | Slice | Baseline P50 / P90 / P99 | Spread P90 / P99 |
 | --- | --- | --- | --- | --- |
 | `mapPan` | 6 swipes over the idle map, a pinch out and in | 2 | 99.8 / 157.2 / 198.1 | 13.5 / 24.8 |
-| `mapAlone` | 6 taps on the empty map | 2 | new in slice 2: no path before it (a tap on the empty map did nothing) | |
 | `placeSheet` | Open a place at half; drag to lowest, half, full, half, lowest; drag down to close | 3 | 77.2 / 125.6 / 347.3 | 20.2 / 38.7 |
 | `searchOpen` | Tap search, type "kunsthaus", wait for results, drag the sheet, Back (since slice 4 also: pick a result and go back to the results) | 4 | 108.9 / 167.3 / 439.8 | 23.0 / 208.2 |
 | `routePlan` | Directions on a place, each mode, the steps, Start, 10 s of a replayed drive, End | 5 | 97.9 / 171.9 / 462.3 | 18.4 / 163.8 |
