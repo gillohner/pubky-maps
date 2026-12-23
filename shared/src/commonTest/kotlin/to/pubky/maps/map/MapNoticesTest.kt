@@ -127,6 +127,7 @@ class MapNoticesTest {
                 ServicePart.Bitcoin,
                 ServicePart.Wheelchair,
                 ServicePart.Vegan,
+                ServicePart.Foraging,
             ),
             partsOnTheChip(all),
         )
@@ -139,6 +140,7 @@ class MapNoticesTest {
                 ServicePart.Bitcoin,
                 ServicePart.Wheelchair,
                 ServicePart.Vegan,
+                ServicePart.Foraging,
             ),
             partsOnTheChip(all, resultsSayPubkyPlaces = true),
         )

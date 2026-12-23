@@ -59,6 +59,7 @@ For every file, see [Architecture](../architecture.md#data-on-the-phone).
 | OpenStreetMap API | The notes you send (public, anonymous) |
 | Panoramax | The point of each place opened; with the layer on, the tiles the map shows |
 | BTC Map (Bitcoin layer on) | That the layer is on, when the map shows it online and the list on the phone is a day old (again after a failed try); nothing about where you are or look (the whole list comes to the phone) |
+| Open-Meteo (Foraging layer on) | Online from zoom 10 (off in Offline mode), the 0.1° grid cell centres (~11 km) in view, never your exact point or view |
 | Experimental Nexus (typed posts on) | The places you open |
 | The homeservers of people you follow, and of any author the Experimental Nexus lists for a place you open (typed posts on); the Pkarr relays that find them | That this phone reads their typed posts, so which places you open |
 

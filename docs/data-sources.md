@@ -27,6 +27,9 @@ The app uses only public sources that need no key. Each one is credited where it
   [Waymarked Trails](https://waymarkedtrails.org) (OpenStreetMap data).
 - Pubky data: Pinakes (place cards with their own credits) and Nexus (Tags, Posts, counts).
 - Place introductions: [Wikipedia](https://www.wikipedia.org) (CC BY-SA 4.0), fetched in the phone's language when a place page opens and credited in the **About** section.
+- Foraging forecast: [Open-Meteo](https://open-meteo.com/en/terms) (CC BY 4.0), 14-day rain and
+  temperature per 0.1° grid cell while the Foraging layer is on, credited in Map data and on the
+  forecast sheet.
 - Icons: [Material icons](https://github.com/google/material-design-icons) (Apache-2.0).
 
 ## Where credits show

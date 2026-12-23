@@ -138,6 +138,14 @@ internal fun MapLayersPanel(
                 modifier = Modifier.padding(horizontal = Space.xl, vertical = Space.sm).semantics { liveRegion = LiveRegionMode.Polite },
             )
         }
+        if (MapDetail.Foraging in ui.choice.shownDetails) {
+            Text(
+                FORAGING_LAYER_NOTE,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = Space.xl, vertical = Space.sm),
+            )
+        }
         if (ui.unreachable.isNotEmpty()) UnreachableLine(ui.unreachable, ui.onRetry)
         Spacer(Modifier.height(Space.lg))
     }
@@ -160,6 +168,9 @@ internal fun cantReachLine(names: List<String>): String {
 
 /** Why the map shows no Bitcoin places while the layer is on: see [MapLayersUi.bitcoinNeedsList]. */
 internal const val BITCOIN_NEEDS_LIST_LINE = "The Bitcoin layer needs a connection once to get its places."
+
+/** Shown in the Layers panel while the Foraging layer is active. */
+const val FORAGING_LAYER_NOTE = "Foraging: weather and season forecast, not a guarantee. Check local picking rules."
 
 @Composable
 private fun SectionTitle(text: String) {
@@ -371,6 +382,7 @@ internal val MapDetail.look: DetailLook
             MapDetail.Outdoor -> DetailLook(AppIcons.WaterDrop, MapColors.OutdoorLayer)
             MapDetail.Wheelchair -> DetailLook(AppIcons.Accessible, MapColors.WheelchairLayer)
             MapDetail.Vegan -> DetailLook(AppIcons.Eco, MapColors.VeganLayer)
+            MapDetail.Foraging -> DetailLook(AppIcons.Forest, MapColors.ForagingLayer)
         }
 
 /**

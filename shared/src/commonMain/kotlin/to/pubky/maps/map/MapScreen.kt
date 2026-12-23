@@ -252,6 +252,10 @@ fun MapScreen(
     onTryAgain: () -> Unit = {},
     /** The parts Try again asked that have not answered yet ([to.pubky.maps.status.ServiceHealth.retrying]). */
     retrying: Set<ServicePart> = emptySet(),
+    /** Selected foraging grid cell forecast, opened when tapping a foraging badge on the map. */
+    foragingCell: to.pubky.maps.place.ForagingForecast? = null,
+    foragingCredits: List<AttributionLink> = emptyList(),
+    onCloseForagingCell: () -> Unit = {},
     map: @Composable () -> Unit,
 ) {
     // Kept on rotation, as Google Maps keeps its Layers sheet open; closed when guidance, the area
@@ -400,7 +404,17 @@ fun MapScreen(
             )
         // Under an open Map data panel nothing else is in TalkBack's reach, as under a modal sheet.
         // The list of missing parts covers guidance too: nothing under it is in TalkBack's reach.
-        Box(Modifier.fillMaxSize().then(if (mapDataOpen || missingOpen) Modifier.clearAndSetSemantics {} else Modifier)) {
+        Box(
+            Modifier.fillMaxSize().then(
+                if (mapDataOpen || missingOpen ||
+                    foragingCell != null
+                ) {
+                    Modifier.clearAndSetSemantics {}
+                } else {
+                    Modifier
+                },
+            ),
+        ) {
             if (areaPicker != null) {
                 AreaPickerOverlay(areaPicker, attribution, onOpenMapData = openMapData)
             } else {
@@ -478,7 +492,7 @@ fun MapScreen(
                                     .fillMaxSize()
                                     // Under a full-screen search page or open modal panel the controls are out of TalkBack's reach.
                                     .then(
-                                        if (mapDataOpen || missingOpen || pageOverMap) {
+                                        if (mapDataOpen || missingOpen || foragingCell != null || pageOverMap) {
                                             Modifier.clearAndSetSemantics {}
                                         } else {
                                             Modifier
@@ -668,7 +682,7 @@ fun MapScreen(
                                             snackbarHostState = snackbarHostState,
                                             creditsStart = if (pagePanel || searchPanel) panelWidth + MapControlMargin else 0.dp,
                                             // The open layers panel shows them over itself, where they are seen and TalkBack reaches them.
-                                            snackbars = !layersShown && !mapDataOpen && !missingOpen,
+                                            snackbars = !layersShown && !mapDataOpen && !missingOpen && foragingCell == null,
                                         )
                                     }
                                 }
@@ -714,7 +728,7 @@ fun MapScreen(
                                                             topSpace = underSafeTop + SearchBarHeight + Space.sm,
                                                             bottomInset = insets.calculateBottomPadding(),
                                                             sheetModifier = if (staying) reportsSheetTop else Modifier,
-                                                            above = { riding(!mapDataOpen) },
+                                                            above = { riding(!mapDataOpen && foragingCell == null) },
                                                             ride = ride,
                                                         ),
                                                 ) { list, onFirstRowEnd ->
@@ -833,7 +847,7 @@ fun MapScreen(
             }
         }
         // Guidance and the place sheet keep their own snackbar host in sight: one host at a time.
-        val ownHost = guidance != null || (page != null && !wide && areaPicker == null)
+        val ownHost = (guidance != null || (page != null && !wide && areaPicker == null)) && foragingCell == null
         if (missingOpen) SystemBack { missingOpen = false }
         MissingServicesPanel(
             visible = missingOpen,
@@ -848,6 +862,13 @@ fun MapScreen(
             visible = mapDataOpen,
             ui = dataUi,
             onClose = { mapDataOpen = false },
+            snackbars = { if (!ownHost) PanelSnackbars(snackbarHostState) },
+        )
+        if (foragingCell != null) SystemBack { onCloseForagingCell() }
+        ForagingForecastPanel(
+            forecast = foragingCell,
+            onClose = onCloseForagingCell,
+            credits = foragingCredits,
             snackbars = { if (!ownHost) PanelSnackbars(snackbarHostState) },
         )
     }

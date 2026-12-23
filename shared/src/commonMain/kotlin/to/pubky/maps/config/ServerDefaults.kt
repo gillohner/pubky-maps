@@ -37,6 +37,7 @@ object ServerDefaults {
     private val openRailwayMap = AttributionLink("OpenRailwayMap", "https://www.openrailwaymap.org")
     private val waymarkedTrails = AttributionLink("Waymarked Trails", "https://waymarkedtrails.org")
     private val btcMap = AttributionLink("BTC Map", "https://btcmap.org")
+    private val openMeteo = AttributionLink("Open-Meteo (CC BY 4.0)", "https://open-meteo.com/en/terms")
 
     /** Where users report a wrong road or a missing path in OpenStreetMap. */
     val fixTheMap = AttributionLink("Report a map error", "https://www.openstreetmap.org/fixthemap")
@@ -175,6 +176,10 @@ object ServerDefaults {
                 // changed since, when a day old: never for an area, so it never learns where the
                 // user looks. No other server serves the same API; the list lets a user add a mirror.
                 Service.BtcMap to listOf(ServerEntry("BTC Map", "https://api.btcmap.org", listOf(btcMap, openStreetMap))),
+                // The Foraging layer: Open-Meteo's keyless forecast API (CC BY 4.0). Asked per 0.1°
+                // grid cell centroid (~11 km) for the past 14 days of rain and temperature, never the
+                // exact view or user point.
+                Service.OpenMeteo to listOf(ServerEntry("Open-Meteo", "https://api.open-meteo.com", listOf(openMeteo))),
                 // Departures from public transport stops: Opendata.ch's Transport API, keyless, the Swiss
                 // national timetable and its real-time data (opentransportdata.swiss, credited under the
                 // departures). No fixed limit per client; it asks apps to cache and not to ask the same every

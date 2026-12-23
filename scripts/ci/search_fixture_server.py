@@ -31,6 +31,7 @@ with open(f"{fixtures}/queries.json", encoding="utf-8") as f:
 
 EMPTY = {"/api": {"type": "FeatureCollection", "features": []}, "/v1/search": {"items": [], "cursor": None, "reach_truncated": False}}
 FILES = {"/api": "photon", "/v1/search": "pinakes"}
+OPEN_METEO_FIXTURE = "../place/open-meteo-zurich.json"
 WHEELCHAIR_CELL = "[bbox:47.359375,8.531250,47.375000,8.546875]"
 NO_MAP_WHEELCHAIR = "probe\t1\t\t\t0\t\t\nend\t2\t\t\t\t\t\n"
 NO_MAP_VEGAN = "probe\t1\t\t\t0\t\nend\t2\t\t\t\t\n"
@@ -46,6 +47,18 @@ class Handler(BaseHTTPRequestHandler):
             bbox = parse_qs(url.query).get("bbox", [None])[0]
             line = {"path": url.path, "q": q, "uri": uri, "bbox": bbox, "ua": self.headers.get("User-Agent", "")}
             log.write(json.dumps(line) + "\n")
+        if url.path == "/v1/forecast":
+            lats = parse_qs(url.query).get("latitude", [""])[0].split(",")
+            with open(f"{fixtures}/{OPEN_METEO_FIXTURE}", "rb") as f:
+                one = json.loads(f.read().decode("utf-8"))
+            payload = one if len(lats) <= 1 else [one for _ in lats]
+            body = json.dumps(payload).encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+            return
         if url.path not in FILES:
             self.send_error(404)
             return

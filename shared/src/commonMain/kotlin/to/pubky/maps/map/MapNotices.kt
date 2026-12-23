@@ -237,6 +237,7 @@ private val ChipParts =
         ServicePart.Bitcoin,
         ServicePart.Wheelchair,
         ServicePart.Vegan,
+        ServicePart.Foraging,
     )
 
 /** The chip's text for [parts]: one part's own, else one line for all (a tap lists them). */

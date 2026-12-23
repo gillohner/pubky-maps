@@ -39,6 +39,7 @@ class AppIconsTest {
             AppIcons.Close,
             AppIcons.Share,
             AppIcons.Bookmark,
+            AppIcons.Forest,
         )
 
     @Test
