@@ -26,6 +26,7 @@ import androidx.navigation.toRoute
 import coil3.ImageLoader
 import coil3.compose.setSingletonImageLoaderFactory
 import coil3.network.ktor3.KtorNetworkFetcherFactory
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.first
@@ -377,6 +378,8 @@ private fun AppNavigation(
     tracks: AppTracks?,
 ) {
     val update: ((AppSettings) -> AppSettings) -> Unit = remember(settingsRepository) { { settingsRepository.update(it) } }
+    // Outlives SettingsDestination so an in-flight reset finishes its post-write update even if the user leaves.
+    val appScope = rememberCoroutineScope()
     val navController = rememberNavController()
     val back: () -> Unit = {
         // Only from a page that is fully shown: a second quick tap would also leave the page below.
@@ -609,6 +612,7 @@ private fun AppNavigation(
                     ?.entries
                     ?.collectAsStateWithLifecycle()
                     ?.value
+            val stored by settingsRepository.storedState.collectAsStateWithLifecycle()
             SettingsScreen(
                 appInfo = appInfo,
                 settings = settings,
@@ -651,7 +655,16 @@ private fun AppNavigation(
                 onOpenNotesWaiting = { navController.open(NotesWaitingDestination) },
                 onOpenExperimental = { navController.open(ExperimentalDestination) },
                 onZoomButtonsChange = { on -> update { it.copy(zoomButtons = on) } },
-                onUpdateSettings = update,
+                onUpdateSettings = { transform, afterStored ->
+                    val result = CompletableDeferred<Boolean>()
+                    appScope.launch {
+                        val saved = settingsRepository.tryUpdate(transform)
+                        if (saved) afterStored()
+                        result.complete(saved)
+                    }
+                    result.await()
+                },
+                settingsStored = stored != null,
             )
         }
         composable<ExperimentalDestination> {

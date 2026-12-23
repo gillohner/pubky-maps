@@ -213,18 +213,20 @@ file is read at start-up is in the phone's theme.
 
 The last row of Settings, **Reset settings**, puts every setting back to its default, as on a new
 phone. Its line says how many settings you changed ("3 settings changed"); when every setting is at
-its default it says so and takes no tap.
+its default, or while the settings file could not be read from the phone, it says so and takes no
+tap.
 
 A tap asks first. The dialog lists what goes back, and only what is not at its default: Theme, Zoom buttons, the map's type and layers, Offline mode, Download on Wi-Fi only,
 Keep new regions on the SD card, Open in other apps, What is stored online (naming where each kind
 goes, "Bookmarks to Homeserver, private"), Voice guidance, the server lists you changed ("2 server
 lists"), Typed posts (experimental) and Check for updates automatically (About's Check automatically). It also says what stays:
 your sign-in, Bookmarks, Collections, Tags and Posts, downloaded maps, recent searches and what waits
-to be sent. **Reset** resets, **Cancel** changes nothing.
+to be sent. **Reset** resets, **Cancel** changes nothing. If saving the reset fails, nothing changes
+(Check automatically included) and the app says so without offering Undo.
 
 After a reset, "Settings reset" shows at the bottom for 10 s with **Undo**, which puts back the
-settings you had. Leaving Settings or changing a setting ends the offer, so Undo never takes back a
-change made after the reset.
+settings you had. Leaving Settings or changing a setting (including Check automatically) ends the
+offer, so Undo never takes back a change made after the reset.
 
 A kind of data whose place you had chosen on What is stored online keeps today's default as your
 choice, so a later version's default cannot change where it goes. A kind the app does not make yet

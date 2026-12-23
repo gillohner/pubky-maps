@@ -13,7 +13,11 @@ import kotlinx.coroutines.test.currentTime
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.JsonObject
+import okio.FileHandle
 import okio.FileSystem
+import okio.ForwardingFileSystem
+import okio.IOException
+import okio.Path
 import okio.Path.Companion.toPath
 import okio.fakefilesystem.FakeFileSystem
 import to.pubky.maps.map.StyleFallback
@@ -21,6 +25,8 @@ import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class SettingsRepositoryTest {
@@ -185,6 +191,7 @@ class SettingsRepositoryTest {
                 backgroundScope.launch { repository.stored.serverUrls(Service.Pinakes).toList(stored) }
                 // The app goes on with the built-in lists while the file cannot be opened...
                 assertEquals(AppSettings.afterLostFile(), repository.loaded())
+                assertNull(repository.storedState.value)
                 runCurrent()
                 assertEquals(listOf(builtIn), used)
                 // ...but they are not what the user stored: nothing is read yet.
@@ -192,6 +199,8 @@ class SettingsRepositoryTest {
 
                 files.opens = true
                 assertEquals(ownList, repository.stored.loadedServers(Service.Pinakes))
+                val state = assertNotNull(repository.storedState.value)
+                assertEquals(ownList, state.servers[Service.Pinakes].map { it.url })
                 runCurrent()
                 assertEquals(listOf(builtIn, ownList), used)
                 // The user's own list is the first one stored: no change of theirs to answer.
@@ -243,6 +252,36 @@ class SettingsRepositoryTest {
             withRepository(files = UnopenableFiles(fileSystem)) { repository ->
                 assertEquals(AppSettings.afterLostFile(), repository.settingsForTheRun())
                 assertEquals(RUN_SETTINGS_WAIT.inWholeMilliseconds, currentTime)
+            }
+        }
+
+    @Test
+    fun tryUpdateReportsWhetherTheSettingsWereStored() =
+        runTest {
+            withRepository { repository ->
+                assertTrue(repository.tryUpdate { it.copy(theme = ThemeChoice.Dark) })
+            }
+            val readOnly =
+                object : ForwardingFileSystem(fileSystem) {
+                    var writable = false
+
+                    override fun openReadWrite(
+                        file: Path,
+                        mustCreate: Boolean,
+                        mustExist: Boolean,
+                    ): FileHandle {
+                        if (!writable) throw IOException("disk full")
+                        return super.openReadWrite(file, mustCreate, mustExist)
+                    }
+                }
+            withRepository(files = readOnly) { repository ->
+                assertEquals(ThemeChoice.Dark, repository.loaded().theme)
+                assertFalse(repository.tryUpdate { it.copy(theme = ThemeChoice.Light) })
+                assertEquals(ThemeChoice.Dark, repository.loaded().theme)
+
+                readOnly.writable = true
+                assertTrue(repository.tryUpdate { it.copy(theme = ThemeChoice.Light) })
+                assertEquals(ThemeChoice.Light, repository.loaded().theme)
             }
         }
 }
