@@ -163,4 +163,62 @@ class PinakesTest {
         assertEquals(200_000, Fixtures.zurich.copy(halfDiagonalMeters = 5_000_000.0).pinakesRadiusMeters)
         assertTrue(Fixtures.zurich.proximityScaleMeters == 3333.0)
     }
+
+    @Test
+    fun parsesValidTagFacetsSortedByCountAndMergesAcrossLists() {
+        val json =
+            """
+            {"items":[],
+             "facets":{"tags":[
+               {"label":" Brunch ","count":1},
+               {"label":"Café","count":3},
+               {"label":"empty","count":0},
+               {"label":":,","count":4},
+               {"label":"bad#tag","count":4},
+               {"label":"art","count":1}
+             ]}}
+            """.trimIndent()
+        val parsed = parsePinakesAnswer(json)
+        assertEquals(
+            listOf(
+                PinakesTagFacet("cafe", 3),
+                PinakesTagFacet("art", 1),
+                PinakesTagFacet("brunch", 1),
+            ),
+            parsed.tagFacets,
+        )
+        val merged =
+            mergeTagFacets(
+                listOf(
+                    listOf(PinakesTagFacet("coffee", 2), PinakesTagFacet("cake", 1)),
+                    listOf(PinakesTagFacet("coffee", 5), PinakesTagFacet("brunch", 2)),
+                ),
+            )
+        assertEquals(
+            listOf(
+                PinakesTagFacet("coffee", 5),
+                PinakesTagFacet("brunch", 2),
+                PinakesTagFacet("cake", 1),
+            ),
+            merged,
+        )
+    }
+
+    @Test
+    fun searchAndEventsUrlsIncludeFacetAndOptionalEventQuery() {
+        val url = pinakesSearchUrl("https://pinakes.example.org", "zurich", Fixtures.zurich, viewer = null, facet = "tags")
+        assertTrue("&facet=tags&" in url, url)
+        val eventsUrl =
+            pinakesEventsUrl(
+                "https://pinakes.example.org",
+                Fixtures.zurich,
+                tags = listOf("coffee"),
+                query = "zurich",
+                facet = "tags",
+            )
+        assertTrue(
+            "q=zurich" in eventsUrl && "type=Event" in eventsUrl && "tags=coffee" in eventsUrl && "facet=tags" in eventsUrl,
+            eventsUrl,
+        )
+    }
 }

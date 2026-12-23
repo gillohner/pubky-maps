@@ -48,11 +48,13 @@ import to.pubky.maps.place.PlaceRef
 import to.pubky.maps.place.PlaceSource
 import to.pubky.maps.search.EventTime
 import to.pubky.maps.search.PinakesPlace
+import to.pubky.maps.search.PinakesTagFacet
 import to.pubky.maps.search.PlaceKind
 import to.pubky.maps.search.Prominence
 import to.pubky.maps.search.RecentSearch
 import to.pubky.maps.search.SearchActions
 import to.pubky.maps.search.SearchArea
+import to.pubky.maps.search.SearchFilters
 import to.pubky.maps.search.SearchMode
 import to.pubky.maps.search.SearchRanking
 import to.pubky.maps.search.SearchResult
@@ -812,6 +814,7 @@ class SearchScreenshotTest {
                 results = SearchRanking.rank("#coffee", area, emptyList(), cards),
                 pinakes = SourceState.Answered,
                 resultsViewKnown = true,
+                tagFacets = listOf(PinakesTagFacet("coffee", 3), PinakesTagFacet("brunch", 1), PinakesTagFacet("cake", 1)),
             )
         }
 
@@ -832,6 +835,33 @@ class SearchScreenshotTest {
 
     @Test
     fun tagSearchLargeFontPhoneLight() = capture("search-tag", Device.Phone, dark = false, largeFont = true) { TagSearch() }
+
+    /** "cafes" filtered by the picked `#coffee` tag chip, with `#brunch` and `#cake` offered next to it. */
+    private val filterChips: SearchState
+        get() =
+            tagSearch.copy(
+                query = "cafes",
+                resultsQuery = "cafes",
+                results = tagSearch.results.take(2),
+                filters = SearchFilters(tags = listOf("coffee")),
+                tagFacets = listOf(PinakesTagFacet("coffee", 2), PinakesTagFacet("brunch", 1), PinakesTagFacet("cake", 1)),
+            )
+
+    @Test
+    fun filterChipsPhoneLight() = capture("search-filter-chips", Device.Phone, dark = false) { Map(filterChips, now = tuesdayEvening) }
+
+    @Test
+    fun filterChipsPhoneDark() = capture("search-filter-chips", Device.Phone, dark = true) { Map(filterChips, now = tuesdayEvening) }
+
+    @Test
+    fun filterChipsTabletLight() = capture("search-filter-chips", Device.Tablet, dark = false) { Map(filterChips, now = tuesdayEvening) }
+
+    @Test
+    fun filterChipsTabletDark() = capture("search-filter-chips", Device.Tablet, dark = true) { Map(filterChips, now = tuesdayEvening) }
+
+    @Test
+    fun filterChipsLargeFontPhoneLight() =
+        capture("search-filter-chips", Device.Phone, dark = false, largeFont = true) { Map(filterChips, now = tuesdayEvening) }
 
     /** The user stands in the middle of the old town's view. */
     private val oldTown = GeoPoint(47.3725, 8.544)

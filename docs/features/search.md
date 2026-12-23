@@ -13,7 +13,8 @@ referenced on Pubky). Without a connection, and in Offline mode, it answers from
 - Tap **Events** on the search page, or type "events", to see what is on around the map, soonest
   first ([Events](#events)).
 - Search by Pubky tag (`#coffee`, `#coffee #cake`, `schober #coffee`, `events #meetup`).
-- Narrow the list to **This area** or widen it to **Everywhere**.
+- Narrow the list to **This area**, **Places**, **Events** or a `#tag`, or widen it to
+  **Everywhere**.
 - Move the map and tap **Search this area** to search the new view.
 - Type coordinates, a `geo:` URI or a plus code to open a pin without any request. Paste a plus code
   with its town (`9G8F+6X Zürich` or `Zürich 9G8F+6X`) to open it near that town.
@@ -149,15 +150,25 @@ With Android's "Remove animations" each of these shows its end state at once. Ta
 the search page ("Search") and the results ("Search results") as panes; the sheet's handle says
 "Collapsed", "Half open" or "Open" and has the actions Expand and Collapse.
 
-### This area and Everywhere
+### This area, Everywhere and filter chips
 
-The chips over the list narrow it to **This area** (only what is in view) or widen it to
-**Everywhere** (the best matches wherever they are, as one list).
+The chips in a horizontal row over the list narrow it to **This area** (only what is in view),
+widen it to **Everywhere** (the best matches wherever they are, as one list), or filter it by type
+(**Places**, **Events**) and Pubky tags (`#coffee`, `#brunch`).
 
-- A chip does not ask again and does not move the map.
-- The pick holds until search closes.
-- A search for a kind of place lists **This area** without a tap (see
+- **This area** and **Everywhere** do not ask again and do not move the map. The pick holds until
+  search closes. A search for a kind of place lists **This area** without a tap (see
   [A kind of place](#a-kind-of-place)).
+- **Places** and **Events** show when the list holds both places and upcoming events (such as a
+  `#tag` search) or while one of them is picked; **Places** filters to places (`type=Place`) and
+  **Events** asks Pinakes alone for upcoming events (`type=Event&from=now-1d&sort=start`).
+- Tag chips come from Pinakes' tag counts (`facet=tags`) for the current results, up to five
+  suggestions besides any picked chips (and up to three tags in all, typed `#tag`s included).
+  Tapping a tag chip or **Events** re-asks Pinakes alone (`tags=`, `type=`), and **Places**
+  re-asks with `type=Place` (Pinakes alone when `#tag` is in the bar), without moving the map;
+  chips stay across **Search this area** and reset when you change the text or close search. While
+  a tag or **Events** filter chip is picked, category searches do not add untagged map badges to
+  the list.
 
 ### Search this area
 

@@ -86,10 +86,16 @@ class HttpPlaceSearchTest {
             val pinakes = s.pinakes("kunsthaus", Fixtures.zurich, viewer = null)
             assertEquals("Kunsthaus", (photon as SourceAnswer.Answered).value.first().title)
             assertEquals("https://photon.test", photon.server)
-            assertEquals("Kunsthaus", (pinakes as SourceAnswer.Answered).value.first().name)
+            assertEquals(
+                "Kunsthaus",
+                (pinakes as SourceAnswer.Answered)
+                    .value.items
+                    .first()
+                    .name,
+            )
             assertEquals(listOf<String?>("PubkyMaps/1.2.3", "PubkyMaps/1.2.3"), userAgents)
             assertTrue(requests[0].startsWith("https://photon.test/api?q=kunsthaus&lat=47.3769&lon=8.5417&zoom=13&limit=10&lang=de"))
-            assertTrue(requests[1].startsWith("https://pinakes.test/v1/search?q=kunsthaus&type=Place"))
+            assertTrue(requests[1].startsWith("https://pinakes.test/v1/search?q=kunsthaus&type=Place&facet=tags"))
         }
 
     @Test
@@ -199,7 +205,7 @@ class HttpPlaceSearchTest {
             // Recorded: q=cafes found no place near Zürich, category=amenity/cafe these two.
             val s = categoryPinakes(mapOf("amenity/cafe" to Fixtures.read("cafes.pinakes.json")))
             val answer = s.pinakes("Cafés", Fixtures.zurich, viewer = null)
-            assertEquals(listOf("Conditorei schober", "Henrici"), (answer as SourceAnswer.Answered).value.map { it.name })
+            assertEquals(listOf("Conditorei schober", "Henrici"), (answer as SourceAnswer.Answered).value.items.map { it.name })
             val asked = Url(requests.single()).parameters
             assertEquals("amenity/cafe", asked["category"])
             assertNull(asked["q"])
@@ -224,7 +230,7 @@ class HttpPlaceSearchTest {
                     ),
                 )
             val answer = s.pinakes("bars", Fixtures.oldTownArea, viewer = null, within = Fixtures.oldTown)
-            val names = (answer as SourceAnswer.Answered).value.map { it.name }
+            val names = (answer as SourceAnswer.Answered).value.items.map { it.name }
             assertTrue("Kunsthaus" in names && "Conditorei schober" in names, names.toString())
             assertEquals(setOf("amenity/bar", "amenity/pub"), requests.map { Url(it).parameters["category"] }.toSet())
             assertTrue(requests.all { "bbox=" in it && "q=" !in it }, requests.toString())
@@ -241,7 +247,7 @@ class HttpPlaceSearchTest {
                 )
             val answer = s.pinakes("bars", Fixtures.zurich, viewer = null)
             assertEquals("https://spare.test", (answer as SourceAnswer.Answered).server)
-            assertEquals(listOf("Kunsthaus"), answer.value.map { it.name })
+            assertEquals(listOf("Kunsthaus"), answer.value.items.map { it.name })
         }
 
     @Test
@@ -320,7 +326,7 @@ class HttpPlaceSearchTest {
                     behaviour = { host -> if (host == "down.example") "500" else "ok" },
                 )
             val answer = search.pinakes(" Events ", Fixtures.zurich, viewer = "pk:viewer")
-            assertIs<SourceAnswer.Answered<List<PinakesPlace>>>(answer)
+            assertIs<SourceAnswer.Answered<PinakesAnswer>>(answer)
             assertEquals("https://pinakes.example", answer.server, "a failing server hands over to the next")
             assertEquals(
                 listOf(
@@ -330,7 +336,7 @@ class HttpPlaceSearchTest {
                     "Bitcoin Meetup Zürich",
                     "Bitcoin Meetup Zürich",
                 ),
-                answer.value.map { it.name },
+                answer.value.items.map { it.name },
             )
             val asked = Url(requests.last())
             assertEquals("Event", asked.parameters["type"])
@@ -348,7 +354,8 @@ class HttpPlaceSearchTest {
                   {"uri":"https://www.openstreetmap.org/node/270803095","type":"CafeOrCoffeeShop","type_path":["Thing","Place","CafeOrCoffeeShop"],"name":"Conditorei schober","point":{"lat":47.37087,"lon":8.54182},"collections":3},
                   {"uri":"https://events.example/past","type":"Event","type_path":["Thing","Event"],"name":"Past Cupping","point":{"lat":47.371,"lon":8.542},"start":"2026-11-10T18:00:00Z","end":"2026-11-10T20:00:00Z"},
                   {"uri":"https://events.example/future","type":"Event","type_path":["Thing","Event"],"name":"Future Cupping","point":{"lat":47.371,"lon":8.542},"start":"2026-12-20T18:00:00Z"}
-                ]}
+                ],
+                "facets":{"tags":[{"label":"coffee","count":2},{"label":"brunch","count":1}]}}
                 """.trimIndent()
             val engine =
                 MockEngine { request ->
@@ -365,10 +372,12 @@ class HttpPlaceSearchTest {
                 )
 
             val single = s.pinakes("#coffee", Fixtures.zurich, viewer = "pk:viewer") as SourceAnswer.Answered
-            assertEquals(listOf("Conditorei schober", "Future Cupping"), single.value.map { it.name })
+            assertEquals(listOf("Conditorei schober", "Future Cupping"), single.value.items.map { it.name })
+            assertEquals(listOf(PinakesTagFacet("coffee", 2), PinakesTagFacet("brunch", 1)), single.value.tagFacets)
             val u1 = Url(requests.last())
             assertEquals("coffee", u1.parameters["tags"])
             assertEquals("Place,Event", u1.parameters["type"])
+            assertEquals("tags", u1.parameters["facet"])
             assertEquals("30", u1.parameters["limit"])
             assertNull(u1.parameters["q"])
             assertNull(u1.parameters["match"])
@@ -392,7 +401,61 @@ class HttpPlaceSearchTest {
             assertEquals("Event", u4.parameters["type"])
             assertEquals("now-1d", u4.parameters["from"])
             assertEquals("start", u4.parameters["sort"])
+            assertEquals("tags", u4.parameters["facet"])
             assertNull(u4.parameters["viewer"])
-            assertEquals(listOf("Future Cupping"), eventsOnly.value.map { it.name })
+            assertEquals(listOf("Future Cupping"), eventsOnly.value.items.map { it.name })
+        }
+
+    @Test
+    fun filterChipsPassTagsAndTypeFiltersToPinakesAndMergeCategoryFacets() =
+        runTest {
+            val s = search(emptyList(), listOf("https://pinakes.example"), TestClock(Instant.parse("2026-11-11T18:30:00Z")))
+            s.pinakes(
+                "#coffee",
+                Fixtures.zurich,
+                viewer = "pk:viewer",
+                filters = SearchFilters(type = SearchTypeFilter.Places, tags = listOf("brunch")),
+            )
+            val placesFiltered = Url(requests.last()).parameters
+            assertEquals("coffee,brunch", placesFiltered["tags"])
+            assertEquals("all", placesFiltered["match"])
+            assertEquals("Place", placesFiltered["type"])
+            assertEquals("tags", placesFiltered["facet"])
+
+            s.pinakes(
+                "zurich",
+                Fixtures.zurich,
+                viewer = "pk:viewer",
+                filters = SearchFilters(type = SearchTypeFilter.Events, tags = listOf("meetup")),
+            )
+            val eventsFiltered = Url(requests.last()).parameters
+            assertEquals("zurich", eventsFiltered["q"])
+            assertEquals("meetup", eventsFiltered["tags"])
+            assertEquals("Event", eventsFiltered["type"])
+            assertEquals("now-1d", eventsFiltered["from"])
+            assertEquals("start", eventsFiltered["sort"])
+            assertEquals("tags", eventsFiltered["facet"])
+            assertNull(eventsFiltered["viewer"])
+
+            val cats =
+                categoryPinakes(
+                    mapOf(
+                        "amenity/bar" to """{"items":[],"facets":{"tags":[{"label":"drinks","count":2},{"label":"live","count":1}]}}""",
+                        "amenity/pub" to """{"items":[],"facets":{"tags":[{"label":"drinks","count":4},{"label":"patio","count":3}]}}""",
+                    ),
+                )
+            requests.clear()
+            val catAnswer =
+                cats.pinakes(
+                    "bars",
+                    Fixtures.zurich,
+                    viewer = null,
+                    filters = SearchFilters(tags = listOf("patio")),
+                ) as SourceAnswer.Answered
+            assertEquals(
+                listOf(PinakesTagFacet("drinks", 4), PinakesTagFacet("patio", 3), PinakesTagFacet("live", 1)),
+                catAnswer.value.tagFacets,
+            )
+            assertTrue(requests.all { Url(it).parameters["tags"] == "patio" && Url(it).parameters["facet"] == "tags" })
         }
 }

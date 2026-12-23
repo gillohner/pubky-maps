@@ -94,10 +94,13 @@ fun pinakesEventsUrl(
     area: SearchArea,
     within: GeoBox? = null,
     tags: List<String> = emptyList(),
+    query: String? = null,
+    facet: String? = null,
 ): String =
     URLBuilder(server)
         .apply {
             appendPathSegments("v1", "search")
+            query?.trim()?.takeIf { it.isNotEmpty() }?.let { parameters.append("q", it) }
             parameters.append("type", "Event")
             parameters.append("from", "now-1d")
             parameters.append("sort", "start")
@@ -105,6 +108,7 @@ fun pinakesEventsUrl(
                 parameters.append("tags", tags.joinToString(","))
                 if (tags.size > 1) parameters.append("match", "all")
             }
+            if (facet != null) parameters.append("facet", facet)
             if (within != null) {
                 parameters.append("bbox", within.parameter())
             } else {

@@ -35,6 +35,7 @@ class SearchControllerTest {
     private class FakeSearch : PlaceSearch {
         val photonQueries = ArrayList<String>()
         val pinakesQueries = ArrayList<Pair<String, String?>>()
+        val pinakesFilters = ArrayList<SearchFilters>()
         val photonWithin = ArrayList<GeoBox?>()
         val pinakesWithin = ArrayList<GeoBox?>()
         var photonDelay = 100L
@@ -54,6 +55,13 @@ class SearchControllerTest {
 
         /** Pinakes answers with these cards in place of [fixture]'s. */
         var pinakesCards: List<PinakesPlace>? = null
+
+        /** Tag facets Pinakes returns on the near / view answers. */
+        var pinakesFacets: List<PinakesTagFacet> = emptyList()
+        var pinakesViewFacets: List<PinakesTagFacet>? = null
+
+        /** Dynamic Pinakes responder when a test exercises filter transitions. */
+        var pinakesResponder: ((query: String, within: GeoBox?, filters: SearchFilters) -> PinakesAnswer)? = null
 
         override suspend fun photon(
             query: String,
@@ -79,15 +87,30 @@ class SearchControllerTest {
             area: SearchArea,
             viewer: String?,
             within: GeoBox?,
-        ): SourceAnswer<List<PinakesPlace>> {
+            filters: SearchFilters,
+        ): SourceAnswer<PinakesAnswer> {
             pinakesQueries += query to viewer
+            pinakesFilters += filters
             pinakesWithin += within
             delay(if (within != null) viewDelay else pinakesDelay)
             val down = if (within != null) viewDown else pinakesDown
             return when {
-                down -> SourceAnswer.Unreachable
-                pinakesEmpty -> SourceAnswer.Answered(emptyList(), "k")
-                else -> SourceAnswer.Answered(pinakesCards ?: Fixtures.pinakes(fixture), "k")
+                down -> {
+                    SourceAnswer.Unreachable
+                }
+
+                pinakesResponder != null -> {
+                    SourceAnswer.Answered(pinakesResponder!!(query, within, filters), "k")
+                }
+
+                pinakesEmpty -> {
+                    SourceAnswer.Answered(PinakesAnswer(), "k")
+                }
+
+                else -> {
+                    val facets = if (within != null) pinakesViewFacets ?: pinakesFacets else pinakesFacets
+                    SourceAnswer.Answered(PinakesAnswer(pinakesCards ?: Fixtures.pinakes(fixture), facets), "k")
+                }
             }
         }
     }
@@ -2927,5 +2950,329 @@ class SearchControllerTest {
                     ?.place
                     ?.title,
             )
+        }
+
+    @Test
+    fun tagFilterChipsSurfaceFacetsReaskPinakesWithoutRefittingAndResetOnNewQuery() =
+        runTest {
+            val schober = Fixtures.pinakes("conditorei-schober").single()
+            val henrici = Fixtures.pinakes("cafes").single { it.name == "Henrici" }
+            search.fixture = "cafe-oldtown"
+            search.viewFixture = "cafe-oldtown-view"
+            search.pinakesCards = listOf(schober, henrici)
+            search.pinakesFacets =
+                listOf(
+                    PinakesTagFacet("coffee", 2),
+                    PinakesTagFacet("brunch", 1),
+                    PinakesTagFacet("cake", 1),
+                    PinakesTagFacet("zurich", 1),
+                    PinakesTagFacet("wifi", 1),
+                    PinakesTagFacet("quiet", 1),
+                )
+            search.pinakesViewFacets = listOf(PinakesTagFacet("coffee", 2), PinakesTagFacet("brunch", 1))
+            val c = controller()
+            c.startEditing()
+            c.onQueryChange("cafes", Fixtures.oldTownArea)
+            c.submit(Fixtures.oldTownArea)
+            advanceUntilIdle()
+
+            // Category defaults to ThisArea, so offeredTags uses the view's facets.
+            assertEquals(listOf("coffee", "brunch"), c.state.value.offeredTags)
+            // Unpicking ThisArea merges near + view facets, capped at MAX_TAG_CHIPS (5).
+            c.setScope(SearchScope.AreaFirst)
+            assertEquals(listOf("coffee", "brunch", "cake", "quiet", "wifi"), c.state.value.offeredTags)
+
+            // Mark fitted as MapRoute does when Results open, then pick #coffee.
+            c.resultsFitted("cafes")
+            assertNull(c.state.value.resultsToFit)
+            search.photonQueries.clear()
+            search.pinakesFilters.clear()
+            search.pinakesResponder = { _, _, filters ->
+                if ("coffee" in filters.tags) {
+                    PinakesAnswer(
+                        items = listOf(schober, henrici),
+                        tagFacets = listOf(PinakesTagFacet("coffee", 2), PinakesTagFacet("brunch", 1)),
+                    )
+                } else {
+                    PinakesAnswer(items = listOf(schober, henrici), tagFacets = search.pinakesFacets)
+                }
+            }
+            c.toggleTagFilter("coffee")
+            advanceUntilIdle()
+
+            assertEquals(emptyList<String>(), search.photonQueries, "filtering by a Pubky tag asks Pinakes alone")
+            assertEquals(SearchFilters(tags = listOf("coffee")), search.pinakesFilters.last())
+            assertNull(c.state.value.categoryOnMap, "unmarked tile badges leave when filtered")
+            assertNull(c.state.value.resultsToFit, "tapping a chip does not re-fit the map")
+            // "coffee" is selected first, "brunch" (1 < 2) stays offered, "coffee" isn't duplicated.
+            assertEquals(listOf("coffee", "brunch"), c.state.value.offeredTags)
+            assertEquals(
+                listOf("Conditorei schober", "Henrici"),
+                c.state.value.listed
+                    .map { it.place.title },
+            )
+
+            // Search this area keeps the picked tag chip; unpicking restores Photon + Pinakes.
+            c.mapMovedByUser()
+            search.pinakesFilters.clear()
+            c.searchThisArea(Fixtures.oldTownArea)
+            advanceUntilIdle()
+            assertEquals(SearchFilters(tags = listOf("coffee")), search.pinakesFilters.last())
+            assertEquals(SearchFilters(tags = listOf("coffee")), c.state.value.filters)
+
+            c.toggleTagFilter("coffee")
+            advanceUntilIdle()
+            assertTrue(search.photonQueries.isNotEmpty(), "unpicking the tag chip restores Photon")
+            assertEquals(SearchFilters(), c.state.value.filters)
+
+            // Typing a new query resets active filter chips.
+            c.toggleTagFilter("coffee")
+            advanceUntilIdle()
+            assertTrue(c.state.value.filters.active)
+            c.onQueryChange("kunsthaus", Fixtures.oldTownArea)
+            assertEquals(SearchFilters(), c.state.value.filters)
+        }
+
+    @Test
+    fun typeFilterChipsOfferPlacesAndEventsWhenBothPresentAndStayAccessible() =
+        runTest {
+            val schober = Fixtures.pinakes("conditorei-schober").single()
+            val cupping = Fixtures.pinakes("events-zurich").first()
+            search.pinakesResponder = { _, _, filters ->
+                val items =
+                    when (filters.type) {
+                        SearchTypeFilter.Places -> listOf(schober)
+                        SearchTypeFilter.Events -> listOf(cupping)
+                        null -> listOf(schober, cupping)
+                    }
+                PinakesAnswer(
+                    items = items,
+                    tagFacets = listOf(PinakesTagFacet("coffee", 2), PinakesTagFacet("cake", 1)),
+                )
+            }
+            val c = controller()
+            c.onQueryChange("#coffee", area)
+            c.submit(area)
+            advanceUntilIdle()
+
+            assertTrue(c.state.value.offersTypeFilter)
+            // "#coffee" is already typed, so it is not offered again as a tag chip.
+            assertEquals(listOf("cake"), c.state.value.offeredTags)
+
+            // Filter to Places: leaves only the 1 place, keeps both chips so the user can unpick or switch,
+            // and Back from opening that single place returns to Results with the chips.
+            c.setTypeFilter(SearchTypeFilter.Places)
+            advanceUntilIdle()
+            assertEquals(
+                listOf("Conditorei schober"),
+                c.state.value.listed
+                    .map { it.place.title },
+            )
+            assertTrue(c.state.value.offersTypeFilter, "picked type stays visible to unpick")
+            c.select(
+                c.state.value.listed
+                    .single(),
+            )
+            c.closeCard()
+            assertEquals(SearchMode.Results, c.state.value.mode)
+
+            // Switch to Events, then unpick back to all.
+            c.setTypeFilter(SearchTypeFilter.Events)
+            advanceUntilIdle()
+            assertEquals(
+                listOf(cupping.name),
+                c.state.value.listed
+                    .map { it.place.title },
+            )
+            assertEquals(SearchFilters(type = SearchTypeFilter.Events), search.pinakesFilters.last())
+
+            c.setTypeFilter(null)
+            advanceUntilIdle()
+            assertEquals(
+                listOf("Conditorei schober", cupping.name),
+                c.state.value.listed
+                    .map { it.place.title },
+            )
+        }
+
+    @Test
+    fun pinakesOnlySingleItemDoesNotOfferUselessTagChipsAndTypedThreeTagSearchOffersNone() =
+        runTest {
+            val schober = Fixtures.pinakes("conditorei-schober").single()
+            search.pinakesCards = listOf(schober)
+            search.pinakesFacets = listOf(PinakesTagFacet("coffee", 1), PinakesTagFacet("cake", 1))
+            val c = controller()
+            c.onQueryChange("#coffee", area)
+            c.submit(area)
+            advanceUntilIdle()
+            assertEquals(emptyList(), c.state.value.offeredTags, "cake(1) cannot narrow 1 Pinakes-only item")
+            assertFalse(c.state.value.offersTypeFilter, "only places present")
+
+            // Already at MAX_TAG_FILTERS (3): no further unpicked tag chips offered.
+            c.onQueryChange("#a #b #c", area)
+            c.submit(area)
+            advanceUntilIdle()
+            assertEquals(emptyList(), c.state.value.offeredTags)
+        }
+
+    @Test
+    fun filteredCategorySearchListsBothInViewAndElsewhereAndScopesPinakesCountToThisArea() =
+        runTest {
+            val schober = Fixtures.pinakes("conditorei-schober").single()
+            val outsideCafe =
+                schober.copy(
+                    uri = "https://www.openstreetmap.org/node/999",
+                    name = "Outside Café",
+                    point = GeoPoint(47.45, 8.65),
+                    osm = OsmId(OsmType.Node, 999),
+                    rank = 1,
+                )
+            search.fixture = "cafe-oldtown"
+            search.viewFixture = "cafe-oldtown-view"
+            search.pinakesResponder = { _, within, filters ->
+                when {
+                    "coffee" in filters.tags && within != null -> {
+                        PinakesAnswer(
+                            items = listOf(schober),
+                            tagFacets = listOf(PinakesTagFacet("coffee", 1), PinakesTagFacet("cake", 1)),
+                        )
+                    }
+
+                    "coffee" in filters.tags -> {
+                        PinakesAnswer(
+                            items = listOf(schober, outsideCafe),
+                            tagFacets = listOf(PinakesTagFacet("coffee", 2), PinakesTagFacet("cake", 2)),
+                        )
+                    }
+
+                    else -> {
+                        PinakesAnswer(
+                            items = listOf(schober, outsideCafe),
+                            tagFacets = listOf(PinakesTagFacet("coffee", 2)),
+                        )
+                    }
+                }
+            }
+            val c = controller()
+            c.onQueryChange("cafes", Fixtures.oldTownArea)
+            c.submit(Fixtures.oldTownArea)
+            advanceUntilIdle()
+            assertEquals(SearchScope.ThisArea, c.state.value.listedScope)
+
+            // Filtering "cafes" by #coffee drops category default ThisArea: listedScope and listed
+            // both keep AreaFirst (in-view + elsewhere) and do not re-select ThisArea.
+            c.toggleTagFilter("coffee")
+            advanceUntilIdle()
+            assertEquals(SearchScope.AreaFirst, c.state.value.listedScope)
+            assertEquals(
+                listOf("Conditorei schober", "Outside Café"),
+                c.state.value.listed
+                    .map { it.place.title },
+            )
+            assertEquals(listOf("coffee"), c.state.value.offeredTags)
+
+            // Switching to ThisArea scopes pinakesItemCount to the 1 in-view item, so cake(1) cannot narrow it.
+            c.setScope(SearchScope.ThisArea)
+            assertEquals(listOf("coffee"), c.state.value.offeredTags)
+
+            // Toggling an already-typed tag is ignored and does not consume a tag slot.
+            c.onQueryChange("#coffee", area)
+            c.submit(area)
+            advanceUntilIdle()
+            c.toggleTagFilter("coffee")
+            assertEquals(emptyList(), c.state.value.filters.tags)
+        }
+
+    @Test
+    fun singleMergedPlaceOffersNoTagChipsAndCloseLeavesSearch() =
+        runTest {
+            search.fixture = "conditorei-schober"
+            search.pinakesFacets = listOf(PinakesTagFacet("coffee", 1), PinakesTagFacet("cake", 1))
+            val c = controller()
+            c.onQueryChange("conditorei schober", area)
+            c.submit(area)
+            advanceUntilIdle()
+
+            assertEquals(1, c.state.value.listed.size)
+            assertEquals(SourceState.Answered, c.state.value.photon)
+            assertEquals(SourceState.Answered, c.state.value.pinakes)
+            assertEquals(emptyList(), c.state.value.offeredTags)
+            assertFalse(c.state.value.offersChips)
+            assertEquals(SearchMode.Selected, c.state.value.mode)
+
+            c.closeCard()
+            assertEquals(SearchMode.Idle, c.state.value.mode)
+        }
+
+    @Test
+    fun emptyPhotonAndOfflineStillHideTagsCarriedByEveryListedRow() =
+        runTest {
+            val schober = Fixtures.pinakes("conditorei-schober").single()
+            val henrici = Fixtures.pinakes("cafes").single { it.name == "Henrici" }
+            search.photonEmpty = true
+            search.pinakesCards = listOf(schober, henrici)
+            search.pinakesFacets = listOf(PinakesTagFacet("coffee", 2), PinakesTagFacet("cake", 1))
+            val c = controller()
+            c.onQueryChange("schober", area)
+            c.submit(area)
+            advanceUntilIdle()
+
+            assertEquals(SourceState.Answered, c.state.value.photon)
+            assertEquals(2, c.state.value.listed.size)
+            assertEquals(listOf("cake"), c.state.value.offeredTags)
+
+            // Same when Photon is unreachable and offline maps answered empty.
+            search.photonDown = true
+            offlinePlaces = emptyList()
+            c.onQueryChange("henrici", area)
+            c.submit(area)
+            advanceUntilIdle()
+
+            assertEquals(SourceState.Answered, c.state.value.offlineMaps)
+            assertEquals(listOf("cake"), c.state.value.offeredTags)
+        }
+
+    @Test
+    fun editingBackReturnsToEmptyResultsOnlyWithScopeOrActiveFilter() =
+        runTest {
+            val schober = Fixtures.pinakes("conditorei-schober").single()
+            val henrici = Fixtures.pinakes("cafes").single { it.name == "Henrici" }
+            search.photonEmpty = true
+            search.pinakesResponder = { _, _, filters ->
+                if ("coffee" in filters.tags) {
+                    PinakesAnswer(items = emptyList(), tagFacets = emptyList())
+                } else {
+                    PinakesAnswer(
+                        items = listOf(schober, henrici),
+                        tagFacets = listOf(PinakesTagFacet("coffee", 1)),
+                    )
+                }
+            }
+            val c = controller()
+            c.onQueryChange("schober", area)
+            c.submit(area)
+            advanceUntilIdle()
+
+            // Active filter narrowing to 0 rows stays reachable on Back from Editing.
+            c.toggleTagFilter("coffee")
+            advanceUntilIdle()
+            assertEquals(emptyList(), c.state.value.listed)
+            assertTrue(c.state.value.filters.active)
+            c.startEditing()
+            assertTrue(c.back())
+            assertEquals(SearchMode.Results, c.state.value.mode)
+
+            // With no results, no scope chip, and no active filter, Back leaves search.
+            c.toggleTagFilter("coffee")
+            advanceUntilIdle()
+            search.pinakesResponder = { _, _, _ -> PinakesAnswer(items = emptyList(), tagFacets = emptyList()) }
+            c.onQueryChange("nothing", area)
+            c.submit(area)
+            advanceUntilIdle()
+            assertEquals(emptyList(), c.state.value.listed)
+            assertFalse(c.state.value.offersChips)
+            c.startEditing()
+            assertTrue(c.back())
+            assertEquals(SearchMode.Idle, c.state.value.mode)
         }
 }

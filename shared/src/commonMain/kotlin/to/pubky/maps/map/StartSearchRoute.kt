@@ -155,6 +155,8 @@ internal fun rememberStartSearch(
                 },
                 onSearchThisArea = { controller.searchThisArea(mapState.searchArea()) },
                 onScopeChange = controller::setScope,
+                onTypeFilterChange = controller::setTypeFilter,
+                onToggleTagFilter = controller::toggleTagFilter,
             )
         }
     // The clock ticks only while a row tells the time: open or closed by its hours, or when an event is.

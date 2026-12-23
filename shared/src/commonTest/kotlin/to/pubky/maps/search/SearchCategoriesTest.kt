@@ -152,6 +152,8 @@ class SearchCategoriesTest {
         assertNull(results.copy(resultsQuery = "cafe odeon", query = "cafe odeon").categoryOnMap)
         // Offline, the tiles of a downloaded area still hold the cafés.
         assertEquals(cafe, results.copy(photon = SourceState.Unreachable, pinakes = SourceState.Unreachable).categoryOnMap?.tags)
+        // Active filter chips drop unmarked tile badges from the list and map.
+        assertNull(results.copy(filters = SearchFilters(tags = listOf("coffee"))).categoryOnMap)
         // A recent place opened again ("Kiosk") asks no source: no search for a kind.
         val recent = SearchState(mode = SearchMode.Selected, query = "Kiosk", resultsQuery = "Kiosk")
         assertNull(recent.categoryOnMap)

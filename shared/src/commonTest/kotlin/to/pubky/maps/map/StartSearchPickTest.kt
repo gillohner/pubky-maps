@@ -17,11 +17,12 @@ import to.pubky.maps.routing.Routing
 import to.pubky.maps.routing.TravelMode
 import to.pubky.maps.search.InMemoryRecentSearchStore
 import to.pubky.maps.search.PhotonPlace
-import to.pubky.maps.search.PinakesPlace
+import to.pubky.maps.search.PinakesAnswer
 import to.pubky.maps.search.PlaceSearch
 import to.pubky.maps.search.RecentSearch
 import to.pubky.maps.search.SearchArea
 import to.pubky.maps.search.SearchController
+import to.pubky.maps.search.SearchFilters
 import to.pubky.maps.search.SearchMode
 import to.pubky.maps.search.SourceAnswer
 import kotlin.test.Test
@@ -51,7 +52,8 @@ class StartSearchPickTest {
                 area: SearchArea,
                 viewer: String?,
                 within: GeoBox?,
-            ): SourceAnswer<List<PinakesPlace>> = SourceAnswer.Unreachable
+                filters: SearchFilters,
+            ): SourceAnswer<PinakesAnswer> = SourceAnswer.Unreachable
         }
 
     private class FakeRouting : Routing {

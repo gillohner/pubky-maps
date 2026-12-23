@@ -19,10 +19,33 @@ data class TagSearch(
 )
 
 /**
+ * Filter chips the user can pick over search results to narrow Pinakes by resource [type] (`type=`)
+ * and Pubky [tags] (`tags=`).
+ */
+enum class SearchTypeFilter {
+    Places,
+    Events,
+}
+
+/** Active filter chips over the current results ([SearchState.filters]). */
+data class SearchFilters(
+    val type: SearchTypeFilter? = null,
+    val tags: List<String> = emptyList(),
+) {
+    val active: Boolean get() = type != null || tags.isNotEmpty()
+
+    /** True when the filter narrows to Pubky tags or events, so Photon and unmarked OSM tile badges are omitted. */
+    val pinakesOnly: Boolean get() = tags.isNotEmpty() || type == SearchTypeFilter.Events
+}
+
+/**
  * Pinakes caps `tags` at 5 labels, or 3 with `match=all` (HTTP 400 past that): keeping up to 3 lets
  * every multi-tag search ask `match=all` without failing.
  */
 internal const val MAX_TAG_FILTERS = 3
+
+/** At most this many unpicked tag facet chips are offered over results so the strip stays scannable. */
+internal const val MAX_TAG_CHIPS = 5
 
 /**
  * How many items one `#tag` search asks from Pinakes: larger than [SearchRanking.MAX_RESULTS] because

@@ -6,7 +6,6 @@ import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
@@ -20,6 +19,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyItemScope
 import androidx.compose.foundation.lazy.LazyListLayoutInfo
 import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
@@ -125,6 +125,10 @@ data class SearchActions(
     val onSearchThisArea: () -> Unit = {},
     /** The user picked which places the results list (the chips This area / Everywhere). */
     val onScopeChange: (SearchScope) -> Unit = {},
+    /** The user picked or unpicked a resource type filter chip (Places / Events). */
+    val onTypeFilterChange: (SearchTypeFilter?) -> Unit = {},
+    /** The user tapped a Pubky tag filter chip over the results. */
+    val onToggleTagFilter: (String) -> Unit = {},
     /** Opens the user's bookmarks and collections; null where there are none. */
     val onOpenSaved: (() -> Unit)? = null,
     /** Removes one recent search (a long press on it); null where the history cannot be changed. */
@@ -236,7 +240,7 @@ fun SearchBar(
  * The list under the bar. With an empty bar it is where search starts: the [grid] of kinds of place
  * ([SEARCH_GRID]) and the Events row, Bookmarks, then the recent searches (those that start with the
  * text while it is too short to search). Else the results come first: the chips only while they change the list
- * ([SearchState.offersScope]), then the rows, then one line on what is missing ([statusLine]). While
+ * ([SearchState.offersChips]), then the rows, then one line on what is missing ([statusLine]). While
  * a search with nothing listed yet runs, grey rows hold the results' place and cross-fade to them;
  * rows that join or move slide into place.
  *
@@ -298,7 +302,7 @@ fun SearchList(
             }
         } else {
             // Over the results, so the chips stay where they are when rows come or go.
-            if (state.offersScope) item(key = "scope") { ScopeChips(state.listedScope, actions.onScopeChange, Modifier.rowMotion(this)) }
+            if (state.offersChips) item(key = "filters") { FilterChips(state, actions, Modifier.rowMotion(this)) }
             if (showsSkeleton(state)) {
                 items(SKELETON_ROWS, key = { "skeleton:$it" }) { index -> SkeletonRow(spoken = index == 0, Modifier.rowMotion(this)) }
             }
@@ -353,7 +357,7 @@ internal fun firstRowKey(
         recentsShown -> null
         state.listed.isNotEmpty() -> resultKey(resultGroups(state.listed, state.listedScope).first().results.first())
         showsSkeleton(state) -> "skeleton:0"
-        state.offersScope && statusLine(state) != null -> STATUS_KEY
+        state.offersChips && statusLine(state) != null -> STATUS_KEY
         else -> null
     }
 
@@ -387,29 +391,58 @@ internal const val ELSEWHERE = "Elsewhere"
 /** The chips' words. */
 internal const val THIS_AREA = "This area"
 internal const val EVERYWHERE = "Everywhere"
+internal const val PLACES_FILTER = "Places"
+internal const val EVENTS_FILTER = "Events"
 
 /**
- * The chips over the results, as Google Maps puts its filter chips over its list: "This area" lists
- * only the places in the map in view, "Everywhere" the best matches wherever they are; neither picked
- * (as at first, and after the picked one is tapped again), the places in view come first and some
- * elsewhere follow. They wrap rather than scroll at a large font, so neither is cut.
+ * The filter chips over the results, in one horizontal row: scope ("This area", "Everywhere"),
+ * resource type ("Places", "Events") and Pubky tags (`#tag`).
  */
 @Composable
-private fun ScopeChips(
-    scope: SearchScope,
-    onScopeChange: (SearchScope) -> Unit,
+private fun FilterChips(
+    state: SearchState,
+    actions: SearchActions,
     modifier: Modifier = Modifier,
 ) {
-    FlowRow(
-        modifier.fillMaxWidth().padding(horizontal = Space.lg),
+    val scope = state.listedScope
+    val tags = state.offeredTags
+    LazyRow(
+        modifier = modifier.fillMaxWidth(),
+        contentPadding = PaddingValues(horizontal = Space.lg),
         horizontalArrangement = Arrangement.spacedBy(Space.sm),
     ) {
-        for ((chip, label) in listOf(SearchScope.ThisArea to THIS_AREA, SearchScope.Everywhere to EVERYWHERE)) {
-            val picked = scope == chip
+        if (state.offersScope) {
+            for ((chip, label) in listOf(SearchScope.ThisArea to THIS_AREA, SearchScope.Everywhere to EVERYWHERE)) {
+                item(key = "scope:$chip") {
+                    val picked = scope == chip
+                    FilterChip(
+                        selected = picked,
+                        onClick = { actions.onScopeChange(if (picked) SearchScope.AreaFirst else chip) },
+                        label = { Text(label) },
+                        leadingIcon = if (picked) ({ LabelIcon(AppIcons.Check) }) else null,
+                    )
+                }
+            }
+        }
+        if (state.offersTypeFilter) {
+            for ((chip, label) in listOf(SearchTypeFilter.Places to PLACES_FILTER, SearchTypeFilter.Events to EVENTS_FILTER)) {
+                item(key = "type:$chip") {
+                    val picked = state.filters.type == chip
+                    FilterChip(
+                        selected = picked,
+                        onClick = { actions.onTypeFilterChange(if (picked) null else chip) },
+                        label = { Text(label) },
+                        leadingIcon = if (picked) ({ LabelIcon(AppIcons.Check) }) else null,
+                    )
+                }
+            }
+        }
+        items(tags, key = { "tag:$it" }) { tag ->
+            val picked = tag in state.filters.tags
             FilterChip(
                 selected = picked,
-                onClick = { onScopeChange(if (picked) SearchScope.AreaFirst else chip) },
-                label = { Text(label) },
+                onClick = { actions.onToggleTagFilter(tag) },
+                label = { Text("#$tag") },
                 leadingIcon = if (picked) ({ LabelIcon(AppIcons.Check) }) else null,
             )
         }
@@ -500,8 +533,22 @@ internal fun statusLine(
     if (state.waitsForSearch) return "Press Search to look up “$text”"
     townNotFound(state)?.let { return it }
     val queryText = searchQueryText(text)
-    if (isEventSearch(queryText)) return eventsLine(state, reach)
-    parseTagSearch(queryText)?.let { return tagSearchLine(state, queryText, it, reach) }
+    if (isEventSearch(queryText) || state.filters.type == SearchTypeFilter.Events) return eventsLine(state, reach)
+    val tagSearch = parseTagSearch(queryText)
+    if (tagSearch != null || state.filters.tags.isNotEmpty()) {
+        val display =
+            if (state.filters.tags.isEmpty()) {
+                queryText
+            } else {
+                listOfNotNull(
+                    queryText.takeIf { it.isNotEmpty() },
+                    *state.filters.tags
+                        .map { "#$it" }
+                        .toTypedArray(),
+                ).joinToString(" ")
+            }
+        return tagSearchLine(state, display, tagSearch?.eventsOnly == true, reach)
+    }
     return when {
         state.offline && state.offlineMaps == SourceState.Answered -> {
             if (state.listed.isEmpty() && state.resultsAreCurrent) {
@@ -594,10 +641,10 @@ private fun eventsLine(
 private fun tagSearchLine(
     state: SearchState,
     rawText: String,
-    tagSearch: TagSearch,
+    eventsOnly: Boolean,
     reach: SearchReach,
 ): String? {
-    if (tagSearch.eventsOnly) return eventsLine(state, reach)
+    if (eventsOnly) return eventsLine(state, reach)
     return when {
         state.pinakes == SourceState.Unreachable -> {
             when (reach) {
