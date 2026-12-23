@@ -1,6 +1,7 @@
 package to.pubky.maps.android
 
 import androidx.compose.foundation.layout.Box
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableDoubleStateOf
@@ -8,17 +9,25 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.MotionDurationScale
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toPixelMap
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.click
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -31,6 +40,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
 import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.place.LocalImagePreload
 import to.pubky.maps.place.LocalRemoteImage
@@ -235,6 +245,103 @@ class StreetViewerTest {
             .onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsActions.OnClick), useUnmergedTree = true)
             .assertCountEquals(6)
         compose.onAllNodesWithContentDescription("Back").assertCountEquals(1)
+    }
+}
+
+/**
+ * Step-failed notice layout and dark-mode border, run with native graphics so text is measured with
+ * real fonts and pixels reflect the rendered `outlineVariant` border.
+ */
+@RunWith(RobolectricTestRunner::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@Config(sdk = [36], qualifiers = "w412dp-h915dp-notnight-mdpi")
+class StreetViewerStepNoticeTest {
+    @get:Rule
+    val compose = createComposeRule()
+
+    private fun showNotice(
+        dark: Boolean = false,
+        fontScale: Float = 1f,
+        onScheme: (Color) -> Unit = {},
+    ) {
+        compose.setContent {
+            PubkyMapsTheme(darkTheme = dark) {
+                onScheme(MaterialTheme.colorScheme.outlineVariant)
+                val density = LocalDensity.current
+                CompositionLocalProvider(
+                    LocalDensity provides Density(density.density, fontScale = fontScale),
+                    LocalRemoteImage provides { _, _, modifier, _, _, _ -> Box(modifier) },
+                ) {
+                    StreetViewer(
+                        state = Street.state().copy(failed = true),
+                        yaw = { 0.0 },
+                        onYaw = {},
+                        onStep = {},
+                        onRetry = {},
+                        onOpenLink = {},
+                        onBack = {},
+                    )
+                }
+            }
+        }
+        compose.waitForIdle()
+    }
+
+    @Test
+    fun atNormalFontTryAgainSitsBesideTheStepNotice() {
+        showNotice(fontScale = 1f)
+        val note = compose.onNodeWithText("Couldn't reach Panoramax").getUnclippedBoundsInRoot()
+        val retry = compose.onNodeWithText("Try again").getUnclippedBoundsInRoot()
+        assertTrue("Try again ($retry) should sit beside the note ($note) at 100% font", retry.left >= note.right)
+    }
+
+    @Test
+    fun atLargestFontTryAgainSitsUnderTheStepNoticeWithBackAtTheTop() {
+        showNotice(fontScale = 2f)
+        val back = compose.onNodeWithContentDescription("Back").getUnclippedBoundsInRoot()
+        val note = compose.onNodeWithText("Couldn't reach Panoramax").getUnclippedBoundsInRoot()
+        val retry = compose.onNodeWithText("Try again").getUnclippedBoundsInRoot()
+        assertTrue("Try again ($retry) should sit under the note ($note) at 200% font", retry.top >= note.bottom)
+        assertTrue("Notice ($note) should use full width over Try again ($retry)", note.right > retry.left)
+        assertTrue("Back ($back) should align with the top of the notice ($note)", back.top <= note.top)
+    }
+
+    @Test
+    @Config(qualifiers = "w1280dp-h800dp-notnight-mdpi")
+    fun atTabletWidthTheStepNoticeHugsItsContentBesideBack() {
+        showNotice(fontScale = 1f)
+        val note = compose.onNodeWithText("Couldn't reach Panoramax").getUnclippedBoundsInRoot()
+        val retry = compose.onNodeWithText("Try again").getUnclippedBoundsInRoot()
+        assertTrue("Try again ($retry) should sit beside the note ($note)", retry.left >= note.right)
+        assertTrue("Notice pill should hug its text on tablet instead of spanning 1280 dp ($retry)", retry.right < 450.dp)
+    }
+
+    @Test
+    @Config(qualifiers = "w412dp-h915dp-night-mdpi")
+    fun inDarkModeTheStepNoticeDrawsAnOutlineVariantEdge() {
+        var outline = Color.Unspecified
+        showNotice(dark = true) { outline = it }
+        val notice = compose.onNodeWithText("Couldn't reach Panoramax").getUnclippedBoundsInRoot()
+        val pixels = compose.onRoot().captureToImage().toPixelMap()
+        val (y, xStart, xEnd) =
+            with(compose.density) {
+                Triple(
+                    ((notice.top.toPx() + notice.bottom.toPx()) / 2f).toInt().coerceIn(0, pixels.height - 1),
+                    (notice.left.toPx() - 20.dp.toPx()).toInt().coerceAtLeast(0),
+                    (notice.left.toPx() - 12.dp.toPx())
+                        .toInt()
+                        .coerceAtLeast(0)
+                        .coerceAtMost(pixels.width - 1),
+                )
+            }
+        val hasEdge =
+            (xStart..xEnd).any { x ->
+                val c = pixels[x, y]
+                kotlin.math.abs(c.red - outline.red) < 0.03f &&
+                    kotlin.math.abs(c.green - outline.green) < 0.03f &&
+                    kotlin.math.abs(c.blue - outline.blue) < 0.03f
+            }
+        assertTrue("Expected dark StepNotice to draw outlineVariant edge left of $notice", hasEdge)
     }
 }
 

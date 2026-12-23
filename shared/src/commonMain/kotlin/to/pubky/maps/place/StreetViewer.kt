@@ -93,6 +93,7 @@ import to.pubky.maps.ui.Elevation
 import to.pubky.maps.ui.MapColors
 import to.pubky.maps.ui.MapSurfaces
 import to.pubky.maps.ui.Motion
+import to.pubky.maps.ui.NoteWithAction
 import to.pubky.maps.ui.Space
 import to.pubky.maps.ui.SystemBack
 import to.pubky.maps.ui.TouchTarget
@@ -150,13 +151,13 @@ fun StreetViewer(
             }
         }
         Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing).padding(Space.lg)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
+            Row(verticalAlignment = Alignment.Top) {
                 MapButton(icon = AppIcons.ArrowBack, contentDescription = "Back", onClick = onBack)
                 AnimatedVisibility(
                     visible = photo != null && (state.failed || state.gone),
                     enter = fadeIn(Motion.effects()),
                     exit = fadeOut(Motion.effectsFast()),
-                    modifier = Modifier.weight(1f).padding(start = Space.sm),
+                    modifier = Modifier.weight(1f, fill = false).padding(start = Space.sm),
                 ) {
                     val failed = state?.failed == true
                     StepNotice(if (failed) "Couldn't reach Panoramax" else "That photo is gone", failed, onRetry)
@@ -683,7 +684,10 @@ private fun PhotoCard(
     }
 }
 
-/** A failed step over the photo shown: the photo stays, the line says why, with Try again when a server failed. */
+/**
+ * A failed step over the photo shown: the photo stays, the line says why, with Try again beside it
+ * when both fit on one line, else under it at the end ([NoteWithAction]).
+ */
 @Composable
 private fun StepNotice(
     text: String,
@@ -692,21 +696,28 @@ private fun StepNotice(
 ) {
     Surface(
         shape = MaterialTheme.shapes.extraLarge,
-        color = MaterialTheme.colorScheme.surfaceContainerHighest,
+        color = MapSurfaces.notice,
+        border = MapSurfaces.edge,
         shadowElevation = Elevation.raised,
     ) {
-        Row(Modifier.padding(start = Space.lg), verticalAlignment = Alignment.CenterVertically) {
-            Text(
-                text,
-                style = MaterialTheme.typography.bodyMedium,
-                modifier =
-                    Modifier
-                        .weight(1f, fill = false)
-                        .padding(vertical = Space.md)
-                        .semantics { liveRegion = LiveRegionMode.Polite },
-            )
-            if (canRetry) TextButton(onClick = onRetry) { Text("Try again") } else Box(Modifier.size(Space.lg))
-        }
+        NoteWithAction(
+            note = {
+                Text(
+                    text,
+                    style = MaterialTheme.typography.bodyMedium,
+                    modifier =
+                        Modifier
+                            .padding(top = Space.md, bottom = Space.md, end = if (canRetry) Space.sm else 0.dp)
+                            .semantics { liveRegion = LiveRegionMode.Polite },
+                )
+            },
+            action = if (canRetry) ({ TextButton(onClick = onRetry) { Text("Try again") } }) else null,
+            modifier =
+                Modifier
+                    .heightIn(min = TouchTarget)
+                    .padding(start = Space.lg, end = if (canRetry) Space.xs else Space.lg),
+            hug = true,
+        )
     }
 }
 

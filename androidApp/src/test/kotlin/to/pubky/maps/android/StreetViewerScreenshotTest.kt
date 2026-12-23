@@ -107,6 +107,28 @@ class StreetViewerScreenshotTest {
     @Test
     fun stepFailedPhoneLight() =
         capture("street-view-step-failed-phone", 412, 915, dark = false, state = Street.state().copy(failed = true))
+
+    @Test
+    fun stepFailedPhoneDark() = capture("street-view-step-failed-phone", 412, 915, dark = true, state = Street.state().copy(failed = true))
+
+    @Test
+    fun stepFailedTabletLight() =
+        capture("street-view-step-failed-tablet", 1280, 800, dark = false, state = Street.state().copy(failed = true))
+
+    @Test
+    fun stepFailedTabletDark() =
+        capture("street-view-step-failed-tablet", 1280, 800, dark = true, state = Street.state().copy(failed = true))
+
+    @Test
+    fun stepFailedLargeFontPhoneLight() =
+        capture(
+            "street-view-step-failed-large-font-phone",
+            412,
+            915,
+            dark = false,
+            state = Street.state().copy(failed = true),
+            largeFont = true,
+        )
 }
 
 /**
