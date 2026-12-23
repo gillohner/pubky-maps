@@ -11,7 +11,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
@@ -45,6 +44,7 @@ import to.pubky.maps.config.AppSettings
 import to.pubky.maps.config.ServerEntry
 import to.pubky.maps.config.Service
 import to.pubky.maps.config.SynonymHosts
+import to.pubky.maps.ui.AppDropdownMenu
 import to.pubky.maps.ui.AppIcons
 import to.pubky.maps.ui.Badge
 import to.pubky.maps.ui.Elevation
@@ -228,7 +228,7 @@ private fun ServerRow(
                     IconButton(onClick = { menuOpen = true }) {
                         Icon(AppIcons.MoreVert, contentDescription = "Options for ${entry.name}")
                     }
-                    DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                    AppDropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
                         DropdownMenuItem(
                             text = { Text(if (canRemove) "Remove" else "Remove (a list needs one server)") },
                             enabled = canRemove,

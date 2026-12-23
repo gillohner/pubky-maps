@@ -9,11 +9,13 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasScrollToNodeAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTouchInput
 import com.github.takahirom.roborazzi.ExperimentalRoborazziApi
 import com.github.takahirom.roborazzi.captureScreenRoboImage
@@ -23,6 +25,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import to.pubky.maps.config.ServerDefaults
@@ -106,6 +109,7 @@ class RecentSearchRemoveTest {
 
     private fun longPressZoo(screenshot: String?) {
         showRecents()
+        compose.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("zoo"))
         compose.onNodeWithText("zoo").performTouchInput { longClick() }
         compose.onNodeWithText("Remove from recent searches").assertExists()
         assertEquals("a long press does not search again", emptyList<RecentSearch>(), picked)
@@ -138,6 +142,20 @@ class RecentSearchRemoveTest {
     fun theMenuTabletDark() = longPressZoo("search-recent-remove-tablet-dark")
 
     @Test
+    @Config(qualifiers = "+notnight-mdpi")
+    fun theMenuLargeFontPhoneLight() {
+        RuntimeEnvironment.setFontScale(2f)
+        longPressZoo("search-recent-remove-large-font-phone-light")
+    }
+
+    @Test
+    @Config(qualifiers = "+night-mdpi")
+    fun theMenuLargeFontPhoneDark() {
+        RuntimeEnvironment.setFontScale(2f)
+        longPressZoo("search-recent-remove-large-font-phone-dark")
+    }
+
+    @Test
     fun talkBackRemovesWithTheRowsAction() {
         showRecents()
         val row = compose.onNode(hasClickAction().and(hasText("zoo")))
@@ -154,6 +172,7 @@ class RecentSearchRemoveTest {
     @Test
     fun withoutAWayToRemoveALongPressDoesNothing() {
         showRecents(removable = false)
+        compose.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("zoo"))
         compose.onNodeWithText("zoo").performTouchInput { longClick() }
         compose.onNodeWithText("Remove from recent searches").assertDoesNotExist()
         val config = compose.onNode(hasClickAction().and(hasText("zoo"))).fetchSemanticsNode().config

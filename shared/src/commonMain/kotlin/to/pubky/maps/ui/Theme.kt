@@ -147,7 +147,8 @@ fun pillShape(lineHeight: Dp): Shape = RoundedCornerShape(lineHeight / 2)
  * in its place), the round buttons and the cards that float (a place's card, the guidance bar, the
  * picker's and a track's card), [notice] for the lines saying what is missing (a step apart from the
  * controls above them), [sheet] for the bottom sheets and the side panels of a wide screen, and
- * [edge] around each of them but a sheet. [skeleton] fills the bars that stand in for what still loads.
+ * [edge] around each of them and dropdown menus ([AppDropdownMenu]), not sheets. [skeleton] fills
+ * the bars that stand in for what still loads.
  *
  * Light, a white control and its shadow stand out from the light map, so there is no edge. Dark, a
  * shadow does not show, and the default dark styles' land ranges from nearly black (OpenFreeMap

@@ -68,6 +68,7 @@ read on any map style, and the same thing has the same colour everywhere.
 | Over the map (`MapSurfaces.control`) | `surfaceContainerLowest`, 3 dp shadow | `surfaceContainerHigh`, 1 dp `outlineVariant` edge | The search bar, round buttons, floating cards (the guidance bar, the area picker's card) |
 | Sheet and side panel (`MapSurfaces.sheet`) | `surfaceContainerLow`, 3 dp shadow | `surfaceContainerLow`; the side panel has the edge | The place, track and results sheets, the Layers, Map data and offline sheets, the search, place and track panels of a wide screen |
 | Notice (`MapSurfaces.notice`) | `surfaceContainerHighest` | the same, with the edge | The lines that say what is missing |
+| Dropdown menu (`AppDropdownMenu`) | `surfaceContainer`, 3 dp shadow | `surfaceContainer`, with the edge | Context and overflow menus |
 | Skeleton (`MapSurfaces.skeleton`) | `outlineVariant` | the same | The bars that stand in for what still loads |
 | Selected | `secondaryContainer` | the same | Picked chips, rows, mode tabs |
 

@@ -294,6 +294,15 @@ class PlaceIconActionsTest {
     }
 
     @Test
+    @Config(qualifiers = "+night-mdpi")
+    fun theMoreMenuPhoneDark() {
+        show(SheetStop.Half)
+        iconButton("More").performClick()
+        compose.onNode(hasText("Tag") and hasAnyAncestor(isPopup())).assertIsDisplayed()
+        captureScreenRoboImage("screenshots/place-actions-more-phone-dark.png")
+    }
+
+    @Test
     fun aBookmarkedPlaceSaysBookmarked() {
         bookmarked = true
         show()
@@ -364,6 +373,15 @@ class PlaceIconActionsTest {
         iconButton("More").performClick()
         compose.onNode(hasText("Tag") and hasAnyAncestor(isPopup())).assertIsDisplayed()
         captureScreenRoboImage("screenshots/place-actions-more-tablet-light.png")
+    }
+
+    @Test
+    @Config(qualifiers = "w1280dp-h800dp-night-mdpi")
+    fun thePanelsMoreDark() {
+        show()
+        iconButton("More").performClick()
+        compose.onNode(hasText("Tag") and hasAnyAncestor(isPopup())).assertIsDisplayed()
+        captureScreenRoboImage("screenshots/place-actions-more-tablet-dark.png")
     }
 
     @Test

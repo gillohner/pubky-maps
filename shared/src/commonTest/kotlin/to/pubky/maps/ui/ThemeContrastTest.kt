@@ -143,5 +143,10 @@ class ThemeContrastTest {
         assertEquals(DarkColors.surfaceContainerLow, dark.sheet)
         // A shadow does not show on a dark map: a 1 dp edge in outlineVariant instead.
         assertEquals(BorderStroke(1.dp, DarkColors.outlineVariant), dark.edge)
+        for (surface in listOf("surface", "surfaceContainerLow", "surfaceContainer", "surfaceContainerHigh")) {
+            val fill = DarkColors.surfaces().getValue(surface)
+            val ratio = contrast(DarkColors.outlineVariant, fill)
+            assertTrue(ratio >= 1.5, "dark outlineVariant on $surface is $ratio, needs >= 1.5:1")
+        }
     }
 }

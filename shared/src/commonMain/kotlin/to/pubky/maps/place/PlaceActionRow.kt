@@ -16,7 +16,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledIconButton
@@ -44,6 +43,7 @@ import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import to.pubky.maps.ui.AppDropdownMenu
 import to.pubky.maps.ui.AppIcons
 import to.pubky.maps.ui.LabelIcon
 import to.pubky.maps.ui.Motion
@@ -296,7 +296,7 @@ private fun OverflowMenu(
     open: Boolean,
     onDismiss: () -> Unit,
 ) {
-    DropdownMenu(expanded = open, onDismissRequest = onDismiss) {
+    AppDropdownMenu(expanded = open, onDismissRequest = onDismiss) {
         rest.forEach { action ->
             val icon: @Composable () -> Unit = { Icon(action.icon, contentDescription = null) }
             if (action.choices.isEmpty()) {
@@ -333,7 +333,7 @@ private fun ChoicesMenu(
     onDismiss: () -> Unit,
 ) {
     if (choices.isEmpty()) return
-    DropdownMenu(expanded = open, onDismissRequest = onDismiss) {
+    AppDropdownMenu(expanded = open, onDismissRequest = onDismiss) {
         choices.forEach { choice ->
             DropdownMenuItem(
                 text = { Text(choice.label) },

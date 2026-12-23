@@ -11,7 +11,6 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -57,6 +56,7 @@ import to.pubky.maps.offline.regions.rowOf
 import to.pubky.maps.offline.regions.updateAllBytes
 import to.pubky.maps.settings.SettingsList
 import to.pubky.maps.settings.SwitchRow
+import to.pubky.maps.ui.AppDropdownMenu
 import to.pubky.maps.ui.AppIcons
 import to.pubky.maps.ui.ListRow
 import to.pubky.maps.ui.PageBar
@@ -326,7 +326,7 @@ private fun RegionsScaffold(
                     if (menu.isNotEmpty()) {
                         Box {
                             IconButton(onClick = { menuOpen = true }) { Icon(AppIcons.MoreVert, contentDescription = "More") }
-                            DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                            AppDropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
                                 for ((label, action) in menu) {
                                     DropdownMenuItem(
                                         text = { Text(label) },
@@ -513,7 +513,7 @@ private fun AreaMenu(
                 listOfNotNull(show, "Delete" to onDelete)
             }
         }
-    DropdownMenu(expanded = expanded, onDismissRequest = onDismiss) {
+    AppDropdownMenu(expanded = expanded, onDismissRequest = onDismiss) {
         for ((label, action) in items) {
             DropdownMenuItem(
                 text = { Text(label) },
