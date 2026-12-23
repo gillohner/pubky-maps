@@ -52,7 +52,7 @@ class TypedPostsInputs(
  * servers of the list, which also draw where they have photos on the map when the user turns that
  * layer on, and a public transport stop's page its next departures from the timetable servers of the
  * list, and the Bitcoin layer BTC Map's places from the servers of its list, kept in the no-backup
- * folder, and the wheelchair access layer the places in view from the Overpass list. Create it once per process.
+ * folder, and the wheelchair access and vegan layers the places in view from the Overpass list. Create it once per process.
  */
 fun androidPlaceServices(
     context: Context,
@@ -81,6 +81,8 @@ fun androidPlaceServices(
     wheelchairOffline: KeptWheelchairPlaces? = null,
     /** Kept OpenStreetMap bitcoin places of the downloaded regions and custom areas, drawn without a connection. */
     bitcoinOffline: KeptBitcoinOsmPlaces? = null,
+    /** Kept vegan places of the downloaded regions and custom areas, drawn without a connection. */
+    veganOffline: KeptVeganPlaces? = null,
 ): PlaceServices {
     fun servers(service: Service): List<String> = (settings.settings.value ?: AppSettings()).servers[service].map { it.url }
     val client = searchHttpClient(appVersion)
@@ -97,6 +99,7 @@ fun androidPlaceServices(
     // State lives on the main thread; requests run on Ktor's own threads, the cache on IO.
     val main = CoroutineScope(scope.coroutineContext + Dispatchers.Main.immediate)
     val wheelchair = WheelchairLayer(OverpassWheelchair(client), main, health, offline = wheelchairOffline)
+    val vegan = VeganLayer(OverpassVegan(client), main, health, offline = veganOffline)
     return PlaceServices(
         pages =
             PlacePageController(
@@ -106,8 +109,8 @@ fun androidPlaceServices(
                 kept = offline,
                 viewer = viewer,
                 localities = localities,
-                // A place the wheelchair access layer drew says its access when its card has no OSM details.
-                details = { osm -> details.detailsOf(osm) ?: wheelchair.detailsOf(osm) },
+                // A place the wheelchair access or vegan layer drew says so when its card has no OSM details.
+                details = { osm -> mergeKeptDetails(details.detailsOf(osm), wheelchair.detailsOf(osm), vegan.detailsOf(osm)) },
             ),
         layer = MapPlacesLayer(data, main, health = health, offline = offline),
         data = data,
@@ -143,6 +146,7 @@ fun androidPlaceServices(
                 offline = bitcoinOffline,
             ),
         wheelchair = wheelchair,
+        vegan = vegan,
         typed = typed?.let { androidTypedServices(context, main, it.core, it.account, it.deleted, settings, client) },
     )
 }

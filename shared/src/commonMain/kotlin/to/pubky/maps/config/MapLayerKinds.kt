@@ -77,6 +77,12 @@ enum class MapDetail(
      * Overpass online, and from the downloaded regions' and custom areas' kept details offline.
      */
     Wheelchair("wheelchair", "Wheelchair access", onByDefault = false, service = Service.Overpass, needsConnection = false),
+
+    /**
+     * Places that cater for vegans (`diet:vegan=only`, `yes`, `limited`): through Overpass online,
+     * and from the downloaded regions' and custom areas' kept details offline.
+     */
+    Vegan("vegan", "Vegan", onByDefault = false, service = Service.Overpass, needsConnection = false),
     ;
 
     companion object {

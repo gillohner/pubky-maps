@@ -12,10 +12,13 @@ import to.pubky.maps.offline.PlaceWords
 import to.pubky.maps.offline.until
 import to.pubky.maps.place.BitcoinPlace
 import to.pubky.maps.place.GeoBox
+import to.pubky.maps.place.VeganPlace
 import to.pubky.maps.place.WheelchairPlace
 import to.pubky.maps.place.hasBitcoinFromFacts
+import to.pubky.maps.place.isPoiDetailsKind
 import to.pubky.maps.place.isWheelchairPlaceKind
 import to.pubky.maps.place.osmBitcoinPlace
+import to.pubky.maps.place.veganFromFacts
 import to.pubky.maps.place.wheelchairFromFacts
 import to.pubky.maps.search.SearchJson
 import to.pubky.maps.search.categoryOf
@@ -797,6 +800,18 @@ internal class RegionSearchFile private constructor(
         detailsPlacesIn(box, BITCOIN_FACTS_SQL) { osm, lat, lon, name, kind, facts ->
             if (kind?.line == true || kind?.key == "route") return@detailsPlacesIn null
             if (hasBitcoinFromFacts(facts)) osmBitcoinPlace(osm, lat, lon, name) else null
+        }.distinctBy { it.osm }
+
+    /**
+     * The places in [box] (`south <= lat < north`, `west <= lon < east`) whose OpenStreetMap details
+     * hold a `diet:vegan` value the app reads (`only`, `yes`, `limited`), read through the file's
+     * place grid cells and joined with `details`. Streets, paths and platforms are left out.
+     */
+    fun veganIn(box: GeoBox): List<VeganPlace> =
+        detailsPlacesIn(box, "d.facts LIKE '%\"diet:vegan\"%'") { osm, lat, lon, name, kind, facts ->
+            if (kind != null && !isPoiDetailsKind(kind.key, kind.value, kind.line)) return@detailsPlacesIn null
+            val vegan = veganFromFacts(facts) ?: return@detailsPlacesIn null
+            VeganPlace(osm = osm, lat = lat, lon = lon, name = name, vegan = vegan)
         }.distinctBy { it.osm }
 
     private inline fun <T : Any> detailsPlacesIn(

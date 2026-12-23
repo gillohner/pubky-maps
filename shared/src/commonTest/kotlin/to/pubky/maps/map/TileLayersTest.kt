@@ -308,4 +308,29 @@ class TileLayersTest {
         // Switched off, a failure it had is not named.
         assertEquals(emptySet(), notDrawnLists(online.copy(details = emptySet()), emptyMap(), false, wheelchairUnreachable = true))
     }
+
+    @Test
+    fun veganIsAskedForTheViewNotAsTilesAndStaysDrawnOffline() {
+        val online = MapLayerChoice(MapType.Default, setOf(MapDetail.Vegan), usable = true)
+        assertEquals(listOf(MapDetail.Vegan), online.shownDetails)
+        assertEquals(emptySet(), online.tileServices())
+        val offline = online.copy(usable = false)
+        assertEquals(listOf(MapDetail.Vegan), offline.shownDetails)
+        assertEquals("Vegan on", offline.changedFromDefault)
+        assertEquals(emptySet(), notDrawnLists(offline, emptyMap(), streetPhotosDrawn = false))
+        assertEquals("Vegan on", online.changedFromDefault)
+        val failed = notDrawnLists(online, emptyMap(), streetPhotosDrawn = false, veganUnreachable = true)
+        assertEquals(setOf(Service.Overpass), failed)
+        assertEquals(null, online.copy(notDrawn = failed).changedFromDefault)
+        assertEquals(
+            "Can't reach the vegan layer",
+            cantReachLine(
+                unreachableLayers(online, streetPhotosUnreachable = false, tileStates = emptyMap(), veganUnreachable = true),
+            ),
+        )
+        // With both Overpass layers on, if only one failed the service stays drawn.
+        val both = MapLayerChoice(MapType.Default, setOf(MapDetail.Wheelchair, MapDetail.Vegan), usable = true)
+        assertEquals(emptySet(), notDrawnLists(both, emptyMap(), streetPhotosDrawn = false, veganUnreachable = true))
+        assertEquals(setOf(Service.Overpass), notDrawnLists(both, emptyMap(), false, wheelchairUnreachable = true, veganUnreachable = true))
+    }
 }

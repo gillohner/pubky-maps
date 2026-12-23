@@ -113,6 +113,7 @@ class PubkyMapsApplication : Application() {
             areaLocalities = offlinePlaces,
             areaWheelchair = offlineDetails,
             areaBitcoin = offlineDetails,
+            areaVegan = offlineDetails,
         )
     }
 
@@ -168,6 +169,7 @@ class PubkyMapsApplication : Application() {
             pinakesResolves = pinakesShapes::resolvesOf,
             wheelchairOffline = offlineSources,
             bitcoinOffline = offlineSources,
+            veganOffline = offlineSources,
         )
     }
 

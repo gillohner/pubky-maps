@@ -22,6 +22,8 @@ import to.pubky.maps.place.KeptPlaceDetails
 import to.pubky.maps.place.OfflineLocality
 import to.pubky.maps.place.TimedBitcoin
 import to.pubky.maps.place.TimedBitcoinPlaces
+import to.pubky.maps.place.TimedVegan
+import to.pubky.maps.place.TimedVeganPlaces
 import to.pubky.maps.place.TimedWheelchair
 import to.pubky.maps.place.TimedWheelchairPlaces
 import to.pubky.maps.search.SearchArea
@@ -65,7 +67,8 @@ class RegionSearch(
     KeptPlaceDetails,
     OfflineLocality,
     TimedWheelchairPlaces,
-    TimedBitcoinPlaces {
+    TimedBitcoinPlaces,
+    TimedVeganPlaces {
     /** A region's search file as opened: [file] is null when it is in a format this app does not read. */
     private class Opened(
         val pack: RegionPack,
@@ -205,6 +208,15 @@ class RegionSearch(
                     .mapNotNull { place -> place.osmId?.let { TimedBitcoin(it, place, at) } }
             }
 
+    /** The places in [box] whose `diet:vegan` tag the regions keep, paired with each region's data time. */
+    override fun timedVeganIn(box: GeoBox): List<TimedVegan> =
+        files()
+            .sortedByDescending { it.pack.mapData ?: it.pack.built }
+            .flatMap { open ->
+                val at = open.pack.mapData ?: open.pack.built
+                runCatching { open.file?.veganIn(box) }.getOrNull().orEmpty().map { TimedVegan(it.osm, it, at) }
+            }
+
     /** The district and town of [point] by the labels of the first region that has places around it; null when none has. */
     override fun localityOf(
         osm: OsmId?,
@@ -273,11 +285,16 @@ class OfflineSources(
         object : TimedBitcoinPlaces {
             override fun timedBitcoinIn(box: GeoBox): List<TimedBitcoin> = emptyList()
         },
+    private val areaVegan: TimedVeganPlaces =
+        object : TimedVeganPlaces {
+            override fun timedVeganIn(box: GeoBox): List<TimedVegan> = emptyList()
+        },
 ) : OfflinePlaceSearch,
     KeptPlaceDetails,
     OfflineLocality,
     TimedWheelchairPlaces,
-    TimedBitcoinPlaces {
+    TimedBitcoinPlaces,
+    TimedVeganPlaces {
     override suspend fun search(
         query: String,
         area: SearchArea,
@@ -313,6 +330,8 @@ class OfflineSources(
         regions.timedWheelchairIn(box) + areaWheelchair.timedWheelchairIn(box)
 
     override fun timedBitcoinIn(box: GeoBox): List<TimedBitcoin> = regions.timedBitcoinIn(box) + areaBitcoin.timedBitcoinIn(box)
+
+    override fun timedVeganIn(box: GeoBox): List<TimedVegan> = regions.timedVeganIn(box) + areaVegan.timedVeganIn(box)
 
     override fun localityOf(
         osm: OsmId?,

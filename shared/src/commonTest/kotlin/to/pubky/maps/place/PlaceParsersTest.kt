@@ -159,6 +159,7 @@ class PlaceParsersTest {
                     "phone" to "+41 44 251 54 54;+41 79 000 00 00",
                     "cuisine" to "coffee_shop;tea",
                     "payment:lightning" to "yes",
+                    "diet:vegan" to "only",
                     "level" to "0",
                 ),
             )!!
@@ -167,7 +168,13 @@ class PlaceParsersTest {
         assertEquals("+41 44 251 54 54", details.phone)
         assertEquals(listOf("Coffee shop", "Tea"), details.cuisine)
         assertEquals(listOf("Lightning"), details.bitcoin)
+        assertEquals(Vegan.Only, details.vegan)
         assertEquals("Floor 0", details.level)
+        assertEquals(Vegan.Yes, veganFromFacts("""{"diet:vegan":"yes"}"""))
+        assertEquals(Vegan.Limited, veganFromFacts("""{"diet:vegan":"limited"}"""))
+        assertNull(veganFromFacts("""{"diet:vegan":"no"}"""))
+        assertNull(veganFromFacts("""["not a map"]"""))
+        assertNull(veganFromFacts(null))
         assertNull(OsmDetails.from(emptyMap()))
         assertEquals("https://www.kunsthaus.ch", OsmDetails.webLink("www.kunsthaus.ch"))
         assertNull(OsmDetails.webLink("javascript://x"))

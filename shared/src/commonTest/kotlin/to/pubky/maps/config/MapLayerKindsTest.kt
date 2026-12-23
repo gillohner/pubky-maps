@@ -74,7 +74,7 @@ class MapLayerKindsTest {
         val offline = all.copy(usable = false)
         assertEquals(MapType.Default, offline.shownType)
         assertEquals(
-            listOf(MapDetail.PubkyPlaces, MapDetail.Bookmarks, MapDetail.Bitcoin, MapDetail.Outdoor, MapDetail.Wheelchair),
+            listOf(MapDetail.PubkyPlaces, MapDetail.Bookmarks, MapDetail.Bitcoin, MapDetail.Outdoor, MapDetail.Wheelchair, MapDetail.Vegan),
             offline.shownDetails,
         )
         assertTrue(offline.available(MapType.Default))
@@ -118,7 +118,7 @@ class MapLayerKindsTest {
         assertTrue("s2cloudless_3857" in ServerDefaults.lists[Service.Satellite].single().url)
         // Each layer that needs a server names its list; Bitcoin and Wheelchair access name theirs but draw from the phone too.
         for (type in MapType.entries) assertEquals(type != MapType.Default, type.service != null)
-        for (detail in MapDetail.entries - MapDetail.Bitcoin - MapDetail.Wheelchair) {
+        for (detail in MapDetail.entries - MapDetail.Bitcoin - MapDetail.Wheelchair - MapDetail.Vegan) {
             assertEquals(detail.needsConnection, detail.service != null, "$detail")
         }
         assertEquals(Service.BtcMap, MapDetail.Bitcoin.service)
@@ -126,6 +126,8 @@ class MapLayerKindsTest {
         assertFalse(Service.BtcMap.isTileTemplate)
         assertEquals(Service.Overpass, MapDetail.Wheelchair.service)
         assertFalse(MapDetail.Wheelchair.needsConnection)
+        assertEquals(Service.Overpass, MapDetail.Vegan.service)
+        assertFalse(MapDetail.Vegan.needsConnection)
     }
 
     @Test

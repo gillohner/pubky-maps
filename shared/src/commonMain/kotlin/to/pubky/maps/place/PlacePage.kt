@@ -832,6 +832,7 @@ private fun OsmDetailRows(
         osm.email?.let { mail -> DetailRow(AppIcons.Mail, mail, "Write an email") { actions.onOpenLink("mailto:$mail") } }
         osm.wheelchair?.let { DetailRow(AppIcons.Accessible, it.text) }
         if (osm.cuisine.isNotEmpty()) DetailRow(AppIcons.Restaurant, osm.cuisine.joinToString(", "))
+        osm.vegan?.let { DetailRow(AppIcons.Eco, it.text) }
         osm.level?.let { DetailRow(AppIcons.Floor, it) }
         osm.operator?.let { DetailRow(AppIcons.Business, "Run by $it") }
         if (osm.bitcoin.isNotEmpty()) DetailRow(AppIcons.Bolt, "Accepts " + osm.bitcoin.joinToString(", "))

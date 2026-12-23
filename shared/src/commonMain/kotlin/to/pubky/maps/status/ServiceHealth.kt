@@ -35,6 +35,9 @@ enum class ServicePart(
 
     /** The wheelchair access layer is on and no Overpass server answered for a part of the map in view. */
     Wheelchair("Can't reach wheelchair access"),
+
+    /** The vegan layer is on and no Overpass server answered for a part of the map in view. */
+    Vegan("Can't reach the vegan layer"),
 }
 
 /**

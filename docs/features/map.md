@@ -229,8 +229,8 @@ sheet:
    **Pubky places** and **Bookmarks** are on until you turn them off; **Street view**,
    **Transit** (railways, trams, subways and stations), **Cycling** (signed cycle routes),
    **Hiking** (signed hiking trails), **Bitcoin** (places that take bitcoin), **Outdoor
-   essentials** (drinking water, toilets, shelters and picnic sites) and **Wheelchair access** are
-   off until you turn them on.
+   essentials** (drinking water, toilets, shelters and picnic sites), **Wheelchair access** and
+   **Vegan** are off until you turn them on.
 
 | Layer | Drawn | Source (server list) |
 | --- | --- | --- |
@@ -242,19 +242,20 @@ sheet:
 | Cycling, Hiking | Tiles at 90 % opacity, to zoom 18 | Cycling layer, Hiking layer: Waymarked Trails |
 | Bitcoin | Amber badges, dots where they crowd ([below](#bitcoin)) | Bitcoin layer: BTC Map, and your regions and areas offline |
 | Outdoor essentials | Blue badges from zoom 15 ([below](#outdoor-essentials)) | The base map's own tiles: no server of its own |
-| Wheelchair access | Green, yellow and red badges from zoom 16 ([below](#wheelchair-access)) | Place details and wheelchair access: Overpass online, and your regions and areas offline |
+| Wheelchair access | Green, yellow and red badges from zoom 16 ([below](#wheelchair-access)) | Place details and map layers: Overpass online, and your regions and areas offline |
+| Vegan | Dark green, green and yellow badges from zoom 16 ([below](#vegan)) | Place details and map layers: Overpass online, and your regions and areas offline |
 
 - The choice is kept in the settings, and the map opens with it the next time.
 - Each tile layer is drawn from the first server of its list that serves a tile ([Settings and
   servers](settings-and-servers.md)); Bitcoin draws from the phone, Outdoor essentials from the
-  base map's tiles and Wheelchair access from Overpass online or from your regions and areas offline
-  (below). A layer's credit shows in **Map data** while it is drawn. A layer
+  base map's tiles and Wheelchair access and Vegan from Overpass online or from your regions and
+  areas offline (below). A layer's credit shows in **Map data** while it is drawn. A layer
   that is off asks nothing. Pubky places off also stops asking Pinakes for the places in view.
 - When no server of a layer's list answers, one line under the toggles names every such layer
   ("Can't reach the terrain map and the hiking layer") with **Try again**, and the map's notice
   says "Can't reach map layers" (street-level photos keep their own "Can't reach street-level
-  photos", Bitcoin "Can't reach the Bitcoin layer" and Wheelchair access "Can't reach wheelchair
-  access") until a server answers or the layer is
+  photos", Bitcoin "Can't reach the Bitcoin layer", Wheelchair access "Can't reach wheelchair
+  access" and Vegan "Can't reach the vegan layer") until a server answers or the layer is
   switched off. Bitcoin counts as missing only while the phone has none of BTC Map's places: with
   a BTC Map list on the phone it keeps drawing that one, and with kept OpenStreetMap places in
   view it still draws those while reporting that BTC Map could not be reached.
@@ -262,8 +263,8 @@ sheet:
   Street view, Transit, Cycling, Hiking) is greyed out, asks nothing and is not drawn, and
   one line says why: "Greyed-out layers need a connection." The choice stays, and the map draws it
   again with the connection. Pubky places (of your regions and areas), Bookmarks, Bitcoin (the
-  list on the phone, plus your regions and areas), Outdoor essentials (in your regions and areas) and Wheelchair access (in
-  your regions and areas) stay.
+  list on the phone, plus your regions and areas), Outdoor essentials (in your regions and areas),
+  Wheelchair access (in your regions and areas) and Vegan (in your regions and areas) stay.
 - The Layers button is tinted while the map draws differently from how it starts (another map
   type, or a layer that is off by default switched on, once it is on the map (its tiles or places
   drawn): not while its servers are asked or when none answered). TalkBack reads that state:
@@ -363,6 +364,28 @@ with the wheelchair sign, green for accessible, yellow for partly accessible, re
 - The layer asks nothing while the page of typed coordinates or a dropped pin is open and you have
   not moved the map, as the Pubky places layer: those points never leave the phone.
 
+### Vegan
+
+Turn on **Vegan** to see, from zoom 16, named places that cater for vegans as OpenStreetMap says
+it (`diet:vegan=only`, `yes` or `limited`): a badge with a leaf sign, dark green for vegan-only,
+green for vegan options, and yellow for limited options.
+
+- Online with Offline mode off, the layer asks Overpass per 1/64° grid cell in view the same way
+  [Wheelchair access](#wheelchair-access) does, keeping up to 32 cells for a day, and falls back
+  to the `diet:vegan` tags kept in your downloaded [regions](offline.md) and custom offline areas
+  while cells load or fail. In Offline mode and without a connection it draws only those kept
+  details without asking Overpass or reporting an outage.
+- Where they crowd, vegan-only places win over vegan options, and those over limited options.
+  Street and place names and the Pubky places' highlights stay above them.
+- **Map data** credits OpenStreetMap while the badges are drawn.
+- A tap on a badge opens the place's page, which says "Vegan only", "Vegan options" or "Limited
+  vegan options" under Details from the card, from your regions and areas, or from the layer's
+  answer.
+- When no server answers for a cell in view online, the map's notice says "Can't reach the vegan
+  layer" and the panel says the same with **Try again**.
+- The layer asks nothing while the page of typed coordinates or a dropped pin is open and you have
+  not moved the map.
+
 ## Credits and Map data
 
 The map always shows the copyright credits of the style it draws, from its server-list entry, as one
@@ -420,9 +443,9 @@ missing parts, Offline maps) ends with a chevron, and the update chip with **Ins
   that goes missing raises it again, and so does a part that answers and later goes missing again.
 - In Offline mode or without a connection, no missing service is named: the offline icon in the
   search bar says it once.
-- The chip names six parts: "Can't reach your homeserver", "Can't reach Pubky places", "Can't
+- The chip names seven parts: "Can't reach your homeserver", "Can't reach Pubky places", "Can't
   reach street-level photos", "Can't reach map layers" (a [map layer](#layers) you chose), "Can't
-  reach the Bitcoin layer" and "Can't reach wheelchair access". A failed search says so in its
+  reach the Bitcoin layer", "Can't reach wheelchair access" and "Can't reach the vegan layer". A failed search says so in its
   results, a failed route in the route sheet, a stop's missing departures on its page, and each
   only there. While the open results say that Pubky places do not answer, the chip leaves them out
   too.
@@ -474,6 +497,7 @@ Paths are under `shared/src/commonMain/kotlin/to/pubky/maps/`.
   the list tried again by itself.
 - `place/BitcoinPlaces.kt`, `map/BitcoinPins.kt`: the Bitcoin layer's list on the phone and its badges.
 - `place/WheelchairPlaces.kt`, `map/WheelchairPins.kt`: the wheelchair access layer's cells from Overpass online, its offline reads from regions and areas, and its badges.
+- `place/OverpassCells.kt`, `place/VeganPlaces.kt`, `map/VeganPins.kt`: shared Overpass cell grid and the vegan layer.
 
 ## Decisions
 

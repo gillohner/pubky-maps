@@ -388,6 +388,17 @@ object AppIcons {
 
     val Accessible: ImageVector by lazy { icon("Accessible", ACCESSIBLE_GLYPH) }
 
+    val Eco: ImageVector by lazy {
+        icon(
+            "Eco",
+            "M213-175q-43.59-45-68.3-104Q120-338 120-400q0-73 25.5-133.5T222-645q62-62 180-90.5T700-759q20 1 36 8t29 20" +
+                "q13 13 20.5 29t8.5 36q3 90-2 164.5T772.5-367Q758-307 735-261t-55 78q-51 51-110 77T444-80q-69 0-126.5-23.5T213-175Z" +
+                "m103 0q25 17 58 26t69.92 9Q497-140 547-162t91-64q27-27 46-70.5t31-103Q727-459 731-534t0-165q-94-2-168.5 2.5" +
+                "T431-680q-57 12-98 30.5T266-604q-42 43-64 91t-22 98q0 48 20.5 100.5T251-230q53-98 127-176t157-123q-87 75-141 162.5" +
+                "T316-175Zm0 0Zm0 0Z",
+        )
+    }
+
     val Restaurant: ImageVector by lazy {
         icon(
             "Restaurant",
@@ -1087,6 +1098,12 @@ internal const val ACCESSIBLE_GLYPH =
         "q45 54 81.5 79t78.5 33q17 3 29 15t12 29q0 17-12.5 28t-28.5 8q-44-8-85.5-28T560-518v138h120q33 0 56.5 23.5T760-300v180" +
         "q0 17-11.5 28.5T720-80ZM480-720q-33 0-56.5-23.5T400-800q0-33 23.5-56.5T480-880q33 0 56.5 23.5T560-800q0 33-23.5 56.5" +
         "T480-720Z"
+
+/** Material Symbols Rounded "eco" (filled, weight 400; Apache-2.0), the vegan layer's badge. */
+internal const val ECO_GLYPH =
+    "M444-80q-42 0-78.5-8T298-112q32-119 87.5-230.5T535-529q-112 54-194.5 150T228-161q-4-4-7.5-7t-7.5-7q-45-45-69-103" +
+        "t-24-122q0-69 26-133t75-113q70-72 175-97t303-17q20 1 36.5 8.5T765-731q13 13 21 29.5t9 36.5q10 194-17 302t-99 180" +
+        "q-48 50-109 76.5T444-80Z"
 
 /** The Material Symbols "currency_bitcoin" path, also the glyph of the map's Bitcoin badges. */
 internal const val BITCOIN_SIGN =

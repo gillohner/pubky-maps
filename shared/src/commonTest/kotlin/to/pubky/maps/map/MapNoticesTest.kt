@@ -126,12 +126,20 @@ class MapNoticesTest {
                 ServicePart.MapLayers,
                 ServicePart.Bitcoin,
                 ServicePart.Wheelchair,
+                ServicePart.Vegan,
             ),
             partsOnTheChip(all),
         )
         // Open results that say Pubky places do not answer.
         assertEquals(
-            setOf(ServicePart.Homeserver, ServicePart.StreetPhotos, ServicePart.MapLayers, ServicePart.Bitcoin, ServicePart.Wheelchair),
+            setOf(
+                ServicePart.Homeserver,
+                ServicePart.StreetPhotos,
+                ServicePart.MapLayers,
+                ServicePart.Bitcoin,
+                ServicePart.Wheelchair,
+                ServicePart.Vegan,
+            ),
             partsOnTheChip(all, resultsSayPubkyPlaces = true),
         )
         assertEquals(emptySet(), partsOnTheChip(setOf(ServicePart.Search, ServicePart.Routing, ServicePart.Departures)))

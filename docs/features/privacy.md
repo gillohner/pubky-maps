@@ -52,7 +52,7 @@ For every file, see [Architecture](../architecture.md#data-on-the-phone).
 | Photon, Pinakes | What you search, near the map's view |
 | Pinakes | The map's view (widened to a 1/16° grid); which areas are downloaded (the area widened to a 1/16° grid); the links of your Bookmarked and Tagged web pages and of places it names for you |
 | Nexus | The places you open; which places are in your downloaded areas |
-| Overpass | Which areas you keep; online with the Wheelchair access layer on, the map's view from zoom 16 (widened to a 1/64° grid) |
+| Overpass | Which areas you keep; online with the Wheelchair access or Vegan layer on, the map's view from zoom 16 (widened to a 1/64° grid) |
 | Offline regions (and the servers its list names) | That you opened Offline maps, at most once a day, and which regions you download and update |
 | Valhalla | The start and end of each route |
 | OpenStreetMap API | The notes you send (public, anonymous) |
