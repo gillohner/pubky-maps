@@ -43,6 +43,7 @@ enum class Service(
     Regions("regions"),
     Photon("photon"),
     Pinakes("pinakes"),
+    Wikipedia("wikipedia"),
     Nexus("nexus"),
     Overpass("overpass"),
     Valhalla("valhalla"),

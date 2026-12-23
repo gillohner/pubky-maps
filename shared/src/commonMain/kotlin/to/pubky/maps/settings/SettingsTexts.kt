@@ -15,6 +15,7 @@ internal val Service.title: String
             Service.Regions -> "Offline regions"
             Service.Photon -> "Search"
             Service.Pinakes -> "Places"
+            Service.Wikipedia -> "Wikipedia"
             Service.Nexus -> "Tags and posts"
             Service.Overpass -> "Place details and map layers"
             Service.Valhalla -> "Routes"
@@ -56,6 +57,11 @@ internal val Service.description: String
 
             Service.Pinakes -> {
                 "Pinakes servers: place details, links and what people use."
+            }
+
+            Service.Wikipedia -> {
+                "Wikipedia servers: place introductions in your language. They learn which article a place you open has, " +
+                    "except in Offline mode where only cached text shows."
             }
 
             Service.Nexus -> {

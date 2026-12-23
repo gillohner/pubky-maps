@@ -27,6 +27,7 @@ import to.pubky.maps.search.searchHttpClient
 import to.pubky.maps.status.ServiceHealth
 import to.pubky.maps.typed.androidTypedServices
 import java.io.File
+import java.util.Locale
 
 /** What typed posts' reads need beyond the place services: the Rust core and the account. */
 class TypedPostsInputs(
@@ -111,6 +112,8 @@ fun androidPlaceServices(
                 localities = localities,
                 // A place the wheelchair access or vegan layer drew says so when its card has no OSM details.
                 details = { osm -> mergeKeptDetails(details.detailsOf(osm), wheelchair.detailsOf(osm), vegan.detailsOf(osm)) },
+                wikipedia = HttpWikipedia(client) { servers(Service.Wikipedia) },
+                language = { Locale.getDefault().language },
             ),
         layer = MapPlacesLayer(data, main, health = health, offline = offline),
         data = data,

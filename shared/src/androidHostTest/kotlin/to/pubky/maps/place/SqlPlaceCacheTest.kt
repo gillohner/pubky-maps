@@ -62,4 +62,21 @@ class SqlPlaceCacheTest {
             assertEquals(1_000, saved.socialAt)
             assertNull(cache.read("geo:47.1,8.5"))
         }
+
+    @Test
+    fun wikipediaSummaryAndTimestampRoundTripThroughSqlite() =
+        runTest {
+            val cache = SqlPlaceCache(driver)
+            val summary =
+                WikipediaSummary(
+                    extract = "Das Kunsthaus Zürich ist ein Kunstmuseum.",
+                    url = "https://de.wikipedia.org/wiki/Kunsthaus_Z%C3%BCrich",
+                    lang = "de",
+                    title = "Kunsthaus Zürich",
+                )
+            cache.write(PlaceSnapshot(uri = FakePlaceData.SCHOBER, savedAt = 12_000, wikipedia = summary, wikipediaAt = 9_000))
+            val read = assertNotNull(cache.read(FakePlaceData.SCHOBER))
+            assertEquals(summary, read.wikipedia)
+            assertEquals(9_000, read.wikipediaAt)
+        }
 }

@@ -41,6 +41,10 @@ object ServerDefaults {
     /** Where users report a wrong road or a missing path in OpenStreetMap. */
     val fixTheMap = AttributionLink("Report a map error", "https://www.openstreetmap.org/fixthemap")
 
+    const val WIKIPEDIA_DEFAULT_URL = "https://wikipedia.org"
+    const val WIKIDATA_COMPANION_URL = "https://www.wikidata.org"
+    const val CC_BY_SA_4_URL = "https://creativecommons.org/licenses/by-sa/4.0/"
+
     val lists =
         ServerLists(
             mapOf(
@@ -83,6 +87,9 @@ object ServerDefaults {
                 Service.Photon to listOf(ServerEntry("Photon by Komoot", "https://photon.komoot.io", listOf(photon, openStreetMap))),
                 Service.Pinakes to
                     listOf(ServerEntry("Pinakes (development)", "https://8092--main--pinakes--gil.coder.riginode.xyz")),
+                // Wikipedia introductions in the phone's language (else English), fetched when a
+                // place page opens. Off in Offline mode except cached introductions.
+                Service.Wikipedia to listOf(ServerEntry("Wikipedia", WIKIPEDIA_DEFAULT_URL)),
                 Service.Nexus to
                     listOf(ServerEntry("Nexus (development)", "https://8080--main--pubky-staging--gil.coder.riginode.xyz")),
                 // Public Overpass instances that need no key. dresel.systems' default endpoint holds

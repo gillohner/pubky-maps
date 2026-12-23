@@ -111,17 +111,26 @@ With Android's animations removed the sheet stands at each stop on the frame aft
    it came from; a long press copies the address), the offline note, and "Directions to other
    places start here." while the place is the chosen start.
 3. At a public transport stop, its next [departures](departures.md).
-4. The Pinakes card's photo and text, with their credits. An OpenStreetMap place nobody on Pubky
-   has referenced yet has no card in Pinakes: the page then asks Pinakes to read its OpenStreetMap
-   element (`POST /v1/resolve`, a few seconds at most; only servers of the Places list that
-   [say they read them](settings-and-servers.md#server-lists) are asked) and shows the card it
-   makes, with what the place is and its address, under the card's grey lines meanwhile. Pinakes
-   adds the place's photo and description from Wikidata within a minute or so, so they show the
-   next time the page opens.
-   A place Pinakes cannot read in time, or a link that is no OpenStreetMap element (a web page, a
-   map link), has no card, and the page shows no offline note: Pinakes did answer. Such a place is
-   read again the next time its page opens; a card kept from an earlier visit stays on the page
-   while it is.
+4. The Pinakes card's photo and **About** introduction, with their credits:
+   - Where the place has an explicit Wikipedia or Wikidata link (from the Pinakes card's "Also on",
+     its card's OpenStreetMap `wikipedia` or `wikidata` tag, or kept OpenStreetMap details once
+     stored), **About** fetches the full introduction from Wikipedia's `w/api.php` extracts API in
+     the phone's language (else English), collapsed to four lines with **More** to expand in place,
+     **Read on Wikipedia**, and the credit **Wikipedia, CC BY-SA 4.0**. Disambiguation pages and
+     missing articles leave no section, and the app never guesses an article from the place's name.
+     (Downloaded regions and custom offline areas do not store `wikipedia` or `wikidata` tags yet.)
+   - Pinakes' own summary shows immediately while Wikipedia loads (and stays when Wikipedia cannot
+     be reached, with its own credit).
+   - An OpenStreetMap place nobody on Pubky has referenced yet has no card in Pinakes: the page
+     then asks Pinakes to read its OpenStreetMap element (`POST /v1/resolve`, a few seconds at most;
+     only servers of the Places list that [say they read them](settings-and-servers.md#server-lists)
+     are asked) and shows the card it makes, with what the place is and its address, under the card's
+     grey lines meanwhile. Pinakes adds the place's photo and description from Wikidata within a
+     minute or so, so they show the next time the page opens.
+   - A place Pinakes cannot read in time, or a link that is no OpenStreetMap element (a web page, a
+     map link), has no card, and the page shows no offline note: Pinakes did answer. Such a place is
+     read again the next time its page opens; a card kept from an earlier visit stays on the page
+     while it is.
 5. OpenStreetMap details: opening hours with open or closed now, phone, website, wheelchair access,
    cuisine, vegan options. They come from the card's facts when Pinakes serves them, or, when the
    card brings none, from those a downloaded region or a custom area
@@ -201,8 +210,9 @@ public place, read with its card and Tags.
 ## How the page loads
 
 `PlacePageController` loads each part on its own: the Pinakes card (read on demand when Pinakes
-does not know the place yet), then Nexus Tags, Posts and people for every link of the place, then
-the collections. The links of the place are the one the user had, its OpenStreetMap element, the
+does not know the place yet), the Wikipedia introduction from `HttpWikipedia` (off in
+[Offline mode](offline.md#offline-mode)), then Nexus Tags, Posts and people for every link of the
+place, then the collections. The links of the place are the one the user had, its OpenStreetMap element, the
 card's own link and the spellings people referenced for it, the card's "Also on" links people
 referenced (the other members of its Pinakes group) and the spellings each of those carries, at
 most 100. Pinakes names a group's members and their spellings on the card, so the page reads no
@@ -222,6 +232,7 @@ by `scripts/place/record-fixtures.py`).
 Paths are under `shared/src/commonMain/kotlin/to/pubky/maps/`.
 
 - `place/PlacePageController.kt`, `place/PlacePage.kt`, `place/PlaceSheet.kt`: loading and layout.
+- `place/Wikipedia.kt`: Wikipedia introductions in the phone's language (else English).
 - `ui/MapSheet.kt`, `ui/SheetStops.kt`: the sheet, its stops and its rules; `ui/SidePanel.kt`: the
   panel beside the map; `ui/Skeleton.kt`: the grey bars.
 - `place/PlaceActionRow.kt`: the actions.

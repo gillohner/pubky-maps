@@ -272,6 +272,10 @@ class PlaceTextsTest {
             alsoOnShown(links, "https://www.openstreetmap.org/relation/3768127", "de").map { it.site },
         )
         assertEquals("Wikipedia (en)", alsoOnShown(links, "x", "fr").last().site)
+        assertEquals(
+            listOf("Official website"),
+            alsoOnShown(links, "https://www.openstreetmap.org/relation/3768127", "de", hasWikipedia = true).map { it.site },
+        )
     }
 
     @Test

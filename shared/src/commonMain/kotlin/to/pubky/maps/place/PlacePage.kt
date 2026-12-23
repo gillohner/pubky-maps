@@ -27,6 +27,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
@@ -88,6 +89,7 @@ import kotlinx.datetime.LocalDateTime
 import kotlinx.datetime.TimeZone
 import kotlinx.datetime.toLocalDateTime
 import to.pubky.maps.account.shortPubkyId
+import to.pubky.maps.config.ServerDefaults
 import to.pubky.maps.links.LinkProvider
 import to.pubky.maps.links.OpenInAction
 import to.pubky.maps.routing.DirectionsUi
@@ -429,13 +431,19 @@ fun PlaceSections(
         val card = page.card
         // What a stop's page is opened for, as Google Maps has it first.
         actions.departures?.let { DeparturesSection(it, card?.name ?: page.place.name, context, actions.onOpenLink) }
+        val wikiUrl = page.wikipedia?.url ?: card?.alsoOn?.let { alsoOnWikipediaUrl(it, context.language) }
+        val hasAbout = page.wikipedia != null || card?.description != null
         // Grey bars say "Loading…" once on the page: the first part that loads says it.
         var loadingSaid = page.cardLoading
         Loading(page.cardLoading, skeleton = { SkeletonBlock(listOf(1f, 0.8f, 0.6f)) }) {
             Column {
                 card?.image?.let { image -> CardImage(image, card.credit("image"), actions) }
-                // A place has a card's text, else its file's (a GPX waypoint's description).
-                (card?.description ?: page.place.description)?.let { Description(it) }
+                if (hasAbout) {
+                    AboutSection(page, wikiUrl, actions)
+                } else {
+                    // A GPX waypoint's description from its file (not a Wikipedia introduction).
+                    page.place.description?.let { Description(it) }
+                }
                 val osm = page.osm
                 val organizer = card?.event?.organizer?.takeIf { organizerText(it) != null }
                 // The details come with the card: with no card shown yet, a section of coordinates alone would
@@ -503,6 +511,7 @@ fun PlaceSections(
                         page.place.uri,
                         context.language,
                         hasWebsite = page.osm?.website != null,
+                        hasWikipedia = hasAbout && wikiUrl != null,
                     )
                 }.orEmpty()
         if (alsoOn.isNotEmpty()) AlsoOnSection(alsoOn, actions)
@@ -510,7 +519,7 @@ fun PlaceSections(
         if (actions.streetPhotos.isNotEmpty()) StreetPhotosSection(actions.streetPhotos, actions.onOpenStreetPhoto, actions.onOpenLink)
         // After the card, as the coordinates: under a loading page it would drop down as the sections come.
         if (!page.cardLoading) actions.onReportProblem?.let { ReportProblemButton(it) }
-        DataCredits(page, actions)
+        DataCredits(page)
     }
 }
 
@@ -777,6 +786,75 @@ private fun CardImage(
 @Composable
 private fun Description(text: String) {
     Text(text, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.padding(horizontal = Space.lg, vertical = Space.sm))
+}
+
+@Composable
+private fun AboutSection(
+    page: PlacePageState,
+    wikiUrl: String?,
+    actions: PlacePageActions,
+) {
+    val wikipedia = page.wikipedia
+    val card = page.card
+    val text = wikipedia?.extract ?: card?.description ?: return
+    val cardCredit = if (wikipedia == null) card?.credit("description") else null
+    val fromWikipedia = wikipedia != null || cardCredit?.provider == "wikipedia"
+    var expanded by remember(page.place.uri) { mutableStateOf(false) }
+    var hasOverflow by remember(page.place.uri, text) { mutableStateOf(false) }
+
+    Column {
+        SectionTitle("About")
+        Text(
+            text = text,
+            style = MaterialTheme.typography.bodyLarge,
+            maxLines = if (expanded) Int.MAX_VALUE else 4,
+            overflow = TextOverflow.Ellipsis,
+            onTextLayout = { result -> if (!expanded) hasOverflow = result.hasVisualOverflow },
+            modifier = Modifier.padding(horizontal = Space.lg, vertical = Space.xs),
+        )
+        if (hasOverflow && !expanded) {
+            TextButton(
+                onClick = { expanded = true },
+                modifier = Modifier.padding(horizontal = Space.lg - SectionActionInset).heightIn(min = TouchTarget),
+            ) {
+                Text("More")
+            }
+        }
+        if (wikiUrl != null) {
+            OutlinedButton(
+                onClick = { actions.onOpenLink(wikiUrl) },
+                contentPadding = PaddingValues(horizontal = 16.dp),
+                modifier = Modifier.padding(horizontal = Space.lg, vertical = Space.xs).heightIn(min = TouchTarget),
+            ) {
+                Text("Read on Wikipedia")
+            }
+        }
+        if (fromWikipedia) {
+            val licenceUrl = httpLink(cardCredit?.licenseUrl) ?: ServerDefaults.CC_BY_SA_4_URL
+            SmallText(
+                "Wikipedia, CC BY-SA 4.0",
+                Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = TouchTarget)
+                    .clickable(onClickLabel = "Open the licence") { actions.onOpenLink(licenceUrl) }
+                    .padding(horizontal = Space.lg)
+                    .wrapContentHeight(Alignment.CenterVertically),
+            )
+        } else if (cardCredit != null) {
+            SmallText(
+                creditText("Text", cardCredit),
+                cardCredit.link
+                    ?.let { link ->
+                        Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = TouchTarget)
+                            .clickable(onClickLabel = cardCredit.linkLabel) { actions.onOpenLink(link) }
+                            .padding(horizontal = Space.lg)
+                            .wrapContentHeight(Alignment.CenterVertically)
+                    } ?: Modifier.padding(horizontal = Space.lg, vertical = Space.xs),
+            )
+        }
+    }
 }
 
 /** OpenStreetMap's details and event organiser of the place, then its coordinates (last, as CoMaps and OsmAnd list them). */
@@ -1481,32 +1559,21 @@ private fun NothingOnPubky() {
 }
 
 /**
- * Where the page's data came from, as the sources' licences ask: one line per source at the end,
- * the card text's credit among them (tap opens its licence or source).
+ * Where the page's data came from, as the sources' licences ask: one line per source at the end.
  */
 @Composable
-private fun DataCredits(
-    page: PlacePageState,
-    actions: PlacePageActions,
-) {
-    val textCredit = page.card?.takeIf { it.description != null }?.credit("description")
+private fun DataCredits(page: PlacePageState) {
     val lines =
         listOfNotNull(
             page.card?.let { "Place card: Pinakes" },
             page.card?.attribution ?: page.osm?.let { "© OpenStreetMap contributors (ODbL)" },
             "Tags and posts: Pubky (Nexus)".takeIf { page.tags.isNotEmpty() || page.posts.isNotEmpty() || page.photos.isNotEmpty() },
         )
-    if (lines.isEmpty() && textCredit == null) return
+    if (lines.isEmpty()) return
     Column(
         Modifier.padding(start = Space.lg, end = Space.lg, top = Space.xl, bottom = Space.lg),
         verticalArrangement = Arrangement.spacedBy(Space.xs),
     ) {
-        textCredit?.let { credit ->
-            SmallText(
-                creditText("Text", credit),
-                credit.link?.let { link -> Modifier.clickable(onClickLabel = credit.linkLabel) { actions.onOpenLink(link) } } ?: Modifier,
-            )
-        }
         lines.forEach { SmallText(it) }
     }
 }
