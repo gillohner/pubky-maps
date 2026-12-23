@@ -62,15 +62,13 @@ import to.pubky.maps.write.SavedEntry
 import to.pubky.maps.write.SavedRow
 import to.pubky.maps.write.SavedScreen
 import to.pubky.maps.write.SavedScreenState
-import to.pubky.maps.write.TagPage
-import to.pubky.maps.write.TagPageState
 import to.pubky.maps.write.WriteIntent
 import to.pubky.maps.write.signInReason
 
 /**
  * Screenshots of the writes (phone 412x915 dp, tablet 1280x800 dp, light and dark): the place page
- * with its write actions and add entry points, the tag, post, photo and list pages, the Saved
- * screen, and the sign-in a write asks for first.
+ * with its inline tags and write actions, the post, photo and list pages, the Saved screen, and the
+ * sign-in a write asks for first.
  */
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
@@ -81,6 +79,7 @@ class WriteScreenshotTest {
         val heightDp: Int,
     ) {
         Phone(412, 915),
+        SmallPhone(360, 780),
         Tablet(1280, 800),
 
         /** A phone as tall as the whole page, to see every section at once. */
@@ -212,6 +211,7 @@ class WriteScreenshotTest {
         page: PlacePageState,
         own: OwnPlace,
         stop: SheetStop = SheetStop.Half,
+        initialTagEditing: Boolean = false,
     ) {
         val dark = isSystemInDarkTheme()
         val actions = actions(own)
@@ -228,8 +228,10 @@ class WriteScreenshotTest {
             placePage =
                 PlacePageSlot(
                     full = stop == SheetStop.Full,
-                    sheet = { frame -> PlaceSheet(page, context, actions, stop, {}, frame) },
-                    panel = { modifier -> PlacePanel(page, context, actions, modifier) },
+                    sheet = { frame ->
+                        PlaceSheet(page, context, actions, stop, {}, frame, initialTagEditing = initialTagEditing)
+                    },
+                    panel = { modifier -> PlacePanel(page, context, actions, modifier, initialTagEditing = initialTagEditing) },
                 ),
         ) {
             Box(
@@ -279,7 +281,7 @@ class WriteScreenshotTest {
 
     /**
      * Every section at the largest font size (200 %), offline with a tag waiting to be sent: the
-     * offline note, the tag's clock, "Add tag" and the "Public" badge, whose icons grow with their text.
+     * offline note, the tag's clock and `+ Tag`, whose icons grow with their text.
      */
     @Composable
     private fun PlaceWaitingLargeFontShot() {
@@ -313,42 +315,33 @@ class WriteScreenshotTest {
     fun placeNothingYetTallPhoneDark() = capture("write-place-empty", Device.TallPhone, dark = true) { PlaceNothingYetShot() }
 
     @Composable
-    private fun TagPageShot() {
-        TagPage(
-            state =
-                TagPageState(
-                    placeName = "Conditorei Schober",
-                    mine = listOf(OwnTag(osm, "cozy"), OwnTag(osm, "cake", pending = true)),
-                    suggestions = listOf("hot-chocolate", "cafe", "coffee-shop", "cake-shop"),
-                    text = "Café crème",
-                    waiting = true,
-                ),
-            onTextChange = {},
-            onAdd = {},
-            onRemove = {},
-            onRetry = {},
-            onClose = {},
-        )
+    private fun InlineTagShot() {
+        Page(page, ownPlace, stop = SheetStop.Full, initialTagEditing = true)
     }
 
     @Test
-    fun tagPagePhoneLight() = capture("write-tag", Device.Phone, dark = false) { TagPageShot() }
+    fun inlineTagPhoneLight() = capture("write-inline-tag", Device.Phone, dark = false) { InlineTagShot() }
 
     @Test
-    fun tagPagePhoneDark() = capture("write-tag", Device.Phone, dark = true) { TagPageShot() }
+    fun inlineTagPhoneDark() = capture("write-inline-tag", Device.Phone, dark = true) { InlineTagShot() }
 
     @Test
-    fun tagPageTabletLight() = capture("write-tag", Device.Tablet, dark = false) { TagPageShot() }
+    fun inlineTagTabletLight() = capture("write-inline-tag", Device.Tablet, dark = false) { InlineTagShot() }
 
     @Test
-    fun tagPageTabletDark() = capture("write-tag", Device.Tablet, dark = true) { TagPageShot() }
-
-    /** At the largest font size (200 %) "Try now" goes under the waiting note, which keeps the whole width. */
-    @Test
-    fun tagPageLargeFontPhoneLight() = capture("write-tag", Device.Phone, dark = false, largeFont = true) { TagPageShot() }
+    fun inlineTagTabletDark() = capture("write-inline-tag", Device.Tablet, dark = true) { InlineTagShot() }
 
     @Test
-    fun tagPageLargeFontPhoneDark() = capture("write-tag", Device.Phone, dark = true, largeFont = true) { TagPageShot() }
+    fun inlineTagSmallPhoneLight() = capture("write-inline-tag", Device.SmallPhone, dark = false) { InlineTagShot() }
+
+    @Test
+    fun inlineTagSmallPhoneDark() = capture("write-inline-tag", Device.SmallPhone, dark = true) { InlineTagShot() }
+
+    @Test
+    fun inlineTagLargeFontPhoneLight() = capture("write-inline-tag", Device.Phone, dark = false, largeFont = true) { InlineTagShot() }
+
+    @Test
+    fun inlineTagLargeFontPhoneDark() = capture("write-inline-tag", Device.Phone, dark = true, largeFont = true) { InlineTagShot() }
 
     @Composable
     private fun PostPageShot() {

@@ -16,9 +16,12 @@ import androidx.compose.foundation.gestures.snapTo
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.wrapContentHeight
@@ -200,9 +203,13 @@ fun MapSheet(
             }
         }
         val measured = headerPx > 0 || (listBody && (lowestBody > 0 || listWaited))
-        // A header taller than half the room (a large font in split screen) scrolls with the page:
-        // kept in place it would leave the page a strip, or no room at all.
-        val headerScrolls = heights == SheetHeights.Three && !listBody && measured && handlePx + headerPx > maxSheet * 0.5f
+        val imeBottomPx = WindowInsets.ime.getBottom(density).toFloat()
+        val imeExtraPx = (imeBottomPx - insetPx).coerceAtLeast(0f)
+        // A header taller than half the visible room above the keyboard (a large font in split screen,
+        // or a small screen with the keyboard open) scrolls with the page: kept in place it would leave
+        // the page a strip, or no room at all.
+        val visibleSheet = (maxSheet - imeBottomPx).coerceAtLeast(handlePx)
+        val headerScrolls = heights == SheetHeights.Three && !listBody && measured && handlePx + headerPx > visibleSheet * 0.5f
         // The page's column is measured with its bottom padding (the navigation bar and a margin); a sheet
         // of a header alone adds the bar itself.
         val bodyColumn = !listBody && (body != null || headerScrolls)
@@ -236,7 +243,7 @@ fun MapSheet(
             when {
                 heights != SheetHeights.Three -> null
                 lengthUnknown || listBody || (body != null && bodyPx == 0) -> maxSheet
-                else -> whole.coerceAtMost(maxSheet)
+                else -> (whole + imeExtraPx).coerceAtMost(maxSheet)
             }
         val state = remember { AnchoredDraggableState(SheetStop.Hidden) }
         // Once open, a stop whose height changes moves there with the spatial spring.
@@ -559,6 +566,7 @@ fun MapSheet(
                                         Modifier
                                             .fillMaxWidth()
                                             .weight(1f)
+                                            .imePadding()
                                             // At the lowest stop the page is under the header, in the room
                                             // kept for the navigation bar: it fades in over the sheet's first
                                             // 64 dp above that stop, and TalkBack reaches it only from there.
@@ -657,8 +665,9 @@ fun MapSheet(
                     onMapBottom((restTop - (aboveAtRest?.height ?: 0)).toDp())
                 }
                 if (snackbar != null) {
+                    val aboveBottom = constraints.maxHeight - snackbarSpace.roundToPx() - snackbar.height
                     val overAbove = shownAbove?.let { offset - it.height - snackbar.height }?.takeIf { it >= top }
-                    val y = overAbove ?: (constraints.maxHeight - snackbarSpace.roundToPx() - snackbar.height)
+                    val y = if (overAbove != null) minOf(overAbove, aboveBottom) else aboveBottom
                     snackbar.place((width - snackbar.width) / 2, y)
                 }
             }

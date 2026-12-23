@@ -209,6 +209,8 @@ enum class WriteIntent { Save, Tag, Post, Photo, AddToList, TypedPost }
 data class SignInFirst(
     val target: WriteTarget,
     val intent: WriteIntent,
+    /** Set when the user tapped an existing tag chip while signed out, so it is applied right after sign-in. */
+    val tagLabel: String? = null,
 )
 
 /** A photo ready to post: re-encoded on the phone, so it carries no metadata except, when [keptLocation], its GPS spot. */

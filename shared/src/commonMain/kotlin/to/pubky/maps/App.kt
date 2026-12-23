@@ -99,7 +99,6 @@ import to.pubky.maps.write.OwnData
 import to.pubky.maps.write.PhotoRoute
 import to.pubky.maps.write.PostRoute
 import to.pubky.maps.write.SavedRoute
-import to.pubky.maps.write.TagRoute
 import to.pubky.maps.write.TypedPostRoute
 import to.pubky.maps.write.WriteIntent
 import to.pubky.maps.write.WriteTarget
@@ -424,10 +423,23 @@ private fun AppNavigation(
             if (!signedIn) return@LaunchedEffect
             val waiting = controller.takeSignInFirst() ?: return@LaunchedEffect
             navController.popBackStack(MapDestination, inclusive = false)
-            if (waiting.intent == WriteIntent.Save) {
-                controller.save(waiting.target)
-            } else {
-                navController.open(WriteDestination(waiting.intent, waiting.target))
+            when (waiting.intent) {
+                WriteIntent.Save -> {
+                    controller.save(waiting.target)
+                }
+
+                WriteIntent.Tag -> {
+                    val label = waiting.tagLabel
+                    if (label != null) {
+                        controller.tag(waiting.target, label)
+                    } else {
+                        controller.requestInlineTag(waiting.target.uri)
+                    }
+                }
+
+                else -> {
+                    navController.open(WriteDestination(waiting.intent, waiting.target))
+                }
             }
         }
     }
@@ -815,10 +827,6 @@ private fun AppNavigation(
                         ?.value
                 val signedIn = (accountState as? AccountState.SignedIn)?.takeUnless { it.signingOut } != null
                 when (WriteIntent.entries.firstOrNull { it.name == route.intent }) {
-                    WriteIntent.Tag -> {
-                        TagRoute(writes.controller, target, page, onClose = back)
-                    }
-
                     WriteIntent.Post -> {
                         PostRoute(writes.controller, target, onClose = back)
                     }
@@ -850,7 +858,7 @@ private fun AppNavigation(
                         ListRoute(writes.controller, settings, target, page, signedIn, onClose = back)
                     }
 
-                    WriteIntent.Save, null -> {}
+                    WriteIntent.Save, WriteIntent.Tag, null -> {}
                 }
             }
             composable<SavedDestination> {

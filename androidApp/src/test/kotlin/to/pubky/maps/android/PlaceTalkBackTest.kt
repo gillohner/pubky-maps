@@ -6,6 +6,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsNode
@@ -14,10 +15,15 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.test.SemanticsNodeInteraction
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onAllNodesWithContentDescription
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTouchInput
 import kotlinx.datetime.LocalDate
 import kotlinx.datetime.LocalDateTime
 import kotlinx.datetime.LocalTime
@@ -30,6 +36,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import to.pubky.maps.account.shortPubkyId
 import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.links.OsmId
 import to.pubky.maps.links.OsmType
@@ -54,7 +61,7 @@ import to.pubky.maps.write.OwnPlace
 
 /**
  * What TalkBack says on the place page's taps: the opening hours row says whether the week is shown
- * and what a tap does, the contact rows say what they open, the tag pills, "Add tag", "Add photo" and
+ * and what a tap does, the contact rows say what they open, the tag pills, `+ Tag`, "Add photo" and
  * the photos that open are buttons, and a credit line says whether it opens the licence or the source.
  */
 @RunWith(RobolectricTestRunner::class)
@@ -223,10 +230,19 @@ class PlaceTalkBackTest {
         val art = compose.onNodeWithText("art", substring = false).node()
         assertEquals(Role.Button, art.role)
         assertEquals("Tag it art too", art.clickLabel)
+        assertEquals("See who tagged", art.config.getOrNull(SemanticsActions.OnLongClick)?.label)
+        assertEquals(
+            listOf("See who tagged"),
+            art.config.getOrNull(SemanticsActions.CustomActions)?.map { it.label },
+        )
         val mine = compose.onNodeWithText("rainyday").node()
         assertEquals(Role.Button, mine.role)
         assertEquals("Remove your tag", mine.clickLabel)
-        assertEquals(Role.Button, compose.onNodeWithText("Add tag").node().role)
+        assertEquals("See who tagged", mine.config.getOrNull(SemanticsActions.OnLongClick)?.label)
+        val addTag = compose.onNodeWithContentDescription("Add tag").node()
+        assertEquals(Role.Button, addTag.role)
+        assertNull(addTag.clickLabel)
+        assertNull(addTag.config.getOrNull(SemanticsProperties.Text))
         assertEquals(Role.Button, compose.onNodeWithText("Add photo").node().role)
         val (sent, notSent) = compose.onAllNodesWithContentDescription("Photo").fetchSemanticsNodes()
         assertEquals(Role.Button, sent.role)
@@ -240,5 +256,33 @@ class PlaceTalkBackTest {
     fun aCreditLineSaysWhetherItOpensTheLicenceOrTheSource() {
         assertEquals("Open the licence", compose.onNodeWithText("Photo: Roland zh", substring = true).node().clickLabel)
         assertEquals("Open the source", compose.onNodeWithText("Text: Wikidata", substring = true).node().clickLabel)
+    }
+
+    @Test
+    fun inlineTagFieldAndSuggestionsHaveTalkBackSemantics() {
+        compose.onNodeWithContentDescription("Add tag").performClick()
+        compose.waitForIdle()
+
+        // Placeholder clears semantics so only the field itself carries "Add tag".
+        compose.onAllNodesWithContentDescription("Add tag").assertCountEquals(1)
+        val close = compose.onNodeWithContentDescription("Close tag input").node()
+        assertEquals(Role.Button, close.role)
+
+        val suggestion = compose.onNodeWithText("museum").node()
+        assertEquals(Role.Button, suggestion.role)
+        assertEquals("Tag it museum", suggestion.clickLabel)
+
+        compose.onNodeWithContentDescription("Add tag").performTextInput(":,")
+        assertEquals(Role.Button, compose.onNodeWithContentDescription("Clear tag").node().role)
+        val error = compose.onNodeWithText("Type a word for the tag.").node()
+        assertEquals(LiveRegionMode.Polite, error.config.getOrNull(SemanticsProperties.LiveRegion))
+    }
+
+    @Test
+    fun longPressingATagChipOpensWhoTaggedItWithoutLeavingThePage() {
+        compose.onNodeWithText("art", substring = false).performTouchInput { longClick() }
+        compose.waitForIdle()
+        compose.onNodeWithText(shortPubkyId(anna)).assertExists()
+        compose.onNodeWithText("and 11 others").assertExists()
     }
 }

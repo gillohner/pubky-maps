@@ -86,6 +86,17 @@ internal fun countText(
     max: Int,
 ): String = "$count\u00A0/\u00A0$max"
 
+/** How a write that is not sent yet is described: on screen beside the clock, and to screen readers. */
+internal fun pendingText(
+    waiting: Boolean,
+    busy: Boolean,
+): String =
+    when {
+        waiting && busy -> "Waiting: your homeserver is busy"
+        waiting -> "Waiting for a connection"
+        else -> "Sending…"
+    }
+
 /** A small label saying where something is kept, with its icon. Public stands out in the badge's public tone. */
 @Composable
 fun KeptBadge(

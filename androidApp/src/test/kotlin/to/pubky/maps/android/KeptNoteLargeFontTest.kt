@@ -29,8 +29,6 @@ import to.pubky.maps.ui.PubkyMapsTheme
 import to.pubky.maps.write.Kept
 import to.pubky.maps.write.KeptNote
 import to.pubky.maps.write.PostPage
-import to.pubky.maps.write.TagPage
-import to.pubky.maps.write.TagPageState
 
 /**
  * The "Public" note of the write pages on a 412 dp phone: at the normal font its sentence sits beside
@@ -60,10 +58,6 @@ class KeptNoteLargeFontTest {
         PostPage(placeName = "Conditorei Schober", text = "", onTextChange = {}, onPost = {}, onClose = {})
     }
 
-    private val tag: @Composable () -> Unit = {
-        TagPage(TagPageState(placeName = "Conditorei Schober", mine = emptyList(), suggestions = emptyList()), {}, {}, {}, {}, {})
-    }
-
     private fun badge(): DpRect = compose.onNodeWithText("Public", useUnmergedTree = true).getUnclippedBoundsInRoot()
 
     private fun sentence(): DpRect =
@@ -90,20 +84,8 @@ class KeptNoteLargeFontTest {
     }
 
     @Test
-    fun atLargeFontTheTagPageNoteGoesUnderTheBadge() {
-        show(2f, tag)
-        assertUnder()
-    }
-
-    @Test
     fun atTheNormalFontThePostPageNoteStaysBesideTheBadge() {
         show(1f, post)
-        assertBeside()
-    }
-
-    @Test
-    fun atTheNormalFontTheTagPageNoteStaysBesideTheBadge() {
-        show(1f, tag)
         assertBeside()
     }
 

@@ -18,9 +18,11 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -82,6 +84,8 @@ fun PlaceSheet(
     sheetModifier: Modifier = Modifier,
     onClosed: () -> Unit = {},
     onDragStart: () -> Unit = {},
+    initialTagEditing: Boolean = false,
+    inlineTagTrigger: Int = 0,
 ) {
     val currentStop by rememberUpdatedState(stop)
     // Where the sheet rests, which can be another stop than the one asked for (left out on a short page).
@@ -105,6 +109,32 @@ fun PlaceSheet(
     var keptRoute by remember { mutableStateOf(route) }
     if (route != null) keptRoute = route
     val routeShown = route != null && page != null
+    var tagEditing by rememberSaveable(page?.place?.uri) { mutableStateOf(initialTagEditing) }
+    var handledTrigger by rememberSaveable(page?.place?.uri) { mutableIntStateOf(0) }
+    // MapSheet starts at Hidden before moving to its initial stop; only clear editing once the sheet has opened above Lowest.
+    var sheetWasAboveLowest by remember { mutableStateOf(false) }
+    LaunchedEffect(inlineTagTrigger) {
+        if (inlineTagTrigger > handledTrigger) {
+            handledTrigger = inlineTagTrigger
+            if (!routeShown) tagEditing = true
+        }
+    }
+    LaunchedEffect(routeShown, rest, stop) {
+        if (routeShown || stop == SheetStop.Lowest || stop == SheetStop.Hidden || (sheetWasAboveLowest && !rest.aboveLowest)) {
+            tagEditing = false
+            if (!rest.aboveLowest) sheetWasAboveLowest = false
+        }
+    }
+    val openTag: () -> Unit = {
+        val writes = actions.writes
+        if (writes != null) {
+            writes.onTag()
+            if (!writes.signInToTag) {
+                tagEditing = true
+                if (currentStop != SheetStop.Full) currentOnStopChange(SheetStop.Full)
+            }
+        }
+    }
     val steps = route?.directions?.steps.orEmpty()
     // The steps of the route found last, for the grey rows that hold their place while another is asked for.
     var lastSteps by remember { mutableStateOf(steps) }
@@ -155,7 +185,10 @@ fun PlaceSheet(
         onMapBottom = frame.onMapBottom,
         onDragStart = onDragStart,
         onRestStop = { rest = it },
-        onSettledStop = { settled = it },
+        onSettledStop = {
+            settled = it
+            if (it.aboveLowest) sheetWasAboveLowest = true
+        },
         opensAtOnce = frame.opensAtOnce,
         onPageHidden = { pageHidden = it },
         header = {
@@ -176,6 +209,7 @@ fun PlaceSheet(
                             modifier = Modifier.sharedBoundsOf(placeBoundsKey(page.place.uri).takeIf { rest != SheetStop.Hidden }),
                             expanded = rest == SheetStop.Half || rest == SheetStop.Full,
                             pageHidden = pageHidden,
+                            onOpenTag = openTag,
                         )
                     }
                 }
@@ -187,9 +221,26 @@ fun PlaceSheet(
                     PlaceOrRoute(routeShown) { showsRoute ->
                         val ui = route ?: keptRoute
                         when {
-                            showsRoute && keepsPage -> RouteStepsLoading(lastSteps)
-                            showsRoute && ui != null -> RouteStepList(ui.directions, ui.onStep)
-                            else -> PlaceSections(it, context, actions)
+                            showsRoute && keepsPage -> {
+                                RouteStepsLoading(lastSteps)
+                            }
+
+                            showsRoute && ui != null -> {
+                                RouteStepList(ui.directions, ui.onStep)
+                            }
+
+                            else -> {
+                                PlaceSections(
+                                    it,
+                                    context,
+                                    actions,
+                                    tagEditing = tagEditing,
+                                    onTagEditingChange = { editing ->
+                                        tagEditing = editing
+                                        if (editing && currentStop != SheetStop.Full) currentOnStopChange(SheetStop.Full)
+                                    },
+                                )
+                            }
                         }
                     }
                 }
@@ -260,11 +311,29 @@ fun PlacePanel(
     context: PlacePageContext,
     actions: PlacePageActions,
     modifier: Modifier = Modifier,
+    initialTagEditing: Boolean = false,
+    inlineTagTrigger: Int = 0,
 ) {
     val route = actions.directions
     var keptRoute by remember { mutableStateOf(route) }
     if (route != null) keptRoute = route
     val routeShown = route != null && page != null
+    var tagEditing by rememberSaveable(page?.place?.uri) { mutableStateOf(initialTagEditing) }
+    var handledTrigger by rememberSaveable(page?.place?.uri) { mutableIntStateOf(0) }
+    LaunchedEffect(inlineTagTrigger) {
+        if (inlineTagTrigger > handledTrigger) {
+            handledTrigger = inlineTagTrigger
+            if (!routeShown) tagEditing = true
+        }
+    }
+    LaunchedEffect(routeShown) { if (routeShown) tagEditing = false }
+    val openTag: () -> Unit = {
+        val writes = actions.writes
+        if (writes != null) {
+            writes.onTag()
+            if (!writes.signInToTag) tagEditing = true
+        }
+    }
     val steps = route?.directions?.steps.orEmpty()
     // While another route is asked for, grey rows hold the place of the last route's steps, so the
     // panel keeps its height.
@@ -296,6 +365,7 @@ fun PlacePanel(
                             actions,
                             modifier = Modifier.sharedBoundsOf(placeBoundsKey(page.place.uri)).padding(top = Space.sm),
                             onClose = actions.onClose,
+                            onOpenTag = openTag,
                         )
                     }
                 }
@@ -308,7 +378,7 @@ fun PlacePanel(
                 when {
                     showsRoute && stepsLoading -> RouteStepsLoading(lastSteps)
                     showsRoute && ui != null -> RouteStepList(ui.directions, ui.onStep)
-                    else -> PlaceSections(page, context, actions)
+                    else -> PlaceSections(page, context, actions, tagEditing = tagEditing, onTagEditingChange = { tagEditing = it })
                 }
             }
         }

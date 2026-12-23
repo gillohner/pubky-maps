@@ -1,5 +1,7 @@
 package to.pubky.maps.ui
 
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -9,7 +11,15 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.movableContentOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
@@ -26,9 +36,11 @@ fun sidePanelWidth(screenWidth: Dp): Dp = if (screenWidth >= TabletMinWidth) 400
 
 /**
  * The one container beside the map on a wide screen (corner 28, as a sheet): [header] stays at its
- * top while [content] scrolls under it. It is as high as its content, at most as high as [modifier]
- * lets it be. TalkBack announces it by [title], as a pane. It floats over the map like the search
- * bar, so it takes the same edge in dark ([MapSurfaces]).
+ * top while [content] scrolls under it, unless [header] takes more than half the panel's room (e.g.
+ * a landscape phone or large font with the keyboard open), when it scrolls with the page. It is as
+ * high as its content, at most as high as [modifier] lets it be. TalkBack announces it by [title],
+ * as a pane. It floats over the map like the search bar, so it takes the same edge in dark
+ * ([MapSurfaces]).
  */
 @Composable
 fun SidePanel(
@@ -44,17 +56,33 @@ fun SidePanel(
         border = MapSurfaces.edge,
         shadowElevation = Elevation.raised,
     ) {
-        Column {
-            header()
-            Column(
-                Modifier
-                    .fillMaxWidth()
-                    .weight(1f, fill = false)
-                    .verticalScroll(rememberScrollState())
-                    // The page's last line keeps the margin a sheet's has over the navigation bar.
-                    .padding(bottom = Space.lg),
-                content = content,
-            )
+        BoxWithConstraints {
+            var headerPx by remember { mutableIntStateOf(0) }
+            val currentHeader by rememberUpdatedState(header)
+            val measuredHeader =
+                remember {
+                    movableContentOf {
+                        Box(Modifier.onSizeChanged { headerPx = it.height }) { currentHeader() }
+                    }
+                }
+            val headerScrolls =
+                constraints.hasBoundedHeight &&
+                    headerPx > 0 &&
+                    headerPx > constraints.maxHeight * 0.5f
+            Column {
+                if (!headerScrolls) measuredHeader()
+                Column(
+                    Modifier
+                        .fillMaxWidth()
+                        .weight(1f, fill = false)
+                        .verticalScroll(rememberScrollState())
+                        // The page's last line keeps the margin a sheet's has over the navigation bar.
+                        .padding(bottom = Space.lg),
+                ) {
+                    if (headerScrolls) measuredHeader()
+                    key("body") { content() }
+                }
+            }
         }
     }
 }

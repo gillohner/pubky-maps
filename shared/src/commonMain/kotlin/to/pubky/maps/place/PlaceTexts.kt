@@ -464,3 +464,30 @@ val LinkProvider.title: String
 /** "a Google Maps", "an OsmAnd". */
 internal val LinkProvider.withArticle: String
     get() = if (title.first().lowercaseChar() in "aeiou") "an $title" else "a $title"
+
+/** Who used a single [PlaceTag] chip: whether the signed-in user did, listed others (followed first), and unlisted count. */
+internal data class TagChipPeople(
+    val includeViewer: Boolean,
+    val others: List<String>,
+    val unlisted: Int,
+)
+
+/** Who tagged [tag], or null when nobody is known for it (e.g. a tag without a taggers list). */
+internal fun tagChipPeople(
+    tag: PlaceTag,
+    people: Map<String, PlacePerson>,
+    viewer: String?,
+): TagChipPeople? {
+    val others =
+        tag.taggers
+            .asSequence()
+            .distinct()
+            .filter { it != viewer }
+            .sortedByDescending { people[it]?.followed == true }
+            .toList()
+    val includeViewer = tag.mine
+    val shown = others.size + if (includeViewer) 1 else 0
+    if (shown == 0) return null
+    val unlisted = (tag.count - shown).coerceAtLeast(0)
+    return TagChipPeople(includeViewer, others, unlisted)
+}

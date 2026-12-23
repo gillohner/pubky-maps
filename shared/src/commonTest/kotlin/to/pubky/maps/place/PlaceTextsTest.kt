@@ -298,75 +298,6 @@ class PlaceTextsTest {
     }
 
     @Test
-    fun oneCountForTheTaggersAvatarsAndText() {
-        val people =
-            mapOf(
-                "anna" to PlacePerson("anna", "Anna", null, followed = true),
-                "ben" to PlacePerson("ben", "Ben", null, followed = false),
-            )
-
-        fun tag(
-            label: String,
-            vararg taggers: String,
-            count: Int = taggers.size,
-            mine: Boolean = false,
-        ) = PlaceTag(label, count, taggers.toList(), mine)
-
-        // One person: no others.
-        assertEquals(TaggersLine(listOf("anna"), "Tagged by Anna"), taggersLine(listOf(tag("art", "anna")), people, null))
-        // People who used several labels count once: 4 distinct people over 3 labels, 2 named.
-        val several =
-            taggersLine(
-                listOf(tag("art", "ben", "anna", "cleo"), tag("museum", "anna", "dora"), tag("rainy", "ben", "cleo")),
-                people,
-                null,
-            )!!
-        assertEquals(listOf("anna", "ben"), several.shown)
-        assertEquals("Tagged by Anna, Ben and 2 others", several.text)
-        // Nexus lists at most 5 per label: people it counts but does not list are added, label by label.
-        val unlisted = taggersLine(listOf(tag("art", "ben", "anna", "cleo", count = 12)), people, null)!!
-        assertEquals("Tagged by Anna, Ben and 10 others", unlisted.text)
-        // Two labels with unlisted people: they may be the same people, so the sure number is said as "at least".
-        val popular =
-            taggersLine(
-                listOf(
-                    tag("art", "ben", "anna", "cleo", "dora", "eve", count = 12),
-                    tag("museum", "anna", "fred", "gus", "hal", "ivy", count = 7),
-                ),
-                people,
-                null,
-            )!!
-        assertEquals("Tagged by Anna, Ben and at least 10 others", popular.text)
-        // The user is said apart and counted nowhere, also with two labels of their own.
-        val mine =
-            taggersLine(
-                listOf(
-                    tag("rainy", "me", "anna", mine = true),
-                    tag("art", "ben", "me", mine = true),
-                    tag("old", "me", "cleo", mine = true),
-                ),
-                people,
-                "me",
-            )!!
-        assertEquals("Tagged by Anna, Ben and 1 other", mine.text)
-        // A label of the user's that Nexus counts but does not list them on: they are not among the unlisted.
-        assertEquals("Tagged by Anna", taggersLine(listOf(tag("rainy", "anna", count = 2, mine = true)), people, "me")!!.text)
-        // A key without a profile reads as a short key; nobody else than the user: no line.
-        assertEquals("Tagged by bbbb…bbbb", taggersLine(listOf(tag("art", "bbbbbbbbbbbbbbbb")), emptyMap(), null)!!.text)
-        assertNull(taggersLine(listOf(tag("rainy", "me", mine = true)), people, "me"))
-    }
-
-    @Test
-    fun theSchoberFixtureCountsPeopleNotTags() {
-        // Nexus' view of the Conditorei Schober: coffee (3), cake, rtiafter, zurich; w36y… used coffee and zurich.
-        val views = parseNexusResourceViews(PlaceFixtures.read("nexus-by-ids-zurich.json"))
-        val social = mergeResourceViews(views.filter { it.uri == "https://www.openstreetmap.org/node/270803095" })
-        val line = taggersLine(social.tags, emptyMap(), null)!!
-        assertEquals(2, line.shown.size)
-        assertTrue(line.text.endsWith(" and 3 others"), line.text)
-    }
-
-    @Test
     fun cardLinksOpenOnlyAsWebPages() {
         assertEquals("https://www.kunsthaus.ch/", httpLink(" https://www.kunsthaus.ch/ "))
         assertEquals("HTTP://example.org", httpLink("HTTP://example.org"))
@@ -394,6 +325,29 @@ class PlaceTextsTest {
             )
 
         assertEquals(listOf("Wikidata"), alsoOnShown(links, "https://www.openstreetmap.org/node/1", "en").map { it.site })
+    }
+
+    @Test
+    fun tagChipPeopleOrdersFollowedIncludesViewerAndCountsUnlisted() {
+        val people =
+            mapOf(
+                "anna" to PlacePerson("anna", "Anna", null, followed = true),
+                "ben" to PlacePerson("ben", "Ben", null, followed = false),
+            )
+        val tag = PlaceTag("coffee", count = 5, taggers = listOf("ben", "me", "anna"), mine = true)
+        val result = tagChipPeople(tag, people, viewer = "me")!!
+        assertEquals(true, result.includeViewer)
+        assertEquals(listOf("anna", "ben"), result.others)
+        assertEquals(2, result.unlisted)
+
+        // Locally added tag with no listed taggers yet still names the viewer.
+        val localMine = tagChipPeople(PlaceTag("cake", count = 1, taggers = emptyList(), mine = true), people, viewer = "me")!!
+        assertEquals(true, localMine.includeViewer)
+        assertEquals(emptyList<String>(), localMine.others)
+        assertEquals(0, localMine.unlisted)
+
+        // No listed taggers and not mine -> null (no empty popup).
+        assertNull(tagChipPeople(PlaceTag("tea", count = 2, taggers = emptyList(), mine = false), people, viewer = "me"))
     }
 
     @Test

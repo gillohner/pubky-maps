@@ -14,6 +14,7 @@ import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -1779,7 +1780,6 @@ private fun rememberPlacePage(
             ?.collectAsStateWithLifecycle()
             ?.value
     val own = writes?.own?.collectAsStateWithLifecycle()?.value
-    val publicTagsExplained = writes?.publicTagsExplained?.collectAsStateWithLifecycle()?.value ?: true
     val chosenStart =
         places.directions
             ?.chosenStart
@@ -1793,6 +1793,21 @@ private fun rememberPlacePage(
     val now by remember { minuteClock() }.collectAsStateWithLifecycle(Clock.System.now())
     // The phone's sheet is on the screen: Back slides it out first, and the place closes once it is off.
     var sheetShown by remember { mutableStateOf(false) }
+    val pendingInlineTag = writes?.inlineTagRequested?.collectAsStateWithLifecycle()?.value
+    var inlineTagTrigger by rememberSaveable(shown?.place?.uri) { mutableIntStateOf(0) }
+    val matchingInlineTag =
+        if (shown != null && pendingInlineTag != null && writes.normalize(pendingInlineTag) == writes.normalize(shown.place.uri)) {
+            pendingInlineTag
+        } else {
+            null
+        }
+    LaunchedEffect(matchingInlineTag, shown?.place?.uri) {
+        if (matchingInlineTag != null) {
+            if (route == null && stop != SheetStop.Full) stop = SheetStop.Full
+            writes?.clearInlineTagRequest(matchingInlineTag)
+            inlineTagTrigger++
+        }
+    }
     if (shown == null) {
         if (!opening) return null
         // A link still being read: the sheet the place then fills, with grey bars for now.
@@ -1847,7 +1862,7 @@ private fun rememberPlacePage(
                 if (writes != null &&
                     own != null
                 ) {
-                    placeWriteActions(page, own, writes, onWrite, publicTagsExplained, typedPosts)
+                    placeWriteActions(page, own, writes, onWrite, typedPosts)
                 } else {
                     null
                 },
@@ -1873,6 +1888,7 @@ private fun rememberPlacePage(
         onClosed = shown.onClose,
         onSheetShown = { sheetShown = it },
         onDragStart = onSheetMoved,
+        inlineTagTrigger = inlineTagTrigger,
         bar = route?.let { ui -> { modifier -> RoutePanel(ui, page.title, modifier) } },
     )
 }
@@ -1892,6 +1908,7 @@ private fun placePageSlot(
     onClosed: () -> Unit,
     onSheetShown: (Boolean) -> Unit,
     onDragStart: () -> Unit,
+    inlineTagTrigger: Int = 0,
     bar: (@Composable (Modifier) -> Unit)? = null,
 ): PlacePageSlot =
     PlacePageSlot(
@@ -1901,9 +1918,19 @@ private fun placePageSlot(
                 onSheetShown(true)
                 onDispose { onSheetShown(false) }
             }
-            PlaceSheet(page, context, actions, stop, onStopChange, frame, onClosed = onClosed, onDragStart = onDragStart)
+            PlaceSheet(
+                page,
+                context,
+                actions,
+                stop,
+                onStopChange,
+                frame,
+                onClosed = onClosed,
+                onDragStart = onDragStart,
+                inlineTagTrigger = inlineTagTrigger,
+            )
         },
-        panel = { modifier -> PlacePanel(page, context, actions, modifier) },
+        panel = { modifier -> PlacePanel(page, context, actions, modifier, inlineTagTrigger = inlineTagTrigger) },
         bar = bar,
     )
 
@@ -2055,12 +2082,12 @@ internal fun placeWriteActions(
     own: OwnData,
     writes: WriteController,
     onWrite: (WriteTarget, WriteIntent) -> Unit,
-    publicTagsExplained: Boolean,
     typedPosts: Boolean = false,
 ): PlaceWriteActions {
     val links = ownLinks(page, writes)
     val ownPlace = own.forPlace(links)
     val target = page.writeTarget
+    val signInToTag = writes.needsSignIn(WriteIntent.Tag)
 
     fun open(intent: WriteIntent) = if (writes.needsSignIn(intent)) writes.signInFirst(target, intent) else onWrite(target, intent)
     return PlaceWriteActions(
@@ -2073,11 +2100,12 @@ internal fun placeWriteActions(
                 else -> writes.save(target)
             }
         },
-        onTag = { open(WriteIntent.Tag) },
+        onTag = { if (signInToTag) writes.signInFirst(target, WriteIntent.Tag) },
+        signInToTag = signInToTag,
         onToggleTag = { label ->
             when {
                 writes.needsSignIn(WriteIntent.Tag) -> {
-                    writes.signInFirst(target, WriteIntent.Tag)
+                    writes.signInFirst(target, WriteIntent.Tag, tagLabel = label)
                 }
 
                 ownPlace.labels?.contains(label) == true || (ownPlace.labels == null && page.tags.any { it.label == label && it.mine }) -> {
@@ -2092,8 +2120,6 @@ internal fun placeWriteActions(
         onPost = { open(WriteIntent.Post) },
         onPhoto = { open(WriteIntent.Photo) },
         onAddToList = { open(WriteIntent.AddToList) },
-        publicTagsExplained = publicTagsExplained,
-        onPublicTagsExplained = writes::markPublicTagsExplained,
         waiting = own.offline,
         busy = own.busy,
         onTypedPost = if (typedPosts) ({ open(WriteIntent.TypedPost) }) else null,

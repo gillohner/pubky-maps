@@ -77,47 +77,6 @@ private fun links(
     return links.map(writes::normalize).toSet()
 }
 
-/** The tag page on the live [writes]; [page] is the open place page (for its tags and category). */
-@Composable
-fun TagRoute(
-    writes: WriteController,
-    target: WriteTarget,
-    page: PlacePageState?,
-    onClose: () -> Unit,
-) {
-    val own by writes.own.collectAsStateWithLifecycle()
-    val links = remember(target, page) { links(writes, target, page) }
-    val mine =
-        own
-            .forPlace(links)
-            .tags
-            .orEmpty()
-            .distinctBy { it.label }
-    var text by rememberSaveable { mutableStateOf("") }
-    val snackbars = remember { SnackbarHostState() }
-    WriteMessages(writes, snackbars)
-    TagPage(
-        state =
-            TagPageState(
-                placeName = target.name,
-                mine = mine,
-                suggestions = tagSuggestions(page?.takeIf { it.place.uri == target.uri }, mine.map { it.label }.toSet()),
-                text = text,
-                waiting = own.offline,
-                busy = own.busy,
-            ),
-        onTextChange = { text = it },
-        onAdd = { label ->
-            writes.tag(target, label)
-            text = ""
-        },
-        onRemove = { label -> writes.untag(target, links, label) },
-        onRetry = writes::flush,
-        onClose = onClose,
-        snackbarHostState = snackbars,
-    )
-}
-
 /** The post page on the live [writes]. */
 @Composable
 fun PostRoute(

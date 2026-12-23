@@ -41,11 +41,32 @@ class TagLabelsTest {
     }
 
     @Test
-    fun theTagPageSaysNothingUntilMoreThanTheSpecsWhitespaceIsTyped() {
-        for (c in SPEC_WHITESPACE) assertNull(typedLabel("$c$c"), "U+" + c.code.toString(16))
-        // Kotlin calls U+001F blank; the spec does not, and the core takes it as a label.
-        assertEquals("\u001F", (typedLabel("\u001F") as LabelResult.Valid).label)
-        assertIs<LabelResult.Invalid>(typedLabel(":"))
+    fun inlineFeedbackIsSilentWhileValidUnderSixteenAndShowsCounterOrErrorOnlyWhenNeeded() {
+        assertNull(inlineTagFeedback(""))
+        assertNull(inlineTagFeedback("   "))
+        assertNull(inlineTagFeedback("Café crème"))
+        assertNull(inlineTagFeedback("a".repeat(15)))
+
+        val sixteen = inlineTagFeedback("a".repeat(16))
+        assertEquals(InlineTagFeedback("16\u00A0/\u00A020", isError = false), sixteen)
+        assertEquals(InlineTagFeedback("20\u00A0/\u00A020", isError = false), inlineTagFeedback("a".repeat(20)))
+        assertEquals(InlineTagFeedback("21\u00A0/\u00A020", isError = true), inlineTagFeedback("a".repeat(21)))
+        assertEquals(InlineTagFeedback("Type a word for the tag.", isError = true), inlineTagFeedback(":,"))
+    }
+
+    @Test
+    fun spaceCommaAndDoneSubmitSilentlyAndKeepTheFieldOpen() {
+        val mine = setOf("cozy")
+        assertEquals(InlineTagInputResult(text = "", submit = "cafe"), inlineTagInput("Café", "Café ", mine))
+        assertEquals(InlineTagInputResult(text = "", submit = "cafe"), inlineTagInput("Café", "Café,", mine))
+        assertEquals(InlineTagInputResult(text = "", submit = "good-coffee"), inlineTagInput("good", "good coffee ", mine))
+        assertEquals(InlineTagInputResult(text = "", submit = null), inlineTagInput("", " ", mine))
+        assertEquals(InlineTagInputResult(text = "", submit = null), inlineTagInput("coz", "cozy ", mine))
+        assertEquals(InlineTagInputResult(text = ":"), inlineTagInput(":", ": ", mine))
+
+        assertEquals(InlineTagDoneResult(text = "", close = true), inlineTagDone("  ", mine))
+        assertEquals(InlineTagDoneResult(text = "", submit = "cafe-creme", close = false), inlineTagDone("Café crème", mine))
+        assertEquals(InlineTagDoneResult(text = ":"), inlineTagDone(":", mine))
     }
 
     @Test
@@ -101,6 +122,17 @@ class TagLabelsTest {
 
         assertEquals("hot-chocolate", suggestions.first())
         assertEquals(setOf("hot-chocolate", "cafe", "coffee-shop", "cake"), suggestions.toSet())
+    }
+
+    @Test
+    fun suggestionsAreCappedAtSix() {
+        val many = (1..10).map { PlaceTag("tag-$it", 20 - it, emptyList(), false) }
+        val page =
+            PlacePageState(
+                place = PlaceRef("https://www.openstreetmap.org/node/1", "Schober", GeoPoint(47.0, 8.0), null, PlaceSource.Map),
+                social = PlaceSocial(many, emptyList(), 0, 0),
+            )
+        assertEquals(listOf("tag-1", "tag-2", "tag-3", "tag-4", "tag-5", "tag-6"), tagSuggestions(page, emptySet()))
     }
 
     @Test

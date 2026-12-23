@@ -72,9 +72,6 @@ class WriteMessage(
     override fun toString(): String = text
 }
 
-/** [PhoneStore] flag: the user was told that tags are public. */
-internal const val PUBLIC_TAGS_EXPLAINED = "public_tags_explained"
-
 /**
  * How long the Pinakes server list stays the same after an edit before its earlier answers are asked
  * again ([WriteController]): each edit of the list in Settings is saved at once.
@@ -144,16 +141,15 @@ class WriteController(
      */
     val messages: SharedFlow<WriteMessage> = mutableMessages.asSharedFlow()
 
-    // Not known until the phone store is read: asking once too often is the safe side.
-    private val mutablePublicTagsExplained = MutableStateFlow(false)
-
-    /** The user was told once on this phone that tags are public (before their first one-tap tag). */
-    val publicTagsExplained: StateFlow<Boolean> = mutablePublicTagsExplained.asStateFlow()
-
     private val mutableSignInFirst = MutableStateFlow<SignInFirst?>(null)
 
     /** A write that waits for the user to sign in; the app shows the sign-in while it is set. */
     val signInFirst: StateFlow<SignInFirst?> = mutableSignInFirst.asStateFlow()
+
+    private val mutableInlineTagRequested = MutableStateFlow<String?>(null)
+
+    /** Place URI whose inline tag field should open once its place page is back in view (after sign-in). */
+    val inlineTagRequested: StateFlow<String?> = mutableInlineTagRequested.asStateFlow()
 
     private val mutableWaiting = MutableStateFlow<Boolean?>(null)
 
@@ -267,7 +263,6 @@ class WriteController(
         }
         enqueue {
             phoneData = io { phone.read() }
-            mutablePublicTagsExplained.value = io { phone.flag(PUBLIC_TAGS_EXPLAINED) }
             publish()
         }
         // The core's library spells places for comparing them; the writes are built once, beside the
@@ -325,12 +320,6 @@ class WriteController(
         mutableMessages.tryEmit(message)
     }
 
-    /** The user read that tags are public; the explainer does not come again on this phone. */
-    fun markPublicTagsExplained() {
-        mutablePublicTagsExplained.value = true
-        enqueue { io { phone.setFlag(PUBLIC_TAGS_EXPLAINED) } }
-    }
-
     private val signedIn: AccountState.SignedIn?
         get() = (account.value as? AccountState.SignedIn)?.takeUnless { it.signingOut }
 
@@ -350,8 +339,19 @@ class WriteController(
     fun signInFirst(
         target: WriteTarget,
         intent: WriteIntent,
+        tagLabel: String? = null,
     ) {
-        mutableSignInFirst.value = SignInFirst(target, intent)
+        mutableSignInFirst.value = SignInFirst(target, intent, tagLabel)
+    }
+
+    /** Marks [placeUri] to open its inline tag field when the place page is shown after sign-in. */
+    fun requestInlineTag(placeUri: String) {
+        mutableInlineTagRequested.value = placeUri
+    }
+
+    /** Clears the pending inline tag request once the place page has opened the field. */
+    fun clearInlineTagRequest(placeUri: String) {
+        if (mutableInlineTagRequested.value == placeUri) mutableInlineTagRequested.value = null
     }
 
     /** The waiting write, once: the app continues with it after the sign-in. */

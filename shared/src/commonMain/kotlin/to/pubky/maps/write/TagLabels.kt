@@ -5,8 +5,13 @@ import to.pubky.maps.place.PlacePageState
 /** The spec's label length, in characters (code points). */
 const val TAG_LABEL_MAX = 20
 
-/** At most this many suggested labels are offered. */
-private const val MAX_SUGGESTIONS = 10
+/** At most this many suggested labels are offered under the inline tag field. */
+private const val MAX_SUGGESTIONS = 6
+
+/** The inline tag field shows its character counter only from this length up to [TAG_LABEL_MAX]. */
+internal const val TAG_COUNTER_FROM = 16
+
+private val TAG_DELIMITERS = charArrayOf(' ', ',', '\n', '\u3000')
 
 /** Latin letters with diacritics and ligatures, folded to ASCII so "café" and "cafe" are one tag. */
 private val FOLDS: Map<Char, String> =
@@ -63,6 +68,16 @@ sealed interface LabelResult {
  * them and whitespace), 1 to 20 characters.
  */
 fun tagLabel(text: String): LabelResult {
+    val folded = foldTagLabel(text)
+    val length = codePointCount(folded)
+    return when {
+        folded.isEmpty() -> LabelResult.Invalid("Type a word for the tag.")
+        length > TAG_LABEL_MAX -> LabelResult.Invalid("A tag has at most $TAG_LABEL_MAX characters ($length now).")
+        else -> LabelResult.Valid(folded)
+    }
+}
+
+private fun foldTagLabel(text: String): String {
     // The spec's whitespace, not the regex engine's `\s` (ASCII only): a no-break or an ideographic
     // space inside a label would make the core refuse it.
     val dashed =
@@ -75,17 +90,77 @@ fun tagLabel(text: String): LabelResult {
                 }
             }
         }
-    val folded = dashed.replace(Regex("-{2,}"), "-").trim('-')
+    return dashed.replace(Regex("-{2,}"), "-").trim('-')
+}
+
+/** Line shown under the inline tag field: only when nothing usable is left, or from 16 of 20 characters. */
+internal data class InlineTagFeedback(
+    val text: String,
+    val isError: Boolean,
+)
+
+/**
+ * What shows under the inline tag field for [text]: null while blank or valid under [TAG_COUNTER_FROM]
+ * (normalisation happens silently), `"n / 20"` from [TAG_COUNTER_FROM] (red past [TAG_LABEL_MAX]), or
+ * an error when non-whitespace typing leaves nothing usable.
+ */
+internal fun inlineTagFeedback(text: String): InlineTagFeedback? {
+    if (frozenTrim(text).isEmpty()) return null
+    val folded = foldTagLabel(text)
+    if (folded.isEmpty()) return InlineTagFeedback("Type a word for the tag.", isError = true)
     val length = codePointCount(folded)
     return when {
-        folded.isEmpty() -> LabelResult.Invalid("Type a word for the tag.")
-        length > TAG_LABEL_MAX -> LabelResult.Invalid("A tag has at most $TAG_LABEL_MAX characters ($length now).")
-        else -> LabelResult.Valid(folded)
+        length > TAG_LABEL_MAX -> InlineTagFeedback(countText(length, TAG_LABEL_MAX), isError = true)
+        length >= TAG_COUNTER_FROM -> InlineTagFeedback(countText(length, TAG_LABEL_MAX), isError = false)
+        else -> null
     }
 }
 
-/** What the Tag page says of the typed [text]: nothing while only the spec's whitespace is typed. */
-internal fun typedLabel(text: String): LabelResult? = if (frozenTrim(text).isEmpty()) null else tagLabel(text)
+internal data class InlineTagInputResult(
+    val text: String,
+    val submit: String? = null,
+)
+
+internal data class InlineTagDoneResult(
+    val text: String,
+    val submit: String? = null,
+    val close: Boolean = false,
+)
+
+/**
+ * Handles typing in the inline tag field: appending a space, comma or newline submits the valid label
+ * (unless already in [mine]) and clears the field to stay open; invalid text remains so its error shows.
+ */
+internal fun inlineTagInput(
+    previous: String,
+    updated: String,
+    mine: Set<String>,
+): InlineTagInputResult {
+    if (updated.length > previous.length && updated.last() in TAG_DELIMITERS) {
+        val candidate = updated.dropLast(1)
+        if (frozenTrim(candidate).isEmpty()) return InlineTagInputResult(text = "")
+        return when (val result = tagLabel(candidate)) {
+            is LabelResult.Valid -> InlineTagInputResult(text = "", submit = result.label.takeUnless { it in mine })
+            is LabelResult.Invalid -> InlineTagInputResult(text = candidate)
+        }
+    }
+    return InlineTagInputResult(text = updated)
+}
+
+/**
+ * Handles keyboard Done in the inline tag field: empty closes the field; valid submits (unless in
+ * [mine]) and clears while staying open; invalid keeps the text so its error shows.
+ */
+internal fun inlineTagDone(
+    text: String,
+    mine: Set<String>,
+): InlineTagDoneResult {
+    if (frozenTrim(text).isEmpty()) return InlineTagDoneResult(text = "", close = true)
+    return when (val result = tagLabel(text)) {
+        is LabelResult.Valid -> InlineTagDoneResult(text = "", submit = result.label.takeUnless { it in mine })
+        is LabelResult.Invalid -> InlineTagDoneResult(text = text)
+    }
+}
 
 /**
  * Labels to offer with one tap: the place's own top tags on Pubky (that the user did not use yet),
