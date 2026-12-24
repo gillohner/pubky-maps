@@ -73,6 +73,9 @@ class WriteMessage(
     override fun toString(): String = text
 }
 
+/** [PhoneStore] flag: the user saw the one-time explanation that tags and posts are public. */
+internal const val PUBLIC_WRITES_EXPLAINED = "public_writes_explained"
+
 /**
  * How long the Pinakes server list stays the same after an edit before its earlier answers are asked
  * again ([WriteController]): each edit of the list in Settings is saved at once.
@@ -141,6 +144,12 @@ class WriteController(
      * and after a tag or list change (with Undo).
      */
     val messages: SharedFlow<WriteMessage> = mutableMessages.asSharedFlow()
+
+    // Not known until the phone store is read: showing the one-time note until then is the safe side.
+    private val mutablePublicWritesExplained = MutableStateFlow(false)
+
+    /** Whether the user has already seen the one-time explanation that tags and posts are public. */
+    val publicWritesExplained: StateFlow<Boolean> = mutablePublicWritesExplained.asStateFlow()
 
     private val mutableSignInFirst = MutableStateFlow<SignInFirst?>(null)
 
@@ -269,6 +278,7 @@ class WriteController(
         }
         enqueue {
             phoneData = io { phone.read() }
+            mutablePublicWritesExplained.value = io { phone.flag(PUBLIC_WRITES_EXPLAINED) }
             publish()
         }
         // The core's library spells places for comparing them; the writes are built once, beside the
@@ -324,6 +334,17 @@ class WriteController(
 
     private fun tell(message: WriteMessage) {
         mutableMessages.tryEmit(message)
+    }
+
+    /**
+     * Marks that the user has made a public write on this phone, returning true if this was the
+     * first one (so the UI can show the one-time explanation).
+     */
+    private suspend fun markPublicWritesExplainedNow(): Boolean {
+        if (mutablePublicWritesExplained.value) return false
+        mutablePublicWritesExplained.value = true
+        io { phone.setFlag(PUBLIC_WRITES_EXPLAINED) }
+        return true
     }
 
     private val signedIn: AccountState.SignedIn?
@@ -389,9 +410,16 @@ class WriteController(
     ): Unit =
         enqueue {
             if (!add(target, WriteOp.Tag(target.uri, label))) return@enqueue
+            val firstPublic = markPublicWritesExplainedNow()
             send()
+            val text =
+                if (firstPublic) {
+                    "Tagged “$label”. Public: anyone can read it and see that it is yours."
+                } else {
+                    "Tagged “$label”."
+                }
             tell(
-                WriteMessage("Tagged “$label”. Tags are public.", "Undo") {
+                WriteMessage(text, "Undo") {
                     enqueue {
                         if (add(target, WriteOp.Untag(target.uri, label))) send()
                     }
@@ -434,7 +462,9 @@ class WriteController(
     ) = enqueue {
         val trimmed = frozenTrim(text)
         val built = build { core, author -> core.buildPost(author, target.uri, trimmed) } ?: return@enqueue
-        add(target, WriteOp.Post(target.uri, trimmed, now(), built.path, built.uri, built.json))
+        if (add(target, WriteOp.Post(target.uri, trimmed, now(), built.path, built.uri, built.json))) {
+            markPublicWritesExplainedNow()
+        }
         send()
     }
 
@@ -448,7 +478,9 @@ class WriteController(
     ) = enqueue {
         val trimmed = draft.trimmed()
         val built = build { core, author -> core.buildTypedPost(author, target.uri, trimmed) } ?: return@enqueue
-        add(target, WriteOp.TypedPost(target.uri, trimmed, now(), built.path, built.uri, built.json))
+        if (add(target, WriteOp.TypedPost(target.uri, trimmed, now(), built.path, built.uri, built.json))) {
+            markPublicWritesExplainedNow()
+        }
         send()
     }
 
@@ -473,19 +505,21 @@ class WriteController(
                 core.buildPhoto(author, target.uri, photo.bytes, photo.mimeType, photoAlt(alt), shownCaption)
             } ?: return@enqueue
         val file = io { files.write(photo.bytes) }
-        add(
-            target,
-            WriteOp.Photo(
-                place = target.uri,
-                file = file,
-                caption = shownCaption,
-                at = now(),
-                filePath = built.filePath,
-                path = built.post.path,
-                uri = built.post.uri,
-                json = built.post.json,
-            ),
-        )
+        val added =
+            add(
+                target,
+                WriteOp.Photo(
+                    place = target.uri,
+                    file = file,
+                    caption = shownCaption,
+                    at = now(),
+                    filePath = built.filePath,
+                    path = built.post.path,
+                    uri = built.post.uri,
+                    json = built.post.json,
+                ),
+            )
+        if (added) markPublicWritesExplainedNow()
         send()
     }
 
@@ -601,6 +635,7 @@ class WriteController(
                 }
             }
             if (!enqueued) return@enqueue
+            markPublicWritesExplainedNow()
             queued = true
             send()
         } finally {
@@ -749,7 +784,14 @@ class WriteController(
                 return@enqueue
             }
             if (!editList(target, list, remove = false)) return@enqueue
-            tell(WriteMessage("Added to “${list.name}”.", "Undo") { removeFromList(target, setOf(normalize(target.uri)), list) })
+            val firstPublic = list.kept == Kept.Public && markPublicWritesExplainedNow()
+            val text =
+                if (firstPublic) {
+                    "Added to “${list.name}”. Public: anyone can read it and see that it is yours."
+                } else {
+                    "Added to “${list.name}”."
+                }
+            tell(WriteMessage(text, "Undo") { removeFromList(target, setOf(normalize(target.uri)), list) })
         }
 
     /** Removes the place whose links are [links] from [list]. */
@@ -822,7 +864,8 @@ class WriteController(
         } else {
             val private = kept == Kept.Private
             val built = build { core, author -> core.buildList(author, title, about, listOf(target.uri), private) } ?: return@enqueue
-            add(target, WriteOp.CreateList(target.uri, title, private, built.path, built.uri, built.json, about))
+            val added = add(target, WriteOp.CreateList(target.uri, title, private, built.path, built.uri, built.json, about))
+            if (added && kept == Kept.Public) markPublicWritesExplainedNow()
             send()
         }
     }

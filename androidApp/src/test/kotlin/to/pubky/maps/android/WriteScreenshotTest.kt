@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -32,12 +33,14 @@ import to.pubky.maps.links.OsmId
 import to.pubky.maps.links.OsmType
 import to.pubky.maps.map.MapScreen
 import to.pubky.maps.map.PlacePageSlot
+import to.pubky.maps.place.LocalRemoteImage
 import to.pubky.maps.place.PlacePageActions
 import to.pubky.maps.place.PlacePageContext
 import to.pubky.maps.place.PlacePageState
 import to.pubky.maps.place.PlacePanel
 import to.pubky.maps.place.PlacePart
 import to.pubky.maps.place.PlacePerson
+import to.pubky.maps.place.PlacePhoto
 import to.pubky.maps.place.PlacePost
 import to.pubky.maps.place.PlaceRef
 import to.pubky.maps.place.PlaceSheet
@@ -104,7 +107,9 @@ class WriteScreenshotTest {
                     if (largeFont) fontScale(2f)
                 },
         ) {
-            ScreenshotTheme { content() }
+            ScreenshotTheme {
+                CompositionLocalProvider(LocalRemoteImage provides StandInImage) { content() }
+            }
         }
     }
 
@@ -155,8 +160,16 @@ class WriteScreenshotTest {
                         "note",
                         "The best hot chocolate in the old town.",
                         1_795_545_000_000,
-                        emptyList(),
+                        listOf(
+                            PlacePhoto(anna, "https://example.invalid/post1.jpg", "https://example.invalid/post1-feed.jpg"),
+                            PlacePhoto(anna, "https://example.invalid/post2.jpg", "https://example.invalid/post2-feed.jpg"),
+                        ),
                     ),
+                ),
+            photos =
+                listOf(
+                    PlacePhoto(anna, "https://example.invalid/post1.jpg", "https://example.invalid/post1-feed.jpg"),
+                    PlacePhoto(anna, "https://example.invalid/post2.jpg", "https://example.invalid/post2-feed.jpg"),
                 ),
             viewer = me,
             loading = emptySet(),
@@ -215,6 +228,7 @@ class WriteScreenshotTest {
         composerOpen: Boolean = false,
         composerDraft: PlaceComposerDraft = PlaceComposerDraft(),
         typedPosts: Boolean = false,
+        publicExplained: Boolean = true,
     ) {
         val dark = isSystemInDarkTheme()
         val actions = actions(own)
@@ -251,6 +265,7 @@ class WriteScreenshotTest {
                             onClose = {},
                             typedPosts = typedPosts,
                             focusOnOpen = false,
+                            publicExplained = publicExplained,
                             snackbars = snackbars,
                         )
                     },
@@ -282,6 +297,24 @@ class WriteScreenshotTest {
     @Test
     fun placeWithWritesTabletDark() = capture("write-place", Device.Tablet, dark = true) { PlaceWithWritesShot() }
 
+    @Test
+    fun placeWithWritesSmallPhoneLight() = capture("write-place", Device.SmallPhone, dark = false) { PlaceWithWritesShot() }
+
+    @Test
+    fun placeWithWritesSmallPhoneDark() = capture("write-place", Device.SmallPhone, dark = true) { PlaceWithWritesShot() }
+
+    @Test
+    fun placeWithWritesLargeFontPhoneLight() =
+        capture(
+            "write-place",
+            Device.Phone,
+            dark = false,
+            largeFont = true,
+        ) { PlaceWithWritesShot() }
+
+    @Test
+    fun placeWithWritesLargeFontPhoneDark() = capture("write-place", Device.Phone, dark = true, largeFont = true) { PlaceWithWritesShot() }
+
     @Composable
     private fun PlaceWithWritesEverySectionShot() {
         // The page alone: the sheet's full stop sizes itself to the content after the first frame, so
@@ -310,7 +343,7 @@ class WriteScreenshotTest {
         // As the app shows a page opened before: tags and posts from the phone's copy of the day before.
         val offline =
             page.copy(
-                failed = setOf(PlacePart.Card, PlacePart.Social, PlacePart.Posts, PlacePart.Lists),
+                failed = setOf(PlacePart.Card, PlacePart.Social, PlacePart.Posts),
                 socialAt = 1_795_510_000_000,
             )
         val waiting = actions(ownPlace).let { it.copy(writes = it.writes?.copy(waiting = true)) }
@@ -384,7 +417,10 @@ class WriteScreenshotTest {
         )
 
     @Composable
-    private fun ComposerShot(typedPosts: Boolean = false) {
+    private fun ComposerShot(
+        typedPosts: Boolean = false,
+        publicExplained: Boolean = true,
+    ) {
         Page(
             page,
             ownPlace,
@@ -392,8 +428,20 @@ class WriteScreenshotTest {
             composerOpen = true,
             composerDraft = if (typedPosts) sampleComposerDraft.copy(rating = 4) else sampleComposerDraft,
             typedPosts = typedPosts,
+            publicExplained = publicExplained,
         )
     }
+
+    @Test
+    fun composerFirstWritePhoneLight() =
+        capture(
+            "write-composer-first",
+            Device.Phone,
+            dark = false,
+        ) { ComposerShot(publicExplained = false) }
+
+    @Test
+    fun composerFirstWritePhoneDark() = capture("write-composer-first", Device.Phone, dark = true) { ComposerShot(publicExplained = false) }
 
     @Test
     fun composerPhoneLight() = capture("write-composer", Device.Phone, dark = false) { ComposerShot() }

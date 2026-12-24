@@ -309,12 +309,12 @@ done
 [ -n "$raised" ] || fail "the sheet's handle did not raise it to the top"
 found=""
 for _ in 1 2 3; do
-    if wait_for "In 3 collections" 4 > /dev/null; then found=1; break; fi
+    if wait_for "Posts" 4 > /dev/null; then found=1; break; fi
     adb shell input swipe 540 1700 540 900 400
     sleep 1
 done
-[ -n "$found" ] || fail "the collections holding the place are not on the page"
-wait_for "Posts" 5 > /dev/null || fail "no posts about the place"
+[ -n "$found" ] || fail "no posts section on the page"
+wait_for "Share your experience" 5 > /dev/null || fail "no Share your experience prompt on the place page"
 screenshot place-full
 check_alive "place page full"
 # Street-level photos of the place at the end of the page, from the fixture Panoramax (the recorded
@@ -591,7 +591,7 @@ asked = set(views[0]["uris"])
 assert {"https://www.openstreetmap.org/node/270803095", "https://www.openstreetmap.org/node/270803095/"} <= asked, asked
 assert "/v1/stream/users/by_ids" in paths, paths
 assert any(p.endswith("/replies") for p in paths), paths
-assert any(p.endswith("/collections") for p in paths), paths
+assert not any(p.endswith("/collections") for p in paths), paths
 # The link itself is read by the Rust core (its own User-Agent); the page's requests by the app.
 agents = {l["ua"] for l in lines}
 assert all(a.startswith(("PubkyMaps/", "pubky-maps-core/")) for a in agents), agents

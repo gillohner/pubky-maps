@@ -1823,6 +1823,7 @@ private fun rememberPlacePage(
             ?.collectAsStateWithLifecycle()
             ?.value
     val own = writes?.own?.collectAsStateWithLifecycle()?.value
+    val publicWritesExplained = writes?.publicWritesExplained?.collectAsStateWithLifecycle()?.value ?: true
     val chosenStart =
         places.directions
             ?.chosenStart
@@ -1997,6 +1998,7 @@ private fun rememberPlacePage(
                         grant = typedPostsGrant,
                         maxPhotos = composer.maxPhotos,
                         onSignInAgain = onSignInAgainForTypedPosts,
+                        publicExplained = publicWritesExplained,
                         snackbars = snackbars,
                     )
                 }

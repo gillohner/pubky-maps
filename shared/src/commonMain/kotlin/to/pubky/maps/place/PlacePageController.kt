@@ -21,7 +21,7 @@ import kotlin.time.Clock
 private fun PlaceCardInfo?.osmDetails(): OsmDetails? = this?.facts?.let(OsmDetails::from)
 
 /** A part of the place page that loads on its own. */
-enum class PlacePart { Card, Social, Posts, Lists }
+enum class PlacePart { Card, Social, Posts }
 
 /**
  * The place page of [place]: what each source said so far. A part is in [loading] until its source
@@ -31,18 +31,17 @@ data class PlacePageState(
     val place: PlaceRef,
     val card: PlaceCardInfo? = null,
     val social: PlaceSocial? = null,
-    /** Taggers, authors and list owners by pubky id. */
+    /** Taggers and post authors by pubky id. */
     val people: Map<String, PlacePerson> = emptyMap(),
-    /** Replies about the place, newest first. */
+    /** Replies and embed posts about the place, newest first. */
     val posts: List<PlacePost> = emptyList(),
     /** More posts can be loaded. */
     val morePosts: Boolean = false,
     val loadingMorePosts: Boolean = false,
     val photos: List<PlacePhoto> = emptyList(),
-    val lists: List<PlaceList> = emptyList(),
-    val loading: Set<PlacePart> = PlacePart.entries.toSet(),
+    val loading: Set<PlacePart> = setOf(PlacePart.Card, PlacePart.Social, PlacePart.Posts),
     val failed: Set<PlacePart> = emptySet(),
-    /** When the cached card, posts and lists shown were fetched (epoch ms); null when nothing came from the cache. */
+    /** When the cached card and posts shown were fetched (epoch ms); null when nothing came from the cache. */
     val savedAt: Long? = null,
     /**
      * When the tags shown were fetched (epoch ms), when they came from the cache or the offline areas;
@@ -98,14 +97,11 @@ data class PlacePageState(
                 wikivoyage?.let { wikivoyageAt },
             ).minOrNull()
 
-    /** Nexus and Pinakes answered and nobody tagged, wrote about or listed the place. */
+    /** Nexus answered and nobody tagged or wrote about the place. */
     val nothingOnPubky: Boolean
         get() =
-            PlacePart.Social !in loading && PlacePart.Posts !in loading && PlacePart.Lists !in loading &&
-                social != null && social.tags.isEmpty() && posts.isEmpty() && photos.isEmpty() && lists.isEmpty()
-
-    /** How many public lists hold the place: the card's count, at least the lists shown. */
-    val listCount: Int get() = maxOf(card?.collections ?: 0, lists.size)
+            PlacePart.Social !in loading && PlacePart.Posts !in loading &&
+                social != null && social.tags.isEmpty() && posts.isEmpty() && photos.isEmpty()
 
     /**
      * The OSM details of the card, else those kept for the offline areas; null when neither has any.
@@ -128,7 +124,7 @@ data class PlacePageState(
 /**
  * Loads place pages: one at a time, the newest [open] replacing any page still loading. Each part
  * loads on its own and never waits for a part that does not need it: the card from Pinakes, then
- * tags and posts from Nexus for every link of the card, and the lists holding it. A place whose links
+ * tags and posts from Nexus for every link of the card. A place whose links
  * Pinakes does not know yet gets the card Pinakes makes of its OpenStreetMap element when asked to
  * read it ([PlaceData.resolve]), under the card's grey lines meanwhile. What was shown is
  * saved in [cache] and shown first the next time, so a place reopens offline. When Nexus does not
@@ -163,12 +159,22 @@ class PlacePageController(
     private var moreJob: Job? = null
     private var localityJob: Job? = null
 
-    /** Per Nexus resource: how many replies it has and how many were loaded. */
-    private val replyPages = mutableMapOf<String, ReplyPage>()
+    /** Per Nexus resource and stream (replies vs embeds): how many items it has and how many were loaded. */
+    private val postPages = mutableMapOf<PostStream, PageProgress>()
 
-    private data class ReplyPage(
+    private data class PostStream(
+        val resourceId: String,
+        val embeds: Boolean,
+    )
+
+    private data class PageProgress(
         val total: Int,
         val loaded: Int,
+    )
+
+    private data class PostPagesResult(
+        val posts: List<PlacePost>,
+        val failed: Boolean,
     )
 
     /**
@@ -191,7 +197,7 @@ class PlacePageController(
         moreJob?.cancel()
         localityJob?.cancel()
         localityJob = null
-        replyPages.clear()
+        postPages.clear()
         _state.value = PlacePageState(place, viewer = viewer())
         job = scope.launch { load(place) }
     }
@@ -210,18 +216,27 @@ class PlacePageController(
     fun loadMorePosts() {
         val page = _state.value ?: return
         if (!page.morePosts || page.loadingMorePosts) return
+        val viewer = viewer()
         update(page.place) { it.copy(loadingMorePosts = true) }
         moreJob =
             scope.launch {
-                val posts = morePosts()
+                val result = morePostPages()
                 update(page.place) {
+                    val merged =
+                        if (result.posts.isEmpty()) {
+                            it.posts
+                        } else {
+                            (it.posts + result.posts).distinctBy { post -> post.uri }.sortedByDescending { post -> post.indexedAt }
+                        }
                     it.copy(
-                        posts = (it.posts + posts.orEmpty()).distinctBy { post -> post.uri }.sortedByDescending { post -> post.indexedAt },
-                        morePosts = hasMorePosts(),
+                        posts = merged,
+                        photos = merged.flatMap { post -> post.images }.distinctBy { photo -> photo.url },
+                        morePosts = merged.isNotEmpty() && hasMorePosts(),
                         loadingMorePosts = false,
-                        failed = if (posts == null) it.failed + PlacePart.Posts else it.failed,
+                        failed = if (result.failed) it.failed + PlacePart.Posts else it.failed - PlacePart.Posts,
                     )
                 }
+                if (result.posts.isNotEmpty()) loadPeople(page.place, result.posts.map { it.author } + listOfNotNull(viewer), viewer)
             }
     }
 
@@ -286,7 +301,6 @@ class PlacePageController(
                     people = cached.people.associateBy { p -> p.id },
                     posts = cached.posts,
                     photos = cached.photos,
-                    lists = cached.lists,
                     savedAt = cached.contentAt ?: cached.savedAt,
                     socialAt = cached.social?.let { cached.socialAt ?: cached.savedAt },
                     wikipedia = cached.wikipedia,
@@ -318,14 +332,13 @@ class PlacePageController(
         }
         val keptFacts = (keptEarly ?: kept)?.facts
         coroutineScope {
-            // Its tags and lists need no card: a link nobody referenced has none, and the place's own links are asked.
+            // Its tags and posts need no card: a link nobody referenced has none, and the place's own links are asked.
             if (resolveLink != null) {
                 launch { loadResolved(place, resolveLink, keptFacts) }
             } else {
                 launch { loadGuides(place, card, keptFacts, clearIfEmpty = answer is SourceAnswer.Answered) }
             }
             launch { loadSocial(place, card, viewer) }
-            launch { loadLists(place, card, viewer) }
         }
         save(place)
     }
@@ -468,102 +481,74 @@ class PlacePageController(
             }
         val social = mergeResourceViews(views)
         update(place) { it.copy(social = social, socialAt = null, loading = it.loading - PlacePart.Social) }
-        views.filter { it.replies > 0 }.forEach { replyPages[it.id] = ReplyPage(total = it.replies, loaded = 0) }
+        views.filter { it.replies > 0 }.forEach {
+            postPages[PostStream(it.id, embeds = false)] =
+                PageProgress(total = it.replies, loaded = 0)
+        }
+        views.filter { it.embeds > 0 }.forEach { postPages[PostStream(it.id, embeds = true)] = PageProgress(total = it.embeds, loaded = 0) }
 
-        val (replies, embeds) =
-            coroutineScope {
-                val replies = async { morePosts() }
-                val embeds =
-                    async {
-                        views
-                            .filter { it.embeds > 0 }
-                            .map { view -> async { data.posts(view.id, embeds = true, skip = 0, limit = PHOTO_POSTS) } }
-                            .awaitAll()
-                    }
-                replies.await() to embeds.await()
-            }
-        val embedPosts = embeds.filterIsInstance<SourceAnswer.Answered<List<PlacePost>>>().flatMap { it.value }
-        val posts = replies.orEmpty().sortedByDescending { it.indexedAt }
-        val photos = (embedPosts + posts).sortedByDescending { it.indexedAt }.flatMap { it.images }.distinctBy { it.url }
-        val postsFailed = replies == null || embeds.any { it == SourceAnswer.Unreachable }
+        val result = morePostPages()
+        val fetched = result.posts.distinctBy { it.uri }.sortedByDescending { it.indexedAt }
+        var shownPosts: List<PlacePost> = fetched
         update(place) {
+            // When every stream answered, replace cached posts so deleted ones leave; on a partial
+            // failure, keep cached posts together with whatever streams did answer.
+            val merged =
+                if (!result.failed) {
+                    fetched
+                } else {
+                    (it.posts + fetched).distinctBy { post -> post.uri }.sortedByDescending { post -> post.indexedAt }
+                }
+            shownPosts = merged
             it.copy(
-                posts = if (replies == null) it.posts else posts,
-                photos = if (postsFailed && photos.isEmpty()) it.photos else photos,
-                morePosts = replies != null && hasMorePosts(),
+                posts = merged,
+                photos = merged.flatMap { post -> post.images }.distinctBy { photo -> photo.url },
+                morePosts = merged.isNotEmpty() && hasMorePosts(),
                 loading = it.loading - PlacePart.Posts,
-                failed = if (postsFailed) it.failed + PlacePart.Posts else it.failed - PlacePart.Posts,
+                failed = if (result.failed) it.failed + PlacePart.Posts else it.failed - PlacePart.Posts,
             )
         }
-        loadPeople(place, social.tags.flatMap { it.taggers } + posts.map { it.author }, viewer)
+        loadPeople(place, social.tags.flatMap { it.taggers } + shownPosts.map { it.author } + listOfNotNull(viewer), viewer)
     }
 
     /**
-     * The next page of replies of every resource that has more, or null when Nexus did not answer for
-     * one of them; then no page counts as read, so a retry asks for the same pages.
+     * The next page of replies and embeds of every stream that still has more. Streams that answer
+     * advance their page so retries only ask failed or remaining streams again.
      */
-    private suspend fun morePosts(): List<PlacePost>? {
-        val asked = replyPages.filter { (_, page) -> page.loaded < page.total }
+    private suspend fun morePostPages(): PostPagesResult {
+        val asked = postPages.filter { (_, page) -> page.loaded < page.total }
+        if (asked.isEmpty()) return PostPagesResult(emptyList(), failed = false)
         val answers =
             coroutineScope {
                 asked
-                    .map { (id, page) -> async { id to data.posts(id, embeds = false, skip = page.loaded, limit = POSTS_PAGE) } }
-                    .awaitAll()
+                    .map { (stream, page) ->
+                        val limit = if (stream.embeds) PHOTO_POSTS else POSTS_PAGE
+                        async { stream to data.posts(stream.resourceId, embeds = stream.embeds, skip = page.loaded, limit = limit) }
+                    }.awaitAll()
             }
-        if (answers.any { it.second == SourceAnswer.Unreachable }) return null
-        return answers.flatMap { (id, answer) ->
-            val posts = (answer as SourceAnswer.Answered).value
-            val page = asked.getValue(id)
-            // An empty page means Nexus has no more (some were deleted or are not posts).
-            replyPages[id] = page.copy(loaded = if (posts.isEmpty()) page.total else page.loaded + POSTS_PAGE)
-            posts
-        }
-    }
+        var anyFailed = false
+        val collected =
+            answers.flatMap { (stream, answer) ->
+                when (answer) {
+                    SourceAnswer.Unreachable -> {
+                        anyFailed = true
+                        emptyList()
+                    }
 
-    private fun hasMorePosts(): Boolean = replyPages.values.any { it.loaded < it.total }
-
-    /** The public lists holding the place, with their names from Nexus. */
-    private suspend fun loadLists(
-        place: PlaceRef,
-        card: PlaceCardInfo?,
-        viewer: String?,
-    ) {
-        if (card == null || card.collections == 0) {
-            update(place) { it.copy(lists = if (card == null) it.lists else emptyList(), loading = it.loading - PlacePart.Lists) }
-            return
-        }
-        val refs =
-            when (val answer = data.collections(card.id, viewer)) {
-                is SourceAnswer.Answered -> answer.value.items
-                SourceAnswer.Unreachable -> null
-            }
-        val lists =
-            refs?.let {
-                if (it.isEmpty()) {
-                    emptyList()
-                } else {
-                    when (val answer = data.lists(it.map { ref -> ref.uri }, viewer)) {
-                        is SourceAnswer.Answered -> {
-                            // Pinakes' order: the viewer's own first, then newest first.
-                            val order = it.withIndex().associate { (i, ref) -> ref.uri to i }
-                            answer.value.sortedBy { list -> order[list.uri] ?: Int.MAX_VALUE }
-                        }
-
-                        SourceAnswer.Unreachable -> {
-                            null
-                        }
+                    is SourceAnswer.Answered -> {
+                        val posts = answer.value
+                        val page = asked.getValue(stream)
+                        val limit = if (stream.embeds) PHOTO_POSTS else POSTS_PAGE
+                        // An empty page means Nexus has no more (some were deleted or are not posts).
+                        postPages[stream] = page.copy(loaded = if (posts.isEmpty()) page.total else page.loaded + limit)
+                        posts
                     }
                 }
             }
-        update(place) {
-            it.copy(
-                lists = lists ?: it.lists,
-                loading = it.loading - PlacePart.Lists,
-                failed = if (lists == null) it.failed + PlacePart.Lists else it.failed,
-            )
-        }
-        if (lists != null) loadPeople(place, lists.map { it.author }, viewer)
+        return PostPagesResult(collected, failed = anyFailed)
     }
+
+    private fun hasMorePosts(): Boolean = postPages.values.any { it.loaded < it.total }
 
     /** Names and pictures of [ids] not known yet. Optional: without them the page shows short keys. */
     private suspend fun loadPeople(
@@ -596,7 +581,6 @@ class PlacePageController(
                 people = page.people.values.toList(),
                 posts = page.posts.take(POSTS_PAGE),
                 photos = page.photos,
-                lists = page.lists,
                 // The cache keeps the newest; the parts shown from a saved or kept copy keep their dates, for
                 // the offline note, and the tags' also to be compared with kept ones.
                 savedAt = now,

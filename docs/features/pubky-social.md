@@ -10,7 +10,8 @@ later.
 
 - Sign in with Pubky Ring or Pubky Passport in Settings → Account, and sign out.
 - See your Profile name, Tags and Bookmarks on the Account page, also offline.
-- On a place page: Bookmark, Tag, Post, Add photo, Add to collection.
+- On a place page: Bookmark, Tag, Post (from **Share your experience** or **More**, with photos),
+  Add to collection.
 - Open the **Bookmarks** screen from the search page: your Bookmarked places and your Collections.
 - Share your Bookmarked places or a collection as a GPX file, for another map app, a watch or a GPS
   unit.
@@ -107,12 +108,9 @@ You must be signed in. A write that needs the homeserver opens the sign-in first
 after it.
 
 - The page's action row has **Bookmark**, **Tag**, **Post** and **Add to collection**.
-- Tags sit inline right under the action row (`+ Tag` to type one); **Post**, **Write a post** and **Add photo** open one composer bottom sheet over the place page, and **Add to collection** opens its page.
+- Tags sit inline right under the action row (`+ Tag` to type one); **Share your experience** at the top of **Posts** (or **Post** under **More**) opens one composer bottom sheet over the place page, and **Add to collection** under **More** (alongside **Bookmark**) opens the collection page.
 - Every object is built by the core's spec builders.
-- The Collection and typed-post pages show a Public badge first, and how many characters their
-  fields hold ("16 / 2000"). Past the limit the field turns red and the page's button (**Post**,
-  **Create collection with this place**) turns off. The limits: a Post and a photo's caption 2000
-  characters, a photo's description 1000, a Collection's title 100 and its description 500.
+- The Collection and typed-post pages show how many characters their fields hold ("16 / 2000"). Past the limit the field turns red and the page's button (**Post**, **Create collection with this place**) turns off. The limits: a Post and a photo's caption 2000 characters, a photo's description 1000, a Collection's title 100 and its description 500. The New collection form shows a Public note, and adding a place to an existing public collection explains once on the phone's first public write that it is public in its Undo snackbar; the composer sheet and typed-post page explain once before the phone's first public write that posts and photos are public, and after that show only the small globe icon beside **Post**.
 - A count never splits over two lines: at a large font the note wraps before "16 / 2000", not
   inside it.
 - On a screen wider than 640 dp (a tablet, a phone in landscape) a write page is a 640 dp column in
@@ -125,8 +123,10 @@ Tags go directly on the place page in a row right under the action buttons, on t
 (the OpenStreetMap element when picked on the map, or a pasted Google or Apple link as pasted).
 
 - One tap on any Tag chip adds it without a confirmation dialog, and a second tap on your own
-  filled chip removes it; each change shows an Undo snackbar ("Tagged “cafe”. Tags are public.").
-  A long press on a Tag chip (or its TalkBack action) shows who used that tag.
+  filled chip removes it; each change shows an Undo snackbar (explaining on the phone's first
+  public write that tags and posts are public, and after that saying `Tagged “cafe”.`). A long
+  press on a Tag chip (or its TalkBack action) shows who used that tag. Waiting tags show a small
+  clock on the chip.
 - Tapping **+ Tag** (or **Tag** under More) turns the last chip into an inline text field in place,
   expanding the phone sheet to full height above the keyboard, with up to 6 suggestion chips under
   it while focused. Suggestions are the place's top Tags, its OpenStreetMap category and cuisine,
@@ -143,8 +143,8 @@ Tags go directly on the place page in a row right under the action buttons, on t
 
 ### Posts and photos
 
-Tapping **Post**, **Write a post**, **Add photo**, **Photo** or **Post** in the empty **Add** row
-opens one composer bottom sheet over the place page, so the place stays visible above the scrim and
+Tapping **Share your experience** at the top of **Posts** (or **Post** under **More**) opens one
+composer bottom sheet over the place page, so the place stays visible above the scrim and
 the keyboard pushes the composer up cleanly. Swiping the sheet down, tapping the scrim or pressing
 Back closes it and keeps your draft (text, star rating and attached photos) while that place page
 stays open; text and star rating (plus an active camera/picker flow) also survive an activity

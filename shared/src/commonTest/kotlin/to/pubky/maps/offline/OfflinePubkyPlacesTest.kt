@@ -10,7 +10,6 @@ import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import to.pubky.maps.map.MapPlacesLayer
-import to.pubky.maps.place.CollectionRefs
 import to.pubky.maps.place.GeoBox
 import to.pubky.maps.place.KeptSocial
 import to.pubky.maps.place.MapPlace
@@ -18,7 +17,6 @@ import to.pubky.maps.place.MapPlacesPage
 import to.pubky.maps.place.PlaceCardInfo
 import to.pubky.maps.place.PlaceData
 import to.pubky.maps.place.PlaceFixtures
-import to.pubky.maps.place.PlaceList
 import to.pubky.maps.place.PlacePerson
 import to.pubky.maps.place.PlacePost
 import to.pubky.maps.place.PlaceSocial
@@ -85,11 +83,6 @@ private class PinakesPlaces : PlaceData {
 
     override suspend fun resolve(uri: String): SourceAnswer<PlaceCardInfo?> = error("not used")
 
-    override suspend fun collections(
-        cardId: String,
-        viewer: String?,
-    ): SourceAnswer<CollectionRefs> = error("not used")
-
     /** Nexus knows the first place of each page, and each link of it has a tag "cosy" by one person. */
     override suspend fun views(
         uris: List<String>,
@@ -123,11 +116,6 @@ private class PinakesPlaces : PlaceData {
         ids: List<String>,
         viewer: String?,
     ): SourceAnswer<List<PlacePerson>> = error("not used")
-
-    override suspend fun lists(
-        postUris: List<String>,
-        viewer: String?,
-    ): SourceAnswer<List<PlaceList>> = error("not used")
 }
 
 private class MemoryStore : OfflinePubkyStore {

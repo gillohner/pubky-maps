@@ -406,6 +406,7 @@ fun PlaceComposerSheet(
     maxPhotos: Int? = null,
     onSignInAgain: (() -> Unit)? = null,
     focusOnOpen: Boolean = true,
+    publicExplained: Boolean = true,
     snackbars: @Composable () -> Unit = {},
 ) {
     // Composed while open, and while it slides out after.
@@ -464,6 +465,7 @@ fun PlaceComposerSheet(
                 maxPhotos = maxPhotos,
                 onSignInAgain = onSignInAgain,
                 focusOnOpen = focusOnOpen,
+                publicExplained = publicExplained,
                 editingAltId = editingAltId,
                 onEditingAltChange = { editingAltId = it },
                 onTextChange = onTextChange,
@@ -520,6 +522,7 @@ private fun PlaceComposerBody(
     maxPhotos: Int?,
     onSignInAgain: (() -> Unit)?,
     focusOnOpen: Boolean,
+    publicExplained: Boolean,
     editingAltId: Int?,
     onEditingAltChange: (Int?) -> Unit,
     onTextChange: (String) -> Unit,
@@ -548,6 +551,7 @@ private fun PlaceComposerBody(
             .padding(horizontal = Space.lg),
         verticalArrangement = Arrangement.spacedBy(Space.md),
     ) {
+        if (!publicExplained) KeptNote(Kept.Public)
         if (typedPosts) {
             StarsRow(
                 rating = draft.rating,

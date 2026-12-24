@@ -8,14 +8,16 @@ import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isPopup
+import androidx.compose.ui.test.isRoot
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
-import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import kotlinx.datetime.LocalDate
 import kotlinx.datetime.LocalDateTime
@@ -76,10 +78,10 @@ class PubkyWordsTest {
         var own by mutableStateOf(OwnPlace.None.copy(lists = listOf(coffee), allLists = setOf(coffee.uri)))
         compose.setContent { PubkyMapsTheme(darkTheme = false) { PlacePanel(page, context, actions(own)) } }
         compose.onNode(hasContentDescription("Bookmark") and hasClickAction()).assertExists()
-        // Beside the Collections section's title (the action row has it under More).
-        compose.onAllNodesWithText("Add to collection").assertCountEquals(1)
-        compose.onNodeWithText("In 1 collection").assertExists()
-        compose.onNodeWithText("Your collection · 1 place", substring = true).assertExists()
+        // Collections stay under Bookmark and More -> Add to collection, not as a section on the place page.
+        compose.onAllNodesWithText("In 1 collection").assertCountEquals(0)
+        compose.onNode(hasContentDescription("More") and hasClickAction()).performClick()
+        compose.onNode(hasText("Add to collection") and hasAnyAncestor(isPopup())).assertExists()
         assertNoOldWords()
 
         own = own.copy(saved = listOf(SavedEntry(osm, Kept.Private, "Conditorei Schober")))
@@ -220,7 +222,7 @@ class PubkyWordsTest {
             node.config.getOrNull(SemanticsActions.CustomActions)?.forEach { texts += it.label }
             node.children.forEach(::walk)
         }
-        walk(compose.onRoot(useUnmergedTree = true).fetchSemanticsNode())
+        compose.onAllNodes(isRoot(), useUnmergedTree = true).fetchSemanticsNodes().forEach(::walk)
         assertEquals(emptyList<String>(), texts.filter { OLD_WORDS.containsMatchIn(it) })
     }
 

@@ -381,15 +381,6 @@ class PlaceTextsTest {
     }
 
     @Test
-    fun aCollectionLineCountsItsPlacesButNeverSaysNone() {
-        assertEquals("By Anna · 31 places", placeListLine("By Anna", 31))
-        assertEquals("Your collection · 1 place", placeListLine("Your collection", 1))
-        // Pinakes lists the collection under the place, but none of its Nexus items passes the place rule.
-        assertEquals("By Anna", placeListLine("By Anna", 0))
-        assertEquals("By Anna", placeListLine("By Anna", null))
-    }
-
-    @Test
     fun anEventsLineSaysWhenAndWhetherItStillTakesPlace() {
         val zurich = TimeZone.of("Europe/Zurich")
         // Monday 14 December 2026, 10:00 in Zürich.

@@ -51,6 +51,12 @@ SELECT list FROM phone_list;
 putList:
 INSERT OR REPLACE INTO phone_list(uri, list) VALUES (?, ?);
 
+flag:
+SELECT name FROM flag WHERE name = ?;
+
+putFlag:
+INSERT OR REPLACE INTO flag(name) VALUES (?);
+
 pointPlaces:
 SELECT place FROM point_place;
 

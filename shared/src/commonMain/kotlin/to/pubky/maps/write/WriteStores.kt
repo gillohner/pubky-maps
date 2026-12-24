@@ -239,6 +239,11 @@ interface PhoneStore {
 
     /** [place] was saved from another page: it is read as its link is again. */
     fun deletePointPlace(place: String)
+
+    /** Whether [name] was set on this phone. */
+    fun flag(name: String): Boolean
+
+    fun setFlag(name: String)
 }
 
 /** [PhoneStore] in its own SQLite database, kept when the user signs out. */
@@ -288,5 +293,11 @@ class SqlPhoneStore(
 
     override fun deletePointPlace(place: String) {
         queries.deletePointPlace(place)
+    }
+
+    override fun flag(name: String): Boolean = queries.flag(name).executeAsOneOrNull() != null
+
+    override fun setFlag(name: String) {
+        queries.putFlag(name)
     }
 }

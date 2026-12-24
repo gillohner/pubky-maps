@@ -90,6 +90,7 @@ import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.onLongClick
+import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.semantics.testTag
@@ -99,7 +100,6 @@ import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Constraints
@@ -131,8 +131,6 @@ import to.pubky.maps.ui.SystemBack
 import to.pubky.maps.ui.TextIcon
 import to.pubky.maps.ui.TouchTarget
 import to.pubky.maps.ui.successColor
-import to.pubky.maps.write.KeptLine
-import to.pubky.maps.write.OwnList
 import to.pubky.maps.write.OwnPlace
 import to.pubky.maps.write.inlineTagDone
 import to.pubky.maps.write.inlineTagFeedback
@@ -367,9 +365,6 @@ private fun OfflineNote(
     NoteWithIcon(AppIcons.CloudOff, text)
 }
 
-/** What TalkBack says of the clock on a post or collection that waits to be sent. */
-internal const val NOT_SENT_YET = "Not sent yet"
-
 /** Draws a remote image (see [LocalRemoteImage]). */
 typealias RemoteImageContent = @Composable (
     url: String,
@@ -423,14 +418,13 @@ private fun RemoteImage(
 }
 
 /**
- * The page under the header: where the place is (its address, its district and town, where a link
- * came from), the offline note, then the sections, each shown only when it has something and each
- * from its own source: a stop's departures, the card's photo
- * and text (else the text of the file the place came from), OSM details, Pubky Tags, Photos, Posts and
- * Collections, "Also on", street-level photos and the data credits (with the card text's credit).
- * A part that still loads shows grey bars of its shape, which cross-fade to it. Signed in, the Pubky
- * sections that have nothing give way to one **Add** row; what waits to be sent has a clock, which a
- * line at the top explains once.
+ * The page under the header: inline Pubky Tags, where the place is (its address, its district and
+ * town, where a link came from) and the offline note, a stop's departures, the photo strip (card
+ * photo and Pubky photos), description (About and Travel guide, else the text of the file the place
+ * came from), OSM details, one Posts list (with a Share your experience prompt and each post card's
+ * author, date, text and photos), "Also on", street-level photos, Report a map problem, and the data
+ * credits. A part that still loads shows grey bars of its shape, which cross-fade to it. Waiting
+ * writes show a clock on their chip or card without extra lines; collections stay under Bookmark.
  */
 @Composable
 fun PlaceSections(
@@ -461,8 +455,6 @@ fun PlaceSections(
             } else {
                 emptyList()
             }
-        val ownLists = writes?.own?.lists.orEmpty()
-        val waiting = pendingTags.isNotEmpty() || ownRows.any { it.pending } || ownLists.any { it.pending }
         var localTagEditing by rememberSaveable(page.place.uri) { mutableStateOf(false) }
         val editingTag = tagEditing ?: localTagEditing
         val setEditingTag: (Boolean) -> Unit =
@@ -487,16 +479,22 @@ fun PlaceSections(
                 )
             }
         }
-        PlaceIntro(page, context, actions, waiting = waiting)
+        PlaceIntro(page, context, actions)
         val card = page.card
         // What a stop's page is opened for, as Google Maps has it first.
         actions.departures?.let { DeparturesSection(it, card?.name ?: page.place.name, context, actions.onOpenLink) }
+        val photos = (ownRows.flatMap { it.images } + page.photos).distinctBy { it.url }
+        PhotoStrip(
+            cardImage = card?.image,
+            cardCredit = card?.credit("image"),
+            photos = photos,
+            actions = actions,
+        )
         val wikiUrl = page.wikipedia?.url ?: card?.alsoOn?.let { alsoOnWikipediaUrl(it, context.language) }
         val hasAbout = page.wikipedia != null || card?.description != null
         val wikivoyage = page.wikivoyage
         Loading(page.cardLoading, skeleton = { SkeletonBlock(listOf(1f, 0.8f, 0.6f)) }) {
             Column {
-                card?.image?.let { image -> CardImage(image, card.credit("image"), actions) }
                 if (hasAbout) {
                     AboutSection(page, wikiUrl, actions)
                 } else {
@@ -516,43 +514,38 @@ fun PlaceSections(
                 }
             }
         }
-        val addable = mutableListOf<AddKind>()
-        val photos = (ownRows.flatMap { it.images } + page.photos).distinctBy { it.url }
-        val posts = ownRows.filter { it.images.isEmpty() || it.content.isNotEmpty() } + page.posts
-        val postsLoading = PlacePart.Posts in page.loading && photos.isEmpty() && posts.isEmpty()
+        val posts = (ownRows + page.posts).sortedByDescending { it.indexedAt }
+        val postsLoading = PlacePart.Posts in page.loading && posts.isEmpty()
         val postsSay = postsLoading && !loadingSaid
-        loadingSaid = loadingSaid || postsLoading
-        Loading(postsLoading, skeleton = { SectionSkeleton(spoken = postsSay) }) {
-            Column {
-                if (photos.isNotEmpty()) PhotosSection(photos, actions)
+        if (writes != null) {
+            SectionTitle("Posts")
+            ShareYourExperienceRow(viewerPerson = viewer?.let { page.people[it] }, onClick = writes.onPost)
+            Loading(
+                postsLoading,
+                skeleton = {
+                    Column(Modifier.padding(top = Space.xs)) {
+                        SkeletonBlock(listOf(1f, 0.7f), spoken = postsSay)
+                    }
+                },
+            ) {
                 if (posts.isNotEmpty()) {
-                    SectionTitle(
-                        "Posts",
-                        action = writes?.let { w -> { SectionAction(AppIcons.Post, "Write a post", w.onPost) } },
-                        actionInset = SectionActionInset,
-                    )
-                    posts.forEach { post -> PostRow(post, page.people[post.author], context) }
+                    Column {
+                        posts.forEach { post -> PostCard(post, page.people[post.author], context, writes, actions) }
+                        if (page.morePosts) MorePostsRow(page.loadingMorePosts, actions.onLoadMorePosts)
+                    }
+                }
+            }
+        } else if (postsLoading || posts.isNotEmpty()) {
+            Loading(postsLoading, skeleton = { SectionSkeleton(spoken = postsSay) }) {
+                Column {
+                    SectionTitle("Posts")
+                    posts.forEach { post -> PostCard(post, page.people[post.author], context, writes, actions) }
                     if (page.morePosts) MorePostsRow(page.loadingMorePosts, actions.onLoadMorePosts)
                 }
             }
         }
-        if (photos.isEmpty()) addable += AddKind.Photo
-        if (posts.isEmpty()) addable += AddKind.Post
         // Typed posts (experimental): both are null while their switch is off.
         if (writes?.onTypedPost != null || actions.typed != null) TypedPostsSection(writes, actions.typed, context)
-        // The user's own lists are known from their homeserver: one that no longer holds the place is left out.
-        val lists = page.lists.filterNot { it.uri in writes?.own?.allLists.orEmpty() && ownLists.none { own -> own.uri == it.uri } }
-        val listed = lists.isNotEmpty() || ownLists.isNotEmpty() || page.listCount > 0
-        val listsLoading = PlacePart.Lists in page.loading && !listed
-        val listsSay = listsLoading && !loadingSaid
-        Loading(listsLoading, skeleton = { SectionSkeleton(spoken = listsSay) }) {
-            if (listed) ListsSection(lists, page.listCount, ownLists, page.people, writes)
-        }
-        if (!listed) addable += AddKind.Collection
-        // Each Pubky section with nothing in it gives way to one row of what can be added, once every
-        // part has answered: a row shown while one still loads would lose a button when it comes.
-        val pubkyLoading = page.loading.any { it != PlacePart.Card }
-        if (writes != null && !pubkyLoading && addable.isNotEmpty()) AddRow(addable, writes)
         if (page.nothingOnPubky && writes == null) NothingOnPubky()
         val alsoOn =
             card
@@ -576,33 +569,27 @@ fun PlaceSections(
 }
 
 /**
- * Under the header: the place's address (else its district and town, else while the card loads its
- * coordinates, and where a link came from), the offline note, "Directions to other places start
- * here." while the place is the chosen start, and, while something of the user's waits to be sent,
- * the one line that says what the clock on it means.
+ * Under the tags: the place's address (else its district and town, else while the card loads its
+ * coordinates, and where a link came from), the offline note, and "Directions to other places start
+ * here." while the place is the chosen start.
  */
 @Composable
 private fun PlaceIntro(
     page: PlacePageState,
     context: PlacePageContext,
     actions: PlacePageActions,
-    waiting: Boolean,
 ) {
     val detail = page.detailText(context.provider)
     val start = actions.routeStart?.chosen == true
-    if (detail == null && !page.offline && !start && !waiting) return
+    if (detail == null && !page.offline && !start) return
     Column(Modifier.padding(horizontal = Space.lg).padding(bottom = Space.sm), verticalArrangement = Arrangement.spacedBy(Space.xs)) {
         detail?.let { DetailLine(it, page.streetAddress) }
         OfflineNote(page, context)
         if (start) SmallText("Directions to other places start here.")
-        if (waiting) {
-            val writes = actions.writes
-            NoteWithIcon(AppIcons.Schedule, pendingText(writes?.waiting == true, writes?.busy == true))
-        }
     }
 }
 
-/** A small line with its icon: the offline note, the clock's meaning. */
+/** A small line with its icon: the offline note. */
 @Composable
 private fun NoteWithIcon(
     icon: ImageVector,
@@ -643,46 +630,6 @@ private fun SectionSkeleton(spoken: Boolean) {
     }
 }
 
-/** What the Add row offers in place of a Pubky section that has nothing. */
-internal enum class AddKind(
-    val label: String,
-) {
-    Photo("Photo"),
-    Post("Post"),
-    Collection("Collection"),
-}
-
-/**
- * One row in place of the empty Photos, Posts and Collections sections: "Add" and a button for
- * each, as Google Maps' "Add photos" and "Write a review" sit together under a place with none.
- */
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-private fun AddRow(
-    kinds: List<AddKind>,
-    writes: PlaceWriteActions,
-) {
-    Column {
-        SectionTitle("Add")
-        // Buttons 40 dp high in their 48 dp touch targets: lines that wrap are 8 dp apart.
-        FlowRow(Modifier.padding(horizontal = Space.lg), horizontalArrangement = Arrangement.spacedBy(Space.sm)) {
-            kinds.forEach { kind ->
-                val (icon, onClick) =
-                    when (kind) {
-                        AddKind.Photo -> AppIcons.AddPhoto to writes.onPhoto
-                        AddKind.Post -> AppIcons.Post to writes.onPost
-                        AddKind.Collection -> AppIcons.AddToList to writes.onAddToList
-                    }
-                OutlinedButton(onClick = onClick, contentPadding = ButtonDefaults.ButtonWithIconContentPadding) {
-                    LabelIcon(icon)
-                    Spacer(Modifier.width(Space.sm))
-                    Text(kind.label)
-                }
-            }
-        }
-    }
-}
-
 /**
  * A section's title, its [action] (an add button, a badge) at the end of the same line while the
  * title fits beside it on one line, else under the title, its visible start ([actionInset] inside
@@ -690,7 +637,7 @@ private fun AddRow(
  * instead of breaking inside them in the room the action leaves.
  */
 @Composable
-internal fun SectionTitle(
+fun SectionTitle(
     text: String,
     action: (@Composable () -> Unit)? = null,
     actionInset: Dp = 0.dp,
@@ -752,7 +699,7 @@ private fun SectionTitleText(
 private val SectionTitleStart = 16.dp
 
 /** Where a [SectionAction]'s icon starts inside it: its text button's padding. */
-internal val SectionActionInset = ButtonDefaults.TextButtonContentPadding.calculateStartPadding(LayoutDirection.Ltr)
+val SectionActionInset = ButtonDefaults.TextButtonContentPadding.calculateStartPadding(LayoutDirection.Ltr)
 
 /** Where a tag pill's or `+ Tag`'s leading icon starts: Material's chip with a leading icon. */
 private val ChipIconStart = 8.dp
@@ -760,9 +707,9 @@ private val ChipIconStart = 8.dp
 /** The gap between a tag pill's or `+ Tag`'s leading icon and its words, as Material's chips. */
 private val ChipIconGap = 8.dp
 
-/** A section's add button beside its title ("Write a post", "Add to collection"). */
+/** A section's add button beside its title ("Add", "Add to collection"). */
 @Composable
-internal fun SectionAction(
+fun SectionAction(
     icon: ImageVector,
     text: String,
     onClick: () -> Unit,
@@ -774,12 +721,15 @@ internal fun SectionAction(
     }
 }
 
-/** The clock on what waits to be sent; the line at the page's top says what it means. */
+/** The clock on a pending post card. */
 @Composable
-private fun WaitingMark(modifier: Modifier = Modifier) {
+private fun WaitingMark(
+    contentDescription: String,
+    modifier: Modifier = Modifier,
+) {
     TextIcon(
         AppIcons.Schedule,
-        contentDescription = NOT_SENT_YET,
+        contentDescription = contentDescription,
         size = 16.sp,
         tint = MaterialTheme.colorScheme.onSurfaceVariant,
         modifier = modifier,
@@ -795,22 +745,107 @@ internal fun SmallText(
     Text(text, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = modifier)
 }
 
+/**
+ * The place's photo strip right under Tags and the intro: when only the card image exists, shows it
+ * wide (16:9); when Pubky photos exist, shows a horizontal strip with the card photo first (when any)
+ * and the Pubky photos beside it. Failed images are left out; if all fail, nothing is shown.
+ */
+@Composable
+private fun PhotoStrip(
+    cardImage: String?,
+    cardCredit: PlaceCredit?,
+    photos: List<PlacePhoto>,
+    actions: PlacePageActions,
+) {
+    var cardFailed by remember(cardImage) { mutableStateOf(false) }
+    val failedPhotos = remember(photos) { mutableStateListOf<String>() }
+    val showCard = cardImage != null && !cardFailed
+    val shownPhotos = photos.filterNot { it.url in failedPhotos }
+    if (!showCard && shownPhotos.isEmpty()) return
+    if (showCard && shownPhotos.isEmpty()) {
+        CardImage(cardImage, cardCredit, actions, onFailed = { cardFailed = true })
+        return
+    }
+    LazyRow(
+        contentPadding = PaddingValues(horizontal = Space.lg),
+        horizontalArrangement = Arrangement.spacedBy(Space.sm),
+        modifier = Modifier.padding(vertical = Space.sm),
+    ) {
+        if (showCard) {
+            item(key = "card-image") {
+                CardImageContent(
+                    url = cardImage,
+                    credit = cardCredit,
+                    actions = actions,
+                    modifier =
+                        Modifier
+                            .height(140.dp)
+                            .aspectRatio(16f / 9f)
+                            .clip(MaterialTheme.shapes.medium),
+                    onFailed = { cardFailed = true },
+                )
+            }
+        }
+        items(shownPhotos, key = { it.url }) { photo ->
+            RemoteImage(
+                photo.thumbnailUrl,
+                contentDescription = "Photo",
+                modifier =
+                    Modifier
+                        .size(140.dp)
+                        .clip(MaterialTheme.shapes.medium)
+                        // A photo not sent yet is a file on this phone: nothing to open.
+                        .then(
+                            if (!photo.url.startsWith("file://")) {
+                                Modifier.clickable(
+                                    onClickLabel = "Open the photo",
+                                    role = Role.Button,
+                                ) { actions.onOpenLink(photo.url) }
+                            } else {
+                                Modifier
+                            },
+                        ),
+                onFailed = { failedPhotos += photo.url },
+            )
+        }
+    }
+}
+
 /** The card's image with its credit as a small strip over its bottom edge; tapping the strip opens the licence. */
 @Composable
 private fun CardImage(
     url: String,
     credit: PlaceCredit?,
     actions: PlacePageActions,
+    onFailed: () -> Unit = {},
 ) {
-    RemoteImage(
-        url,
-        contentDescription = "Photo of the place",
+    CardImageContent(
+        url = url,
+        credit = credit,
+        actions = actions,
         modifier =
             Modifier
                 .padding(horizontal = Space.lg, vertical = Space.sm)
                 .fillMaxWidth()
                 .aspectRatio(16f / 9f)
                 .clip(MaterialTheme.shapes.medium),
+        onFailed = onFailed,
+    )
+}
+
+@Composable
+private fun CardImageContent(
+    url: String,
+    credit: PlaceCredit?,
+    actions: PlacePageActions,
+    modifier: Modifier,
+    onFailed: () -> Unit,
+) {
+    RemoteImage(
+        url,
+        contentDescription = "Photo of the place",
+        modifier = modifier,
+        onFailed = onFailed,
     ) {
         credit?.let {
             Text(
@@ -1671,100 +1706,137 @@ private fun SuggestionTagChip(
     }
 }
 
+/** The prompt row at the top of the Posts list that opens the unified post/photo composer. */
 @Composable
-private fun PhotosSection(
-    photos: List<PlacePhoto>,
+private fun ShareYourExperienceRow(
+    viewerPerson: PlacePerson?,
+    onClick: () -> Unit,
+) {
+    Surface(
+        onClick = onClick,
+        shape = MaterialTheme.shapes.medium,
+        color = MaterialTheme.colorScheme.surfaceContainer,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .padding(horizontal = Space.lg, vertical = Space.xs)
+                .heightIn(min = TouchTarget)
+                .semantics { role = Role.Button },
+    ) {
+        Row(
+            Modifier.padding(horizontal = Space.md, vertical = Space.sm),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Avatar(viewerPerson, size = 32)
+            Spacer(Modifier.width(Space.md))
+            Text(
+                "Share your experience",
+                style = MaterialTheme.typography.bodyLarge,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.weight(1f),
+            )
+            Spacer(Modifier.width(Space.sm))
+            Icon(
+                AppIcons.Post,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+            )
+        }
+    }
+}
+
+/** One post card in the Posts list: author avatar, name, date (or pending clock), text and attached photos. */
+@Composable
+private fun PostCard(
+    post: PlacePost,
+    author: PlacePerson?,
+    context: PlacePageContext,
+    writes: PlaceWriteActions?,
     actions: PlacePageActions,
 ) {
-    // Photos that fail to load are left out; with none left, so is the section.
-    val failed = remember(photos) { mutableStateListOf<String>() }
-    val shown = photos.filterNot { it.url in failed }
-    if (shown.isEmpty() && actions.writes == null) return
-    Column {
-        SectionTitle("Photos")
-        LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(Space.sm)) {
-            actions.writes?.let { writes ->
-                item(key = "add-photo") {
-                    Surface(
-                        shape = MaterialTheme.shapes.small,
-                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                        contentColor = MaterialTheme.colorScheme.primary,
-                        modifier =
-                            Modifier
-                                .size(120.dp)
-                                .clip(MaterialTheme.shapes.small)
-                                .clickable(role = Role.Button, onClick = writes.onPhoto),
-                    ) {
-                        Column(
-                            modifier = Modifier.fillMaxSize(),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.Center,
-                        ) {
-                            Icon(AppIcons.AddPhoto, contentDescription = null)
-                            Spacer(Modifier.height(Space.sm))
-                            // At a large font the label wraps: centred it stays under the icon, and the
-                            // padding keeps its lines off the tile's rounded edges.
-                            Text(
-                                "Add photo",
-                                style = MaterialTheme.typography.labelLarge,
-                                textAlign = TextAlign.Center,
-                                modifier = Modifier.padding(horizontal = Space.sm),
+    Surface(
+        shape = MaterialTheme.shapes.medium,
+        color = MaterialTheme.colorScheme.surfaceContainer,
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .padding(horizontal = Space.lg, vertical = Space.xs),
+    ) {
+        Column(
+            Modifier.padding(Space.md),
+            verticalArrangement = Arrangement.spacedBy(Space.sm),
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Avatar(author, size = 40)
+                Spacer(Modifier.width(Space.md))
+                Column(Modifier.weight(1f)) {
+                    val name = personName(post.author, author)
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            name,
+                            style = MaterialTheme.typography.titleSmall,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false),
+                        )
+                        if (post.pending) {
+                            WaitingMark(
+                                contentDescription = pendingText(writes?.waiting == true, writes?.busy == true),
+                                modifier = Modifier.padding(start = Space.sm),
                             )
                         }
                     }
+                    if (!post.pending) {
+                        val then = Instant.fromEpochMilliseconds(post.indexedAt).toLocalDateTime(context.timeZone)
+                        Text(
+                            ageText(context.nowMillis, post.indexedAt, then.date),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
                 }
             }
-            items(shown, key = { it.url }) { photo ->
-                RemoteImage(
-                    photo.thumbnailUrl,
-                    contentDescription = "Photo",
-                    modifier =
-                        Modifier
-                            .size(120.dp)
-                            .clip(MaterialTheme.shapes.small)
-                            // A photo not sent yet is a file on this phone: nothing to open.
-                            .then(
-                                if (!photo.url.startsWith("file://")) {
-                                    Modifier.clickable(
-                                        onClickLabel = "Open the photo",
-                                        role = Role.Button,
-                                    ) { actions.onOpenLink(photo.url) }
-                                } else {
-                                    Modifier
-                                },
-                            ),
-                    onFailed = { failed += photo.url },
-                )
+            if (post.content.isNotEmpty()) {
+                Text(post.content, style = MaterialTheme.typography.bodyLarge, maxLines = 8, overflow = TextOverflow.Ellipsis)
+            }
+            if (post.images.isNotEmpty()) {
+                PostCardPhotos(post.images, actions)
             }
         }
     }
 }
 
 @Composable
-private fun PostRow(
-    post: PlacePost,
-    author: PlacePerson?,
-    context: PlacePageContext,
+private fun PostCardPhotos(
+    images: List<PlacePhoto>,
+    actions: PlacePageActions,
 ) {
-    Row(Modifier.fillMaxWidth().padding(horizontal = Space.lg, vertical = Space.sm)) {
-        Avatar(author, size = 40)
-        Spacer(Modifier.width(Space.md))
-        Column(Modifier.weight(1f)) {
-            val then = Instant.fromEpochMilliseconds(post.indexedAt).toLocalDateTime(context.timeZone)
-            // A post not sent yet has the clock that the page's top explains, where its age would be.
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                val name = personName(post.author, author)
-                Text(
-                    if (post.pending) name else "$name · ${ageText(context.nowMillis, post.indexedAt, then.date)}",
-                    style = MaterialTheme.typography.labelLarge,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.weight(1f, fill = false),
-                )
-                if (post.pending) WaitingMark(Modifier.padding(start = Space.sm))
-            }
-            if (post.content.isNotEmpty()) {
-                Text(post.content, style = MaterialTheme.typography.bodyLarge, maxLines = 8, overflow = TextOverflow.Ellipsis)
-            }
+    val failed = remember(images) { mutableStateListOf<String>() }
+    val shown = images.distinctBy { it.url }.filterNot { it.url in failed }
+    if (shown.isEmpty()) return
+    LazyRow(horizontalArrangement = Arrangement.spacedBy(Space.sm)) {
+        items(shown, key = { it.url }) { photo ->
+            RemoteImage(
+                photo.thumbnailUrl,
+                contentDescription = "Photo",
+                modifier =
+                    Modifier
+                        .size(96.dp)
+                        .clip(MaterialTheme.shapes.small)
+                        // A photo not sent yet is a file on this phone: nothing to open.
+                        .then(
+                            if (!photo.url.startsWith("file://")) {
+                                Modifier.clickable(
+                                    onClickLabel = "Open the photo",
+                                    role = Role.Button,
+                                ) { actions.onOpenLink(photo.url) }
+                            } else {
+                                Modifier
+                            },
+                        ),
+                onFailed = { failed += photo.url },
+            )
         }
     }
 }
@@ -1790,56 +1862,6 @@ private fun MorePostsRow(
             modifier = Modifier.weight(1f),
         )
         if (!loading) Icon(AppIcons.ExpandMore, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-    }
-}
-
-/**
- * The public lists holding the place, as text: there is no list screen yet, so the rows do not look
- * tappable (a chevron would promise one).
- */
-@Composable
-private fun ListsSection(
-    lists: List<PlaceList>,
-    listCount: Int,
-    ownLists: List<OwnList>,
-    people: Map<String, PlacePerson>,
-    writes: PlaceWriteActions?,
-) {
-    // The user's own lists come from their homeserver (Pinakes lags, and private ones are not public).
-    val others = lists.filterNot { list -> ownLists.any { it.uri == list.uri } }
-    val ownPublicCounted = lists.size - others.size
-    val count = maxOf(listCount - ownPublicCounted, others.size) + ownLists.size
-    Column {
-        SectionTitle(
-            when (count) {
-                0 -> "Collections"
-                1 -> "In 1 collection"
-                else -> "In $count collections"
-            },
-            action = writes?.let { w -> { SectionAction(AppIcons.AddToList, "Add to collection", w.onAddToList) } },
-            actionInset = SectionActionInset,
-        )
-        ownLists.forEach { list ->
-            Column(Modifier.fillMaxWidth().padding(horizontal = Space.lg, vertical = Space.sm)) {
-                Text(list.name, style = MaterialTheme.typography.bodyLarge)
-                KeptLine(list.kept) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        SmallText(placeListLine("Your collection", list.items.size), Modifier.weight(1f, fill = false))
-                        if (list.pending) WaitingMark(Modifier.padding(start = Space.sm))
-                    }
-                }
-            }
-        }
-        others.forEach { list ->
-            Column(Modifier.fillMaxWidth().padding(horizontal = Space.lg, vertical = Space.sm)) {
-                Text(list.name ?: "A collection", style = MaterialTheme.typography.bodyLarge)
-                val by = if (list.mine) "Your collection" else "By ${personName(list.author, people[list.author])}"
-                SmallText(placeListLine(by, list.itemCount))
-            }
-        }
-        if (count > others.size + ownLists.size) {
-            SmallText("Showing ${others.size + ownLists.size} of $count.", Modifier.padding(horizontal = Space.lg, vertical = Space.xs))
-        }
     }
 }
 

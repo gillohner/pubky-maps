@@ -11,14 +11,12 @@ import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.links.OsmId
 import to.pubky.maps.links.OsmType
 import to.pubky.maps.offline.KeptPubkyPlaces
-import to.pubky.maps.place.CollectionRefs
 import to.pubky.maps.place.GeoBox
 import to.pubky.maps.place.KeptSocial
 import to.pubky.maps.place.MapPlace
 import to.pubky.maps.place.MapPlacesPage
 import to.pubky.maps.place.PlaceCardInfo
 import to.pubky.maps.place.PlaceData
-import to.pubky.maps.place.PlaceList
 import to.pubky.maps.place.PlacePerson
 import to.pubky.maps.place.PlacePost
 import to.pubky.maps.place.PlaceSource
@@ -66,11 +64,6 @@ private class AreaData : PlaceData {
 
     override suspend fun resolve(uri: String): SourceAnswer<PlaceCardInfo?> = error("not used")
 
-    override suspend fun collections(
-        cardId: String,
-        viewer: String?,
-    ): SourceAnswer<CollectionRefs> = error("not used")
-
     override suspend fun views(
         uris: List<String>,
         viewer: String?,
@@ -87,11 +80,6 @@ private class AreaData : PlaceData {
         ids: List<String>,
         viewer: String?,
     ): SourceAnswer<List<PlacePerson>> = error("not used")
-
-    override suspend fun lists(
-        postUris: List<String>,
-        viewer: String?,
-    ): SourceAnswer<List<PlaceList>> = error("not used")
 }
 
 /** Pubky places kept for one offline area. */

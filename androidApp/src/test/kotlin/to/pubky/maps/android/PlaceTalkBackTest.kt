@@ -14,14 +14,19 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isPopup
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
 import kotlinx.datetime.LocalDate
@@ -226,7 +231,7 @@ class PlaceTalkBackTest {
     }
 
     @Test
-    fun tagPillsAddTagAddPhotoAndPhotosAreButtons() {
+    fun tagPillsAddTagSharePromptAndPhotosAreButtons() {
         val art = compose.onNodeWithText("art", substring = false).node()
         assertEquals(Role.Button, art.role)
         assertEquals("Tag it art too", art.clickLabel)
@@ -243,7 +248,8 @@ class PlaceTalkBackTest {
         assertEquals(Role.Button, addTag.role)
         assertNull(addTag.clickLabel)
         assertNull(addTag.config.getOrNull(SemanticsProperties.Text))
-        assertEquals(Role.Button, compose.onNodeWithText("Add photo").node().role)
+        assertEquals(Role.Button, compose.onNodeWithText("Share your experience").node().role)
+        compose.onNode(SemanticsMatcher.keyIsDefined(SemanticsActions.ScrollToIndex)).performScrollToIndex(2)
         val (sent, notSent) = compose.onAllNodesWithContentDescription("Photo").fetchSemanticsNodes()
         assertEquals(Role.Button, sent.role)
         assertEquals("Open the photo", sent.clickLabel)
@@ -282,7 +288,7 @@ class PlaceTalkBackTest {
     fun longPressingATagChipOpensWhoTaggedItWithoutLeavingThePage() {
         compose.onNodeWithText("art", substring = false).performTouchInput { longClick() }
         compose.waitForIdle()
-        compose.onNodeWithText(shortPubkyId(anna)).assertExists()
-        compose.onNodeWithText("and 11 others").assertExists()
+        compose.onNode(hasText(shortPubkyId(anna)) and hasAnyAncestor(isPopup())).assertExists()
+        compose.onNode(hasText("and 11 others") and hasAnyAncestor(isPopup())).assertExists()
     }
 }

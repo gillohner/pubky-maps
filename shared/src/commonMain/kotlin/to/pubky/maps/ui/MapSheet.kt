@@ -666,7 +666,8 @@ fun MapSheet(
                 }
                 if (snackbar != null) {
                     val aboveBottom = constraints.maxHeight - snackbarSpace.roundToPx() - snackbar.height
-                    val overAbove = shownAbove?.let { offset - it.height - snackbar.height }?.takeIf { it >= top }
+                    // Keep the snackbar above the sheet while controls ride on it instead of dropping onto the header on small phones at 200 % font.
+                    val overAbove = shownAbove?.let { (offset - it.height - snackbar.height).coerceAtLeast(Space.xs.roundToPx()) }
                     val y = if (overAbove != null) minOf(overAbove, aboveBottom) else aboveBottom
                     snackbar.place((width - snackbar.width) / 2, y)
                 }

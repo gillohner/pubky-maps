@@ -46,7 +46,6 @@ import to.pubky.maps.place.KeptDetails
 import to.pubky.maps.place.LocalRemoteImage
 import to.pubky.maps.place.PlaceCardInfo
 import to.pubky.maps.place.PlaceCredit
-import to.pubky.maps.place.PlaceList
 import to.pubky.maps.place.PlacePageActions
 import to.pubky.maps.place.PlacePageContext
 import to.pubky.maps.place.PlacePageState
@@ -236,11 +235,6 @@ class PlaceScreenshotTest {
             morePosts = true,
             photos = (1..4).map(::photo),
             viewer = me,
-            lists =
-                listOf(
-                    PlaceList("pubky://$me/pub/social/v1/posts/L", me, "Rainy days in Zürich", 14, mine = true),
-                    PlaceList("pubky://$anna/pub/social/v1/posts/M", anna, "Museums", 31, mine = false),
-                ),
             loading = emptySet(),
         )
 
@@ -267,7 +261,7 @@ class PlaceScreenshotTest {
             posts = rich.posts.take(1),
             morePosts = false,
             photos = emptyList(),
-            failed = setOf(PlacePart.Card, PlacePart.Social, PlacePart.Posts, PlacePart.Lists),
+            failed = setOf(PlacePart.Card, PlacePart.Social, PlacePart.Posts),
             savedAt = 1_795_597_920_000,
         )
 
@@ -287,7 +281,7 @@ class PlaceScreenshotTest {
                     category = "Café",
                 ),
             loading = emptySet(),
-            failed = setOf(PlacePart.Card, PlacePart.Social, PlacePart.Posts, PlacePart.Lists),
+            failed = setOf(PlacePart.Card, PlacePart.Social, PlacePart.Posts),
             locality = "Altstadt, Zürich",
             keptDetails =
                 KeptDetails(
@@ -694,7 +688,7 @@ class PlaceScreenshotTest {
 }
 
 /** Images load over the network, which tests do not use: a drawn stand-in (sky over a roof line). */
-private val StandInImage: RemoteImageContent = { _, _, modifier, _, _, _ ->
+internal val StandInImage: RemoteImageContent = { _, _, modifier, _, _, _ ->
     Box(modifier.background(Brush.verticalGradient(listOf(Color(0xFF8DB6D9), Color(0xFFC9DCEB), Color(0xFF7A6A5A)))))
 }
 

@@ -117,7 +117,10 @@ With Android's animations removed the sheet stands at each stop on the frame aft
    the address), the offline note, and "Directions to other places start here." while the place is
    the chosen start.
 4. At a public transport stop, its next [departures](departures.md).
-5. The Pinakes card's photo and **About** introduction, with their credits:
+5. The photo strip: the Pinakes card's photo first (and its credit), followed by public Nexus
+   photos for the place when present (when only the card's photo is present it sits in the wide
+   16:9 card frame; multiple photos sit in a horizontal strip).
+6. **About** introduction and **Travel guide**, with their credits:
    - Where the place has an explicit Wikipedia or Wikidata link (from the Pinakes card's "Also on",
      its card's OpenStreetMap `wikipedia` or `wikidata` tag, or kept OpenStreetMap details once
      stored), **About** fetches the full introduction from Wikipedia's `w/api.php` extracts API in
@@ -144,7 +147,7 @@ With Android's animations removed the sheet stands at each stop on the frame aft
      map link), has no card, and the page shows no offline note: Pinakes did answer. Such a place is
      read again the next time its page opens; a card kept from an earlier visit stays on the page
      while it is.
-6. OpenStreetMap details: opening hours with open or closed now, phone, website, wheelchair access,
+7. OpenStreetMap details: opening hours with open or closed now, phone, website, wheelchair access,
    cuisine, vegan options. They come from the card's facts when Pinakes serves them, or, when the
    card brings none, from those a downloaded region or a custom area
    [keeps on the phone](offline.md#place-details-without-a-connection), together with any missing
@@ -155,29 +158,28 @@ With Android's animations removed the sheet stands at each stop on the frame aft
    European Time: Switzerland, Germany, Austria, Italy, France, most of Spain, the Benelux, Czechia,
    western Poland and Hungary, Slovenia and Croatia. Elsewhere, including Denmark, Sweden, Galicia,
    eastern Poland and Belgrade, it uses the phone's zone.
-7. Photos and Posts about the place from Nexus, newest first.
-8. The public collections that hold it, each with how many places it holds. Other apps' objects in
-   a collection, such as pubky.app posts, are not counted, and no count is shown when none of its
-   items can be a place.
+8. **Posts**: a single section holding a **Share your experience** prompt row at the top (opening
+   the composer bottom sheet when signed in, or sign-in when signed out) followed by the posts
+   about the place from Nexus and your own posts written here, newest first. Each post card shows its author's picture and name,
+   date (or a small clock when waiting to be sent), text, and attached photos in one card.
+   Collections stay under **Bookmark** / **Bookmarks** and **More → Add to collection**.
 9. The same place on other services ("Also on").
 10. [Street-level photos](street-level-photos.md), after "Also on".
 11. **Report a map problem**, at the end.
 
 Each part loads on its own. While it loads, static grey bars of its shape stand in its place (the
-card's photo, text and details; the Tags row; the Photos and Posts; the Collections), and they
-cross-fade to it when it comes; a part that comes with nothing leaves. Section titles are
-`titleMedium`, without dividers.
+card's photo, text and details; the Tags row; **Posts**), and they cross-fade to it when it comes;
+a part that comes with nothing leaves (except **Posts**, which keeps **Share your experience** at its
+top). Section titles are `titleMedium`, without dividers.
 
-Signed in, the Photos, Posts and Collections that have nothing give way to one **Add** row
-once every part has answered: a button for each (Photo, Post, Collection). **Post**, **Write a
-post** and **Add photo** open the composer bottom sheet over the place page. What waits to be
-sent (a Tag, a Post, a collection) has a clock; one line under the actions says what the clock
-means ("Waiting for a connection"), and TalkBack reads the clock as "Not sent yet".
+What waits to be sent (a Tag or a Post) shows a small clock on the chip or post card without an
+extra legend line; TalkBack reads the clock with its status ("Waiting for a connection",
+"Waiting: your homeserver is busy", or "Sending…").
 
 With TalkBack, a tap on the opening hours says "Show the week" or "Hide the week" and the row says
 "Expanded" or "Collapsed". The phone, website, email and event organiser rows say "Call",
 "Open the website", "Write an email" and "Open the organiser's page". The Tag pills,
-the **+ Tag** chip ("Add tag"), suggestion chips and "Add photo" (when signed in) are buttons; a
+the **+ Tag** chip ("Add tag"), suggestion chips and **Share your experience** are buttons; a
 Tag pill also offers "See who tagged" when people are known for it; a sent photo is a
 button that says "Open the photo", and "More posts" is a button. A credit line says "Open the
 licence", or "Open the source" when it has no licence page.
@@ -198,7 +200,7 @@ icon says its words on a long press and to TalkBack.
 ## The page offline
 
 What a page showed is kept on the phone (`place-cache.db`, no-backup folder), so a place reopens
-offline with a note saying when its copy is from. Your own Tags and collections in it are shown only
+offline with a note saying when its copy is from. Your own Tags in it are shown only
 to the account that saw them.
 
 ## Dropped pins
@@ -222,9 +224,9 @@ public place, read with its card and Tags.
 
 `PlacePageController` loads each part on its own: the Pinakes card (read on demand when Pinakes
 does not know the place yet), the Wikipedia introduction and Wikivoyage travel guide from
-`HttpWikipedia` (off in [Offline mode](offline.md#offline-mode)), then Nexus Tags, Posts and
-people for every link of the
-place, then the collections. The links of the place are the one the user had, its OpenStreetMap element, the
+`HttpWikipedia` (off in [Offline mode](offline.md#offline-mode)), and Nexus Tags, Posts and
+people for every link of the place (collections are not loaded on place open and stay under
+**Bookmark** / **Bookmarks**). The links of the place are the one the user had, its OpenStreetMap element, the
 card's own link and the spellings people referenced for it, the card's "Also on" links people
 referenced (the other members of its Pinakes group) and the spellings each of those carries, at
 most 100. Pinakes names a group's members and their spellings on the card, so the page reads no

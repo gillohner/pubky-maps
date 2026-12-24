@@ -16,13 +16,11 @@ import to.pubky.maps.cache.CachedAccount
 import to.pubky.maps.cache.CachedBookmark
 import to.pubky.maps.cache.CachedTag
 import to.pubky.maps.cache.NotPlacePages
-import to.pubky.maps.place.CollectionRefs
 import to.pubky.maps.place.GeoBox
 import to.pubky.maps.place.MapPlacesPage
 import to.pubky.maps.place.PlaceCardInfo
 import to.pubky.maps.place.PlaceData
 import to.pubky.maps.place.PlaceFixtures
-import to.pubky.maps.place.PlaceList
 import to.pubky.maps.place.PlacePerson
 import to.pubky.maps.place.PlacePost
 import to.pubky.maps.place.ResourceView
@@ -1008,11 +1006,6 @@ internal class CardData(
         return SourceAnswer.Answered(card, "p")
     }
 
-    override suspend fun collections(
-        cardId: String,
-        viewer: String?,
-    ): SourceAnswer<CollectionRefs> = error("not asked")
-
     override suspend fun placesIn(
         bbox: GeoBox,
         cursor: String?,
@@ -1034,9 +1027,4 @@ internal class CardData(
         ids: List<String>,
         viewer: String?,
     ): SourceAnswer<List<PlacePerson>> = error("not asked")
-
-    override suspend fun lists(
-        postUris: List<String>,
-        viewer: String?,
-    ): SourceAnswer<List<PlaceList>> = error("not asked")
 }

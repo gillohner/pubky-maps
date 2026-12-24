@@ -186,6 +186,31 @@ class OwnDataTest {
     }
 
     @Test
+    fun ownPostRowsSortsTextAndNewerPhotoPostsNewestFirst() {
+        val olderText = WriteOp.Post(OSM, "Older text", at = 10, path = "/p/P1", uri = "pubky://me/pub/social/v1/posts/P1", json = "{}")
+        val newerPhoto =
+            WriteOp.Photo(
+                OSM,
+                "/outbox/1.photo",
+                "Newer photo",
+                at = 20,
+                filePath = "/f/1.jpg",
+                path = "/p/I1",
+                uri = "pubky://me/pub/social/v1/posts/I1",
+                json = "{}",
+            )
+        val own =
+            data(
+                confirmed = listOf(Confirmed(olderText, at = 11, uri = olderText.uri)),
+                queue = listOf(newerPhoto),
+            ).forPlace(setOf(OSM))
+
+        val rows = ownPostRows(own.posts + own.photos, emptyList(), ME)
+        assertEquals(listOf("Newer photo", "Older text"), rows.map { it.content })
+        assertEquals(listOf(20L, 10L), rows.map { it.indexedAt })
+    }
+
+    @Test
     fun thePointsAreThePhonesBookmarksAndSignedInTheAccountsByTheCoresSpelling() {
         val lake = GeoPoint(47.3, 8.5)
         val schober = GeoPoint(47.37171, 8.54513)
