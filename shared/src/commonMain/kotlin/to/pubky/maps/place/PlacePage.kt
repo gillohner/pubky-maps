@@ -367,21 +367,23 @@ private fun OfflineNote(
 internal fun offlineNoteText(
     page: PlacePageState,
     savedDate: String?,
-): String =
-    when {
-        page.followedFallback && PlacePart.Card in page.failed -> {
+): String {
+    val shown = shownPubkyLabel(page)
+    val hasSavedDetails = page.card != null || page.keptDetails != null || page.wikipedia != null || page.wikivoyage != null
+    return when {
+        page.followedFallback && shown != null && PlacePart.Card in page.failed -> {
             if (savedDate != null) {
-                "Showing tags and posts from people you follow, and the saved copy from $savedDate (no live card or Also on)."
+                if (hasSavedDetails) "Place details are from $savedDate." else "Followed Pubky; copy from $savedDate."
             } else {
-                "Showing tags and posts from people you follow (no place card or Also on)."
+                "Showing $shown from people you follow (no place card)."
             }
         }
 
-        page.followedFallback -> {
+        page.followedFallback && shown != null -> {
             if (savedDate != null) {
-                "Showing tags and posts from people you follow, and the saved copy from $savedDate."
+                "Followed Pubky; copy from $savedDate."
             } else {
-                "Showing tags and posts from people you follow. Those of others could not load."
+                "Showing $shown from people you follow. Those of others could not load."
             }
         }
 
@@ -389,7 +391,7 @@ internal fun offlineNoteText(
             if (savedDate != null) {
                 "Offline: showing the copy from $savedDate."
             } else {
-                "Loading tags and posts (no place card or Also on)."
+                "Loading tags and posts (no place card)."
             }
         }
 
@@ -402,11 +404,11 @@ internal fun offlineNoteText(
         }
 
         PlacePart.Card in page.failed && PlacePart.Social !in page.failed -> {
-            if (savedDate != null) {
-                val savedWhat = if (page.card != null) "saved card" else "saved copy"
-                "Showing live tags and posts, and the $savedWhat from $savedDate (no live card or Also on)."
-            } else {
-                "No place card or Also on: showing tags and posts."
+            when {
+                shown == null && savedDate != null -> "Offline: showing the copy from $savedDate."
+                shown == null -> "Place card could not load."
+                savedDate != null -> "Place details are from $savedDate."
+                else -> "Showing $shown (no place card)."
             }
         }
 
@@ -419,13 +421,37 @@ internal fun offlineNoteText(
         }
 
         PlacePart.Social in page.failed -> {
-            "Showing the place card only (tags and posts could not load)."
+            if (page.card != null) {
+                "Showing the place card only (tags and posts could not load)."
+            } else {
+                "Tags and posts could not load."
+            }
         }
 
         else -> {
             "Some Pubky details could not load."
         }
     }
+}
+
+private fun shownPubkyLabel(page: PlacePageState): String? {
+    val hasTags = page.tags.isNotEmpty()
+    val hasPosts = page.posts.isNotEmpty()
+    val hasPhotos = page.photos.isNotEmpty()
+    return when {
+        hasTags && hasPosts -> "tags and posts"
+        hasTags && hasPhotos -> "tags and photos"
+        hasTags -> "tags"
+        hasPosts -> "posts"
+        hasPhotos -> "photos"
+        else -> null
+    }
+}
+
+/** What TalkBack says of the clock on a post or collection that waits to be sent. */
+internal const val NOT_SENT_YET = "Not sent yet"
+
+>>>>>>> eac12b9 (fix(places): keep offline note accurate and single-line on phone)
 /** Draws a remote image (see [LocalRemoteImage]). */
 typealias RemoteImageContent = @Composable (
     url: String,

@@ -200,7 +200,8 @@ icon says its words on a long press and to TalkBack.
 ## The page offline and fallbacks
 
 When Pinakes cannot be reached, the page still asks Nexus directly for Tags and Posts on the
-place's own links, and explains that no place card or "Also on" could load.
+place's own links, and shows a short note under the address when the card could not load (or dates
+the saved details when a copy is shown).
 When Nexus cannot be reached either and you are signed in, `FollowedPlaceIndex` reads the public
 place Tags, Posts (newest 30 per person) and profile names directly from the homeservers of up to
 30 people you follow (rotating across refreshes, up to 4 seconds per person in the core with a
