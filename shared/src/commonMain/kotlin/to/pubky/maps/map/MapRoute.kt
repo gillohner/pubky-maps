@@ -95,6 +95,7 @@ import to.pubky.maps.offline.AreaBounds
 import to.pubky.maps.offline.OfflineMaps
 import to.pubky.maps.offline.fitsInOneDownload
 import to.pubky.maps.offline.holds
+import to.pubky.maps.offline.overlaps
 import to.pubky.maps.offline.regions.RegionActions
 import to.pubky.maps.offline.regions.RegionNotice
 import to.pubky.maps.offline.regions.RegionQuestionDialogs
@@ -305,9 +306,9 @@ fun MapRoute(
     // The custom areas on the phone whose map is whole: their map is the online style's kept copy, from
     // MapLibre's database. An area still downloading, paused or stopped would draw with holes.
     val areas = wholeAreaBounds(offline?.state?.collectAsStateWithLifecycle()?.value)
-    // Where the camera rests (longitude, latitude, zoom): the start view until the map has moved.
-    var rest by remember { mutableStateOf(startView?.let { Triple(it.lon, it.lat, it.zoom) }) }
-    val areaInView = rest?.let { (lon, lat) -> areas.any { area -> area.holds(lon, lat) } } == true
+    // Where the camera rests (longitude, latitude, zoom, visible bounds): the start view until the map has moved.
+    var rest by remember { mutableStateOf(startView?.let { MapRestView(it.lon, it.lat, it.zoom) }) }
+    val areaInView = customAreaInView(rest, areas, hasRegions)
     val sources =
         mapStyleList(
             mapStylesShown(servers),
@@ -2338,14 +2339,39 @@ private fun MapState.keepInViewMap(moves: CameraMoves): KeepInViewMap =
         }
     }
 
+/** Where the camera rests for [customAreaInView] and [regionNotice]. */
+internal data class MapRestView(
+    val lon: Double,
+    val lat: Double,
+    val zoom: Double,
+    val view: AreaBounds? = null,
+)
+
 /**
- * The styles the map tries, in order: where a whole custom area holds the map's resting centre
- * ([areaInView]) and Offline mode is on or regions are on the phone ([hasRegions]), the online list
- * and then the regions' style, with or without a connection; else the online list ([online]) as it
- * is; in Offline mode only the downloaded regions' style ([regions]); with regions on the phone,
- * that style also as the list's last entry, and first while the phone has no connection (an online
- * style's cached copy would otherwise draw, with no tiles, instead of falling back). Online with
- * Offline mode off and no regions, the list is [online], over an area too.
+ * Whether a whole custom area in [areas] should draw the map at [rest]: when one holds the resting
+ * centre, or—when no region or world map is on the phone ([hasRegions] false) and zoomed in at
+ * least to [RegionNotice.MIN_ZOOM]—when the visible map touches one, so a map without regions does
+ * not go blank while a kept area is still on screen. With regions on the phone, the centre rule
+ * stays so a small area does not shadow a whole region around it.
+ */
+internal fun customAreaInView(
+    rest: MapRestView?,
+    areas: List<AreaBounds>,
+    hasRegions: Boolean,
+): Boolean {
+    if (rest == null || areas.isEmpty()) return false
+    if (areas.any { it.holds(rest.lon, rest.lat) }) return true
+    return !hasRegions && rest.zoom >= RegionNotice.MIN_ZOOM && rest.view != null && areas.any { it.overlaps(rest.view) }
+}
+
+/**
+ * The styles the map tries, in order: where a whole custom area is in view ([areaInView]) and Offline
+ * mode is on or regions are on the phone ([hasRegions]), the online list and then the regions' style,
+ * with or without a connection; else the online list ([online]) as it is; in Offline mode only the
+ * downloaded regions' style ([regions]); with regions on the phone, that style also as the list's last
+ * entry, and first while the phone has no connection (an online style's cached copy would otherwise
+ * draw, with no tiles, instead of falling back). Online with Offline mode off and no regions, the
+ * list is [online], over an area too.
  */
 fun mapStyleList(
     online: List<ServerEntry>,
@@ -2380,8 +2406,8 @@ fun mapStyleList(
 private fun mapRegionsUi(
     regions: Regions,
     mapState: MapState,
-    rest: Triple<Double, Double, Double>?,
-    onRest: (Triple<Double, Double, Double>) -> Unit,
+    rest: MapRestView?,
+    onRest: (MapRestView) -> Unit,
     areas: List<AreaBounds>,
     offlineMode: Boolean,
     connected: Boolean,
@@ -2398,11 +2424,17 @@ private fun mapRegionsUi(
     // Where the camera rests: the notice (and whether a custom area is in view) does not change while the map moves.
     val reportRest by rememberUpdatedState(onRest)
     LaunchedEffect(mapState) {
-        snapshotFlow { if (mapState.isCameraMoving) null else mapState.cameraPosition }
+        snapshotFlow { if (mapState.isCameraMoving) null else mapState.viewport }
             .filterNotNull()
-            .collectLatest { camera ->
+            .collectLatest { viewport ->
                 delay(CAMERA_REST_MS)
-                reportRest(Triple(camera.center.longitude, camera.center.latitude, camera.zoom))
+                val camera = viewport.cameraPosition
+                val bounds = viewport.visibleBounds
+                val lon = ((camera.center.longitude + 180.0) % 360.0 + 360.0) % 360.0 - 180.0
+                val view =
+                    viewBox(bounds.west, bounds.south, bounds.east, bounds.north)
+                        ?.let { AreaBounds(it.west, it.south, it.east, it.north) }
+                reportRest(MapRestView(lon, camera.center.latitude, camera.zoom, view))
             }
     }
     // The region whose download the notice followed; once it is on the phone, "is ready" for 2 s.

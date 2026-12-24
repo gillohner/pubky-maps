@@ -24,6 +24,10 @@ fun AreaBounds.holds(
     lat: Double,
 ): Boolean = lon in west..east && lat in south..north
 
+/** Whether [this] box touches [other] (any point in common, edges included). */
+fun AreaBounds.overlaps(other: AreaBounds): Boolean =
+    west <= other.east && east >= other.west && south <= other.north && north >= other.south
+
 /**
  * What one offline download may take. OpenFreeMap, the default map server, allows downloads for
  * offline use of at most 3,000 tiles and 50 MB each, made with at most 4 parallel requests and a

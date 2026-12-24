@@ -61,4 +61,15 @@ class OfflineAreaTest {
         val last = AreaBounds(8.54 - half + 0.01, 47.37 - (half - 0.01) / 2, 8.54 + half - 0.01, 47.37 + (half - 0.01) / 2)
         assertTrue(tileCount(last) <= OfflineLimits.MAX_TILES - OfflineLimits.OTHER_SOURCES_MARGIN)
     }
+
+    @Test
+    fun overlapsDetectsTouchingAndDisjointBoxes() {
+        val box = AreaBounds(west = 8.5, south = 47.3, east = 8.6, north = 47.4)
+        assertTrue(box.overlaps(AreaBounds(8.55, 47.35, 8.65, 47.45)))
+        assertTrue(box.overlaps(AreaBounds(8.6, 47.3, 8.7, 47.4)))
+        assertFalse(box.overlaps(AreaBounds(8.61, 47.3, 8.7, 47.4)))
+        assertFalse(box.overlaps(AreaBounds(8.4, 47.3, 8.49, 47.4)))
+        assertFalse(box.overlaps(AreaBounds(8.5, 47.41, 8.6, 47.5)))
+        assertFalse(box.overlaps(AreaBounds(8.5, 47.2, 8.6, 47.29)))
+    }
 }
