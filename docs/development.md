@@ -273,7 +273,11 @@ Your location in the search for the start, and guidance with rerouting as the GP
 sheet is found by its handle ("Drag handle"); its stop is told by what it shows, as uiautomator
 does not read a state description: More only over the lowest stop, Layers and my location riding on it only
 under the top. A slow drag from half to the lowest stop leaves the map above the sheet where it was
-(`png_same.py` on the two screenshots, at least 90 % alike).
+(`png_same.py` on the two screenshots, at least 90 % alike). Before the drag, `place-half` is
+taken again every 2 s (at most 30 s) until the area holds drawn map content (at least 40 colours,
+none over 90 %) and two shots in a row are at least 97 % alike (`scripts/ci/emulator-place-check.py`
+checks this settle loop and the route-line retry), so street names and icons have finished drawing
+first.
 
 ### Pubky places (`scripts/ci/emulator-pubky-pois.sh`)
 
