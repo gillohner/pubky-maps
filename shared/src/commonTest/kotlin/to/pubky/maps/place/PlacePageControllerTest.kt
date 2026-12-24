@@ -1842,6 +1842,7 @@ class PlacePageControllerTest {
                     override suspend fun socialOf(
                         links: List<String>,
                         viewer: String,
+                        force: Boolean,
                     ): SourceAnswer<FollowedPlaceSocial> =
                         SourceAnswer.Answered(
                             FollowedPlaceSocial(
@@ -1865,6 +1866,7 @@ class PlacePageControllerTest {
                     override suspend fun placesIn(
                         area: GeoBox,
                         viewer: String,
+                        force: Boolean,
                     ): SourceAnswer<List<MapPlace>> = SourceAnswer.Answered(emptyList(), "homeservers")
                 }
             val data =
@@ -1892,11 +1894,13 @@ class PlacePageControllerTest {
                     override suspend fun socialOf(
                         links: List<String>,
                         viewer: String,
+                        force: Boolean,
                     ): SourceAnswer<FollowedPlaceSocial> = SourceAnswer.Unreachable
 
                     override suspend fun placesIn(
                         area: GeoBox,
                         viewer: String,
+                        force: Boolean,
                     ): SourceAnswer<List<MapPlace>> = SourceAnswer.Unreachable
                 }
             val data =
@@ -1911,5 +1915,76 @@ class PlacePageControllerTest {
             assertFalse(page.followedFallback)
             assertEquals(listOf("kept"), page.tags.map { it.label })
             assertEquals(5_000, page.shownAt)
+        }
+
+    @Test
+    fun keptTagsShowImmediatelyWhileFollowedHomeserversLoadAndExistingAvatarsStay() =
+        runTest {
+            val gate = CompletableDeferred<Unit>()
+            val followed =
+                object : FollowedPlaceSource {
+                    override suspend fun socialOf(
+                        links: List<String>,
+                        viewer: String,
+                        force: Boolean,
+                    ): SourceAnswer<FollowedPlaceSocial> {
+                        gate.await()
+                        return SourceAnswer.Answered(
+                            FollowedPlaceSocial(
+                                social = PlaceSocial(listOf(PlaceTag("pastries", 1, listOf("alice"), mine = false)), emptyList(), 1, 0),
+                                posts =
+                                    listOf(
+                                        PlacePost(
+                                            "pubky://alice/pub/social/v1/posts/p1",
+                                            "alice",
+                                            "note",
+                                            "Warm croissants",
+                                            500,
+                                            emptyList(),
+                                        ),
+                                    ),
+                                people = mapOf("alice" to PlacePerson("alice", name = null, avatarUrl = null, followed = true)),
+                            ),
+                            "homeservers",
+                        )
+                    }
+
+                    override suspend fun placesIn(
+                        area: GeoBox,
+                        viewer: String,
+                        force: Boolean,
+                    ): SourceAnswer<List<MapPlace>> = SourceAnswer.Answered(emptyList(), "homeservers")
+                }
+            val cache = MemoryPlaceCache()
+            // Seed an existing cached person with name and avatar.
+            cache.saved[FakePlaceData.SCHOBER] =
+                PlaceSnapshot(
+                    uri = FakePlaceData.SCHOBER,
+                    people = listOf(PlacePerson("alice", "Alice Cached", "https://example.invalid/avatar.png", followed = true)),
+                    savedAt = 1_000,
+                )
+            val data =
+                FakePlaceData().apply {
+                    pinakesDown = true
+                    nexusDown = true
+                }
+            val pages = controller(data, cache = cache, viewer = "me", kept = KeptSchober(fetchedAt = 5_000), followed = followed)
+            pages.open(schober)
+            testScheduler.runCurrent()
+
+            val interim = pages.state.value!!
+            assertEquals(listOf("kept"), interim.tags.map { it.label })
+            assertTrue(PlacePart.Social in interim.loading)
+            assertFalse(interim.followedFallback)
+
+            gate.complete(Unit)
+            advanceUntilIdle()
+
+            val settled = pages.state.value!!
+            assertFalse(PlacePart.Social in settled.loading)
+            assertTrue(settled.followedFallback)
+            assertEquals(setOf("kept", "pastries"), settled.tags.map { it.label }.toSet())
+            assertEquals("Alice Cached", settled.people["alice"]?.name)
+            assertEquals("https://example.invalid/avatar.png", settled.people["alice"]?.avatarUrl)
         }
 }

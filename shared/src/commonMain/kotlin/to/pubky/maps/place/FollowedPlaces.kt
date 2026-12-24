@@ -2,8 +2,12 @@ package to.pubky.maps.place
 
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
@@ -45,6 +49,7 @@ data class FollowedUserScan(
     val name: String?,
     val tags: List<FollowedTagItem>,
     val posts: List<FollowedPostItem>,
+    val tagsNextCursor: String? = null,
 )
 
 /** Direct Pubky SDK reader for the people the signed-in user follows. */
@@ -54,6 +59,7 @@ interface FollowedPlaceReader {
     suspend fun scanUser(
         user: String,
         maxTags: Int,
+        tagsCursor: String? = null,
         maxPosts: Int,
     ): FollowedUserScan
 
@@ -83,11 +89,13 @@ interface FollowedPlaceSource {
     suspend fun socialOf(
         links: List<String>,
         viewer: String,
+        force: Boolean = false,
     ): SourceAnswer<FollowedPlaceSocial>
 
     suspend fun placesIn(
         area: GeoBox,
         viewer: String,
+        force: Boolean = false,
     ): SourceAnswer<List<MapPlace>>
 }
 
@@ -99,14 +107,18 @@ data class FollowedScanLimits(
     val parallel: Int = 4,
     val budget: Duration = 12.seconds,
     val staleAfter: Duration = 15.minutes,
+    val retryCooldown: Duration = 90.seconds,
 )
 
 /**
  * Bounded, cached direct homeserver reader for the places tagged or posted about by people the
- * signed-in user follows. Only scans on demand when Pinakes or Nexus is unreachable.
+ * signed-in user follows. Runs one shared scan in [scope] so cancelling a caller (for example a
+ * panning map or closed sheet) never discards an in-flight scan, and waits [FollowedScanLimits.retryCooldown]
+ * after a failed scan unless [force] is true.
  */
 class FollowedPlaceIndex(
     private val reader: suspend () -> FollowedPlaceReader,
+    private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO),
     private val clock: Clock = Clock.System,
     private val io: CoroutineDispatcher = Dispatchers.IO,
     private val limits: FollowedScanLimits = FollowedScanLimits(),
@@ -114,21 +126,36 @@ class FollowedPlaceIndex(
     private val offlineMode: () -> Boolean = { OfflineMode.on },
 ) : FollowedPlaceSource {
     private val lock = Mutex()
+    private var activeViewer: String? = null
     private var cached: CachedScan? = null
+    private var inFlight: InFlightScan? = null
+    private var lastFailedAtMs: Long? = null
     private var rotation = 0
+
+    private data class ScanAttempt(
+        val scan: CachedScan?,
+        val nextRotation: Int?,
+    )
 
     private data class CachedScan(
         val viewer: String,
         val readAtMs: Long,
         val scans: Map<String, FollowedUserScan>,
+        val tagCursors: Map<String, String?>,
         val reader: FollowedPlaceReader,
+    )
+
+    private class InFlightScan(
+        val viewer: String,
+        val job: Deferred<CachedScan?>,
     )
 
     override suspend fun socialOf(
         links: List<String>,
         viewer: String,
+        force: Boolean,
     ): SourceAnswer<FollowedPlaceSocial> {
-        val scan = ensureScan(viewer) ?: return SourceAnswer.Unreachable
+        val scan = ensureScan(viewer, force) ?: return SourceAnswer.Unreachable
         val normalizedLinks =
             links
                 .map { link -> scan.reader.normalizeUri(link) }
@@ -198,8 +225,9 @@ class FollowedPlaceIndex(
     override suspend fun placesIn(
         area: GeoBox,
         viewer: String,
+        force: Boolean,
     ): SourceAnswer<List<MapPlace>> {
-        val scan = ensureScan(viewer) ?: return SourceAnswer.Unreachable
+        val scan = ensureScan(viewer, force) ?: return SourceAnswer.Unreachable
         val uris = linkedSetOf<String>()
         for (userScan in scan.scans.values) {
             userScan.tags.forEach { uris += it.place }
@@ -229,34 +257,94 @@ class FollowedPlaceIndex(
         return SourceAnswer.Answered(places, "homeservers")
     }
 
-    private suspend fun ensureScan(viewer: String): CachedScan? =
-        lock.withLock {
-            val nowMs = clock.now().toEpochMilliseconds()
-            val existing = cached
-            if (existing != null) {
-                if (existing.viewer != viewer) {
+    private suspend fun ensureScan(
+        viewer: String,
+        force: Boolean,
+    ): CachedScan? {
+        val running: Deferred<CachedScan?> =
+            lock.withLock {
+                val nowMs = clock.now().toEpochMilliseconds()
+                if (activeViewer != null && activeViewer != viewer) {
                     cached = null
+                    lastFailedAtMs = null
                     rotation = 0
-                } else if (nowMs - existing.readAtMs < limits.staleAfter.inWholeMilliseconds) {
-                    return@withLock existing
+                }
+                activeViewer = viewer
+                val current = cached?.takeIf { it.viewer == viewer }
+                if (!force && current != null && nowMs - current.readAtMs < limits.staleAfter.inWholeMilliseconds) {
+                    return current
+                }
+                if (offlineMode()) {
+                    return current
+                }
+                val failedAt = lastFailedAtMs
+                if (!force && failedAt != null && nowMs - failedAt < limits.retryCooldown.inWholeMilliseconds) {
+                    return current
+                }
+                val active = inFlight?.takeIf { it.viewer == viewer && it.job.isActive }
+                if (active != null) {
+                    active.job
+                } else {
+                    val startRotation = rotation
+                    val job =
+                        scope.async {
+                            runSharedScan(viewer, current, startRotation)
+                        }
+                    inFlight = InFlightScan(viewer, job)
+                    job
                 }
             }
-            if (offlineMode()) {
-                return@withLock existing?.takeIf { it.viewer == viewer }
+        return running.await()
+    }
+
+    private suspend fun runSharedScan(
+        viewer: String,
+        previous: CachedScan?,
+        startRotation: Int,
+    ): CachedScan? {
+        val scanTimeMs = clock.now().toEpochMilliseconds()
+        var recorded = false
+        try {
+            val attempt = scanFromHomeservers(viewer, scanTimeMs, previous, startRotation)
+            return lock.withLock {
+                if (inFlight?.viewer == viewer) {
+                    inFlight = null
+                }
+                recorded = true
+                if (activeViewer != null && activeViewer != viewer) {
+                    return@withLock previous
+                }
+                attempt.nextRotation?.let { rotation = it }
+                val outcome = attempt.scan
+                if (outcome != null) {
+                    cached = outcome
+                    lastFailedAtMs = null
+                    outcome
+                } else {
+                    lastFailedAtMs = clock.now().toEpochMilliseconds()
+                    // Keep the previous scan's original readAtMs so failed refreshes never extend freshness.
+                    previous
+                }
             }
-            val refreshed = scanFromHomeservers(viewer, nowMs, existing?.takeIf { it.viewer == viewer })
-            if (refreshed != null) {
-                cached = refreshed
-                return@withLock refreshed
+        } finally {
+            if (!recorded) {
+                withContext(NonCancellable) {
+                    lock.withLock {
+                        if (inFlight?.viewer == viewer) {
+                            inFlight = null
+                        }
+                    }
+                }
             }
-            return@withLock existing?.takeIf { it.viewer == viewer }
         }
+    }
 
     private suspend fun scanFromHomeservers(
         viewer: String,
         nowMs: Long,
         previous: CachedScan?,
-    ): CachedScan? =
+        startRotation: Int,
+    ): ScanAttempt =
         withContext(io) {
             val activeReader =
                 try {
@@ -264,11 +352,12 @@ class FollowedPlaceIndex(
                 } catch (e: CancellationException) {
                     throw e
                 } catch (_: CoreFailure) {
-                    return@withContext null
+                    return@withContext ScanAttempt(null, null)
                 }
 
             var allFollows: List<String>? = null
             val results = linkedMapOf<String, FollowedUserScan>()
+            val cursors = linkedMapOf<String, String?>()
             var anyReached = false
             var start = 0
             var asked = 0
@@ -284,11 +373,14 @@ class FollowedPlaceIndex(
                 allFollows = list
                 if (list.isEmpty()) return@withTimeoutOrNull
 
-                start = rotation % list.size
+                start = startRotation % list.size
                 val ordered = list.drop(start) + list.take(start)
                 val batch = ordered.take(limits.maxFollowed)
                 previous?.scans?.let { prev ->
                     prev.filterKeys { it in list }.forEach { (k, v) -> results[k] = v }
+                }
+                previous?.tagCursors?.let { prev ->
+                    prev.filterKeys { it in list }.forEach { (k, v) -> cursors[k] = v }
                 }
                 for (chunk in batch.chunked(limits.parallel)) {
                     val answers =
@@ -298,7 +390,12 @@ class FollowedPlaceIndex(
                                     async {
                                         user to
                                             try {
-                                                activeReader.scanUser(user, limits.maxTagsPerUser, limits.maxPostsPerUser)
+                                                activeReader.scanUser(
+                                                    user = user,
+                                                    maxTags = limits.maxTagsPerUser,
+                                                    tagsCursor = cursors[user],
+                                                    maxPosts = limits.maxPostsPerUser,
+                                                )
                                             } catch (e: CancellationException) {
                                                 throw e
                                             } catch (_: CoreFailure) {
@@ -310,21 +407,41 @@ class FollowedPlaceIndex(
                     asked += chunk.size
                     for ((user, userScan) in answers) {
                         if (userScan != null) {
-                            results[user] = userScan
+                            results[user] = mergeUserScan(results[user], userScan)
+                            cursors[user] = userScan.tagsNextCursor
                             anyReached = true
                         }
                     }
                 }
             }
 
-            val resolvedFollows = allFollows ?: return@withContext null
+            val resolvedFollows = allFollows ?: return@withContext ScanAttempt(null, null)
             if (resolvedFollows.isEmpty()) {
-                return@withContext CachedScan(viewer, nowMs, emptyMap(), activeReader)
+                return@withContext ScanAttempt(CachedScan(viewer, nowMs, emptyMap(), emptyMap(), activeReader), 0)
             }
-            rotation = (start + asked) % resolvedFollows.size
-            if (!anyReached && previous == null) {
-                return@withContext null
+            val nextRotation = (start + asked) % resolvedFollows.size
+            if (!anyReached) {
+                return@withContext ScanAttempt(null, nextRotation)
             }
-            CachedScan(viewer, nowMs, results, activeReader)
+            ScanAttempt(CachedScan(viewer, nowMs, results, cursors, activeReader), nextRotation)
         }
+
+    private fun mergeUserScan(
+        previous: FollowedUserScan?,
+        incoming: FollowedUserScan,
+    ): FollowedUserScan {
+        if (previous == null) return incoming
+        val mergedTags =
+            (previous.tags + incoming.tags)
+                .distinctBy { it.place to it.label }
+        val mergedPosts =
+            (incoming.posts + previous.posts)
+                .distinctBy { it.uri }
+                .sortedByDescending { it.createdAtMs }
+        return incoming.copy(
+            name = incoming.name ?: previous.name,
+            tags = mergedTags,
+            posts = mergedPosts,
+        )
+    }
 }

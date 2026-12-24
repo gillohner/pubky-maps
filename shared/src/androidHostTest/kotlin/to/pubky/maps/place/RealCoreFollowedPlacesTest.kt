@@ -17,7 +17,7 @@ class RealCoreFollowedPlacesTest {
                 val reader = UniffiFollowedPlaceReader { core }
                 assertEquals("https://www.openstreetmap.org/node/42", reader.normalizeUri("https://osm.org/node/42"))
                 assertFailsWith<CoreFailure.Other> {
-                    reader.scanUser("not-a-valid-key", 10, 10)
+                    reader.scanUser("not-a-valid-key", 10, null, 10)
                 }
             } finally {
                 core.close()

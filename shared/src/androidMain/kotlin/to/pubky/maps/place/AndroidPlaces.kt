@@ -104,6 +104,7 @@ fun androidPlaceServices(
         core?.let { coreProvider ->
             FollowedPlaceIndex(
                 reader = { UniffiFollowedPlaceReader(coreProvider) },
+                scope = main,
                 io = Dispatchers.IO,
                 knownPoint = { uri ->
                     runCatching {

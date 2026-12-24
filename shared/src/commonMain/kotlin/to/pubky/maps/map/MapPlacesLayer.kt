@@ -96,7 +96,7 @@ class MapPlacesLayer(
             val last = lastView
             if (last != null && last.second >= MIN_ZOOM) {
                 asked = null
-                onCameraIdle(last.first, last.second)
+                onCameraIdle(last.first, last.second, forceFollowed = true)
             } else {
                 askWhetherPinakesAnswers(last?.first)
             }
@@ -133,6 +133,7 @@ class MapPlacesLayer(
     fun onCameraIdle(
         view: GeoBox,
         zoom: Double,
+        forceFollowed: Boolean = false,
     ) {
         lastView = view to zoom
         if (zoom < MIN_ZOOM) {
@@ -142,7 +143,8 @@ class MapPlacesLayer(
         _state.value = _state.value.copy(hidden = false)
         val last = asked
         val fresh =
-            last != null &&
+            !forceFollowed &&
+                last != null &&
                 last.area.contains(view) &&
                 clock.now() - last.at < maxAge &&
                 !(last.truncated && zoom >= last.zoom + 2)
@@ -158,22 +160,40 @@ class MapPlacesLayer(
                     asked = null
                     health?.failed(ServicePart.Pinakes)
                     val kept = keptIn(area)
+                    if (kept != null) {
+                        _state.value =
+                            MapPlacesState(
+                                kept,
+                                area,
+                                kept.size >= MAX_PLACES,
+                                hidden = _state.value.hidden,
+                                fallback = MapPlacesFallback.OfflineAreas.takeIf { kept.isNotEmpty() },
+                            )
+                    }
+                    val activeViewer = viewer()
                     val followedPlaces =
-                        viewer()?.let { v -> (followed?.placesIn(area, v) as? SourceAnswer.Answered)?.value }.orEmpty()
+                        if (activeViewer != null && followed != null) {
+                            (followed.placesIn(area, activeViewer, force = forceFollowed) as? SourceAnswer.Answered)?.value.orEmpty()
+                        } else {
+                            emptyList()
+                        }
                     if (kept == null && followedPlaces.isEmpty()) {
                         _state.value = _state.value.copy(fallback = null)
                         return@launch
                     }
-                    val merged = (kept.orEmpty() + followedPlaces).distinctBy { it.uri }
-                    val fallback =
-                        when {
-                            followedPlaces.isNotEmpty() && !kept.isNullOrEmpty() -> MapPlacesFallback.FollowedAndOffline
-                            followedPlaces.isNotEmpty() -> MapPlacesFallback.Followed
-                            !kept.isNullOrEmpty() -> MapPlacesFallback.OfflineAreas
-                            else -> null
-                        }
-                    _state.value =
-                        MapPlacesState(merged, area, merged.size >= MAX_PLACES, hidden = _state.value.hidden, fallback = fallback)
+                    if (followedPlaces.isNotEmpty()) {
+                        val merged = (kept.orEmpty() + followedPlaces).distinctBy { it.uri }
+                        val fallback =
+                            if (!kept.isNullOrEmpty()) MapPlacesFallback.FollowedAndOffline else MapPlacesFallback.Followed
+                        _state.value =
+                            MapPlacesState(
+                                merged,
+                                area,
+                                merged.size >= MAX_PLACES,
+                                hidden = _state.value.hidden,
+                                fallback = fallback,
+                            )
+                    }
                     return@launch
                 }
                 health?.recovered(ServicePart.Pinakes)

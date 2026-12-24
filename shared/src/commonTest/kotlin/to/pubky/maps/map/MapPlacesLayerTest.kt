@@ -445,6 +445,7 @@ class MapPlacesLayerTest {
                     override suspend fun socialOf(
                         links: List<String>,
                         viewer: String,
+                        force: Boolean,
                     ): SourceAnswer<FollowedPlaceSocial> =
                         SourceAnswer.Answered(
                             FollowedPlaceSocial(PlaceSocial(emptyList(), emptyList(), 0, 0), emptyList(), emptyMap()),
@@ -454,6 +455,7 @@ class MapPlacesLayerTest {
                     override suspend fun placesIn(
                         area: GeoBox,
                         viewer: String,
+                        force: Boolean,
                     ): SourceAnswer<List<MapPlace>> {
                         asked += area
                         return SourceAnswer.Answered(listOf(followedPlace), "h")
@@ -497,5 +499,55 @@ class MapPlacesLayerTest {
             advanceUntilIdle()
             assertEquals(12, combined.state.value.places.size)
             assertEquals(MapPlacesFallback.FollowedAndOffline, combined.state.value.fallback)
+        }
+
+    @Test
+    fun keptPlacesShowImmediatelyBeforeFollowedHomeserversAnswer() =
+        runTest {
+            val gate = kotlinx.coroutines.CompletableDeferred<Unit>()
+            val followedPlace = MapPlace("geo:47.375,8.542?q=Spot", "Spot", 47.375, 8.542, null, null)
+            val followed =
+                object : FollowedPlaceSource {
+                    override suspend fun socialOf(
+                        links: List<String>,
+                        viewer: String,
+                        force: Boolean,
+                    ): SourceAnswer<FollowedPlaceSocial> =
+                        SourceAnswer.Answered(
+                            FollowedPlaceSocial(PlaceSocial(emptyList(), emptyList(), 0, 0), emptyList(), emptyMap()),
+                            "h",
+                        )
+
+                    override suspend fun placesIn(
+                        area: GeoBox,
+                        viewer: String,
+                        force: Boolean,
+                    ): SourceAnswer<List<MapPlace>> {
+                        gate.await()
+                        return SourceAnswer.Answered(listOf(followedPlace), "h")
+                    }
+                }
+            val data = AreaData().apply { down = true }
+            val kept = KeptArea(GeoBox(8.5, 47.3125, 8.5625, 47.4375), data.pages.single().places)
+            val layer =
+                MapPlacesLayer(
+                    data,
+                    this,
+                    TestClock(),
+                    offline = kept,
+                    io = StandardTestDispatcher(testScheduler),
+                    followed = followed,
+                    viewer = { "me" },
+                )
+            layer.onCameraIdle(oldTown, zoom = 15.0)
+            testScheduler.runCurrent()
+            // Kept offline places are shown right away while the followed homeserver scan is still waiting.
+            assertEquals(11, layer.state.value.places.size)
+            assertEquals(MapPlacesFallback.OfflineAreas, layer.state.value.fallback)
+
+            gate.complete(Unit)
+            advanceUntilIdle()
+            assertEquals(12, layer.state.value.places.size)
+            assertEquals(MapPlacesFallback.FollowedAndOffline, layer.state.value.fallback)
         }
 }

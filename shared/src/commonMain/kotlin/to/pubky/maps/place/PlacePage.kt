@@ -393,6 +393,14 @@ internal fun offlineNoteText(
             }
         }
 
+        PlacePart.Social in page.loading && PlacePart.Social in page.failed -> {
+            if (savedDate != null) {
+                "Offline: showing the copy from $savedDate."
+            } else {
+                "Checking people you follow for tags and posts."
+            }
+        }
+
         PlacePart.Card in page.failed && PlacePart.Social !in page.failed -> {
             if (savedDate != null) {
                 val savedWhat = if (page.card != null) "saved card" else "saved copy"

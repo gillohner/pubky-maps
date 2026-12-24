@@ -537,6 +537,17 @@ class PlaceTextsTest {
             "Loading tags and posts (no place card, Also on, or collections).",
             offlineNoteText(pinakesDownSocialLoading, savedDate = null),
         )
+        assertEquals(
+            "Checking people you follow for tags and posts.",
+            offlineNoteText(
+                PlacePageState(
+                    place = ref,
+                    loading = setOf(PlacePart.Social, PlacePart.Posts),
+                    failed = setOf(PlacePart.Social, PlacePart.Posts),
+                ),
+                savedDate = null,
+            ),
+        )
         val pinakesDownNexusUp = PlacePageState(place = ref, loading = emptySet(), failed = setOf(PlacePart.Card))
         assertEquals(
             "No place card, Also on, or collections: showing tags and posts.",

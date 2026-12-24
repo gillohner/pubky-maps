@@ -58,6 +58,8 @@ pub struct PublicPlaceScan {
     pub user: String,
     pub name: Option<String>,
     pub tags: Vec<PublicPlaceTag>,
+    /// Next listing cursor for `/pub/social/v1/tags/`, or `None` when the folder's end was reached.
+    pub tags_next_cursor: Option<String>,
     pub posts: Vec<PublicPlacePost>,
 }
 
@@ -117,14 +119,15 @@ pub(crate) async fn scan_public_place_social_in<F: PublicSocialFolder>(
     folder: &F,
     user: &str,
     max_tags: u32,
+    tags_cursor: Option<String>,
     max_posts: u32,
 ) -> Result<PublicPlaceScan, CoreError> {
     let max_tags = max_tags.min(MAX_PUBLIC_TAGS) as usize;
     let max_posts = max_posts.min(MAX_PUBLIC_POSTS) as usize;
 
-    let (name, tags, posts) = tokio::try_join!(
+    let (name, (tags, tags_next_cursor), posts) = tokio::try_join!(
         read_profile_name(folder),
-        read_public_tags(folder, max_tags),
+        read_public_tags(folder, max_tags, tags_cursor),
         read_public_posts(folder, user, max_posts),
     )?;
 
@@ -132,6 +135,7 @@ pub(crate) async fn scan_public_place_social_in<F: PublicSocialFolder>(
         user: user.to_string(),
         name,
         tags,
+        tags_next_cursor,
         posts,
     })
 }
@@ -158,38 +162,58 @@ async fn read_profile_name<F: PublicSocialFolder>(folder: &F) -> Result<Option<S
 async fn read_public_tags<F: PublicSocialFolder>(
     folder: &F,
     limit: usize,
-) -> Result<Vec<PublicPlaceTag>, CoreError> {
+    cursor: Option<String>,
+) -> Result<(Vec<PublicPlaceTag>, Option<String>), CoreError> {
     if limit == 0 {
-        return Ok(Vec::new());
+        return Ok((Vec::new(), cursor));
     }
     let mut paths = Vec::new();
     let mut options = ListOptions {
-        cursor: None,
-        limit: 100,
-        reverse: true,
+        cursor,
+        limit: limit.min(100) as u16,
+        reverse: false,
         shallow: false,
     };
+    let mut next_cursor = None;
     for _ in 0..MAX_LIST_PAGES {
+        let remaining = limit - paths.len();
+        options.limit = remaining.min(100) as u16;
         let page = match folder.list(TAGS_DIR, &options).await {
             Ok(page) => page,
-            Err(CoreError::NotFound { .. }) => break,
+            Err(CoreError::NotFound { .. }) => {
+                next_cursor = None;
+                break;
+            }
             Err(other) => return Err(other),
         };
         if page.entries.is_empty() {
+            next_cursor = None;
             break;
         }
+        let entry_count = page.entries.len();
+        let taken: Vec<(String, String)> = page
+            .entries
+            .into_iter()
+            .take(remaining)
+            .map(|entry| (entry.path, entry.uri))
+            .collect();
+        let truncated_page = taken.len() < entry_count;
+        next_cursor = if truncated_page {
+            taken.last().map(|(_, uri)| uri.clone())
+        } else {
+            page.next_cursor
+        };
         paths.extend(
-            page.entries
+            taken
                 .into_iter()
-                .map(|entry| entry.path)
+                .map(|(path, _)| path)
                 .filter(|path| path.ends_with(".json")),
         );
-        if paths.len() >= limit || page.next_cursor.is_none() {
+        if paths.len() >= limit || next_cursor.is_none() {
             break;
         }
-        options.cursor = page.next_cursor;
+        options.cursor = next_cursor.clone();
     }
-    paths.truncate(limit);
 
     let mut tags = Vec::new();
     for chunk in paths.chunks(PARALLEL_READS) {
@@ -215,7 +239,7 @@ async fn read_public_tags<F: PublicSocialFolder>(
             }
         }
     }
-    Ok(tags)
+    Ok((tags, next_cursor))
 }
 
 fn parse_public_tag(bytes: &[u8]) -> Option<PublicPlaceTag> {
@@ -370,6 +394,7 @@ impl PubkyMapsCore {
         &self,
         user: String,
         max_tags: u32,
+        tags_cursor: Option<String>,
         max_posts: u32,
     ) -> Result<PublicPlaceScan, CoreError> {
         let user = pubky::PublicKey::try_from(user.trim())
@@ -381,7 +406,7 @@ impl PubkyMapsCore {
                 pubky,
                 user: user.clone(),
             };
-            scan_public_place_social_in(&folder, &user, max_tags, max_posts).await
+            scan_public_place_social_in(&folder, &user, max_tags, tags_cursor, max_posts).await
         })
         .await
     }
@@ -551,7 +576,7 @@ mod tests {
         .unwrap();
         folder.put(&collection.path, collection.json.as_bytes());
 
-        let scan = scan_public_place_social_in(&folder, AUTHOR, 50, 50)
+        let scan = scan_public_place_social_in(&folder, AUTHOR, 50, None, 50)
             .await
             .unwrap();
         assert_eq!(scan.name.as_deref(), Some("Alice"));
@@ -579,11 +604,12 @@ mod tests {
     #[tokio::test]
     async fn empty_folders_oversized_files_and_bounds_hold() {
         let folder = MemoryFolder::default();
-        let empty = scan_public_place_social_in(&folder, AUTHOR, 10, 10)
+        let empty = scan_public_place_social_in(&folder, AUTHOR, 10, None, 10)
             .await
             .unwrap();
         assert_eq!(empty.name, None);
         assert!(empty.tags.is_empty());
+        assert_eq!(empty.tags_next_cursor, None);
         assert!(empty.posts.is_empty());
 
         // Oversized tag is skipped without failing.
@@ -596,11 +622,23 @@ mod tests {
         folder.put(&t1.path, t1.json.as_bytes());
         folder.put(&t2.path, t2.json.as_bytes());
 
-        let bounded = scan_public_place_social_in(&folder, AUTHOR, 1, 0)
+        let first = scan_public_place_social_in(&folder, AUTHOR, 1, None, 0)
             .await
             .unwrap();
-        assert!(bounded.tags.len() <= 1);
-        assert!(bounded.posts.is_empty());
+        assert!(first.tags.len() <= 1);
+        assert!(first.posts.is_empty());
+        assert!(first.tags_next_cursor.is_some());
+
+        let second = scan_public_place_social_in(&folder, AUTHOR, 10, first.tags_next_cursor, 0)
+            .await
+            .unwrap();
+        let all_labels: std::collections::HashSet<_> = first
+            .tags
+            .iter()
+            .chain(second.tags.iter())
+            .map(|t| t.label.as_str())
+            .collect();
+        assert_eq!(all_labels, ["one", "two"].into_iter().collect());
     }
 
     #[tokio::test]
@@ -635,7 +673,7 @@ mod tests {
             serde_json::to_string(&newer_post).unwrap().as_bytes(),
         );
 
-        let scan = scan_public_place_social_in(&folder, AUTHOR, 10, 10)
+        let scan = scan_public_place_social_in(&folder, AUTHOR, 10, None, 10)
             .await
             .unwrap();
         assert_eq!(scan.posts.len(), 1);

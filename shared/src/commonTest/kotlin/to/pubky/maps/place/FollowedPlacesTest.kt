@@ -1,7 +1,10 @@
 package to.pubky.maps.place
 
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.yield
 import to.pubky.maps.account.CoreFailure
 import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.search.SourceAnswer
@@ -11,6 +14,7 @@ import kotlin.test.assertIs
 import kotlin.test.assertTrue
 import kotlin.time.Clock
 import kotlin.time.Duration.Companion.minutes
+import kotlin.time.Duration.Companion.seconds
 import kotlin.time.Instant
 
 class FollowedPlacesTest {
@@ -36,6 +40,7 @@ class FollowedPlacesTest {
         override suspend fun scanUser(
             user: String,
             maxTags: Int,
+            tagsCursor: String?,
             maxPosts: Int,
         ): FollowedUserScan {
             scanned += user
@@ -50,7 +55,12 @@ class FollowedPlacesTest {
     fun unreachableFollowsListReturnsUnreachableWithoutCache() =
         runTest {
             val reader = FakeReader(followsFail = true)
-            val index = FollowedPlaceIndex(reader = { reader }, io = StandardTestDispatcher(testScheduler))
+            val index =
+                FollowedPlaceIndex(
+                    reader = { reader },
+                    scope = backgroundScope,
+                    io = StandardTestDispatcher(testScheduler),
+                )
             assertIs<SourceAnswer.Unreachable>(index.socialOf(listOf("https://www.openstreetmap.org/node/1"), "me"))
         }
 
@@ -109,7 +119,12 @@ class FollowedPlacesTest {
                                 ),
                         ),
                 )
-            val index = FollowedPlaceIndex(reader = { reader }, io = StandardTestDispatcher(testScheduler))
+            val index =
+                FollowedPlaceIndex(
+                    reader = { reader },
+                    scope = backgroundScope,
+                    io = StandardTestDispatcher(testScheduler),
+                )
             val answer = assertIs<SourceAnswer.Answered<FollowedPlaceSocial>>(index.socialOf(listOf("https://osm.org/node/42"), "me"))
             val result = answer.value
             assertEquals(listOf("coffee"), result.social.tags.map { it.label })
@@ -138,6 +153,7 @@ class FollowedPlacesTest {
             val index =
                 FollowedPlaceIndex(
                     reader = { reader },
+                    scope = backgroundScope,
                     clock = clock,
                     io = StandardTestDispatcher(testScheduler),
                     limits = FollowedScanLimits(maxFollowed = 2, staleAfter = 10.minutes),
@@ -191,6 +207,7 @@ class FollowedPlacesTest {
             val index =
                 FollowedPlaceIndex(
                     reader = { reader },
+                    scope = backgroundScope,
                     io = StandardTestDispatcher(testScheduler),
                     offlineMode = { false },
                     knownPoint = { uri ->
@@ -231,10 +248,177 @@ class FollowedPlacesTest {
             val index =
                 FollowedPlaceIndex(
                     reader = { reader },
+                    scope = backgroundScope,
                     io = StandardTestDispatcher(testScheduler),
                     offlineMode = { true },
                 )
             assertIs<SourceAnswer.Unreachable>(index.socialOf(listOf("geo:47.375,8.542"), "me"))
             assertTrue(reader.scanned.isEmpty())
+        }
+
+    @Test
+    fun callerCancelledMidScanDoesNotCancelSharedScanAndNextCallerReusesIt() =
+        runTest {
+            val gate = CompletableDeferred<Unit>()
+            val scanned = mutableListOf<String>()
+            val reader =
+                object : FollowedPlaceReader {
+                    override suspend fun follows(): List<String> = listOf("alice")
+
+                    override suspend fun scanUser(
+                        user: String,
+                        maxTags: Int,
+                        tagsCursor: String?,
+                        maxPosts: Int,
+                    ): FollowedUserScan {
+                        scanned += user
+                        gate.await()
+                        return FollowedUserScan(
+                            user = user,
+                            name = "Alice",
+                            tags = listOf(FollowedTagItem("geo:47.375,8.542", "quiet", 10)),
+                            posts = emptyList(),
+                        )
+                    }
+
+                    override fun normalizeUri(uri: String): String = uri
+                }
+            val index =
+                FollowedPlaceIndex(
+                    reader = { reader },
+                    scope = backgroundScope,
+                    io = StandardTestDispatcher(testScheduler),
+                    offlineMode = { false },
+                )
+            val caller1 = launch { index.socialOf(listOf("geo:47.375,8.542"), "me") }
+            yield()
+            caller1.cancel()
+            gate.complete(Unit)
+            val answer = assertIs<SourceAnswer.Answered<FollowedPlaceSocial>>(index.socialOf(listOf("geo:47.375,8.542"), "me"))
+            assertEquals(
+                listOf("quiet"),
+                answer.value.social.tags
+                    .map { it.label },
+            )
+            assertEquals(listOf("alice"), scanned)
+        }
+
+    @Test
+    fun failedScanWaitsForCooldownUnlessForcedAndKeepsOldCacheAge() =
+        runTest {
+            val clock = TestClock()
+            val reader =
+                FakeReader(
+                    followsList = listOf("alice"),
+                    users =
+                        mutableMapOf(
+                            "alice" to
+                                FollowedUserScan("alice", "Alice", listOf(FollowedTagItem("geo:47.375,8.542", "quiet", 10)), emptyList()),
+                        ),
+                )
+            val index =
+                FollowedPlaceIndex(
+                    reader = { reader },
+                    scope = backgroundScope,
+                    clock = clock,
+                    io = StandardTestDispatcher(testScheduler),
+                    limits = FollowedScanLimits(staleAfter = 10.minutes, retryCooldown = 90.seconds),
+                    offlineMode = { false },
+                )
+            assertIs<SourceAnswer.Answered<FollowedPlaceSocial>>(index.socialOf(listOf("geo:47.375,8.542"), "me"))
+            assertEquals(1, reader.scanned.size)
+
+            // Expire cache, then fail: two calls right after make only one scan attempt, and old data stays without extending age.
+            clock.ms += 11.minutes.inWholeMilliseconds
+            reader.followsFail = true
+            val staleFallback = assertIs<SourceAnswer.Answered<FollowedPlaceSocial>>(index.socialOf(listOf("geo:47.375,8.542"), "me"))
+            assertEquals(
+                listOf("quiet"),
+                staleFallback.value.social.tags
+                    .map { it.label },
+            )
+            reader.followsFail = false
+            // Within cooldown: does not re-scan yet.
+            clock.ms += 30_000
+            index.socialOf(listOf("geo:47.375,8.542"), "me")
+            assertEquals(1, reader.scanned.size)
+
+            // Past cooldown without force: re-scans automatically because the failed refresh did not extend readAtMs.
+            clock.ms += 61_000
+            index.socialOf(listOf("geo:47.375,8.542"), "me")
+            assertEquals(2, reader.scanned.size)
+
+            // Force (Try again) bypasses cooldown after another failed stale refresh.
+            clock.ms += 11.minutes.inWholeMilliseconds
+            reader.followsFail = true
+            index.socialOf(listOf("geo:47.375,8.542"), "me")
+            reader.followsFail = false
+            clock.ms += 10_000
+            index.socialOf(listOf("geo:47.375,8.542"), "me", force = true)
+            assertEquals(3, reader.scanned.size)
+        }
+
+    @Test
+    fun tagCursorContinuesAcrossRefreshesAndMergesTags() =
+        runTest {
+            val clock = TestClock()
+            val seenCursors = mutableListOf<String?>()
+            val reader =
+                object : FollowedPlaceReader {
+                    override suspend fun follows(): List<String> = listOf("alice")
+
+                    override suspend fun scanUser(
+                        user: String,
+                        maxTags: Int,
+                        tagsCursor: String?,
+                        maxPosts: Int,
+                    ): FollowedUserScan {
+                        seenCursors += tagsCursor
+                        return if (tagsCursor == null) {
+                            FollowedUserScan(
+                                user = user,
+                                name = "Alice",
+                                tags = listOf(FollowedTagItem("geo:47.375,8.542", "first", 1)),
+                                posts = emptyList(),
+                                tagsNextCursor = "c1",
+                            )
+                        } else {
+                            FollowedUserScan(
+                                user = user,
+                                name = "Alice",
+                                tags = listOf(FollowedTagItem("geo:47.375,8.542", "second", 2)),
+                                posts = emptyList(),
+                                tagsNextCursor = null,
+                            )
+                        }
+                    }
+
+                    override fun normalizeUri(uri: String): String = uri
+                }
+            val index =
+                FollowedPlaceIndex(
+                    reader = { reader },
+                    scope = backgroundScope,
+                    clock = clock,
+                    io = StandardTestDispatcher(testScheduler),
+                    limits = FollowedScanLimits(staleAfter = 10.minutes),
+                    offlineMode = { false },
+                )
+            val r1 = assertIs<SourceAnswer.Answered<FollowedPlaceSocial>>(index.socialOf(listOf("geo:47.375,8.542"), "me"))
+            assertEquals(
+                listOf("first"),
+                r1.value.social.tags
+                    .map { it.label },
+            )
+
+            clock.ms += 11.minutes.inWholeMilliseconds
+            val r2 = assertIs<SourceAnswer.Answered<FollowedPlaceSocial>>(index.socialOf(listOf("geo:47.375,8.542"), "me"))
+            assertEquals(listOf(null, "c1"), seenCursors)
+            assertEquals(
+                setOf("first", "second"),
+                r2.value.social.tags
+                    .map { it.label }
+                    .toSet(),
+            )
         }
 }

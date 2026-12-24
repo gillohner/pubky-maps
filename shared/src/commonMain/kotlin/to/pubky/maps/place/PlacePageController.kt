@@ -477,27 +477,34 @@ class PlacePageController(
 
                 SourceAnswer.Unreachable -> {
                     val links = placeLinks(place, card)
-                    val followedSocial =
-                        if (viewer != null && followed != null) {
-                            (followed.socialOf(links, viewer) as? SourceAnswer.Answered)?.value
-                        } else {
-                            null
-                        }
                     val keptSocial = kept?.let { withContext(io) { runCatching { it.socialOf(links) }.getOrNull() } }
+                    val waitFollowed = viewer != null && followed != null
+                    update(place) {
+                        val newer = keptSocial?.takeIf { k -> it.social == null || (it.socialAt ?: 0) < k.fetchedAt }
+                        it.copy(
+                            social = newer?.social?.forViewer(viewer) ?: it.social,
+                            socialAt = newer?.fetchedAt ?: it.socialAt,
+                            loading =
+                                if (waitFollowed) {
+                                    it.loading
+                                } else {
+                                    it.loading - PlacePart.Social - PlacePart.Posts
+                                },
+                            failed = it.failed + PlacePart.Social + PlacePart.Posts,
+                        )
+                    }
+                    if (!waitFollowed) return
+                    val followedSocial = (followed.socialOf(links, viewer) as? SourceAnswer.Answered)?.value
                     val hasFollowed =
                         followedSocial != null && (followedSocial.social.tags.isNotEmpty() || followedSocial.posts.isNotEmpty())
                     update(place) {
-                        val newer = keptSocial?.takeIf { k -> it.social == null || (it.socialAt ?: 0) < k.fetchedAt }
-                        val baseSocial = newer?.social?.forViewer(viewer) ?: it.social
-                        val baseAt = newer?.fetchedAt ?: it.socialAt
                         it.copy(
-                            social = mergeFollowedSocial(baseSocial, followedSocial?.social),
-                            people = if (followedSocial == null) it.people else it.people + followedSocial.people,
+                            social = mergeFollowedSocial(it.social, followedSocial?.social),
+                            people = if (followedSocial == null) it.people else mergePeople(it.people, followedSocial.people),
                             posts = mergeFollowedPosts(it.posts, followedSocial?.posts.orEmpty()),
-                            socialAt = if (hasFollowed && newer == null && it.social == null) null else baseAt,
+                            socialAt = if (hasFollowed && keptSocial == null && it.socialAt == null) null else it.socialAt,
                             followedFallback = hasFollowed,
                             loading = it.loading - PlacePart.Social - PlacePart.Posts,
-                            failed = it.failed + PlacePart.Social + PlacePart.Posts,
                         )
                     }
                     return
@@ -584,7 +591,7 @@ class PlacePageController(
         val wanted = ids.distinct().filter { it !in known }
         if (wanted.isEmpty()) return
         val answer = data.people(wanted, viewer) as? SourceAnswer.Answered ?: return
-        update(place) { it.copy(people = it.people + answer.value.associateBy { p -> p.id }) }
+        update(place) { it.copy(people = mergePeople(it.people, answer.value.associateBy { p -> p.id })) }
     }
 
     private suspend fun save(place: PlaceRef) {
@@ -681,6 +688,28 @@ private fun mergeFollowedSocial(
             }
     }
     return base.copy(tags = byLabel.values.toList())
+}
+
+private fun mergePeople(
+    existing: Map<String, PlacePerson>,
+    incoming: Map<String, PlacePerson>,
+): Map<String, PlacePerson> {
+    if (incoming.isEmpty()) return existing
+    val merged = existing.toMutableMap()
+    for ((id, person) in incoming) {
+        val prev = merged[id]
+        merged[id] =
+            if (prev == null) {
+                person
+            } else {
+                prev.copy(
+                    name = person.name ?: prev.name,
+                    avatarUrl = person.avatarUrl ?: prev.avatarUrl,
+                    followed = prev.followed || person.followed,
+                )
+            }
+    }
+    return merged
 }
 
 private fun mergeFollowedPosts(

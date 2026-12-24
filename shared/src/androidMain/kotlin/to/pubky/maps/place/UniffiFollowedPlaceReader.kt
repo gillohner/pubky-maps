@@ -14,10 +14,11 @@ class UniffiFollowedPlaceReader(
     override suspend fun scanUser(
         user: String,
         maxTags: Int,
+        tagsCursor: String?,
         maxPosts: Int,
     ): FollowedUserScan =
         mapped {
-            val scan = core().scanPublicPlaceSocial(user, maxTags.toUInt(), maxPosts.toUInt())
+            val scan = core().scanPublicPlaceSocial(user, maxTags.toUInt(), tagsCursor, maxPosts.toUInt())
             FollowedUserScan(
                 user = scan.user,
                 name = scan.name,
@@ -33,6 +34,7 @@ class UniffiFollowedPlaceReader(
                             createdAtMs = it.createdAtMs,
                         )
                     },
+                tagsNextCursor = scan.tagsNextCursor,
             )
         }
 
