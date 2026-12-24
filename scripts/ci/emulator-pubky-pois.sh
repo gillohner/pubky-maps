@@ -350,5 +350,101 @@ again pois-z16-versatiles-dark expect_shortbread_dense pois-z16-versatiles-dark 
 adb shell cmd uimode night no
 unset settings
 
+# Satellite hybrid overlay in Lucerne (47.0502, 8.3093 at zoom 15): dark and light themes, plus
+# restoring back to Default, with no layer edit refused by MapLibre.
+open_satellite() {
+    local name=$1 active=false dump
+    adb shell am force-stop "$pkg"
+    adb push "$out/settings-satellite.json" /data/local/tmp/pubky-maps-settings.json > /dev/null
+    adb shell chmod 644 /data/local/tmp/pubky-maps-settings.json
+    adb shell run-as "$pkg" mkdir -p files/datastore no_backup
+    adb shell run-as "$pkg" cp /data/local/tmp/pubky-maps-settings.json files/datastore/settings.json
+    printf '{"view":{"lat":47.0502,"lon":8.3093,"zoom":15.0}}' > "$out/map-view.json"
+    adb push "$out/map-view.json" /data/local/tmp/pubky-maps-view.json > /dev/null
+    adb shell chmod 644 /data/local/tmp/pubky-maps-view.json
+    adb shell run-as "$pkg" cp /data/local/tmp/pubky-maps-view.json no_backup/map-view.json
+    adb shell am start -W -n "$pkg/.android.MainActivity" > /dev/null 2>&1 || true
+    wait_for "Show my location" 60 > /dev/null || fail "the map did not open ($name)"
+    for _ in $(seq 1 10); do
+        dump=$(dump_ui "sat-wait-$name") || exit 1
+        if grep -q "Satellite on" "$dump"; then active=true; break; fi
+        sleep 2
+    done
+    $active || fail "Satellite did not activate on the map ($name)"
+    sleep 6
+    screenshot "$name"
+    check_alive "$name"
+    if adb logcat -d | grep -E "Layer '.*' .* kept its previous" > "$out/refused-satellite-$name.txt"; then
+        fail "MapLibre refused a Satellite overlay layer edit ($name: $(head -1 "$out/refused-satellite-$name.txt"))"
+    fi
+}
+
+cat > "$out/settings-satellite.json" <<JSON
+{"schemaVersion": 1, "mapType": "satellite", "servers": {
+  "pinakes": [{"name": "Fixtures", "url": "http://127.0.0.1:$port"}],
+  "nexus": [{"name": "Fixtures", "url": "http://127.0.0.1:$port"}]}}
+JSON
+adb shell cmd uimode night yes
+open_satellite satellite-dark-lucerne
+# In OpenFreeMap Dark without Satellite, Lucerne is dark grayscale (<= 45); Satellite imagery +
+# white labels bring non-dark pixels (> 45) across the map once fills/buildings are hidden.
+dark_lit=$(python3 -I -c '
+import sys
+sys.path.insert(0, sys.argv[1])
+import png_stats
+width, height, bpp, rows = png_stats.read_png(sys.argv[2])
+lit = total = 0
+for y in range(int(0.15 * height), int(0.88 * height), 2):
+    row = rows[y]
+    for x in range(0, width, 2):
+        r, g, b = row[x * bpp : x * bpp + 3]
+        total += 1
+        lit += max(r, g, b) > 45
+print(f"{lit / total:.3f}")
+' "$here" "$out/satellite-dark-lucerne.png") || fail "png_stats could not read satellite-dark-lucerne.png"
+echo "satellite-dark-lucerne: lit pixel share $dark_lit"
+python3 -I -c "import sys; sys.exit(0 if float(sys.argv[1]) >= 0.15 else 1)" "$dark_lit" ||
+    fail "Satellite imagery is covered on Dark theme (lit share: $dark_lit)"
+
+adb shell cmd uimode night no
+open_satellite satellite-light-lucerne
+
+xy=$(wait_for "Map layers" 10) || fail "no Map layers button on Satellite"
+xy=$(tap_to "$xy" "Map layers" "Default" 10) || fail "the layers panel did not open on Satellite"
+adb shell input tap $xy  # not tap_to: a radio map-type choice
+sleep 1
+adb shell input keyevent KEYCODE_BACK
+wait_for "Show my location" 10 > /dev/null || fail "Back did not close the layers panel after switching to Default"
+restored=false
+for _ in $(seq 1 5); do
+    dump=$(dump_ui sat-restored) || exit 1
+    if ! grep -q "Satellite on" "$dump"; then restored=true; break; fi
+    sleep 1
+done
+$restored || fail "Satellite state did not clear after switching back to Default"
+sleep 3
+screenshot satellite-restored-light
+check_alive "satellite restored to default"
+light_fill=$(python3 -I -c '
+import sys
+sys.path.insert(0, sys.argv[1])
+import png_stats
+width, height, bpp, rows = png_stats.read_png(sys.argv[2])
+bright = total = 0
+for y in range(int(0.15 * height), int(0.88 * height), 2):
+    row = rows[y]
+    for x in range(0, width, 2):
+        r, g, b = row[x * bpp : x * bpp + 3]
+        total += 1
+        bright += min(r, g, b) >= 180
+print(f"{bright / total:.3f}")
+' "$here" "$out/satellite-restored-light.png") || fail "png_stats could not read satellite-restored-light.png"
+echo "satellite-restored-light: light fill share $light_fill"
+python3 -I -c "import sys; sys.exit(0 if float(sys.argv[1]) >= 0.30 else 1)" "$light_fill" ||
+    fail "Base light style fills did not restore after switching Satellite off (bright share: $light_fill)"
+if adb logcat -d | grep -E "Layer '.*' .* kept its previous" > "$out/refused-satellite-restore.txt"; then
+    fail "MapLibre refused a Satellite overlay restore edit ($(head -1 "$out/refused-satellite-restore.txt"))"
+fi
+
 check_strict_mode "Pubky points of interest"
 echo "Pubky points of interest test passed"

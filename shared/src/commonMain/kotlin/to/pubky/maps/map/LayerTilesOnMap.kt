@@ -31,18 +31,20 @@ private const val OVERLAY_MAX_ZOOM = 18
 private val TILE_FADE = 300.milliseconds
 
 /**
- * The tiles of the map type [type] from [server], under the base map's [labels] layer (its lowest
- * label layer; null while unknown, then on top), so the names of streets and places stay readable:
- * the hills shaded over the base map for Terrain, the imagery for Satellite.
+ * The tiles of the map type [type] from [server]: Terrain draws under the base map's [labels]
+ * layer, while Satellite draws under [satelliteAnchor] (the lowest kept overlay layer of the
+ * hybrid style, above all hidden fills, buildings and land cover).
  */
 @Composable
 internal fun MapTypeTiles(
     type: MapType,
     server: ServerEntry,
     labels: String?,
+    satelliteAnchor: String? = null,
     reducedMotion: Boolean,
 ) {
-    UnderLabels(labels) {
+    val anchor = if (type == MapType.Satellite) satelliteAnchor else labels
+    UnderLabels(anchor) {
         key(type, server.url) {
             when (type) {
                 // The base map alone: nothing to add.

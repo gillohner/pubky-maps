@@ -64,6 +64,10 @@ object MapColors {
     /** The halo of the added names on OpenFreeMap Dark, whose land is darker still. */
     val PoiNameHaloDark = Color(0xFF0C0C0C)
 
+    /** Labels the app draws over Satellite imagery, in both light and dark themes. */
+    val SatelliteLabel = Color.White
+    val SatelliteLabelHalo = Color(0xD9000000)
+
     /** Street view's arrows on the road: dark glass with a light edge, readable on any photo in both themes. */
     val StreetArrow = Color(0x99000000)
     val StreetArrowEdge = Color(0xCCFFFFFF)

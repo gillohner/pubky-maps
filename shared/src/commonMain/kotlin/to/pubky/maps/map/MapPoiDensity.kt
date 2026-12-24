@@ -106,6 +106,7 @@ private suspend fun MapState.drawPoisSooner(edits: PoiEditsOfStyle): Unit? =
 internal fun AddedBasePois(
     base: PoiBase,
     dark: Boolean,
+    satellite: Boolean = false,
 ) {
     val added = base.addedPois ?: return
     // Keyed: another style has its road names in another layer.
@@ -114,9 +115,9 @@ internal fun AddedBasePois(
         val source = getBaseSource(added.source) as? VectorSource
         val under = added.under
         if (source != null && under != null) {
-            Anchor.Below(under) { AddedPoiLayers(source, base.font, dark) }
+            Anchor.Below(under) { AddedPoiLayers(source, base.font, dark, satellite) }
         } else if (source != null) {
-            AddedPoiLayers(source, base.font, dark)
+            AddedPoiLayers(source, base.font, dark, satellite)
         }
     }
 }
@@ -126,14 +127,22 @@ private fun AddedPoiLayers(
     source: VectorSource,
     font: List<String>?,
     dark: Boolean,
+    satellite: Boolean,
 ) {
     for (layer in addedPoiLayers) {
         val nameColor =
             when {
+                satellite -> MapColors.SatelliteLabel
                 layer.beside && dark -> MapColors.StationNameDark
                 layer.beside -> MapColors.StationNameLight
                 dark -> MapColors.PoiNameDark
                 else -> MapColors.PoiNameLight
+            }
+        val haloColor =
+            when {
+                satellite -> MapColors.SatelliteLabelHalo
+                dark -> MapColors.PoiNameHaloDark
+                else -> MapColors.NameHaloLight
             }
         SymbolLayer(
             id = layer.id,
@@ -150,8 +159,8 @@ private fun AddedPoiLayers(
             textSize = const(12.sp),
             textMaxWidth = const(9.em),
             textColor = const(nameColor),
-            textHaloColor = const(if (dark) MapColors.PoiNameHaloDark else MapColors.NameHaloLight),
-            textHaloWidth = const(1.dp),
+            textHaloColor = const(haloColor),
+            textHaloWidth = const(if (satellite) 1.5.dp else 1.dp),
             textHaloBlur = const(0.5.dp),
             textAnchor = const(if (layer.beside) SymbolAnchor.Left else SymbolAnchor.Top),
             textOffset = if (layer.beside) textOffset(0.9.em, 0.em) else textOffset(0.em, 0.6.em),

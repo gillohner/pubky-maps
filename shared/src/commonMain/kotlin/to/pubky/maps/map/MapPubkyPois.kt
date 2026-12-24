@@ -82,8 +82,9 @@ private val STYLE_ICONS_RETRY = 30.seconds
 /**
  * The base map's sources of points of interest, the font its labels use, its lowest layer of
  * place names ([placeNamesLayerOf]), its lowest label layer ([lowestLabelLayerOf]), where the map
- * draws points of interest the style draws none of ([addedPoisOf]) and its lowest layer of street
- * names ([streetNamesLayerOf]), read from the style at [styleUrl].
+ * draws points of interest the style draws none of ([addedPoisOf]), its lowest layer of street
+ * names ([streetNamesLayerOf]), and its lowest Satellite overlay layer ([satelliteAnchorOf]), read
+ * from the style at [styleUrl].
  */
 internal data class PoiBase(
     val sources: List<PoiSource>,
@@ -93,6 +94,7 @@ internal data class PoiBase(
     val labels: String? = null,
     val addedPois: AddedPois? = null,
     val streetNames: String? = null,
+    val satelliteAnchor: String? = null,
 )
 
 /**
@@ -291,6 +293,7 @@ private suspend fun MapState.poiBase(styleUrl: String?): PoiBase? =
             lowestLabelLayerOf(refs),
             addedPoisOf(refs),
             streetNamesLayerOf(refs),
+            satelliteAnchorOf(refs),
         )
     } catch (e: CancellationException) {
         throw e
@@ -355,6 +358,7 @@ internal fun PubkyPoiHighlights(
     pois: PubkyPois,
     icons: Map<PoiSource, PoiIcon>,
     dark: Boolean,
+    satellite: Boolean = false,
     onSelect: (MapPlace) -> Unit,
 ) {
     val zoomedOut = HighlightBand("out", POI_HIGHLIGHT_MIN_ZOOM, POI_HIGHLIGHT_OVER_PLACE_NAMES_ZOOM)
@@ -362,11 +366,11 @@ internal fun PubkyPoiHighlights(
     val under = base.placeNames
     if (under != null) {
         // Keyed: another style has its place names in another layer.
-        key(under) { Anchor.Below(under) { HighlightLayers(base, pois, icons, dark, onSelect, zoomedOut) } }
+        key(under) { Anchor.Below(under) { HighlightLayers(base, pois, icons, dark, satellite, onSelect, zoomedOut) } }
     } else {
-        HighlightLayers(base, pois, icons, dark, onSelect, zoomedOut)
+        HighlightLayers(base, pois, icons, dark, satellite, onSelect, zoomedOut)
     }
-    HighlightLayers(base, pois, icons, dark, onSelect, near)
+    HighlightLayers(base, pois, icons, dark, satellite, onSelect, near)
 }
 
 /** The style spec's default maxzoom of a layer (maplibre-compose's too). */
@@ -386,6 +390,7 @@ private fun HighlightLayers(
     pois: PubkyPois,
     icons: Map<PoiSource, PoiIcon>,
     dark: Boolean,
+    satellite: Boolean,
     onSelect: (MapPlace) -> Unit,
     band: HighlightBand,
 ) {
@@ -401,7 +406,7 @@ private fun HighlightLayers(
             val prefix = "pubky-pois-${band.name}-$index"
             if (source != null) {
                 if (icon != null) {
-                    val ringFill = if (dark) MapColors.PubkyPlaceRingDark else Color.White
+                    val ringFill = if (dark && !satellite) MapColors.PubkyPlaceRingDark else Color.White
                     val ring = rememberVectorPainter(remember(ringFill) { ringIcon(ringFill, MapColors.PubkyPlace) })
                     // Under the icon; it takes no room, the icon above it takes the ring's.
                     SymbolLayer(
@@ -426,7 +431,7 @@ private fun HighlightLayers(
                         iconImage = image(expressionOf<StringValue>(icon.image)),
                         iconSize = icon.size,
                         font = base.font,
-                        dark = dark,
+                        dark = dark || satellite,
                         onSelect = select,
                         // The ring's room (24 dp) around the smaller icon, and the 2 dp every icon keeps.
                         iconPadding = ((PubkyPoiSize.width.value - icon.dp) / 2 + 2).dp,
@@ -445,7 +450,7 @@ private fun HighlightLayers(
                             iconImage = image(painter, PubkyPoiSize),
                             iconSize = 1f,
                             font = base.font,
-                            dark = dark,
+                            dark = dark || satellite,
                             onSelect = select,
                         )
                     }

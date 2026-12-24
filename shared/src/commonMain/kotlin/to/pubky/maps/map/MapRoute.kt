@@ -564,6 +564,7 @@ fun MapRoute(
 
     fun shownServer(service: Service?): ServerEntry? = service?.let { (tileStates[it] as? TileLayerState.Shown)?.server }
     val typeTiles by rememberUpdatedState(shownServer(layerChoice.shownType.service)?.let { layerChoice.shownType to it })
+    val satelliteActive = typeTiles?.first == MapType.Satellite
     val overlayTiles by rememberUpdatedState(
         shownDetails.filter { it.service in TILE_LAYER_SERVICES }.mapNotNull { detail ->
             shownServer(detail.service)?.let { detail to it }
@@ -586,7 +587,15 @@ fun MapRoute(
             initialCameraPosition = remember { startView?.toCameraPosition() ?: WorldCamera },
         ) {
             // The map type over the base map's roads and areas, the overlays over it, all under its labels.
-            typeTiles?.let { (type, server) -> MapTypeTiles(type, server, labels = poiTiles.base?.labels, reducedMotion = noMotion) }
+            typeTiles?.let { (type, server) ->
+                MapTypeTiles(
+                    type,
+                    server,
+                    labels = poiTiles.base?.labels,
+                    satelliteAnchor = poiTiles.base?.satelliteAnchor,
+                    reducedMotion = noMotion,
+                )
+            }
             for ((detail, server) in overlayTiles) DetailTiles(detail, server, labels = poiTiles.base?.labels, reducedMotion = noMotion)
             // Over the base map's roads and areas, under its labels, the route and every pin.
             photoTiles?.let { StreetPhotoCoverage(it, labels = poiTiles.base?.labels) }
@@ -605,7 +614,7 @@ fun MapRoute(
             val pubkyPois = remember(pubkyPlaces, poiTiles.base, poiTiles.found) { poiTiles.split(pubkyPlaces) }
             val poiBase = poiTiles.base
             // Under the highlights: a highlighted point is drawn in their place.
-            poiBase?.let { AddedBasePois(it, dark = dark) }
+            poiBase?.let { AddedBasePois(it, dark = dark, satellite = satelliteActive) }
             // Over the base map's points of interest, under the highlights; a Pubky place or a
             // bookmark keeps its own badge.
             if (poiBase != null && MapDetail.Outdoor in shownDetails) {
@@ -632,6 +641,7 @@ fun MapRoute(
                     pubkyPois,
                     poiTiles.icons,
                     dark = dark,
+                    satellite = satelliteActive,
                     onSelect = { place -> openTapped(place.toPlaceRef()) },
                 )
             }
@@ -656,7 +666,7 @@ fun MapRoute(
                 TrackWaypoints(
                     waypoints,
                     font = poiBase?.font,
-                    dark = dark,
+                    dark = dark || satelliteActive,
                     onSelect = { waypoint -> openTapped(waypointPlace(waypoint)) },
                 )
             }
@@ -711,6 +721,7 @@ fun MapRoute(
 
     TrackPubkyPois(poiTiles, mapState, pubkyPlaces, places?.styleIcons)
     DensePois(mapState)
+    SatelliteOverlay(mapState, active = satelliteActive)
 
     // A style that fails to load hands over to the next one in the list, and an automatic retry
     // runs once every style failed while the map is on screen and connected (rememberMapStyleRetry).

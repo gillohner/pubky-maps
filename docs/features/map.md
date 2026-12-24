@@ -220,8 +220,13 @@ sheet:
 
 1. **Offline mode** ([Offline maps](offline.md#offline-mode)).
 2. **Map type**: three little maps side by side, one picked. **Default** is the base map alone.
-   **Terrain** shades the hills over it. **Satellite** shows Sentinel-2 cloudless imagery of 2016.
-   Both draw under the base map's labels, so street and place names stay readable.
+   **Terrain** shades the hills over it under the base map's labels. **Satellite** shows Sentinel-2
+   cloudless imagery of 2016 with a hybrid overlay built from the style's layers: fills, buildings
+   and land cover are hidden so the imagery sits over them at full brightness, with thin light
+   see-through roads with a soft dark casing (motorways and main roads stronger, small streets from
+   zoom 15), borders, white labels with a dark halo for places, streets and water, POI icons and
+   names, and Pubky places, Bookmarks and route lines on top (the same in light and dark themes;
+   restored when switched off).
 3. **Map details**: one toggle per layer, four to a row on a phone (fewer at a large font).
    **Pubky places** and **Bookmarks** are on until you turn them off; **Street view**,
    **Transit** (railways, trams, subways and stations), **Cycling** (signed cycle routes),
@@ -540,6 +545,7 @@ Paths are under `shared/src/commonMain/kotlin/to/pubky/maps/`.
 - `map/MapTap.kt`: which place a tap opens.
 - `map/MapLayers.kt`, `map/StyleFallback.kt`, `map/MapRetry.kt`: layers panel, style list fallback,
   the list tried again by itself.
+- `map/SatelliteOverlay.kt`: the Satellite hybrid overlay built from the loaded style's layers.
 - `place/BitcoinPlaces.kt`, `map/BitcoinPins.kt`: the Bitcoin layer's list on the phone and its badges.
 - `place/WheelchairPlaces.kt`, `map/WheelchairPins.kt`: the wheelchair access layer's cells from Overpass online, its offline reads from regions and areas, and its badges.
 - `place/OverpassCells.kt`, `place/VeganPlaces.kt`, `map/VeganPins.kt`: shared Overpass cell grid and the vegan layer.
