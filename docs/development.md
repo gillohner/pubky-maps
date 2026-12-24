@@ -77,10 +77,10 @@ the median time to the first frame and to the map drawn, the fastest and slowest
 profile saves and how many of the ten starts were read from their traces
 (`scripts/ci/startup_benchmark.py`); the results are the `startup-benchmark` artifact, each job's
 `logcat.txt` in its reports artifact (`generate-reports` on failure, `measure-reports` always), and
-any failure or Pubky Maps ANR prints the app's last log lines into the job log. Before starting
-either run, `scripts/ci/benchmark-run.sh` waits up to 120 s for `tiles.openfreemap.org` and
-`tiles.versatiles.org` to keep resolving on the phone for 10 s, and fails naming the missing network
-and the Wi-Fi state when they do not (`scripts/ci/benchmark-run-check.py`). The job fails when Macrobenchmark left a start out (its trace
+any failure or Pubky Maps ANR prints the app's last log lines into the job log. Before starting either run, `scripts/ci/benchmark-run.sh` waits up to 120 s (via
+`scripts/ci/tile_hosts_wait.py`) for `tiles.openfreemap.org` and `tiles.versatiles.org` to keep
+resolving on the phone for 10 s, and fails naming the missing network and the Wi-Fi state when
+they do not (`scripts/ci/benchmark-run-check.py`). The job fails when Macrobenchmark left a start out (its trace
 holds no fully drawn), after writing the summary. Each start is traced in `StartupTraceConfig.kt`:
 Macrobenchmark's own config without its `track_event` source, which app processes serve.
 The emulator draws with a software GPU and the tiles come over the network, so these are slower than
@@ -157,9 +157,10 @@ The rules for screenshots are in [AGENTS.md](../AGENTS.md#screenshot-rule).
 
 ## Emulator tests in CI
 
-The `emulator-smoke` job of `.github/workflows/android.yml` runs, in order: the smoke test, the
-sign-in probe, the links, search, place, Pubky places and offline tests. Separate jobs run the
-Synonym-blocked test, the region-pack test and the update probe.
+The `emulator-smoke` job of `.github/workflows/android.yml` runs, in order
+(`scripts/ci/emulator-suite.sh`): the smoke test, the sign-in probe, the links, search, place,
+Pubky places and offline tests. Separate jobs run the Synonym-blocked test, the region-pack test
+and the update probe.
 
 Before its first emulator step, each job that starts the emulator (also `release.yml`'s check of the
 published APK) installs the packages the emulator action would download (the emulator, the system
@@ -209,6 +210,14 @@ check them against a fake adb).
 
 ### Smoke test (`scripts/ci/emulator-smoke.sh`)
 
+- Before installing or starting the app, `scripts/ci/emulator-smoke.sh` waits up to 120 s (via
+  `scripts/ci/tile_hosts_wait.py`) until `tiles.openfreemap.org` and `tiles.versatiles.org` keep
+  resolving on the phone for 10 s. When they do not, with `--boot-again-without-network` (passed
+  through `scripts/ci/emulator-suite.sh` in `android.yml`'s `emulator-smoke` job) it saves
+  `logcat.txt`, warns with the Wi-Fi state, writes `network=missing` to `$GITHUB_OUTPUT`, and ends
+  without starting the app; `emulator-suite.sh` then ends 0 before the rest of the suite so the
+  workflow runs the suite once more on a new boot (which runs without the flag and fails naming the
+  missing network if DNS still fails; checked by `scripts/ci/emulator-smoke-check.py`).
 - The map draws, Settings opens, back returns.
 - After a map link moved the map to Zürich, the next start opens it there.
 - A theme switch during a pan (the finger still down, so the map reports its camera moving) and Back
@@ -572,7 +581,7 @@ path in `FrameTimingBenchmark` in the same pull request. `scripts/ci/frame-timin
 | `advisories.yml` | Changes to the crate graph or `deny.toml`, and every Monday on main | `cargo deny` advisories, and one Pubky SDK in the app |
 | `gradle-advisories.yml` | Dependency changes, and every Monday on main | OSV advisories of shipped Maven libraries |
 | `release.yml` | Every push to `main`, `v*` tags, manual runs | Edge, stable and dev releases |
-| `baseline-profile.yml` | Manual runs, and pushes that change `baselineprofile/`, the workflow, `libs.versions.toml`, `anr-lib.sh`, `app_log.py`, `benchmark-run.sh` or `startup_benchmark.py` | Generates the Baseline Profile and measures cold starts on the API 35 emulator |
+| `baseline-profile.yml` | Manual runs, and pushes that change `baselineprofile/`, the workflow, `libs.versions.toml`, `anr-lib.sh`, `app_log.py`, `benchmark-run.sh`, `startup_benchmark.py` or `tile_hosts_wait.py` | Generates the Baseline Profile and measures cold starts on the API 35 emulator |
 
 On a branch, every job of `android.yml` tests the branch merged with main as the run's `changes` job
 found it (`scripts/ci/merge-main.py`; the "merge main" notice names that commit). A branch that

@@ -7,14 +7,39 @@
 # or press Back right after one and check that the panned view is stored. Before that, turn the
 # street-level photo layer on over Paris and off again. Fails on a crash or when the app is not in front.
 # Screenshots, the UI dumps, the start times and the log go to <out dir>.
-# Usage: emulator-smoke.sh <apk> <out dir>
+# Usage: emulator-smoke.sh <apk> <out dir> [--boot-again-without-network]
 set -euo pipefail
+
+if [ "$#" -lt 2 ] || [ "$#" -gt 3 ] || { [ "$#" -eq 3 ] && [ "$3" != "--boot-again-without-network" ]; }; then
+    echo "Usage: $0 <apk> <out dir> [--boot-again-without-network]" >&2
+    exit 2
+fi
 
 apk=$1
 out=$2
+boot_again=${3:-}
 pkg=to.pubky.maps
 here=$(cd "$(dirname "$0")" && pwd)
 mkdir -p "$out"
+
+# Wait until the default map tile hosts resolve on the phone and keep resolving before starting
+# the app (a boot with no DNS otherwise draws no map and fails with "Retry notice shown"). With
+# --boot-again-without-network and $GITHUB_OUTPUT set, a boot without network writes
+# network=missing, saves logcat.txt, and ends 0 so the workflow runs the suite on a new boot.
+wait_args=(--env-prefix SMOKE_DNS --boot-again-note "the smoke test runs once more on a new boot")
+if [ -n "$boot_again" ]; then
+    wait_args+=("$boot_again")
+fi
+wait_status=0
+python3 -I "$here/tile_hosts_wait.py" "${wait_args[@]}" || wait_status=$?
+if [ "$wait_status" = 3 ]; then
+    adb logcat -d > "$out/logcat.txt" 2> /dev/null || true
+    exit 0
+elif [ "$wait_status" != 0 ]; then
+    adb logcat -d > "$out/logcat.txt" 2> /dev/null || true
+    exit "$wait_status"
+fi
+
 # The theme-switch step below leaves the emulator in the light theme the next tests expect.
 trap 'adb shell cmd uimode night no > /dev/null 2>&1 || true' EXIT
 

@@ -23,6 +23,7 @@ on:
       - "scripts/ci/app_log.py"
       - "scripts/ci/benchmark-run.sh"
       - "scripts/ci/startup_benchmark.py"
+      - "scripts/ci/tile_hosts_wait.py"
 concurrency:
   group: baseline-profile-${{ github.ref }}
   cancel-in-progress: true

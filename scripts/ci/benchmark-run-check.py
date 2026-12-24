@@ -374,7 +374,8 @@ for kt_path in (START_STEPS, STARTUP_BENCHMARK):
 bp = BASELINE_PROFILE.read_text()
 paths_match = re.search(r"(?ms)^  push:\n    branches:.*\n    paths:\n((?:      - .*\n)+)", bp)
 paths_block = paths_match.group(1) if paths_match else ""
-for watched in ("scripts/ci/anr-lib.sh", "scripts/ci/app_log.py", "scripts/ci/benchmark-run.sh"):
+for watched in ("scripts/ci/anr-lib.sh", "scripts/ci/app_log.py", "scripts/ci/benchmark-run.sh",
+                "scripts/ci/tile_hosts_wait.py"):
     expect(watched in paths_block, f"baseline-profile.yml on.push.paths missing {watched}")
 expect(re.search(r"(?m)^\s*script:\s+bash scripts/ci/benchmark-run\.sh /tmp/baseline-profile\b.*\$\{\{\s*matrix\.run\s*\}\}\s*$", bp),
        "baseline-profile.yml does not run matrix.run through scripts/ci/benchmark-run.sh")

@@ -157,6 +157,7 @@ jobs:
           python3 -I scripts/ci/rust-licences-check.py
           python3 -I scripts/ci/frame-timing-check.py
           python3 -I scripts/ci/benchmark-run-check.py
+          python3 -I scripts/ci/emulator-smoke-check.py
           python3 -I scripts/ci/ktlint-cache-self-check.py
       # The screenshot run's reference check and the pruning of Roborazzi's copy hang on Roborazzi's
       # task names (androidApp/build.gradle.kts); a rename would turn them off without failing, so the
@@ -249,6 +250,7 @@ jobs:
           disable-animations: false
           script: echo "AVD snapshot created"
       - name: smoke test
+        id: smoke
         uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
         with:
           api-level: ${{ env.API_LEVEL }}
@@ -259,14 +261,23 @@ jobs:
           ram-size: 4096M
           emulator-options: -no-snapshot-save ${{ env.EMULATOR_OPTIONS }}
           disable-animations: true
-          script: |
-            bash scripts/ci/emulator-smoke.sh apk/androidApp-direct-debug.apk /tmp/smoke/smoke
-            python3 -I scripts/ci/sign-in-probe.py apk/androidApp-direct-debug.apk /tmp/smoke/sign-in
-            bash scripts/ci/emulator-links.sh /tmp/smoke/links
-            bash scripts/ci/emulator-search.sh apk/androidApp-direct-debug.apk /tmp/smoke/search
-            bash scripts/ci/emulator-place.sh apk/androidApp-direct-debug.apk /tmp/smoke/place
-            bash scripts/ci/emulator-pubky-pois.sh apk/androidApp-direct-debug.apk /tmp/smoke/pubky-pois
-            bash scripts/ci/emulator-offline.sh apk/androidApp-direct-debug.apk /tmp/smoke/offline
+          script: bash scripts/ci/emulator-suite.sh apk/androidApp-direct-debug.apk /tmp/smoke/smoke --boot-again-without-network
+      # A boot whose phone got no network proves nothing (run 51241917304 attempt 2): emulator-smoke.sh
+      # ends with the output network=missing and emulator-suite.sh stops before the rest of the
+      # suite so it runs once more on a new boot, which must pass.
+      - name: smoke test, on a new boot
+        if: ${{ !cancelled() && steps.smoke.outputs.network == 'missing' }}
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
+        with:
+          api-level: ${{ env.API_LEVEL }}
+          target: ${{ env.TARGET }}
+          arch: x86_64
+          profile: ${{ env.PROFILE }}
+          force-avd-creation: false
+          ram-size: 4096M
+          emulator-options: -no-snapshot-save ${{ env.EMULATOR_OPTIONS }}
+          disable-animations: true
+          script: bash scripts/ci/emulator-suite.sh apk/androidApp-direct-debug.apk /tmp/smoke/smoke-new-boot
       - if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
