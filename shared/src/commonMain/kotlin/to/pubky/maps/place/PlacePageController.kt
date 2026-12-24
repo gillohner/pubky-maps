@@ -349,15 +349,16 @@ class PlacePageController(
                 is SourceAnswer.Answered -> it.copy(card = answer.value, loading = it.loading - PlacePart.Card)
 
                 SourceAnswer.Unreachable -> it.copy(loading = it.loading - PlacePart.Card, failed = it.failed + PlacePart.Card)
-            }.copy(keptDetails = kept ?: it.keptDetails)
+            }.copy(keptDetails = if (card.osmDetails() != null) null else kept ?: it.keptDetails)
         }
         val keptFacts = (keptEarly ?: kept)?.facts
+        val checkedKept = keptFirst || card.osmDetails() == null
         coroutineScope {
             // Its tags and posts need no card: a link nobody referenced has none, and the place's own links are asked.
             if (resolveLink != null) {
                 launch { loadResolved(place, resolveLink, keptFacts) }
             } else {
-                launch { loadGuides(place, card, keptFacts, clearIfEmpty = answer is SourceAnswer.Answered) }
+                launch { loadGuides(place, card, keptFacts, checkedKept, clearIfEmpty = answer is SourceAnswer.Answered) }
             }
             launch { loadSocial(place, card, viewer) }
         }
@@ -377,22 +378,43 @@ class PlacePageController(
         val resolved = data.resolve(link)
         val card = (resolved as? SourceAnswer.Answered)?.value
         update(place) { it.copy(card = card, loading = it.loading - PlacePart.Card) }
-        loadGuides(place, card, keptFacts, clearIfEmpty = resolved is SourceAnswer.Answered)
+        loadGuides(place, card, keptFacts, checkedKept = true, clearIfEmpty = resolved is SourceAnswer.Answered)
     }
 
     private suspend fun loadGuides(
         place: PlaceRef,
         card: PlaceCardInfo?,
         keptFacts: Map<String, String>?,
+        checkedKept: Boolean,
         clearIfEmpty: Boolean,
     ) = coroutineScope {
         val lang = language()
-        val wikiJob = launch { loadWikipedia(place, card, keptFacts, lang, clearIfEmpty) }
-        if (wikivoyageTargets(card, keptFacts, lang).isEmpty()) {
+        // When the card brought its own OSM Details, keptDetailsOf was skipped above so the card's
+        // Details win as a whole; still read kept Wikimedia tags for About / Travel guide if needed.
+        val facts = if (checkedKept) keptFacts else keptFacts ?: keptGuideFacts(place, card, lang)
+        val wikiJob = launch { loadWikipedia(place, card, facts, lang, clearIfEmpty) }
+        if (wikivoyageTargets(card, facts, lang).isEmpty()) {
             // No Wikidata or Wikivoyage link yet: Wikipedia's pageprops may bring a Wikidata id.
             wikiJob.join()
         }
-        loadWikivoyage(place, card, keptFacts, lang, clearIfEmpty)
+        loadWikivoyage(place, card, facts, lang, clearIfEmpty)
+    }
+
+    private suspend fun keptGuideFacts(
+        place: PlaceRef,
+        card: PlaceCardInfo?,
+        lang: String,
+    ): Map<String, String>? {
+        if (wikipedia == null && wikivoyage == null) return null
+        val preferred = normalizePhoneLanguage(lang)
+        val hasPreferredWiki =
+            wikipedia == null ||
+                wikipediaTargets(card, null, lang).any { it is WikipediaTarget.Article && it.lang == preferred }
+        val hasPreferredVoyage =
+            wikivoyage == null ||
+                wikivoyageTargets(card, null, lang).any { it is WikipediaTarget.Article && it.lang == preferred }
+        if (hasPreferredWiki && hasPreferredVoyage) return null
+        return keptDetailsOf(place)?.facts
     }
 
     /**

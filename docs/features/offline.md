@@ -401,6 +401,9 @@ Once an area is listed, the app asks the Overpass list for the details of its na
 How the query works:
 
 - It covers the area's whole zoom-14 tiles, which is what its map and place index hold.
+- It keeps the place-details tags together with `wikipedia`, `wikidata` and `wikivoyage` tags so
+  **About** and **Travel guide** work for places without a Pinakes card (fetched online when the
+  page opens).
 - It is one query that answers only those tags as CSV (a few MB for the largest area one download
   may take) and ends with an end line.
 - An answer a server cut off goes to the next server, and so does an empty one. A server may hold

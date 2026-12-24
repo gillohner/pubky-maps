@@ -122,12 +122,13 @@ With Android's animations removed the sheet stands at each stop on the frame aft
    16:9 card frame; multiple photos sit in a horizontal strip).
 6. **About** introduction and **Travel guide**, with their credits:
    - Where the place has an explicit Wikipedia or Wikidata link (from the Pinakes card's "Also on",
-     its card's OpenStreetMap `wikipedia` or `wikidata` tag, or kept OpenStreetMap details once
-     stored), **About** fetches the full introduction from Wikipedia's `w/api.php` extracts API in
+     its card's OpenStreetMap `wikipedia` or `wikidata` tag, or kept OpenStreetMap details),
+     **About** fetches the full introduction from Wikipedia's `w/api.php` extracts API in
      the phone's language (else English), collapsed to four lines with **More** to expand in place,
      **Read on Wikipedia**, and the credit **Wikipedia, CC BY-SA 4.0**. Disambiguation pages and
      missing articles leave no section, and the app never guesses an article from the place's name.
-     (Downloaded regions and custom offline areas do not store `wikipedia` or `wikidata` tags yet.)
+     (Custom offline areas store OpenStreetMap `wikipedia`, `wikidata` and `wikivoyage` tags with
+     their kept place details; downloaded regions do not store them yet.)
    - Pinakes' own summary shows immediately while Wikipedia loads (and stays when Wikipedia cannot
      be reached, with its own credit).
    - For towns, districts, sights, airports and unclassified places (or any place with an explicit

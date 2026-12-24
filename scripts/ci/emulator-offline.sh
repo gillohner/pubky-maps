@@ -183,6 +183,8 @@ details = [line for line in lines if line["path"] == "/overpass"]
 assert len(details) == 1, f"{len(details)} Overpass queries for the area's place details, not 1"
 assert details[0]["ua"].startswith("PubkyMaps/"), f"Overpass asked as {details[0]['ua']}"
 assert "[bbox:" in details[0]["query"] and "make end;out;" in details[0]["query"], details[0]["query"]
+for key in ('"wikipedia"', '"wikidata"', '"wikivoyage"'):
+    assert key in details[0]["query"], details[0]["query"]
 print(f"one Overpass query for the place details: {details[0]['query'][:80]}...")
 PY
 cp "$log" "$out/download.jsonl"

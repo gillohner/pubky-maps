@@ -369,7 +369,7 @@ internal fun offlineNoteText(
     savedDate: String?,
 ): String {
     val shown = shownPubkyLabel(page)
-    val hasSavedDetails = page.card != null || page.keptDetails != null || page.wikipedia != null || page.wikivoyage != null
+    val hasSavedDetails = page.card != null || page.osm != null || page.wikipedia != null || page.wikivoyage != null
     return when {
         page.followedFallback && shown != null && PlacePart.Card in page.failed -> {
             if (savedDate != null) {

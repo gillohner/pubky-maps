@@ -326,4 +326,28 @@ class OfflineDetailsDatabaseTest {
         assertEquals(Vegan.Limited, found[node(1)]?.vegan)
         assertEquals("roots", found[node(1)]?.name)
     }
+
+    @Test
+    fun keepsWikipediaWikidataAndWikivoyageTagsFromOverpassDetails() {
+        val driver = driver()
+        OfflinePlacesDatabase.Schema.create(driver)
+        val store = SqlOfflineDetails(driver)
+        store.replace(
+            "zh",
+            1_000,
+            listOf(
+                ElementDetails(
+                    OsmId(OsmType.Relation, 3768127),
+                    mapOf("wikipedia" to "de:Kunsthaus Zürich", "wikidata" to "Q685038", "wikivoyage" to "de:Zürich"),
+                ),
+            ),
+        )
+        assertEquals(
+            KeptDetails(
+                mapOf("wikipedia" to "de:Kunsthaus Zürich", "wikidata" to "Q685038", "wikivoyage" to "de:Zürich"),
+                1_000,
+            ),
+            store.detailsOf(OsmId(OsmType.Relation, 3768127)),
+        )
+    }
 }

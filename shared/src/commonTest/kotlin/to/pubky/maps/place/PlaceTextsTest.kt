@@ -664,6 +664,13 @@ class PlaceTextsTest {
             ),
         )
         assertEquals(
+            "Some of this is from 25 Nov, 09:12.",
+            offlineNoteText(
+                followedBothDown.copy(keptDetails = KeptDetails(mapOf("wikipedia" to "de:Foo"), fetchedAt = 5_000)),
+                savedDate = "25 Nov, 09:12",
+            ),
+        )
+        assertEquals(
             "Tags and posts could not load.",
             offlineNoteText(
                 PlacePageState(place = ref, loading = emptySet(), failed = setOf(PlacePart.Social, PlacePart.Posts)),

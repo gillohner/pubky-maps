@@ -22,6 +22,9 @@ import to.pubky.maps.links.OsmId
 import to.pubky.maps.links.OsmType
 import to.pubky.maps.place.KeptDetails
 import to.pubky.maps.place.OsmDetails
+import to.pubky.maps.place.WikipediaTarget
+import to.pubky.maps.place.wikipediaTargets
+import to.pubky.maps.place.wikivoyageTargets
 import to.pubky.maps.schedulerClock
 import to.pubky.maps.search.Fixtures
 import to.pubky.maps.search.SourceAnswer
@@ -47,13 +50,14 @@ class OverpassDetailsTest {
 
     @Test
     fun theQueryAsksForTheNamedElementsWithADetailAsCsvOfThoseTagsEndingWithTheEndLine() {
-        val keys = OsmDetails.KEYS.joinToString("|")
-        val columns = OsmDetails.KEYS.joinToString(",") { "\"$it\"" }
+        val keys = OVERPASS_DETAIL_KEYS.joinToString("|")
+        val columns = OVERPASS_DETAIL_KEYS.joinToString(",") { "\"$it\"" }
         assertEquals(
             "[out:csv(::type,::id,$columns;false)][timeout:180][bbox:47.360000,8.510000,47.390000,8.560000];" +
                 "nwr[name][~\"^($keys)$\"~\".\"];out qt;make end;out;",
             overpassDetailsQuery(zurich),
         )
+        assertTrue(listOf("wikipedia", "wikidata", "wikivoyage").all { it in OVERPASS_DETAIL_KEYS })
         // Coordinates never in exponent notation, which Overpass does not read.
         assertTrue("[bbox:-0.000100,0.000010,0.500000,-120.000000]" in overpassDetailsQuery(AreaBounds(0.00001, -0.0001, -120.0, 0.5)))
     }
@@ -67,6 +71,8 @@ class OverpassDetailsTest {
                 "opening_hours" to "Tu-Su 10:00-18:00; Th 10:00-20:00; PH 10:00-18:00",
                 "website" to "https://www.kunsthaus.ch/",
                 "wheelchair" to "yes",
+                "wikipedia" to "de:Kunsthaus Zürich",
+                "wikidata" to "Q685038",
             ),
             details.getValue(OsmId(OsmType.Relation, 3768127)).facts,
         )
@@ -96,13 +102,13 @@ class OverpassDetailsTest {
         assertNull(parseOverpassDetails(whole.substringBefore("end\t")))
         // Cut inside a quoted value: the rest would read as one long cell.
         assertNull(parseOverpassDetails(whole.substringBefore("I can't see")))
-        assertNull(parseOverpassDetails(whole + "node\t1\tMo-Fr 08:00-12:00" + "\t".repeat(OsmDetails.KEYS.size - 1) + "\n"))
-        assertEquals(emptyList(), parseOverpassDetails("end\t1" + "\t".repeat(OsmDetails.KEYS.size) + "\n"), "an area with no details")
+        assertNull(parseOverpassDetails(whole + "node\t1\tMo-Fr 08:00-12:00" + "\t".repeat(OVERPASS_DETAIL_KEYS.size - 1) + "\n"))
+        assertEquals(emptyList(), parseOverpassDetails("end\t1" + "\t".repeat(OVERPASS_DETAIL_KEYS.size) + "\n"), "an area with no details")
     }
 
     @Test
     fun aRecordWithAnotherNumberOfCellsOrAnUnknownTypeIsLeftOut() {
-        val empty = "\t".repeat(OsmDetails.KEYS.size - 1)
+        val empty = "\t".repeat(OVERPASS_DETAIL_KEYS.size - 1)
         val text =
             "node\t1\t24/7$empty\n" +
                 "node\t2\t24/7\n" +
@@ -125,6 +131,36 @@ class OverpassDetailsTest {
         for (key in OsmDetails.KEYS) {
             assertNotNull(OsmDetails.from(mapOf(key to (values[key] ?: "yes"))), key)
         }
+        assertEquals(
+            listOf(WikipediaTarget.Article("de", "Kunsthaus_Zürich", checkLangLinks = true)),
+            wikipediaTargets(card = null, facts = mapOf("wikipedia" to "de:Kunsthaus Zürich"), language = "de"),
+        )
+        assertEquals(
+            listOf(WikipediaTarget.Wikidata("Q685038")),
+            wikipediaTargets(card = null, facts = mapOf("wikidata" to "Q685038"), language = "de"),
+        )
+        assertEquals(
+            listOf(WikipediaTarget.Article("de", "Zürich", checkLangLinks = true)),
+            wikivoyageTargets(card = null, facts = mapOf("wikivoyage" to "de:Zürich"), language = "de"),
+        )
+    }
+
+    @Test
+    fun anElementWithOnlyWikiTagsIsParsedWithoutEmptyOsmDetails() {
+        val prefix = "node\t99" + "\t".repeat(OsmDetails.KEYS.size)
+        val suffix = "\t".repeat(OVERPASS_DETAIL_KEYS.size)
+        val text = "$prefix\tde:Frauenkirche\tQ123\tde:Dresden\nend\t1$suffix\n"
+        val parsed = assertNotNull(parseOverpassDetails(text))
+        assertEquals(
+            listOf(
+                ElementDetails(
+                    OsmId(OsmType.Node, 99),
+                    mapOf("wikipedia" to "de:Frauenkirche", "wikidata" to "Q123", "wikivoyage" to "de:Dresden"),
+                ),
+            ),
+            parsed,
+        )
+        assertNull(OsmDetails.from(parsed.single().facts), "Wikimedia tags alone produce no empty Details section")
     }
 
     @Test
@@ -171,7 +207,7 @@ class OverpassDetailsTest {
     fun anEmptyAnswerGoesToTheNextServerAndCountsOnlyWhenEveryServerGaveIt() =
         runTest {
             val asked = mutableListOf<String>()
-            val endLine = "end\t1" + "\t".repeat(OsmDetails.KEYS.size) + "\n"
+            val endLine = "end\t1" + "\t".repeat(OVERPASS_DETAIL_KEYS.size) + "\n"
             val engine =
                 MockEngine { request ->
                     asked += request.url.host
