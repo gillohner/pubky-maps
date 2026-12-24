@@ -1,59 +1,128 @@
 package to.pubky.maps.offline
 
+import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import to.pubky.maps.config.AerialBorderColor
+import java.io.ByteArrayOutputStream
 import kotlin.math.abs
 
-private const val MAX_BLANK_AERIAL_TILE_BYTES = 4096
-private const val SAMPLE_AXIS_STEPS = 32
-private const val WHITE_CHANNEL_MIN = 252
+private const val WHITE_CHANNEL_MIN = 250
 private const val PNOA_VOID_R = 0x20
 private const val PNOA_VOID_G = 0x1a
 private const val PNOA_VOID_B = 0x26
-private const val VOID_TOLERANCE = 4
+private const val VOID_TOLERANCE = 6
+private const val MIN_CLEARED_BORDER_PIXELS = 16
 
 /**
- * Returns true when [bytes] is a tiny solid blank border tile (solid white from WMTS services
- * such as IGN France, basemap.at or PDOK, or solid `#201A26` from PNOA Spain outside coverage)
- * so MapLibre treats it as empty instead of painting an opaque box over Sentinel-2.
+ * Strips solid edge-connected border pixels ([AerialBorderColor.White] for IGN/swisstopo/basemap.at/PDOK,
+ * [AerialBorderColor.PnoaVoid] `#201A26` for PNOA Spain) to transparent alpha in a PNG so layers underneath
+ * (swisstopo or Sentinel-2) show through without holes, while leaving interior white snow or roofs untouched.
+ * Whole-tile blanks return [AerialTileFilter.Empty]; normal photo tiles return [AerialTileFilter.Keep]
+ * after a quick edge-only check without re-encoding.
  */
-actual fun isBlankAerialTile(bytes: ByteArray): Boolean {
-    if (bytes.isEmpty() || bytes.size > MAX_BLANK_AERIAL_TILE_BYTES) return false
-    val bitmap = runCatching { BitmapFactory.decodeByteArray(bytes, 0, bytes.size) }.getOrNull() ?: return false
-    try {
-        val w = bitmap.width
-        val h = bitmap.height
-        if (w <= 0 || h <= 0) return false
-        val stepX = maxOf(1, w / SAMPLE_AXIS_STEPS)
-        val stepY = maxOf(1, h / SAMPLE_AXIS_STEPS)
-        var allWhite = true
-        var allPnoaVoid = true
-        var y = 0
-        while (y < h && (allWhite || allPnoaVoid)) {
-            var x = 0
-            while (x < w && (allWhite || allPnoaVoid)) {
-                val px = bitmap.getPixel(x, y)
-                val r = (px ushr 16) and 0xff
-                val g = (px ushr 8) and 0xff
-                val b = px and 0xff
-                if (allWhite && (r < WHITE_CHANNEL_MIN || g < WHITE_CHANNEL_MIN || b < WHITE_CHANNEL_MIN)) {
-                    allWhite = false
-                }
-                if (
-                    allPnoaVoid &&
-                    (
-                        abs(
-                            r - PNOA_VOID_R,
-                        ) > VOID_TOLERANCE || abs(g - PNOA_VOID_G) > VOID_TOLERANCE || abs(b - PNOA_VOID_B) > VOID_TOLERANCE
-                    )
-                ) {
-                    allPnoaVoid = false
-                }
-                x += stepX
-            }
-            y += stepY
-        }
-        return allWhite || allPnoaVoid
-    } finally {
+actual fun filterAerialTileBorder(
+    bytes: ByteArray,
+    borderColor: AerialBorderColor,
+): AerialTileFilter {
+    if (bytes.isEmpty()) return AerialTileFilter.Keep
+    val bitmap = runCatching { BitmapFactory.decodeByteArray(bytes, 0, bytes.size) }.getOrNull() ?: return AerialTileFilter.Keep
+    val w = bitmap.width
+    val h = bitmap.height
+    if (w <= 0 || h <= 0) {
         bitmap.recycle()
+        return AerialTileFilter.Keep
+    }
+    val hasBorderEdge = hasAnyEdgeBorderPixel(bitmap, w, h, borderColor)
+    if (!hasBorderEdge) {
+        bitmap.recycle()
+        return AerialTileFilter.Keep
+    }
+    val total = w * h
+    val pixels = IntArray(total)
+    bitmap.getPixels(pixels, 0, w, 0, 0, w, h)
+    bitmap.recycle()
+
+    val visited = BooleanArray(total)
+    val queue = IntArray(total)
+    var head = 0
+    var tail = 0
+
+    fun enqueue(idx: Int) {
+        if (!visited[idx] && isBorderPixel(pixels[idx], borderColor)) {
+            visited[idx] = true
+            queue[tail++] = idx
+        }
+    }
+
+    for (x in 0 until w) {
+        enqueue(x)
+        if (h > 1) enqueue((h - 1) * w + x)
+    }
+    for (y in 1 until h - 1) {
+        enqueue(y * w)
+        if (w > 1) enqueue(y * w + (w - 1))
+    }
+
+    while (head < tail) {
+        val idx = queue[head++]
+        pixels[idx] = 0
+        val x = idx % w
+        val y = idx / w
+        if (x > 0) enqueue(idx - 1)
+        if (x + 1 < w) enqueue(idx + 1)
+        if (y > 0) enqueue(idx - w)
+        if (y + 1 < h) enqueue(idx + w)
+    }
+
+    if (tail == total) return AerialTileFilter.Empty
+    if (tail < MIN_CLEARED_BORDER_PIXELS) return AerialTileFilter.Keep
+
+    val transparent = Bitmap.createBitmap(pixels, w, h, Bitmap.Config.ARGB_8888)
+    val out = ByteArrayOutputStream(bytes.size.coerceAtLeast(4096))
+    return try {
+        if (!transparent.compress(Bitmap.CompressFormat.PNG, 100, out)) {
+            AerialTileFilter.Keep
+        } else {
+            AerialTileFilter.TransparentPng(out.toByteArray())
+        }
+    } finally {
+        transparent.recycle()
+    }
+}
+
+private fun hasAnyEdgeBorderPixel(
+    bitmap: Bitmap,
+    w: Int,
+    h: Int,
+    borderColor: AerialBorderColor,
+): Boolean {
+    for (x in 0 until w) {
+        if (isBorderPixel(bitmap.getPixel(x, 0), borderColor)) return true
+        if (h > 1 && isBorderPixel(bitmap.getPixel(x, h - 1), borderColor)) return true
+    }
+    for (y in 1 until h - 1) {
+        if (isBorderPixel(bitmap.getPixel(0, y), borderColor)) return true
+        if (w > 1 && isBorderPixel(bitmap.getPixel(w - 1, y), borderColor)) return true
+    }
+    return false
+}
+
+private fun isBorderPixel(
+    px: Int,
+    borderColor: AerialBorderColor,
+): Boolean {
+    val r = (px ushr 16) and 0xff
+    val g = (px ushr 8) and 0xff
+    val b = px and 0xff
+    return when (borderColor) {
+        AerialBorderColor.White -> {
+            r >= WHITE_CHANNEL_MIN && g >= WHITE_CHANNEL_MIN && b >= WHITE_CHANNEL_MIN
+        }
+
+        AerialBorderColor.PnoaVoid -> {
+            abs(r - PNOA_VOID_R) <= VOID_TOLERANCE &&
+                abs(g - PNOA_VOID_G) <= VOID_TOLERANCE &&
+                abs(b - PNOA_VOID_B) <= VOID_TOLERANCE
+        }
     }
 }

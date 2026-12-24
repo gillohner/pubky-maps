@@ -47,6 +47,12 @@ internal const val SENTINEL_MAX_ZOOM = 15
 /** Max zoom used for a user-added Satellite server without built-in bounds. */
 internal const val CUSTOM_SATELLITE_MAX_ZOOM = 19
 
+/** Solid border colour returned outside coverage by a regional aerial WMTS server. */
+enum class AerialBorderColor {
+    White,
+    PnoaVoid,
+}
+
 /** Zoom range and coverage boxes of every built-in [Service.Satellite] source, keyed by template URL. */
 private val BuiltInSatelliteSpecs: Map<String, AerialSourceSpec> =
     mapOf(
@@ -60,38 +66,63 @@ private val BuiltInSatelliteSpecs: Map<String, AerialSourceSpec> =
             AerialSourceSpec(
                 minZoom = NATIONAL_AERIAL_MIN_ZOOM,
                 maxZoom = 19,
-                // Metropolitan France split around Switzerland (5.95..10.50, 45.81..47.81) plus Corsica,
-                // so Geneva, Lausanne, Bern and Basel stay outside IGN France's boxes.
+                // Metropolitan France + Corsica stepped along Belgium/Channel/Pyrenees/Alps/Swiss
+                // borders (including Mulhouse, Annecy and Chamonix; excluding Brighton, Brussels,
+                // Luxembourg, Turin, Aosta, Andorra, Pamplona and Irun).
                 boxes =
                     listOf(
-                        GeoBox(west = -5.2, south = 42.3, east = 5.95, north = 51.15),
-                        GeoBox(west = 5.95, south = 47.82, east = 8.25, north = 49.15),
-                        GeoBox(west = 5.95, south = 43.65, east = 7.70, north = 45.80),
-                        GeoBox(west = 8.50, south = 41.30, east = 9.60, north = 43.10),
+                        GeoBox(west = -5.20, south = 43.36, east = -1.78, north = 50.12),
+                        GeoBox(west = -1.78, south = 42.85, east = 0.50, north = 50.12),
+                        GeoBox(west = 0.50, south = 42.75, east = 1.40, north = 50.12),
+                        GeoBox(west = 1.40, south = 42.62, east = 1.78, north = 51.10),
+                        GeoBox(west = 1.78, south = 42.44, east = 3.70, north = 51.10),
+                        GeoBox(west = 3.70, south = 42.95, east = 5.95, north = 50.32),
+                        GeoBox(west = 5.95, south = 47.45, east = 8.24, north = 49.50),
+                        GeoBox(west = 5.95, south = 44.30, east = 7.12, north = 47.45),
+                        GeoBox(west = 5.95, south = 42.95, east = 7.65, north = 44.30),
+                        GeoBox(west = 8.50, south = 41.30, east = 9.60, north = 43.05),
                     ),
             ),
         ServerDefaults.BASEMAP_AT_URL to
             AerialSourceSpec(
                 minZoom = NATIONAL_AERIAL_MIN_ZOOM,
                 maxZoom = 19,
-                boxes = listOf(GeoBox(west = 9.45, south = 46.35, east = 17.20, north = 49.04)),
+                // West Austria (Vorarlberg/Tyrol, excluding Munich/Rosenheim/Bolzano) and Central/East Austria.
+                boxes =
+                    listOf(
+                        GeoBox(west = 9.52, south = 46.85, east = 12.75, north = 47.72),
+                        GeoBox(west = 12.15, south = 46.37, east = 17.16, north = 49.02),
+                    ),
             ),
         ServerDefaults.PDOK_NL_URL to
             AerialSourceSpec(
                 minZoom = NATIONAL_AERIAL_MIN_ZOOM,
                 maxZoom = 19,
-                boxes = listOf(GeoBox(west = 3.30, south = 50.73, east = 7.25, north = 53.60)),
+                // Main Netherlands + South Limburg (excluding Brussels, Antwerp and Ghent).
+                boxes =
+                    listOf(
+                        GeoBox(west = 3.35, south = 51.25, east = 7.23, north = 53.56),
+                        GeoBox(west = 5.55, south = 50.75, east = 6.12, north = 51.25),
+                    ),
             ),
         ServerDefaults.PNOA_SPAIN_URL to
             AerialSourceSpec(
                 minZoom = NATIONAL_AERIAL_MIN_ZOOM,
                 maxZoom = 19,
-                // Central/eastern Spain + Balearics + Ceuta/Melilla, Galicia, and Canary Islands,
-                // excluding Portugal (Lisbon/Porto) and North Africa.
+                // Mainland Spain stepped along Portugal and the Pyrenees (excluding Braganca,
+                // Chaves, Lisbon, Porto, Portalegre, Elvas, Faro, Andorra and French border towns),
+                // plus Balearics, Ceuta/Melilla and Canary Islands.
                 boxes =
                     listOf(
-                        GeoBox(west = -7.10, south = 35.80, east = 4.40, north = 43.85),
-                        GeoBox(west = -9.35, south = 41.80, east = -6.70, north = 43.85),
+                        GeoBox(west = -9.35, south = 41.88, east = -6.55, north = 43.82),
+                        GeoBox(west = -6.55, south = 42.00, east = -1.75, north = 43.55),
+                        GeoBox(west = -6.55, south = 40.80, east = -1.75, north = 42.00),
+                        GeoBox(west = -6.85, south = 39.50, east = -1.75, north = 40.80),
+                        GeoBox(west = -7.05, south = 37.80, east = -1.75, north = 39.50),
+                        GeoBox(west = -7.45, south = 35.80, east = -1.75, north = 37.80),
+                        GeoBox(west = -1.75, south = 35.80, east = 4.40, north = 42.45),
+                        GeoBox(west = -1.75, south = 42.45, east = 1.35, north = 42.86),
+                        GeoBox(west = -3.00, south = 35.25, east = -2.90, north = 35.33),
                         GeoBox(west = -18.20, south = 27.60, east = -13.30, north = 29.50),
                     ),
             ),
@@ -99,10 +130,16 @@ private val BuiltInSatelliteSpecs: Map<String, AerialSourceSpec> =
             AerialSourceSpec(
                 minZoom = NATIONAL_AERIAL_MIN_ZOOM,
                 maxZoom = 16,
-                // CONUS, Alaska, Hawaii, Puerto Rico / USVI.
+                // CONUS stepped along the 49th parallel, Great Lakes and St. Lawrence (excluding
+                // Toronto, Ottawa, Montreal and Vancouver), plus Alaska, Hawaii and Puerto Rico / USVI.
                 boxes =
                     listOf(
-                        GeoBox(west = -125.0, south = 24.4, east = -66.8, north = 49.5),
+                        GeoBox(west = -125.0, south = 24.4, east = -95.2, north = 49.00),
+                        GeoBox(west = -95.2, south = 24.4, east = -89.5, north = 49.00),
+                        GeoBox(west = -89.5, south = 24.4, east = -82.4, north = 46.85),
+                        GeoBox(west = -82.4, south = 24.4, east = -76.2, north = 43.35),
+                        GeoBox(west = -76.2, south = 35.0, east = -70.5, north = 45.01),
+                        GeoBox(west = -70.5, south = 41.2, east = -66.9, north = 47.46),
                         GeoBox(west = -179.9, south = 51.0, east = -129.9, north = 71.5),
                         GeoBox(west = -160.6, south = 18.8, east = -154.7, north = 22.4),
                         GeoBox(west = -67.4, south = 17.6, east = -64.5, north = 18.6),
@@ -115,13 +152,12 @@ private val BuiltInSatelliteSpecs: Map<String, AerialSourceSpec> =
             ),
     )
 
-/** Hosts of regional JPEG aerial services that return solid blank border tiles instead of 404. */
-private val BlankAerialUrlPrefixes: List<String> =
+/** Hosts of regional JPEG aerial services that return solid white border tiles instead of 404. */
+private val WhiteBlankAerialUrlPrefixes: List<String> =
     listOf(
         "https://wmts.geo.admin.ch/1.0.0/ch.swisstopo.swissimage/",
         "https://mapsneu.wien.gv.at/basemap/bmaporthofoto30cm/",
         "https://service.pdok.nl/hwh/luchtfotorgb/",
-        "https://www.ign.es/wmts/pnoa-ma?",
     )
 
 /** The coverage and zoom range for [url]; custom global entries default to world-wide up to zoom [CUSTOM_SATELLITE_MAX_ZOOM]. */
@@ -134,16 +170,27 @@ fun isRegionalSatellite(entry: ServerEntry): Boolean = satelliteSpecOf(entry.url
 /** Whether [url] is the default global Sentinel-2 cloudless 2016 source. */
 fun isSentinel2Url(url: String): Boolean = url == ServerDefaults.SENTINEL2_URL
 
-/** Whether [url] belongs to a regional aerial WMTS whose border tiles may need blank-tile filtering. */
-fun isBlankAerialTileCandidate(url: String): Boolean =
-    BlankAerialUrlPrefixes.any { url.startsWith(it) } ||
-        (url.startsWith("https://data.geopf.fr/wmts?") && "ORTHOIMAGERY.ORTHOPHOTOS" in url)
+/** Returns the solid border colour to strip from edge-connected void areas on [url], or null if none. */
+fun aerialBorderColorOf(url: String): AerialBorderColor? =
+    when {
+        url.startsWith("https://www.ign.es/wmts/pnoa-ma?") -> AerialBorderColor.PnoaVoid
+
+        WhiteBlankAerialUrlPrefixes.any { url.startsWith(it) } ||
+            (url.startsWith("https://data.geopf.fr/wmts?") && "ORTHOIMAGERY.ORTHOPHOTOS" in url) -> AerialBorderColor.White
+
+        else -> null
+    }
+
+/** Whether [url] belongs to a regional aerial WMTS whose border tiles may need blank-border filtering. */
+fun isBlankAerialTileCandidate(url: String): Boolean = aerialBorderColorOf(url) != null
 
 /**
  * The Satellite raster layers to draw in MapLibre from bottom to top for the user's [servers] list
  * and the [winner] selected by `TileLayers`. Entries earlier in [servers] sit higher on the map
- * (swisstopo first), so higher-priority regional layers draw over lower-priority ones and over the
- * global base layer underneath.
+ * (IGN France and basemap.at sit above swisstopo so their blank border tiles let swisstopo through
+ * while sharp French/Austrian photos cover swisstopo's blurry out-of-country mosaic), so
+ * higher-priority regional layers draw over lower-priority ones and over the global base layer
+ * underneath.
  */
 fun satelliteLayersToDraw(
     servers: List<ServerEntry>,

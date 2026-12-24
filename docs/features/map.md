@@ -221,11 +221,17 @@ sheet:
 1. **Offline mode** ([Offline maps](offline.md#offline-mode)).
 2. **Map type**: three little maps side by side, one picked. **Default** is the base map alone.
    **Terrain** shades the hills over it under the base map's labels. **Satellite** draws national
-   aerial orthophotos where they exist (swisstopo SWISSIMAGE to zoom 20, IGN France, basemap.at,
-   PDOK Netherlands and PNOA Spain to zoom 19, USGS to zoom 16, each bounded to its coverage box
-   from zoom 12) over Sentinel-2 cloudless imagery of 2016 (zooms 0–15 globally, falling through
-   on failed or blank border tiles; a quiet "No sharper imagery here" note shows above the credits
-   chip past zoom 14 where only Sentinel-2 exists), with a hybrid overlay built from the style's
+   aerial orthophotos where they exist (IGN France, basemap.at, PDOK Netherlands and PNOA Spain to
+   zoom 19, swisstopo SWISSIMAGE to zoom 20, USGS to zoom 16, each bounded to stepped country
+   boxes from zoom 12; IGN France and basemap.at sit above swisstopo so sharp French and Austrian
+   photos cover swisstopo's out-of-country mosaic while their transparent/blank border tiles let
+   swisstopo through inside Switzerland) over Sentinel-2 cloudless imagery of 2016 (zooms 0–15
+   globally, falling through on failed or blank/partly-blank border tiles whose solid edge-connected
+   border colour is made transparent while interior whites such as snow and roofs stay opaque; a
+   quiet "No sharper imagery here" note shows above the credits chip past zoom 14 where only
+   Sentinel-2 exists; because coverage uses stepped bounding rectangles rather than exact country
+   polygons, narrow strips along a diagonal border can still sit inside a national box), with a
+   hybrid overlay built from the style's
    layers: fills, buildings and land cover are hidden so the imagery sits over them at full
    brightness, with thin light see-through roads with a soft dark casing (motorways and main roads
    stronger, small streets from zoom 15), borders, white labels with a dark halo for places,
@@ -241,7 +247,7 @@ sheet:
 | Layer | Drawn | Source (server list) |
 | --- | --- | --- |
 | Terrain | Hillshade from elevation tiles, to zoom 15, drawn larger beyond | Terrain map: AWS Terrain Tiles, then Mapterhorn |
-| Satellite | National aerial orthophotos from zoom 12 inside their coverage boxes (to zoom 20 in Switzerland, 19 in France, Austria, the Netherlands and Spain, 16 in the US) over Sentinel-2 globally (to zoom 15, drawn larger beyond) | Satellite map: swisstopo, IGN France, basemap.at, PDOK, PNOA, USGS, then Sentinel-2 cloudless 2016 by EOX |
+| Satellite | National aerial orthophotos from zoom 12 inside their coverage boxes (to zoom 20 in Switzerland, 19 in France, Austria, the Netherlands and Spain, 16 in the US) over Sentinel-2 globally (to zoom 15, drawn larger beyond) | Satellite map: IGN France, basemap.at, swisstopo, PDOK, PNOA, USGS, then Sentinel-2 cloudless 2016 by EOX |
 | Pubky places, Bookmarks | Their pins, as before | Pinakes, and the phone |
 | Street view | [Street view](street-level-photos.md#map-layer): blue coverage, a tap opens street view | Street-level photos (Panoramax) |
 | Transit | Tiles at 90 % opacity, to zoom 18 | Transit layer: OpenRailwayMap |

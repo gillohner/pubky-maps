@@ -1,3 +1,8 @@
 package to.pubky.maps.offline
 
-actual fun isBlankAerialTile(bytes: ByteArray): Boolean = false
+import to.pubky.maps.config.AerialBorderColor
+
+actual fun filterAerialTileBorder(
+    bytes: ByteArray,
+    borderColor: AerialBorderColor,
+): AerialTileFilter = AerialTileFilter.Keep

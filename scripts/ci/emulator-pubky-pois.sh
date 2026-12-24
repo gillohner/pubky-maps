@@ -501,6 +501,36 @@ fi
 open_satellite satellite-berlin-z15 52.5200 13.4050 15.0
 wait_for "No sharper imagery here" 10 > /dev/null || fail "Sentinel-2-only Berlin z15 did not show 'No sharper imagery here'"
 check_no_refused_edits satellite-berlin-z15
+
+# Border cities use a slightly softer label-pixel bar (0.003) in case water/forest fills much of
+# the z16 frame, while still enforcing < 0.20 bright fills (no white border holes) and <= 0.001 magenta.
+expect_satellite_border() {
+    local light_fill shares mag _nw_all nw_label
+    light_fill=$(light_fill_share "$1") || fail "png_stats could not read $1.png"
+    shares=$(satellite_label_shares "$1") || fail "png_stats could not read $1.png"
+    read -r mag _nw_all nw_label <<< "$shares"
+    echo "$1: light fill share $light_fill, magenta share $mag, near-white label share $nw_label"
+    python3 -I -c "import sys; sys.exit(0 if float(sys.argv[1]) < 0.20 else 1)" "$light_fill" ||
+        fail "Base light style fills or white border holes cover Satellite ($1; bright share: $light_fill)"
+    python3 -I -c "import sys; sys.exit(0 if float(sys.argv[1]) <= 0.001 else 1)" "$mag" ||
+        fail "Satellite labels drew magenta on Light theme ($1; magenta share: $mag)"
+    python3 -I -c "import sys; sys.exit(0 if float(sys.argv[1]) >= 0.003 else 1)" "$nw_label" ||
+        fail "Satellite near-white labels missing on Light theme ($1; near-white label share: $nw_label)"
+}
+
+# Border cities at z16: Mulhouse (IGN France above swisstopo), Bregenz (basemap.at above swisstopo),
+# and Basel (IGN blank/partial border tiles transparent so swisstopo draws underneath without white holes).
+for border in "satellite-mulhouse-z16 47.7508 7.3359" "satellite-bregenz-z16 47.5031 9.7471" "satellite-basel-z16 47.5596 7.5886"; do
+    read -r bname blat blon <<< "$border"
+    open_satellite "$bname" "$blat" "$blon" 16.0
+    again "$bname" expect_satellite_border "$bname"
+    check_no_refused_edits "$bname"
+    dump=$(dump_ui "$bname") || exit 1
+    if grep -q "No sharper imagery here" "$dump"; then
+        fail "$bname showed 'No sharper imagery here' despite national coverage"
+    fi
+done
+
 open_satellite satellite-light-lucerne
 
 xy=$(wait_for "Map layers" 10) || fail "no Map layers button on Satellite"

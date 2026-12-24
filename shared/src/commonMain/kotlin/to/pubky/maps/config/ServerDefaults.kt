@@ -168,13 +168,15 @@ object ServerDefaults {
                         ServerEntry("Mapterhorn", "https://tiles.mapterhorn.com/{z}/{x}/{y}.webp", listOf(mapterhorn)),
                     ),
                 // The Satellite map type: national aerial orthophotos inside their countries and zoom
-                // ranges (swisstopo first), over EOX's Sentinel-2 cloudless mosaic of 2016 (CC BY 4.0)
+                // ranges (IGN France and basemap.at draw over swisstopo so their blank border tiles
+                // let swisstopo through while sharp French/Austrian photos cover swisstopo's blurry
+                // out-of-country mosaic), over EOX's Sentinel-2 cloudless mosaic of 2016 (CC BY 4.0)
                 // for the world, low zooms and any tile that falls through.
                 Service.Satellite to
                     listOf(
-                        ServerEntry("swisstopo SWISSIMAGE", SWISSTOPO_URL, listOf(swisstopo)),
                         ServerEntry("IGN France", IGN_FRANCE_URL, listOf(ignFrance)),
                         ServerEntry("basemap.at", BASEMAP_AT_URL, listOf(basemapAt)),
+                        ServerEntry("swisstopo SWISSIMAGE", SWISSTOPO_URL, listOf(swisstopo)),
                         ServerEntry("PDOK Netherlands", PDOK_NL_URL, listOf(pdok)),
                         ServerEntry("PNOA Spain", PNOA_SPAIN_URL, listOf(pnoa)),
                         ServerEntry("USGS The National Map", USGS_URL, listOf(usgs)),

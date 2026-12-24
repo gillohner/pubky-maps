@@ -369,13 +369,22 @@ class TileLayersTest {
             assertEquals(listOf(ServerDefaults.SENTINEL2_URL), asked)
             assertEquals(TileLayerState.Shown(defaults.last()), layers.state.value[Service.Satellite])
 
-            // When the user removes Sentinel-2 and leaves only swisstopo, the probe uses a Swiss tile at z12.
+            // When the user removes Sentinel-2 and leaves only national sources, the probe uses a national tile at z12.
             asked.clear()
             layers.show(Service.Satellite, listOf(defaults.first()))
             runCurrent()
             assertEquals(1, asked.size)
-            assertTrue("/3857/12/" in asked.single(), asked.single())
+            assertTrue("TILEMATRIX=12" in asked.single(), asked.single())
             assertEquals(TileLayerState.Shown(defaults.first()), layers.state.value[Service.Satellite])
+
+            // Swisstopo alone also probes inside Switzerland at z12.
+            val swisstopo = defaults.first { it.url == ServerDefaults.SWISSTOPO_URL }
+            asked.clear()
+            layers.show(Service.Satellite, listOf(swisstopo))
+            runCurrent()
+            assertEquals(1, asked.size)
+            assertTrue("/3857/12/" in asked.single(), asked.single())
+            assertEquals(TileLayerState.Shown(swisstopo), layers.state.value[Service.Satellite])
         }
 
     @Test
@@ -391,7 +400,7 @@ class TileLayersTest {
             layers.show(Service.Satellite, defaults)
             runCurrent()
             assertEquals(ServerDefaults.SENTINEL2_URL, asked.first())
-            assertTrue("/3857/12/" in asked[1], asked[1])
+            assertTrue("TILEMATRIX=12" in asked[1], asked[1])
             assertEquals(TileLayerState.Shown(defaults.first()), layers.state.value[Service.Satellite])
         }
 }

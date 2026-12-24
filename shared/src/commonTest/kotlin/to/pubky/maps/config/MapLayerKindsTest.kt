@@ -115,10 +115,11 @@ class MapLayerKindsTest {
                 assertIs<ServerUrl.Valid>(ServerUrl.parse(entry.url))
             }
         }
-        // Terrain has a fallback; Satellite has the six national aerial sources (swisstopo first) over Sentinel-2.
+        // Terrain has a fallback; Satellite has the six national aerial sources (IGN France and basemap.at above swisstopo) over Sentinel-2.
         assertEquals(2, ServerDefaults.lists[Service.Terrain].size)
         val satelliteUrls = ServerDefaults.lists[Service.Satellite].map { it.url }
-        assertEquals(ServerDefaults.SWISSTOPO_URL, satelliteUrls.first())
+        assertEquals(ServerDefaults.IGN_FRANCE_URL, satelliteUrls.first())
+        assertTrue(ServerDefaults.SWISSTOPO_URL in satelliteUrls)
         assertEquals(ServerDefaults.SENTINEL2_URL, satelliteUrls.last())
         assertEquals(7, satelliteUrls.size)
         // Each layer that needs a server names its list; Bitcoin and Wheelchair access name theirs but draw from the phone too.
