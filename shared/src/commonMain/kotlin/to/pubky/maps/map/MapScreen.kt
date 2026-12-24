@@ -262,6 +262,12 @@ fun MapScreen(
     foragingCell: to.pubky.maps.place.ForagingForecast? = null,
     foragingForest: to.pubky.maps.place.ForagingForest? = null,
     foragingForestSummary: to.pubky.maps.place.ForestSummary? = null,
+    foragingFind: to.pubky.maps.place.ForagingFindArea? = null,
+    foragingCellFinds: List<to.pubky.maps.place.ForagingFindArea> = emptyList(),
+    foragingFindsUnreachable: Boolean = false,
+    onRetryForagingFinds: (() -> Unit)? = null,
+    onShareForagingFind: (() -> Unit)? = null,
+    foragingPicker: ForagingGridPickerUi? = null,
     onOpenForagingPlace: ((to.pubky.maps.place.PlaceRef) -> Unit)? = null,
     foragingRegion: to.pubky.maps.place.CellRegionLookup? = null,
     followLocalRules: Boolean = true,
@@ -372,16 +378,17 @@ fun MapScreen(
             )
         val roomTop = uncoveredMapTop(WindowInsets.safeDrawing.asPaddingValues().calculateTopPadding(), bannersHeight, barHeight)
         // The phone sheet's room is known only once the sheet is placed (it reports it then).
+        val pickingMode = areaPicker != null || foragingPicker != null
         val panelRoom =
             if (pagePanel &&
-                areaPicker == null
+                !pickingMode
             ) {
                 panelUncoveredMap(maxWidth, maxHeight, roomTop, panelWidth, LocalLayoutDirection.current)
             } else {
                 null
             }
-        if (!pageSheet || areaPicker != null) SideEffect { report(panelRoom) }
-        val sheetAtTop = pageSheet && areaPicker == null && page.full
+        if (!pageSheet || pickingMode) SideEffect { report(panelRoom) }
+        val sheetAtTop = pageSheet && !pickingMode && page.full
         // A phone's results or place sheet raised over a notice under the search bar or the "Search this
         // area" pill covers it: TalkBack skips each one while the sheet's top edge is at or above its own
         // (the sheet runs to the bottom, so it covers it whole). Compose's own check of covered nodes
@@ -402,7 +409,7 @@ fun MapScreen(
         // The card with the controls over it shows in the bottom column below (its height is reported
         // once my location is placed over it); elsewhere nothing covers the map as a card does.
         val reportCover by rememberUpdatedState(onCardCover)
-        val trackSheet = placePage == null && track != null && pageSheet && areaPicker == null && guidance == null
+        val trackSheet = placePage == null && track != null && pageSheet && !pickingMode && guidance == null
         if (!trackSheet) SideEffect { reportCover(null) }
         map()
         val buttons =
@@ -416,8 +423,8 @@ fun MapScreen(
             )
         val searchPage = search != null && !wide && mode == SearchMode.Editing
         val closePanels = searchPage || startSearch != null
-        val composerShown = placePage?.composer != null && placePage.composerOpen && areaPicker == null && guidance == null && !closePanels
-        val foragingOpen = foragingCell != null || foragingForest != null
+        val composerShown = placePage?.composer != null && placePage.composerOpen && !pickingMode && guidance == null && !closePanels
+        val foragingOpen = foragingCell != null || foragingForest != null || foragingFind != null
         // Under an open Map data panel nothing else is in TalkBack's reach, as under a modal sheet.
         // The list of missing parts covers guidance too: nothing under it is in TalkBack's reach.
         Box(
@@ -433,6 +440,8 @@ fun MapScreen(
         ) {
             if (areaPicker != null) {
                 AreaPickerOverlay(areaPicker, attribution, onOpenMapData = openMapData)
+            } else if (foragingPicker != null) {
+                ForagingGridPickerOverlay(foragingPicker, attribution, onOpenMapData = openMapData)
             } else {
                 // What the map shows outside guidance (the bar or the route panel, the sheets, the buttons)
                 // fades out when a route starts guiding and back in when it ends, as the banner and the
@@ -869,7 +878,7 @@ fun MapScreen(
                 if (guidance != null) SideEffect { report(null) }
             }
             // Over the map alone: the banner and the bar slide in when a route starts guiding, and out when it ends.
-            if (areaPicker == null) {
+            if (!pickingMode) {
                 // Under the banner, the one notice guidance has: what is missing (a route that fails says so in the banner).
                 val guidanceNotice = guidanceNotice(offline, chipParts, dismissedParts)
                 GuidanceOverlay(guidance, attribution, snackbarHostState, onOpenMapData = openMapData) {
@@ -878,7 +887,7 @@ fun MapScreen(
             }
         }
         // Guidance, the composer and the place sheet keep their own snackbar host in sight: one host at a time.
-        val ownHost = (guidance != null || composerShown || (page != null && !wide && areaPicker == null)) && !foragingOpen
+        val ownHost = (guidance != null || composerShown || (page != null && !wide && !pickingMode)) && !foragingOpen
         if (missingOpen) SystemBack { missingOpen = false }
         MissingServicesPanel(
             visible = missingOpen,
@@ -902,6 +911,11 @@ fun MapScreen(
             onClose = onCloseForagingCell,
             forest = foragingForest,
             forestSummary = foragingForestSummary,
+            findCell = foragingFind,
+            cellFinds = foragingCellFinds,
+            findsUnreachable = foragingFindsUnreachable,
+            onRetryFinds = onRetryForagingFinds,
+            onShareFind = onShareForagingFind,
             onOpenForestPlace = onOpenForagingPlace,
             region = foragingRegion,
             followLocalRules = followLocalRules,

@@ -408,6 +408,23 @@ zoom 12 and 13 as one cell fills the screen, while the centre badge stays visibl
   the cell), drawn once per element across cells as a 20 dp badge under street names (broadleaf
   green with a leaf glyph, conifer pine green and mixed olive-green with forest trees), yielding to
   each other where crowded.
+- From zoom 12, the layer also queries the [Places](settings-and-servers.md#server-lists) server
+  list (Pinakes) across the expanded 1/16° view grid for places tagged with foraging terms
+  (`foraging`, `mushroom`, `chanterelle`, `porcini`, `morel`), reads Nexus taggers for those tags
+  via `by_ids` so several people tagging the same place add up, and merges any recent typed
+  `Found` posts (within 12 months when experimental typed posts are on). Every shown find is
+  snapped to a 0.01° grid cell (about 1.1 km north–south) and drawn as a tinted grid square with a
+  centre tag badge under street names, and cached finds stay visible offline. A foraging tag placed
+  directly on an exact pin or node elsewhere remains public at that resource, while the foraging
+  layer draws and opens everything rounded to ~1 km.
+- Tapping a 0.01° grid badge opens **Foraging forecast** for that ~1 km cell (`Open ~1 km grid cell`
+  opens its public `geo:` place page where community Tags and Posts collect). The 0.1° cell sheet
+  lists loaded grid finds (with **Try again** if Pubky places could not be reached) and offers
+  **Share a find (~1 km grid)**; the forest sheet offers **Share find (~1 km)** beside **View
+  place**. Both share actions open a map picker showing the 0.01° square under the map's centre
+  (starting at your location when known and inside the cell), evaluate local picking rules for the
+  picked square, and disable **Share here** when Settings → Privacy → **Follow local rules** is on
+  and picking is closed.
 - **Map data** and the forecast sheet credit Open-Meteo (CC BY 4.0) while shown, and credit
   OpenStreetMap while forest leaf types are shown.
 - Tapping a 0.1° cell's centre badge opens **Foraging forecast**, showing the 14-day rain and 7-day
@@ -543,7 +560,7 @@ Paths are under `shared/src/commonMain/kotlin/to/pubky/maps/`.
 - `place/BitcoinPlaces.kt`, `map/BitcoinPins.kt`: the Bitcoin layer's list on the phone and its badges.
 - `place/WheelchairPlaces.kt`, `map/WheelchairPins.kt`: the wheelchair access layer's cells from Overpass online, its offline reads from regions and areas, and its badges.
 - `place/OverpassCells.kt`, `place/VeganPlaces.kt`, `map/VeganPins.kt`: shared Overpass cell grid and the vegan layer.
-- `place/ForagingForecast.kt`, `place/ForagingForests.kt`, `place/ForagingRules.kt`, `map/ForagingPins.kt`: Open-Meteo 0.1° foraging forecast, heat cells, Overpass 1/64° woodland leaf types, local picking rules and sheet.
+- `place/ForagingForecast.kt`, `place/ForagingForests.kt`, `place/ForagingFinds.kt`, `place/ForagingRules.kt`, `map/ForagingPins.kt`: Open-Meteo 0.1° foraging forecast, heat cells, Overpass 1/64° woodland leaf types, S2 0.01° Pubky foraging finds, local picking rules and sheet.
 
 ## Decisions
 

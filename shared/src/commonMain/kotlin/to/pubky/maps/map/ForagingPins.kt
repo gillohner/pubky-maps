@@ -1,21 +1,35 @@
 package to.pubky.maps.map
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -67,6 +81,9 @@ import to.pubky.maps.links.OsmId
 import to.pubky.maps.links.OsmType
 import to.pubky.maps.place.CellRegionLookup
 import to.pubky.maps.place.ForagingCell
+import to.pubky.maps.place.ForagingFindArea
+import to.pubky.maps.place.ForagingFindCell
+import to.pubky.maps.place.ForagingFindLayer
 import to.pubky.maps.place.ForagingForecast
 import to.pubky.maps.place.ForagingForest
 import to.pubky.maps.place.ForagingForestLayer
@@ -80,14 +97,18 @@ import to.pubky.maps.place.PlaceRef
 import to.pubky.maps.place.SpeciesForecast
 import to.pubky.maps.place.foragingCellOf
 import to.pubky.maps.place.foragingRuleFor
+import to.pubky.maps.place.formatForagingPoint
 import to.pubky.maps.ui.AppIcons
 import to.pubky.maps.ui.ECO_GLYPH
+import to.pubky.maps.ui.Elevation
 import to.pubky.maps.ui.FOREST_GLYPH
 import to.pubky.maps.ui.MapColors
+import to.pubky.maps.ui.MapSurfaces
 import to.pubky.maps.ui.Space
+import to.pubky.maps.ui.SystemBack
+import to.pubky.maps.ui.TAG_GLYPH
 import to.pubky.maps.ui.pillShape
 import to.pubky.maps.ui.rememberSafeLinkOpener
-import kotlin.math.abs
 import kotlin.math.roundToInt
 import kotlin.time.Clock
 import kotlin.time.Instant
@@ -103,6 +124,7 @@ private const val HEAT_MAX_ZOOM = 13f
 
 private val ForagingBadgeSize = DpSize(24.dp, 24.dp)
 private val ForestBadgeSize = DpSize(20.dp, 20.dp)
+private val FindBadgeSize = DpSize(22.dp, 22.dp)
 
 internal const val FORAGING_MUTED_SPECIES_ALPHA = 0.82f
 internal const val FORAGING_DISCLAIMER = "Forecast, not a guarantee. Never eat any wild mushroom unless you are certain of its identity."
@@ -184,6 +206,46 @@ internal fun foragingForestOfPin(
     properties: List<JsonObject?>,
     forests: List<ForagingForest>,
 ): ForagingForest? = tappedItem(properties, forests) { it.osm.url }
+
+/** 0.01° grid squares for S2 Pubky foraging finds (~1 km cells, never exact spots). */
+internal fun foragingFindCellFeatures(areas: List<ForagingFindArea>): FeatureCollection<Polygon, JsonObject> =
+    FeatureCollection(
+        areas.map { area ->
+            val box = area.cell.box
+            Feature(
+                geometry =
+                    Polygon(
+                        listOf(
+                            listOf(
+                                Position(longitude = box.west, latitude = box.south),
+                                Position(longitude = box.east, latitude = box.south),
+                                Position(longitude = box.east, latitude = box.north),
+                                Position(longitude = box.west, latitude = box.north),
+                                Position(longitude = box.west, latitude = box.south),
+                            ),
+                        ),
+                    ),
+                properties = JsonObject(mapOf(tapKeyProperty(area.cell.key))),
+            )
+        },
+    )
+
+/** Centre points for S2 Pubky foraging find grid cells, tapped to inspect or open the cell. */
+internal fun foragingFindBadgeFeatures(areas: List<ForagingFindArea>): FeatureCollection<Point, JsonObject> =
+    FeatureCollection(
+        areas.map { area ->
+            Feature(
+                geometry = Point(Position(longitude = area.cell.centerLon, latitude = area.cell.centerLat)),
+                properties = JsonObject(mapOf(tapKeyProperty(area.cell.key))),
+            )
+        },
+    )
+
+/** The S2 foraging find cell tapped by [properties] ([foragingFindBadgeFeatures]). */
+internal fun foragingFindOfPin(
+    properties: List<JsonObject?>,
+    areas: List<ForagingFindArea>,
+): ForagingFindArea? = tappedItem(properties, areas) { it.cell.key }
 
 /** Fill color and badge glyph color for [ForestType]. */
 internal fun ForestType.colors(): Pair<Color, Color> =
@@ -345,24 +407,227 @@ private fun forestBadge(type: ForestType): ImageVector {
     return circleGlyphBadge("ForagingForest${type.name}", fill, Color.White, glyph)
 }
 
+/**
+ * Draws S2 Pubky foraging find grid cells (`0.01°` ~1 km boxes and centre badges) from
+ * [ForagingFindLayer.MIN_ZOOM] under street names ([under]). Exact spots are never drawn.
+ */
+@Composable
+internal fun ForagingFindPins(
+    finds: List<ForagingFindArea>,
+    under: String?,
+    onSelect: (ForagingFindArea) -> Unit,
+) {
+    if (under != null) {
+        key(under) { Anchor.Below(under) { ForagingFindLayers(finds, onSelect) } }
+    } else {
+        ForagingFindLayers(finds, onSelect)
+    }
+}
+
+@Composable
+private fun ForagingFindLayers(
+    finds: List<ForagingFindArea>,
+    onSelect: (ForagingFindArea) -> Unit,
+) {
+    val boxSource = rememberGeoJsonSource(GeoJsonData.Features(remember(finds) { foragingFindCellFeatures(finds) }))
+    val badgeSource = rememberGeoJsonSource(GeoJsonData.Features(remember(finds) { foragingFindBadgeFeatures(finds) }))
+    val minZoom = ForagingFindLayer.MIN_ZOOM.toFloat()
+    FillLayer(
+        id = "${APP_LAYER_PREFIX}foraging-find-cells",
+        source = boxSource,
+        minZoom = minZoom,
+        color = const(MapColors.ForagingFind),
+        opacity = const(0.16f),
+        outlineColor = const(MapColors.ForagingFind),
+    )
+    val painter = rememberVectorPainter(remember { circleGlyphBadge("ForagingFind", MapColors.ForagingFind, Color.White, TAG_GLYPH) })
+    SymbolLayer(
+        id = "${APP_LAYER_PREFIX}foraging-find-badges",
+        source = badgeSource,
+        minZoom = minZoom,
+        iconImage = image(painter, FindBadgeSize),
+        iconAllowOverlap = const(true),
+        iconIgnorePlacement = const(false),
+        hitPadding = 8.dp,
+        onClick = { clicked ->
+            val picked = foragingFindOfPin(clicked.map { it.properties }, finds)
+            if (picked != null) {
+                onSelect(picked)
+                ClickResult.Consume
+            } else {
+                ClickResult.Pass
+            }
+        },
+    )
+}
+
+/** Highlights the single 0.01° square currently centred under the foraging grid picker. */
+@Composable
+internal fun ForagingFindPickerPin(
+    cell: ForagingFindCell,
+    under: String?,
+) {
+    val features = remember(cell) { foragingFindCellFeatures(listOf(ForagingFindArea(cell, count = 0))) }
+    if (under != null) {
+        key(under) {
+            Anchor.Below(under) {
+                ForagingPickerSquareLayer(features)
+            }
+        }
+    } else {
+        ForagingPickerSquareLayer(features)
+    }
+}
+
+@Composable
+private fun ForagingPickerSquareLayer(features: FeatureCollection<Polygon, JsonObject>) {
+    val source = rememberGeoJsonSource(GeoJsonData.Features(features))
+    FillLayer(
+        id = "${APP_LAYER_PREFIX}foraging-picker-cell",
+        source = source,
+        color = const(MapColors.ForagingFind),
+        opacity = const(0.28f),
+        outlineColor = const(MapColors.ForagingFind),
+    )
+}
+
+/** UI state for picking which 0.01° (~1 km) grid square to share a foraging find in. */
+data class ForagingGridPickerUi(
+    val cell: ForagingFindCell,
+    val region: CellRegionLookup?,
+    val followLocalRules: Boolean,
+    val now: Instant? = null,
+    val onShareHere: () -> Unit,
+    val onCancel: () -> Unit,
+)
+
+/**
+ * Map overlay for picking a 0.01° (~1 km) foraging square by panning the map: shows a centre mark,
+ * the snapped `geo:` grid coordinates, local picking rules evaluated for the picked square, and
+ * "Share here" (disabled when local rules close picking for the picked square).
+ */
+@Composable
+internal fun ForagingGridPickerOverlay(
+    picker: ForagingGridPickerUi,
+    attribution: List<AttributionLink>,
+    onOpenMapData: () -> Unit,
+) {
+    SystemBack { picker.onCancel() }
+    val evaluatedAt = remember(picker.cell, picker.now) { picker.now ?: Clock.System.now() }
+    val rule = (picker.region as? CellRegionLookup.Ready)?.region?.let(::foragingRuleFor)
+    val status = rule?.statusAt(evaluatedAt)
+    val closedEnforced = picker.followLocalRules && status is ForagingRuleStatus.Closed
+    val ruleNote =
+        when (picker.region) {
+            CellRegionLookup.Loading -> {
+                "Checking local picking rules…"
+            }
+
+            is CellRegionLookup.Ready -> {
+                when {
+                    closedEnforced -> {
+                        "${rule.regionLabel} · ${status.bannerTitle}. Sharing is paused here."
+                    }
+
+                    status is ForagingRuleStatus.Closed -> {
+                        "${rule.regionLabel} · ${status.reason} (Follow local rules is off)."
+                    }
+
+                    rule != null && status is ForagingRuleStatus.Open -> {
+                        "${rule.regionLabel} · ${status.label}"
+                    }
+
+                    rule != null -> {
+                        rule.regionLabel
+                    }
+
+                    else -> {
+                        picker.region.region
+                            ?.country
+                            ?.let { "$it · $FORAGING_LOCAL_RULES" } ?: FORAGING_LOCAL_RULES
+                    }
+                }
+            }
+
+            CellRegionLookup.Unavailable, null -> {
+                FORAGING_LOCAL_RULES
+            }
+        }
+    Column(
+        Modifier
+            .fillMaxSize()
+            .windowInsetsPadding(WindowInsets.safeDrawing)
+            .padding(MapControlMargin),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Surface(
+            modifier = Modifier.widthIn(max = 560.dp).fillMaxWidth().heightIn(min = TopControlSize),
+            shape = pillShape(TopControlSize),
+            color = MapSurfaces.control,
+            border = MapSurfaces.edge,
+            shadowElevation = Elevation.raised,
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                IconButton(onClick = picker.onCancel) { Icon(AppIcons.Close, contentDescription = "Cancel") }
+                Text(
+                    "Move the map to pick a ~1 km square",
+                    style = MaterialTheme.typography.bodyLarge,
+                    modifier = Modifier.weight(1f).padding(end = Space.lg, top = Space.xs, bottom = Space.xs).semantics { heading() },
+                )
+            }
+        }
+        Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+            Box(
+                Modifier
+                    .size(16.dp)
+                    .background(MapColors.ForagingFind, CircleShape)
+                    .border(2.dp, Color.White, CircleShape),
+            )
+        }
+        Surface(
+            modifier = Modifier.widthIn(max = 560.dp).fillMaxWidth(),
+            shape = MaterialTheme.shapes.large,
+            color = MapSurfaces.control,
+            border = MapSurfaces.edge,
+            shadowElevation = Elevation.raised,
+        ) {
+            Column(Modifier.padding(start = Space.lg, end = Space.lg, top = Space.lg, bottom = Space.sm)) {
+                Text(
+                    "Foraging area · ${foragingPointTitle(picker.cell.centerLat, picker.cell.centerLon)}",
+                    style = MaterialTheme.typography.titleMedium,
+                )
+                Text(
+                    "~1 km grid square · Shown to about 1 km",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(top = Space.xs),
+                )
+                Text(
+                    ruleNote,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (closedEnforced) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(top = Space.xs),
+                )
+                Row(
+                    Modifier.fillMaxWidth().padding(top = Space.sm),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+                ) {
+                    TextButton(onClick = picker.onCancel) { Text("Cancel") }
+                    Button(onClick = picker.onShareHere, enabled = !closedEnforced) { Text("Share here") }
+                }
+            }
+        }
+        CreditsChip(attribution, onClick = onOpenMapData, modifier = Modifier.align(Alignment.Start).padding(top = Space.sm))
+    }
+}
+
 /** Formats a cell's centroid coordinates concisely, e.g. `47.35° N, 8.55° E`. */
 internal fun foragingCellTitle(forecast: ForagingForecast): String = foragingPointTitle(forecast.cell.centerLat, forecast.cell.centerLon)
 
 internal fun foragingPointTitle(
     lat: Double,
     lon: Double,
-): String {
-    val ns = if (lat >= 0.0) "N" else "S"
-    val ew = if (lon >= 0.0) "E" else "W"
-    return "${formatTwoDecimals(abs(lat))}° $ns, ${formatTwoDecimals(abs(lon))}° $ew"
-}
-
-private fun formatTwoDecimals(value: Double): String {
-    val hundredths = (value * 100.0).roundToInt()
-    val whole = hundredths / 100
-    val frac = (hundredths % 100).toString().padStart(2, '0')
-    return "$whole.$frac"
-}
+): String = formatForagingPoint(lat, lon)
 
 /** Preserves an open [ForagingForecast] across Android configuration changes and process death. */
 internal val ForagingForecastSaver: Saver<ForagingForecast?, Any> =
@@ -459,6 +724,37 @@ internal val ForagingForestSaver: Saver<ForagingForest?, Any> =
         },
     )
 
+/** Preserves an open [ForagingFindArea] across Android configuration changes and process death. */
+internal val ForagingFindAreaSaver: Saver<ForagingFindArea?, Any> =
+    listSaver(
+        save = { value ->
+            if (value == null) {
+                emptyList()
+            } else {
+                buildList {
+                    add(value.cell.latHundredths)
+                    add(value.cell.lonHundredths)
+                    add(value.count)
+                    add(value.speciesHints.size)
+                    addAll(value.speciesHints)
+                }
+            }
+        },
+        restore = { list ->
+            if (list.isEmpty()) {
+                null
+            } else {
+                var i = 0
+                val latHundredths = list[i++] as Int
+                val lonHundredths = list[i++] as Int
+                val count = list[i++] as Int
+                val hintCount = list[i++] as Int
+                val hints = List(hintCount) { list[i++] as String }
+                ForagingFindArea(ForagingFindCell(latHundredths, lonHundredths), count, hints)
+            }
+        },
+    )
+
 internal fun foragingAttributionHost(url: String): String = ServerUrl.hostOf(url) ?: url
 
 internal fun foragingPillScore(
@@ -492,6 +788,11 @@ internal fun ForagingForecastPanel(
     modifier: Modifier = Modifier,
     forest: ForagingForest? = null,
     forestSummary: ForestSummary? = null,
+    findCell: ForagingFindArea? = null,
+    cellFinds: List<ForagingFindArea> = emptyList(),
+    findsUnreachable: Boolean = false,
+    onRetryFinds: (() -> Unit)? = null,
+    onShareFind: (() -> Unit)? = null,
     onOpenForestPlace: ((PlaceRef) -> Unit)? = null,
     region: CellRegionLookup? = null,
     followLocalRules: Boolean = true,
@@ -499,21 +800,27 @@ internal fun ForagingForecastPanel(
     credits: List<AttributionLink> = ServerDefaults.lists[Service.OpenMeteo].first().attribution,
     snackbars: @Composable () -> Unit = {},
 ) {
-    // Keep the last non-null forecast, forest, and region around while MapPanel slides out on close.
-    val open = forecast != null || forest != null
+    // Keep the last non-null forecast, forest, find cell, and region around while MapPanel slides out on close.
+    val open = forecast != null || forest != null || findCell != null
     var shown by remember { mutableStateOf(forecast) }
     var shownForest by remember { mutableStateOf(forest) }
     var shownForestSummary by remember { mutableStateOf(forestSummary) }
+    var shownFindCell by remember { mutableStateOf(findCell) }
+    var shownCellFinds by remember { mutableStateOf(cellFinds) }
+    var shownFindsUnreachable by remember { mutableStateOf(findsUnreachable) }
     var shownRegion by remember { mutableStateOf(region) }
     var wasOpen by remember { mutableStateOf(false) }
     var openedAt by remember { mutableStateOf(now ?: Clock.System.now()) }
     if (open) {
-        if (!wasOpen || shown != forecast || shownForest != forest) {
+        if (!wasOpen || shown != forecast || shownForest != forest || shownFindCell != findCell) {
             openedAt = now ?: Clock.System.now()
         }
         shown = forecast
         shownForest = forest
         shownForestSummary = forestSummary
+        shownFindCell = findCell
+        shownCellFinds = cellFinds
+        shownFindsUnreachable = findsUnreachable
         shownRegion = region
     }
     wasOpen = open
@@ -527,7 +834,8 @@ internal fun ForagingForecastPanel(
     ) {
         val active = shown
         val activeForest = shownForest
-        if (active == null && activeForest == null) return@MapPanel
+        val activeFind = shownFindCell
+        if (active == null && activeForest == null && activeFind == null) return@MapPanel
         val evaluatedAt = now ?: openedAt
         val rule = (shownRegion as? CellRegionLookup.Ready)?.region?.let(::foragingRuleFor)
         val status = rule?.statusAt(evaluatedAt)
@@ -535,6 +843,14 @@ internal fun ForagingForecastPanel(
         val matchedPill = active?.let { foragingPillScore(it, activeForest) }
         val (pillBg, pillFg, pillText) =
             when {
+                activeFind != null -> {
+                    Triple(
+                        if (closedEnforced) MaterialTheme.colorScheme.surfaceVariant else MapColors.ForagingFind,
+                        if (closedEnforced) MaterialTheme.colorScheme.onSurfaceVariant else Color.White,
+                        "${activeFind.count} ${if (activeFind.count == 1) "find" else "finds"}",
+                    )
+                }
+
                 matchedPill != null -> {
                     val (rating, score) = matchedPill
                     val (bg, fg) = rating.colors()
@@ -560,12 +876,17 @@ internal fun ForagingForecastPanel(
             }
         val titleLine =
             when {
+                activeFind != null -> "Foraging area · ${foragingPointTitle(activeFind.cell.centerLat, activeFind.cell.centerLon)}"
                 activeForest != null -> activeForest.name ?: activeForest.leafType.title
                 active != null -> foragingCellTitle(active)
                 else -> ""
             }
         val subtitleLine =
             when {
+                activeFind != null -> {
+                    "~1 km grid cell · Shown to about 1 km"
+                }
+
                 activeForest != null && activeForest.name != null -> {
                     "${activeForest.leafType.title} · ${foragingPointTitle(activeForest.lat, activeForest.lon)}"
                 }
@@ -578,13 +899,13 @@ internal fun ForagingForecastPanel(
                     "~11 km grid area"
                 }
             }
-        val cellForSpecies = active?.cell ?: activeForest?.let { foragingCellOf(it.lat, it.lon) }
+        val cellForSpecies = active?.cell ?: activeForest?.let { foragingCellOf(it.lat, it.lon) } ?: activeFind?.cell?.parentCell
         val baseRows: List<ForagingSheetSpeciesRow> =
             if (active != null) {
                 active.inSeason.map { ForagingSheetSpeciesRow(it.species, it.score, it.rating) }
             } else {
                 val month = evaluatedAt.toLocalDateTime(TimeZone.currentSystemDefault()).month.number
-                val lat = activeForest?.lat ?: cellForSpecies?.centerLat ?: 0.0
+                val lat = activeForest?.lat ?: activeFind?.cell?.centerLat ?: cellForSpecies?.centerLat ?: 0.0
                 val localMonth = if (lat >= 0.0) month else ((month + 5) % 12) + 1
                 ForagingSpecies.entries
                     .filter { localMonth in it.months }
@@ -652,17 +973,128 @@ internal fun ForagingForecastPanel(
                     style = MaterialTheme.typography.bodyMedium,
                 )
             }
-            if (activeForest == null && summary != null) {
-                Spacer(Modifier.height(Space.sm))
-                Text(
-                    "Forests loaded here: ${summary.formatSummary()}",
-                    style = MaterialTheme.typography.bodyMedium,
-                )
-            }
-            if (activeForest != null && onOpenForestPlace != null) {
-                Spacer(Modifier.height(Space.sm))
-                OutlinedButton(onClick = { onOpenForestPlace(activeForest.toPlaceRef()) }) {
-                    Text("View place")
+            if (activeFind != null) {
+                if (activeFind.speciesHints.isNotEmpty()) {
+                    Spacer(Modifier.height(Space.sm))
+                    Text(
+                        "Reported here: ${activeFind.speciesHints.joinToString(", ")}",
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
+                }
+                if (onOpenForestPlace != null) {
+                    Spacer(Modifier.height(Space.sm))
+                    OutlinedButton(onClick = { onOpenForestPlace(activeFind.cell.toPlaceRef()) }) {
+                        Text("Open ~1 km grid cell")
+                    }
+                }
+            } else {
+                if (activeForest == null && summary != null) {
+                    Spacer(Modifier.height(Space.sm))
+                    Text(
+                        "Forests loaded here: ${summary.formatSummary()}",
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
+                }
+                if (activeForest != null && onOpenForestPlace != null) {
+                    Spacer(Modifier.height(Space.sm))
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(Space.sm),
+                        verticalArrangement = Arrangement.spacedBy(Space.xs),
+                    ) {
+                        OutlinedButton(onClick = { onOpenForestPlace(activeForest.toPlaceRef()) }) {
+                            Text("View place")
+                        }
+                        if (onShareFind != null) {
+                            OutlinedButton(onClick = onShareFind) {
+                                Text("Share find (~1 km)")
+                            }
+                        }
+                    }
+                }
+                if (activeForest == null && active != null) {
+                    val finds = shownCellFinds
+                    if (finds.isNotEmpty() || shownFindsUnreachable) {
+                        Spacer(Modifier.height(Space.sm))
+                        Text(
+                            "Pubky finds (~1 km grid)",
+                            style = MaterialTheme.typography.titleSmall,
+                            color = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.semantics { heading() },
+                        )
+                        Spacer(Modifier.height(Space.xs))
+                    }
+                    if (finds.isNotEmpty()) {
+                        val totalFinds = finds.sumOf { it.count }
+                        val cellWord = if (finds.size == 1) "grid cell" else "grid cells"
+                        val findWord = if (totalFinds == 1) "find" else "finds"
+                        Text(
+                            "$totalFinds Pubky $findWord in ${finds.size} $cellWord (~1 km) · Shown to about 1 km.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        for (area in finds.take(3)) {
+                            val areaFindWord = if (area.count == 1) "find" else "finds"
+                            val hints =
+                                area.speciesHints
+                                    .takeIf { it.isNotEmpty() }
+                                    ?.joinToString(", ")
+                                    ?.let { " · $it" }
+                                    .orEmpty()
+                            val label = "${foragingPointTitle(
+                                area.cell.centerLat,
+                                area.cell.centerLon,
+                            )} · ${area.count} $areaFindWord$hints"
+                            Row(
+                                Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 48.dp)
+                                    .then(
+                                        if (onOpenForestPlace != null) {
+                                            Modifier.clickable(role = Role.Button, onClickLabel = "Open") {
+                                                onOpenForestPlace(area.cell.toPlaceRef())
+                                            }
+                                        } else {
+                                            Modifier
+                                        },
+                                    ).padding(vertical = Space.xs),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    label,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                if (onOpenForestPlace != null) {
+                                    Icon(AppIcons.OpenInNew, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                            }
+                        }
+                    } else if (shownFindsUnreachable) {
+                        Row(
+                            Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                "Could not load Pubky finds.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.weight(1f),
+                            )
+                            if (onRetryFinds != null) {
+                                TextButton(onClick = onRetryFinds) {
+                                    Text("Try again")
+                                }
+                            }
+                        }
+                    }
+                    if (onShareFind != null) {
+                        Spacer(Modifier.height(Space.xs))
+                        OutlinedButton(onClick = onShareFind) {
+                            Text("Share a find (~1 km grid)")
+                        }
+                    }
                 }
             }
             Spacer(Modifier.height(Space.md))

@@ -128,6 +128,12 @@ object MapColors {
     val ForestMixed = Color(0xFF5F6B17)
 
     /**
+     * S2 Pubky foraging finds (~1 km snapped grid cells): deep Pubky teal (6.4:1 with white
+     * glyph/text), distinct from weather ratings and forest leaf types.
+     */
+    val ForagingFind = Color(0xFF00695C)
+
+    /**
      * The little maps of the Layers panel's map types, drawn by the app (no screenshot of a map):
      * land, water, a park and roads for Default; shaded hills for Terrain; fields and forest for
      * Satellite. One set for both themes, as a map's thumbnail is a picture.

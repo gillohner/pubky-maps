@@ -460,9 +460,7 @@ object AppIcons {
     val Tag: ImageVector by lazy {
         icon(
             "Tag",
-            "M856-390 570-104q-12 12-27 18t-30 6q-15 0-30-6t-27-18L103-457q-11-11-17-25.5T80-513v-287q0-33 23.5-56.5T160-880h287" +
-                "q16 0 31 6.5t26 17.5l352 353q12 12 17.5 27t5.5 30q0 15-5.5 29.5T856-390ZM513-160l286-286-353-354H160v286l353 354Z" +
-                "M260-640q25 0 42.5-17.5T320-700q0-25-17.5-42.5T260-760q-25 0-42.5 17.5T200-700q0 25 17.5 42.5T260-640Zm220 160Z",
+            TAG_GLYPH,
             autoMirror = true,
         )
     }
@@ -1123,6 +1121,12 @@ internal const val FOREST_GLYPH =
         "q-18 0-27-16t2-31l208-295q5-6 11.5-9.5T360-858q7 0 13.5 3.5T385-845l208 295q11 15 2 31t-27 16h-36l157 227q11 15 2 31" +
         "t-27 16H418v119q0 13-8.5 21.5T388-80h-55q-13 0-21.5-8.5T303-110Zm455-119L590-473h36q18 0 26.5-16t-2.5-31L499-737" +
         "l76-108q5-6 11.5-9.5T600-858q7 0 13.5 3.5T625-845l208 295q11 15 2 31t-27 16h-36l156 227q11 15 2 31t-27 16H758Z"
+
+/** The Material Symbols "sell" / tag path, used by [AppIcons.Tag] and S2 foraging find badges. */
+internal const val TAG_GLYPH =
+    "M856-390 570-104q-12 12-27 18t-30 6q-15 0-30-6t-27-18L103-457q-11-11-17-25.5T80-513v-287q0-33 23.5-56.5T160-880h287" +
+        "q16 0 31 6.5t26 17.5l352 353q12 12 17.5 27t5.5 30q0 15-5.5 29.5T856-390ZM513-160l286-286-353-354H160v286l353 354Z" +
+        "M260-640q25 0 42.5-17.5T320-700q0-25-17.5-42.5T260-760q-25 0-42.5 17.5T200-700q0 25 17.5 42.5T260-640Zm220 160Z"
 
 /** The Material Symbols "currency_bitcoin" path, also the glyph of the map's Bitcoin badges. */
 internal const val BITCOIN_SIGN =

@@ -637,7 +637,10 @@ assert all(l['ua'].startswith('PubkyMaps/') for l in om), 'an Open-Meteo request
 forests = [l for l in asked if l['path'] == '/api/interpreter' and l.get('leaf_type')]
 assert forests, 'Foraging layer did not query Overpass for forest leaf_type at zoom 14'
 assert all(l['ua'].startswith('PubkyMaps/') for l in forests), 'a forest Overpass request without the app User-Agent'
-" "$log" || fail "the foraging layer did not query Open-Meteo and Overpass as expected"
+finds = [l for l in asked if l['path'] == '/v1/search' and l.get('tags') and 'foraging' in l['tags']]
+assert finds, 'Foraging layer did not query Pinakes for foraging tags at zoom 14'
+assert all(l['ua'].startswith('PubkyMaps/') for l in finds), 'a foraging Pinakes request without the app User-Agent'
+" "$log" || fail "the foraging layer did not query Open-Meteo, Overpass, and Pinakes as expected"
 badge=$(python3 -I -c "
 import sys
 before = [tuple(map(int, l.split())) for l in open(sys.argv[1]).read().splitlines()[1:]]
@@ -651,6 +654,9 @@ wait_for "Closed 1st–10th of each month · Max 1 kg/person/day · No picking i
 dump_foraging=$(dump_ui "foraging-sheet") || exit 1
 grep -q 'Canton Zürich, Switzerland' "$dump_foraging" || fail "Foraging forecast sheet missing Canton Zürich header (foraging-sheet.xml)"
 grep -q 'Forests loaded here: 2 broadleaf · 1 mixed' "$dump_foraging" || fail "Foraging forecast sheet missing loaded forest summary (foraging-sheet.xml)"
+grep -q '2 Pubky finds in 1 grid cell (~1 km)' "$dump_foraging" || fail "Foraging forecast sheet missing snapped Pubky finds summary (foraging-sheet.xml)"
+grep -q '47.36° N, 8.55° E · 2 finds' "$dump_foraging" || fail "Foraging forecast sheet missing 0.01° snapped grid row (foraging-sheet.xml)"
+grep -q 'Share a find (~1 km grid)' "$dump_foraging" || fail "Foraging forecast sheet missing Share a find button (foraging-sheet.xml)"
 wait_for "Open-Meteo (CC BY 4.0)" 5 > /dev/null || fail "Foraging forecast sheet missing Open-Meteo credit"
 grep -q 'OpenStreetMap contributors' "$dump_foraging" || fail "Foraging forecast sheet missing OpenStreetMap credit (foraging-sheet.xml)"
 screenshot foraging-sheet

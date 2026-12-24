@@ -32,6 +32,32 @@ with open(f"{fixtures}/queries.json", encoding="utf-8") as f:
 EMPTY = {"/api": {"type": "FeatureCollection", "features": []}, "/v1/search": {"items": [], "cursor": None, "reach_truncated": False}}
 FILES = {"/api": "photon", "/v1/search": "pinakes"}
 OPEN_METEO_FIXTURE = "../place/open-meteo-zurich.json"
+FORAGING_FINDS = {
+    "items": [
+        {
+            "id": "foraging-grid-1",
+            "uri": "geo:47.36,8.55",
+            "status": "ok",
+            "type": "Place",
+            "type_path": ["Thing", "Place"],
+            "name": None,
+            "point": {"lat": 47.36, "lon": 8.55},
+            "collections": 0,
+        },
+        {
+            "id": "foraging-exact-1",
+            "uri": "https://www.openstreetmap.org/node/999001",
+            "status": "ok",
+            "type": "Place",
+            "type_path": ["Thing", "Place"],
+            "name": "Exact Mushroom Patch",
+            "point": {"lat": 47.358, "lon": 8.552},
+            "collections": 0,
+        },
+    ],
+    "cursor": None,
+    "reach_truncated": False,
+}
 WHEELCHAIR_CELL = "[bbox:47.359375,8.531250,47.375000,8.546875]"
 FORAGING_FOREST_CELL = "[bbox:47.343750,8.546875,47.359375,8.562500]"
 NO_MAP_WHEELCHAIR = "probe\t1\t\t\t0\t\t\nend\t2\t\t\t\t\t\n"
@@ -47,7 +73,8 @@ class Handler(BaseHTTPRequestHandler):
         with open(log_path, "a", encoding="utf-8") as log:
             uri = parse_qs(url.query).get("uri", [None])[0]
             bbox = parse_qs(url.query).get("bbox", [None])[0]
-            line = {"path": url.path, "q": q, "uri": uri, "bbox": bbox, "ua": self.headers.get("User-Agent", "")}
+            tags = parse_qs(url.query).get("tags", [None])[0]
+            line = {"path": url.path, "q": q, "uri": uri, "bbox": bbox, "tags": tags, "ua": self.headers.get("User-Agent", "")}
             log.write(json.dumps(line) + "\n")
         if url.path == "/v1/forecast":
             lats = parse_qs(url.query).get("latitude", [""])[0].split(",")
@@ -77,6 +104,8 @@ class Handler(BaseHTTPRequestHandler):
         if slug:
             with open(f"{fixtures}/{slug}.{FILES[url.path]}.json", "rb") as f:
                 body = f.read()
+        elif url.path == "/v1/search" and tags and "foraging" in tags.split(","):
+            body = json.dumps(FORAGING_FINDS).encode("utf-8")
         else:
             body = json.dumps(EMPTY[url.path]).encode()
         self.send_response(200)
