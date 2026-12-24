@@ -523,6 +523,10 @@ times on the API 35 emulator, with animations on:
 only, and hands the result file to `scripts/ci/frame_timing.py`. The helpers it shares with the
 generator and `StartupBenchmark` are in `baselineprofile/.../StartSteps.kt`.
 
+Both `frame-timing` (on the `benchmarkRelease` APK) and `update-apks` (on `old.apk`) fail if any
+method in the shrunk APK uses more than 256 registers (`scripts/ci/dex-registers.py`, checked by
+`scripts/ci/dex-registers-check.py`).
+
 ### The numbers
 
 `frame_timing.py` reads every frame's `frameDurationCpuMs` (the UI and render threads' time for the
