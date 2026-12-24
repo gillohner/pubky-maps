@@ -72,6 +72,7 @@ import to.pubky.maps.ui.AppIcons
 import to.pubky.maps.ui.MapColors
 import to.pubky.maps.ui.MapSheet
 import to.pubky.maps.ui.Motion
+import to.pubky.maps.ui.NoteWithAction
 import to.pubky.maps.ui.PanelSheetMaxWidth
 import to.pubky.maps.ui.SheetHeights
 import to.pubky.maps.ui.SheetStop
@@ -343,24 +344,30 @@ private fun DetailToggle(
     }
 }
 
-/** One line for every layer that is on but whose servers did not answer, and Try again. */
+/**
+ * One line for every layer that is on but whose servers did not answer, with Try again beside the
+ * text when both fit on one line, else under it at the end ([NoteWithAction]).
+ */
 @Composable
 private fun UnreachableLine(
     names: List<String>,
     onRetry: () -> Unit,
 ) {
-    Row(
-        Modifier.fillMaxWidth().padding(start = Space.xl, end = Space.md, top = Space.sm),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Text(
-            cantReachLine(names),
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.error,
-            modifier = Modifier.weight(1f).semantics { liveRegion = LiveRegionMode.Polite },
-        )
-        TextButton(onClick = onRetry) { Text("Try again") }
-    }
+    NoteWithAction(
+        note = {
+            Text(
+                cantReachLine(names),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.error,
+                modifier =
+                    Modifier
+                        .padding(end = Space.md)
+                        .semantics { liveRegion = LiveRegionMode.Polite },
+            )
+        },
+        action = { TextButton(onClick = onRetry) { Text("Try again") } },
+        modifier = Modifier.fillMaxWidth().padding(start = Space.xl, end = Space.md, top = Space.sm),
+    )
 }
 
 /** How a map detail looks in the panel: its icon, and the colour its toggle takes while on. */
