@@ -32,6 +32,20 @@ interface PubkyWrites {
         text: String,
     ): BuiltWrite
 
+    /** Maximum photos allowed in one photo post, from the Rust core's spec limits. */
+    val maxPhotoAttachments: Int
+
+    /**
+     * One photo post of [place] attaching all [photos] (each JPEG, PNG or WebP with metadata
+     * stripped). Returns all uploaded file paths in order alongside the single `image` post.
+     */
+    fun buildPhotos(
+        author: String,
+        place: String,
+        photos: List<PhotoAttachmentInput>,
+        caption: String?,
+    ): BuiltPhotoSet
+
     /**
      * A photo of [place]: the file's address (from the bytes' hash) and an `image` post with `embed`
      * = the place and the file attached. [image] is JPEG, PNG or WebP with its metadata stripped.
@@ -43,7 +57,10 @@ interface PubkyWrites {
         mimeType: String,
         alt: String?,
         caption: String?,
-    ): BuiltPhoto
+    ): BuiltPhoto {
+        val built = buildPhotos(author, place, listOf(PhotoAttachmentInput(image, mimeType, alt)), caption)
+        return BuiltPhoto(filePath = built.filePaths.single(), post = built.post)
+    }
 
     /** A list holding [places], with [description] when not null: public under `/pub`, [private] under `/priv`. */
     fun buildList(
@@ -120,6 +137,19 @@ data class BuiltWrite(
     val path: String,
     val uri: String,
     val json: String,
+)
+
+/** One photo attached to a multi-photo post: image bytes (metadata stripped), MIME type, and optional alt text. */
+class PhotoAttachmentInput(
+    val image: ByteArray,
+    val mimeType: String,
+    val alt: String?,
+)
+
+/** A photo post and the paths of all files it attaches, in attachment order. */
+data class BuiltPhotoSet(
+    val filePaths: List<String>,
+    val post: BuiltWrite,
 )
 
 /** A photo post and the path of the file it attaches. */

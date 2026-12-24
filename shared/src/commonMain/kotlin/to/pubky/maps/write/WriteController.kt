@@ -4,6 +4,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
@@ -150,6 +151,11 @@ class WriteController(
 
     /** Place URI whose inline tag field should open once its place page is back in view (after sign-in). */
     val inlineTagRequested: StateFlow<String?> = mutableInlineTagRequested.asStateFlow()
+
+    private val mutableComposerRequested = MutableStateFlow<String?>(null)
+
+    /** Place URI whose composer sheet should open once its place page is back in view (after sign-in). */
+    val composerRequested: StateFlow<String?> = mutableComposerRequested.asStateFlow()
 
     private val mutableWaiting = MutableStateFlow<Boolean?>(null)
 
@@ -354,6 +360,16 @@ class WriteController(
         if (mutableInlineTagRequested.value == placeUri) mutableInlineTagRequested.value = null
     }
 
+    /** Marks [placeUri] to open its composer sheet when the place page is shown after sign-in. */
+    fun requestComposer(placeUri: String) {
+        mutableComposerRequested.value = placeUri
+    }
+
+    /** Clears the pending composer request once the place page has opened the sheet. */
+    fun clearComposerRequest(placeUri: String) {
+        if (mutableComposerRequested.value == placeUri) mutableComposerRequested.value = null
+    }
+
     /** The waiting write, once: the app continues with it after the sign-in. */
     fun takeSignInFirst(): SignInFirst? = mutableSignInFirst.value.also { mutableSignInFirst.value = null }
 
@@ -472,6 +488,128 @@ class WriteController(
         )
         send()
     }
+
+    /**
+     * Posts from the unified composer: optional star [rating] (when experimental typed posts are on),
+     * optional [text], and zero or more [photos] (each with optional alt text). Sends ONE `image` post
+     * attaching every photo (plus a separate `Review` / `note` post as needed). Builds every object
+     * and stores all photo bytes on this phone before enqueueing anything, and notifies [onQueued] once
+     * everything is queued (`true`) or refused/failed (`false`) so the UI never discards an unsent draft.
+     */
+    fun compose(
+        target: WriteTarget,
+        text: String,
+        photos: List<ComposerPhoto>,
+        rating: Int = 0,
+        onQueued: (Boolean) -> Unit = {},
+    ) = enqueue {
+        var queued = false
+        try {
+            val trimmed = frozenTrim(text)
+            val hasText = trimmed.isNotEmpty()
+            val hasRating = rating in 1..5
+            val reviewText = if (hasRating && hasText && codePointCount(trimmed) <= TypedLimits.REVIEW_TEXT) trimmed else null
+            val postText = if (hasText && reviewText == null) trimmed else null
+            val at = now()
+            val prepared =
+                build { core, author ->
+                    val review =
+                        if (hasRating) {
+                            val draft = TypedDraft.Review(rating, reviewText)
+                            draft to core.buildTypedPost(author, target.uri, draft)
+                        } else {
+                            null
+                        }
+                    val builtPhotos =
+                        if (photos.isEmpty()) {
+                            null
+                        } else {
+                            core.buildPhotos(
+                                author,
+                                target.uri,
+                                photos.map { PhotoAttachmentInput(it.photo.bytes, it.photo.mimeType, photoAlt(it.alt)) },
+                                postText,
+                            )
+                        }
+                    val builtPost = if (photos.isEmpty() && postText != null) core.buildPost(author, target.uri, postText) else null
+                    Triple(review, builtPhotos, builtPost)
+                } ?: return@enqueue
+            val (review, builtPhotos, builtPost) = prepared
+            if (review == null && builtPhotos == null && builtPost == null) return@enqueue
+            val writtenFiles =
+                if (builtPhotos == null) {
+                    emptyList()
+                } else {
+                    val fileResult =
+                        attempt {
+                            io {
+                                val written = ArrayList<String>(photos.size)
+                                try {
+                                    for (item in photos) {
+                                        written += files.write(item.photo.bytes)
+                                    }
+                                    written
+                                } catch (e: Throwable) {
+                                    written.forEach { path -> runCatching { files.delete(path) } }
+                                    throw e
+                                }
+                            }
+                        }
+                    val err = fileResult.exceptionOrNull()
+                    if (err != null) {
+                        tell("Couldn't keep the photos on this phone: ${(err as? CoreFailure)?.reason ?: err.message}")
+                        return@enqueue
+                    }
+                    fileResult.getOrNull() ?: return@enqueue
+                }
+            val uploads =
+                builtPhotos
+                    ?.filePaths
+                    ?.mapIndexed { index, remotePath ->
+                        WriteOp.PhotoUpload(file = writtenFiles[index], filePath = remotePath)
+                    }.orEmpty()
+            val ops =
+                buildList {
+                    review?.let { (draft, built) ->
+                        add(WriteOp.TypedPost(target.uri, draft, at, built.path, built.uri, built.json))
+                    }
+                    builtPhotos?.let {
+                        add(
+                            WriteOp.Photo(
+                                place = target.uri,
+                                caption = postText,
+                                at = at,
+                                path = it.post.path,
+                                uri = it.post.uri,
+                                json = it.post.json,
+                                files = uploads,
+                            ),
+                        )
+                    }
+                    builtPost?.let {
+                        add(WriteOp.Post(target.uri, postText!!, at, it.path, it.uri, it.json))
+                    }
+                }
+            var enqueued = false
+            try {
+                enqueued = addAll(target, ops)
+            } finally {
+                if (!enqueued && writtenFiles.isNotEmpty()) {
+                    withContext(NonCancellable + io) {
+                        writtenFiles.forEach { path -> runCatching { files.delete(path) } }
+                    }
+                }
+            }
+            if (!enqueued) return@enqueue
+            queued = true
+            send()
+        } finally {
+            onQueued(queued)
+        }
+    }
+
+    /** The Rust core's attachment limit per post, read off the main thread once the core loads. */
+    suspend fun photoLimit(): Int = coreWrites().maxPhotoAttachments
 
     /** Saves the place where the user keeps saved places: on this phone, or privately on the homeserver. */
     fun save(target: WriteTarget) =
@@ -754,13 +892,26 @@ class WriteController(
     private suspend fun add(
         target: WriteTarget,
         op: WriteOp,
+    ): Boolean = addAll(target, listOf(op))
+
+    /**
+     * Puts every op in [ops] into the outbox together (and on screen); false (with a line saying so)
+     * when nobody is signed in.
+     */
+    private suspend fun addAll(
+        target: WriteTarget,
+        ops: List<WriteOp>,
     ): Boolean {
+        if (ops.isEmpty()) return true
         if (signedIn == null) {
             tell("Sign in to change this.")
             return false
         }
-        val queued = io { store.enqueue(op) }
-        queue = queue + queued
+        val queuedOps =
+            io {
+                if (ops.size == 1) listOf(store.enqueue(ops.single())) else store.enqueueAll(ops)
+            }
+        queue = queue + queuedOps
         // By the core's spelling: the homeserver's copy comes back spelled so, not as the link was opened.
         val place = normalize(target.uri)
         val name = target.name
@@ -829,7 +980,8 @@ class WriteController(
                 // The answers Pinakes gave in this process apply at once; the next scan asks about the rest.
                 checkListPages(ask = false)
                 // Photos of writes that are no longer queued (sent, or dropped by a sign-out) are not needed.
-                io { files.deleteAllBut(queue.mapNotNull { (it.op as? WriteOp.Photo)?.file }.toSet()) }
+                val keepFiles = queue.flatMap { (it.op as? WriteOp.Photo)?.uploads.orEmpty().map { u -> u.file } }.toSet()
+                io { files.deleteAllBut(keepFiles) }
             } else {
                 queue = emptyList()
                 lists = emptyList()
@@ -894,10 +1046,16 @@ class WriteController(
                 core.deleteTypedPost(op.uri)
             }
 
-            // The file first, then the post that attaches it.
+            // Every file first, then the single post that attaches them.
             is WriteOp.Photo -> {
-                val bytes = io { files.read(op.file) } ?: throw CoreFailure.Other("the photo is no longer on this phone")
-                core.putFile(op.filePath, bytes)
+                val uploads = op.uploads
+                if (uploads.isEmpty()) throw CoreFailure.Other("the photo post has no photo")
+                val bytesList =
+                    uploads.map { upload ->
+                        val bytes = io { files.read(upload.file) } ?: throw CoreFailure.Other("the photo is no longer on this phone")
+                        upload.filePath to bytes
+                    }
+                bytesList.forEach { (remotePath, bytes) -> core.putFile(remotePath, bytes) }
                 core.put(op.path, op.json)
                 op.uri
             }
@@ -980,7 +1138,10 @@ class WriteController(
         io { store.remove(head.seq) }
         queue = queue.drop(1)
         (head.op as? WriteOp.Photo)?.let { op ->
-            if (queue.none { (it.op as? WriteOp.Photo)?.file == op.file }) io { files.delete(op.file) }
+            val remaining = queue.flatMap { (it.op as? WriteOp.Photo)?.uploads.orEmpty().map { u -> u.file } }.toSet()
+            op.uploads.forEach { upload ->
+                if (upload.file !in remaining) io { files.delete(upload.file) }
+            }
         }
         publish()
     }

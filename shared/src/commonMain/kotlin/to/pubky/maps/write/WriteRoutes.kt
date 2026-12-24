@@ -77,66 +77,6 @@ private fun links(
     return links.map(writes::normalize).toSet()
 }
 
-/** The post page on the live [writes]. */
-@Composable
-fun PostRoute(
-    writes: WriteController,
-    target: WriteTarget,
-    onClose: () -> Unit,
-) {
-    var text by rememberSaveable { mutableStateOf("") }
-    PostPage(
-        placeName = target.name,
-        text = text,
-        onTextChange = { text = it },
-        onPost = {
-            if (canPost(text)) {
-                writes.post(target, text)
-                onClose()
-            }
-        },
-        onClose = onClose,
-    )
-}
-
-/** The photo page on the live [writes], picking with [photos]. */
-@Composable
-fun PhotoRoute(
-    writes: WriteController,
-    photos: PhotoInput,
-    settings: AppSettings,
-    target: WriteTarget,
-    onClose: () -> Unit,
-) {
-    val keepLocation = settings.storage(DataKind.PhotoLocations) == StorageChoice.Public
-    var state by remember(target) { mutableStateOf(PhotoPageState(placeName = target.name, keepLocation = keepLocation)) }
-    val launchers =
-        photos.rememberLaunchers { result ->
-            state =
-                when (result) {
-                    PhotoResult.Preparing -> state.copy(preparing = true, error = null)
-                    is PhotoResult.Ready -> state.copy(photo = result.photo, preparing = false, error = null)
-                    is PhotoResult.Failed -> state.copy(preparing = false, error = result.reason)
-                    PhotoResult.Cancelled -> state.copy(preparing = false)
-                }
-        }
-    PhotoPage(
-        state = state.copy(canTake = launchers.take != null),
-        onChoose = { launchers.choose(keepLocation) },
-        onTake = launchers.take?.let { take -> { take(keepLocation) } },
-        onAltChange = { state = state.copy(alt = it) },
-        onCaptionChange = { state = state.copy(caption = it) },
-        onPost = {
-            val photo = state.photo
-            if (photo != null) {
-                writes.photo(target, photo, state.alt, state.caption)
-                onClose()
-            }
-        },
-        onClose = onClose,
-    )
-}
-
 /** The list page on the live [writes]: the user's lists are read again when it opens. */
 @Composable
 fun ListRoute(

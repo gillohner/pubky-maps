@@ -871,8 +871,12 @@ class WriteControllerTest {
             homeserver.complete(Unit)
             runCurrent()
 
-            assertEquals(listOf("photo($OSM, image/jpeg, A bench, null)"), writes.builds)
-            assertEquals(listOf("putFile(/pub/social/v1/files/F6.jpg)", "put(/pub/social/v1/posts/I1/I1.json)"), sent, "the file first")
+            assertEquals(listOf("photos($OSM, image/jpeg:A bench, null)"), writes.builds)
+            assertEquals(
+                listOf("putFile(/pub/social/v1/files/F6-0.jpg)", "put(/pub/social/v1/posts/I1/I1.json)"),
+                sent,
+                "the file first",
+            )
             assertContentEquals(bytes, writes.photos.single())
             assertEquals(
                 "pubky://$ME/pub/social/v1/posts/I1",
@@ -1920,5 +1924,321 @@ class WriteControllerTest {
                 sent,
             )
             assertFalse(messages.any { it.contains("already holds") })
+        }
+
+    @Test
+    fun composeTextOnlySendsOnePost() =
+        runTest {
+            signedIn()
+            val writer = controller()
+
+            writer.compose(target, "  Great coffee.  ", photos = emptyList(), rating = 0)
+            runCurrent()
+
+            assertEquals(1, sent.size)
+            assertTrue(sent.single().startsWith("put(/pub/social/v1/posts/"))
+            assertEquals(
+                "Great coffee.",
+                writer.own.value.posts
+                    .single()
+                    .text,
+            )
+        }
+
+    @Test
+    fun composeMultiplePhotosSendsOneImagePostWithAllAttachmentsAndOwnPostPhotos() =
+        runTest {
+            signedIn()
+            val writer = controller()
+            val p1 = PreparedPhoto(byteArrayOf(1, 2), "image/jpeg", 4, 3, keptLocation = false, removedLocation = false)
+            val p2 = PreparedPhoto(byteArrayOf(3, 4, 5), "image/jpeg", 4, 3, keptLocation = false, removedLocation = false)
+            var queuedResult: Boolean? = null
+
+            writer.compose(
+                target,
+                "Sunny terrace",
+                photos = listOf(ComposerPhoto(1, p1, "Table outside"), ComposerPhoto(2, p2, "Coffee")),
+                rating = 0,
+                onQueued = { queuedResult = it },
+            )
+            runCurrent()
+
+            assertEquals(true, queuedResult)
+            val mine = writer.own.value.forPlace(setOf(OSM))
+            assertEquals(1, mine.photos.size, "multiple photos stay in one post")
+            val ownPhoto = mine.photos.single()
+            assertEquals("Sunny terrace", ownPhoto.text)
+            assertEquals(2, ownPhoto.photoFiles.size)
+            assertEquals(listOf(ownPhoto.photoFiles[0], ownPhoto.photoFiles[1]), files.files.keys.sorted())
+            val row = ownPostRows(mine.photos, emptyList(), ME).single()
+            assertEquals("image", row.kind)
+            assertEquals(2, row.images.size)
+            assertEquals(
+                listOf(
+                    "putFile(/pub/social/v1/files/F2-0.jpg)",
+                    "putFile(/pub/social/v1/files/F3-1.jpg)",
+                    "put(/pub/social/v1/posts/I1/I1.json)",
+                ),
+                sent,
+            )
+        }
+
+    @Test
+    fun composeWithStarsAndPhotosSendsTypedReviewAndPhotos() =
+        runTest {
+            signedIn()
+            val writer = controller()
+            val p1 = PreparedPhoto(byteArrayOf(5, 6), "image/jpeg", 4, 3, keptLocation = false, removedLocation = false)
+
+            writer.compose(
+                target,
+                "Best hot chocolate",
+                photos = listOf(ComposerPhoto(1, p1, "Cup")),
+                rating = 5,
+            )
+            runCurrent()
+
+            val mine = writer.own.value.forPlace(setOf(OSM))
+            val typed = mine.typedPosts.single()
+            assertEquals(TypedKind.Review, typed.kind)
+            assertTrue(typed.summary.contains("Best hot chocolate"))
+            assertEquals(1, mine.photos.size)
+            assertEquals("", mine.photos.single().text)
+            assertTrue(sent.any { it.startsWith("putTyped(") })
+        }
+
+    @Test
+    fun composeWithStarsAndLongTextSplitsReviewAndPost() =
+        runTest {
+            signedIn()
+            val writer = controller()
+            val longText = "a".repeat(TypedLimits.REVIEW_TEXT + 50)
+
+            writer.compose(target, longText, photos = emptyList(), rating = 4)
+            runCurrent()
+
+            assertEquals(1, writer.own.value.typedPosts.size)
+            assertEquals(1, writer.own.value.posts.size)
+            assertEquals(
+                longText,
+                writer.own.value.posts
+                    .single()
+                    .text,
+            )
+        }
+
+    @Test
+    fun composeFailureLeavesNothingQueuedOrWrittenAndReportsNotQueued() =
+        runTest {
+            signedIn()
+            val base = FakePubkyWrites()
+            val refusingCore =
+                object : PubkyWrites by base {
+                    override fun buildPhotos(
+                        author: String,
+                        place: String,
+                        photos: List<PhotoAttachmentInput>,
+                        caption: String?,
+                    ): BuiltPhotoSet = throw CoreFailure.Other("bad photo")
+                }
+            val writer =
+                WriteController(
+                    writes = { refusingCore },
+                    store = store,
+                    phone = phone,
+                    files = files,
+                    account = account,
+                    updateAccount = {},
+                    refreshAccount = {},
+                    settings = { settings },
+                    scope = backgroundScope,
+                    io = StandardTestDispatcher(testScheduler),
+                    now = { 1_000L },
+                    webPages = NoWebPages,
+                )
+            val seenMessages = mutableListOf<String>()
+            backgroundScope.launch { writer.messages.collect { seenMessages += it.text } }
+            runCurrent()
+            val p1 = PreparedPhoto(byteArrayOf(1), "image/jpeg", 4, 3, keptLocation = false, removedLocation = false)
+            val p2 = PreparedPhoto(byteArrayOf(2), "image/jpeg", 4, 3, keptLocation = false, removedLocation = false)
+            var queuedResult: Boolean? = null
+
+            writer.compose(
+                target,
+                "Nice",
+                photos = listOf(ComposerPhoto(1, p1), ComposerPhoto(2, p2)),
+                rating = 0,
+                onQueued = { queuedResult = it },
+            )
+            runCurrent()
+
+            assertEquals(false, queuedResult)
+            assertTrue(store.outbox.isEmpty())
+            assertTrue(files.files.isEmpty())
+            assertTrue(seenMessages.last().contains("bad photo"))
+        }
+
+    @Test
+    fun composeFilesWriteFailureDeletesPartialFilesAndReportsNotQueued() =
+        runTest {
+            signedIn()
+            val failingFiles =
+                object : OutboxFiles {
+                    val saved = linkedMapOf<String, ByteArray>()
+                    private var writesCount = 0
+
+                    override fun write(bytes: ByteArray): String {
+                        writesCount++
+                        if (writesCount == 2) error("disk full")
+                        val path = "/outbox/$writesCount.photo"
+                        saved[path] = bytes
+                        return path
+                    }
+
+                    override fun read(path: String): ByteArray? = saved[path]
+
+                    override fun delete(path: String) {
+                        saved.remove(path)
+                    }
+
+                    override fun deleteAllBut(keep: Set<String>) {
+                        saved.keys.retainAll(keep)
+                    }
+                }
+            val writer =
+                WriteController(
+                    writes = { writes },
+                    store = store,
+                    phone = phone,
+                    files = failingFiles,
+                    account = account,
+                    updateAccount = {},
+                    refreshAccount = {},
+                    settings = { settings },
+                    scope = backgroundScope,
+                    io = StandardTestDispatcher(testScheduler),
+                    now = { 1_000L },
+                    webPages = NoWebPages,
+                )
+            val seenMessages = mutableListOf<String>()
+            backgroundScope.launch { writer.messages.collect { seenMessages += it.text } }
+            runCurrent()
+            val p1 = PreparedPhoto(byteArrayOf(1), "image/jpeg", 4, 3, keptLocation = false, removedLocation = false)
+            val p2 = PreparedPhoto(byteArrayOf(2), "image/jpeg", 4, 3, keptLocation = false, removedLocation = false)
+            var queuedResult: Boolean? = null
+
+            writer.compose(
+                target,
+                "Nice",
+                photos = listOf(ComposerPhoto(1, p1), ComposerPhoto(2, p2)),
+                rating = 0,
+                onQueued = { queuedResult = it },
+            )
+            runCurrent()
+
+            assertEquals(false, queuedResult)
+            assertTrue(store.outbox.isEmpty())
+            assertTrue(failingFiles.saved.isEmpty(), "first photo written before failure was cleaned up")
+            assertTrue(seenMessages.last().contains("disk full"))
+        }
+
+    @Test
+    fun composeFailureOnSecondEnqueueRollsBackReviewAndDeletesPhotoFiles() =
+        runTest {
+            signedIn()
+            val failingStore =
+                object : MemoryWriteStore() {
+                    private var calls = 0
+
+                    override fun enqueue(op: WriteOp): QueuedOp {
+                        calls++
+                        if (calls == 2) error("disk full")
+                        return super.enqueue(op)
+                    }
+                }
+            val writer =
+                WriteController(
+                    writes = { writes },
+                    store = failingStore,
+                    phone = phone,
+                    files = files,
+                    account = account,
+                    updateAccount = {},
+                    refreshAccount = {},
+                    settings = { settings },
+                    scope = backgroundScope,
+                    io = StandardTestDispatcher(testScheduler),
+                    now = { 1_000L },
+                    webPages = NoWebPages,
+                )
+            val seenMessages = mutableListOf<String>()
+            backgroundScope.launch { writer.messages.collect { seenMessages += it.text } }
+            runCurrent()
+            val p1 = PreparedPhoto(byteArrayOf(1, 2), "image/jpeg", 4, 3, keptLocation = false, removedLocation = false)
+            var queuedResult: Boolean? = null
+
+            writer.compose(
+                target,
+                "Great coffee",
+                photos = listOf(ComposerPhoto(1, p1, "Cup")),
+                rating = 5,
+                onQueued = { queuedResult = it },
+            )
+            runCurrent()
+
+            assertEquals(false, queuedResult)
+            assertTrue(failingStore.outbox.isEmpty(), "queued Review was rolled back when Photo enqueue failed")
+            assertTrue(
+                writer.own.value.typedPosts
+                    .isEmpty(),
+            )
+            assertTrue(
+                writer.own.value.posts
+                    .isEmpty(),
+            )
+            assertTrue(files.files.isEmpty(), "written photo file was deleted")
+            assertTrue(sent.isEmpty())
+            assertTrue(seenMessages.last().contains("could not store"))
+        }
+
+    @Test
+    fun legacySinglePhotoOutboxOpSendsAndCleansUpFile() =
+        runTest {
+            val legacyBytes = byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 0xFF.toByte(), 9)
+            val path = files.write(legacyBytes)
+            store.enqueue(
+                WriteOp.Photo(
+                    place = OSM,
+                    file = path,
+                    caption = "Older photo",
+                    at = 50L,
+                    filePath = "/pub/social/v1/files/LEGACY.jpg",
+                    path = "/pub/social/v1/posts/OLD/OLD.json",
+                    uri = "pubky://$ME/pub/social/v1/posts/OLD",
+                    json = "{}",
+                ),
+            )
+            val writer = controller()
+            signedIn()
+            runCurrent()
+
+            assertEquals(
+                listOf("putFile(/pub/social/v1/files/LEGACY.jpg)", "put(/pub/social/v1/posts/OLD/OLD.json)"),
+                sent,
+            )
+            assertTrue(store.outbox.isEmpty())
+        }
+
+    @Test
+    fun composerRequestSetsAndClearsByPlaceUri() =
+        runTest {
+            val writer = controller()
+            assertNull(writer.composerRequested.value)
+            writer.requestComposer(OSM)
+            assertEquals(OSM, writer.composerRequested.value)
+            writer.clearComposerRequest("https://other.example")
+            assertEquals(OSM, writer.composerRequested.value)
+            writer.clearComposerRequest(OSM)
+            assertNull(writer.composerRequested.value)
         }
 }

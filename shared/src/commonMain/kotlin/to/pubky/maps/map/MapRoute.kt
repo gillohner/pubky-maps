@@ -167,10 +167,13 @@ import to.pubky.maps.ui.rememberSafeLinkOpener
 import to.pubky.maps.ui.sidePanelWidth
 import to.pubky.maps.update.AvailableUpdate
 import to.pubky.maps.write.OwnData
+import to.pubky.maps.write.PhotoInput
+import to.pubky.maps.write.PlaceComposerSheet
 import to.pubky.maps.write.WriteController
 import to.pubky.maps.write.WriteIntent
 import to.pubky.maps.write.WriteMessages
 import to.pubky.maps.write.WriteTarget
+import to.pubky.maps.write.rememberPlaceComposerState
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.hypot
@@ -238,8 +241,14 @@ fun MapRoute(
     openIn: OpenInApps? = null,
     /** The user's writes about places; null where there are none. */
     writes: WriteController? = null,
-    /** Opens a write page (tag, post, photo, lists) for a place, or the sign-in first. */
+    /** Picks or takes photos for the place composer; null where photos cannot be picked. */
+    photos: PhotoInput? = null,
+    /** Settings > What is stored online > Photo locations: Public keeps a camera photo's GPS spot. */
+    photoLocationsPublic: Boolean = false,
+    /** Opens a write page (lists, typed post) for a place, or the sign-in first. */
     onWrite: (WriteTarget, WriteIntent) -> Unit = { _, _ -> },
+    /** Opens Settings > Experimental so the user can sign in again for star ratings. */
+    onSignInAgainForTypedPosts: (() -> Unit)? = null,
     /** Opens the Saved screen; null where there is none. */
     onOpenSaved: (() -> Unit)? = null,
     /** Settings > Experimental's typed posts switch: place pages offer typed posts only while it is on. */
@@ -1041,7 +1050,10 @@ fun MapRoute(
                 onSharePlace,
                 openIn,
                 writes,
+                photos,
+                photoLocationsPublic,
                 onWrite,
+                onSignInAgainForTypedPosts,
                 startDirections,
                 directionsUi,
                 onReportProblem,
@@ -1750,7 +1762,10 @@ private fun rememberPlacePage(
     onSharePlace: ((PlaceRef) -> Unit)?,
     openIn: OpenInApps?,
     writes: WriteController?,
+    photos: PhotoInput?,
+    photoLocationsPublic: Boolean,
     onWrite: (WriteTarget, WriteIntent) -> Unit,
+    onSignInAgainForTypedPosts: (() -> Unit)?,
     startDirections: StartDirections?,
     directions: DirectionsUi?,
     onReportProblem: ((NoteTarget) -> Unit)?,
@@ -1760,6 +1775,18 @@ private fun rememberPlacePage(
     opening: Boolean,
     onSheetMoved: () -> Unit,
 ): PlacePageSlot? {
+    val currentPlaceUri by rememberUpdatedState(shown?.place?.uri)
+    val composer = rememberPlaceComposerState(shown?.place?.uri)
+    LaunchedEffect(composer.open, writes) {
+        if (composer.open && composer.maxPhotos == null && writes != null) {
+            composer.maxPhotos = runCatching { writes.photoLimit() }.getOrNull()
+        }
+    }
+    val launchers =
+        photos?.rememberLaunchers { result ->
+            if (composer.pickingPlaceUri != currentPlaceUri) return@rememberLaunchers
+            composer.onPhotoResult(result)
+        }
     LaunchedEffect(shown?.place) {
         val place = shown?.place
         if (place != null) places.pages.open(place) else places.pages.close()
@@ -1807,6 +1834,22 @@ private fun rememberPlacePage(
             writes?.clearInlineTagRequest(matchingInlineTag)
             inlineTagTrigger++
         }
+    }
+    val pendingComposer = writes?.composerRequested?.collectAsStateWithLifecycle()?.value
+    val matchingComposer =
+        if (shown != null && pendingComposer != null && writes.normalize(pendingComposer) == writes.normalize(shown.place.uri)) {
+            pendingComposer
+        } else {
+            null
+        }
+    LaunchedEffect(matchingComposer, shown?.place?.uri) {
+        if (matchingComposer != null) {
+            writes?.clearComposerRequest(matchingComposer)
+            composer.open()
+        }
+    }
+    LaunchedEffect(route != null) {
+        if (route != null) composer.close()
     }
     if (shown == null) {
         if (!opening) return null
@@ -1862,7 +1905,7 @@ private fun rememberPlacePage(
                 if (writes != null &&
                     own != null
                 ) {
-                    placeWriteActions(page, own, writes, onWrite, typedPosts)
+                    placeWriteActions(page, own, writes, onWrite, typedPosts) { composer.open() }
                 } else {
                     null
                 },
@@ -1876,6 +1919,7 @@ private fun rememberPlacePage(
             departures = departures?.takeIf { it.stop == page.departureStop },
             typed = typedUi,
         )
+    val activeDraft = composer.activeDraft()
     return placePageSlot(
         page,
         context,
@@ -1890,6 +1934,57 @@ private fun rememberPlacePage(
         onDragStart = onSheetMoved,
         inlineTagTrigger = inlineTagTrigger,
         bar = route?.let { ui -> { modifier -> RoutePanel(ui, page.title, modifier) } },
+        composerOpen = composer.open && route == null,
+        composer =
+            writes?.let { controller ->
+                { snackbars ->
+                    val visible = composer.open && route == null
+                    PlaceComposerSheet(
+                        visible = visible,
+                        placeName = page.title,
+                        draft = activeDraft,
+                        onTextChange = composer::updateText,
+                        onRatingChange = composer::updateRating,
+                        onChoosePhotos =
+                            launchers?.let { l ->
+                                {
+                                    if (!composer.posting) {
+                                        composer.pickingPlaceUri = page.place.uri
+                                        val remaining = composer.maxPhotos?.let { (it - activeDraft.photos.size).coerceAtLeast(0) }
+                                        l.choose(photoLocationsPublic, remaining)
+                                    }
+                                }
+                            },
+                        onTakePhoto =
+                            launchers?.take?.let { take ->
+                                {
+                                    if (!composer.posting) {
+                                        composer.pickingPlaceUri = page.place.uri
+                                        take(photoLocationsPublic)
+                                    }
+                                }
+                            },
+                        onRemovePhoto = composer::removePhoto,
+                        onAltChange = composer::updateAlt,
+                        onPost = {
+                            composer.submit(
+                                target = page.writeTarget,
+                                targetUri = page.place.uri,
+                                typedPosts = typedPosts,
+                                grant = typedPostsGrant,
+                                visible = visible,
+                                compose = controller::compose,
+                            )
+                        },
+                        onClose = composer::close,
+                        typedPosts = typedPosts,
+                        grant = typedPostsGrant,
+                        maxPhotos = composer.maxPhotos,
+                        onSignInAgain = onSignInAgainForTypedPosts,
+                        snackbars = snackbars,
+                    )
+                }
+            },
     )
 }
 
@@ -1910,6 +2005,8 @@ private fun placePageSlot(
     onDragStart: () -> Unit,
     inlineTagTrigger: Int = 0,
     bar: (@Composable (Modifier) -> Unit)? = null,
+    composerOpen: Boolean = false,
+    composer: (@Composable (@Composable () -> Unit) -> Unit)? = null,
 ): PlacePageSlot =
     PlacePageSlot(
         full = stop == SheetStop.Full,
@@ -1932,6 +2029,8 @@ private fun placePageSlot(
         },
         panel = { modifier -> PlacePanel(page, context, actions, modifier, inlineTagTrigger = inlineTagTrigger) },
         bar = bar,
+        composerOpen = composerOpen,
+        composer = composer,
     )
 
 /**
@@ -2083,6 +2182,7 @@ internal fun placeWriteActions(
     writes: WriteController,
     onWrite: (WriteTarget, WriteIntent) -> Unit,
     typedPosts: Boolean = false,
+    onOpenComposer: () -> Unit = {},
 ): PlaceWriteActions {
     val links = ownLinks(page, writes)
     val ownPlace = own.forPlace(links)
@@ -2090,6 +2190,8 @@ internal fun placeWriteActions(
     val signInToTag = writes.needsSignIn(WriteIntent.Tag)
 
     fun open(intent: WriteIntent) = if (writes.needsSignIn(intent)) writes.signInFirst(target, intent) else onWrite(target, intent)
+
+    fun openComposer(intent: WriteIntent) = if (writes.needsSignIn(intent)) writes.signInFirst(target, intent) else onOpenComposer()
     return PlaceWriteActions(
         own = ownPlace,
         viewer = own.viewer,
@@ -2117,8 +2219,8 @@ internal fun placeWriteActions(
                 }
             }
         },
-        onPost = { open(WriteIntent.Post) },
-        onPhoto = { open(WriteIntent.Photo) },
+        onPost = { openComposer(WriteIntent.Post) },
+        onPhoto = { openComposer(WriteIntent.Photo) },
         onAddToList = { open(WriteIntent.AddToList) },
         waiting = own.offline,
         busy = own.busy,

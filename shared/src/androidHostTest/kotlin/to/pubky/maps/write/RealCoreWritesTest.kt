@@ -8,6 +8,7 @@ import kotlinx.serialization.json.jsonPrimitive
 import to.pubky.maps.account.CoreFailure
 import to.pubky.maps.core.CollectionItem
 import to.pubky.maps.core.OwnCollection
+import to.pubky.maps.core.PhotoAttachment
 import to.pubky.maps.core.PubkyMapsCore
 import to.pubky.maps.core.buildBookmark
 import to.pubky.maps.core.buildCollection
@@ -16,6 +17,7 @@ import to.pubky.maps.core.buildPhotoPost
 import to.pubky.maps.core.buildReview
 import to.pubky.maps.core.buildTag
 import to.pubky.maps.core.defaultCoreConfig
+import to.pubky.maps.core.maxPostAttachments
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -88,13 +90,38 @@ class RealCoreWritesTest {
         val uploaded = buildPhotoFile(AUTHOR, JPEG, "image/jpeg")
         assertTrue(uploaded.path.startsWith("/pub/social/v1/files/") && uploaded.path.endsWith(".jpg"), uploaded.path)
         val file = uploaded.uri
-        val post = buildPhotoPost(AUTHOR, PLACE, file, "The bar", null)
+        val post = buildPhotoPost(AUTHOR, PLACE, listOf(PhotoAttachment(file, "The bar")), null)
 
         val body = json(post.json)
         assertEquals("image", body["kind"]!!.jsonPrimitive.content)
         assertEquals(PLACE, body["embed"]!!.jsonPrimitive.content)
         assertTrue(post.json.contains(file))
         assertTrue(post.json.contains("The bar"))
+    }
+
+    @Test
+    fun multiplePhotosBuildOneImagePostWithinTheSpecsAttachmentLimit() {
+        val writes = UniffiPubkyWrites { error("the core was built") }
+        assertEquals(maxPostAttachments().toInt(), writes.maxPhotoAttachments)
+        val second = JPEG + "view2".encodeToByteArray()
+        val built =
+            writes.buildPhotos(
+                AUTHOR,
+                PLACE,
+                listOf(
+                    PhotoAttachmentInput(JPEG, "image/jpeg", "Front"),
+                    PhotoAttachmentInput(second, "image/jpeg", "Terrace"),
+                ),
+                "Two shots in one post",
+            )
+        assertEquals(2, built.filePaths.size)
+        val body = json(built.post.json)
+        assertEquals("image", body["kind"]!!.jsonPrimitive.content)
+        assertEquals("Two shots in one post", body["content"]!!.jsonPrimitive.content)
+        val attachments = body["attachments"]!!.jsonArray
+        assertEquals(2, attachments.size)
+        assertEquals("Front", attachments[0].jsonObject["alt"]!!.jsonPrimitive.content)
+        assertEquals("Terrace", attachments[1].jsonObject["alt"]!!.jsonPrimitive.content)
     }
 
     @Test
@@ -159,7 +186,7 @@ class RealCoreWritesTest {
             assertFailsWith<CoreFailure>("the core refuses a post of only $code") { writes.buildPost(AUTHOR, PLACE, "$c") }
 
             val file = buildPhotoFile(AUTHOR, JPEG, "image/jpeg").uri
-            val photo = json(buildPhotoPost(AUTHOR, PLACE, file, photoAlt("${c}The bar$c"), null).json)
+            val photo = json(buildPhotoPost(AUTHOR, PLACE, listOf(PhotoAttachment(file, photoAlt("${c}The bar$c"))), null).json)
             assertEquals(
                 "The bar",
                 photo["attachments"]!!

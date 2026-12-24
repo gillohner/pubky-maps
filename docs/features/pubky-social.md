@@ -107,9 +107,9 @@ You must be signed in. A write that needs the homeserver opens the sign-in first
 after it.
 
 - The page's action row has **Bookmark**, **Tag**, **Post** and **Add to collection**.
-- Tags sit inline right under the action row (`+ Tag` to type one); the other sections have **Add photo**, **Write a post** and **Add to collection**.
+- Tags sit inline right under the action row (`+ Tag` to type one); **Post**, **Write a post** and **Add photo** open one composer bottom sheet over the place page, and **Add to collection** opens its page.
 - Every object is built by the core's spec builders.
-- The Post, photo and Collection pages show a Public badge first, and how many characters their
+- The Collection and typed-post pages show a Public badge first, and how many characters their
   fields hold ("16 / 2000"). Past the limit the field turns red and the page's button (**Post**,
   **Create collection with this place**) turns off. The limits: a Post and a photo's caption 2000
   characters, a photo's description 1000, a Collection's title 100 and its description 500.
@@ -117,6 +117,7 @@ after it.
   inside it.
 - On a screen wider than 640 dp (a tablet, a phone in landscape) a write page is a 640 dp column in
   the middle, its bar too: **Close** starts and **Post** or **Send** ends where the fields do.
+  The composer bottom sheet is capped at 640 dp and centred over the map and place panel.
 
 ### Tags
 
@@ -140,20 +141,41 @@ Tags go directly on the place page in a row right under the action buttons, on t
   20); an error shows only when non-whitespace typing leaves nothing usable left (`:,`) or goes past
   20 characters.
 
-### Posts
+### Posts and photos
 
-A Post is a public `note` replying to the place, up to 2000 characters. It is sent without the
-whitespace around it and counted in code points as the spec counts it (most emoji are one character); a Post of only
-whitespace cannot be sent.
+Tapping **Post**, **Write a post**, **Add photo**, **Photo** or **Post** in the empty **Add** row
+opens one composer bottom sheet over the place page, so the place stays visible above the scrim and
+the keyboard pushes the composer up cleanly. Swiping the sheet down, tapping the scrim or pressing
+Back closes it and keeps your draft (text, star rating and attached photos) while that place page
+stays open; text and star rating (plus an active camera/picker flow) also survive an activity
+restart, whereas attached photo previews stay in memory for the current session and need to be
+re-attached after an activity restart.
 
-### Photos
-
-A photo is picked or taken, then re-encoded on the phone as JPEG (HEIC too). This drops camera and
-phone details and, unless Photo locations is Public, its GPS spot. It is then uploaded and posted
-as an `image` Post embedding the place, with alt text.
-
-The description (alt text, up to 1000 characters) and the caption are sent without the whitespace
-around them, a blank one as none, and counted in code points as the spec counts them.
+- **Text:** one field, up to 2000 characters, sent without the whitespace around it and counted in
+  code points as the spec counts it (most emoji are one character); whitespace alone cannot be
+  posted. The character counter (`1800 / 2000`) shows only from 200 characters left on (red past
+  2000).
+- **Stars (experimental):** when [typed posts](typed-posts.md) are on in Settings → Experimental, a
+  row of 1 to 5 stars sits at the top (tapping the chosen star clears it). If your sign-in does not
+  allow typed posts yet, choosing a rating asks you to sign in again and keeps **Post** off until
+  you sign in again or clear the rating. With a rating, text up to 1000 characters is posted as a
+  `Review` typed post; longer text is sent alongside the rating as a separate `note` post (or as the
+  caption on the photo post when photos are attached).
+- **Photos:** **Add photos** opens the photo picker (for up to the remaining slots of the spec's 10
+  attachments) or lets you choose between **Choose photos** and **Take a photo** when the phone has
+  a camera. At 10 photos, **Add photos** disables with a note; any extra photos a picker returns are
+  dropped with a message. Each photo is re-encoded on the phone as JPEG (HEIC too), stripping camera
+  and phone details and, unless Photo locations is Public, its GPS spot (when a camera photo keeps
+  its location, the composer says so).
+- Each attached photo shows as a thumbnail with an **×** button to remove it and a small **Alt**
+  pill that opens an optional description field (up to 1000 characters, counter from 800 on) for
+  people who cannot see the photo.
+- **Post** (with a small globe icon beside it showing posts are public) queues the rating (when set)
+  and **one** `image` post attaching every photo (uploading every file before writing the post) or one
+  `note` post when no photo is attached, atomically so a failure leaves nothing queued. While it
+  is being saved to the outbox, **Post** stays off and the draft cannot be edited; the draft is
+  cleared only once it is in the outbox (if building or saving to the phone fails, the composer
+  reopens with the draft kept).
 
 ### Bookmarks
 
@@ -371,7 +393,8 @@ Paths are under `shared/src/commonMain/kotlin/to/pubky/maps/` unless they start 
   opens it (`PubkyPassport.android.kt`: a Custom Tab).
 - `account/WebPagePlaces.kt`, `account/AccountPlaces.kt`: web-page checks and naming places.
 - `write/WriteController.kt`, `write/PubkyWrites.kt`: writes and the outbox.
-- `write/PostPage.kt`, `write/PhotoPage.kt`, `write/ListPage.kt`: write pages (`write/TagLabels.kt`: inline tag normalisation, feedback and suggestions).
+- `write/PlaceComposer.kt`, `write/ListPage.kt`: the place composer bottom sheet and the
+  Add to collection page (`write/TagLabels.kt`: inline tag normalisation, feedback and suggestions).
 - `write/SavedScreen.kt`: the Bookmarks screen; `write/PlacesGpx.kt`: the Bookmarked places or a
   collection as a GPX file (`tracks/GpxWriter.kt`).
 - `androidApp/src/main/kotlin/to/pubky/maps/android/OutboxJob.kt`: the background job.

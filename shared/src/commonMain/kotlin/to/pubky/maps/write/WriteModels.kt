@@ -106,19 +106,61 @@ sealed interface WriteOp {
         val json: String,
     ) : WriteOp
 
-    /** A photo post; [file] is the prepared photo (metadata stripped) on this phone until it is sent to [filePath]. */
+    /** One prepared photo file on this phone ([file]) and its upload path ([filePath]). */
+    @Serializable
+    data class PhotoUpload(
+        val file: String,
+        val filePath: String,
+    )
+
+    /**
+     * A photo post; each entry in [uploads] holds a prepared photo (metadata stripped) on this phone
+     * until it is uploaded before sending the post. Legacy single-photo outbox rows decode [file] and
+     * [filePath] into [uploads].
+     */
     @Serializable
     @SerialName("photo")
     data class Photo(
         override val place: String,
-        val file: String,
+        val file: String? = null,
         val caption: String?,
         val at: Long,
-        val filePath: String,
+        val filePath: String? = null,
         val path: String,
         val uri: String,
         val json: String,
-    ) : WriteOp
+        val files: List<PhotoUpload> = emptyList(),
+    ) : WriteOp {
+        /** Single-photo constructor kept compatible with existing callers and tests. */
+        constructor(
+            place: String,
+            file: String,
+            caption: String?,
+            at: Long,
+            filePath: String,
+            path: String,
+            uri: String,
+            json: String,
+        ) : this(
+            place = place,
+            file = file,
+            caption = caption,
+            at = at,
+            filePath = filePath,
+            path = path,
+            uri = uri,
+            json = json,
+            files = emptyList(),
+        )
+
+        val uploads: List<PhotoUpload>
+            get() =
+                when {
+                    files.isNotEmpty() -> files
+                    file != null && filePath != null -> listOf(PhotoUpload(file, filePath))
+                    else -> emptyList()
+                }
+    }
 
     /**
      * A typed post (experimental) built when the user wrote it: a `maps` post under

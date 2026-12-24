@@ -60,6 +60,38 @@ class SqlWriteStoreTest {
     }
 
     @Test
+    fun theOutboxDecodesLegacySinglePhotoAndStoresMultiPhoto() {
+        val db = accountDb()
+        CacheDatabase(db).cacheQueries.putOutbox(
+            """{"type":"photo","place":"geo:47.1,8.5","file":"/data/old.photo","caption":"Legacy","at":5,"filePath":"/pub/social/v1/files/OLD.jpg","path":"/pub/social/v1/posts/OLD/OLD.json","uri":"pubky://x","json":"{}"}""",
+        )
+        val multi =
+            WriteOp.Photo(
+                place = "geo:47.1,8.5",
+                caption = "Multi",
+                at = 10,
+                path = "/pub/social/v1/posts/M/M.json",
+                uri = "pubky://x/m",
+                json = "{}",
+                files =
+                    listOf(
+                        WriteOp.PhotoUpload("/data/1.photo", "/pub/social/v1/files/F1.jpg"),
+                        WriteOp.PhotoUpload("/data/2.photo", "/pub/social/v1/files/F2.jpg"),
+                    ),
+            )
+        val store = SqlWriteStore(db)
+        store.enqueue(multi)
+
+        val queued = store.queue()
+        assertEquals(2, queued.size)
+        val legacy = queued[0].op as WriteOp.Photo
+        assertEquals(listOf(WriteOp.PhotoUpload("/data/old.photo", "/pub/social/v1/files/OLD.jpg")), legacy.uploads)
+        val decodedMulti = queued[1].op as WriteOp.Photo
+        assertEquals(2, decodedMulti.uploads.size)
+        assertEquals("/data/2.photo", decodedMulti.uploads[1].file)
+    }
+
+    @Test
     fun listsAreReplacedPerRoot() {
         val store = SqlWriteStore(accountDb())
         store.replaceLists(private = false, listOf(list))
@@ -382,5 +414,40 @@ class SqlWriteStoreTest {
             PhoneSaved("https://www.openstreetmap.org/node/1", "Schober", 10, GeoPoint(47.37159, 8.54531), "Café", summaryPartial = true),
             phone.read().saved.single(),
         )
+    }
+
+    @Test
+    fun enqueueAllCommitsTogetherAndRollsBackWholeTransactionWhenSecondInsertFails() {
+        val driver = accountDb()
+        val store = SqlWriteStore(driver)
+        val review =
+            WriteOp.TypedPost(
+                place = "https://www.openstreetmap.org/node/1",
+                draft = TypedDraft.Review(5, "Great"),
+                at = 10L,
+                path = "/pub/maps/v1/posts/R",
+                uri = "pubky://x/r",
+                json = "{}",
+            )
+        driver.execute(
+            null,
+            """
+            CREATE TRIGGER fail_second_outbox BEFORE INSERT ON outbox
+            WHEN (SELECT COUNT(*) FROM outbox) >= 1
+            BEGIN
+                SELECT RAISE(ABORT, 'disk full');
+            END;
+            """.trimIndent(),
+            0,
+        )
+
+        val failure = runCatching { store.enqueueAll(listOf(review, photo)) }.exceptionOrNull()
+        assertTrue(failure != null)
+        assertTrue(store.queue().isEmpty(), "failed second insert rolls back the first op too")
+
+        driver.execute(null, "DROP TRIGGER fail_second_outbox;", 0)
+        val queued = store.enqueueAll(listOf(review, photo))
+        assertEquals(2, queued.size)
+        assertEquals(queued, store.queue())
     }
 }

@@ -169,6 +169,8 @@ class PlacePageSlot(
     val sheet: @Composable (frame: SheetFrame) -> Unit,
     val panel: @Composable (modifier: Modifier) -> Unit,
     val bar: (@Composable (modifier: Modifier) -> Unit)? = null,
+    val composerOpen: Boolean = false,
+    val composer: (@Composable (snackbars: @Composable () -> Unit) -> Unit)? = null,
 )
 
 /** What the map screen shows of search: plain state, so screenshots need no network. */
@@ -404,6 +406,9 @@ fun MapScreen(
                 layers = layers,
                 onOpenLayers = { layersOpen = true },
             )
+        val searchPage = search != null && !wide && mode == SearchMode.Editing
+        val closePanels = searchPage || startSearch != null
+        val composerShown = placePage?.composer != null && placePage.composerOpen && areaPicker == null && guidance == null && !closePanels
         // Under an open Map data panel nothing else is in TalkBack's reach, as under a modal sheet.
         // The list of missing parts covers guidance too: nothing under it is in TalkBack's reach.
         Box(
@@ -428,7 +433,6 @@ fun MapScreen(
                     enter = fadeIn(Motion.effects()),
                     exit = fadeOut(Motion.effectsFast()),
                 ) {
-                    val searchPage = search != null && !wide && mode == SearchMode.Editing
                     val phoneSheet =
                         when {
                             sheetShown -> MapPart.Results
@@ -439,7 +443,6 @@ fun MapScreen(
                     // place), a full-screen search page or end search closes an already-open Layers or
                     // offline panel. Tapping Layers while a peeking or half sheet is already open opens
                     // the panel over the sheet.
-                    val closePanels = searchPage || startSearch != null
                     LaunchedEffect(phoneSheet) {
                         if (phoneSheet != MapPart.None) {
                             layersOpen = false
@@ -481,9 +484,19 @@ fun MapScreen(
                     }
                     if (page != null) kept.page = page
                     kept.sheets.see(phoneSheet)
-                    // Under an open Layers or offline sheet nothing behind its shade (including any phone
+                    // Under an open Layers, offline or composer sheet nothing behind its shade (including any phone
                     // sheet) is in TalkBack's reach.
-                    Box(Modifier.fillMaxSize().then(if (layersShown || offlineShown) Modifier.clearAndSetSemantics {} else Modifier)) {
+                    Box(
+                        Modifier.fillMaxSize().then(
+                            if (layersShown || offlineShown ||
+                                composerShown
+                            ) {
+                                Modifier.clearAndSetSemantics {}
+                            } else {
+                                Modifier
+                            },
+                        ),
+                    ) {
                         StatusBarScrim()
                         // One scope for everything that grows into something else: the bar into the search page, a
                         // result's row into the place's header.
@@ -683,8 +696,9 @@ fun MapScreen(
                                             buttons = buttons,
                                             snackbarHostState = snackbarHostState,
                                             creditsStart = if (pagePanel || searchPanel) panelWidth + MapControlMargin else 0.dp,
-                                            // The open layers panel shows them over itself, where they are seen and TalkBack reaches them.
-                                            snackbars = !layersShown && !mapDataOpen && !missingOpen && foragingCell == null,
+                                            // The open layers or composer panel shows them over itself, where they are seen and TalkBack reaches them.
+                                            snackbars =
+                                                !layersShown && !mapDataOpen && !missingOpen && foragingCell == null && !composerShown,
                                         )
                                     }
                                 }
@@ -761,12 +775,16 @@ fun MapScreen(
                                                     sheetModifier = (if (staying) reportsSheetTop else Modifier).then(underStartSearch),
                                                     above = { Box(underStartSearch) { riding(false) } },
                                                     ride = ride,
-                                                    // The sheet's own host, always laid out: a write's Undo or its failure shows at every stop.
+                                                    // The sheet's own host, always laid out when no modal panel covers it: a write's Undo or its failure shows at every stop.
                                                     snackbars = {
-                                                        SnackbarHost(
-                                                            snackbarHostState,
-                                                            Modifier.padding(horizontal = MapControlMargin),
-                                                        )
+                                                        if (!layersShown && !offlineShown && !mapDataOpen && !missingOpen &&
+                                                            !composerShown
+                                                        ) {
+                                                            SnackbarHost(
+                                                                snackbarHostState,
+                                                                Modifier.padding(horizontal = MapControlMargin),
+                                                            )
+                                                        }
                                                     },
                                                     snackbarSpace = insets.calculateBottomPadding() + Space.sm,
                                                     onMapBottom = { bottom ->
@@ -836,6 +854,7 @@ fun MapScreen(
                             snackbars = { PanelSnackbars(snackbarHostState) },
                         )
                     }
+                    if (!closePanels) placePage?.composer?.invoke { if (foragingCell == null) PanelSnackbars(snackbarHostState) }
                 }
                 // The room a page left in view is not the guidance screen's.
                 if (guidance != null) SideEffect { report(null) }
@@ -849,8 +868,8 @@ fun MapScreen(
                 }
             }
         }
-        // Guidance and the place sheet keep their own snackbar host in sight: one host at a time.
-        val ownHost = (guidance != null || (page != null && !wide && areaPicker == null)) && foragingCell == null
+        // Guidance, the composer and the place sheet keep their own snackbar host in sight: one host at a time.
+        val ownHost = (guidance != null || composerShown || (page != null && !wide && areaPicker == null)) && foragingCell == null
         if (missingOpen) SystemBack { missingOpen = false }
         MissingServicesPanel(
             visible = missingOpen,

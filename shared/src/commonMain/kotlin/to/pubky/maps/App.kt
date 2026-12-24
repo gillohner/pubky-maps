@@ -39,8 +39,10 @@ import to.pubky.maps.account.SignInAgain
 import to.pubky.maps.account.accountPlaceLabel
 import to.pubky.maps.account.accountRowTarget
 import to.pubky.maps.config.AppSettings
+import to.pubky.maps.config.DataKind
 import to.pubky.maps.config.Service
 import to.pubky.maps.config.SettingsRepository
+import to.pubky.maps.config.StorageChoice
 import to.pubky.maps.config.ThemeChoice
 import to.pubky.maps.config.detailsOn
 import to.pubky.maps.config.withDetail
@@ -96,8 +98,6 @@ import to.pubky.maps.update.UpdatesUiState
 import to.pubky.maps.update.readyToInstall
 import to.pubky.maps.write.ListRoute
 import to.pubky.maps.write.OwnData
-import to.pubky.maps.write.PhotoRoute
-import to.pubky.maps.write.PostRoute
 import to.pubky.maps.write.SavedRoute
 import to.pubky.maps.write.TypedPostRoute
 import to.pubky.maps.write.WriteIntent
@@ -437,6 +437,10 @@ private fun AppNavigation(
                     }
                 }
 
+                WriteIntent.Post, WriteIntent.Photo -> {
+                    controller.requestComposer(waiting.target.uri)
+                }
+
                 else -> {
                     navController.open(WriteDestination(waiting.intent, waiting.target))
                 }
@@ -578,8 +582,14 @@ private fun AppNavigation(
                         )
                     },
                 writes = writes?.controller,
+                photos = writes?.photos,
+                photoLocationsPublic = settings.storage(DataKind.PhotoLocations) == StorageChoice.Public,
                 onWrite = { target, intent ->
                     navController.open(WriteDestination(intent, target))
+                },
+                onSignInAgainForTypedPosts = {
+                    navController.open(SettingsDestination)
+                    navController.open(ExperimentalDestination)
                 },
                 onOpenSaved = writes?.let { { navController.open(SavedDestination) } },
                 typedPosts = settings.typedPosts,
@@ -827,10 +837,6 @@ private fun AppNavigation(
                         ?.value
                 val signedIn = (accountState as? AccountState.SignedIn)?.takeUnless { it.signingOut } != null
                 when (WriteIntent.entries.firstOrNull { it.name == route.intent }) {
-                    WriteIntent.Post -> {
-                        PostRoute(writes.controller, target, onClose = back)
-                    }
-
                     // Switched off meanwhile (a sign-in first that ended after it): no typed post page.
                     WriteIntent.TypedPost -> {
                         if (!settings.typedPosts) {
@@ -850,15 +856,11 @@ private fun AppNavigation(
                         }
                     }
 
-                    WriteIntent.Photo -> {
-                        writes.photos?.let { PhotoRoute(writes.controller, it, settings, target, onClose = back) }
-                    }
-
                     WriteIntent.AddToList -> {
                         ListRoute(writes.controller, settings, target, page, signedIn, onClose = back)
                     }
 
-                    WriteIntent.Save, WriteIntent.Tag, null -> {}
+                    WriteIntent.Save, WriteIntent.Tag, WriteIntent.Post, WriteIntent.Photo, null -> {}
                 }
             }
             composable<SavedDestination> {

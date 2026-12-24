@@ -169,7 +169,8 @@ cross-fade to it when it comes; a part that comes with nothing leaves. Section t
 `titleMedium`, without dividers.
 
 Signed in, the Photos, Posts and Collections that have nothing give way to one **Add** row
-once every part has answered: a button for each (Photo, Post, Collection). What waits to be
+once every part has answered: a button for each (Photo, Post, Collection). **Post**, **Write a
+post** and **Add photo** open the composer bottom sheet over the place page. What waits to be
 sent (a Tag, a Post, a collection) has a clock; one line under the actions says what the clock
 means ("Waiting for a connection"), and TalkBack reads the clock as "Not sent yet".
 

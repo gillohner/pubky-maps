@@ -220,7 +220,7 @@ fun MapSheet(
         val lowestWanted =
             when {
                 heights == SheetHeights.One -> {
-                    whole.coerceAtMost(maxSheet)
+                    (whole + imeExtraPx).coerceAtMost(maxSheet)
                 }
 
                 // Until the list's first row is measured, the handle and a row at the normal font size.

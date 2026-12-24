@@ -433,6 +433,41 @@ async fn place_objects_round_trip() {
     assert_eq!(post["kind"], "image");
     assert_eq!(post["embed"], "geo:47.37687,8.54169");
     assert_eq!(post["attachments"][0]["uri"], photo.file.uri);
+    let mut second_jpeg = jpeg.clone();
+    second_jpeg.extend_from_slice(b" view 2");
+    let multi = core
+        .post_photos(
+            "geo:47.376871,8.541694".into(),
+            vec![
+                pubky_maps_core::NewPhoto {
+                    image: jpeg.clone(),
+                    mime_type: "image/jpeg".into(),
+                    alt: Some("Inside".into()),
+                },
+                pubky_maps_core::NewPhoto {
+                    image: second_jpeg.clone(),
+                    mime_type: "image/jpeg".into(),
+                    alt: Some("Terrace".into()),
+                },
+            ],
+            Some("One post, two views".into()),
+        )
+        .await
+        .unwrap();
+    assert_eq!(multi.files.len(), 2);
+    assert_eq!(
+        core.get(multi.files[1].path.clone()).await.unwrap(),
+        second_jpeg
+    );
+    let multi_post: serde_json::Value =
+        serde_json::from_slice(&core.get(multi.post.path.clone()).await.unwrap()).unwrap();
+    assert_eq!(multi_post["kind"], "image");
+    assert_eq!(multi_post["content"], "One post, two views");
+    assert_eq!(multi_post["attachments"].as_array().unwrap().len(), 2);
+    assert_eq!(multi_post["attachments"][0]["uri"], multi.files[0].uri);
+    assert_eq!(multi_post["attachments"][0]["alt"], "Inside");
+    assert_eq!(multi_post["attachments"][1]["uri"], multi.files[1].uri);
+    assert_eq!(multi_post["attachments"][1]["alt"], "Terrace");
     let heic = core
         .post_photo(
             place.into(),

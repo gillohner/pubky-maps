@@ -62,12 +62,46 @@ private fun rememberAndroidPhotoLaunchers(onResult: (PhotoResult) -> Unit): Phot
         }
     }
 
-    val picker =
+    fun prepareMany(uris: List<Uri>) {
+        report(PhotoResult.Preparing)
+        scope.launch {
+            val prepared = mutableListOf<PreparedPhoto>()
+            var failure: String? = null
+            withContext(Dispatchers.Default) {
+                for (uri in uris) {
+                    try {
+                        prepared += PhotoPreparer.prepare(context.contentResolver, uri, keepLocation)
+                    } catch (e: PhotoException) {
+                        if (failure == null) failure = e.message
+                    } catch (e: OutOfMemoryError) {
+                        if (failure == null) failure = "The photo is too large for this phone (${e.message ?: "out of memory"})."
+                    } catch (
+                        // Anything else a photo app or a decoder throws must not take the app down.
+                        @Suppress("TooGenericExceptionCaught") e: Exception,
+                    ) {
+                        if (failure == null) failure = "The photo could not be read (${e.message ?: e::class.simpleName})."
+                    }
+                }
+            }
+            if (prepared.isNotEmpty()) report(PhotoResult.Ready(prepared))
+            failure?.let { report(PhotoResult.Failed(it)) }
+        }
+    }
+
+    val singlePicker =
         rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri: Uri? ->
             if (uri == null) {
                 report(PhotoResult.Cancelled)
             } else {
-                prepare { PhotoPreparer.prepare(context.contentResolver, uri, keepLocation) }
+                prepareMany(listOf(uri))
+            }
+        }
+    val multiPicker =
+        rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia()) { uris: List<Uri> ->
+            if (uris.isEmpty()) {
+                report(PhotoResult.Cancelled)
+            } else {
+                prepareMany(uris)
             }
         }
     val camera =
@@ -89,9 +123,28 @@ private fun rememberAndroidPhotoLaunchers(onResult: (PhotoResult) -> Unit): Phot
         }
     val hasCamera = remember(context) { context.packageManager.hasSystemFeature(PackageManager.FEATURE_CAMERA_ANY) }
     return PhotoLaunchers(
-        choose = { keep ->
+        choose = { keep, remaining ->
+            if (remaining != null && remaining <= 0) return@PhotoLaunchers
             keepLocation = keep
-            picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+            when {
+                remaining == 1 -> {
+                    singlePicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                }
+
+                remaining != null -> {
+                    multiPicker.launch(
+                        PickVisualMediaRequest
+                            .Builder()
+                            .setMediaType(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                            .setMaxItems(remaining)
+                            .build(),
+                    )
+                }
+
+                else -> {
+                    multiPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                }
+            }
         },
         take =
             if (hasCamera) {
