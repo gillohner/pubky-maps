@@ -8,7 +8,9 @@ Usage: ktlint-cache-self-check.py
 import contextlib
 import importlib.util
 import io
+import os
 import re
+import signal
 import sys
 import tempfile
 import time
@@ -40,6 +42,32 @@ def make_fake_checkout(base, script_body):
     init_script.write_text("")
     cache = base / "cache"
     return checkout, init_script, cache
+
+
+def is_pid_alive(pid):
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    stat = Path(f"/proc/{pid}/stat")
+    if stat.is_file():
+        try:
+            after_comm = stat.read_text().rsplit(") ", 1)[1]
+            if after_comm.startswith("Z "):
+                return False
+        except (OSError, IndexError):
+            pass
+    return True
+
+
+def wait_pid_gone(pid, wait=1.0):
+    deadline = time.monotonic() + wait
+    while True:
+        if not is_pid_alive(pid):
+            return True
+        if time.monotonic() >= deadline:
+            return False
+        time.sleep(0.02)
 
 
 def call_gradle(checkout, init_script, cache, *tasks, **kwargs):
@@ -122,20 +150,32 @@ with tempfile.TemporaryDirectory(prefix="ktlint-cache-self-check-") as tmp:
     expect("--offline" not in lines4[0].split() and "--offline" in lines4[1].split(),
            f"--offline forwarding wrong: {lines4}")
 
-    # 5. Child process holding stdout is killed with the session on timeout (does not hang 30s).
+    # 5. Child process holding stdout is killed with the session on timeout (does not hang 30s and leaves no child alive).
     case5 = tmp / "case5"
     case5.mkdir()
+    pids5 = case5 / "child_pids"
     checkout, init_script, cache = make_fake_checkout(
         case5,
-        'echo "spawning child"\n'
         'sleep 30 &\n'
+        f'echo "$!" >> "{pids5}"\n'
+        'echo "spawning child"\n'
         'wait\n',
     )
     start = time.monotonic()
-    ok, output, err = call_gradle(checkout, init_script, cache, ":shared:check", timeout=0.3)
+    ok, output, err = call_gradle(checkout, init_script, cache, ":shared:check", timeout=0.4)
     elapsed = time.monotonic() - start
     expect(not ok and elapsed < 6.0, f"timeout hung on child process: elapsed={elapsed:.2f}s")
     expect("spawning child" in err and "spawning child" in output, f"missing child partial output: err={err!r} output={output!r}")
+    child_pids = [int(line) for line in pids5.read_text().splitlines() if line.strip()] if pids5.is_file() else []
+    expect(len(child_pids) == 2, f"expected 2 child PIDs from 2 timeout attempts, got {child_pids!r}")
+    for pid in child_pids:
+        gone = wait_pid_gone(pid)
+        if not gone:
+            try:
+                os.kill(pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+        expect(gone, f"child process {pid} survived timeout")
 
 # 6. parse_args accepts defaults, --offline, positive --timeout, and rejects invalid --timeout.
 defaults = ktlint_cache_check.parse_args([])
