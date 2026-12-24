@@ -628,6 +628,7 @@ class PlacePageController(
                     buildSet {
                         socialToSave?.tags?.forEach { addAll(it.taggers) }
                         postsToSave.forEach { add(it.author) }
+                        page.viewer?.let(::add)
                     }
                 page.people
                     .filterKeys { it in keptIds }

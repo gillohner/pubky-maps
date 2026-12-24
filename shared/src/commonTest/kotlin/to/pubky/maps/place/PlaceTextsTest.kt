@@ -645,7 +645,7 @@ class PlaceTextsTest {
             offlineNoteText(followedBothDown.copy(card = card), savedDate = "25 Nov, 09:12"),
         )
         assertEquals(
-            "Followed Pubky; copy from 25 Nov, 09:12.",
+            "Some of this is from 25 Nov, 09:12.",
             offlineNoteText(followedBothDown, savedDate = "25 Nov, 09:12"),
         )
         assertEquals(
@@ -653,7 +653,7 @@ class PlaceTextsTest {
             offlineNoteText(followedBothDown.copy(failed = setOf(PlacePart.Social, PlacePart.Posts)), savedDate = null),
         )
         assertEquals(
-            "Followed Pubky; copy from 25 Nov, 09:12.",
+            "Some of this is from 25 Nov, 09:12.",
             offlineNoteText(followedBothDown.copy(failed = setOf(PlacePart.Social, PlacePart.Posts)), savedDate = "25 Nov, 09:12"),
         )
         assertEquals(

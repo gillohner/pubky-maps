@@ -373,7 +373,7 @@ internal fun offlineNoteText(
     return when {
         page.followedFallback && shown != null && PlacePart.Card in page.failed -> {
             if (savedDate != null) {
-                if (hasSavedDetails) "Place details are from $savedDate." else "Followed Pubky; copy from $savedDate."
+                if (hasSavedDetails) "Place details are from $savedDate." else "Some of this is from $savedDate."
             } else {
                 "Showing $shown from people you follow (no place card)."
             }
@@ -381,7 +381,7 @@ internal fun offlineNoteText(
 
         page.followedFallback && shown != null -> {
             if (savedDate != null) {
-                "Followed Pubky; copy from $savedDate."
+                "Some of this is from $savedDate."
             } else {
                 "Showing $shown from people you follow. Those of others could not load."
             }
@@ -448,10 +448,6 @@ private fun shownPubkyLabel(page: PlacePageState): String? {
     }
 }
 
-/** What TalkBack says of the clock on a post or collection that waits to be sent. */
-internal const val NOT_SENT_YET = "Not sent yet"
-
->>>>>>> eac12b9 (fix(places): keep offline note accurate and single-line on phone)
 /** Draws a remote image (see [LocalRemoteImage]). */
 typealias RemoteImageContent = @Composable (
     url: String,

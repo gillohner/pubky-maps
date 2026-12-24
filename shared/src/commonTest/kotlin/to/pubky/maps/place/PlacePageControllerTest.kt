@@ -2062,4 +2062,61 @@ class PlacePageControllerTest {
             assertEquals(5_000L, saved2.socialAt)
             assertTrue(saved2.posts.isEmpty())
         }
+
+    @Test
+    fun saveKeepsViewerProfileWhenFollowedPostArrivesWithoutNexus() =
+        runTest {
+            val cache = MemoryPlaceCache()
+            cache.saved[FakePlaceData.SCHOBER] =
+                PlaceSnapshot(
+                    uri = FakePlaceData.SCHOBER,
+                    people = listOf(PlacePerson("me", "Me", "https://example.invalid/me.png", followed = false)),
+                    savedAt = 1_000,
+                    viewer = "me",
+                )
+            val followed =
+                object : FollowedPlaceSource {
+                    override suspend fun socialOf(
+                        links: List<String>,
+                        viewer: String,
+                        force: Boolean,
+                    ): SourceAnswer<FollowedPlaceSocial> =
+                        SourceAnswer.Answered(
+                            FollowedPlaceSocial(
+                                social = PlaceSocial(emptyList(), emptyList(), 0, 0),
+                                posts =
+                                    listOf(
+                                        PlacePost(
+                                            "pubky://alice/pub/social/v1/posts/p1",
+                                            "alice",
+                                            "note",
+                                            "Warm croissants",
+                                            500,
+                                            emptyList(),
+                                        ),
+                                    ),
+                                people = mapOf("alice" to PlacePerson("alice", "Alice", null, followed = true)),
+                            ),
+                            "homeservers",
+                        )
+
+                    override suspend fun placesIn(
+                        area: GeoBox,
+                        viewer: String,
+                        force: Boolean,
+                    ): SourceAnswer<List<MapPlace>> = SourceAnswer.Answered(emptyList(), "homeservers")
+                }
+            val data = FakePlaceData().apply { nexusDown = true }
+            val pages = controller(data, cache = cache, viewer = "me", followed = followed)
+            pages.open(schober)
+            advanceUntilIdle()
+
+            assertTrue(pages.state.value!!.followedFallback)
+            val saved = cache.saved[FakePlaceData.SCHOBER]!!
+            val viewerPerson = saved.people.singleOrNull { it.id == "me" }
+            assertEquals("Me", viewerPerson?.name)
+            assertEquals("https://example.invalid/me.png", viewerPerson?.avatarUrl)
+            assertTrue(saved.people.none { it.id == "alice" })
+            assertTrue(saved.posts.isEmpty())
+        }
 }

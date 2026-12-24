@@ -209,9 +209,11 @@ place Tags, Posts (newest 30 per person) and profile names directly from the hom
 scans keep what already arrived and resume from the last complete Tag round on the next refresh. Because
 Tag files are keyed by content hash rather than time, each scan reads up to 100 Tag files per
 person continuing from the previous cursor on the next refresh. It shows them with a note and the
-credit "Tags and posts: Pubky (people you follow)". What a page showed is kept on the phone
-(`place-cache.db`, no-backup folder), so a place reopens offline with a note saying
-when its copy is from. Your own Tags in it are shown only to the account that saw them.
+credit "Tags and posts: Pubky (people you follow)".
+
+What a page showed is kept on the phone (`place-cache.db`, no-backup folder), so a place reopens
+offline with a note saying when its copy is from. Your own Tags in it are shown only
+to the account that saw them.
 
 ## Dropped pins
 

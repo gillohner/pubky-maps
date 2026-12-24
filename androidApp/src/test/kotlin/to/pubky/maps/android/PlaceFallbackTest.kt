@@ -17,6 +17,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.getBoundsInRoot
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.text.TextLayoutResult
@@ -58,9 +59,12 @@ import to.pubky.maps.place.PlaceSheet
 import to.pubky.maps.place.PlaceSocial
 import to.pubky.maps.place.PlaceSource
 import to.pubky.maps.place.PlaceTag
+import to.pubky.maps.place.PlaceWriteActions
 import to.pubky.maps.status.ServicePart
 import to.pubky.maps.ui.PubkyMapsTheme
 import to.pubky.maps.ui.SheetStop
+import to.pubky.maps.write.OwnPlace
+import to.pubky.maps.write.OwnPost
 
 private const val PHONE_LIGHT = "w412dp-h915dp-notnight-mdpi"
 private const val PHONE_DARK = "w412dp-h915dp-night-mdpi"
@@ -170,7 +174,7 @@ class PlaceFallbackTest {
             listOf(
                 followedPage.copy(keptDetails = kept) to "Place details are from 24 Nov, 08:46.",
                 followedPage.copy(failed = setOf(PlacePart.Social, PlacePart.Posts), savedAt = 1_795_597_920_000) to
-                    "Followed Pubky; copy from 25 Nov, 09:12.",
+                    "Some of this is from 25 Nov, 09:12.",
                 followedPage.copy(
                     social = PlaceSocial(emptyList(), emptyList(), 0, 0),
                     posts = emptyList(),
@@ -254,7 +258,7 @@ class PlaceFallbackTest {
             PlacePageState(
                 place = ref,
                 loading = emptySet(),
-                failed = setOf(PlacePart.Card, PlacePart.Social, PlacePart.Posts, PlacePart.Lists),
+                failed = setOf(PlacePart.Card, PlacePart.Social, PlacePart.Posts),
                 locality = "Altstadt, Zürich",
                 keptDetails = keptDetails,
             )
@@ -323,6 +327,79 @@ class PlaceFallbackTest {
         compose.onNodeWithText(ServicePart.Pinakes.missingText).performClick()
         compose.waitForIdle()
         compose.onNodeWithText("Showing places from people you follow (no cards or other users' places)").assertExists()
+    }
+
+    @Test
+    @Config(qualifiers = PHONE_LIGHT)
+    fun signedInPostsShowSharePromptFollowedAndOwnInDateOrderAndEndSkeletons() {
+        val mixedOwn =
+            OwnPlace(
+                tags = emptyList(),
+                saved = emptyList(),
+                lists = emptyList(),
+                posts =
+                    listOf(
+                        OwnPost(ref.uri, "Own newer", 1_795_600_000_000, uri = "pubky://me/pub/social/v1/posts/n1"),
+                        OwnPost(ref.uri, "Own older", 1_795_590_000_000, uri = "pubky://me/pub/social/v1/posts/n2"),
+                    ),
+                photos = emptyList(),
+            )
+        val emptyOwn =
+            OwnPlace(
+                tags = emptyList(),
+                saved = emptyList(),
+                lists = emptyList(),
+                posts = emptyList(),
+                photos = emptyList(),
+            )
+
+        fun writesFor(own: OwnPlace) =
+            PlaceWriteActions(
+                own = own,
+                viewer = "me",
+                onToggleSave = {},
+                onTag = {},
+                onToggleTag = {},
+                onPost = {},
+                onPhoto = {},
+                onAddToList = {},
+            )
+
+        var shownPage by mutableStateOf(
+            followedPage.copy(
+                viewer = "me",
+                people =
+                    followedPage.people + ("me" to PlacePerson("me", "Me", avatarUrl = null, followed = false)),
+            ),
+        )
+        var shownWrites by mutableStateOf(writesFor(mixedOwn))
+        compose.setContent {
+            PubkyMapsTheme {
+                PlacePanel(shownPage, context, plainActions.copy(writes = shownWrites))
+            }
+        }
+        compose.waitForIdle()
+        compose.onNodeWithText("Posts").assertExists()
+        compose.onNodeWithText("Share your experience").assertExists()
+        val newerTop = compose.onNodeWithText("Own newer").getBoundsInRoot().top
+        val followedTop = compose.onNodeWithText("Warm croissants").getBoundsInRoot().top
+        val olderTop = compose.onNodeWithText("Own older").getBoundsInRoot().top
+        assertTrue("Own newer ($newerTop) should appear before followed post ($followedTop)", newerTop < followedTop)
+        assertTrue("Followed post ($followedTop) should appear before own older ($olderTop)", followedTop < olderTop)
+
+        shownPage =
+            PlacePageState(
+                place = ref,
+                viewer = "me",
+                loading = emptySet(),
+                failed = setOf(PlacePart.Card, PlacePart.Social, PlacePart.Posts),
+                followedFallback = false,
+            )
+        shownWrites = writesFor(emptyOwn)
+        compose.waitForIdle()
+        compose.onNodeWithText("Posts").assertExists()
+        compose.onNodeWithText("Share your experience").assertExists()
+        assertEquals(0, compose.onAllNodesWithContentDescription("Loading").fetchSemanticsNodes().size)
     }
 
     @Composable
