@@ -130,11 +130,41 @@ adb shell pm grant "$pkg" android.permission.ACCESS_COARSE_LOCATION
 started=$(adb shell am start -W -a android.intent.action.VIEW -d "'https://www.openstreetmap.org/node/270803095'" -p "$pkg" 2>&1) || true
 if grep -q "Error" <<< "$started"; then fail "the link did not reach the app: $started"; fi
 
+# Takes screenshot $1 and takes it again every 2 s (at most 30 s) until the map box holds
+# drawn content (at least 40 colours, none over 90 %) and two shots in a row are at least 0.97
+# the same, so the map's street names and icons have finished drawing before comparing with the
+# lowered sheet.
+wait_place_map_drawn() {
+    local name=$1 timeout=${PLACE_SETTLE_TIMEOUT_S:-30} poll=${PLACE_SETTLE_POLL_S:-2}
+    local deadline=$((SECONDS + timeout)) max_tries=$(((timeout + poll - 1) / poll)) tries=0 same=0.000 stats colours=0 dominant=1.000
+    screenshot "$name"
+    cp "$out/$name.png" "$out/$name-prev.png"
+    while ((SECONDS < deadline && tries < max_tries)); do
+        tries=$((tries + 1))
+        sleep "$poll"
+        screenshot "$name"
+        same=$(python3 -I "$here/png_same.py" "$out/$name-prev.png" "$out/$name.png" 0.05 0.12 0.95 0.4) || {
+            rm -f "$out/$name-prev.png"
+            fail "png_same could not compare $name screenshots"
+        }
+        stats=$(python3 -I "$here/png_stats.py" "$out/$name.png" 0.05 0.12 0.95 0.4) || stats="0 1.000"
+        read -r colours dominant <<< "$stats"
+        if ((colours >= 40)) && python3 -I -c "import sys; sys.exit(float(sys.argv[1]) >= 0.9 or float(sys.argv[2]) < 0.97)" "$dominant" "$same"; then
+            rm -f "$out/$name-prev.png"
+            echo "$name: map settled after $tries retake(s) ($same the same, $colours colours)"
+            return 0
+        fi
+        cp "$out/$name.png" "$out/$name-prev.png"
+    done
+    rm -f "$out/$name-prev.png"
+    fail "the map did not finish drawing ($name; last two shots $same the same, $colours colours, most common $dominant)"
+}
+
 wait_for "Conditorei schober" 60 > /dev/null || fail "no place page for the Conditorei Schober"
 wait_for_start "Café" 15 > /dev/null || fail "the place page does not say what the place is (the Pinakes card)"
 wait_for "coffee" 20 > /dev/null || fail "no Pubky tags on the place page (Nexus)"
 sleep 3
-screenshot place-half
+wait_place_map_drawn place-half
 check_alive "place page"
 # The map stays where it is when the sheet settles at another stop: the app moves the camera only to
 # show a place, never because a sheet came to rest (redesign review, Low 5). Dragged from half down
@@ -177,15 +207,24 @@ wait_for "Report a map error" 10 > /dev/null || fail "no routing credits in Map 
 wait_for "© OpenStreetMap contributors" 5 > /dev/null || fail "no routing credits in Map data: no OpenStreetMap credit"
 adb shell input keyevent KEYCODE_BACK
 wait_for "5 min · 1.4 km" 10 > /dev/null || fail "Back from Map data did not return to the route"
-sleep 3
-screenshot place-directions
-check_alive "directions"
-# The route's darker edge (RouteLine.kt) on the map above the sheet.
-stats=$(python3 -I "$here/png_stats.py" "$out/place-directions.png" 0 0.1 1 0.45 '#0b4fb3') ||
-    fail "png_stats could not read the screenshot"
-share=$(awk '{print $3}' <<< "$stats")
-python3 -I -c "import sys; sys.exit(0 if float(sys.argv[1]) >= 0.0005 else 1)" "$share" ||
+# The route's darker edge (RouteLine.kt) on the map above the sheet; taken again every 2 s
+# while MapLibre finishes redrawing the map and route line after Back from Map data.
+wait_route_drawn() {
+    local poll=${PLACE_SETTLE_POLL_S:-2} stats share=0
+    for _ in 1 2 3 4 5 6 7 8; do
+        sleep "$poll"
+        screenshot place-directions
+        stats=$(python3 -I "$here/png_stats.py" "$out/place-directions.png" 0 0.1 1 0.45 '#0b4fb3') ||
+            fail "png_stats could not read the screenshot"
+        share=$(awk '{print $3}' <<< "$stats")
+        if python3 -I -c "import sys; sys.exit(0 if float(sys.argv[1]) >= 0.0005 else 1)" "$share"; then
+            return 0
+        fi
+    done
     fail "the route is not drawn on the map (share of its colour: $share)"
+}
+wait_route_drawn
+check_alive "directions"
 xy=$(wait_for "Walk" 5) || fail "no Walk tab in the route panel"
 adb shell input tap $xy  # not tap_to: a choice
 sleep 4
