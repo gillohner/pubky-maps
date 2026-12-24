@@ -4,6 +4,9 @@ import io.ktor.client.HttpClient
 import io.ktor.client.engine.mock.MockEngine
 import io.ktor.client.engine.mock.MockEngineConfig
 import io.ktor.client.engine.mock.respond
+import io.ktor.client.plugins.HttpTimeout
+import io.ktor.client.plugins.HttpTimeoutCapability
+import io.ktor.client.plugins.HttpTimeoutConfig
 import io.ktor.client.plugins.UserAgent
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
@@ -11,6 +14,8 @@ import io.ktor.http.headersOf
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
@@ -24,6 +29,7 @@ import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
+import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.hours
 import kotlin.time.Duration.Companion.seconds
@@ -469,4 +475,188 @@ class OfflineMapResourcesTest {
             release.complete(Unit)
             (download + map).awaitAll().forEach { assertIs<MapResourceLoad.Bytes>(it) }
         }
+
+    @Test
+    fun aMapsStyleWithAHeldBackCopyUsesShorterTimeouts() =
+        runTest {
+            val recorded = ArrayList<HttpTimeoutConfig?>()
+            val engine =
+                MockEngine { request ->
+                    recorded += request.getCapabilityOrNull(HttpTimeoutCapability)
+                    respond("", HttpStatusCode.NotModified)
+                }
+            val resources = resources(engine = engine)
+            val cached = "{\"version\": 8}".encodeToByteArray()
+
+            // A map's style request with priorData (must-revalidate) overrides the download timeouts.
+            resources.load(offline = false, url = style, priorData = cached, style = true)
+            val shortConfig = assertNotNull(recorded.single())
+            assertEquals(2_000L, shortConfig.connectTimeoutMillis)
+            assertEquals(3_000L, shortConfig.requestTimeoutMillis)
+            assertEquals(3_000L, shortConfig.socketTimeoutMillis)
+
+            // Without priorData, for non-style resources, or for a download, the client defaults stay.
+            resources.load(offline = false, url = style, priorData = null, style = true)
+            resources.load(offline = false, url = tile, priorData = cached, style = false)
+            resources.load(offline = true, url = style, priorData = cached, style = true)
+            assertEquals(listOf(null, null, null), recorded.drop(1))
+        }
+
+    @Test
+    fun aHungMustRevalidateStyleTimesOutAtTheShortTimeoutAndDrawsItsCachedCopy() =
+        runTest {
+            val cached = "{\"version\": 8}".encodeToByteArray()
+            val engine =
+                MockEngine(
+                    MockEngineConfig().apply {
+                        dispatcher = StandardTestDispatcher(testScheduler)
+                        addHandler {
+                            // Server never answers within the 30 s client timeout.
+                            delay(35_000)
+                            respond("{}", HttpStatusCode.OK)
+                        }
+                    },
+                )
+            val resources =
+                timeoutResources(engine = engine, keepsCopy = { it == style })
+            val load =
+                assertIs<MapResourceLoad.Bytes>(
+                    resources.load(
+                        offline = false,
+                        url = style,
+                        priorEtag = "W/\"abc\"",
+                        priorData = cached,
+                        style = true,
+                    ),
+                )
+            assertContentEquals(cached, load.bytes)
+            assertTrue(load.mustRevalidate)
+            assertEquals(3_000L, testScheduler.currentTime)
+        }
+
+    @Test
+    fun aSlowMustRevalidateStyleOutsideAnOfflineAreaRetriesOnceWithTheClientsTimeouts() =
+        runTest {
+            val cached = "{\"version\": 8}".encodeToByteArray()
+            val fresh = "{\"version\": 8, \"name\": \"fresh\"}".encodeToByteArray()
+            val recorded = ArrayList<HttpTimeoutConfig?>()
+            var keepsCopyCallsBeforeFirstRequest = 0
+            var keepsCopyCalls = 0
+            val engine =
+                MockEngine(
+                    MockEngineConfig().apply {
+                        dispatcher = StandardTestDispatcher(testScheduler)
+                        addHandler { request ->
+                            if (recorded.isEmpty()) keepsCopyCallsBeforeFirstRequest = keepsCopyCalls
+                            recorded += request.getCapabilityOrNull(HttpTimeoutCapability)
+                            delay(5_000)
+                            respond(fresh, HttpStatusCode.OK)
+                        }
+                    },
+                )
+            val nonArea =
+                timeoutResources(
+                    engine = engine,
+                    keepsCopy = {
+                        keepsCopyCalls++
+                        false
+                    },
+                )
+            val freshLoad =
+                assertIs<MapResourceLoad.Bytes>(
+                    nonArea.load(
+                        offline = false,
+                        url = style,
+                        priorEtag = "W/\"abc\"",
+                        priorData = cached,
+                        style = true,
+                    ),
+                )
+            assertContentEquals(fresh, freshLoad.bytes)
+            assertEquals(0, keepsCopyCallsBeforeFirstRequest)
+            assertEquals(1, keepsCopyCalls)
+            assertEquals(2, recorded.size)
+            assertEquals(3_000L, assertNotNull(recorded[0]).requestTimeoutMillis)
+            val clientTimeout = assertNotNull(recorded[1])
+            assertEquals(10_000L, clientTimeout.connectTimeoutMillis)
+            assertEquals(30_000L, clientTimeout.requestTimeoutMillis)
+
+            // On the same 5 s server, an offline area's style keeps its cached copy at 3 s (1 request).
+            val areaTime = testScheduler.currentTime
+            val areaLoad =
+                assertIs<MapResourceLoad.Bytes>(
+                    timeoutResources(engine = engine, keepsCopy = { it == style }).load(
+                        offline = false,
+                        url = style,
+                        priorEtag = "W/\"abc\"",
+                        priorData = cached,
+                        style = true,
+                    ),
+                )
+            assertContentEquals(cached, areaLoad.bytes)
+            assertTrue(areaLoad.mustRevalidate)
+            assertEquals(3_000L, testScheduler.currentTime - areaTime)
+            assertEquals(3, recorded.size)
+        }
+
+    @Test
+    fun aMustRevalidateStyleOutsideAnOfflineAreaDoesNotRetryOn503OrRefusedConnection() =
+        runTest {
+            val cached = "{\"version\": 8}".encodeToByteArray()
+            var requests = 0
+            val engine503 =
+                MockEngine {
+                    requests++
+                    respond("", HttpStatusCode.ServiceUnavailable)
+                }
+            val serverFailure =
+                assertIs<MapResourceLoad.Failed>(
+                    timeoutResources(engine = engine503, keepsCopy = { false }).load(
+                        offline = false,
+                        url = style,
+                        priorEtag = "W/\"abc\"",
+                        priorData = cached,
+                        style = true,
+                    ),
+                )
+            assertEquals(MapResourceError.Server, serverFailure.reason)
+            assertEquals(1, requests)
+
+            var refusedRequests = 0
+            val engineRefused =
+                MockEngine {
+                    refusedRequests++
+                    throw IOException("Connection refused")
+                }
+            val connectionFailure =
+                assertIs<MapResourceLoad.Failed>(
+                    timeoutResources(engine = engineRefused, keepsCopy = { false }).load(
+                        offline = false,
+                        url = style,
+                        priorEtag = "W/\"abc\"",
+                        priorData = cached,
+                        style = true,
+                    ),
+                )
+            assertEquals(MapResourceError.Connection, connectionFailure.reason)
+            assertEquals(1, refusedRequests)
+        }
+
+    private fun timeoutResources(
+        engine: MockEngine,
+        keepsCopy: suspend (String) -> Boolean,
+    ) = OfflineMapResources(
+        {
+            HttpClient(engine) {
+                expectSuccess = false
+                install(HttpTimeout) {
+                    connectTimeoutMillis = 10_000
+                    requestTimeoutMillis = 30_000
+                }
+            }
+        },
+        downloading = { false },
+        clock = clock,
+        keepsCopy = keepsCopy,
+    )
 }

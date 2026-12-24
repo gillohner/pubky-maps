@@ -526,7 +526,7 @@ result file (`benchmarkData.json`), the fixture servers' request logs and the te
 artifact `frame-timing-api35`.
 
 - **Baseline.** `scripts/ci/frame-timing-baseline.json` holds, per path, the median P50, P90 and P99
-  of five runs of one commit of main (today main 9cf7d141; the script takes three at least), the
+  of five runs of one commit of main (today main 9cf7d141 for all paths except `mapPan`; the script takes three at least), the
   spread of P90 and of P99 (the highest minus the lowest of the runs), and the median frame count (`frames`; a
   baseline recorded without it counts only the run's frames for the 300-frame floor). Before the
   spread is taken, each run's P90 and P99 are divided by its runner's speed (the other paths' P50
@@ -534,7 +534,10 @@ artifact `frame-timing-api35`.
   speed too: a fast or slow runner among them is not the path's noise. A path whose P99 is at most
   32 ms keeps its plain spread, as the 32 ms rule is the same on every runner. Five, not three: three runs
   can agree by luck (`mapAlone`'s P99 within 1.4 ms over three runs, 20.9 ms over five), and a P99
-  gated on such a spread fails main's own code. To record it again after a slice that changed a path, run
+  gated on such a spread fails main's own code. `mapPan`'s entry holds the medians of seven runs
+  after pan-fading of the map buttons was removed (from `a34d39c9`, `04502e7c`, `8c2e0e81`,
+  `cfbd3b1e`, `315ab504`, `76f49871` and `98dea019`, when the path dropped from ~520 to ~126
+  frames), each divided by its runner's speed against the other paths' present baseline. To record it again after a slice that changed a path, run
   the job on one commit five times ("Re-run" on the `frame-timing` job of main's run, or of
   a branch's run whose app code is main's), download each run's `benchmarkData.json` and run
   `python3 -I scripts/ci/frame_timing.py --baseline <run 1> ... <run 5>`; for one path, copy

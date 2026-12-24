@@ -1,8 +1,12 @@
 package to.pubky.maps.offline
 
 import io.ktor.client.HttpClient
+import io.ktor.client.network.sockets.ConnectTimeoutException
+import io.ktor.client.network.sockets.SocketTimeoutException
+import io.ktor.client.plugins.HttpRequestTimeoutException
 import io.ktor.client.plugins.HttpTimeout
 import io.ktor.client.plugins.UserAgent
+import io.ktor.client.plugins.timeout
 import io.ktor.client.request.get
 import io.ktor.client.request.header
 import io.ktor.client.statement.HttpResponse
@@ -54,6 +58,14 @@ import kotlin.time.Instant
  * answered as unchanged with the copy's own dates, which keeps its expiry in the cache; unlike
  * MapLibre's own client, nothing asks again when the copy expires, only the next load of it.
  *
+ * A map's style request whose cached copy MapLibre held back (`priorData`, served `must-revalidate`)
+ * uses shorter connect, socket and request timeouts first instead of [offlineHttpClient]'s download
+ * timeouts, without waiting on [keepsCopy] first (so a cold-start load never blocks on listing
+ * packs). When that request fails as unreachable, an offline area's style draws its kept copy; any
+ * other style that timed out tries once more with the client's own timeouts before failing and
+ * handing over to the next server (other unreachable failures such as a refused connection, 5xx or
+ * 429 fail after the first try).
+ *
  * The client is made by [createClient] on the first request this provider fetches, which MapLibre
  * runs on a background thread: the provider is set up on the main thread at app start, before the
  * map, and a start whose cached style is fresh fetches nothing here.
@@ -101,13 +113,15 @@ class OfflineMapResources(
             priorExpires = request.priorExpires,
             priorData = request.priorData,
             range = request.range,
+            style = request.kind == MapResourceKind.Style,
         )
 
     /**
      * A download's request ([offline]) waits for one of the download's few connections. A map's
      * request for an offline area's style with a cached copy (its [priorData] when MapLibre has not
      * given it to the map yet, else only its etag or dates) keeps that copy when the server cannot
-     * answer.
+     * answer. When [style] is true and [priorData] is present on a map's request, shorter timeouts
+     * apply so the map does not wait on a dead server for a download's full timeout before drawing.
      */
     internal suspend fun load(
         offline: Boolean,
@@ -117,6 +131,7 @@ class OfflineMapResources(
         priorExpires: Instant? = null,
         priorData: ByteArray? = null,
         range: LongRange? = null,
+        style: Boolean = true,
     ): MapResourceLoad {
         if (local?.holds(url) == true) return onPhone(local.read(url))
         // Offline mode: the map asks no server. A custom area's download, which the user started, still
@@ -125,14 +140,22 @@ class OfflineMapResources(
             val failed = MapResourceLoad.Failed(MapResourceError.Connection, "Offline mode is on")
             return if (keepsCopy(url)) keptCopy(failed, priorEtag, priorModified, priorExpires, priorData) else failed
         }
-        val fetch = suspend { fetch(url, priorEtag, priorModified, priorData, range) }
+        val shortTimeout = !offline && style && priorData != null
         if (!offline) {
             if (priorExpires != null && priorExpires > clock.now()) return MapResourceLoad.NotModified(priorModified, priorExpires)
-            val load = fetch()
-            if (load !is MapResourceLoad.Failed || load.reason !in UNREACHABLE || !keepsCopy(url)) return load
-            return keptCopy(load, priorEtag, priorModified, priorExpires, priorData)
+            val result = fetch(url, priorEtag, priorModified, priorData, range, shortTimeout)
+            val load = result.load
+            if (load !is MapResourceLoad.Failed || load.reason !in UNREACHABLE) return load
+            if (keepsCopy(url)) return keptCopy(load, priorEtag, priorModified, priorExpires, priorData)
+            if (shortTimeout && result.timedOut) {
+                return fetch(url, priorEtag, priorModified, priorData, range, shortTimeout = false).load
+            }
+            return load
         }
-        return downloads.withPermit { fetch() }.also { if (it is MapResourceLoad.Bytes) fetchedNewData() }
+        return downloads
+            .withPermit {
+                fetch(url, priorEtag, priorModified, priorData, range, shortTimeout = false).load
+            }.also { if (it is MapResourceLoad.Bytes) fetchedNewData() }
     }
 
     /** The copy MapLibre keeps of an offline area's style, in place of [failed]; [failed] when it has none. */
@@ -169,6 +192,11 @@ class OfflineMapResources(
             LocalMapFile.Missing -> MapResourceLoad.Failed(MapResourceError.NotFound, "Not on the phone")
         }
 
+    private data class FetchResult(
+        val load: MapResourceLoad,
+        val timedOut: Boolean = false,
+    )
+
     /** One request, answered as MapLibre's own client would: the body with its cache headers, or why not. */
     private suspend fun fetch(
         url: String,
@@ -176,75 +204,105 @@ class OfflineMapResources(
         priorModified: Instant?,
         priorData: ByteArray?,
         range: LongRange?,
-    ): MapResourceLoad {
+        shortTimeout: Boolean,
+    ): FetchResult {
         val response =
             try {
                 client.get(url) {
                     priorEtag?.let { header(HttpHeaders.IfNoneMatch, it) }
                     priorModified?.let { header(HttpHeaders.IfModifiedSince, GMTDate(it.toEpochMilliseconds()).toHttpDate()) }
                     range?.let { header(HttpHeaders.Range, "bytes=${it.first}-${it.last}") }
+                    if (shortTimeout) {
+                        timeout {
+                            connectTimeoutMillis = STYLE_WITH_COPY_CONNECT_TIMEOUT_MS
+                            requestTimeoutMillis = STYLE_WITH_COPY_REQUEST_TIMEOUT_MS
+                            socketTimeoutMillis = STYLE_WITH_COPY_REQUEST_TIMEOUT_MS
+                        }
+                    }
                 }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                return MapResourceLoad.Failed(MapResourceError.Connection, e.message ?: "No connection")
+                return FetchResult(
+                    MapResourceLoad.Failed(MapResourceError.Connection, e.message ?: "No connection"),
+                    timedOut = isTimeout(e),
+                )
             }
         val modified = response.date(HttpHeaders.LastModified)
         val expires = response.expires()
         // As MapLibre reads Cache-Control (http_header.cpp): no-cache does not hold a copy back.
         val mustRevalidate = response.cacheControl().any { it == "must-revalidate" }
-        return when (val status = response.status.value) {
-            200, 206 -> {
-                MapResourceLoad.Bytes(
-                    bytes = response.readRawBytes(),
-                    etag = response.headers[HttpHeaders.ETag],
-                    mustRevalidate = mustRevalidate,
-                    modified = modified,
-                    expires = expires,
-                )
-            }
+        val load =
+            when (val status = response.status.value) {
+                200, 206 -> {
+                    MapResourceLoad.Bytes(
+                        bytes = response.readRawBytes(),
+                        etag = response.headers[HttpHeaders.ETag],
+                        mustRevalidate = mustRevalidate,
+                        modified = modified,
+                        expires = expires,
+                    )
+                }
 
-            // The map has no copy yet (it was held back to revalidate): unchanged, it is the data,
-            // as MapLibre's own client answers (online_file_source.cpp).
-            304 if priorData != null -> {
-                MapResourceLoad.Bytes(
-                    bytes = priorData,
-                    etag = response.headers[HttpHeaders.ETag] ?: priorEtag,
-                    mustRevalidate = mustRevalidate,
-                    modified = modified ?: priorModified,
-                    expires = expires,
-                )
-            }
+                // The map has no copy yet (it was held back to revalidate): unchanged, it is the data,
+                // as MapLibre's own client answers (online_file_source.cpp).
+                304 if priorData != null -> {
+                    MapResourceLoad.Bytes(
+                        bytes = priorData,
+                        etag = response.headers[HttpHeaders.ETag] ?: priorEtag,
+                        mustRevalidate = mustRevalidate,
+                        modified = modified ?: priorModified,
+                        expires = expires,
+                    )
+                }
 
-            204 -> {
-                MapResourceLoad.NoContent(modified, expires)
-            }
+                204 -> {
+                    MapResourceLoad.NoContent(modified, expires)
+                }
 
-            304 -> {
-                MapResourceLoad.NotModified(modified, expires)
-            }
+                304 -> {
+                    MapResourceLoad.NotModified(modified, expires)
+                }
 
-            404 -> {
-                MapResourceLoad.Failed(MapResourceError.NotFound, "Not found", modified = modified, expires = expires)
-            }
+                404 -> {
+                    MapResourceLoad.Failed(MapResourceError.NotFound, "Not found", modified = modified, expires = expires)
+                }
 
-            429 -> {
-                val retryAfter =
-                    response.headers[HttpHeaders.RetryAfter]
-                        ?.trim()
-                        ?.toLongOrNull()
-                        ?.let { clock.now() + it.seconds }
-                MapResourceLoad.Failed(MapResourceError.RateLimit, "The map server is busy", retryAfter)
-            }
+                429 -> {
+                    val retryAfter =
+                        response.headers[HttpHeaders.RetryAfter]
+                            ?.trim()
+                            ?.toLongOrNull()
+                            ?.let { clock.now() + it.seconds }
+                    MapResourceLoad.Failed(MapResourceError.RateLimit, "The map server is busy", retryAfter)
+                }
 
-            in 500..599 -> {
-                MapResourceLoad.Failed(MapResourceError.Server, "The map server failed (HTTP $status)")
-            }
+                in 500..599 -> {
+                    MapResourceLoad.Failed(MapResourceError.Server, "The map server failed (HTTP $status)")
+                }
 
-            else -> {
-                MapResourceLoad.Failed(MapResourceError.Other, "The map server refused (HTTP $status)")
+                else -> {
+                    MapResourceLoad.Failed(MapResourceError.Other, "The map server refused (HTTP $status)")
+                }
             }
+        return FetchResult(load)
+    }
+
+    private fun isTimeout(e: Throwable): Boolean {
+        var current: Throwable? = e
+        var depth = 0
+        while (current != null && depth < MAX_CAUSE_DEPTH) {
+            if (current is HttpRequestTimeoutException ||
+                current is ConnectTimeoutException ||
+                current is SocketTimeoutException ||
+                isPlatformTimeout(current)
+            ) {
+                return true
+            }
+            current = current.cause
+            depth++
         }
+        return false
     }
 
     private fun HttpResponse.cacheControl(): List<String> =
@@ -264,10 +322,21 @@ class OfflineMapResources(
         headers[name]?.let { runCatching { Instant.fromEpochMilliseconds(it.fromHttpToGmtDate().timestamp) }.getOrNull() }
 
     private companion object {
+        /** Connect timeout for a map style that already has a held-back cached copy (`priorData`). */
+        const val STYLE_WITH_COPY_CONNECT_TIMEOUT_MS = 2_000L
+
+        /** Request and socket timeout for a map style that already has a held-back cached copy. */
+        const val STYLE_WITH_COPY_REQUEST_TIMEOUT_MS = 3_000L
+
+        /** Maximum cause-chain depth inspected when classifying a timeout. */
+        const val MAX_CAUSE_DEPTH = 16
+
         /** Failures that say nothing about the cached copy: the server did not answer for it. */
         val UNREACHABLE = setOf(MapResourceError.Connection, MapResourceError.Server, MapResourceError.RateLimit)
     }
 }
+
+internal expect fun isPlatformTimeout(e: Throwable): Boolean
 
 /** The client of offline downloads: the app's User-Agent, timeouts for a tile on a slow connection. */
 fun offlineHttpClient(appVersion: String): HttpClient =

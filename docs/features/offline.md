@@ -345,7 +345,9 @@ MapLibre keeps the offline maps and the map cache in one database in the no-back
 When the phone has a network but the map server cannot be reached, an offline area's style stays
 drawn from its cached copy, even once the copy has expired (OpenFreeMap's expires a day after it was
 fetched). It does not fail and move on to the next server, whose tiles are not on the phone. Any
-other style still hands over to the next server.
+other style still hands over to the next server. A style held back to check with the server first
+(`must-revalidate`) waits at most 3 seconds before an offline area draws its cached copy; any other
+style that times out there tries once more with the download timeout before moving on.
 
 ## Pubky places of an area
 

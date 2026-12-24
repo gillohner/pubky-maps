@@ -99,6 +99,7 @@ The design these decisions belong to: [Offline regions](../design/offline-region
 
 - 2026-11-27 **While a download or check runs, a map request with a fresh cached copy is answered from the cache.** MapLibre hands a provider every request at once, so a map made during a walk asked again for its cached style and an unreachable server failed it, which showed a blank map.
 - 2026-11-27 **The provider takes every style request and, when an offline area's style cannot be fetched (no connection, timeout, 5xx, 429), keeps MapLibre's cached copy even once expired; any other style, a 404 or a request without a copy still fails.** An error moved the map to the next server's style, whose tiles are not in the packs: a blank map a day after a download. Keeping every cached style would pin online users to a dead server.
+- 2026-12-24 **A map's style request with a held-back cached copy (`priorData`, served `must-revalidate`) tries first with a 2 s connect and 3 s socket/request timeout without waiting on `keepsCopy`, and if it times out on a style that is not an offline area's (`keepsCopy` false), tries once more with `offlineHttpClient`'s 10 s / 30 s timeouts.** MapLibre draws nothing until that check returns, so waiting a full download timeout left an offline area blank for up to 30 s when its server hung, checking `keepsCopy` up front would block cold-start style loads on listing packs, and keeping only the 3 s limit for non-area styles would drop slow custom style servers onto the next server.
 
 ## Pubky places of an area
 
