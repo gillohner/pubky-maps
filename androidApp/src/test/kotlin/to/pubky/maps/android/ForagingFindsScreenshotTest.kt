@@ -12,10 +12,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import com.github.takahirom.roborazzi.ExperimentalRoborazziApi
@@ -28,11 +31,18 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import to.pubky.maps.config.MapDetail
+import to.pubky.maps.config.MapLayerChoice
+import to.pubky.maps.config.MapType
 import to.pubky.maps.config.ServerDefaults
 import to.pubky.maps.links.OsmId
 import to.pubky.maps.links.OsmType
+import to.pubky.maps.map.FORAGING_PICKER_DOT_TAG
 import to.pubky.maps.map.ForagingGridPickerUi
+import to.pubky.maps.map.MapLayersUi
 import to.pubky.maps.map.MapScreen
+import to.pubky.maps.map.NOTICE_CHIP_TAG
+import to.pubky.maps.map.PlacePageSlot
 import to.pubky.maps.place.CellRegionLookup
 import to.pubky.maps.place.ForagingCell
 import to.pubky.maps.place.ForagingFindArea
@@ -46,6 +56,7 @@ import to.pubky.maps.place.ForestType
 import to.pubky.maps.place.PlaceRef
 import to.pubky.maps.place.PlaceSource
 import to.pubky.maps.place.SpeciesForecast
+import to.pubky.maps.status.ServicePart
 import to.pubky.maps.ui.PubkyMapsTheme
 import kotlin.time.Instant
 
@@ -72,6 +83,9 @@ class ForagingFindsScreenshotTest {
     private var foragingRegion by mutableStateOf<CellRegionLookup?>(null)
     private var followLocalRules by mutableStateOf(true)
     private var foragingNow by mutableStateOf<Instant?>(null)
+    private var placePage by mutableStateOf<PlacePageSlot?>(null)
+    private var layers by mutableStateOf<MapLayersUi?>(null)
+    private var missing by mutableStateOf<Set<ServicePart>>(emptySet())
     private var openedPlace: PlaceRef? = null
 
     private fun show() {
@@ -88,6 +102,9 @@ class ForagingFindsScreenshotTest {
                     onRetryMap = {},
                     onMyLocation = {},
                     onOpenSettings = {},
+                    placePage = placePage,
+                    layers = layers,
+                    missing = missing,
                     foragingCell = foragingCell,
                     foragingForest = foragingForest,
                     foragingFind = foragingFind,
@@ -106,7 +123,10 @@ class ForagingFindsScreenshotTest {
                         foragingFind = null
                     },
                 ) {
-                    Box(Modifier.fillMaxSize().background(placeholderMapColor(dark)), contentAlignment = Alignment.Center) {
+                    Box(
+                        Modifier.fillMaxSize().testTag("map-root").background(placeholderMapColor(dark)),
+                        contentAlignment = Alignment.Center,
+                    ) {
                         Text("Map", color = if (dark) Color(0xFF8A8D93) else Color(0xFF9A968E))
                     }
                 }
@@ -157,6 +177,10 @@ class ForagingFindsScreenshotTest {
         compose.onNodeWithText("Foraging area · 47.39° N, 8.59° E").assertIsDisplayed()
         compose.onNodeWithText("~1 km grid square · Shown to about 1 km").assertIsDisplayed()
         compose.onNodeWithText("Share here").assertIsEnabled()
+        val mapBounds = compose.onNodeWithTag("map-root").fetchSemanticsNode().boundsInRoot
+        val dotBounds = compose.onNodeWithTag(FORAGING_PICKER_DOT_TAG).fetchSemanticsNode().boundsInRoot
+        assertEquals(mapBounds.center.x, dotBounds.center.x, 1f)
+        assertEquals(mapBounds.center.y, dotBounds.center.y, 1f)
         captureScreenRoboImage("screenshots/foraging-finds-picker-phone-light.png")
         compose.onNodeWithText("Share here").performClick()
         assertEquals("geo:47.39,8.59", openedPlace?.uri)
@@ -279,6 +303,55 @@ class ForagingFindsScreenshotTest {
         show()
         compose.onNodeWithText("Pubky finds (~1 km grid)").assertIsDisplayed()
         captureScreenRoboImage("screenshots/foraging-finds-large-font-phone-light.png")
+    }
+
+    @Test
+    fun foragingPickerClosesOverlaysAndSuppressesRouteBar() {
+        layers = MapLayersUi(choice = MapLayerChoice(MapType.Default, setOf(MapDetail.Foraging), usable = true))
+        missing = setOf(ServicePart.Pinakes)
+        placePage =
+            PlacePageSlot(
+                full = false,
+                sheet = {},
+                panel = {},
+                bar = { modifier -> Text("Test route bar", modifier) },
+            )
+        show()
+
+        // Route bar shows before picker opens, and Missing services panel can open from the chip.
+        compose.onNodeWithText("Test route bar").assertIsDisplayed()
+        compose.onNodeWithTag(NOTICE_CHIP_TAG, useUnmergedTree = true).performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText("Some services can't be reached").assertIsDisplayed()
+
+        // Opening the foraging picker dismisses Missing services and suppresses the route bar.
+        val picker =
+            ForagingGridPickerUi(
+                cell = ForagingFindCell(4739, 859),
+                region = CellRegionLookup.Ready(ForagingRegion("CH", "Switzerland", "Zürich")),
+                followLocalRules = true,
+                now = Instant.parse("2026-09-15T10:00:00Z"),
+                onShareHere = {},
+                onCancel = {},
+            )
+        foragingPicker = picker
+        compose.waitForIdle()
+        compose.onNodeWithText("Some services can't be reached").assertDoesNotExist()
+        compose.onNodeWithText("Test route bar").assertDoesNotExist()
+
+        // Closing the picker leaves Layers closed too even if it had been open before picking.
+        foragingPicker = null
+        placePage = null
+        compose.waitForIdle()
+        compose.onNodeWithContentDescription("Map layers").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText("Map layers").assertIsDisplayed()
+
+        foragingPicker = picker
+        compose.waitForIdle()
+        foragingPicker = null
+        compose.waitForIdle()
+        compose.onNodeWithText("Map layers").assertDoesNotExist()
     }
 
     private fun seedCellWithFinds() {

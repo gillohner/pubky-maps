@@ -14,11 +14,13 @@ import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import org.maplibre.spatialk.geojson.Position
 import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.map.ForagingFindAreaSaver
 import to.pubky.maps.map.foragingFindBadgeFeatures
 import to.pubky.maps.map.foragingFindCellFeatures
 import to.pubky.maps.map.foragingFindOfPin
+import to.pubky.maps.map.foragingPickerTarget
 import to.pubky.maps.schedulerClock
 import to.pubky.maps.search.PinakesLimits
 import to.pubky.maps.search.SourceAnswer
@@ -51,9 +53,20 @@ class ForagingFindsTest {
         assertEquals(47.38, ref.point!!.lat, 1e-6)
         assertEquals(8.54, ref.point.lon, 1e-6)
 
-        // Halves round away from zero, matching the Rust core's coarse_geo_uri.
+        // Halves round away from zero and trailing zeros strip, matching Rust geo_place_uri.
         assertEquals("geo:-8.55,47.01", foragingFindCellOf(-8.545, 47.005).geoUri)
-        assertEquals("geo:0.00,-0.01", foragingFindCellOf(-0.0049, -0.0051).geoUri)
+        assertEquals("geo:0,-0.01", foragingFindCellOf(-0.0049, -0.0051).geoUri)
+        assertEquals("geo:47.4,8.54", foragingFindCellOf(47.40, 8.54).geoUri)
+        assertEquals("geo:47.38,8.5", foragingFindCellOf(47.38, 8.50).geoUri)
+        assertEquals("geo:47.4,8.5", foragingFindCellOf(47.40, 8.50).geoUri)
+        assertEquals("geo:47.4,8.5", foragingFindCellOf(47.40, 8.50).toPlaceRef().uri)
+        assertEquals("geo:47,8", foragingFindCellOf(47.00, 8.00).geoUri)
+        assertEquals("geo:0,0", foragingFindCellOf(0.0, 0.0).geoUri)
+        assertEquals("geo:-0.1,-1", foragingFindCellOf(-0.10, -1.00).geoUri)
+
+        // Integer floorDiv keeps tenth-of-degree boundaries in their own 0.1° cell.
+        assertEquals(ForagingCell(474, 86), ForagingFindCell(4740, 860).parentCell)
+        assertEquals(ForagingCell(-1, -1), ForagingFindCell(-1, -10).parentCell)
     }
 
     @Test
@@ -298,7 +311,7 @@ class ForagingFindsTest {
             runCurrent()
             assertEquals(1, asks)
 
-            // Offline at zoom 13 after fetching: cached finds stay visible with no extra request.
+            // When onCameraIdle is called with online = false while open, cached cells stay in memory with no extra request.
             layer.onCameraIdle(view, zoom = 13.0, online = false, servers = listOf("https://pinakes.example"))
             runCurrent()
             assertEquals(1, asks)
@@ -397,5 +410,81 @@ class ForagingFindsTest {
         val saved = with(ForagingFindAreaSaver) { scope.save(area) }
         assertNotNull(saved)
         assertEquals(area, ForagingFindAreaSaver.restore(saved))
+    }
+
+    @Test
+    fun placesEmitBeforeSlowNexusViewsCompleteThenUpdateTaggerCounts() =
+        runTest(StandardTestDispatcher()) {
+            val view = GeoBox(8.52, 47.33, 8.58, 47.38)
+            val place =
+                MapPlace(
+                    uri = "geo:47.36,8.55",
+                    name = null,
+                    lat = 47.36,
+                    lon = 8.55,
+                    type = null,
+                    category = null,
+                )
+            val viewsDeferred = CompletableDeferred<SourceAnswer<List<ResourceView>>>()
+            val layer =
+                ForagingFindLayer(
+                    source = { _, _ -> SourceAnswer.Answered(MapPlacesPage(listOf(place), cursor = null), "https://pinakes.example") },
+                    scope = backgroundScope,
+                    clock = schedulerClock(),
+                    viewsSource = { viewsDeferred.await() },
+                )
+
+            layer.onCameraIdle(view, zoom = 13.0, online = true, servers = listOf("https://pinakes.example"))
+            runCurrent()
+
+            // Places show immediately with count 1 while Nexus by_ids is still in flight.
+            assertEquals(1, layer.state.value.cells.size)
+            assertEquals(
+                1,
+                layer.state.value.cells
+                    .single()
+                    .count,
+            )
+
+            viewsDeferred.complete(
+                SourceAnswer.Answered(
+                    listOf(
+                        ResourceView(
+                            id = "res-1",
+                            uri = "geo:47.36,8.55",
+                            tags = listOf(ViewTag("foraging", listOf("pk1", "pk2", "pk3"), count = 3, tagUri = null)),
+                            replies = 0,
+                            embeds = 0,
+                        ),
+                    ),
+                    "https://nexus.example",
+                ),
+            )
+            runCurrent()
+
+            assertEquals(
+                3,
+                layer.state.value.cells
+                    .single()
+                    .count,
+            )
+        }
+
+    @Test
+    fun pickerTargetZoomsToAtLeastThirteenWithOrWithoutUserInCell() {
+        val cell = ForagingCell(473, 85)
+        val cameraCenter = Position(longitude = 8.54, latitude = 47.37)
+        val insideUser = Position(longitude = 8.55, latitude = 47.35)
+        val outsideUser = Position(longitude = 8.70, latitude = 47.50)
+
+        // User inside cell from zoom 10: moves to user at zoom 13.
+        assertEquals(insideUser to 13.0, foragingPickerTarget(insideUser, cell, cameraCenter, 10.0))
+        // No user or user outside cell from zoom 10: keeps view centre and zooms to 13.
+        assertEquals(cameraCenter to 13.0, foragingPickerTarget(null, cell, cameraCenter, 10.0))
+        assertEquals(cameraCenter to 13.0, foragingPickerTarget(outsideUser, cell, cameraCenter, 10.0))
+        // Already at zoom >= 13 without user in cell: keeps camera as is.
+        assertEquals(null, foragingPickerTarget(outsideUser, cell, cameraCenter, 14.0))
+        // User inside cell already at zoom 15: keeps zoom 15.
+        assertEquals(insideUser to 15.0, foragingPickerTarget(insideUser, cell, cameraCenter, 15.0))
     }
 }

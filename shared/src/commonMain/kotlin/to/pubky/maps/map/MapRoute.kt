@@ -1438,9 +1438,13 @@ fun MapRoute(
             selectedForagingForest = null
             selectedForagingFind = null
             pickingForagingFind = true
-            val pos = locationState.lastLocation?.position
-            if (pos != null && cell?.box?.contains(GeoPoint(pos.latitude, pos.longitude)) == true) {
-                scope.launch { moves.toPlace(pos, zoom = maxOf(mapState.cameraPosition.zoom, 13.0)) }
+            foragingPickerTarget(
+                userPosition = locationState.lastLocation?.position,
+                cell = cell,
+                cameraCenter = mapState.cameraPosition.center,
+                currentZoom = mapState.cameraPosition.zoom,
+            )?.let { (target, zoom) ->
+                scope.launch { moves.toPlace(target, zoom = zoom) }
             }
         },
         foragingPicker =

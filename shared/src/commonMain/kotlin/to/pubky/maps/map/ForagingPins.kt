@@ -43,6 +43,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.rememberVectorPainter
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
@@ -77,6 +78,7 @@ import to.pubky.maps.config.AttributionLink
 import to.pubky.maps.config.ServerDefaults
 import to.pubky.maps.config.ServerUrl
 import to.pubky.maps.config.Service
+import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.links.OsmId
 import to.pubky.maps.links.OsmType
 import to.pubky.maps.place.CellRegionLookup
@@ -126,6 +128,7 @@ private val ForagingBadgeSize = DpSize(24.dp, 24.dp)
 private val ForestBadgeSize = DpSize(20.dp, 20.dp)
 private val FindBadgeSize = DpSize(22.dp, 22.dp)
 
+const val FORAGING_PICKER_DOT_TAG = "foraging-picker-dot"
 internal const val FORAGING_MUTED_SPECIES_ALPHA = 0.82f
 internal const val FORAGING_DISCLAIMER = "Forecast, not a guarantee. Never eat any wild mushroom unless you are certain of its identity."
 internal const val FORAGING_LOCAL_RULES = "Check local picking rules (closed days, daily limits, and protected areas)."
@@ -553,71 +556,76 @@ internal fun ForagingGridPickerOverlay(
                 FORAGING_LOCAL_RULES
             }
         }
-    Column(
-        Modifier
-            .fillMaxSize()
-            .windowInsetsPadding(WindowInsets.safeDrawing)
-            .padding(MapControlMargin),
-        horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
-        Surface(
-            modifier = Modifier.widthIn(max = 560.dp).fillMaxWidth().heightIn(min = TopControlSize),
-            shape = pillShape(TopControlSize),
-            color = MapSurfaces.control,
-            border = MapSurfaces.edge,
-            shadowElevation = Elevation.raised,
+    Box(Modifier.fillMaxSize()) {
+        // Drawn at the full-screen map's centre so the dot matches mapState.cameraPosition.center
+        // sampled for ForagingFindPickerPin and Share here.
+        Box(
+            Modifier
+                .align(Alignment.Center)
+                .size(16.dp)
+                .testTag(FORAGING_PICKER_DOT_TAG)
+                .background(MapColors.ForagingFind, CircleShape)
+                .border(2.dp, Color.White, CircleShape),
+        )
+        Column(
+            Modifier
+                .fillMaxSize()
+                .windowInsetsPadding(WindowInsets.safeDrawing)
+                .padding(MapControlMargin),
+            horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                IconButton(onClick = picker.onCancel) { Icon(AppIcons.Close, contentDescription = "Cancel") }
-                Text(
-                    "Move the map to pick a ~1 km square",
-                    style = MaterialTheme.typography.bodyLarge,
-                    modifier = Modifier.weight(1f).padding(end = Space.lg, top = Space.xs, bottom = Space.xs).semantics { heading() },
-                )
-            }
-        }
-        Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
-            Box(
-                Modifier
-                    .size(16.dp)
-                    .background(MapColors.ForagingFind, CircleShape)
-                    .border(2.dp, Color.White, CircleShape),
-            )
-        }
-        Surface(
-            modifier = Modifier.widthIn(max = 560.dp).fillMaxWidth(),
-            shape = MaterialTheme.shapes.large,
-            color = MapSurfaces.control,
-            border = MapSurfaces.edge,
-            shadowElevation = Elevation.raised,
-        ) {
-            Column(Modifier.padding(start = Space.lg, end = Space.lg, top = Space.lg, bottom = Space.sm)) {
-                Text(
-                    "Foraging area · ${foragingPointTitle(picker.cell.centerLat, picker.cell.centerLon)}",
-                    style = MaterialTheme.typography.titleMedium,
-                )
-                Text(
-                    "~1 km grid square · Shown to about 1 km",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(top = Space.xs),
-                )
-                Text(
-                    ruleNote,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = if (closedEnforced) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(top = Space.xs),
-                )
-                Row(
-                    Modifier.fillMaxWidth().padding(top = Space.sm),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
-                ) {
-                    TextButton(onClick = picker.onCancel) { Text("Cancel") }
-                    Button(onClick = picker.onShareHere, enabled = !closedEnforced) { Text("Share here") }
+            Surface(
+                modifier = Modifier.widthIn(max = 560.dp).fillMaxWidth().heightIn(min = TopControlSize),
+                shape = pillShape(TopControlSize),
+                color = MapSurfaces.control,
+                border = MapSurfaces.edge,
+                shadowElevation = Elevation.raised,
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(onClick = picker.onCancel) { Icon(AppIcons.Close, contentDescription = "Cancel") }
+                    Text(
+                        "Move the map to pick a ~1 km square",
+                        style = MaterialTheme.typography.bodyLarge,
+                        modifier = Modifier.weight(1f).padding(end = Space.lg, top = Space.xs, bottom = Space.xs).semantics { heading() },
+                    )
                 }
             }
+            Spacer(Modifier.weight(1f))
+            Surface(
+                modifier = Modifier.widthIn(max = 560.dp).fillMaxWidth(),
+                shape = MaterialTheme.shapes.large,
+                color = MapSurfaces.control,
+                border = MapSurfaces.edge,
+                shadowElevation = Elevation.raised,
+            ) {
+                Column(Modifier.padding(start = Space.lg, end = Space.lg, top = Space.lg, bottom = Space.sm)) {
+                    Text(
+                        "Foraging area · ${foragingPointTitle(picker.cell.centerLat, picker.cell.centerLon)}",
+                        style = MaterialTheme.typography.titleMedium,
+                    )
+                    Text(
+                        "~1 km grid square · Shown to about 1 km",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(top = Space.xs),
+                    )
+                    Text(
+                        ruleNote,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (closedEnforced) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(top = Space.xs),
+                    )
+                    Row(
+                        Modifier.fillMaxWidth().padding(top = Space.sm),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+                    ) {
+                        TextButton(onClick = picker.onCancel) { Text("Cancel") }
+                        Button(onClick = picker.onShareHere, enabled = !closedEnforced) { Text("Share here") }
+                    }
+                }
+            }
+            CreditsChip(attribution, onClick = onOpenMapData, modifier = Modifier.align(Alignment.Start).padding(top = Space.sm))
         }
-        CreditsChip(attribution, onClick = onOpenMapData, modifier = Modifier.align(Alignment.Start).padding(top = Space.sm))
     }
 }
 
@@ -1319,3 +1327,26 @@ private fun ForagingLocalRulesBlock(
         }
     }
 }
+
+/**
+ * Target camera position and zoom when opening the foraging grid-square picker: centres on
+ * [userPosition] when inside [cell], otherwise keeps [cameraCenter] and zooms in to at least 13.0
+ * so a 0.01° square is large enough to aim. Returns `null` when neither move is needed.
+ */
+internal fun foragingPickerTarget(
+    userPosition: Position?,
+    cell: ForagingCell?,
+    cameraCenter: Position,
+    currentZoom: Double,
+): Pair<Position, Double>? {
+    val zoom = maxOf(currentZoom, FORAGING_PICKER_MIN_ZOOM)
+    if (userPosition != null && cell?.box?.contains(GeoPoint(userPosition.latitude, userPosition.longitude)) == true) {
+        return userPosition to zoom
+    }
+    if (currentZoom < FORAGING_PICKER_MIN_ZOOM) {
+        return cameraCenter to FORAGING_PICKER_MIN_ZOOM
+    }
+    return null
+}
+
+private const val FORAGING_PICKER_MIN_ZOOM = 13.0

@@ -40,7 +40,8 @@ import kotlin.time.Instant
 /**
  * A 0.01° × 0.01° (~1.1 km north–south × ~0.76 km in Central Europe) S2 grid cell for Pubky
  * foraging finds. The foraging layer snaps every shown find to its 0.01° square and its picker
- * opens only the 2-decimal `geo:` URI so multiple foragers' tags add up on one resource.
+ * opens only the canonical 2-decimal `geo:` URI (matching `geo_place_uri`) so multiple foragers'
+ * tags add up on one resource.
  */
 data class ForagingFindCell(
     val latHundredths: Int,
@@ -58,9 +59,14 @@ data class ForagingFindCell(
                 north = (centerLat + HALF_STEP).coerceAtMost(90.0),
             )
 
-    val geoUri: String get() = "geo:${twoDecimals(centerLat)},${twoDecimals(centerLon)}"
+    val geoUri: String get() = "geo:${formatCoreHundredths(latHundredths)},${formatCoreHundredths(lonHundredths)}"
 
-    val parentCell: ForagingCell get() = foragingCellOf(centerLat, centerLon)
+    val parentCell: ForagingCell
+        get() =
+            ForagingCell(
+                latTenths = latHundredths.floorDiv(10).coerceIn(-900, 899),
+                lonTenths = lonHundredths.floorDiv(10).coerceIn(-1800, 1799),
+            )
 
     val key: String get() = "$latHundredths,$lonHundredths"
 
@@ -94,6 +100,20 @@ private fun roundToHundredths(value: Double): Int {
     val scaled = value * 100.0
     val truncated = truncate(scaled)
     return (if (abs(scaled - truncated) >= 0.5) truncated + sign(scaled) else truncated).toInt()
+}
+
+/** Formats integer hundredths without trailing decimal zeros, matching `geo_place_uri`. */
+private fun formatCoreHundredths(hundredths: Int): String {
+    if (hundredths == 0) return "0"
+    val sign = if (hundredths < 0) "-" else ""
+    val mag = abs(hundredths)
+    val whole = mag / 100
+    val frac = mag % 100
+    return when {
+        frac == 0 -> "$sign$whole"
+        frac % 10 == 0 -> "$sign$whole.${frac / 10}"
+        else -> "$sign$whole.${frac.toString().padStart(2, '0')}"
+    }
 }
 
 /** Formats coordinates concisely to two decimal places, e.g. `47.38° N, 8.54° E`. */
@@ -355,9 +375,13 @@ class ForagingFindLayer(
                 }
                 unreachable = false
                 cachedPlaces = fetched.places
-                cachedViews = fetchViews(fetched.places)
-                asked = Asked(area, zoom, startedAt, truncated = fetched.truncated)
+                cachedViews = emptyMap()
                 emitState(lastView ?: view)
+                val views = fetchViews(fetched.places)
+                if (!shown || !this@ForagingFindLayer.online) return@launch
+                cachedViews = views
+                asked = Asked(area, zoom, startedAt, truncated = fetched.truncated)
+                if (views.isNotEmpty()) emitState(lastView ?: view)
             }
     }
 

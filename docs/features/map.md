@@ -414,9 +414,10 @@ zoom 12 and 13 as one cell fills the screen, while the centre badge stays visibl
   via `by_ids` so several people tagging the same place add up, and merges any recent typed
   `Found` posts (within 12 months when experimental typed posts are on). Every shown find is
   snapped to a 0.01° grid cell (about 1.1 km north–south) and drawn as a tinted grid square with a
-  centre tag badge under street names, and cached finds stay visible offline. A foraging tag placed
-  directly on an exact pin or node elsewhere remains public at that resource, while the foraging
-  layer draws and opens everything rounded to ~1 km.
+  centre tag badge under street names; like the rest of the Foraging layer, it is off in Offline
+  mode or without a connection. A foraging tag placed directly on an exact pin or node elsewhere
+  remains public at that resource, while the foraging layer draws and opens everything rounded to
+  ~1 km.
 - Tapping a 0.01° grid badge opens **Foraging forecast** for that ~1 km cell (`Open ~1 km grid cell`
   opens its public `geo:` place page where community Tags and Posts collect). The 0.1° cell sheet
   lists loaded grid finds (with **Try again** if Pubky places could not be reached) and offers

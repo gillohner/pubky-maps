@@ -298,7 +298,8 @@ fun MapScreen(
             resultsSayPubkyPlaces =
                 search != null && search.state.mode != SearchMode.Idle && search.state.pinakes == SourceState.Unreachable,
         )
-    val mapTaken = guidance != null || areaPicker != null
+    val pickingMode = areaPicker != null || foragingPicker != null
+    val mapTaken = guidance != null || pickingMode
     LaunchedEffect(mapTaken) {
         if (mapTaken) {
             layersOpen = false
@@ -320,8 +321,8 @@ fun MapScreen(
     // or the connection back), the sheet goes with the icon that opened it.
     LaunchedEffect(offline) { if (!offline) offlineOpen = false }
     // Offline, no missing part is named and Try again cannot reach anything: the list goes with the chip.
-    // The area picker takes the whole map: the list goes, as the other sheets do.
-    LaunchedEffect(offline, areaPicker != null) { if (offline || areaPicker != null) missingOpen = false }
+    // A map picker takes the whole map: the list goes, as the other sheets do.
+    LaunchedEffect(offline, pickingMode) { if (offline || pickingMode) missingOpen = false }
     val zoomShown = zoomButtonsShown(controls.zoomButtons, rememberAssistiveService())
     val dataUi = mapData ?: MapDataUi(attribution)
     val openMapData = { mapDataOpen = true }
@@ -345,7 +346,7 @@ fun MapScreen(
         // (the notices, the side panel, a sheet's top stop) starts under the panel, as high as it is
         // measured. The last one stays while it slides away.
         // (Not taken away for guidance: what the map shows outside it fades out as it is.)
-        val routeBar = page?.bar?.takeIf { areaPicker == null }
+        val routeBar = page?.bar?.takeIf { !pickingMode }
         var keptRouteBar by remember { mutableStateOf(routeBar) }
         if (routeBar != null) keptRouteBar = routeBar
         var routeBarHeight by remember { mutableStateOf(0.dp) }
@@ -378,7 +379,6 @@ fun MapScreen(
             )
         val roomTop = uncoveredMapTop(WindowInsets.safeDrawing.asPaddingValues().calculateTopPadding(), bannersHeight, barHeight)
         // The phone sheet's room is known only once the sheet is placed (it reports it then).
-        val pickingMode = areaPicker != null || foragingPicker != null
         val panelRoom =
             if (pagePanel &&
                 !pickingMode
