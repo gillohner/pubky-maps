@@ -90,4 +90,100 @@ class PlaceComposerDraftTest {
         assertTrue(capped.canPost(typedPosts = false, maxPhotos = 3))
         assertFalse(capped.canPost(typedPosts = false, maxPhotos = 2))
     }
+
+    @Test
+    fun postingBlocksCanPostAndIgnoresSecondSubmitAndEdits() {
+        val state = PlaceComposerState(placeUri = "https://www.openstreetmap.org/node/1")
+        state.open()
+        state.updateText("Great cake")
+        state.updateRating(4)
+        state.onPhotoResult(PhotoResult.Ready(listOf(samplePhoto)))
+        assertFalse(PlaceComposerDraft(text = "Nice", posting = true).canPost(typedPosts = false))
+
+        var composeCalls = 0
+        lateinit var finishCompose: (Boolean) -> Unit
+        val target = WriteTarget("https://www.openstreetmap.org/node/1", "Schober")
+
+        fun callSubmit() {
+            state.submit(
+                target = target,
+                targetUri = target.uri,
+                typedPosts = true,
+            ) { _, _, _, _, onQueued ->
+                composeCalls++
+                finishCompose = onQueued
+            }
+        }
+
+        callSubmit()
+        assertEquals(1, composeCalls)
+        assertFalse(state.open)
+        assertTrue(state.posting)
+        // Second call before onQueued (while closed / sliding out) does nothing.
+        callSubmit()
+        assertEquals(1, composeCalls)
+
+        // Reopening while posting keeps Post disabled and ignores edits.
+        state.open()
+        assertTrue(state.posting)
+        assertFalse(state.activeDraft().canPost(typedPosts = true))
+        state.updateText("Edited meanwhile")
+        state.updateRating(1)
+        state.removePhoto(1)
+        assertEquals("Great cake", state.text)
+        assertEquals(4, state.rating)
+        assertEquals(1, state.draft.photos.size)
+        callSubmit()
+        assertEquals(1, composeCalls)
+
+        // Failure re-enables Post with the draft intact.
+        finishCompose(false)
+        assertFalse(state.posting)
+        assertTrue(state.open)
+        assertTrue(state.activeDraft().canPost(typedPosts = true))
+
+        // Success clears the draft and posting flag.
+        callSubmit()
+        assertEquals(2, composeCalls)
+        finishCompose(true)
+        assertFalse(state.posting)
+        assertFalse(state.open)
+        assertEquals("", state.text)
+        assertEquals(0, state.rating)
+        assertTrue(state.draft.photos.isEmpty())
+    }
+
+    @Test
+    fun switchingPlacesClearsPostingFlagWhenOnQueuedFinishesOnAnotherPlace() {
+        val placeA = "https://www.openstreetmap.org/node/1"
+        val placeB = "https://www.openstreetmap.org/node/2"
+        val state = PlaceComposerState(placeUri = placeA)
+        state.open()
+        state.updateText("Nice view")
+        lateinit var finishA: (Boolean) -> Unit
+        state.submit(
+            target = WriteTarget(placeA, "Place A"),
+            targetUri = placeA,
+            typedPosts = false,
+        ) { _, _, _, _, onQueued ->
+            finishA = onQueued
+        }
+
+        state.switchPlace(placeB)
+        assertFalse(state.posting)
+        state.open()
+        state.updateText("Place B draft")
+
+        finishA(true)
+        // Place B's draft and open sheet are untouched, while Place A's posting flag is cleared.
+        assertTrue(state.open)
+        assertEquals("Place B draft", state.text)
+        assertFalse(state.isPosting(placeA))
+
+        state.switchPlace(placeA)
+        assertFalse(state.posting)
+        state.open()
+        state.updateText("Fresh post")
+        assertTrue(state.activeDraft().canPost(typedPosts = false))
+    }
 }

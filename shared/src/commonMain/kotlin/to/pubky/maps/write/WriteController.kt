@@ -4,6 +4,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
@@ -567,32 +568,39 @@ class WriteController(
                     ?.mapIndexed { index, remotePath ->
                         WriteOp.PhotoUpload(file = writtenFiles[index], filePath = remotePath)
                     }.orEmpty()
-            var ok = true
-            review?.let { (draft, built) ->
-                ok = ok && add(target, WriteOp.TypedPost(target.uri, draft, at, built.path, built.uri, built.json))
+            val ops =
+                buildList {
+                    review?.let { (draft, built) ->
+                        add(WriteOp.TypedPost(target.uri, draft, at, built.path, built.uri, built.json))
+                    }
+                    builtPhotos?.let {
+                        add(
+                            WriteOp.Photo(
+                                place = target.uri,
+                                caption = postText,
+                                at = at,
+                                path = it.post.path,
+                                uri = it.post.uri,
+                                json = it.post.json,
+                                files = uploads,
+                            ),
+                        )
+                    }
+                    builtPost?.let {
+                        add(WriteOp.Post(target.uri, postText!!, at, it.path, it.uri, it.json))
+                    }
+                }
+            var enqueued = false
+            try {
+                enqueued = addAll(target, ops)
+            } finally {
+                if (!enqueued && writtenFiles.isNotEmpty()) {
+                    withContext(NonCancellable + io) {
+                        writtenFiles.forEach { path -> runCatching { files.delete(path) } }
+                    }
+                }
             }
-            if (ok && builtPhotos != null) {
-                ok =
-                    add(
-                        target,
-                        WriteOp.Photo(
-                            place = target.uri,
-                            caption = postText,
-                            at = at,
-                            path = builtPhotos.post.path,
-                            uri = builtPhotos.post.uri,
-                            json = builtPhotos.post.json,
-                            files = uploads,
-                        ),
-                    )
-            }
-            if (ok && builtPost != null) {
-                ok = add(target, WriteOp.Post(target.uri, postText!!, at, builtPost.path, builtPost.uri, builtPost.json))
-            }
-            if (!ok) {
-                if (writtenFiles.isNotEmpty()) ioOrNull { writtenFiles.forEach { path -> files.delete(path) } }
-                return@enqueue
-            }
+            if (!enqueued) return@enqueue
             queued = true
             send()
         } finally {
@@ -884,13 +892,26 @@ class WriteController(
     private suspend fun add(
         target: WriteTarget,
         op: WriteOp,
+    ): Boolean = addAll(target, listOf(op))
+
+    /**
+     * Puts every op in [ops] into the outbox together (and on screen); false (with a line saying so)
+     * when nobody is signed in.
+     */
+    private suspend fun addAll(
+        target: WriteTarget,
+        ops: List<WriteOp>,
     ): Boolean {
+        if (ops.isEmpty()) return true
         if (signedIn == null) {
             tell("Sign in to change this.")
             return false
         }
-        val queued = io { store.enqueue(op) }
-        queue = queue + queued
+        val queuedOps =
+            io {
+                if (ops.size == 1) listOf(store.enqueue(ops.single())) else store.enqueueAll(ops)
+            }
+        queue = queue + queuedOps
         // By the core's spelling: the homeserver's copy comes back spelled so, not as the link was opened.
         val place = normalize(target.uri)
         val name = target.name

@@ -10,10 +10,8 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
@@ -91,7 +89,10 @@ import to.pubky.maps.write.PhotoLaunchers
 import to.pubky.maps.write.PhotoResult
 import to.pubky.maps.write.PlaceComposerDraft
 import to.pubky.maps.write.PlaceComposerSheet
+import to.pubky.maps.write.PlaceComposerState
 import to.pubky.maps.write.PreparedPhoto
+import to.pubky.maps.write.WriteTarget
+import to.pubky.maps.write.rememberPlaceComposerState
 
 private const val COMPOSER_PHONE = "w412dp-h915dp"
 private const val COMPOSER_SMALL_PHONE = "w360dp-h640dp"
@@ -631,46 +632,45 @@ class PlaceComposerTest {
             )
         var observedDraft = PlaceComposerDraft()
         restoration.setContent {
-            var restoredOpen by rememberSaveable(osm) { mutableStateOf(true) }
-            var restoredText by rememberSaveable(osm) { mutableStateOf("Still here after restart") }
-            var restoredRating by rememberSaveable(osm) { mutableIntStateOf(5) }
-            var restoredDraft by remember(osm) { mutableStateOf(PlaceComposerDraft()) }
-            var pickingPlaceUri by rememberSaveable(osm) { mutableStateOf<String?>(null) }
+            val composer =
+                rememberPlaceComposerState(osm) {
+                    PlaceComposerState(
+                        placeUri = osm,
+                        open = true,
+                        text = "Still here after restart",
+                        rating = 5,
+                        maxPhotos = 10,
+                    )
+                }
             val launchers =
                 photoInput.rememberLaunchers { result ->
-                    if (pickingPlaceUri != osm) return@rememberLaunchers
-                    restoredDraft =
-                        when (result) {
-                            PhotoResult.Preparing -> restoredDraft.copy(preparing = true, error = null)
-                            is PhotoResult.Ready -> restoredDraft.withPhotos(result.photos, maxPhotos = 10)
-                            is PhotoResult.Failed -> restoredDraft.copy(preparing = false, error = result.reason)
-                            PhotoResult.Cancelled -> restoredDraft.copy(preparing = false)
-                        }
+                    if (composer.pickingPlaceUri != osm) return@rememberLaunchers
+                    composer.onPhotoResult(result)
                 }
-            val active = restoredDraft.copy(text = restoredText, rating = restoredRating)
+            val active = composer.activeDraft()
             observedDraft = active
             PubkyMapsTheme {
                 Box(Modifier.fillMaxSize()) {
                     PlaceComposerSheet(
-                        visible = restoredOpen,
+                        visible = composer.open,
                         placeName = "Conditorei Schober",
                         draft = active,
-                        onTextChange = { restoredText = it },
-                        onRatingChange = { restoredRating = it },
+                        onTextChange = composer::updateText,
+                        onRatingChange = composer::updateRating,
                         onChoosePhotos = {
-                            pickingPlaceUri = osm
+                            composer.pickingPlaceUri = osm
                             launchers.choose(false, 10)
                         },
                         onTakePhoto = {
-                            pickingPlaceUri = osm
+                            composer.pickingPlaceUri = osm
                             launchers.take?.invoke(false)
                         },
-                        onRemovePhoto = { id -> restoredDraft = restoredDraft.withoutPhoto(id) },
-                        onAltChange = { id, alt -> restoredDraft = restoredDraft.withAlt(id, alt) },
+                        onRemovePhoto = composer::removePhoto,
+                        onAltChange = composer::updateAlt,
                         onPost = {},
-                        onClose = { restoredOpen = false },
+                        onClose = composer::close,
                         typedPosts = true,
-                        maxPhotos = 10,
+                        maxPhotos = composer.maxPhotos,
                     )
                 }
             }
@@ -690,6 +690,133 @@ class PlaceComposerTest {
         assertEquals(1, observedDraft.photos.size)
         compose.onNodeWithText("Still here after restart").assertExists()
         compose.onNodeWithContentDescription("Photo 1").assertExists()
+    }
+
+    @Test
+    @Config(qualifiers = "$COMPOSER_PHONE-notnight-mdpi")
+    fun mapComposerWiringBlocksDoublePostLocksDraftOnReopenAndClearsAcrossPlaces() {
+        var placeUri by mutableStateOf(osm)
+        var composeCalls = 0
+        var lastComposedText: String? = null
+        var pendingOnQueued: ((Boolean) -> Unit)? = null
+        lateinit var stateRef: PlaceComposerState
+        compose.setContent {
+            val composer = rememberPlaceComposerState(placeUri)
+            stateRef = composer
+            val active = composer.activeDraft()
+            PubkyMapsTheme {
+                Box(Modifier.fillMaxSize()) {
+                    PlaceComposerSheet(
+                        visible = composer.open,
+                        placeName = "Conditorei Schober",
+                        draft = active,
+                        onTextChange = composer::updateText,
+                        onRatingChange = composer::updateRating,
+                        onChoosePhotos = {},
+                        onTakePhoto = {},
+                        onRemovePhoto = composer::removePhoto,
+                        onAltChange = composer::updateAlt,
+                        onPost = {
+                            composer.submit(
+                                target = WriteTarget(placeUri, "Conditorei Schober"),
+                                targetUri = placeUri,
+                                typedPosts = true,
+                                grant = TypedPostsGrant.Allowed,
+                                visible = composer.open,
+                            ) { _, text, _, _, onQueued ->
+                                composeCalls++
+                                lastComposedText = text
+                                pendingOnQueued = onQueued
+                            }
+                        },
+                        onClose = composer::close,
+                        typedPosts = true,
+                        focusOnOpen = false,
+                    )
+                }
+            }
+        }
+
+        stateRef.open()
+        compose.waitForIdle()
+        compose.onNode(hasSetTextAction()).performTextInput("Sunny terrace")
+        compose.onNodeWithContentDescription("4 stars").performClick()
+        compose.waitForIdle()
+
+        // First tap starts compose and closes the sheet; a second direct onPost before onQueued does nothing.
+        compose.onNode(postButton).performClick()
+        compose.waitForIdle()
+        assertEquals(1, composeCalls)
+        assertEquals("Sunny terrace", lastComposedText)
+        assertFalse(stateRef.open)
+        stateRef.submit(
+            target = WriteTarget(osm, "Conditorei Schober"),
+            targetUri = osm,
+            typedPosts = true,
+            visible = true,
+        ) { _, _, _, _, _ -> composeCalls++ }
+        assertEquals(1, composeCalls)
+
+        // Reopen while posting: Post stays disabled and draft cannot be edited.
+        stateRef.open()
+        compose.waitForIdle()
+        compose.onNode(postButton).assertIsNotEnabled()
+        compose.onNodeWithText("Sunny terrace").assertIsNotEnabled()
+        compose.onNode(hasSetTextAction()).assertDoesNotExist()
+        compose.onNodeWithContentDescription("4 stars").assertIsNotEnabled()
+        compose.onNodeWithText("Add photos").assertIsNotEnabled()
+
+        // Failure reopens the composer with the draft intact and Post enabled again.
+        pendingOnQueued!!(false)
+        compose.waitForIdle()
+        assertTrue(stateRef.open)
+        compose.onNode(postButton).assertIsEnabled()
+        compose.onNode(hasSetTextAction()).assertIsEnabled()
+        compose.onNodeWithText("Sunny terrace").assertExists()
+
+        // Post again, switch to another place before onQueued finishes, then come back: Post is enabled.
+        compose.onNode(postButton).performClick()
+        compose.waitForIdle()
+        assertEquals(2, composeCalls)
+        placeUri = "https://www.openstreetmap.org/node/2"
+        compose.waitForIdle()
+        pendingOnQueued(true)
+        compose.waitForIdle()
+        placeUri = osm
+        compose.waitForIdle()
+        stateRef.open()
+        compose.waitForIdle()
+        compose.onNode(hasSetTextAction()).performTextInput("Second visit")
+        compose.waitForIdle()
+        compose.onNode(postButton).assertIsEnabled()
+    }
+
+    @Test
+    @Config(qualifiers = "$COMPOSER_PHONE-notnight-mdpi")
+    fun sheetIgnoresPostWhileSlidingOutAndDisablesPhotoControlsWhilePosting() {
+        val withPhoto = PlaceComposerDraft(text = "Nice").withPhotos(listOf(samplePhoto))
+        showComposer(initialDraft = withPhoto, typedPosts = true)
+
+        compose.mainClock.autoAdvance = false
+        visible = false
+        compose.waitForIdle()
+        compose.mainClock.advanceTimeBy(50)
+        compose.onNode(postButton).assertIsNotEnabled()
+        compose.onNode(postButton).performClick()
+        assertEquals(0, postedCount)
+        compose.mainClock.autoAdvance = true
+        compose.waitForIdle()
+
+        visible = true
+        draft = withPhoto.copy(posting = true)
+        compose.waitForIdle()
+        compose.onNode(postButton).assertIsNotEnabled()
+        compose.onNodeWithText("Nice").assertIsNotEnabled()
+        compose.onNode(hasSetTextAction()).assertDoesNotExist()
+        compose.onNodeWithContentDescription("Remove photo 1").assertIsNotEnabled()
+        compose.onNodeWithText("Alt").assertIsNotEnabled()
+        compose.onNodeWithText("Add photos").assertIsNotEnabled()
+        assertEquals(0, postedCount)
     }
 
     @Test

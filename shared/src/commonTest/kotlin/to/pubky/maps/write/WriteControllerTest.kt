@@ -2143,6 +2143,65 @@ class WriteControllerTest {
         }
 
     @Test
+    fun composeFailureOnSecondEnqueueRollsBackReviewAndDeletesPhotoFiles() =
+        runTest {
+            signedIn()
+            val failingStore =
+                object : MemoryWriteStore() {
+                    private var calls = 0
+
+                    override fun enqueue(op: WriteOp): QueuedOp {
+                        calls++
+                        if (calls == 2) error("disk full")
+                        return super.enqueue(op)
+                    }
+                }
+            val writer =
+                WriteController(
+                    writes = { writes },
+                    store = failingStore,
+                    phone = phone,
+                    files = files,
+                    account = account,
+                    updateAccount = {},
+                    refreshAccount = {},
+                    settings = { settings },
+                    scope = backgroundScope,
+                    io = StandardTestDispatcher(testScheduler),
+                    now = { 1_000L },
+                    webPages = NoWebPages,
+                )
+            val seenMessages = mutableListOf<String>()
+            backgroundScope.launch { writer.messages.collect { seenMessages += it.text } }
+            runCurrent()
+            val p1 = PreparedPhoto(byteArrayOf(1, 2), "image/jpeg", 4, 3, keptLocation = false, removedLocation = false)
+            var queuedResult: Boolean? = null
+
+            writer.compose(
+                target,
+                "Great coffee",
+                photos = listOf(ComposerPhoto(1, p1, "Cup")),
+                rating = 5,
+                onQueued = { queuedResult = it },
+            )
+            runCurrent()
+
+            assertEquals(false, queuedResult)
+            assertTrue(failingStore.outbox.isEmpty(), "queued Review was rolled back when Photo enqueue failed")
+            assertTrue(
+                writer.own.value.typedPosts
+                    .isEmpty(),
+            )
+            assertTrue(
+                writer.own.value.posts
+                    .isEmpty(),
+            )
+            assertTrue(files.files.isEmpty(), "written photo file was deleted")
+            assertTrue(sent.isEmpty())
+            assertTrue(seenMessages.last().contains("could not store"))
+        }
+
+    @Test
     fun legacySinglePhotoOutboxOpSendsAndCleansUpFile() =
         runTest {
             val legacyBytes = byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 0xFF.toByte(), 9)

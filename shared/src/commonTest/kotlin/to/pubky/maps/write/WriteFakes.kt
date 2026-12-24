@@ -185,7 +185,7 @@ class FakePubkyWrites : PubkyWrites {
     override fun normalize(place: String): String = place.replace("https://osm.org/", "https://www.openstreetmap.org/")
 }
 
-class MemoryWriteStore : WriteStore {
+open class MemoryWriteStore : WriteStore {
     val outbox = mutableListOf<QueuedOp>()
     private var seq = 0L
     var stored = listOf<OwnList>()

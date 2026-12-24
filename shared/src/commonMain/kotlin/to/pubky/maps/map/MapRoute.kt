@@ -168,13 +168,12 @@ import to.pubky.maps.ui.sidePanelWidth
 import to.pubky.maps.update.AvailableUpdate
 import to.pubky.maps.write.OwnData
 import to.pubky.maps.write.PhotoInput
-import to.pubky.maps.write.PhotoResult
-import to.pubky.maps.write.PlaceComposerDraft
 import to.pubky.maps.write.PlaceComposerSheet
 import to.pubky.maps.write.WriteController
 import to.pubky.maps.write.WriteIntent
 import to.pubky.maps.write.WriteMessages
 import to.pubky.maps.write.WriteTarget
+import to.pubky.maps.write.rememberPlaceComposerState
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.hypot
@@ -1777,31 +1776,17 @@ private fun rememberPlacePage(
     onSheetMoved: () -> Unit,
 ): PlacePageSlot? {
     val currentPlaceUri by rememberUpdatedState(shown?.place?.uri)
-    var composerOpen by rememberSaveable(shown?.place?.uri) { mutableStateOf(false) }
-    var composerText by rememberSaveable(shown?.place?.uri) { mutableStateOf("") }
-    var composerRating by rememberSaveable(shown?.place?.uri) { mutableIntStateOf(0) }
-    var composerDraft by remember(shown?.place?.uri) { mutableStateOf(PlaceComposerDraft()) }
-    var pickingPlaceUri by rememberSaveable(shown?.place?.uri) { mutableStateOf<String?>(null) }
-    var maxPhotos by rememberSaveable { mutableStateOf<Int?>(null) }
-    LaunchedEffect(composerOpen, writes) {
-        if (composerOpen && maxPhotos == null && writes != null) {
-            maxPhotos = runCatching { writes.photoLimit() }.getOrNull()
+    val composer = rememberPlaceComposerState(shown?.place?.uri)
+    LaunchedEffect(composer.open, writes) {
+        if (composer.open && composer.maxPhotos == null && writes != null) {
+            composer.maxPhotos = runCatching { writes.photoLimit() }.getOrNull()
         }
     }
     val launchers =
         photos?.rememberLaunchers { result ->
-            if (pickingPlaceUri != currentPlaceUri) return@rememberLaunchers
-            composerDraft =
-                when (result) {
-                    PhotoResult.Preparing -> composerDraft.copy(preparing = true, error = null)
-                    is PhotoResult.Ready -> composerDraft.withPhotos(result.photos, maxPhotos)
-                    is PhotoResult.Failed -> composerDraft.copy(preparing = false, error = result.reason)
-                    PhotoResult.Cancelled -> composerDraft.copy(preparing = false)
-                }
+            if (composer.pickingPlaceUri != currentPlaceUri) return@rememberLaunchers
+            composer.onPhotoResult(result)
         }
-    LaunchedEffect(shown?.place?.uri) {
-        if (pickingPlaceUri != shown?.place?.uri) pickingPlaceUri = null
-    }
     LaunchedEffect(shown?.place) {
         val place = shown?.place
         if (place != null) places.pages.open(place) else places.pages.close()
@@ -1860,11 +1845,11 @@ private fun rememberPlacePage(
     LaunchedEffect(matchingComposer, shown?.place?.uri) {
         if (matchingComposer != null) {
             writes?.clearComposerRequest(matchingComposer)
-            composerOpen = true
+            composer.open()
         }
     }
     LaunchedEffect(route != null) {
-        if (route != null) composerOpen = false
+        if (route != null) composer.close()
     }
     if (shown == null) {
         if (!opening) return null
@@ -1920,7 +1905,7 @@ private fun rememberPlacePage(
                 if (writes != null &&
                     own != null
                 ) {
-                    placeWriteActions(page, own, writes, onWrite, typedPosts) { composerOpen = true }
+                    placeWriteActions(page, own, writes, onWrite, typedPosts) { composer.open() }
                 } else {
                     null
                 },
@@ -1934,7 +1919,7 @@ private fun rememberPlacePage(
             departures = departures?.takeIf { it.stop == page.departureStop },
             typed = typedUi,
         )
-    val activeDraft = composerDraft.copy(text = composerText, rating = composerRating)
+    val activeDraft = composer.activeDraft()
     return placePageSlot(
         page,
         context,
@@ -1949,60 +1934,52 @@ private fun rememberPlacePage(
         onDragStart = onSheetMoved,
         inlineTagTrigger = inlineTagTrigger,
         bar = route?.let { ui -> { modifier -> RoutePanel(ui, page.title, modifier) } },
-        composerOpen = composerOpen && route == null,
+        composerOpen = composer.open && route == null,
         composer =
             writes?.let { controller ->
                 { snackbars ->
+                    val visible = composer.open && route == null
                     PlaceComposerSheet(
-                        visible = composerOpen && route == null,
+                        visible = visible,
                         placeName = page.title,
                         draft = activeDraft,
-                        onTextChange = {
-                            composerText = it
-                            if (composerDraft.error != null) composerDraft = composerDraft.copy(error = null)
-                        },
-                        onRatingChange = { composerRating = it },
+                        onTextChange = composer::updateText,
+                        onRatingChange = composer::updateRating,
                         onChoosePhotos =
                             launchers?.let { l ->
                                 {
-                                    pickingPlaceUri = page.place.uri
-                                    val remaining = maxPhotos?.let { (it - activeDraft.photos.size).coerceAtLeast(0) }
-                                    l.choose(photoLocationsPublic, remaining)
+                                    if (!composer.posting) {
+                                        composer.pickingPlaceUri = page.place.uri
+                                        val remaining = composer.maxPhotos?.let { (it - activeDraft.photos.size).coerceAtLeast(0) }
+                                        l.choose(photoLocationsPublic, remaining)
+                                    }
                                 }
                             },
                         onTakePhoto =
                             launchers?.take?.let { take ->
                                 {
-                                    pickingPlaceUri = page.place.uri
-                                    take(photoLocationsPublic)
+                                    if (!composer.posting) {
+                                        composer.pickingPlaceUri = page.place.uri
+                                        take(photoLocationsPublic)
+                                    }
                                 }
                             },
-                        onRemovePhoto = { id -> composerDraft = composerDraft.withoutPhoto(id) },
-                        onAltChange = { id, alt -> composerDraft = composerDraft.withAlt(id, alt) },
+                        onRemovePhoto = composer::removePhoto,
+                        onAltChange = composer::updateAlt,
                         onPost = {
-                            val targetUri = page.place.uri
-                            composerOpen = false
-                            controller.compose(
+                            composer.submit(
                                 target = page.writeTarget,
-                                text = activeDraft.text,
-                                photos = activeDraft.photos,
-                                rating = if (typedPosts) activeDraft.rating else 0,
-                                onQueued = { queued ->
-                                    if (currentPlaceUri != targetUri) return@compose
-                                    if (queued) {
-                                        composerText = ""
-                                        composerRating = 0
-                                        composerDraft = PlaceComposerDraft()
-                                    } else {
-                                        composerOpen = true
-                                    }
-                                },
+                                targetUri = page.place.uri,
+                                typedPosts = typedPosts,
+                                grant = typedPostsGrant,
+                                visible = visible,
+                                compose = controller::compose,
                             )
                         },
-                        onClose = { composerOpen = false },
+                        onClose = composer::close,
                         typedPosts = typedPosts,
                         grant = typedPostsGrant,
-                        maxPhotos = maxPhotos,
+                        maxPhotos = composer.maxPhotos,
                         onSignInAgain = onSignInAgainForTypedPosts,
                         snackbars = snackbars,
                     )

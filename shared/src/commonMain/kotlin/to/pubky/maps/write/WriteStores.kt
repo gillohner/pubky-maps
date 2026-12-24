@@ -24,6 +24,22 @@ interface WriteStore {
 
     fun enqueue(op: WriteOp): QueuedOp
 
+    /**
+     * Enqueues every op in [ops] together, or throws leaving none of them in the outbox. SQLite
+     * runs all inserts in one transaction; other stores fall back to removing already-enqueued
+     * items on failure.
+     */
+    fun enqueueAll(ops: List<WriteOp>): List<QueuedOp> {
+        val added = mutableListOf<QueuedOp>()
+        try {
+            for (op in ops) added += enqueue(op)
+            return added
+        } catch (t: Throwable) {
+            added.forEach { queued -> runCatching { remove(queued.seq) } }
+            throw t
+        }
+    }
+
     fun remove(seq: Long)
 
     fun lists(): List<OwnList>
@@ -118,11 +134,14 @@ class SqlWriteStore(
             runCatching { QueuedOp(row.seq, storeJson.decodeFromString(WriteOp.serializer(), row.op)) }.getOrNull()
         }
 
-    override fun enqueue(op: WriteOp): QueuedOp =
-        queries.transactionWithResult {
-            queries.putOutbox(storeJson.encodeToString(WriteOp.serializer(), op))
-            QueuedOp(queries.lastSeq().executeAsOne(), op)
-        }
+    private fun enqueueInTransaction(op: WriteOp): QueuedOp {
+        queries.putOutbox(storeJson.encodeToString(WriteOp.serializer(), op))
+        return QueuedOp(queries.lastSeq().executeAsOne(), op)
+    }
+
+    override fun enqueue(op: WriteOp): QueuedOp = queries.transactionWithResult { enqueueInTransaction(op) }
+
+    override fun enqueueAll(ops: List<WriteOp>): List<QueuedOp> = queries.transactionWithResult { ops.map(::enqueueInTransaction) }
 
     override fun remove(seq: Long) {
         queries.deleteOutboxItem(seq)

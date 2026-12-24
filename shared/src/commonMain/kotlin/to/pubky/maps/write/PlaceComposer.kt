@@ -43,11 +43,17 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.Saver
+import androidx.compose.runtime.saveable.listSaver
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -147,6 +153,7 @@ data class PlaceComposerDraft(
     val photos: List<ComposerPhoto> = emptyList(),
     val nextPhotoId: Int = 1,
     val preparing: Boolean = false,
+    val posting: Boolean = false,
     val error: String? = null,
 ) {
     /**
@@ -189,7 +196,7 @@ data class PlaceComposerDraft(
         grant: TypedPostsGrant = TypedPostsGrant.Allowed,
         maxPhotos: Int? = null,
     ): Boolean {
-        if (preparing) return false
+        if (preparing || posting) return false
         val textLen = postLength(text)
         if (textLen > POST_MAX) return false
         if (maxPhotos != null && photos.size > maxPhotos) return false
@@ -206,6 +213,173 @@ private val ThumbnailRemoveIconSize = 16.dp
 private val AltCheckIconSize = 12.dp
 private val PublicIconSize = 18.dp
 private const val STAR_COUNT = 5
+
+/**
+ * State holder for [PlaceComposerSheet] used by the map route. Tracks in-flight submissions per
+ * place URI ([isPosting]) across place switches so a second tap, a click while the sheet slides
+ * out, or reopening the composer while photos are still being written cannot send the same post
+ * twice, and switching away and back never leaves **Post** disabled once queueing finishes.
+ */
+@Stable
+class PlaceComposerState(
+    placeUri: String? = null,
+    open: Boolean = false,
+    text: String = "",
+    rating: Int = 0,
+    pickingPlaceUri: String? = null,
+    maxPhotos: Int? = null,
+    private val postingPlaces: MutableState<Set<String>> = mutableStateOf(emptySet()),
+) {
+    var placeUri: String? = placeUri
+        private set
+    var open by mutableStateOf(open)
+        private set
+    var text by mutableStateOf(text)
+        private set
+    var rating by mutableIntStateOf(rating)
+        private set
+    var draft by mutableStateOf(PlaceComposerDraft())
+        private set
+    var pickingPlaceUri by mutableStateOf(pickingPlaceUri)
+    var maxPhotos by mutableStateOf(maxPhotos)
+
+    /** True while the currently shown place has a post being built or written to disk. */
+    val posting: Boolean
+        get() = isPosting(placeUri)
+
+    fun isPosting(uri: String?): Boolean = uri != null && uri in postingPlaces.value
+
+    fun activeDraft(): PlaceComposerDraft = draft.copy(text = text, rating = rating, posting = posting)
+
+    fun switchPlace(uri: String?) {
+        if (uri == placeUri) return
+        placeUri = uri
+        open = false
+        text = ""
+        rating = 0
+        draft = PlaceComposerDraft()
+        pickingPlaceUri = null
+    }
+
+    fun open() {
+        open = true
+    }
+
+    fun close() {
+        open = false
+    }
+
+    fun updateText(value: String) {
+        if (posting) return
+        text = value
+        if (draft.error != null) draft = draft.copy(error = null)
+    }
+
+    fun updateRating(value: Int) {
+        if (posting) return
+        rating = value
+    }
+
+    fun removePhoto(id: Int) {
+        if (posting) return
+        draft = draft.withoutPhoto(id)
+    }
+
+    fun updateAlt(
+        id: Int,
+        alt: String,
+    ) {
+        if (posting) return
+        draft = draft.withAlt(id, alt)
+    }
+
+    fun onPhotoResult(result: PhotoResult) {
+        if (posting) return
+        draft =
+            when (result) {
+                PhotoResult.Preparing -> draft.copy(preparing = true, error = null)
+                is PhotoResult.Ready -> draft.withPhotos(result.photos, maxPhotos)
+                is PhotoResult.Failed -> draft.copy(preparing = false, error = result.reason)
+                PhotoResult.Cancelled -> draft.copy(preparing = false)
+            }
+    }
+
+    fun submit(
+        target: WriteTarget,
+        targetUri: String,
+        typedPosts: Boolean,
+        grant: TypedPostsGrant = TypedPostsGrant.Allowed,
+        visible: Boolean = open,
+        compose: (
+            target: WriteTarget,
+            text: String,
+            photos: List<ComposerPhoto>,
+            rating: Int,
+            onQueued: (Boolean) -> Unit,
+        ) -> Unit,
+    ) {
+        if (!visible || !open || isPosting(targetUri)) return
+        val currentDraft = draft.copy(text = text, rating = rating, posting = false)
+        if (!currentDraft.canPost(typedPosts, grant, maxPhotos)) return
+        postingPlaces.value = postingPlaces.value + targetUri
+        open = false
+        compose(
+            target,
+            currentDraft.text,
+            currentDraft.photos,
+            if (typedPosts) currentDraft.rating else 0,
+        ) { queued ->
+            // Clear before the open-place guard so switching away and back never leaves Post off.
+            postingPlaces.value = postingPlaces.value - targetUri
+            if (placeUri != targetUri) return@compose
+            if (queued) {
+                open = false
+                text = ""
+                rating = 0
+                draft = PlaceComposerDraft()
+            } else {
+                open = true
+            }
+        }
+    }
+
+    companion object {
+        val Saver: Saver<PlaceComposerState, Any> =
+            listSaver(
+                save = { state ->
+                    listOf(
+                        state.placeUri,
+                        state.open,
+                        state.text,
+                        state.rating,
+                        state.pickingPlaceUri,
+                        state.maxPhotos,
+                    )
+                },
+                restore = { saved ->
+                    PlaceComposerState(
+                        placeUri = saved[0] as String?,
+                        open = saved[1] as Boolean,
+                        text = saved[2] as String,
+                        rating = saved[3] as Int,
+                        pickingPlaceUri = saved[4] as String?,
+                        maxPhotos = saved[5] as Int?,
+                    )
+                },
+            )
+    }
+}
+
+/** Remembers a [PlaceComposerState] across activity recreation and switches cleanly between places. */
+@Composable
+fun rememberPlaceComposerState(
+    placeUri: String?,
+    initial: () -> PlaceComposerState = { PlaceComposerState(placeUri = placeUri) },
+): PlaceComposerState {
+    val state = rememberSaveable(saver = PlaceComposerState.Saver, init = initial)
+    if (state.placeUri != placeUri) state.switchPlace(placeUri)
+    return state
+}
 
 /**
  * One composer for posts, photos and (when experimental typed posts are on) star ratings, shown as
@@ -240,7 +414,7 @@ fun PlaceComposerSheet(
     if (!visible && !composed) return
     val currentOnClose by rememberUpdatedState(onClose)
     var editingAltId by remember { mutableStateOf<Int?>(null) }
-    LaunchedEffect(visible) { if (!visible) editingAltId = null }
+    LaunchedEffect(visible, draft.posting) { if (!visible || draft.posting) editingAltId = null }
     LaunchedEffect(draft.photos) {
         if (editingAltId != null && draft.photos.none { it.id == editingAltId }) editingAltId = null
     }
@@ -249,7 +423,7 @@ fun PlaceComposerSheet(
             if (editingAltId != null) editingAltId = null else currentOnClose()
         }
     }
-    val canSubmit = draft.canPost(typedPosts, grant, maxPhotos)
+    val canSubmit = visible && draft.canPost(typedPosts, grant, maxPhotos)
     val navBottom =
         WindowInsets.navigationBars
             .exclude(WindowInsets.ime)
@@ -309,6 +483,7 @@ private fun PlaceComposerHeader(
     canSubmit: Boolean,
     onPost: () -> Unit,
 ) {
+    val currentOnPost by rememberUpdatedState(onPost)
     Row(
         Modifier
             .fillMaxWidth()
@@ -330,7 +505,7 @@ private fun PlaceComposerHeader(
             modifier = Modifier.size(PublicIconSize),
         )
         Spacer(Modifier.width(Space.sm))
-        Button(onClick = onPost, enabled = canSubmit) {
+        Button(onClick = { if (canSubmit) currentOnPost() }, enabled = canSubmit) {
             Text("Post")
         }
     }
@@ -366,6 +541,7 @@ private fun PlaceComposerBody(
             altFocus.requestFocus()
         }
     }
+    val editable = !draft.posting
     Column(
         Modifier
             .fillMaxWidth()
@@ -375,6 +551,7 @@ private fun PlaceComposerBody(
         if (typedPosts) {
             StarsRow(
                 rating = draft.rating,
+                enabled = editable,
                 onRatingChange = onRatingChange,
                 notAllowed = draft.rating > 0 && grant == TypedPostsGrant.NotAllowed,
                 onSignInAgain = onSignInAgain,
@@ -384,7 +561,8 @@ private fun PlaceComposerBody(
         val showTextCount = textLength >= POST_MAX - POST_COUNT_FROM
         OutlinedTextField(
             value = draft.text,
-            onValueChange = onTextChange,
+            onValueChange = { if (editable) onTextChange(it) },
+            enabled = editable,
             placeholder = { Text("Share your experience") },
             supportingText = if (showTextCount) ({ Text(countText(textLength, POST_MAX)) }) else null,
             isError = textLength > POST_MAX,
@@ -397,6 +575,7 @@ private fun PlaceComposerBody(
             ThumbnailStrip(
                 photos = draft.photos,
                 preparing = draft.preparing,
+                editable = editable,
                 editingAltId = editingAltId,
                 onToggleAlt = { id -> onEditingAltChange(if (editingAltId == id) null else id) },
                 onRemovePhoto = { id ->
@@ -414,13 +593,14 @@ private fun PlaceComposerBody(
             val showAltCount = altLen >= ALT_MAX - ALT_COUNT_FROM
             OutlinedTextField(
                 value = item.alt,
-                onValueChange = { onAltChange(item.id, it) },
+                onValueChange = { if (editable) onAltChange(item.id, it) },
+                enabled = editable,
                 label = { Text("Alt text for photo ${altIndex + 1} (optional)") },
                 placeholder = { Text("For people who cannot see this photo") },
                 supportingText = if (showAltCount) ({ Text(countText(altLen, ALT_MAX)) }) else null,
                 isError = altLen > ALT_MAX,
                 trailingIcon = {
-                    IconButton(onClick = { onEditingAltChange(null) }) {
+                    IconButton(onClick = { onEditingAltChange(null) }, enabled = editable) {
                         Icon(AppIcons.Check, contentDescription = "Done")
                     }
                 },
@@ -441,7 +621,7 @@ private fun PlaceComposerBody(
         if (onChoosePhotos != null) {
             val atLimit = maxPhotos != null && draft.photos.size >= maxPhotos
             AddPhotosButton(
-                enabled = !draft.preparing && !atLimit,
+                enabled = editable && !draft.preparing && !atLimit,
                 onChoose = onChoosePhotos,
                 onTake = onTakePhoto,
             )
@@ -459,6 +639,7 @@ private fun PlaceComposerBody(
 @Composable
 private fun StarsRow(
     rating: Int,
+    enabled: Boolean,
     onRatingChange: (Int) -> Unit,
     notAllowed: Boolean,
     onSignInAgain: (() -> Unit)?,
@@ -469,7 +650,8 @@ private fun StarsRow(
                 val filled = star <= rating
                 val selected = star == rating
                 IconButton(
-                    onClick = { onRatingChange(if (selected) 0 else star) },
+                    onClick = { if (enabled) onRatingChange(if (selected) 0 else star) },
+                    enabled = enabled,
                     modifier =
                         Modifier.size(TouchTarget).semantics {
                             stateDescription = if (selected) "Selected" else "Not selected"
@@ -505,6 +687,7 @@ private fun StarsRow(
 private fun ThumbnailStrip(
     photos: List<ComposerPhoto>,
     preparing: Boolean,
+    editable: Boolean,
     editingAltId: Int?,
     onToggleAlt: (Int) -> Unit,
     onRemovePhoto: (Int) -> Unit,
@@ -514,6 +697,7 @@ private fun ThumbnailStrip(
             PhotoThumbnail(
                 index = index,
                 item = item,
+                editable = editable,
                 altEditing = editingAltId == item.id,
                 onToggleAlt = { onToggleAlt(item.id) },
                 onRemove = { onRemovePhoto(item.id) },
@@ -539,6 +723,7 @@ private fun ThumbnailStrip(
 private fun PhotoThumbnail(
     index: Int,
     item: ComposerPhoto,
+    editable: Boolean,
     altEditing: Boolean,
     onToggleAlt: () -> Unit,
     onRemove: () -> Unit,
@@ -563,7 +748,7 @@ private fun PhotoThumbnail(
                 .align(Alignment.TopEnd)
                 .size(TouchTarget)
                 .semantics { contentDescription = "Remove photo ${index + 1}" }
-                .clickable(role = Role.Button, onClick = onRemove)
+                .clickable(enabled = editable, role = Role.Button, onClick = onRemove)
                 .padding(Space.xs),
             contentAlignment = Alignment.TopEnd,
         ) {
@@ -584,6 +769,7 @@ private fun PhotoThumbnail(
                 .heightIn(min = TouchTarget)
                 .widthIn(min = TouchTarget)
                 .clickable(
+                    enabled = editable,
                     role = Role.Button,
                     onClickLabel = if (hasAlt) "Edit alt text for photo ${index + 1}" else "Add alt text for photo ${index + 1}",
                     onClick = onToggleAlt,
@@ -627,6 +813,7 @@ private fun AddPhotosButton(
     onTake: (() -> Unit)?,
 ) {
     var menuOpen by remember { mutableStateOf(false) }
+    LaunchedEffect(enabled) { if (!enabled) menuOpen = false }
     Box {
         OutlinedButton(
             onClick = { if (onTake != null) menuOpen = true else onChoose() },

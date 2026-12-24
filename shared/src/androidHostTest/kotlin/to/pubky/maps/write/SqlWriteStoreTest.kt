@@ -415,4 +415,39 @@ class SqlWriteStoreTest {
             phone.read().saved.single(),
         )
     }
+
+    @Test
+    fun enqueueAllCommitsTogetherAndRollsBackWholeTransactionWhenSecondInsertFails() {
+        val driver = accountDb()
+        val store = SqlWriteStore(driver)
+        val review =
+            WriteOp.TypedPost(
+                place = "https://www.openstreetmap.org/node/1",
+                draft = TypedDraft.Review(5, "Great"),
+                at = 10L,
+                path = "/pub/maps/v1/posts/R",
+                uri = "pubky://x/r",
+                json = "{}",
+            )
+        driver.execute(
+            null,
+            """
+            CREATE TRIGGER fail_second_outbox BEFORE INSERT ON outbox
+            WHEN (SELECT COUNT(*) FROM outbox) >= 1
+            BEGIN
+                SELECT RAISE(ABORT, 'disk full');
+            END;
+            """.trimIndent(),
+            0,
+        )
+
+        val failure = runCatching { store.enqueueAll(listOf(review, photo)) }.exceptionOrNull()
+        assertTrue(failure != null)
+        assertTrue(store.queue().isEmpty(), "failed second insert rolls back the first op too")
+
+        driver.execute(null, "DROP TRIGGER fail_second_outbox;", 0)
+        val queued = store.enqueueAll(listOf(review, photo))
+        assertEquals(2, queued.size)
+        assertEquals(queued, store.queue())
+    }
 }
