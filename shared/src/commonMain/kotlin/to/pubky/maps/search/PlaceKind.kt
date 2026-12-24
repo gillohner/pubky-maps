@@ -52,11 +52,11 @@ enum class PlaceKind {
     Other,
 }
 
-private val FOOD_AMENITIES = setOf("restaurant", "fast_food", "ice_cream", "food_court")
-private val BAR_AMENITIES = setOf("bar", "pub", "biergarten")
-private val BAKERY_SHOPS = setOf("bakery", "pastry")
-private val FOOD_SHOPS = setOf("confectionery", "deli", "chocolate")
-private val HOTEL_TOURISM = setOf("hotel", "hostel", "guest_house", "motel")
+internal val FOOD_AMENITIES = setOf("restaurant", "fast_food", "ice_cream", "food_court")
+internal val BAR_AMENITIES = setOf("bar", "pub", "biergarten")
+internal val BAKERY_SHOPS = setOf("bakery", "pastry")
+internal val FOOD_SHOPS = setOf("confectionery", "deli", "chocolate")
+internal val HOTEL_TOURISM = setOf("hotel", "hostel", "guest_house", "motel")
 internal val TRANSIT_TAGS =
     mapOf(
         "highway" to setOf("bus_stop", "platform"),
@@ -66,7 +66,7 @@ internal val TRANSIT_TAGS =
     )
 private val CULTURE_AMENITIES = setOf("theatre", "arts_centre", "cinema", "place_of_worship", "concert_hall")
 private val CULTURE_TOURISM = setOf("museum", "gallery", "attraction", "artwork", "zoo", "aquarium", "theme_park")
-private val EDUCATION_AMENITIES = setOf("university", "college", "school", "library", "kindergarten")
+internal val EDUCATION_AMENITIES = setOf("university", "college", "school", "library", "kindergarten")
 private val NATURE_LEISURE = setOf("park", "nature_reserve", "garden", "playground")
 private val AREA_TYPES = setOf("city", "district", "locality", "county", "state", "country")
 

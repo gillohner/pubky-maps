@@ -258,4 +258,90 @@ class PlaceAboutTest {
         compose.onNodeWithText("Text: Wikidata · CC0 1.0").performScrollTo().assertIsDisplayed()
         compose.onAllNodesWithText("Wikipedia, CC BY-SA 4.0").assertCountEquals(0)
     }
+
+    @Test
+    fun travelGuideSectionCollapsesWithMoreExpandsInPlaceAndLinksArticleAndCredit() {
+        val opened = mutableListOf<String>()
+        val page =
+            PlacePageState(
+                place = ref.copy(name = "Zürich", category = "place/city"),
+                wikivoyage =
+                    WikipediaSummary(
+                        extract =
+                            "Zurich (German: Zürich, Swiss German: Züri) is the largest city in Switzerland and an " +
+                                "international financial centre. Zurich is close to some excellent skiing resorts and " +
+                                "many people headed for the Swiss Alps don't spend much time in Zurich itself, but " +
+                                "you'd be missing a lot if you don't explore its old town, lakeside promenades, " +
+                                "vibrant neighborhoods, and museums.",
+                        url = "https://en.wikivoyage.org/wiki/Zurich",
+                        lang = "en",
+                        title = "Zurich",
+                    ),
+                loading = emptySet(),
+            )
+        compose.setContent {
+            PubkyMapsTheme {
+                Column(Modifier.width(360.dp).verticalScroll(rememberScrollState())) {
+                    PlaceSections(
+                        page,
+                        context,
+                        PlacePageActions(
+                            onClose = {},
+                            onShare = null,
+                            openIn = emptyList(),
+                            onOpenIn = {},
+                            onOpenLink = { opened += it },
+                            onLoadMorePosts = {},
+                        ),
+                    )
+                }
+            }
+        }
+
+        compose.onNodeWithText("Travel guide").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("More").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("Read on Wikivoyage").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("Wikivoyage, CC BY-SA 4.0").performScrollTo().assertIsDisplayed()
+
+        compose.onNodeWithText("More").performScrollTo().performClick()
+        compose.onAllNodesWithText("More").assertCountEquals(0)
+
+        compose.onNodeWithText("Read on Wikivoyage").performScrollTo().performClick()
+        compose.onNodeWithText("Wikivoyage, CC BY-SA 4.0").performScrollTo().performClick()
+        assertEquals(
+            listOf("https://en.wikivoyage.org/wiki/Zurich", ServerDefaults.CC_BY_SA_4_URL),
+            opened,
+        )
+    }
+
+    @Test
+    fun noTravelGuideSectionWhenWikivoyageIsAbsent() {
+        val page =
+            PlacePageState(
+                place = ref.copy(name = "Zürich", category = "place/city"),
+                wikivoyage = null,
+                loading = emptySet(),
+            )
+        compose.setContent {
+            PubkyMapsTheme {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    PlaceSections(
+                        page,
+                        context,
+                        PlacePageActions(
+                            onClose = {},
+                            onShare = null,
+                            openIn = emptyList(),
+                            onOpenIn = {},
+                            onOpenLink = {},
+                            onLoadMorePosts = {},
+                        ),
+                    )
+                }
+            }
+        }
+        compose.onAllNodesWithText("Travel guide").assertCountEquals(0)
+        compose.onAllNodesWithText("Read on Wikivoyage").assertCountEquals(0)
+        compose.onAllNodesWithText("Wikivoyage, CC BY-SA 4.0").assertCountEquals(0)
+    }
 }

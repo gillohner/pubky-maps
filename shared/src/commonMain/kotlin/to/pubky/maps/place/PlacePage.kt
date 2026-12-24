@@ -493,6 +493,7 @@ fun PlaceSections(
         actions.departures?.let { DeparturesSection(it, card?.name ?: page.place.name, context, actions.onOpenLink) }
         val wikiUrl = page.wikipedia?.url ?: card?.alsoOn?.let { alsoOnWikipediaUrl(it, context.language) }
         val hasAbout = page.wikipedia != null || card?.description != null
+        val wikivoyage = page.wikivoyage
         Loading(page.cardLoading, skeleton = { SkeletonBlock(listOf(1f, 0.8f, 0.6f)) }) {
             Column {
                 card?.image?.let { image -> CardImage(image, card.credit("image"), actions) }
@@ -502,6 +503,7 @@ fun PlaceSections(
                     // A GPX waypoint's description from its file (not a Wikipedia introduction).
                     page.place.description?.let { Description(it) }
                 }
+                wikivoyage?.let { TravelGuideSection(page.place.uri, it, actions) }
                 val osm = page.osm
                 val organizer = card?.event?.organizer?.takeIf { organizerText(it) != null }
                 // The details come with the card: with no card shown yet, a section of coordinates alone would
@@ -561,6 +563,7 @@ fun PlaceSections(
                         context.language,
                         hasWebsite = page.osm?.website != null,
                         hasWikipedia = hasAbout && wikiUrl != null,
+                        hasWikivoyage = wikivoyage != null,
                     )
                 }.orEmpty()
         if (alsoOn.isNotEmpty()) AlsoOnSection(alsoOn, actions)
@@ -846,11 +849,55 @@ private fun AboutSection(
     val text = wikipedia?.extract ?: card?.description ?: return
     val cardCredit = if (wikipedia == null) card?.credit("description") else null
     val fromWikipedia = wikipedia != null || cardCredit?.provider == "wikipedia"
-    var expanded by remember(page.place.uri) { mutableStateOf(false) }
-    var hasOverflow by remember(page.place.uri, text) { mutableStateOf(false) }
+    WikiSummarySection(
+        placeUri = page.place.uri,
+        title = "About",
+        text = text,
+        readUrl = wikiUrl,
+        readLabel = "Read on Wikipedia",
+        creditText = if (fromWikipedia) "Wikipedia, CC BY-SA 4.0" else cardCredit?.let { creditText("Text", it) },
+        creditUrl = if (fromWikipedia) httpLink(cardCredit?.licenseUrl) ?: ServerDefaults.CC_BY_SA_4_URL else cardCredit?.link,
+        creditLabel = if (fromWikipedia) "Open the licence" else cardCredit?.linkLabel,
+        onOpenLink = actions.onOpenLink,
+    )
+}
+
+@Composable
+private fun TravelGuideSection(
+    placeUri: String,
+    guide: WikipediaSummary,
+    actions: PlacePageActions,
+) {
+    WikiSummarySection(
+        placeUri = placeUri,
+        title = "Travel guide",
+        text = guide.extract,
+        readUrl = guide.url,
+        readLabel = "Read on Wikivoyage",
+        creditText = "Wikivoyage, CC BY-SA 4.0",
+        creditUrl = ServerDefaults.CC_BY_SA_4_URL,
+        creditLabel = "Open the licence",
+        onOpenLink = actions.onOpenLink,
+    )
+}
+
+@Composable
+private fun WikiSummarySection(
+    placeUri: String,
+    title: String,
+    text: String,
+    readUrl: String?,
+    readLabel: String,
+    creditText: String?,
+    creditUrl: String?,
+    creditLabel: String?,
+    onOpenLink: (String) -> Unit,
+) {
+    var expanded by remember(placeUri, title) { mutableStateOf(false) }
+    var hasOverflow by remember(placeUri, title, text) { mutableStateOf(false) }
 
     Column {
-        SectionTitle("About")
+        SectionTitle(title)
         Text(
             text = text,
             style = MaterialTheme.typography.bodyLarge,
@@ -867,35 +914,24 @@ private fun AboutSection(
                 Text("More")
             }
         }
-        if (wikiUrl != null) {
+        if (readUrl != null) {
             OutlinedButton(
-                onClick = { actions.onOpenLink(wikiUrl) },
+                onClick = { onOpenLink(readUrl) },
                 contentPadding = PaddingValues(horizontal = 16.dp),
                 modifier = Modifier.padding(horizontal = Space.lg, vertical = Space.xs).heightIn(min = TouchTarget),
             ) {
-                Text("Read on Wikipedia")
+                Text(readLabel)
             }
         }
-        if (fromWikipedia) {
-            val licenceUrl = httpLink(cardCredit?.licenseUrl) ?: ServerDefaults.CC_BY_SA_4_URL
+        if (creditText != null) {
             SmallText(
-                "Wikipedia, CC BY-SA 4.0",
-                Modifier
-                    .fillMaxWidth()
-                    .heightIn(min = TouchTarget)
-                    .clickable(onClickLabel = "Open the licence") { actions.onOpenLink(licenceUrl) }
-                    .padding(horizontal = Space.lg)
-                    .wrapContentHeight(Alignment.CenterVertically),
-            )
-        } else if (cardCredit != null) {
-            SmallText(
-                creditText("Text", cardCredit),
-                cardCredit.link
+                creditText,
+                creditUrl
                     ?.let { link ->
                         Modifier
                             .fillMaxWidth()
                             .heightIn(min = TouchTarget)
-                            .clickable(onClickLabel = cardCredit.linkLabel) { actions.onOpenLink(link) }
+                            .clickable(onClickLabel = creditLabel) { onOpenLink(link) }
                             .padding(horizontal = Space.lg)
                             .wrapContentHeight(Alignment.CenterVertically)
                     } ?: Modifier.padding(horizontal = Space.lg, vertical = Space.xs),

@@ -484,4 +484,312 @@ class WikipediaTest {
             val targets = wikipediaTargets(cardWithEnglishOnly, facts = mapOf("wikipedia" to "de:Kunsthaus Zürich"), language = "de")
             assertEquals("de", (targets.first() as WikipediaTarget.Article).lang)
         }
+
+    @Test
+    fun wikivoyageRecordedSummariesParseDisambiguationMissingAndWikidataFallback() =
+        runTest {
+            val de =
+                assertIs<WikipediaSummary>(
+                    parseWikipediaQuery(
+                        PlaceFixtures.read("wikivoyage-summary-zurich-de.json"),
+                        requestedLang = "de",
+                        fallbackUrl = "https://de.wikivoyage.org/wiki/Z%C3%BCrich",
+                    ).summary,
+                )
+            assertEquals("de", de.lang)
+            assertEquals("Zürich", de.title)
+            assertEquals("https://de.wikivoyage.org/wiki/Z%C3%BCrich", de.url)
+            assertTrue(de.extract.contains("Hauptstadt des gleichnamigen Kantons"))
+
+            val en =
+                assertIs<WikipediaSummary>(
+                    parseWikipediaQuery(
+                        PlaceFixtures.read("wikivoyage-summary-zurich-en.json"),
+                        requestedLang = "en",
+                        fallbackUrl = "https://en.wikivoyage.org/wiki/Zurich",
+                    ).summary,
+                )
+            assertEquals("en", en.lang)
+            assertEquals("Zurich", en.title)
+            assertTrue(en.extract.contains("largest city in Switzerland"))
+
+            assertNull(
+                parseWikipediaQuery(
+                    PlaceFixtures.read("wikivoyage-summary-disambiguation.json"),
+                    requestedLang = "en",
+                    fallbackUrl = "https://en.wikivoyage.org/wiki/Springfield",
+                ).summary,
+            )
+            assertNull(
+                parseWikipediaQuery(
+                    PlaceFixtures.read("wikivoyage-summary-missing.json"),
+                    requestedLang = "en",
+                    fallbackUrl = "https://en.wikivoyage.org/wiki/No_Such_Article_12345",
+                ).summary,
+            )
+
+            // Recorded Wikidata sitelinks give both Wikipedia and Wikivoyage titles from one fixture.
+            val sitelinks =
+                parseWikidataSitelinks(
+                    PlaceFixtures.read("wikidata-sitelinks-zurich.json"),
+                    "Q72",
+                    listOf("fr", "en", "de"),
+                    site = WikiSite.Wikivoyage,
+                )
+            assertEquals(mapOf("en" to "Zurich", "de" to "Zürich"), sitelinks)
+
+            // Language fallback: French phone has no frwikivoyage sitelink -> falls back to English.
+            val urls = mutableListOf<String>()
+            val http =
+                HttpWikipedia(
+                    client { request ->
+                        urls += request.url.toString()
+                        when (request.url.host) {
+                            "www.wikidata.org" -> {
+                                respond(
+                                    PlaceFixtures.read("wikidata-sitelinks-zurich.json"),
+                                    HttpStatusCode.OK,
+                                    jsonHeader,
+                                )
+                            }
+
+                            "en.wikivoyage.org" -> {
+                                respond(
+                                    PlaceFixtures.read("wikivoyage-summary-zurich-en.json"),
+                                    HttpStatusCode.OK,
+                                    jsonHeader,
+                                )
+                            }
+
+                            "de.wikivoyage.org" -> {
+                                respond(
+                                    PlaceFixtures.read("wikivoyage-summary-zurich-de.json"),
+                                    HttpStatusCode.OK,
+                                    jsonHeader,
+                                )
+                            }
+
+                            else -> {
+                                respondError(HttpStatusCode.NotFound)
+                            }
+                        }
+                    },
+                    servers = { listOf(ServerDefaults.WIKIVOYAGE_DEFAULT_URL) },
+                    site = WikiSite.Wikivoyage,
+                )
+            val targets = wikivoyageTargets(card = null, facts = mapOf("wikidata" to "Q72"), language = "fr-CH")
+            val frAnswer = assertIs<SourceAnswer.Answered<WikipediaSummary?>>(http.summary(targets, "fr-CH"))
+            assertEquals("en", frAnswer.value?.lang)
+            assertEquals("https://en.wikivoyage.org/wiki/Zurich", frAnswer.value?.url)
+            assertTrue(urls.any { "sitefilter=frwikivoyage%7Cenwikivoyage" in it || "sitefilter=frwikivoyage|enwikivoyage" in it })
+
+            // German phone uses dewikivoyage directly.
+            val deTargets = wikivoyageTargets(card = null, facts = mapOf("wikidata" to "Q72"), language = "de")
+            val deAnswer = assertIs<SourceAnswer.Answered<WikipediaSummary?>>(http.summary(deTargets, "de"))
+            assertEquals("de", deAnswer.value?.lang)
+            assertEquals("https://de.wikivoyage.org/wiki/Z%C3%BCrich", deAnswer.value?.url)
+        }
+
+    @Test
+    fun wikipediaExtractsWikibaseItemAndWikivoyageRespectsOfflineAndCustomMirrors() =
+        runTest {
+            val wiki =
+                assertIs<WikipediaSummary>(
+                    parseWikipediaQuery(
+                        PlaceFixtures.read("wikipedia-summary-zurich-de.json"),
+                        requestedLang = "de",
+                        fallbackUrl = "https://de.wikipedia.org/wiki/Z%C3%BCrich",
+                    ).summary,
+                )
+            assertEquals("Q72", wiki.wikibaseItem)
+
+            val voyageTargetsFromWikibase =
+                wikivoyageTargets(
+                    card = null,
+                    facts = null,
+                    language = "de",
+                    wikibaseItem = wiki.wikibaseItem,
+                )
+            assertEquals(listOf(WikipediaTarget.Wikidata("Q72")), voyageTargetsFromWikibase)
+
+            // Custom Wikivoyage mirror never leaks to www.wikidata.org.
+            assertNull(wikidataSitelinksUrl("https://voyage-mirror.example", "Q72", listOf("de", "en"), WikiSite.Wikivoyage))
+            assertTrue(
+                wikidataSitelinksUrl(ServerDefaults.WIKIVOYAGE_DEFAULT_URL, "Q72", listOf("de", "en"), WikiSite.Wikivoyage)
+                    ?.startsWith("https://www.wikidata.org/") == true,
+            )
+
+            // Offline mode skips Wikivoyage requests completely.
+            OfflineMode.set(true)
+            var asked = 0
+            val offlineVoyage =
+                HttpWikipedia(
+                    client {
+                        asked++
+                        respondError(HttpStatusCode.ServiceUnavailable)
+                    },
+                    servers = { listOf(ServerDefaults.WIKIVOYAGE_DEFAULT_URL) },
+                    site = WikiSite.Wikivoyage,
+                )
+            assertEquals(SourceAnswer.Unreachable, offlineVoyage.summary(voyageTargetsFromWikibase, "de"))
+            assertEquals(0, asked)
+        }
+
+    @Test
+    fun travelGuideKindFilterCoversTownsDistrictsSightsAirportsAndExplicitTags() =
+        runTest {
+            fun place(category: String?) =
+                PlaceRef(
+                    uri = "https://www.openstreetmap.org/node/1",
+                    name = "Test",
+                    point = null,
+                    osm = null,
+                    source = PlaceSource.Pinakes,
+                    category = category,
+                )
+
+            fun card(
+                type: String = "Place",
+                typePath: List<String> = listOf("Thing", "Place"),
+                category: String? = null,
+                alsoOn: List<AlsoOnLink> = emptyList(),
+                facts: Map<String, String> = emptyMap(),
+                event: CardEvent? = null,
+            ) = PlaceCardInfo(
+                id = "id",
+                uri = "https://www.openstreetmap.org/node/1",
+                name = "Test",
+                type = type,
+                category = category,
+                address = null,
+                lat = null,
+                lon = null,
+                description = null,
+                image = null,
+                credits = emptyList(),
+                attribution = null,
+                alsoOn = alsoOn,
+                refs = emptyList(),
+                collections = 0,
+                facts = facts,
+                typePath = typePath,
+                event = event,
+            )
+
+            assertTrue(isTravelGuidePlace(place("place/city"), card(type = "City", typePath = listOf("Thing", "Place", "City"))))
+            assertTrue(isTravelGuidePlace(place("place/suburb"), card(category = "place/suburb")))
+            assertTrue(isTravelGuidePlace(place("tourism/museum"), card(type = "Museum", typePath = listOf("Thing", "Place", "Museum"))))
+            assertTrue(isTravelGuidePlace(place("natural/peak"), card(category = "natural/peak")))
+            assertTrue(
+                isTravelGuidePlace(place("aeroway/aerodrome"), card(type = "Airport", typePath = listOf("Thing", "Place", "Airport"))),
+            )
+            // Unclassified Place (like Grossmünster's Wikidata card).
+            assertTrue(isTravelGuidePlace(place(null), card()))
+
+            // Cafés, shops, bus/tram stops and events are excluded unless explicitly tagged for Wikivoyage.
+            assertTrue(!isTravelGuidePlace(place("amenity/cafe"), card(type = "CafeOrCoffeeShop", category = "amenity/cafe")))
+            assertTrue(!isTravelGuidePlace(place("railway/tram_stop"), card(category = "railway/tram_stop")))
+            assertTrue(!isTravelGuidePlace(place(null), card(type = "Event", typePath = listOf("Thing", "Event"), event = CardEvent(0))))
+            // Realistic human-readable PlaceRef.category labels when card is null or unclassified:
+            val nonGuideLabels =
+                listOf(
+                    "Café",
+                    "Bakery",
+                    "Restaurant",
+                    "Bookshop",
+                    "Gift shop",
+                    "Hotel",
+                    "Pharmacy",
+                    "School",
+                    "Tram stop",
+                    "Bus stop",
+                    "Station",
+                    "Street",
+                )
+            for (nonGuide in nonGuideLabels) {
+                assertTrue(!isTravelGuidePlace(place(nonGuide), card = null), nonGuide)
+                assertTrue(!isTravelGuidePlace(place(nonGuide), card()), "unclassified card with $nonGuide")
+            }
+            for (guide in listOf("City", "Suburb", "Museum", "Park", "Airport", null)) {
+                assertTrue(isTravelGuidePlace(place(guide), card = null), guide.toString())
+            }
+            assertTrue(
+                isTravelGuidePlace(
+                    place("amenity/cafe"),
+                    card(category = "amenity/cafe", facts = mapOf("wikivoyage" to "de:Zürich")),
+                ),
+            )
+            assertTrue(
+                isTravelGuidePlace(
+                    place("amenity/cafe"),
+                    card(
+                        category = "amenity/cafe",
+                        alsoOn = listOf(AlsoOnLink("Wikivoyage (en)", "https://en.wikivoyage.org/wiki/Zurich", derived = true)),
+                    ),
+                ),
+            )
+        }
+
+    @Test
+    fun partialFallbackFlagsWhenPreferredLanguageWasUnreachableBeforeEnglishAnswered() =
+        runTest {
+            val http =
+                HttpWikipedia(
+                    client { request ->
+                        when (request.url.host) {
+                            "de.wikipedia.org" -> {
+                                respondError(HttpStatusCode.ServiceUnavailable)
+                            }
+
+                            "en.wikipedia.org" -> {
+                                respond(
+                                    PlaceFixtures.read("wikipedia-summary-kunsthaus-en.json"),
+                                    HttpStatusCode.OK,
+                                    jsonHeader,
+                                )
+                            }
+
+                            else -> {
+                                respondError(HttpStatusCode.NotFound)
+                            }
+                        }
+                    },
+                    servers = { listOf(ServerDefaults.WIKIPEDIA_DEFAULT_URL) },
+                )
+            val card = parsePinakesCard(PlaceFixtures.read("pinakes-card-kunsthaus.json"))
+            val answer = assertIs<SourceAnswer.Answered<WikipediaSummary?>>(http.summary(wikipediaTargets(card, null, "de"), "de"))
+            assertEquals("en", answer.value?.lang)
+            assertTrue(answer.value?.partialFallback == true)
+
+            // Same when an English OSM tag's preferred-language langlink fetch is unreachable.
+            val langLinkHttp =
+                HttpWikipedia(
+                    client { request ->
+                        when {
+                            request.url.host == "en.wikipedia.org" -> {
+                                respond(
+                                    """{"query":{"pages":[{"title":"Zurich","pagelanguage":"en","fullurl":"https://en.wikipedia.org/wiki/Zurich","extract":"Zurich is a city.","langlinks":[{"lang":"de","title":"Zürich"}]}]}}""",
+                                    HttpStatusCode.OK,
+                                    jsonHeader,
+                                )
+                            }
+
+                            request.url.host == "de.wikipedia.org" -> {
+                                respondError(HttpStatusCode.ServiceUnavailable)
+                            }
+
+                            else -> {
+                                respondError(HttpStatusCode.NotFound)
+                            }
+                        }
+                    },
+                    servers = { listOf(ServerDefaults.WIKIPEDIA_DEFAULT_URL) },
+                )
+            val tagAnswer =
+                assertIs<SourceAnswer.Answered<WikipediaSummary?>>(
+                    langLinkHttp.summary(wikipediaTargets(null, mapOf("wikipedia" to "en:Zurich"), "de"), "de"),
+                )
+            assertEquals("en", tagAnswer.value?.lang)
+            assertTrue(tagAnswer.value?.partialFallback == true)
+        }
 }

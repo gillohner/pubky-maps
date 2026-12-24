@@ -43,6 +43,7 @@ object ServerDefaults {
     val fixTheMap = AttributionLink("Report a map error", "https://www.openstreetmap.org/fixthemap")
 
     const val WIKIPEDIA_DEFAULT_URL = "https://wikipedia.org"
+    const val WIKIVOYAGE_DEFAULT_URL = "https://wikivoyage.org"
     const val WIKIDATA_COMPANION_URL = "https://www.wikidata.org"
     const val CC_BY_SA_4_URL = "https://creativecommons.org/licenses/by-sa/4.0/"
 
@@ -91,6 +92,9 @@ object ServerDefaults {
                 // Wikipedia introductions in the phone's language (else English), fetched when a
                 // place page opens. Off in Offline mode except cached introductions.
                 Service.Wikipedia to listOf(ServerEntry("Wikipedia", WIKIPEDIA_DEFAULT_URL)),
+                // Wikivoyage travel guides for towns, districts and sights in the phone's language
+                // (else English), fetched when a place page opens. Off in Offline mode except cached guides.
+                Service.Wikivoyage to listOf(ServerEntry("Wikivoyage", WIKIVOYAGE_DEFAULT_URL)),
                 Service.Nexus to
                     listOf(ServerEntry("Nexus (development)", "https://8080--main--pubky-staging--gil.coder.riginode.xyz")),
                 // Public Overpass instances that need no key. dresel.systems' default endpoint holds

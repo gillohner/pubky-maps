@@ -229,6 +229,7 @@ class PlacePageControllerTest {
         localities: OfflineLocality? = null,
         details: KeptPlaceDetails? = null,
         wikipedia: WikipediaSource? = null,
+        wikivoyage: WikipediaSource? = null,
         language: String = "en",
         io: CoroutineDispatcher = StandardTestDispatcher(testScheduler),
     ) = PlacePageController(
@@ -242,6 +243,7 @@ class PlacePageControllerTest {
         localities = localities,
         details = details,
         wikipedia = wikipedia,
+        wikivoyage = wikivoyage,
         language = { language },
     )
 
@@ -1437,5 +1439,229 @@ class PlacePageControllerTest {
             assertEquals(10_000, pages.state.value?.wikipediaAt)
             assertEquals("Cached German intro.", cache.read(place.uri)?.wikipedia?.extract)
             assertEquals(10_000, cache.read(place.uri)?.wikipediaAt)
+        }
+
+    @Test
+    fun townWithWikidataLoadsWikivoyageTravelGuideCachesItAndExcludesCafe() =
+        runTest {
+            val cache = MemoryPlaceCache()
+            val zurich =
+                PlaceRef(
+                    uri = "https://www.openstreetmap.org/relation/1682248",
+                    name = "Zürich",
+                    point = GeoPoint(47.3769, 8.5417),
+                    osm = OsmId(OsmType.Relation, 1682248),
+                    source = PlaceSource.Pinakes,
+                    category = "place/city",
+                )
+            val zurichCard =
+                PlaceCardInfo(
+                    id = "card-zurich",
+                    uri = zurich.uri,
+                    name = "Zürich",
+                    type = "City",
+                    category = "place/city",
+                    address = null,
+                    lat = 47.3769,
+                    lon = 8.5417,
+                    description = null,
+                    image = null,
+                    credits = emptyList(),
+                    attribution = null,
+                    alsoOn = listOf(AlsoOnLink("Wikidata", "https://www.wikidata.org/wiki/Q72", derived = true)),
+                    refs = listOf(zurich.uri),
+                    collections = 0,
+                    facts = emptyMap(),
+                    typePath = listOf("Thing", "Place", "AdministrativeArea", "City"),
+                )
+            val data =
+                object : PlaceData by FakePlaceData() {
+                    override suspend fun card(uris: List<String>) = SourceAnswer.Answered(zurichCard, "pinakes")
+                }
+            val voyage =
+                WikipediaSource { targets, lang ->
+                    assertEquals("de", lang)
+                    assertEquals(listOf(WikipediaTarget.Wikidata("Q72")), targets)
+                    SourceAnswer.Answered(
+                        WikipediaSummary(
+                            extract = "Zürich ist die grösste Stadt der Schweiz.",
+                            url = "https://de.wikivoyage.org/wiki/Z%C3%BCrich",
+                            lang = "de",
+                            title = "Zürich",
+                        ),
+                        "https://wikivoyage.org",
+                    )
+                }
+            val pages = controller(data, cache, wikivoyage = voyage, language = "de", clock = TestClock(10_000))
+            pages.open(zurich)
+            advanceUntilIdle()
+            assertEquals(
+                "Zürich ist die grösste Stadt der Schweiz.",
+                pages.state.value
+                    ?.wikivoyage
+                    ?.extract,
+            )
+            assertNull(pages.state.value?.wikivoyageAt)
+            assertEquals("Zürich ist die grösste Stadt der Schweiz.", cache.read(zurich.uri)?.wikivoyage?.extract)
+
+            // Reopening offline keeps cached travel guide with its saved date.
+            val offlinePages =
+                controller(
+                    FakePlaceData().apply {
+                        pinakesDown = true
+                        nexusDown = true
+                    },
+                    cache,
+                    wikivoyage = WikipediaSource { _, _ -> SourceAnswer.Unreachable },
+                    language = "de",
+                    clock = TestClock(25_000),
+                )
+            offlinePages.open(zurich)
+            advanceUntilIdle()
+            assertEquals(
+                "Zürich ist die grösste Stadt der Schweiz.",
+                offlinePages.state.value
+                    ?.wikivoyage
+                    ?.extract,
+            )
+            assertEquals(10_000, offlinePages.state.value?.wikivoyageAt)
+            assertEquals(10_000, offlinePages.state.value?.shownAt)
+
+            // A café with a Wikidata link does not query Wikivoyage.
+            var voyageCalls = 0
+            val cafeCard =
+                zurichCard.copy(
+                    uri = cafe8.uri,
+                    name = "Café 8",
+                    type = "CafeOrCoffeeShop",
+                    category = "amenity/cafe",
+                    typePath = listOf("Thing", "Place", "FoodEstablishment", "CafeOrCoffeeShop"),
+                )
+            val cafeData =
+                object : PlaceData by FakePlaceData() {
+                    override suspend fun card(uris: List<String>) = SourceAnswer.Answered(cafeCard, "pinakes")
+                }
+            val cafePages =
+                controller(
+                    cafeData,
+                    wikivoyage =
+                        WikipediaSource { _, _ ->
+                            voyageCalls++
+                            SourceAnswer.Answered(null, "v")
+                        },
+                    language = "de",
+                )
+            cafePages.open(cafe8)
+            advanceUntilIdle()
+            assertEquals(0, voyageCalls)
+            assertNull(cafePages.state.value?.wikivoyage)
+        }
+
+    @Test
+    fun osmWikipediaTagDiscoversWikidataIdForWikivoyageAndKeepsCachedPreferredLanguageOnPartialFallback() =
+        runTest {
+            val cache = MemoryPlaceCache()
+            val zurich =
+                PlaceRef(
+                    uri = "https://www.openstreetmap.org/relation/1682248",
+                    name = "Zürich",
+                    point = GeoPoint(47.3769, 8.5417),
+                    osm = OsmId(OsmType.Relation, 1682248),
+                    source = PlaceSource.Map,
+                    category = "place/city",
+                )
+            val details = KeptPlaceDetails { KeptDetails(mapOf("wikipedia" to "de:Zürich"), fetchedAt = 5_000) }
+            val wiki =
+                WikipediaSource { _, _ ->
+                    SourceAnswer.Answered(
+                        WikipediaSummary(
+                            extract = "Zürich ist eine Stadt.",
+                            url = "https://de.wikipedia.org/wiki/Z%C3%BCrich",
+                            lang = "de",
+                            title = "Zürich",
+                            wikibaseItem = "Q72",
+                        ),
+                        "https://wikipedia.org",
+                    )
+                }
+            val voyage =
+                WikipediaSource { targets, _ ->
+                    assertEquals(listOf(WikipediaTarget.Wikidata("Q72")), targets)
+                    SourceAnswer.Answered(
+                        WikipediaSummary(
+                            extract = "Reiseführer Zürich.",
+                            url = "https://de.wikivoyage.org/wiki/Z%C3%BCrich",
+                            lang = "de",
+                            title = "Zürich",
+                        ),
+                        "https://wikivoyage.org",
+                    )
+                }
+            val pages =
+                controller(
+                    FakePlaceData(),
+                    cache,
+                    details = details,
+                    wikipedia = wiki,
+                    wikivoyage = voyage,
+                    language = "de",
+                    clock = TestClock(10_000),
+                )
+            pages.open(zurich)
+            advanceUntilIdle()
+            assertEquals(
+                "Reiseführer Zürich.",
+                pages.state.value
+                    ?.wikivoyage
+                    ?.extract,
+            )
+
+            // When German fails and English answers as partialFallback, the cached German text stays.
+            val partialWiki =
+                WikipediaSource { _, _ ->
+                    SourceAnswer.Answered(
+                        WikipediaSummary(
+                            "Zurich is a city.",
+                            "https://en.wikipedia.org/wiki/Zurich",
+                            "en",
+                            "Zurich",
+                            partialFallback = true,
+                        ),
+                        "https://wikipedia.org",
+                    )
+                }
+            val partialVoyage =
+                WikipediaSource { _, _ ->
+                    SourceAnswer.Answered(
+                        WikipediaSummary("Zurich guide.", "https://en.wikivoyage.org/wiki/Zurich", "en", "Zurich", partialFallback = true),
+                        "https://wikivoyage.org",
+                    )
+                }
+            val partialPages =
+                controller(
+                    FakePlaceData(),
+                    cache,
+                    details = details,
+                    wikipedia = partialWiki,
+                    wikivoyage = partialVoyage,
+                    language = "de",
+                    clock = TestClock(20_000),
+                )
+            partialPages.open(zurich)
+            advanceUntilIdle()
+            assertEquals(
+                "Zürich ist eine Stadt.",
+                partialPages.state.value
+                    ?.wikipedia
+                    ?.extract,
+            )
+            assertEquals(10_000, partialPages.state.value?.wikipediaAt)
+            assertEquals(
+                "Reiseführer Zürich.",
+                partialPages.state.value
+                    ?.wikivoyage
+                    ?.extract,
+            )
+            assertEquals(10_000, partialPages.state.value?.wikivoyageAt)
         }
 }
