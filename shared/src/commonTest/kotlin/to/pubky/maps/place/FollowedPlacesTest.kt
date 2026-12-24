@@ -43,6 +43,7 @@ class FollowedPlacesTest {
             maxTags: Int,
             tagsCursor: String?,
             maxPosts: Int,
+            budgetMs: Int,
         ): FollowedUserScan {
             scanned += user
             if (user in failingUsers) throw CoreFailure.Network("user homeserver unreachable")
@@ -271,6 +272,7 @@ class FollowedPlacesTest {
                         maxTags: Int,
                         tagsCursor: String?,
                         maxPosts: Int,
+                        budgetMs: Int,
                     ): FollowedUserScan {
                         scanned += user
                         gate.await()
@@ -373,6 +375,7 @@ class FollowedPlacesTest {
                         maxTags: Int,
                         tagsCursor: String?,
                         maxPosts: Int,
+                        budgetMs: Int,
                     ): FollowedUserScan {
                         seenCursors += tagsCursor
                         return if (tagsCursor == null) {
@@ -436,6 +439,7 @@ class FollowedPlacesTest {
                         maxTags: Int,
                         tagsCursor: String?,
                         maxPosts: Int,
+                        budgetMs: Int,
                     ): FollowedUserScan {
                         if (user == "u0") awaitCancellation()
                         return FollowedUserScan(
@@ -481,6 +485,7 @@ class FollowedPlacesTest {
                         maxTags: Int,
                         tagsCursor: String?,
                         maxPosts: Int,
+                        budgetMs: Int,
                     ): FollowedUserScan {
                         if (user in hanging) awaitCancellation()
                         return FollowedUserScan(
@@ -520,6 +525,7 @@ class FollowedPlacesTest {
                         maxTags: Int,
                         tagsCursor: String?,
                         maxPosts: Int,
+                        budgetMs: Int,
                     ): FollowedUserScan {
                         scannedOrder += user
                         if (user in hanging) awaitCancellation()
@@ -570,6 +576,7 @@ class FollowedPlacesTest {
                         maxTags: Int,
                         tagsCursor: String?,
                         maxPosts: Int,
+                        budgetMs: Int,
                     ): FollowedUserScan =
                         when (phase) {
                             1 -> {
@@ -598,6 +605,10 @@ class FollowedPlacesTest {
                                     tags = listOf(FollowedTagItem("geo:47.375,8.542", "kept-tag", 2)),
                                     posts = listOf(FollowedPostItem("p2", "p2", "geo:47.375,8.542", "note", "still here", 200)),
                                     tagsNextCursor = null,
+                                    tagsComplete = true,
+                                    postsRangeComplete = true,
+                                    postsFolderEnded = false,
+                                    postsOldestMs = 200L,
                                 )
                             }
                         }
@@ -632,5 +643,131 @@ class FollowedPlacesTest {
             )
             // p3 fell in [200..inf) and was deleted; p0 (< 200) fell outside the range read and stays.
             assertEquals(listOf("p2", "p0"), r2.value.posts.map { it.uri })
+        }
+
+    @Test
+    fun cutoffReadNeverDropsItemsAndOrdinaryPostsKeepOlderPlacePosts() =
+        runTest {
+            val clock = TestClock()
+            var phase = 1
+            val reader =
+                object : FollowedPlaceReader {
+                    override suspend fun follows(): List<String> = listOf("alice")
+
+                    override suspend fun scanUser(
+                        user: String,
+                        maxTags: Int,
+                        tagsCursor: String?,
+                        maxPosts: Int,
+                        budgetMs: Int,
+                    ): FollowedUserScan =
+                        when (phase) {
+                            // Phase 1: full initial state (2 tags, p2 at 200 and p0 at 50).
+                            1 -> {
+                                FollowedUserScan(
+                                    user = user,
+                                    name = "Alice",
+                                    tags =
+                                        listOf(
+                                            FollowedTagItem("geo:47.375,8.542", "tag-1", 1),
+                                            FollowedTagItem("geo:47.375,8.542", "tag-2", 2),
+                                        ),
+                                    posts =
+                                        listOf(
+                                            FollowedPostItem("p2", "p2", "geo:47.375,8.542", "note", "newer place post", 200),
+                                            FollowedPostItem("p0", "p0", "geo:47.375,8.542", "note", "older place post", 50),
+                                        ),
+                                    tagsComplete = true,
+                                    postsRangeComplete = true,
+                                    postsFolderEnded = true,
+                                )
+                            }
+
+                            // Phase 2: cut-off read (tagsComplete = false, postsRangeComplete = false) -> additive only, nothing dropped.
+                            2 -> {
+                                FollowedUserScan(
+                                    user = user,
+                                    name = "Alice",
+                                    tags = listOf(FollowedTagItem("geo:47.375,8.542", "tag-3", 3)),
+                                    posts = listOf(FollowedPostItem("p3", "p3", "geo:47.375,8.542", "note", "brand new", 300)),
+                                    tagsNextCursor = null,
+                                    tagsComplete = false,
+                                    postsRangeComplete = false,
+                                    postsFolderEnded = false,
+                                )
+                            }
+
+                            // Phase 3: newest 30 folders are all non-place posts down to oldestMs = 150, folder did NOT end ->
+                            // p3 (300) and p2 (200) inside [150..inf) are replaced (dropped), while older p0 (50 < 150) stays!
+                            3 -> {
+                                FollowedUserScan(
+                                    user = user,
+                                    name = "Alice",
+                                    tags =
+                                        listOf(
+                                            FollowedTagItem("geo:47.375,8.542", "tag-1", 1),
+                                            FollowedTagItem("geo:47.375,8.542", "tag-2", 2),
+                                            FollowedTagItem("geo:47.375,8.542", "tag-3", 3),
+                                        ),
+                                    posts = emptyList(),
+                                    tagsComplete = true,
+                                    postsRangeComplete = true,
+                                    postsFolderEnded = false,
+                                    postsOldestMs = 150L,
+                                )
+                            }
+
+                            // Phase 4: folder ended with 0 posts -> even older p0 is removed.
+                            else -> {
+                                FollowedUserScan(
+                                    user = user,
+                                    name = "Alice",
+                                    tags = emptyList(),
+                                    posts = emptyList(),
+                                    tagsComplete = true,
+                                    postsRangeComplete = true,
+                                    postsFolderEnded = true,
+                                    postsOldestMs = null,
+                                )
+                            }
+                        }
+
+                    override fun normalizeUri(uri: String): String = uri
+                }
+            val index =
+                FollowedPlaceIndex(
+                    reader = { reader },
+                    scope = backgroundScope,
+                    clock = clock,
+                    io = StandardTestDispatcher(testScheduler),
+                    limits = FollowedScanLimits(staleAfter = 10.minutes),
+                    offlineMode = { false },
+                )
+            index.socialOf(listOf("geo:47.375,8.542"), "me")
+
+            phase = 2
+            clock.ms += 11.minutes.inWholeMilliseconds
+            val afterCutoff = assertIs<SourceAnswer.Answered<FollowedPlaceSocial>>(index.socialOf(listOf("geo:47.375,8.542"), "me"))
+            assertEquals(
+                setOf("tag-1", "tag-2", "tag-3"),
+                afterCutoff.value.social.tags
+                    .map { it.label }
+                    .toSet(),
+            )
+            assertEquals(listOf("p3", "p2", "p0"), afterCutoff.value.posts.map { it.uri })
+
+            phase = 3
+            clock.ms += 11.minutes.inWholeMilliseconds
+            val afterOrdinary = assertIs<SourceAnswer.Answered<FollowedPlaceSocial>>(index.socialOf(listOf("geo:47.375,8.542"), "me"))
+            assertEquals(listOf("p0"), afterOrdinary.value.posts.map { it.uri })
+
+            phase = 4
+            clock.ms += 11.minutes.inWholeMilliseconds
+            val afterEnded = assertIs<SourceAnswer.Answered<FollowedPlaceSocial>>(index.socialOf(listOf("geo:47.375,8.542"), "me"))
+            assertTrue(
+                afterEnded.value.social.tags
+                    .isEmpty(),
+            )
+            assertTrue(afterEnded.value.posts.isEmpty())
         }
 }

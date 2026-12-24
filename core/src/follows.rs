@@ -2,10 +2,12 @@
 //! homeserver (used when Pinakes and Nexus cannot be reached).
 
 use std::future::Future;
+use std::time::Duration;
 
 use pubky_social_specs::traits::Validatable;
 use pubky_social_specs::{PUB_CTX, PubkySocialPost, PubkySocialPostKind, PubkySocialTag};
 use tokio::task::JoinSet;
+use tokio::time::Instant;
 
 use crate::core::{ListOptions, ListPage, PubkyMapsCore, get_public_optional, list_public_dir};
 use crate::error::CoreError;
@@ -60,7 +62,15 @@ pub struct PublicPlaceScan {
     pub tags: Vec<PublicPlaceTag>,
     /// Next listing cursor for `/pub/social/v1/tags/`, or `None` when the folder's end was reached.
     pub tags_next_cursor: Option<String>,
+    /// `true` when reading `/pub/social/v1/tags/` finished without hitting the time budget or a read error.
+    pub tags_complete: bool,
     pub posts: Vec<PublicPlacePost>,
+    /// `true` when reading the requested newest post folders finished without hitting the time budget or a read error.
+    pub posts_range_complete: bool,
+    /// `true` when `/pub/social/v1/posts/` had no older folders beyond the ones inspected.
+    pub posts_folder_ended: bool,
+    /// Oldest creation time (epoch ms) among all newest post folders inspected (including ordinary non-place posts).
+    pub posts_oldest_ms: Option<i64>,
 }
 
 /// Public storage of one user on their homeserver, or an in-memory fake in tests.
@@ -115,38 +125,126 @@ impl PublicSocialFolder for LivePublicSocialFolder {
     }
 }
 
+struct ProfilePartial {
+    name: Option<String>,
+    any_success: bool,
+    error: Option<CoreError>,
+}
+
+struct TagsPartial {
+    tags: Vec<PublicPlaceTag>,
+    next_cursor: Option<String>,
+    complete: bool,
+    any_success: bool,
+    error: Option<CoreError>,
+}
+
+struct PostsPartial {
+    posts: Vec<PublicPlacePost>,
+    range_complete: bool,
+    folder_ended: bool,
+    oldest_ms: Option<i64>,
+    any_success: bool,
+    error: Option<CoreError>,
+}
+
+fn timed_out() -> CoreError {
+    CoreError::Network {
+        reason: "homeserver timed out".into(),
+    }
+}
+
+fn deadline_reached(deadline: Option<Instant>) -> bool {
+    deadline.is_some_and(|until| Instant::now() >= until)
+}
+
+async fn with_deadline<F, T>(deadline: Option<Instant>, fut: F) -> Result<T, CoreError>
+where
+    F: Future<Output = Result<T, CoreError>>,
+{
+    match deadline {
+        Some(until) => match tokio::time::timeout_at(until, fut).await {
+            Ok(inner) => inner,
+            Err(_) => Err(timed_out()),
+        },
+        None => fut.await,
+    }
+}
+
 pub(crate) async fn scan_public_place_social_in<F: PublicSocialFolder>(
     folder: &F,
     user: &str,
     max_tags: u32,
     tags_cursor: Option<String>,
     max_posts: u32,
+    budget_ms: Option<u64>,
 ) -> Result<PublicPlaceScan, CoreError> {
     let max_tags = max_tags.min(MAX_PUBLIC_TAGS) as usize;
     let max_posts = max_posts.min(MAX_PUBLIC_POSTS) as usize;
+    let deadline = budget_ms
+        .filter(|&ms| ms > 0)
+        .map(|ms| Instant::now() + Duration::from_millis(ms));
 
-    let (name, (tags, tags_next_cursor), posts) = tokio::try_join!(
-        read_profile_name(folder),
-        read_public_tags(folder, max_tags, tags_cursor),
-        read_public_posts(folder, user, max_posts),
-    )?;
+    let (profile, tags, posts) = tokio::join!(
+        read_profile_name(folder, deadline),
+        read_public_tags(folder, max_tags, tags_cursor, deadline),
+        read_public_posts(folder, user, max_posts, deadline),
+    );
+
+    let any_data = profile.name.is_some() || !tags.tags.is_empty() || !posts.posts.is_empty();
+    let any_success = profile.any_success || tags.any_success || posts.any_success;
+    if !any_data && !any_success {
+        return Err(tags
+            .error
+            .or(posts.error)
+            .or(profile.error)
+            .unwrap_or_else(|| CoreError::Network {
+                reason: "homeserver unreachable".into(),
+            }));
+    }
 
     Ok(PublicPlaceScan {
         user: user.to_string(),
-        name,
-        tags,
-        tags_next_cursor,
-        posts,
+        name: profile.name,
+        tags: tags.tags,
+        tags_next_cursor: tags.next_cursor,
+        tags_complete: tags.complete,
+        posts: posts.posts,
+        posts_range_complete: posts.range_complete,
+        posts_folder_ended: posts.folder_ended,
+        posts_oldest_ms: posts.oldest_ms,
     })
 }
 
-async fn read_profile_name<F: PublicSocialFolder>(folder: &F) -> Result<Option<String>, CoreError> {
+async fn read_profile_name<F: PublicSocialFolder>(
+    folder: &F,
+    deadline: Option<Instant>,
+) -> ProfilePartial {
     for path in PROFILE_PATHS {
-        let Some(bytes) = folder.read(path, MAX_PROFILE_BYTES).await? else {
-            continue;
+        if deadline_reached(deadline) {
+            return ProfilePartial {
+                name: None,
+                any_success: false,
+                error: Some(timed_out()),
+            };
+        }
+        let bytes = match with_deadline(deadline, folder.read(path, MAX_PROFILE_BYTES)).await {
+            Ok(Some(bytes)) => bytes,
+            Ok(None) => continue,
+            Err(err) => {
+                return ProfilePartial {
+                    name: None,
+                    any_success: false,
+                    error: Some(err),
+                };
+            }
         };
         let Ok(value) = serde_json::from_slice::<serde_json::Value>(&bytes) else {
-            return Ok(None);
+            return ProfilePartial {
+                name: None,
+                any_success: true,
+                error: None,
+            };
         };
         let name = value
             .get("name")
@@ -154,40 +252,71 @@ async fn read_profile_name<F: PublicSocialFolder>(folder: &F) -> Result<Option<S
             .map(str::trim)
             .filter(|s| !s.is_empty())
             .map(str::to_string);
-        return Ok(name);
+        return ProfilePartial {
+            name,
+            any_success: true,
+            error: None,
+        };
     }
-    Ok(None)
+    ProfilePartial {
+        name: None,
+        any_success: true,
+        error: None,
+    }
 }
 
 async fn read_public_tags<F: PublicSocialFolder>(
     folder: &F,
     limit: usize,
     cursor: Option<String>,
-) -> Result<(Vec<PublicPlaceTag>, Option<String>), CoreError> {
+    deadline: Option<Instant>,
+) -> TagsPartial {
     if limit == 0 {
-        return Ok((Vec::new(), cursor));
+        return TagsPartial {
+            tags: Vec::new(),
+            next_cursor: cursor,
+            complete: true,
+            any_success: true,
+            error: None,
+        };
     }
-    let mut paths = Vec::new();
+    let mut tags = Vec::new();
+    let mut planned = 0usize;
+    let mut next_cursor = cursor.clone();
+    let mut complete = false;
+    let mut any_success = false;
+    let mut error = None;
     let mut options = ListOptions {
         cursor,
         limit: limit.min(100) as u16,
         reverse: false,
         shallow: false,
     };
-    let mut next_cursor = None;
-    for _ in 0..MAX_LIST_PAGES {
-        let remaining = limit - paths.len();
+
+    'pages: for _ in 0..MAX_LIST_PAGES {
+        if deadline_reached(deadline) {
+            error = Some(timed_out());
+            break;
+        }
+        let remaining = limit - planned;
         options.limit = remaining.min(100) as u16;
-        let page = match folder.list(TAGS_DIR, &options).await {
+        let page = match with_deadline(deadline, folder.list(TAGS_DIR, &options)).await {
             Ok(page) => page,
             Err(CoreError::NotFound { .. }) => {
+                any_success = true;
                 next_cursor = None;
+                complete = true;
                 break;
             }
-            Err(other) => return Err(other),
+            Err(other) => {
+                error = Some(other);
+                break;
+            }
         };
         if page.entries.is_empty() {
+            any_success = true;
             next_cursor = None;
+            complete = true;
             break;
         }
         let entry_count = page.entries.len();
@@ -198,48 +327,96 @@ async fn read_public_tags<F: PublicSocialFolder>(
             .map(|entry| (entry.path, entry.uri))
             .collect();
         let truncated_page = taken.len() < entry_count;
-        next_cursor = if truncated_page {
+        let page_end_cursor = if truncated_page {
             taken.last().map(|(_, uri)| uri.clone())
         } else {
             page.next_cursor
         };
-        paths.extend(
-            taken
-                .into_iter()
-                .map(|(path, _)| path)
-                .filter(|path| path.ends_with(".json")),
-        );
-        if paths.len() >= limit || next_cursor.is_none() {
+        planned += taken.len();
+
+        for chunk in taken.chunks(PARALLEL_READS) {
+            if deadline_reached(deadline) {
+                error = Some(timed_out());
+                break 'pages;
+            }
+            let chunk_last_uri = chunk.last().map(|(_, uri)| uri.clone());
+            let json_entries: Vec<(usize, String)> = chunk
+                .iter()
+                .enumerate()
+                .filter(|(_, (path, _))| path.ends_with(".json"))
+                .map(|(index, (path, _))| (index, path.clone()))
+                .collect();
+            let mut reads = JoinSet::new();
+            for (index, path) in json_entries {
+                let folder = folder.clone();
+                reads.spawn(async move {
+                    let bytes = folder.read(&path, MAX_TAG_BYTES).await?;
+                    Ok::<_, CoreError>((index, bytes))
+                });
+            }
+            let mut done = Vec::new();
+            let mut chunk_err: Option<CoreError> = None;
+            loop {
+                let next_joined = match deadline {
+                    Some(until) => match tokio::time::timeout_at(until, reads.join_next()).await {
+                        Ok(opt) => opt,
+                        Err(_) => {
+                            chunk_err = Some(timed_out());
+                            break;
+                        }
+                    },
+                    None => reads.join_next().await,
+                };
+                let Some(joined) = next_joined else {
+                    break;
+                };
+                match joined {
+                    Ok(Ok((index, bytes))) => {
+                        any_success = true;
+                        done.push((index, bytes));
+                    }
+                    Ok(Err(err)) => {
+                        if chunk_err.is_none() {
+                            chunk_err = Some(err);
+                        }
+                    }
+                    Err(_) => {
+                        if chunk_err.is_none() {
+                            chunk_err = Some(CoreError::internal("a public tag read panicked"));
+                        }
+                    }
+                }
+            }
+            done.sort_by_key(|(index, _)| *index);
+            for (_, bytes) in done {
+                if let Some(bytes) = bytes
+                    && let Some(tag) = parse_public_tag(&bytes)
+                {
+                    tags.push(tag);
+                }
+            }
+            if let Some(err) = chunk_err {
+                error = Some(err);
+                break 'pages;
+            }
+            next_cursor = chunk_last_uri;
+        }
+
+        next_cursor = page_end_cursor.clone();
+        if planned >= limit || page_end_cursor.is_none() {
+            complete = true;
             break;
         }
-        options.cursor = next_cursor.clone();
+        options.cursor = page_end_cursor;
     }
 
-    let mut tags = Vec::new();
-    for chunk in paths.chunks(PARALLEL_READS) {
-        let mut reads = JoinSet::new();
-        for (index, path) in chunk.iter().enumerate() {
-            let folder = folder.clone();
-            let path = path.clone();
-            reads.spawn(async move {
-                let bytes = folder.read(&path, MAX_TAG_BYTES).await?;
-                Ok::<_, CoreError>((index, bytes))
-            });
-        }
-        let mut done = Vec::with_capacity(chunk.len());
-        while let Some(joined) = reads.join_next().await {
-            done.push(joined.map_err(|_| CoreError::internal("a public tag read panicked"))??);
-        }
-        done.sort_by_key(|(index, _)| *index);
-        for (_, bytes) in done {
-            if let Some(bytes) = bytes
-                && let Some(tag) = parse_public_tag(&bytes)
-            {
-                tags.push(tag);
-            }
-        }
+    TagsPartial {
+        tags,
+        next_cursor,
+        complete,
+        any_success,
+        error,
     }
-    Ok((tags, next_cursor))
 }
 
 fn parse_public_tag(bytes: &[u8]) -> Option<PublicPlaceTag> {
@@ -260,11 +437,23 @@ async fn read_public_posts<F: PublicSocialFolder>(
     folder: &F,
     author: &str,
     limit: usize,
-) -> Result<Vec<PublicPlacePost>, CoreError> {
+    deadline: Option<Instant>,
+) -> PostsPartial {
     if limit == 0 {
-        return Ok(Vec::new());
+        return PostsPartial {
+            posts: Vec::new(),
+            range_complete: true,
+            folder_ended: false,
+            oldest_ms: None,
+            any_success: true,
+            error: None,
+        };
     }
-    let mut ids = Vec::new();
+    let mut ids: Vec<String> = Vec::new();
+    let mut list_ok = false;
+    let mut folder_ended = false;
+    let mut any_success = false;
+    let mut error = None;
     let mut options = ListOptions {
         cursor: None,
         limit: 100,
@@ -272,43 +461,122 @@ async fn read_public_posts<F: PublicSocialFolder>(
         shallow: true,
     };
     for _ in 0..MAX_LIST_PAGES {
-        let page = match folder.list(POSTS_DIR, &options).await {
-            Ok(page) => page,
-            Err(CoreError::NotFound { .. }) => break,
-            Err(other) => return Err(other),
-        };
-        if page.entries.is_empty() {
+        if deadline_reached(deadline) {
+            error = Some(timed_out());
             break;
         }
+        let page = match with_deadline(deadline, folder.list(POSTS_DIR, &options)).await {
+            Ok(page) => page,
+            Err(CoreError::NotFound { .. }) => {
+                any_success = true;
+                list_ok = true;
+                folder_ended = true;
+                break;
+            }
+            Err(other) => {
+                error = Some(other);
+                break;
+            }
+        };
+        if page.entries.is_empty() {
+            any_success = true;
+            list_ok = true;
+            folder_ended = true;
+            break;
+        }
+        let mut truncated = false;
         for entry in page.entries {
             if let Some(id) = post_folder_id(pubky_social_specs::Root::Pub, &entry.path)
                 && !ids.contains(&id)
             {
+                if ids.len() >= limit {
+                    truncated = true;
+                    break;
+                }
                 ids.push(id);
             }
         }
-        if ids.len() >= limit || page.next_cursor.is_none() {
+        if !truncated && page.next_cursor.is_none() {
+            list_ok = true;
+            folder_ended = true;
+            break;
+        }
+        if ids.len() >= limit {
+            list_ok = true;
             break;
         }
         options.cursor = page.next_cursor;
     }
-    ids.truncate(limit);
+
+    if !list_ok {
+        return PostsPartial {
+            posts: Vec::new(),
+            range_complete: false,
+            folder_ended: false,
+            oldest_ms: None,
+            any_success,
+            error,
+        };
+    }
 
     let mut posts = Vec::new();
+    let mut oldest_ms: Option<i64> = None;
+    let mut range_complete = true;
     for chunk in ids.chunks(PARALLEL_READS) {
+        if deadline_reached(deadline) {
+            error = Some(timed_out());
+            range_complete = false;
+            folder_ended = false;
+            break;
+        }
         let mut reads = JoinSet::new();
         for (index, id) in chunk.iter().enumerate() {
             let folder = folder.clone();
             let id = id.clone();
             let author = author.to_string();
             reads.spawn(async move {
+                let id_ms = pubky_social_specs::validate_timestamp_id_format(&id)
+                    .ok()
+                    .map(|m| m / 1000);
                 let post = read_newest_place_post(&folder, &author, &id).await?;
-                Ok::<_, CoreError>((index, post))
+                Ok::<_, CoreError>((index, id_ms, post))
             });
         }
-        let mut done = Vec::with_capacity(chunk.len());
-        while let Some(joined) = reads.join_next().await {
-            done.push(joined.map_err(|_| CoreError::internal("a public post read panicked"))??);
+        let mut done = Vec::new();
+        let mut chunk_err: Option<CoreError> = None;
+        loop {
+            let next_joined = match deadline {
+                Some(until) => match tokio::time::timeout_at(until, reads.join_next()).await {
+                    Ok(opt) => opt,
+                    Err(_) => {
+                        chunk_err = Some(timed_out());
+                        break;
+                    }
+                },
+                None => reads.join_next().await,
+            };
+            let Some(joined) = next_joined else {
+                break;
+            };
+            match joined {
+                Ok(Ok((index, id_ms, post))) => {
+                    any_success = true;
+                    if let Some(ms) = id_ms {
+                        oldest_ms = Some(oldest_ms.map_or(ms, |cur| cur.min(ms)));
+                    }
+                    done.push((index, post));
+                }
+                Ok(Err(err)) => {
+                    if chunk_err.is_none() {
+                        chunk_err = Some(err);
+                    }
+                }
+                Err(_) => {
+                    if chunk_err.is_none() {
+                        chunk_err = Some(CoreError::internal("a public post read panicked"));
+                    }
+                }
+            }
         }
         done.sort_by_key(|(index, _)| *index);
         for (_, post) in done {
@@ -316,8 +584,21 @@ async fn read_public_posts<F: PublicSocialFolder>(
                 posts.push(post);
             }
         }
+        if let Some(err) = chunk_err {
+            error = Some(err);
+            range_complete = false;
+            folder_ended = false;
+            break;
+        }
     }
-    Ok(posts)
+    PostsPartial {
+        posts,
+        range_complete,
+        folder_ended,
+        oldest_ms,
+        any_success,
+        error,
+    }
 }
 
 async fn read_newest_place_post<F: PublicSocialFolder>(
@@ -396,6 +677,7 @@ impl PubkyMapsCore {
         max_tags: u32,
         tags_cursor: Option<String>,
         max_posts: u32,
+        budget_ms: u32,
     ) -> Result<PublicPlaceScan, CoreError> {
         let user = pubky::PublicKey::try_from(user.trim())
             .map_err(|e| CoreError::validation(format!("pubky: {e}")))?
@@ -406,7 +688,15 @@ impl PubkyMapsCore {
                 pubky,
                 user: user.clone(),
             };
-            scan_public_place_social_in(&folder, &user, max_tags, tags_cursor, max_posts).await
+            scan_public_place_social_in(
+                &folder,
+                &user,
+                max_tags,
+                tags_cursor,
+                max_posts,
+                Some(budget_ms as u64),
+            )
+            .await
         })
         .await
     }
@@ -429,6 +719,9 @@ mod tests {
     #[derive(Clone, Default)]
     struct MemoryFolder {
         files: Arc<Mutex<HashMap<String, Vec<u8>>>>,
+        failing_reads: Arc<Mutex<std::collections::HashSet<String>>>,
+        delay: Duration,
+        max_page: usize,
     }
 
     impl MemoryFolder {
@@ -437,6 +730,10 @@ mod tests {
                 .lock()
                 .unwrap()
                 .insert(path.to_string(), body.to_vec());
+        }
+
+        fn fail_read(&self, path: &str) {
+            self.failing_reads.lock().unwrap().insert(path.to_string());
         }
     }
 
@@ -449,7 +746,12 @@ mod tests {
             let files = self.files.lock().unwrap().clone();
             let dir = dir.to_string();
             let options = options.clone();
+            let delay = self.delay;
+            let page_cap = if self.max_page == 0 { 3 } else { self.max_page };
             async move {
+                if !delay.is_zero() {
+                    tokio::time::sleep(delay).await;
+                }
                 let mut entries: Vec<String> = files
                     .keys()
                     .filter_map(|path| {
@@ -474,18 +776,25 @@ mod tests {
                         reason: "empty".into(),
                     });
                 }
-                let start = options
-                    .cursor
+                let cursor_path = options.cursor.as_deref().map(|c| {
+                    c.strip_prefix(&format!("pubky://{AUTHOR}"))
+                        .unwrap_or(c)
+                        .to_string()
+                });
+                let start = cursor_path
                     .as_ref()
                     .and_then(|c| entries.iter().position(|e| e == c).map(|i| i + 1))
                     .unwrap_or(0);
-                let page: Vec<String> = entries
-                    .into_iter()
-                    .skip(start)
-                    .take(options.limit.min(3) as usize)
-                    .collect();
+                let total_after_start = entries.len().saturating_sub(start);
+                let take_count = (options.limit as usize).min(page_cap);
+                let has_more = total_after_start > take_count;
+                let page: Vec<String> = entries.into_iter().skip(start).take(take_count).collect();
                 Ok(ListPage {
-                    next_cursor: page.last().cloned(),
+                    next_cursor: if has_more {
+                        page.last().map(|path| format!("pubky://{AUTHOR}{path}"))
+                    } else {
+                        None
+                    },
                     entries: page
                         .into_iter()
                         .map(|path| ListEntry {
@@ -502,8 +811,19 @@ mod tests {
             path: &str,
             max_bytes: usize,
         ) -> impl Future<Output = Result<Option<Vec<u8>>, CoreError>> + Send {
+            let path_owned = path.to_string();
+            let fail = self.failing_reads.lock().unwrap().contains(path);
             let bytes = self.files.lock().unwrap().get(path).cloned();
+            let delay = self.delay;
             async move {
+                if !delay.is_zero() {
+                    tokio::time::sleep(delay).await;
+                }
+                if fail {
+                    return Err(CoreError::Network {
+                        reason: format!("read failed: {path_owned}"),
+                    });
+                }
                 let Some(bytes) = bytes else {
                     return Ok(None);
                 };
@@ -587,7 +907,7 @@ mod tests {
         .unwrap();
         folder.put(&collection.path, collection.json.as_bytes());
 
-        let scan = scan_public_place_social_in(&folder, AUTHOR, 50, None, 50)
+        let scan = scan_public_place_social_in(&folder, AUTHOR, 50, None, 50, None)
             .await
             .unwrap();
         assert_eq!(scan.name.as_deref(), Some("Alice"));
@@ -615,13 +935,16 @@ mod tests {
     #[tokio::test]
     async fn empty_folders_oversized_files_and_bounds_hold() {
         let folder = MemoryFolder::default();
-        let empty = scan_public_place_social_in(&folder, AUTHOR, 10, None, 10)
+        let empty = scan_public_place_social_in(&folder, AUTHOR, 10, None, 10, None)
             .await
             .unwrap();
         assert_eq!(empty.name, None);
         assert!(empty.tags.is_empty());
         assert_eq!(empty.tags_next_cursor, None);
+        assert!(empty.tags_complete);
         assert!(empty.posts.is_empty());
+        assert!(empty.posts_range_complete);
+        assert!(empty.posts_folder_ended);
 
         // Oversized tag is skipped without failing.
         folder.put(
@@ -633,16 +956,17 @@ mod tests {
         folder.put(&t1.path, t1.json.as_bytes());
         folder.put(&t2.path, t2.json.as_bytes());
 
-        let first = scan_public_place_social_in(&folder, AUTHOR, 1, None, 0)
+        let first = scan_public_place_social_in(&folder, AUTHOR, 1, None, 0, None)
             .await
             .unwrap();
         assert!(first.tags.len() <= 1);
         assert!(first.posts.is_empty());
         assert!(first.tags_next_cursor.is_some());
 
-        let second = scan_public_place_social_in(&folder, AUTHOR, 10, first.tags_next_cursor, 0)
-            .await
-            .unwrap();
+        let second =
+            scan_public_place_social_in(&folder, AUTHOR, 10, first.tags_next_cursor, 0, None)
+                .await
+                .unwrap();
         let all_labels: std::collections::HashSet<_> = first
             .tags
             .iter()
@@ -684,10 +1008,154 @@ mod tests {
             serde_json::to_string(&newer_post).unwrap().as_bytes(),
         );
 
-        let scan = scan_public_place_social_in(&folder, AUTHOR, 10, None, 10)
+        let scan = scan_public_place_social_in(&folder, AUTHOR, 10, None, 10, None)
             .await
             .unwrap();
         assert_eq!(scan.posts.len(), 1);
         assert_eq!(scan.posts[0].content, "Edited review");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn paused_budget_cutoff_keeps_completed_rounds_and_resumes_from_cursor() {
+        let folder = MemoryFolder {
+            delay: Duration::from_millis(400),
+            max_page: 100,
+            ..Default::default()
+        };
+        let mut expected_labels = std::collections::HashSet::new();
+        for i in 0..24 {
+            let label = format!("tag-{i:02}");
+            let tag = build_tag(AUTHOR.into(), "geo:47.375,8.542".into(), label.clone()).unwrap();
+            folder.put(
+                &format!("/pub/social/v1/tags/{i:02}.json"),
+                tag.json.as_bytes(),
+            );
+            expected_labels.insert(label);
+        }
+
+        // 400ms list + two rounds of 8 reads (800ms) = 1200ms fit inside 1400ms; round 3 hits timeout.
+        let first = scan_public_place_social_in(&folder, AUTHOR, 100, None, 0, Some(1400))
+            .await
+            .unwrap();
+        assert_eq!(first.tags.len(), 16);
+        assert!(!first.tags_complete);
+        assert_eq!(
+            first.tags_next_cursor.as_deref(),
+            Some(format!("pubky://{AUTHOR}/pub/social/v1/tags/15.json").as_str()),
+        );
+
+        let second = scan_public_place_social_in(
+            &folder,
+            AUTHOR,
+            100,
+            first.tags_next_cursor,
+            0,
+            Some(5000),
+        )
+        .await
+        .unwrap();
+        assert_eq!(second.tags.len(), 8);
+        assert!(second.tags_complete);
+        assert_eq!(second.tags_next_cursor, None);
+
+        let combined: std::collections::HashSet<_> = first
+            .tags
+            .iter()
+            .chain(second.tags.iter())
+            .map(|t| t.label.clone())
+            .collect();
+        assert_eq!(combined, expected_labels);
+    }
+
+    #[tokio::test]
+    async fn partial_tag_or_profile_failure_keeps_remaining_results() {
+        let folder = MemoryFolder::default();
+        let t1 = build_tag(AUTHOR.into(), "geo:1,2".into(), "kept-one".into()).unwrap();
+        let t2 = build_tag(AUTHOR.into(), "geo:1,2".into(), "kept-two".into()).unwrap();
+        folder.put("/pub/social/v1/tags/01.json", t1.json.as_bytes());
+        folder.put("/pub/social/v1/tags/02.json", b"{}");
+        folder.put("/pub/social/v1/tags/03.json", t2.json.as_bytes());
+        folder.fail_read("/pub/social/v1/tags/02.json");
+
+        let review = build_review(
+            AUTHOR.into(),
+            "https://www.openstreetmap.org/node/42".into(),
+            "Great coffee".into(),
+        )
+        .unwrap();
+        folder.put(&review.path, review.json.as_bytes());
+        folder.fail_read("/pub/social/v1/profile.json");
+
+        let scan = scan_public_place_social_in(&folder, AUTHOR, 50, None, 10, None)
+            .await
+            .unwrap();
+        assert_eq!(scan.name, None);
+        assert!(!scan.tags_complete);
+        let labels: std::collections::HashSet<_> =
+            scan.tags.iter().map(|t| t.label.as_str()).collect();
+        assert_eq!(labels, ["kept-one", "kept-two"].into_iter().collect());
+        assert_eq!(scan.posts.len(), 1);
+        assert!(scan.posts_range_complete);
+    }
+
+    #[tokio::test]
+    async fn ordinary_posts_filling_limit_report_oldest_ms_without_folder_ended() {
+        let folder = MemoryFolder {
+            max_page: 100,
+            ..Default::default()
+        };
+        let mut expected_timestamps = Vec::new();
+        // 4 posts sorted in time: oldest (place), then 3 newer ordinary non-place posts.
+        let place_post = build_review(
+            AUTHOR.into(),
+            "geo:47.375,8.542".into(),
+            "Older place note".into(),
+        )
+        .unwrap();
+        let owner = pubky_social_specs::PubkyId::try_from(AUTHOR).unwrap();
+        let old_id = "0000000000000";
+        folder.put(
+            &format!("/pub/social/v1/posts/{old_id}/{old_id}.json"),
+            place_post.json.as_bytes(),
+        );
+
+        for idx in 0..3 {
+            let ordinary = PubkySocialPost::new(
+                format!("Ordinary post {idx}"),
+                PubkySocialPostKind::Note,
+                None,
+                None,
+                vec![],
+            );
+            let minted = ordinary
+                .create_version(pubky_social_specs::Root::Pub, &owner, None)
+                .unwrap();
+            let ms = pubky_social_specs::validate_timestamp_id_format(&minted.id).unwrap() / 1000;
+            expected_timestamps.push(ms);
+            folder.put(
+                &minted.path,
+                serde_json::to_string(&ordinary).unwrap().as_bytes(),
+            );
+        }
+        let min_ordinary_ms = *expected_timestamps.iter().min().unwrap();
+        let old_place_ms = pubky_social_specs::validate_timestamp_id_format(old_id).unwrap() / 1000;
+
+        // Budget of max_posts=3 inspects the 3 ordinary posts and stops before the older place post.
+        let partial = scan_public_place_social_in(&folder, AUTHOR, 0, None, 3, None)
+            .await
+            .unwrap();
+        assert!(partial.posts.is_empty());
+        assert!(partial.posts_range_complete);
+        assert!(!partial.posts_folder_ended);
+        assert_eq!(partial.posts_oldest_ms, Some(min_ordinary_ms));
+        assert!(old_place_ms < min_ordinary_ms);
+
+        // Reading more than the total folders reaches the end of /posts/.
+        let full = scan_public_place_social_in(&folder, AUTHOR, 0, None, 10, None)
+            .await
+            .unwrap();
+        assert!(full.posts_range_complete);
+        assert!(full.posts_folder_ended);
+        assert_eq!(full.posts.len(), 1);
     }
 }

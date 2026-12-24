@@ -203,9 +203,11 @@ When Pinakes cannot be reached, the page still asks Nexus directly for Tags and 
 place's own links, and explains that no place card or "Also on" could load.
 When Nexus cannot be reached either and you are signed in, `FollowedPlaceIndex` reads the public
 place Tags, Posts (newest 30 per person) and profile names directly from the homeservers of up to
-30 people you follow (rotating across refreshes, up to 4 seconds per person within a 12-second
-budget, cached for 15 minutes). Because Tag files are keyed by content hash rather than time, each
-scan reads up to 100 Tag files per person continuing from the previous cursor on the next refresh. It shows them with a note and the
+30 people you follow (rotating across refreshes, up to 4 seconds per person in the core with a
+4.5-second safety limit within a 12-second total budget, cached for 15 minutes). Partial or cut-off
+scans keep what already arrived and resume from the last complete Tag round on the next refresh. Because
+Tag files are keyed by content hash rather than time, each scan reads up to 100 Tag files per
+person continuing from the previous cursor on the next refresh. It shows them with a note and the
 credit "Tags and posts: Pubky (people you follow)". What a page showed is kept on the phone
 (`place-cache.db`, no-backup folder), so a place reopens offline with a note saying
 when its copy is from. Your own Tags in it are shown only to the account that saw them.

@@ -24,6 +24,7 @@ import to.pubky.maps.search.SourceAnswer
 import to.pubky.maps.search.parseGeoInput
 import kotlin.time.Clock
 import kotlin.time.Duration
+import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
 
@@ -51,6 +52,10 @@ data class FollowedUserScan(
     val tags: List<FollowedTagItem>,
     val posts: List<FollowedPostItem>,
     val tagsNextCursor: String? = null,
+    val tagsComplete: Boolean = true,
+    val postsRangeComplete: Boolean = true,
+    val postsFolderEnded: Boolean = true,
+    val postsOldestMs: Long? = null,
 )
 
 /** Direct Pubky SDK reader for the people the signed-in user follows. */
@@ -62,6 +67,7 @@ interface FollowedPlaceReader {
         maxTags: Int,
         tagsCursor: String? = null,
         maxPosts: Int,
+        budgetMs: Int = 4_000,
     ): FollowedUserScan
 
     fun normalizeUri(uri: String): String
@@ -106,7 +112,8 @@ data class FollowedScanLimits(
     val maxTagsPerUser: Int = 100,
     val maxPostsPerUser: Int = 30,
     val parallel: Int = 4,
-    val perUserTimeout: Duration = 4.seconds,
+    val coreUserBudget: Duration = 4.seconds,
+    val perUserTimeout: Duration = 4500.milliseconds,
     val budget: Duration = 12.seconds,
     val staleAfter: Duration = 15.minutes,
     val retryCooldown: Duration = 90.seconds,
@@ -410,6 +417,7 @@ class FollowedPlaceIndex(
                                                 maxTags = limits.maxTagsPerUser,
                                                 tagsCursor = startCursor,
                                                 maxPosts = limits.maxPostsPerUser,
+                                                budgetMs = limits.coreUserBudget.inWholeMilliseconds.toInt(),
                                             )
                                         } catch (e: CancellationException) {
                                             throw e
@@ -447,26 +455,42 @@ class FollowedPlaceIndex(
         startCursor: String?,
     ): FollowedUserScan {
         if (previous == null) return incoming
-        // Full Tags scan (started without a cursor and reached the end) replaces deleted tags;
-        // partial/paged scans merge with what was already scanned.
-        val fullTagsRead = startCursor == null && incoming.tagsNextCursor == null
+        // Replace tags only when the full folder was read cleanly from start to end; cut-off or paged reads merge.
+        val fullTagsRead = incoming.tagsComplete && startCursor == null && incoming.tagsNextCursor == null
         val mergedTags =
             if (fullTagsRead) {
                 incoming.tags.distinctBy { it.place to it.label }
             } else {
                 (previous.tags + incoming.tags).distinctBy { it.place to it.label }
             }
-        // Posts scan reads the newest window: drop previous posts inside that range (now deleted),
-        // keeping only older ones strictly before the oldest post returned in this scan.
+        // Replace posts inside the range read when the range completed cleanly:
+        // - folder ended -> replace all (deleted posts gone);
+        // - range completed with older folders beyond postsOldestMs -> replace >= postsOldestMs, keep < postsOldestMs;
+        // - cut-off / failed posts read -> add only, never drop existing posts.
         val mergedPosts =
-            if (incoming.posts.isEmpty()) {
-                emptyList()
-            } else {
-                val cutoffMs = incoming.posts.minOf { it.createdAtMs }
-                val older = previous.posts.filter { it.createdAtMs < cutoffMs }
-                (incoming.posts + older)
-                    .distinctBy { it.uri }
-                    .sortedByDescending { it.createdAtMs }
+            when {
+                !incoming.postsRangeComplete -> {
+                    (incoming.posts + previous.posts)
+                        .distinctBy { it.uri }
+                        .sortedByDescending { it.createdAtMs }
+                }
+
+                incoming.postsFolderEnded -> {
+                    incoming.posts.distinctBy { it.uri }.sortedByDescending { it.createdAtMs }
+                }
+
+                incoming.postsOldestMs != null -> {
+                    val older = previous.posts.filter { it.createdAtMs < incoming.postsOldestMs }
+                    (incoming.posts + older)
+                        .distinctBy { it.uri }
+                        .sortedByDescending { it.createdAtMs }
+                }
+
+                else -> {
+                    (incoming.posts + previous.posts)
+                        .distinctBy { it.uri }
+                        .sortedByDescending { it.createdAtMs }
+                }
             }
         return incoming.copy(
             name = incoming.name ?: previous.name,

@@ -16,9 +16,17 @@ class UniffiFollowedPlaceReader(
         maxTags: Int,
         tagsCursor: String?,
         maxPosts: Int,
+        budgetMs: Int,
     ): FollowedUserScan =
         mapped {
-            val scan = core().scanPublicPlaceSocial(user, maxTags.toUInt(), tagsCursor, maxPosts.toUInt())
+            val scan =
+                core().scanPublicPlaceSocial(
+                    user = user,
+                    maxTags = maxTags.toUInt(),
+                    tagsCursor = tagsCursor,
+                    maxPosts = maxPosts.toUInt(),
+                    budgetMs = budgetMs.toUInt(),
+                )
             FollowedUserScan(
                 user = scan.user,
                 name = scan.name,
@@ -35,6 +43,10 @@ class UniffiFollowedPlaceReader(
                         )
                     },
                 tagsNextCursor = scan.tagsNextCursor,
+                tagsComplete = scan.tagsComplete,
+                postsRangeComplete = scan.postsRangeComplete,
+                postsFolderEnded = scan.postsFolderEnded,
+                postsOldestMs = scan.postsOldestMs,
             )
         }
 
