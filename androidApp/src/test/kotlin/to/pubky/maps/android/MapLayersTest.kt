@@ -536,12 +536,12 @@ class MapLayersTest {
             }
         }
         // The panel scrolls to its end: the last details and the line of layers it cannot reach.
-        compose.onNodeWithText("Can't reach the hiking layer").performScrollTo().assertIsDisplayed()
-        compose.onNodeWithText("Try again").assertIsDisplayed()
+        compose.onNodeWithText("Try again").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("Can't reach the hiking layer").assertIsDisplayed()
         detail("Hiking").assertIsDisplayed()
-        // Wholly in view: the line's bottom is above the screen's.
-        val line = compose.onNodeWithText("Can't reach the hiking layer").getUnclippedBoundsInRoot()
-        assertTrue(line.bottom <= compose.onRoot().getUnclippedBoundsInRoot().bottom)
+        // Wholly in view: Try again's bottom is above the screen's.
+        val retry = compose.onNodeWithText("Try again").getUnclippedBoundsInRoot()
+        assertTrue(retry.bottom <= compose.onRoot().getUnclippedBoundsInRoot().bottom)
         captureScreenRoboImage("screenshots/map-layers-large-font-end-phone-light.png")
     }
 
