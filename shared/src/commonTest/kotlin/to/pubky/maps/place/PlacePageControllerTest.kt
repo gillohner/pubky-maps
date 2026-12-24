@@ -2119,4 +2119,184 @@ class PlacePageControllerTest {
             assertTrue(saved.people.none { it.id == "alice" })
             assertTrue(saved.posts.isEmpty())
         }
+
+    @Test
+    fun keptWikiOnlyDetailsLoadAboutAndTravelGuideWithoutShowingEmptyOsmDetailsOrOfflineDate() =
+        runTest {
+            val monument =
+                PlaceRef(
+                    uri = "https://www.openstreetmap.org/node/77",
+                    name = "Monument",
+                    point = GeoPoint(47.37, 8.54),
+                    osm = OsmId(OsmType.Node, 77),
+                    source = PlaceSource.Map,
+                )
+            val details =
+                KeptPlaceDetails { osm ->
+                    if (osm == monument.osm) {
+                        KeptDetails(
+                            mapOf("wikidata" to "Q72", "wikivoyage" to "de:Zürich"),
+                            fetchedAt = 5_000,
+                        )
+                    } else {
+                        null
+                    }
+                }
+            val wiki =
+                WikipediaSource { targets, _ ->
+                    assertEquals(listOf(WikipediaTarget.Wikidata("Q72")), targets)
+                    SourceAnswer.Answered(
+                        WikipediaSummary("Monument intro.", "https://de.wikipedia.org/wiki/Monument", "de", "Monument"),
+                        "https://wikipedia.org",
+                    )
+                }
+            val voyage =
+                WikipediaSource { targets, _ ->
+                    assertEquals(
+                        listOf(WikipediaTarget.Article("de", "Zürich", checkLangLinks = true), WikipediaTarget.Wikidata("Q72")),
+                        targets,
+                    )
+                    SourceAnswer.Answered(
+                        WikipediaSummary("Zürich guide.", "https://de.wikivoyage.org/wiki/Z%C3%BCrich", "de", "Zürich"),
+                        "https://wikivoyage.org",
+                    )
+                }
+            val data = FakePlaceData().apply { nexusDown = true }
+            val pages = controller(data, details = details, wikipedia = wiki, wikivoyage = voyage, language = "de")
+            pages.open(monument)
+            advanceUntilIdle()
+
+            val page = pages.state.value!!
+            assertNull(page.osm, "Wikimedia tags alone must not create an empty Details section")
+            assertNull(page.shownAt, "offline date must not come from kept Wikimedia tags when Details has no OSM rows")
+            assertEquals(
+                "Monument intro.",
+                page.wikipedia?.extract,
+            )
+            assertEquals(
+                "Zürich guide.",
+                page.wikivoyage?.extract,
+            )
+        }
+
+    @Test
+    fun cardWithOsmDetailsStillDiscoversKeptWikiTagsWithoutReplacingCardDetails() =
+        runTest {
+            val details =
+                KeptPlaceDetails { osm ->
+                    if (osm == schober.osm) {
+                        KeptDetails(
+                            mapOf(
+                                "phone" to "+41 44 999 99 99",
+                                "wikipedia" to "de:Conditorei_Schober",
+                                "wikivoyage" to "de:Zürich",
+                            ),
+                            fetchedAt = 5_000,
+                        )
+                    } else {
+                        null
+                    }
+                }
+            val wiki =
+                WikipediaSource { targets, _ ->
+                    assertEquals(listOf(WikipediaTarget.Article("de", "Conditorei_Schober", checkLangLinks = true)), targets)
+                    SourceAnswer.Answered(
+                        WikipediaSummary(
+                            "Conditorei Schober intro.",
+                            "https://de.wikipedia.org/wiki/Conditorei_Schober",
+                            "de",
+                            "Conditorei Schober",
+                        ),
+                        "https://wikipedia.org",
+                    )
+                }
+            val voyage =
+                WikipediaSource { targets, _ ->
+                    assertEquals(listOf(WikipediaTarget.Article("de", "Zürich", checkLangLinks = true)), targets)
+                    SourceAnswer.Answered(
+                        WikipediaSummary("Zürich guide.", "https://de.wikivoyage.org/wiki/Z%C3%BCrich", "de", "Zürich"),
+                        "https://wikivoyage.org",
+                    )
+                }
+            val withCardDetails = FakePlaceData().apply { schoberFacts = mapOf("opening_hours" to "Mo-Fr 07:00-19:00") }
+            val pages = controller(withCardDetails, details = details, wikipedia = wiki, wikivoyage = voyage, language = "de")
+            pages.open(schober)
+            advanceUntilIdle()
+
+            val page = pages.state.value!!
+            assertNull(page.keptDetails, "card's OSM Details still win as a whole")
+            assertEquals("Mo-Fr 07:00-19:00", page.osm?.openingHours)
+            assertNull(page.osm?.phone)
+            assertNull(page.shownAt)
+            assertEquals(
+                "Conditorei Schober intro.",
+                page.wikipedia?.extract,
+            )
+            assertEquals(
+                "Zürich guide.",
+                page.wikivoyage?.extract,
+            )
+        }
+
+    @Test
+    fun cardWithOsmDetailsAndOnlyEnglishAlsoOnStillUsesKeptPreferredLanguageTag() =
+        runTest {
+            val details =
+                KeptPlaceDetails { osm ->
+                    if (osm == schober.osm) {
+                        KeptDetails(mapOf("wikipedia" to "de:Conditorei_Schober"), fetchedAt = 5_000)
+                    } else {
+                        null
+                    }
+                }
+            val englishOnlyCard =
+                PlaceCardInfo(
+                    id = "card-schober",
+                    uri = schober.uri,
+                    name = "Conditorei Schober",
+                    type = "Café",
+                    category = "amenity/cafe",
+                    address = null,
+                    lat = 47.372,
+                    lon = 8.544,
+                    description = null,
+                    image = null,
+                    credits = emptyList(),
+                    attribution = null,
+                    alsoOn = listOf(AlsoOnLink("Wikipedia (en)", "https://en.wikipedia.org/wiki/Conditorei_Schober", derived = true)),
+                    refs = listOf(schober.uri),
+                    collections = 0,
+                    facts = mapOf("opening_hours" to "Mo-Fr 07:00-19:00"),
+                )
+            val data =
+                object : PlaceData by FakePlaceData() {
+                    override suspend fun card(uris: List<String>) = SourceAnswer.Answered(englishOnlyCard, "pinakes")
+                }
+            val wiki =
+                WikipediaSource { targets, _ ->
+                    assertEquals(
+                        listOf(
+                            WikipediaTarget.Article("de", "Conditorei_Schober", checkLangLinks = true),
+                            WikipediaTarget.Article("en", "Conditorei_Schober", "https://en.wikipedia.org/wiki/Conditorei_Schober"),
+                        ),
+                        targets,
+                    )
+                    SourceAnswer.Answered(
+                        WikipediaSummary(
+                            "Deutsche Einleitung.",
+                            "https://de.wikipedia.org/wiki/Conditorei_Schober",
+                            "de",
+                            "Conditorei Schober",
+                        ),
+                        "https://wikipedia.org",
+                    )
+                }
+            val pages = controller(data, details = details, wikipedia = wiki, language = "de")
+            pages.open(schober)
+            advanceUntilIdle()
+
+            val page = pages.state.value!!
+            assertNull(page.keptDetails)
+            assertEquals("Deutsche Einleitung.", page.wikipedia?.extract)
+        }
 }

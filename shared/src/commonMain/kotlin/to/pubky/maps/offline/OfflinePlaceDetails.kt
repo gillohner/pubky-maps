@@ -67,7 +67,16 @@ import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
 
-/** The OpenStreetMap details of the element [osm]: its tags of [OsmDetails.KEYS] that have a value. */
+/**
+ * OpenStreetMap link tags fetched alongside [OsmDetails.KEYS] for offline custom areas so place
+ * pages without a Pinakes card still discover Wikipedia introductions and Wikivoyage travel guides.
+ */
+internal val WIKI_DETAIL_KEYS: List<String> = listOf("wikipedia", "wikidata", "wikivoyage")
+
+/** Every OpenStreetMap tag [OverpassPlaceDetails] asks Overpass for and keeps per named element. */
+internal val OVERPASS_DETAIL_KEYS: List<String> = OsmDetails.KEYS + WIKI_DETAIL_KEYS
+
+/** The OpenStreetMap details of the element [osm]: its tags of [OVERPASS_DETAIL_KEYS] that have a value. */
 data class ElementDetails(
     val osm: OsmId,
     val facts: Map<String, String>,
@@ -232,7 +241,7 @@ class OfflinePlaceDetails(
 /**
  * The details of an area's places from Overpass, through its server list ([servers], read at every
  * request, so a settings change applies to the next one): one query for the named elements in the
- * area with any of [OsmDetails.KEYS], as tab-separated lines of only those tags (a few MB for the
+ * area with any of [OVERPASS_DETAIL_KEYS], as tab-separated lines of only those tags (a few MB for the
  * largest area one download may take, where JSON of all their tags is several times more). An answer
  * that does not end with the query's end line was cut off (a timeout or memory limit on the server)
  * and moves on to the next server, as does an error status; a 429 skips the server for a while
@@ -289,11 +298,11 @@ private const val QUERY_TIMEOUT_S = 180
 
 /**
  * The Overpass query for the details of the named elements in [bounds]: nodes, ways and relations
- * with a name and one of [OsmDetails.KEYS], as CSV of type, id and those tags, then a line [END_LINE].
+ * with a name and one of [OVERPASS_DETAIL_KEYS], as CSV of type, id and those tags, then a line [END_LINE].
  */
 internal fun overpassDetailsQuery(bounds: AreaBounds): String {
-    val columns = OsmDetails.KEYS.joinToString(",") { "\"$it\"" }
-    val keys = OsmDetails.KEYS.joinToString("|")
+    val columns = OVERPASS_DETAIL_KEYS.joinToString(",") { "\"$it\"" }
+    val keys = OVERPASS_DETAIL_KEYS.joinToString("|")
     val box =
         listOf(
             degrees(bounds.south, up = false),
@@ -330,7 +339,7 @@ private const val ROUNDING_SLACK = 0.001
  * than the query's columns is left out.
  */
 internal fun parseOverpassDetails(text: String): List<ElementDetails>? {
-    val columns = 2 + OsmDetails.KEYS.size
+    val columns = 2 + OVERPASS_DETAIL_KEYS.size
     val details = ArrayList<ElementDetails>()
     var complete = false
     for (cells in overpassRecords(text)) {
@@ -346,7 +355,7 @@ internal fun parseOverpassDetails(text: String): List<ElementDetails>? {
             }
         val id = cells[1].toLongOrNull() ?: continue
         val facts =
-            OsmDetails.KEYS
+            OVERPASS_DETAIL_KEYS
                 .zip(cells.subList(2, columns))
                 .mapNotNull { (key, cell) -> cell.trim().takeIf { it.isNotEmpty() }?.let { key to it } }
                 .toMap()
