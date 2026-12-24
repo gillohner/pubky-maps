@@ -107,7 +107,6 @@ internal fun isAppMapLayer(id: String): Boolean =
 private val ROAD_SOURCE_LAYERS = setOf("transportation", "streets")
 private val BOUNDARY_SOURCE_LAYERS = setOf("boundary", "boundaries")
 private val STREET_NAME_SOURCE_LAYERS = setOf("transportation_name", "street_labels")
-private val SDF_POI_SOURCE_LAYERS = setOf("pois", "public_transport")
 private val HIDDEN_TYPES = setOf("fill", "fill-extrusion", "raster", "hillshade", "heatmap", "color-relief")
 
 /**
@@ -319,14 +318,15 @@ private fun symbolEditOf(layer: SatelliteLayerSpec): SatelliteLayerEdit? {
             put("text-halo-color", JsonPrimitive(SAT_LABEL_HALO))
             put("text-halo-width", JsonPrimitive(1.5))
             put("text-halo-blur", JsonPrimitive(0.5))
-            if (layer.sourceLayer in SDF_POI_SOURCE_LAYERS) {
-                put("icon-color", JsonPrimitive(SAT_LABEL))
-                put("icon-halo-color", JsonPrimitive(SAT_LABEL_HALO))
-                put("icon-halo-width", JsonPrimitive(1.0))
-                put("icon-halo-blur", JsonPrimitive(0.5))
-                if (layer.sourceLayer == "public_transport") {
-                    put("icon-opacity", JsonPrimitive(0.95))
-                }
+            // Set icon-color and icon-halo-* on every symbol layer, not only SDF POI layers:
+            // MapLibre's symbol shader on SwiftShader reads text-color's green channel from
+            // icon-color and omits the halo without icon-halo-*; non-SDF sprites ignore them.
+            put("icon-color", JsonPrimitive(SAT_LABEL))
+            put("icon-halo-color", JsonPrimitive(SAT_LABEL_HALO))
+            put("icon-halo-width", JsonPrimitive(1.0))
+            put("icon-halo-blur", JsonPrimitive(0.5))
+            if (layer.sourceLayer == "public_transport") {
+                put("icon-opacity", JsonPrimitive(0.95))
             }
         }
     return SatelliteLayerEdit(id = id, minZoom = minZoom, paint = paint)

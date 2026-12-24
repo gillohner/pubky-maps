@@ -260,6 +260,10 @@ class SatelliteOverlayTest {
             assertEquals(JsonPrimitive("rgba(255, 255, 255, 0.95)"), edit.paint["text-color"], edit.id)
             assertEquals(JsonPrimitive("rgba(0, 0, 0, 0.85)"), edit.paint["text-halo-color"], edit.id)
             assertEquals(JsonPrimitive(1.5), edit.paint["text-halo-width"], edit.id)
+            assertEquals(JsonPrimitive("rgba(255, 255, 255, 0.95)"), edit.paint["icon-color"], edit.id)
+            assertEquals(JsonPrimitive("rgba(0, 0, 0, 0.85)"), edit.paint["icon-halo-color"], edit.id)
+            assertEquals(JsonPrimitive(1.0), edit.paint["icon-halo-width"], edit.id)
+            assertEquals(JsonPrimitive(0.5), edit.paint["icon-halo-blur"], edit.id)
         }
 
         // OpenMapTiles sprite shields keep their own dark text inside the white shield icon;
@@ -268,9 +272,7 @@ class SatelliteOverlayTest {
         assertNull(libertyEdits["road_shield_us"])
         assertNotNull(colorfulEdits["label-motorway-shield"])
 
-        // Shortbread SDF POI and transit icons are tinted white with a dark halo; small street labels rise to z15.
-        assertEquals(JsonPrimitive("rgba(255, 255, 255, 0.95)"), colorfulEdits.getValue("poi-amenity").paint["icon-color"])
-        assertEquals(JsonPrimitive("rgba(0, 0, 0, 0.85)"), colorfulEdits.getValue("poi-amenity").paint["icon-halo-color"])
+        // Shortbread transit icons keep 0.95 opacity; small street labels rise to z15.
         assertEquals(JsonPrimitive(0.95), colorfulEdits.getValue("symbol-transit-station").paint["icon-opacity"])
         assertEquals(15.0, colorfulEdits.getValue("label-street-residential").minZoom)
         assertNull(darkEdits.getValue("highway_name_other").minZoom)
@@ -346,6 +348,8 @@ class SatelliteOverlayTest {
             assertEquals(JsonNull, layers.getValue("road_minor").paint["line-opacity"])
             assertEquals(JsonPrimitive("#444"), layers.getValue("highway-name-minor").paint["text-color"])
             assertEquals(JsonNull, layers.getValue("highway-name-minor").paint["text-halo-color"])
+            assertEquals(JsonNull, layers.getValue("highway-name-minor").paint["icon-color"])
+            assertEquals(JsonNull, layers.getValue("highway-name-minor").paint["icon-halo-color"])
 
             // A second toggle still restores back to the original base-style values, not Satellite's.
             assertTrue(session.apply(layers, FakeSatLayer::spec, FakeSatLayer::read, FakeSatLayer::write))

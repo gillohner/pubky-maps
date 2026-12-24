@@ -153,6 +153,12 @@ private fun AddedPoiLayers(
             sortKey = expressionOf(layer.sortKey),
             iconImage = image(expressionOf<StringValue>(layer.iconImage)),
             iconSize = expressionOf(layer.iconSize),
+            // Keep Satellite white labels with a dark halo on SwiftShader (same symbol shader rule
+            // as SatelliteOverlay); normal dark mode keeps defaults so base labels stay unchanged.
+            iconColor = const(if (satellite) MapColors.SatelliteLabel else Color.Black),
+            iconHaloColor = const(if (satellite) MapColors.SatelliteLabelHalo else Color.Transparent),
+            iconHaloWidth = const(if (satellite) 1.dp else 0.dp),
+            iconHaloBlur = const(if (satellite) 0.5.dp else 0.dp),
             textField = format(span(if (font != null) expressionOf<StringValue>(layer.textField) else const(""))),
             // Asked of the glyph server only for a name to draw.
             textFont = const(font ?: listOf("Noto Sans Regular")),

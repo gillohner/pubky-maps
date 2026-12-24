@@ -379,10 +379,35 @@ check_no_refused_edits() {
     fi
 }
 
+# Returns "<magenta> <near_white_all> <near_white_label>" shares over the middle map band.
+satellite_label_shares() {
+    python3 -I -c '
+import sys
+sys.path.insert(0, sys.argv[1])
+import png_stats
+width, height, bpp, rows = png_stats.read_png(sys.argv[2])
+mag = nw_all = nw_label = total = 0
+for y in range(int(0.15 * height), int(0.88 * height), 2):
+    row = rows[y]
+    for x in range(0, width, 2):
+        r, g, b = row[x * bpp : x * bpp + 3]
+        total += 1
+        if r > 150 and b > 150 and g < 80:
+            mag += 1
+        mn, mx = min(r, g, b), max(r, g, b)
+        if mn >= 210 and mx - mn <= 15:
+            nw_all += 1
+            if mx <= 250:
+                nw_label += 1
+print(f"{mag / total:.5f} {nw_all / total:.5f} {nw_label / total:.5f}")
+' "$here" "$out/$1.png"
+}
+
 # In OpenFreeMap Dark without Satellite, a dark map at zoom 16 has ~0.121 non-dark pixels (> 45);
 # Satellite imagery + white labels bring ~0.650 in Lucerne once fills/buildings are hidden (bar 0.35).
+# Unfixed labels draw magenta (~0.025) and leave near-white pixels at ~0.017 (fixed: ~0.042, mag ~0).
 expect_satellite_dark() {
-    local dark_lit
+    local dark_lit shares mag nw_all _nw_label
     dark_lit=$(python3 -I -c '
 import sys
 sys.path.insert(0, sys.argv[1])
@@ -397,9 +422,15 @@ for y in range(int(0.15 * height), int(0.88 * height), 2):
         lit += max(r, g, b) > 45
 print(f"{lit / total:.3f}")
 ' "$here" "$out/$1.png") || fail "png_stats could not read $1.png"
-    echo "$1: lit pixel share $dark_lit"
+    shares=$(satellite_label_shares "$1") || fail "png_stats could not read $1.png"
+    read -r mag nw_all _nw_label <<< "$shares"
+    echo "$1: lit pixel share $dark_lit, magenta share $mag, near-white share $nw_all"
     python3 -I -c "import sys; sys.exit(0 if float(sys.argv[1]) >= 0.35 else 1)" "$dark_lit" ||
         fail "Satellite imagery is covered on Dark theme ($1; lit share: $dark_lit)"
+    python3 -I -c "import sys; sys.exit(0 if float(sys.argv[1]) <= 0.001 else 1)" "$mag" ||
+        fail "Satellite labels drew magenta on Dark theme ($1; magenta share: $mag)"
+    python3 -I -c "import sys; sys.exit(0 if float(sys.argv[1]) >= 0.028 else 1)" "$nw_all" ||
+        fail "Satellite near-white labels missing on Dark theme ($1; near-white share: $nw_all)"
 }
 
 light_fill_share() {
@@ -421,12 +452,19 @@ print(f"{bright / total:.3f}")
 
 # In OpenFreeMap Liberty, base light fills (min >= 180) cover >= 30 % of Lucerne; Satellite
 # hides all fills so only thin white road lines and labels remain bright (< 20 %).
+# Unfixed labels draw magenta (~0.022) and leave 210..250 near-white pixels at ~0.005 (fixed: ~0.019, mag ~0).
 expect_satellite_light() {
-    local light_fill
+    local light_fill shares mag _nw_all nw_label
     light_fill=$(light_fill_share "$1") || fail "png_stats could not read $1.png"
-    echo "$1: light fill share $light_fill"
+    shares=$(satellite_label_shares "$1") || fail "png_stats could not read $1.png"
+    read -r mag _nw_all nw_label <<< "$shares"
+    echo "$1: light fill share $light_fill, magenta share $mag, near-white label share $nw_label"
     python3 -I -c "import sys; sys.exit(0 if float(sys.argv[1]) < 0.20 else 1)" "$light_fill" ||
         fail "Base light style fills still cover Satellite ($1; bright share: $light_fill)"
+    python3 -I -c "import sys; sys.exit(0 if float(sys.argv[1]) <= 0.001 else 1)" "$mag" ||
+        fail "Satellite labels drew magenta on Light theme ($1; magenta share: $mag)"
+    python3 -I -c "import sys; sys.exit(0 if float(sys.argv[1]) >= 0.010 else 1)" "$nw_label" ||
+        fail "Satellite near-white labels missing on Light theme ($1; near-white label share: $nw_label)"
 }
 
 expect_restored_light() {
