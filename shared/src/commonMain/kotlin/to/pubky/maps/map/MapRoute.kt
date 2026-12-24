@@ -1288,6 +1288,7 @@ fun MapRoute(
         missing = missing,
         onTryAgain = onTryAgain,
         retrying = retrying,
+        pinakesFallback = layerState?.fallback,
         foragingCell = selectedForaging,
         foragingRegion = selectedForaging?.let { foragingRegions[it.cell] },
         followLocalRules = followLocalRules,

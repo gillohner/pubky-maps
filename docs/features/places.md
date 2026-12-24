@@ -197,11 +197,16 @@ collection, and "Open in" each app. On a phone Share and More fade in once the s
 lowest stop, so the lowest stop has three tap targets: the handle, Directions and Bookmark. Each
 icon says its words on a long press and to TalkBack.
 
-## The page offline
+## The page offline and fallbacks
 
-What a page showed is kept on the phone (`place-cache.db`, no-backup folder), so a place reopens
-offline with a note saying when its copy is from. Your own Tags in it are shown only
-to the account that saw them.
+When Pinakes cannot be reached, the page still asks Nexus directly for Tags and Posts on the
+place's own links, and explains that no place card or "Also on" could load.
+When Nexus cannot be reached either and you are signed in, `FollowedPlaceIndex` reads the public
+place Tags, Posts and profile names directly from the homeservers of up to 30 people you follow
+(at most 100 Tags and 30 Posts per person, within 12 seconds, cached for 15 minutes) and shows them
+with a note and the credit "Tags and posts: Pubky (people you follow)". What a page showed is kept
+on the phone (`place-cache.db`, no-backup folder), so a place reopens offline with a note saying
+when its copy is from. Your own Tags in it are shown only to the account that saw them.
 
 ## Dropped pins
 
@@ -246,6 +251,7 @@ by `scripts/place/record-fixtures.py`).
 Paths are under `shared/src/commonMain/kotlin/to/pubky/maps/`.
 
 - `place/PlacePageController.kt`, `place/PlacePage.kt`, `place/PlaceSheet.kt`: loading and layout.
+- `place/FollowedPlaces.kt`: bounded direct homeserver fallback for followed users' public Tags and Posts.
 - `place/Wikipedia.kt`: Wikipedia introductions and Wikivoyage travel guides in the phone's language (else English).
 - `ui/MapSheet.kt`, `ui/SheetStops.kt`: the sheet, its stops and its rules; `ui/SidePanel.kt`: the
   panel beside the map; `ui/Skeleton.kt`: the grey bars.

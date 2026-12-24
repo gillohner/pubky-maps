@@ -169,4 +169,21 @@ class MapNoticesTest {
         assertNull(guidanceNotice(offline = false, missing = two, dismissedParts = two))
         assertNull(guidanceNotice(offline = false, missing = emptySet(), dismissedParts = emptySet()))
     }
+
+    @Test
+    fun pinakesFallbackDetailDescribesEachFallback() {
+        assertEquals(
+            "Showing places from people you follow (no cards or other users' places)",
+            pinakesFallbackDetail(MapPlacesFallback.Followed),
+        )
+        assertEquals(
+            "Showing places from your offline areas",
+            pinakesFallbackDetail(MapPlacesFallback.OfflineAreas),
+        )
+        assertEquals(
+            "Showing places from people you follow and your offline areas",
+            pinakesFallbackDetail(MapPlacesFallback.FollowedAndOffline),
+        )
+        assertNull(pinakesFallbackDetail(null))
+    }
 }

@@ -236,6 +236,7 @@ class PlacePageControllerTest {
         wikivoyage: WikipediaSource? = null,
         language: String = "en",
         io: CoroutineDispatcher = StandardTestDispatcher(testScheduler),
+        followed: FollowedPlaceSource? = null,
     ) = PlacePageController(
         data = data,
         cache = cache,
@@ -249,6 +250,7 @@ class PlacePageControllerTest {
         wikipedia = wikipedia,
         wikivoyage = wikivoyage,
         language = { language },
+        followed = followed,
     )
 
     /** The offline areas keep Café Rosa's details (or every element's), fetched at 5,000; records what was asked. */
@@ -1830,5 +1832,84 @@ class PlacePageControllerTest {
                     ?.extract,
             )
             assertEquals(10_000, partialPages.state.value?.wikivoyageAt)
+        }
+
+    @Test
+    fun followedFallbackShowsTagsAndPostsWhenPinakesAndNexusAreUnreachable() =
+        runTest {
+            val followed =
+                object : FollowedPlaceSource {
+                    override suspend fun socialOf(
+                        links: List<String>,
+                        viewer: String,
+                    ): SourceAnswer<FollowedPlaceSocial> =
+                        SourceAnswer.Answered(
+                            FollowedPlaceSocial(
+                                social = PlaceSocial(listOf(PlaceTag("pastries", 1, listOf("alice"), mine = false)), emptyList(), 1, 0),
+                                posts =
+                                    listOf(
+                                        PlacePost(
+                                            "pubky://alice/pub/social/v1/posts/p1",
+                                            "alice",
+                                            "note",
+                                            "Warm croissants",
+                                            500,
+                                            emptyList(),
+                                        ),
+                                    ),
+                                people = mapOf("alice" to PlacePerson("alice", "Alice", null, followed = true)),
+                            ),
+                            "homeservers",
+                        )
+
+                    override suspend fun placesIn(
+                        area: GeoBox,
+                        viewer: String,
+                    ): SourceAnswer<List<MapPlace>> = SourceAnswer.Answered(emptyList(), "homeservers")
+                }
+            val data =
+                FakePlaceData().apply {
+                    pinakesDown = true
+                    nexusDown = true
+                }
+            val pages = controller(data, viewer = "me", followed = followed)
+            pages.open(schober)
+            advanceUntilIdle()
+            val page = pages.state.value!!
+            assertTrue(page.followedFallback)
+            assertEquals(setOf(PlacePart.Card, PlacePart.Social, PlacePart.Posts), page.failed)
+            assertEquals(listOf("pastries"), page.tags.map { it.label })
+            assertEquals(listOf("Warm croissants"), page.posts.map { it.content })
+            assertEquals("Alice", page.people["alice"]?.name)
+            assertNull(page.shownAt)
+        }
+
+    @Test
+    fun followedFallbackUnreachableKeepsOfflineAreaTagsWithoutFollowedFlag() =
+        runTest {
+            val unreachable =
+                object : FollowedPlaceSource {
+                    override suspend fun socialOf(
+                        links: List<String>,
+                        viewer: String,
+                    ): SourceAnswer<FollowedPlaceSocial> = SourceAnswer.Unreachable
+
+                    override suspend fun placesIn(
+                        area: GeoBox,
+                        viewer: String,
+                    ): SourceAnswer<List<MapPlace>> = SourceAnswer.Unreachable
+                }
+            val data =
+                FakePlaceData().apply {
+                    pinakesDown = true
+                    nexusDown = true
+                }
+            val pages = controller(data, viewer = "me", kept = KeptSchober(fetchedAt = 5_000), followed = unreachable)
+            pages.open(schober)
+            advanceUntilIdle()
+            val page = pages.state.value!!
+            assertFalse(page.followedFallback)
+            assertEquals(listOf("kept"), page.tags.map { it.label })
+            assertEquals(5_000, page.shownAt)
         }
 }

@@ -567,6 +567,7 @@ internal fun MissingServicesPanel(
     retrying: Set<ServicePart>,
     onTryAgain: () -> Unit,
     onClose: () -> Unit,
+    pinakesFallback: MapPlacesFallback? = null,
     snackbars: @Composable () -> Unit = {},
 ) {
     // What it last listed, while it slides out after the last part came back.
@@ -591,9 +592,11 @@ internal fun MissingServicesPanel(
     // One title for one part or more: a part's own words as the title would repeat its row under it.
     MapPanel(visible = visible, title = SOME_SERVICES, onClose = onClose, snackbars = snackbars) {
         kept.sortedBy { it.ordinal }.forEach { part ->
+            val detail = if (part == ServicePart.Pinakes) pinakesFallbackDetail(pinakesFallback) else null
             ListItem(
                 leadingContent = { Icon(AppIcons.CloudOff, contentDescription = null) },
                 headlineContent = { Text(part.missingText) },
+                supportingContent = detail?.let { text -> { Text(text) } },
                 colors = ListItemDefaults.colors(containerColor = Color.Transparent),
                 modifier = Modifier.padding(horizontal = Space.sm),
             )
@@ -626,6 +629,15 @@ internal fun MissingServicesPanel(
 
 /** What the list of missing parts says when a part asked again is still missing after its answer. */
 const val STILL_NO_ANSWER = "Still no answer"
+
+/** Supporting line under [ServicePart.Pinakes] in [MissingServicesPanel] explaining the active fallback. */
+internal fun pinakesFallbackDetail(fallback: MapPlacesFallback?): String? =
+    when (fallback) {
+        MapPlacesFallback.Followed -> "Showing places from people you follow (no cards or other users' places)"
+        MapPlacesFallback.OfflineAreas -> "Showing places from your offline areas"
+        MapPlacesFallback.FollowedAndOffline -> "Showing places from people you follow and your offline areas"
+        null -> null
+    }
 
 /** How long Try again waits for the parts' answers at most before it can be tapped again. */
 const val TRY_AGAIN_WAIT_MS = 30_000L

@@ -11,6 +11,8 @@ import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.links.OsmId
 import to.pubky.maps.links.OsmType
 import to.pubky.maps.offline.KeptPubkyPlaces
+import to.pubky.maps.place.FollowedPlaceSocial
+import to.pubky.maps.place.FollowedPlaceSource
 import to.pubky.maps.place.GeoBox
 import to.pubky.maps.place.KeptSocial
 import to.pubky.maps.place.MapPlace
@@ -19,6 +21,7 @@ import to.pubky.maps.place.PlaceCardInfo
 import to.pubky.maps.place.PlaceData
 import to.pubky.maps.place.PlacePerson
 import to.pubky.maps.place.PlacePost
+import to.pubky.maps.place.PlaceSocial
 import to.pubky.maps.place.PlaceSource
 import to.pubky.maps.place.ResourceView
 import to.pubky.maps.place.parseMapPlaces
@@ -430,4 +433,69 @@ class MapPlacesLayerTest {
         assertNull(tappedPlace(37681273, emptyMap(), point))
         assertNull(tappedPlace(null, mapOf("name" to "x"), point))
     }
+
+    @Test
+    fun withoutPinakesFollowedHomeserversSupplyPlacesAndCombineWithOfflineAreas() =
+        runTest {
+            val followedPlace = MapPlace("geo:47.375,8.542?q=Spot", "Spot", 47.375, 8.542, null, null)
+            val followed =
+                object : FollowedPlaceSource {
+                    val asked = mutableListOf<GeoBox>()
+
+                    override suspend fun socialOf(
+                        links: List<String>,
+                        viewer: String,
+                    ): SourceAnswer<FollowedPlaceSocial> =
+                        SourceAnswer.Answered(
+                            FollowedPlaceSocial(PlaceSocial(emptyList(), emptyList(), 0, 0), emptyList(), emptyMap()),
+                            "h",
+                        )
+
+                    override suspend fun placesIn(
+                        area: GeoBox,
+                        viewer: String,
+                    ): SourceAnswer<List<MapPlace>> {
+                        asked += area
+                        return SourceAnswer.Answered(listOf(followedPlace), "h")
+                    }
+                }
+            val data = AreaData().apply { down = true }
+            val health = ServiceHealth()
+            // Signed out: followed homeservers are not asked.
+            val signedOut = MapPlacesLayer(data, this, TestClock(), health = health, followed = followed, viewer = { null })
+            signedOut.onCameraIdle(oldTown, zoom = 15.0)
+            advanceUntilIdle()
+            assertTrue(followed.asked.isEmpty())
+            assertNull(signedOut.state.value.fallback)
+
+            // Signed in, no offline areas: followed fallback only.
+            val signedIn = MapPlacesLayer(data, this, TestClock(), health = health, followed = followed, viewer = { "me" })
+            signedIn.onCameraIdle(oldTown, zoom = 15.0)
+            advanceUntilIdle()
+            assertEquals(1, followed.asked.size)
+            assertEquals(
+                listOf("geo:47.375,8.542?q=Spot"),
+                signedIn.state.value.places
+                    .map { it.uri },
+            )
+            assertEquals(MapPlacesFallback.Followed, signedIn.state.value.fallback)
+
+            // Signed in with offline areas: combined distinct places and FollowedAndOffline.
+            val kept = KeptArea(GeoBox(8.5, 47.3125, 8.5625, 47.4375), data.pages.single().places)
+            val combined =
+                MapPlacesLayer(
+                    data,
+                    this,
+                    TestClock(),
+                    health = health,
+                    offline = kept,
+                    io = StandardTestDispatcher(testScheduler),
+                    followed = followed,
+                    viewer = { "me" },
+                )
+            combined.onCameraIdle(oldTown, zoom = 15.0)
+            advanceUntilIdle()
+            assertEquals(12, combined.state.value.places.size)
+            assertEquals(MapPlacesFallback.FollowedAndOffline, combined.state.value.fallback)
+        }
 }

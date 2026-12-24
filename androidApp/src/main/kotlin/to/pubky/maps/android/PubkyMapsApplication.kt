@@ -170,6 +170,7 @@ class PubkyMapsApplication : Application() {
             wheelchairOffline = offlineSources,
             bitcoinOffline = offlineSources,
             veganOffline = offlineSources,
+            core = core::get,
         )
     }
 

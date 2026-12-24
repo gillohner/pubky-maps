@@ -527,4 +527,69 @@ class PlaceTextsTest {
             ).map { it.site },
         )
     }
+
+    @Test
+    fun offlineNoteExplainsWhatIsMissingAndWhichFallbackAnswered() {
+        val ref = PlaceRef("https://www.openstreetmap.org/node/42", "Café", GeoPoint(47.37, 8.54), OsmId(OsmType.Node, 42), PlaceSource.Map)
+        val pinakesDownSocialLoading =
+            PlacePageState(place = ref, loading = setOf(PlacePart.Social, PlacePart.Posts), failed = setOf(PlacePart.Card))
+        assertEquals(
+            "Loading tags and posts (no place card, Also on, or collections).",
+            offlineNoteText(pinakesDownSocialLoading, savedDate = null),
+        )
+        val pinakesDownNexusUp = PlacePageState(place = ref, loading = emptySet(), failed = setOf(PlacePart.Card))
+        assertEquals(
+            "No place card, Also on, or collections: showing tags and posts.",
+            offlineNoteText(pinakesDownNexusUp, savedDate = null),
+        )
+        assertEquals(
+            "Showing live tags and posts, and the saved copy from 25 Nov, 09:12 (no live card, Also on, or collections).",
+            offlineNoteText(pinakesDownNexusUp, savedDate = "25 Nov, 09:12"),
+        )
+        val card =
+            PlaceCardInfo(
+                id = "1",
+                uri = ref.uri,
+                name = "Café",
+                type = null,
+                category = null,
+                address = null,
+                lat = 47.37,
+                lon = 8.54,
+                description = null,
+                image = null,
+                credits = emptyList(),
+                attribution = null,
+                alsoOn = emptyList(),
+                refs = emptyList(),
+                collections = 0,
+                facts = emptyMap(),
+            )
+        assertEquals(
+            "Showing live tags and posts, and the saved card from 25 Nov, 09:12 (no live card, Also on, or collections).",
+            offlineNoteText(pinakesDownNexusUp.copy(card = card), savedDate = "25 Nov, 09:12"),
+        )
+        val followedBothDown =
+            PlacePageState(
+                place = ref,
+                loading = emptySet(),
+                failed = setOf(PlacePart.Card, PlacePart.Social, PlacePart.Posts),
+                followedFallback = true,
+            )
+        assertEquals(
+            "Showing tags and posts from people you follow (no place card, Also on, or collections).",
+            offlineNoteText(followedBothDown, savedDate = null),
+        )
+        assertEquals(
+            "Showing tags and posts from people you follow (Pubky index unreachable).",
+            offlineNoteText(followedBothDown.copy(failed = setOf(PlacePart.Social, PlacePart.Posts)), savedDate = null),
+        )
+        assertEquals(
+            "Showing the place card only (tags and posts could not load).",
+            offlineNoteText(
+                PlacePageState(place = ref, loading = emptySet(), failed = setOf(PlacePart.Social, PlacePart.Posts)),
+                savedDate = null,
+            ),
+        )
+    }
 }

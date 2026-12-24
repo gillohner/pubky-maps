@@ -10,6 +10,7 @@ mod auth;
 mod config;
 mod core;
 mod error;
+mod follows;
 mod links;
 mod maps;
 mod objects;
@@ -27,6 +28,9 @@ pub use crate::core::{
     PhotoPosts, PubkyMapsCore, SavedPlace, SavedPlacePage, SessionInfo, SignedIn,
 };
 pub use crate::error::CoreError;
+pub use crate::follows::{
+    MAX_PUBLIC_POSTS, MAX_PUBLIC_TAGS, PublicPlacePost, PublicPlaceScan, PublicPlaceTag,
+};
 pub use crate::links::{
     LinkPlace, LinkedPlace, MapApp, MapLink, MapPoint, MapProvider, OsmElementRef, TravelMode,
     build_directions_link, build_place_link, find_map_link, map_link_place_uri, parse_map_link,

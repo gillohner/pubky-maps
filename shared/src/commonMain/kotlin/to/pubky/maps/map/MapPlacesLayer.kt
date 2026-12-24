@@ -15,6 +15,7 @@ import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.links.OsmId
 import to.pubky.maps.links.OsmType
 import to.pubky.maps.offline.KeptPubkyPlaces
+import to.pubky.maps.place.FollowedPlaceSource
 import to.pubky.maps.place.GeoBox
 import to.pubky.maps.place.MapPlace
 import to.pubky.maps.place.PlaceData
@@ -33,6 +34,13 @@ import kotlin.time.Duration
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Instant
 
+/** Which fallback source supplied the map's Pubky places while Pinakes could not be reached. */
+enum class MapPlacesFallback {
+    Followed,
+    OfflineAreas,
+    FollowedAndOffline,
+}
+
 /** The places Pinakes holds in the area last asked for. */
 data class MapPlacesState(
     val places: List<MapPlace> = emptyList(),
@@ -42,6 +50,8 @@ data class MapPlacesState(
     val truncated: Boolean = false,
     /** The map is zoomed out too far to show them. */
     val hidden: Boolean = true,
+    /** Non-null when Pinakes failed and a fallback source answered for the view. */
+    val fallback: MapPlacesFallback? = null,
 )
 
 /**
@@ -65,6 +75,9 @@ class MapPlacesLayer(
     /** The Pubky places of the offline areas, read on [io]. */
     private val offline: KeptPubkyPlaces? = null,
     private val io: CoroutineDispatcher = Dispatchers.IO,
+    /** Direct homeserver reader for places of people the user follows when Pinakes fails. */
+    private val followed: FollowedPlaceSource? = null,
+    private val viewer: () -> String? = { null },
 ) {
     private val _state = MutableStateFlow(MapPlacesState())
     val state: StateFlow<MapPlacesState> = _state.asStateFlow()
@@ -144,8 +157,23 @@ class MapPlacesLayer(
                     // Asked again on the next stop of the camera.
                     asked = null
                     health?.failed(ServicePart.Pinakes)
-                    val kept = keptIn(area) ?: return@launch
-                    _state.value = MapPlacesState(kept, area, kept.size >= MAX_PLACES, hidden = _state.value.hidden)
+                    val kept = keptIn(area)
+                    val followedPlaces =
+                        viewer()?.let { v -> (followed?.placesIn(area, v) as? SourceAnswer.Answered)?.value }.orEmpty()
+                    if (kept == null && followedPlaces.isEmpty()) {
+                        _state.value = _state.value.copy(fallback = null)
+                        return@launch
+                    }
+                    val merged = (kept.orEmpty() + followedPlaces).distinctBy { it.uri }
+                    val fallback =
+                        when {
+                            followedPlaces.isNotEmpty() && !kept.isNullOrEmpty() -> MapPlacesFallback.FollowedAndOffline
+                            followedPlaces.isNotEmpty() -> MapPlacesFallback.Followed
+                            !kept.isNullOrEmpty() -> MapPlacesFallback.OfflineAreas
+                            else -> null
+                        }
+                    _state.value =
+                        MapPlacesState(merged, area, merged.size >= MAX_PLACES, hidden = _state.value.hidden, fallback = fallback)
                     return@launch
                 }
                 health?.recovered(ServicePart.Pinakes)
