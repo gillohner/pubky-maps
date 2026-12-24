@@ -332,7 +332,9 @@ fails at its start, while it makes the pack, before the app is installed: run th
 Runs in the `region-pack` job after the region pack, on the same emulator:
 
 1. `scripts/ci/regions_fixture.py` downloads Liechtenstein's OpenMapTiles pack and its search file,
-   the world map and the boundaries from the region packs' releases (each pinned by SHA-256), lists
+   the world map and the boundaries from the region packs' releases (each pinned by SHA-256, with
+   up to 3 retries into a temporary file on connection failures, 429 and 5xx; checked by
+   `scripts/ci/regions-fixture-check.py` in the build job), lists
    them with Switzerland (whose file is not there) in a list signed with an Ed25519 key made for the
    run (OpenSSL), and serves the folder on the runner through `adb reverse`. The debug build trusts
    the run's key from `files/region-probe/regions-key.pub` (`RegionsTestKey.kt`; release builds

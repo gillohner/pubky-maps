@@ -18,10 +18,15 @@ Usage: regions_fixture.py <folder> <port>
 
 import base64
 import hashlib
+import http.client
 import json
+import os
 import shutil
 import subprocess
 import sys
+import tempfile
+import time
+import urllib.error
 import urllib.request
 from pathlib import Path
 
@@ -58,6 +63,11 @@ SWITZERLAND_SEARCH = (
 )
 
 
+TIMEOUT = 30
+RETRIES = 3
+PAUSE_SECONDS = 5
+
+
 def digest(path: Path) -> str:
     sha = hashlib.sha256()
     with path.open("rb") as file:
@@ -66,13 +76,53 @@ def digest(path: Path) -> str:
     return sha.hexdigest()
 
 
-def fetch(url: str, size: int, sha256: str, target: Path) -> None:
-    if not (target.exists() and digest(target) == sha256):
-        request = urllib.request.Request(url, headers={"User-Agent": "PubkyMaps-ci"})
-        with urllib.request.urlopen(request, timeout=300) as answer, target.open("wb") as out:
-            shutil.copyfileobj(answer, out)
-    if target.stat().st_size != size or digest(target) != sha256:
-        sys.exit(f"regions_fixture: {url} is not the pinned file")
+def fetch(
+    url: str,
+    size: int,
+    sha256: str,
+    target: Path,
+    *,
+    timeout: float = TIMEOUT,
+    pause: float = PAUSE_SECONDS,
+    retries: int = RETRIES,
+) -> None:
+    """Downloads `url` to `target` via a temporary file, retrying connection failures, 429 and 5xx."""
+    if target.exists() and target.stat().st_size == size and digest(target) == sha256:
+        return
+    target.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp_name = tempfile.mkstemp(prefix=f".{target.name}.", dir=target.parent)
+    os.close(fd)
+    tmp = Path(tmp_name)
+    try:
+        for attempt in range(retries + 1):
+            try:
+                request = urllib.request.Request(url, headers={"User-Agent": "PubkyMaps-ci"})
+                with urllib.request.urlopen(request, timeout=timeout) as answer, tmp.open("wb") as out:
+                    shutil.copyfileobj(answer, out)
+                    if not getattr(answer, "chunked", False) and answer.length:
+                        raise http.client.IncompleteRead(b"", answer.length)
+                break
+            except urllib.error.HTTPError as error:
+                code = error.code
+                error.close()
+                if (code != 429 and code < 500) or attempt == retries:
+                    sys.exit(f"regions_fixture: could not download {url}: {error}")
+                why = str(error)
+            except (OSError, http.client.HTTPException) as error:
+                if attempt == retries:
+                    sys.exit(f"regions_fixture: could not download {url}: {error}")
+                why = str(error)
+            wait = pause * (attempt + 1)
+            print(
+                f"regions_fixture: {url} failed ({why}; try {attempt + 1} of {retries + 1}); retrying in {wait} s",
+                file=sys.stderr,
+            )
+            time.sleep(wait)
+        if tmp.stat().st_size != size or digest(tmp) != sha256:
+            sys.exit(f"regions_fixture: {url} is not the pinned file")
+        tmp.replace(target)
+    finally:
+        tmp.unlink(missing_ok=True)
 
 
 def openssl(*args: str) -> bytes:

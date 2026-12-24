@@ -143,6 +143,7 @@ jobs:
           python3 -I scripts/ci/tile-failures-check.py
           python3 -I scripts/ci/png-spots-check.py
           python3 -I scripts/ci/region-pack-check.py
+          python3 -I scripts/ci/regions-fixture-check.py
           python3 -I scripts/regions/regions_style.py --check androidApp/src/main/assets/regions
           python3 -I scripts/ci/screenshot-references-check.py
           python3 -I scripts/ci/synonym-blocked-check.py
