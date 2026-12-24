@@ -83,8 +83,11 @@ a collection. They come from Pinakes, from zoom 12, clustered.
 - The layer asks Pinakes for the referenced places of the view grown by half and widened to a
   1/16° grid, at most 1,000 places (two pages of 500; fewer from a Pinakes with smaller pages, see
   [Settings](settings-and-servers.md)). MapLibre clusters them.
-- When no Pinakes server answers, the map's notice says "Can't reach Pubky places". Places of
-  [downloaded areas](offline.md#pubky-places-of-an-area) still show.
+- When no Pinakes server answers, the map's notice says "Can't reach Pubky places". When signed in,
+  the layer asks the homeservers of people you follow directly (bounded, for `geo:` pins and places
+  whose coordinates are in the place cache), and also shows places of
+  [downloaded areas](offline.md#pubky-places-of-an-area); the missing-services list says which
+  fallback is shown and what is missing.
 
 ### Highlighted places
 

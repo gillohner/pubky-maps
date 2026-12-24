@@ -76,6 +76,11 @@ data class PlacePageState(
     val wikivoyage: WikipediaSummary? = null,
     /** When [wikivoyage] was fetched (epoch ms), when it came from the cache; null when fetched now or absent. */
     val wikivoyageAt: Long? = null,
+    /**
+     * Nexus could not be reached, so tags and posts shown here include those read directly from
+     * the homeservers of people the signed-in user follows.
+     */
+    val followedFallback: Boolean = false,
 ) {
     /** Some part could not be loaded: the page shows saved data, or less. */
     val offline: Boolean get() = failed.isNotEmpty()
@@ -149,6 +154,11 @@ class PlacePageController(
     private val wikivoyage: WikipediaSource? = null,
     /** The phone's ISO 639-1 language code, for choosing the Wikipedia and Wikivoyage language. */
     private val language: () -> String = { "en" },
+    /**
+     * Direct reader for the homeservers of people the signed-in user follows, used when Nexus
+     * cannot be reached.
+     */
+    private val followed: FollowedPlaceSource? = null,
 ) {
     private val _state = MutableStateFlow<PlacePageState?>(null)
 
@@ -161,6 +171,9 @@ class PlacePageController(
 
     /** Per Nexus resource and stream (replies vs embeds): how many items it has and how many were loaded. */
     private val postPages = mutableMapOf<PostStream, PageProgress>()
+
+    /** Pre-fallback Tags, Posts, and date so followed-homeserver results never write into the cache as Nexus data. */
+    private var beforeFollowed: SocialBeforeFollowed? = null
 
     private data class PostStream(
         val resourceId: String,
@@ -175,6 +188,12 @@ class PlacePageController(
     private data class PostPagesResult(
         val posts: List<PlacePost>,
         val failed: Boolean,
+    )
+
+    private data class SocialBeforeFollowed(
+        val social: PlaceSocial?,
+        val socialAt: Long?,
+        val posts: List<PlacePost>,
     )
 
     /**
@@ -198,6 +217,7 @@ class PlacePageController(
         localityJob?.cancel()
         localityJob = null
         postPages.clear()
+        beforeFollowed = null
         _state.value = PlacePageState(place, viewer = viewer())
         job = scope.launch { load(place) }
     }
@@ -209,6 +229,7 @@ class PlacePageController(
         localityJob?.cancel()
         job = null
         localityJob = null
+        beforeFollowed = null
         _state.value = null
     }
 
@@ -466,14 +487,38 @@ class PlacePageController(
                 }
 
                 SourceAnswer.Unreachable -> {
-                    val keptSocial = kept?.let { withContext(io) { runCatching { it.socialOf(placeLinks(place, card)) }.getOrNull() } }
+                    val links = placeLinks(place, card)
+                    val keptSocial = kept?.let { withContext(io) { runCatching { it.socialOf(links) }.getOrNull() } }
+                    val waitFollowed = viewer != null && followed != null
                     update(place) {
                         val newer = keptSocial?.takeIf { k -> it.social == null || (it.socialAt ?: 0) < k.fetchedAt }
                         it.copy(
                             social = newer?.social?.forViewer(viewer) ?: it.social,
                             socialAt = newer?.fetchedAt ?: it.socialAt,
-                            loading = it.loading - PlacePart.Social - PlacePart.Posts,
+                            loading =
+                                if (waitFollowed) {
+                                    it.loading
+                                } else {
+                                    it.loading - PlacePart.Social - PlacePart.Posts
+                                },
                             failed = it.failed + PlacePart.Social + PlacePart.Posts,
+                        )
+                    }
+                    if (!waitFollowed) return
+                    val followedSocial = (followed.socialOf(links, viewer) as? SourceAnswer.Answered)?.value
+                    val hasFollowed =
+                        followedSocial != null && (followedSocial.social.tags.isNotEmpty() || followedSocial.posts.isNotEmpty())
+                    update(place) {
+                        if (hasFollowed) {
+                            beforeFollowed = SocialBeforeFollowed(it.social, it.socialAt, it.posts)
+                        }
+                        it.copy(
+                            social = mergeFollowedSocial(it.social, followedSocial?.social),
+                            people = if (followedSocial == null) it.people else mergePeople(it.people, followedSocial.people),
+                            posts = mergeFollowedPosts(it.posts, followedSocial?.posts.orEmpty()),
+                            socialAt = if (hasFollowed && keptSocial == null && it.socialAt == null) null else it.socialAt,
+                            followedFallback = hasFollowed,
+                            loading = it.loading - PlacePart.Social - PlacePart.Posts,
                         )
                     }
                     return
@@ -560,7 +605,7 @@ class PlacePageController(
         val wanted = ids.distinct().filter { it !in known }
         if (wanted.isEmpty()) return
         val answer = data.people(wanted, viewer) as? SourceAnswer.Answered ?: return
-        update(place) { it.copy(people = it.people + answer.value.associateBy { p -> p.id }) }
+        update(place) { it.copy(people = mergePeople(it.people, answer.value.associateBy { p -> p.id })) }
     }
 
     private suspend fun save(place: PlaceRef) {
@@ -573,19 +618,38 @@ class PlacePageController(
             return
         }
         val now = clock.now().toEpochMilliseconds()
+        val savedBefore = beforeFollowed?.takeIf { page.followedFallback }
+        val socialToSave = if (savedBefore != null) savedBefore.social else page.social
+        val socialAtToSave = if (savedBefore != null) savedBefore.socialAt else page.social?.let { page.socialAt ?: now }
+        val postsToSave = if (savedBefore != null) savedBefore.posts else page.posts.take(POSTS_PAGE)
+        val peopleToSave =
+            if (savedBefore != null) {
+                val keptIds =
+                    buildSet {
+                        socialToSave?.tags?.forEach { addAll(it.taggers) }
+                        postsToSave.forEach { add(it.author) }
+                        page.viewer?.let(::add)
+                    }
+                page.people
+                    .filterKeys { it in keptIds }
+                    .values
+                    .toList()
+            } else {
+                page.people.values.toList()
+            }
         val snapshot =
             PlaceSnapshot(
                 uri = place.uri,
                 card = page.card,
-                social = page.social,
-                people = page.people.values.toList(),
-                posts = page.posts.take(POSTS_PAGE),
+                social = socialToSave,
+                people = peopleToSave,
+                posts = postsToSave,
                 photos = page.photos,
                 // The cache keeps the newest; the parts shown from a saved or kept copy keep their dates, for
                 // the offline note, and the tags' also to be compared with kept ones.
                 savedAt = now,
                 contentAt = page.savedAt?.takeIf { page.failed.any { it != PlacePart.Social } } ?: now,
-                socialAt = page.social?.let { page.socialAt ?: now },
+                socialAt = socialAtToSave,
                 viewer = page.viewer,
                 wikipedia = page.wikipedia,
                 wikipediaAt = page.wikipedia?.let { page.wikipediaAt ?: now },
@@ -634,3 +698,59 @@ class PlacePageController(
         }
     }
 }
+
+private fun mergeFollowedSocial(
+    base: PlaceSocial?,
+    followed: PlaceSocial?,
+): PlaceSocial? {
+    if (followed == null || followed.tags.isEmpty()) return base
+    if (base == null) return followed
+    val byLabel = base.tags.associateBy { it.label }.toMutableMap()
+    for (tag in followed.tags) {
+        val existing = byLabel[tag.label]
+        byLabel[tag.label] =
+            if (existing == null) {
+                tag
+            } else {
+                val taggers = (existing.taggers + tag.taggers).distinct()
+                existing.copy(
+                    count = maxOf(existing.count, taggers.size),
+                    taggers = taggers,
+                    mine = existing.mine || tag.mine,
+                )
+            }
+    }
+    return base.copy(tags = byLabel.values.toList())
+}
+
+private fun mergePeople(
+    existing: Map<String, PlacePerson>,
+    incoming: Map<String, PlacePerson>,
+): Map<String, PlacePerson> {
+    if (incoming.isEmpty()) return existing
+    val merged = existing.toMutableMap()
+    for ((id, person) in incoming) {
+        val prev = merged[id]
+        merged[id] =
+            if (prev == null) {
+                person
+            } else {
+                prev.copy(
+                    name = person.name ?: prev.name,
+                    avatarUrl = person.avatarUrl ?: prev.avatarUrl,
+                    followed = prev.followed || person.followed,
+                )
+            }
+    }
+    return merged
+}
+
+private fun mergeFollowedPosts(
+    base: List<PlacePost>,
+    followed: List<PlacePost>,
+): List<PlacePost> =
+    if (followed.isEmpty()) {
+        base
+    } else {
+        (followed + base).distinctBy { it.uri }.sortedByDescending { it.indexedAt }
+    }

@@ -356,13 +356,96 @@ private fun OfflineNote(
 ) {
     if (!page.offline) return
     val saved = page.shownAt?.let { Instant.fromEpochMilliseconds(it).toLocalDateTime(context.timeZone) }
-    val text =
-        when {
-            saved != null -> "Offline: showing the copy from ${savedText(saved)}."
-            PlacePart.Card in page.failed && PlacePart.Social in page.failed -> "Offline: Pubky details could not load."
-            else -> "Some Pubky details could not load."
-        }
+    val text = offlineNoteText(page, saved?.let(::savedText))
     NoteWithIcon(AppIcons.CloudOff, text)
+}
+
+/**
+ * Plain-English summary of what is missing and which fallback answered for [page], shown under the
+ * place intro whenever any part failed.
+ */
+internal fun offlineNoteText(
+    page: PlacePageState,
+    savedDate: String?,
+): String {
+    val shown = shownPubkyLabel(page)
+    val hasSavedDetails = page.card != null || page.keptDetails != null || page.wikipedia != null || page.wikivoyage != null
+    return when {
+        page.followedFallback && shown != null && PlacePart.Card in page.failed -> {
+            if (savedDate != null) {
+                if (hasSavedDetails) "Place details are from $savedDate." else "Some of this is from $savedDate."
+            } else {
+                "Showing $shown from people you follow (no place card)."
+            }
+        }
+
+        page.followedFallback && shown != null -> {
+            if (savedDate != null) {
+                "Some of this is from $savedDate."
+            } else {
+                "Showing $shown from people you follow. Those of others could not load."
+            }
+        }
+
+        PlacePart.Card in page.failed && PlacePart.Social in page.loading -> {
+            if (savedDate != null) {
+                "Offline: showing the copy from $savedDate."
+            } else {
+                "Loading tags and posts (no place card)."
+            }
+        }
+
+        PlacePart.Social in page.loading && PlacePart.Social in page.failed -> {
+            if (savedDate != null) {
+                "Offline: showing the copy from $savedDate."
+            } else {
+                "Checking people you follow for tags and posts."
+            }
+        }
+
+        PlacePart.Card in page.failed && PlacePart.Social !in page.failed -> {
+            when {
+                shown == null && savedDate != null -> "Offline: showing the copy from $savedDate."
+                shown == null -> "Place card could not load."
+                savedDate != null -> "Place details are from $savedDate."
+                else -> "Showing $shown (no place card)."
+            }
+        }
+
+        savedDate != null -> {
+            "Offline: showing the copy from $savedDate."
+        }
+
+        PlacePart.Card in page.failed && PlacePart.Social in page.failed -> {
+            "Offline: Pubky details could not load."
+        }
+
+        PlacePart.Social in page.failed -> {
+            if (page.card != null) {
+                "Showing the place card only (tags and posts could not load)."
+            } else {
+                "Tags and posts could not load."
+            }
+        }
+
+        else -> {
+            "Some Pubky details could not load."
+        }
+    }
+}
+
+private fun shownPubkyLabel(page: PlacePageState): String? {
+    val hasTags = page.tags.isNotEmpty()
+    val hasPosts = page.posts.isNotEmpty()
+    val hasPhotos = page.photos.isNotEmpty()
+    return when {
+        hasTags && hasPosts -> "tags and posts"
+        hasTags && hasPhotos -> "tags and photos"
+        hasTags -> "tags"
+        hasPosts -> "posts"
+        hasPhotos -> "photos"
+        else -> null
+    }
 }
 
 /** Draws a remote image (see [LocalRemoteImage]). */
@@ -1919,11 +2002,17 @@ private fun NothingOnPubky() {
  */
 @Composable
 private fun DataCredits(page: PlacePageState) {
+    val pubkyCredit =
+        when {
+            page.tags.isEmpty() && page.posts.isEmpty() && page.photos.isEmpty() -> null
+            page.followedFallback -> "Tags and posts: Pubky (people you follow)"
+            else -> "Tags and posts: Pubky (Nexus)"
+        }
     val lines =
         listOfNotNull(
             page.card?.let { "Place card: Pinakes" },
             page.card?.attribution ?: page.osm?.let { "© OpenStreetMap contributors (ODbL)" },
-            "Tags and posts: Pubky (Nexus)".takeIf { page.tags.isNotEmpty() || page.posts.isNotEmpty() || page.photos.isNotEmpty() },
+            pubkyCredit,
         )
     if (lines.isEmpty()) return
     Column(

@@ -527,4 +527,148 @@ class PlaceTextsTest {
             ).map { it.site },
         )
     }
+
+    @Test
+    fun offlineNoteExplainsWhatIsMissingAndWhichFallbackAnswered() {
+        val ref = PlaceRef("https://www.openstreetmap.org/node/42", "Café", GeoPoint(47.37, 8.54), OsmId(OsmType.Node, 42), PlaceSource.Map)
+        val tag = PlaceTag("cozy", 2, listOf("alice"), mine = false)
+        val post = PlacePost("pubky://alice/pub/social/v1/posts/p1", "alice", "note", "Great coffee", 1_000, emptyList())
+        val photo = PlacePhoto("alice", "https://example.com/photo.jpg", "https://example.com/thumb.jpg")
+        val pinakesDownSocialLoading =
+            PlacePageState(place = ref, loading = setOf(PlacePart.Social, PlacePart.Posts), failed = setOf(PlacePart.Card))
+        assertEquals(
+            "Loading tags and posts (no place card).",
+            offlineNoteText(pinakesDownSocialLoading, savedDate = null),
+        )
+        assertEquals(
+            "Offline: showing the copy from 25 Nov, 09:12.",
+            offlineNoteText(pinakesDownSocialLoading, savedDate = "25 Nov, 09:12"),
+        )
+        assertEquals(
+            "Checking people you follow for tags and posts.",
+            offlineNoteText(
+                PlacePageState(
+                    place = ref,
+                    loading = setOf(PlacePart.Social, PlacePart.Posts),
+                    failed = setOf(PlacePart.Social, PlacePart.Posts),
+                ),
+                savedDate = null,
+            ),
+        )
+        val pinakesDownNexusEmpty =
+            PlacePageState(
+                place = ref,
+                social = PlaceSocial(emptyList(), emptyList(), 0, 0),
+                loading = emptySet(),
+                failed = setOf(PlacePart.Card),
+            )
+        assertEquals(
+            "Place card could not load.",
+            offlineNoteText(pinakesDownNexusEmpty, savedDate = null),
+        )
+        assertEquals(
+            "Offline: showing the copy from 25 Nov, 09:12.",
+            offlineNoteText(pinakesDownNexusEmpty, savedDate = "25 Nov, 09:12"),
+        )
+        val pinakesDownNexusTagsOnly =
+            pinakesDownNexusEmpty.copy(social = PlaceSocial(listOf(tag), emptyList(), 0, 0))
+        assertEquals(
+            "Showing tags (no place card).",
+            offlineNoteText(pinakesDownNexusTagsOnly, savedDate = null),
+        )
+        assertEquals(
+            "Place details are from 25 Nov, 09:12.",
+            offlineNoteText(pinakesDownNexusTagsOnly, savedDate = "25 Nov, 09:12"),
+        )
+        val pinakesDownNexusPostsOnly =
+            pinakesDownNexusEmpty.copy(posts = listOf(post))
+        assertEquals(
+            "Showing posts (no place card).",
+            offlineNoteText(pinakesDownNexusPostsOnly, savedDate = null),
+        )
+        val pinakesDownNexusUp =
+            pinakesDownNexusTagsOnly.copy(posts = listOf(post), photos = listOf(photo))
+        assertEquals(
+            "Showing tags and posts (no place card).",
+            offlineNoteText(pinakesDownNexusUp, savedDate = null),
+        )
+        assertEquals(
+            "Place details are from 25 Nov, 09:12.",
+            offlineNoteText(pinakesDownNexusUp, savedDate = "25 Nov, 09:12"),
+        )
+        val card =
+            PlaceCardInfo(
+                id = "1",
+                uri = ref.uri,
+                name = "Café",
+                type = null,
+                category = null,
+                address = null,
+                lat = 47.37,
+                lon = 8.54,
+                description = null,
+                image = null,
+                credits = emptyList(),
+                attribution = null,
+                alsoOn = emptyList(),
+                refs = emptyList(),
+                collections = 0,
+                facts = emptyMap(),
+            )
+        assertEquals(
+            "Place details are from 25 Nov, 09:12.",
+            offlineNoteText(pinakesDownNexusUp.copy(card = card), savedDate = "25 Nov, 09:12"),
+        )
+        val followedBothDown =
+            PlacePageState(
+                place = ref,
+                social = PlaceSocial(listOf(tag), emptyList(), 1, 0),
+                posts = listOf(post),
+                loading = emptySet(),
+                failed = setOf(PlacePart.Card, PlacePart.Social, PlacePart.Posts),
+                followedFallback = true,
+            )
+        assertEquals(
+            "Showing tags and posts from people you follow (no place card).",
+            offlineNoteText(followedBothDown, savedDate = null),
+        )
+        assertEquals(
+            "Showing tags from people you follow (no place card).",
+            offlineNoteText(followedBothDown.copy(posts = emptyList()), savedDate = null),
+        )
+        assertEquals(
+            "Showing posts from people you follow (no place card).",
+            offlineNoteText(followedBothDown.copy(social = null), savedDate = null),
+        )
+        assertEquals(
+            "Place details are from 25 Nov, 09:12.",
+            offlineNoteText(followedBothDown.copy(card = card), savedDate = "25 Nov, 09:12"),
+        )
+        assertEquals(
+            "Some of this is from 25 Nov, 09:12.",
+            offlineNoteText(followedBothDown, savedDate = "25 Nov, 09:12"),
+        )
+        assertEquals(
+            "Showing tags and posts from people you follow. Those of others could not load.",
+            offlineNoteText(followedBothDown.copy(failed = setOf(PlacePart.Social, PlacePart.Posts)), savedDate = null),
+        )
+        assertEquals(
+            "Some of this is from 25 Nov, 09:12.",
+            offlineNoteText(followedBothDown.copy(failed = setOf(PlacePart.Social, PlacePart.Posts)), savedDate = "25 Nov, 09:12"),
+        )
+        assertEquals(
+            "Showing the place card only (tags and posts could not load).",
+            offlineNoteText(
+                PlacePageState(place = ref, card = card, loading = emptySet(), failed = setOf(PlacePart.Social, PlacePart.Posts)),
+                savedDate = null,
+            ),
+        )
+        assertEquals(
+            "Tags and posts could not load.",
+            offlineNoteText(
+                PlacePageState(place = ref, loading = emptySet(), failed = setOf(PlacePart.Social, PlacePart.Posts)),
+                savedDate = null,
+            ),
+        )
+    }
 }

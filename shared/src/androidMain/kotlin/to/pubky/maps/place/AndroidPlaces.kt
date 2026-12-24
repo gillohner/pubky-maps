@@ -83,6 +83,8 @@ fun androidPlaceServices(
     bitcoinOffline: KeptBitcoinOsmPlaces? = null,
     /** Kept vegan places of the downloaded regions and custom areas, drawn without a connection. */
     veganOffline: KeptVeganPlaces? = null,
+    /** Rust core for direct followed-homeserver fallback when Pinakes and Nexus are unreachable. */
+    core: (suspend () -> to.pubky.maps.core.PubkyMapsCore)? = typed?.core,
 ): PlaceServices {
     fun servers(service: Service): List<String> = (settings.settings.value ?: AppSettings()).servers[service].map { it.url }
     val client = searchHttpClient(appVersion)
@@ -95,8 +97,24 @@ fun androidPlaceServices(
             pinakesResolves = pinakesResolves,
         )
     val driver = AndroidSqliteDriver(PlaceCacheDatabase.Schema, context, File(context.noBackupFilesDir, "place-cache.db").path)
+    val placeCache = SqlPlaceCache(driver)
     // State lives on the main thread; requests run on Ktor's own threads, the cache on IO.
     val main = CoroutineScope(scope.coroutineContext + Dispatchers.Main.immediate)
+    val followed =
+        core?.let { coreProvider ->
+            FollowedPlaceIndex(
+                reader = { UniffiFollowedPlaceReader(coreProvider) },
+                scope = main,
+                io = Dispatchers.IO,
+                knownPoint = { uri ->
+                    runCatching {
+                        val snap = placeCache.read(uri) ?: return@runCatching null
+                        val point = snap.card?.point ?: return@runCatching null
+                        KnownPlacePoint(point = point, name = snap.card.name, type = snap.card.type, category = snap.card.category)
+                    }.getOrNull()
+                },
+            )
+        }
     val wheelchair = WheelchairLayer(OverpassWheelchair(client), main, health, offline = wheelchairOffline)
     val vegan = VeganLayer(OverpassVegan(client), main, health, offline = veganOffline)
     val foraging = ForagingLayer(HttpOpenMeteo(client), main, health, regionSource = HttpForagingRegionSource(client))
@@ -105,7 +123,7 @@ fun androidPlaceServices(
         pages =
             PlacePageController(
                 data,
-                SqlPlaceCache(driver),
+                placeCache,
                 main,
                 kept = offline,
                 viewer = viewer,
@@ -115,8 +133,9 @@ fun androidPlaceServices(
                 wikipedia = HttpWikipedia(client, { servers(Service.Wikipedia) }),
                 wikivoyage = HttpWikipedia(client, { servers(Service.Wikivoyage) }, site = WikiSite.Wikivoyage),
                 language = { Locale.getDefault().language },
+                followed = followed,
             ),
-        layer = MapPlacesLayer(data, main, health = health, offline = offline),
+        layer = MapPlacesLayer(data, main, health = health, offline = offline, followed = followed, viewer = viewer),
         data = data,
         directions =
             DirectionsController(

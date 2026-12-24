@@ -256,6 +256,8 @@ fun MapScreen(
     onTryAgain: () -> Unit = {},
     /** The parts Try again asked that have not answered yet ([to.pubky.maps.status.ServiceHealth.retrying]). */
     retrying: Set<ServicePart> = emptySet(),
+    /** Which fallback source supplies the map's Pubky places while [ServicePart.Pinakes] is missing. */
+    pinakesFallback: MapPlacesFallback? = null,
     /** Selected foraging grid cell forecast, opened when tapping a foraging badge on the map. */
     foragingCell: to.pubky.maps.place.ForagingForecast? = null,
     foragingForest: to.pubky.maps.place.ForagingForest? = null,
@@ -884,6 +886,7 @@ fun MapScreen(
             retrying = retrying,
             onTryAgain = onTryAgain,
             onClose = { missingOpen = false },
+            pinakesFallback = pinakesFallback,
             snackbars = { if (!ownHost) PanelSnackbars(snackbarHostState) },
         )
         if (mapDataOpen) SystemBack { mapDataOpen = false }
