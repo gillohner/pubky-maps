@@ -54,7 +54,7 @@ internal val Service.description: String
             }
 
             Service.Photon -> {
-                "Photon servers: addresses and places as you type."
+                "Photon servers: addresses and places as you type, and the region of a tapped foraging cell."
             }
 
             Service.Pinakes -> {

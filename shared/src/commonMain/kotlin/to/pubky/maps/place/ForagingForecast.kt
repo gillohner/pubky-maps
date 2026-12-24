@@ -8,6 +8,7 @@ import io.ktor.http.HttpHeaders
 import io.ktor.http.isSuccess
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -397,9 +398,15 @@ class ForagingLayer(
     private val maxCells: Int = MAX_CELLS,
     private val minZoom: Double = MIN_ZOOM,
     private val maxViewCells: Int = MAX_VIEW_CELLS,
+    private val regionSource: ForagingRegionSource? = null,
 ) {
     private val mutableState = MutableStateFlow(ForagingLayerState())
     val state: StateFlow<ForagingLayerState> = mutableState.asStateFlow()
+
+    private val mutableRegions = MutableStateFlow<Map<ForagingCell, CellRegionLookup>>(emptyMap())
+
+    /** Cached reverse-geocoded region per tapped cell, for showing local picking rules. */
+    val regions: StateFlow<Map<ForagingCell, CellRegionLookup>> = mutableRegions.asStateFlow()
 
     private class Kept(
         val weather: ForagingWeather,
@@ -410,10 +417,12 @@ class ForagingLayer(
     private val failedAt = HashMap<ForagingCell, Instant>()
     private var inView: List<ForagingCell> = emptyList()
     private var servers: List<String> = emptyList()
+    private var regionServers: List<String> = emptyList()
     private var online = true
     private var shown = false
     private var reportedOutage = false
     private var job: Job? = null
+    private val regionJobs = HashMap<ForagingCell, Job>()
 
     init {
         health?.whenTriedAgain(ServicePart.Foraging) { tryAgain() }
@@ -451,6 +460,9 @@ class ForagingLayer(
         if (!online || zoom < minZoom) {
             job?.cancel()
             job = null
+            regionJobs.values.forEach { it.cancel() }
+            regionJobs.clear()
+            mutableRegions.value = mutableRegions.value.filterValues { it !is CellRegionLookup.Loading }
             inView = emptyList()
             if (!online) failedAt.clear()
             mutableState.value = ForagingLayerState(zoomedOut = true)
@@ -462,11 +474,67 @@ class ForagingLayer(
         askMissing()
     }
 
+    /**
+     * Looks up the country and state/canton for [cell]'s 0.1° centre via [regionSource] (Photon
+     * `/reverse`) so the forecast sheet can show local picking rules. Cached per [cell] for the
+     * session; a server list change clears cached regions.
+     */
+    fun lookupRegion(
+        cell: ForagingCell,
+        photonServers: List<String>,
+    ) {
+        val source = regionSource ?: return
+        if (!online || photonServers.isEmpty()) return
+        if (regionServers != photonServers) {
+            regionServers = photonServers
+            regionJobs.values.forEach { it.cancel() }
+            regionJobs.clear()
+            mutableRegions.value = emptyMap()
+        }
+        val current = mutableRegions.value[cell]
+        if (current is CellRegionLookup.Ready || current is CellRegionLookup.Loading) return
+        mutableRegions.value += (cell to CellRegionLookup.Loading)
+        val launched =
+            scope.launch(start = CoroutineStart.LAZY) {
+                val thisJob = coroutineContext[Job]
+                try {
+                    val answer =
+                        try {
+                            source.regionOf(photonServers, cell)
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (_: Exception) {
+                            SourceAnswer.Unreachable
+                        }
+                    if (!online) {
+                        mutableRegions.value -= cell
+                        return@launch
+                    }
+                    val next =
+                        when (answer) {
+                            is SourceAnswer.Answered -> CellRegionLookup.Ready(answer.value)
+                            SourceAnswer.Unreachable -> CellRegionLookup.Unavailable
+                        }
+                    mutableRegions.value += (cell to next)
+                } finally {
+                    if (regionJobs[cell] === thisJob) regionJobs.remove(cell)
+                    if (mutableRegions.value[cell] is CellRegionLookup.Loading) {
+                        mutableRegions.value -= cell
+                    }
+                }
+            }
+        regionJobs[cell] = launched
+        launched.start()
+    }
+
     /** Stops drawing and asking; keeps cached cells for when the user turns the layer back on. */
     fun hide() {
         shown = false
         job?.cancel()
         job = null
+        regionJobs.values.forEach { it.cancel() }
+        regionJobs.clear()
+        mutableRegions.value = mutableRegions.value.filterValues { it !is CellRegionLookup.Loading }
         inView = emptyList()
         failedAt.clear()
         mutableState.value = ForagingLayerState(zoomedOut = true)

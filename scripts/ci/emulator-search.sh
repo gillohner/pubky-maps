@@ -627,8 +627,18 @@ one = sorted(new, key=lambda s: s[2])[len(new) // 2]
 print(one[0], one[1])" "$out/foraging-before.txt" "$found") || fail "no foraging badge to tap"
 adb shell input tap $badge  # not tap_to: a point of the map, with no label to find it by again
 wait_for "Foraging forecast" 15 > /dev/null || fail "tapping a foraging badge did not open Foraging forecast"
+wait_for "Closed 1st–10th of each month · Max 1 kg/person/day · No picking in nature reserves." 10 > /dev/null || fail "Foraging forecast sheet missing Canton Zürich local rules"
+dump_foraging=$(dump_ui "foraging-sheet") || exit 1
+grep -q 'Canton Zürich, Switzerland' "$dump_foraging" || fail "Foraging forecast sheet missing Canton Zürich header (foraging-sheet.xml)"
 wait_for "Open-Meteo (CC BY 4.0)" 5 > /dev/null || fail "Foraging forecast sheet missing Open-Meteo credit"
 screenshot foraging-sheet
+python3 -I -c "
+import json, sys
+asked = [json.loads(l) for l in open(sys.argv[1]) if l.strip()]
+rev = [l for l in asked if l['path'] == '/reverse']
+assert rev, 'Foraging forecast sheet did not query Photon /reverse for local picking rules'
+assert all(l['ua'].startswith('PubkyMaps/') for l in rev), 'a Photon /reverse request without the app User-Agent'
+" "$log" || fail "the foraging sheet did not query Photon /reverse for local rules"
 check_alive "foraging sheet"
 adb shell input keyevent KEYCODE_BACK
 wait_for "Search" 10 > /dev/null || fail "back from Foraging forecast did not return to the map"

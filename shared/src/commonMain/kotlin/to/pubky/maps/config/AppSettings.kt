@@ -142,9 +142,8 @@ data class AppSettings(
     val storageChoices: Map<DataKind, StorageChoice> = emptyMap(),
     val openInChoices: Map<OpenInApp, Boolean> = emptyMap(),
     /**
-     * Hide features the country the user is in forbids (on by default). No feature has such a rule,
-     * so Settings does not show it; it is kept in the settings file, since a field this version
-     * drops would be erased from the file at its next write.
+     * Enforce verified local picking rules (such as closed days and night bans on the Foraging
+     * layer), on by default; off shows the rules as reminders. Toggled in Settings → Privacy.
      */
     val followLocalRules: Boolean = true,
     /** A route guiding the user says its turns aloud; switched on the guidance bar, kept for the next route. */

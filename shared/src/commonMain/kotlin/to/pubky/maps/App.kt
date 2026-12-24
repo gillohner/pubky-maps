@@ -625,6 +625,7 @@ private fun AppNavigation(
                 onOfflineModeChange = { on -> update { it.copy(offlineMode = on) } },
                 onOpenOfflineMaps = { navController.open(OfflineMapsDestination) },
                 regionsWifiOnly = settings.regionsWifiOnly,
+                followLocalRules = settings.followLocalRules,
             )
         }
         composable<SettingsDestination> {
@@ -677,6 +678,7 @@ private fun AppNavigation(
                 onOpenNotesWaiting = { navController.open(NotesWaitingDestination) },
                 onOpenExperimental = { navController.open(ExperimentalDestination) },
                 onZoomButtonsChange = { on -> update { it.copy(zoomButtons = on) } },
+                onFollowLocalRulesChange = { on -> update { it.copy(followLocalRules = on) } },
                 onUpdateSettings = { transform, afterStored ->
                     val result = CompletableDeferred<Boolean>()
                     appScope.launch {

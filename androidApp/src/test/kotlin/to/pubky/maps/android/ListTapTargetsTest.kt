@@ -84,9 +84,9 @@ class ListTapTargetsTest {
                 )
             }
         // Back; Account; Theme, Zoom buttons, Offline maps, Open in other apps, Map data; What is stored
-        // online, Clear search history; Server lists, Experimental; Check for updates, Check automatically,
-        // Licence, Source code, Open-source licences.
-        assertEquals(16, found)
+        // online, Follow local rules, Clear search history; Server lists, Experimental; Check for updates,
+        // Check automatically, Licence, Source code, Open-source licences.
+        assertEquals(17, found)
     }
 
     private val areas =
