@@ -151,23 +151,23 @@ class MapSnackbarHostTest {
         compose.waitForIdle()
     }
 
-    private fun showSnackbar() {
-        compose.runOnIdle { CoroutineScope(Dispatchers.Main).launch { snackbars.showSnackbar(snackbarText) } }
+    private fun showSnackbar(text: String = snackbarText) {
+        compose.runOnIdle { CoroutineScope(Dispatchers.Main).launch { snackbars.showSnackbar(text) } }
         compose.waitForIdle()
     }
 
-    private fun assertSnackbarCountOnce() {
-        compose.onAllNodesWithText(snackbarText).assertCountEquals(1)
+    private fun assertSnackbarCountOnce(text: String = snackbarText) {
+        compose.onAllNodesWithText(text).assertCountEquals(1)
         compose
             .onAllNodes(
-                SemanticsMatcher.expectValue(SemanticsProperties.Text, listOf(AnnotatedString(snackbarText))),
+                SemanticsMatcher.expectValue(SemanticsProperties.Text, listOf(AnnotatedString(text))),
                 useUnmergedTree = true,
             ).assertCountEquals(1)
     }
 
-    private fun assertSnackbarOnceDisplayed() {
-        assertSnackbarCountOnce()
-        compose.onNodeWithText(snackbarText).assertIsDisplayed()
+    private fun assertSnackbarOnceDisplayed(text: String = snackbarText) {
+        assertSnackbarCountOnce(text)
+        compose.onNodeWithText(text).assertIsDisplayed()
     }
 
     private fun assertSnackbarOnceAbovePane(paneTitle: String) {
@@ -363,6 +363,23 @@ class MapSnackbarHostTest {
     }
 
     @Test
+    @Config(qualifiers = "w600dp-h900dp-notnight-mdpi")
+    fun startSearchAt600dpWithLongMessageKeepsSnackbarAndCreditsInUncoveredMap() {
+        startSearch = StartSearch(MapSearch(SearchState(mode = SearchMode.Editing), emptyList(), null, SearchActions()), "Choose start")
+        val longMessage = "Couldn't reach the route server right now, please check your connection and try again."
+        show()
+        showSnackbar(longMessage)
+        assertSnackbarOnceDisplayed(longMessage)
+        val panelRight = 376.dp // MapControlMargin (16 dp) + 600 dp side panel width (360 dp)
+        val uncoveredLeft = panelRight + 16.dp
+        val snackbar = compose.onNodeWithText(longMessage).getUnclippedBoundsInRoot()
+        assertTrue("snackbar $snackbar should start at or after uncoveredLeft $uncoveredLeft", snackbar.left >= uncoveredLeft)
+        assertTrue("snackbar $snackbar should stay inside trailing margin 584.dp", snackbar.right <= 584.dp)
+        val credits = compose.onNodeWithContentDescription("Map data", substring = true).assertIsDisplayed().getUnclippedBoundsInRoot()
+        assertTrue("credits $credits should start at or after uncoveredLeft $uncoveredLeft", credits.left >= uncoveredLeft)
+    }
+
+    @Test
     fun areaPickerShowsSnackbarOnce() {
         areaPicker = AreaPickerUi(fits = true)
         show()
@@ -371,7 +388,57 @@ class MapSnackbarHostTest {
     }
 
     @Test
+    fun areaPickerWithSearchPageOpenShowsSnackbarOnce() {
+        searchState = SearchState(mode = SearchMode.Editing, query = "Ca")
+        areaPicker = AreaPickerUi(fits = true)
+        show()
+        showSnackbar()
+        assertSnackbarOnceDisplayed()
+    }
+
+    @Test
+    fun areaPickerWithStartSearchOpenShowsSnackbarOnce() {
+        startSearch = StartSearch(MapSearch(SearchState(mode = SearchMode.Editing), emptyList(), null, SearchActions()), "Choose start")
+        areaPicker = AreaPickerUi(fits = true)
+        show()
+        showSnackbar()
+        assertSnackbarOnceDisplayed()
+    }
+
+    @Test
     fun foragingPickerShowsSnackbarOnce() {
+        foragingPicker =
+            ForagingGridPickerUi(
+                cell = ForagingFindCell(4737, 854),
+                region = null,
+                followLocalRules = true,
+                onShareHere = {},
+                onCancel = {},
+            )
+        show()
+        showSnackbar()
+        assertSnackbarOnceDisplayed()
+    }
+
+    @Test
+    fun foragingPickerWithSearchPageOpenShowsSnackbarOnce() {
+        searchState = SearchState(mode = SearchMode.Editing, query = "Ca")
+        foragingPicker =
+            ForagingGridPickerUi(
+                cell = ForagingFindCell(4737, 854),
+                region = null,
+                followLocalRules = true,
+                onShareHere = {},
+                onCancel = {},
+            )
+        show()
+        showSnackbar()
+        assertSnackbarOnceDisplayed()
+    }
+
+    @Test
+    fun foragingPickerWithStartSearchOpenShowsSnackbarOnce() {
+        startSearch = StartSearch(MapSearch(SearchState(mode = SearchMode.Editing), emptyList(), null, SearchActions()), "Choose start")
         foragingPicker =
             ForagingGridPickerUi(
                 cell = ForagingFindCell(4737, 854),

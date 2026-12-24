@@ -442,13 +442,13 @@ fun MapScreen(
                 foragingOpen -> SnackbarOwner.Foraging
                 mapDataOpen -> SnackbarOwner.MapData
                 missingOpen -> SnackbarOwner.MissingServices
-                guidance != null && !pickingMode -> SnackbarOwner.Guidance
+                pickingMode -> SnackbarOwner.Picker
+                guidance != null -> SnackbarOwner.Guidance
                 startSearch != null && !wide -> SnackbarOwner.StartSearch
                 searchPage -> SnackbarOwner.SearchPage
                 composerShown -> SnackbarOwner.Composer
                 layersShown -> SnackbarOwner.Layers
                 offlineShown -> SnackbarOwner.Offline
-                pickingMode -> SnackbarOwner.Picker
                 else -> SnackbarOwner.Map
             }
         // Under an open Map data panel nothing else is in TalkBack's reach, as under a modal sheet.
@@ -735,13 +735,21 @@ fun MapScreen(
                                         modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth(),
                                         horizontalAlignment = Alignment.CenterHorizontally,
                                     ) {
-                                        // Beside a place or search panel, which takes the start side down to them.
+                                        // Beside a place, search or route-end panel, which takes the start side down to them.
+                                        val wideStartSearch = wide && startSearch != null
+                                        val panelStart =
+                                            if (pagePanel || searchPanel || wideStartSearch) {
+                                                panelWidth + MapControlMargin
+                                            } else {
+                                                0.dp
+                                            }
                                         BottomControls(
                                             credits = attribution,
                                             onOpenMapData = openMapData,
                                             buttons = buttons,
                                             snackbarHostState = snackbarHostState,
-                                            creditsStart = if (pagePanel || searchPanel) panelWidth + MapControlMargin else 0.dp,
+                                            creditsStart = panelStart,
+                                            snackbarStart = if (wideStartSearch) panelWidth + MapControlMargin else 0.dp,
                                             // The open modal panel or composer shows them over itself, where they are seen and TalkBack reaches them.
                                             snackbars = snackbarOwner == SnackbarOwner.Map,
                                             imageryNote = imageryNote,
@@ -980,13 +988,13 @@ private enum class SnackbarOwner {
     Foraging,
     MapData,
     MissingServices,
+    Picker,
     Guidance,
     StartSearch,
     SearchPage,
     Composer,
     Layers,
     Offline,
-    Picker,
     Map,
 }
 
@@ -1101,6 +1109,7 @@ private fun BottomControls(
     buttons: MapButtons,
     snackbarHostState: SnackbarHostState,
     creditsStart: Dp = 0.dp,
+    snackbarStart: Dp = 0.dp,
     /** False where the screen shows its snackbars elsewhere (the place sheet and the panels have their own host). */
     snackbars: Boolean = true,
     ride: RideFade? = null,
@@ -1109,10 +1118,15 @@ private fun BottomControls(
     val riding by remember(ride) { derivedStateOf { ride == null || ride.alpha >= 0.5f } }
     Column(Modifier.fillMaxWidth().then(if (riding) Modifier else Modifier.clearAndSetSemantics {})) {
         if (snackbars) {
-            SnackbarHost(
-                hostState = snackbarHostState,
-                modifier = Modifier.align(Alignment.CenterHorizontally).padding(bottom = MapButtonGap),
-            )
+            Box(
+                Modifier
+                    .fillMaxWidth()
+                    .padding(start = snackbarStart)
+                    .padding(bottom = MapButtonGap),
+                contentAlignment = Alignment.Center,
+            ) {
+                SnackbarHost(hostState = snackbarHostState)
+            }
         }
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Bottom) {
             Column(Modifier.weight(1f).padding(start = creditsStart)) {
