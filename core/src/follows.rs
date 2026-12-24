@@ -420,7 +420,8 @@ mod tests {
     use super::*;
     use crate::core::ListEntry;
     use crate::objects::{
-        CollectionItem, build_collection, build_photo_post, build_review, build_tag,
+        CollectionItem, PhotoAttachment, build_collection, build_photo_post, build_review,
+        build_tag,
     };
 
     const AUTHOR: &str = "8pinxxgqs41n4aididenw5apqp1urfmzdztr8jt4abrkdn435ewo";
@@ -549,8 +550,16 @@ mod tests {
         let photo_post = build_photo_post(
             AUTHOR.into(),
             "geo:47.3769,8.5417".into(),
-            format!("pubky://{AUTHOR}/pub/social/v1/files/abc.jpg"),
-            Some("Patio".into()),
+            vec![
+                PhotoAttachment {
+                    file_uri: format!("pubky://{AUTHOR}/pub/social/v1/files/abc.jpg"),
+                    alt: Some("Patio".into()),
+                },
+                PhotoAttachment {
+                    file_uri: format!("pubky://{AUTHOR}/pub/social/v1/files/abc2.jpg"),
+                    alt: None,
+                },
+            ],
             Some("Sunny terrace".into()),
         )
         .unwrap();
@@ -558,8 +567,10 @@ mod tests {
         let captionless_photo = build_photo_post(
             AUTHOR.into(),
             "geo:47.3769,8.5417".into(),
-            format!("pubky://{AUTHOR}/pub/social/v1/files/def.jpg"),
-            Some("Only alt".into()),
+            vec![PhotoAttachment {
+                file_uri: format!("pubky://{AUTHOR}/pub/social/v1/files/def.jpg"),
+                alt: Some("Only alt".into()),
+            }],
             None,
         )
         .unwrap();

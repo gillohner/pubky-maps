@@ -11,6 +11,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -105,6 +106,7 @@ data class FollowedScanLimits(
     val maxTagsPerUser: Int = 100,
     val maxPostsPerUser: Int = 30,
     val parallel: Int = 4,
+    val perUserTimeout: Duration = 4.seconds,
     val budget: Duration = 12.seconds,
     val staleAfter: Duration = 15.minutes,
     val retryCooldown: Duration = 90.seconds,
@@ -361,6 +363,7 @@ class FollowedPlaceIndex(
             var anyReached = false
             var start = 0
             var asked = 0
+            val scanLock = Mutex()
             withTimeoutOrNull(limits.budget) {
                 val list =
                     try {
@@ -382,34 +385,46 @@ class FollowedPlaceIndex(
                 previous?.tagCursors?.let { prev ->
                     prev.filterKeys { it in list }.forEach { (k, v) -> cursors[k] = v }
                 }
-                for (chunk in batch.chunked(limits.parallel)) {
-                    val answers =
-                        coroutineScope {
-                            chunk
-                                .map { user ->
-                                    async {
-                                        user to
-                                            try {
-                                                activeReader.scanUser(
-                                                    user = user,
-                                                    maxTags = limits.maxTagsPerUser,
-                                                    tagsCursor = cursors[user],
-                                                    maxPosts = limits.maxPostsPerUser,
-                                                )
-                                            } catch (e: CancellationException) {
-                                                throw e
-                                            } catch (_: CoreFailure) {
-                                                null
-                                            }
+                var nextIndex = 0
+                val workers = minOf(limits.parallel.coerceAtLeast(1), batch.size)
+                coroutineScope {
+                    repeat(workers) {
+                        launch {
+                            while (true) {
+                                val next =
+                                    scanLock.withLock {
+                                        if (nextIndex >= batch.size) {
+                                            null
+                                        } else {
+                                            val u = batch[nextIndex++]
+                                            asked += 1
+                                            u to cursors[u]
+                                        }
+                                    } ?: break
+                                val (user, startCursor) = next
+                                val userScan =
+                                    withTimeoutOrNull(limits.perUserTimeout) {
+                                        try {
+                                            activeReader.scanUser(
+                                                user = user,
+                                                maxTags = limits.maxTagsPerUser,
+                                                tagsCursor = startCursor,
+                                                maxPosts = limits.maxPostsPerUser,
+                                            )
+                                        } catch (e: CancellationException) {
+                                            throw e
+                                        } catch (_: CoreFailure) {
+                                            null
+                                        }
                                     }
-                                }.awaitAll()
-                        }
-                    asked += chunk.size
-                    for ((user, userScan) in answers) {
-                        if (userScan != null) {
-                            results[user] = mergeUserScan(results[user], userScan)
-                            cursors[user] = userScan.tagsNextCursor
-                            anyReached = true
+                                if (userScan != null) {
+                                    scanLock.withLock {
+                                        results[user] = mergeUserScan(results[user], userScan, startCursor)
+                                        cursors[user] = userScan.tagsNextCursor
+                                        anyReached = true
+                                    }
+                                }
+                            }
                         }
                     }
                 }
@@ -429,15 +444,30 @@ class FollowedPlaceIndex(
     private fun mergeUserScan(
         previous: FollowedUserScan?,
         incoming: FollowedUserScan,
+        startCursor: String?,
     ): FollowedUserScan {
         if (previous == null) return incoming
+        // Full Tags scan (started without a cursor and reached the end) replaces deleted tags;
+        // partial/paged scans merge with what was already scanned.
+        val fullTagsRead = startCursor == null && incoming.tagsNextCursor == null
         val mergedTags =
-            (previous.tags + incoming.tags)
-                .distinctBy { it.place to it.label }
+            if (fullTagsRead) {
+                incoming.tags.distinctBy { it.place to it.label }
+            } else {
+                (previous.tags + incoming.tags).distinctBy { it.place to it.label }
+            }
+        // Posts scan reads the newest window: drop previous posts inside that range (now deleted),
+        // keeping only older ones strictly before the oldest post returned in this scan.
         val mergedPosts =
-            (incoming.posts + previous.posts)
-                .distinctBy { it.uri }
-                .sortedByDescending { it.createdAtMs }
+            if (incoming.posts.isEmpty()) {
+                emptyList()
+            } else {
+                val cutoffMs = incoming.posts.minOf { it.createdAtMs }
+                val older = previous.posts.filter { it.createdAtMs < cutoffMs }
+                (incoming.posts + older)
+                    .distinctBy { it.uri }
+                    .sortedByDescending { it.createdAtMs }
+            }
         return incoming.copy(
             name = incoming.name ?: previous.name,
             tags = mergedTags,

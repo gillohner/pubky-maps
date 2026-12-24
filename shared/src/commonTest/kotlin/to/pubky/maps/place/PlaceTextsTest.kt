@@ -592,7 +592,7 @@ class PlaceTextsTest {
             offlineNoteText(followedBothDown, savedDate = null),
         )
         assertEquals(
-            "Showing tags and posts from people you follow (Pubky index unreachable).",
+            "Showing tags and posts from people you follow. Those of others could not load.",
             offlineNoteText(followedBothDown.copy(failed = setOf(PlacePart.Social, PlacePart.Posts)), savedDate = null),
         )
         assertEquals(

@@ -1987,4 +1987,79 @@ class PlacePageControllerTest {
             assertEquals("Alice Cached", settled.people["alice"]?.name)
             assertEquals("https://example.invalid/avatar.png", settled.people["alice"]?.avatarUrl)
         }
+
+    @Test
+    fun saveDoesNotPersistFollowedFallbackTagsOrPostsAsNexusData() =
+        runTest {
+            val followed =
+                object : FollowedPlaceSource {
+                    override suspend fun socialOf(
+                        links: List<String>,
+                        viewer: String,
+                        force: Boolean,
+                    ): SourceAnswer<FollowedPlaceSocial> =
+                        SourceAnswer.Answered(
+                            FollowedPlaceSocial(
+                                social = PlaceSocial(listOf(PlaceTag("pastries", 1, listOf("alice"), mine = false)), emptyList(), 1, 0),
+                                posts =
+                                    listOf(
+                                        PlacePost(
+                                            "pubky://alice/pub/social/v1/posts/p1",
+                                            "alice",
+                                            "note",
+                                            "Warm croissants",
+                                            500,
+                                            emptyList(),
+                                        ),
+                                    ),
+                                people = mapOf("alice" to PlacePerson("alice", "Alice", null, followed = true)),
+                            ),
+                            "homeservers",
+                        )
+
+                    override suspend fun placesIn(
+                        area: GeoBox,
+                        viewer: String,
+                        force: Boolean,
+                    ): SourceAnswer<List<MapPlace>> = SourceAnswer.Answered(emptyList(), "homeservers")
+                }
+
+            // Pinakes answers, Nexus fails: UI shows followed tags/posts, cache saves social = null / socialAt = null / no followed post.
+            val cacheNoKept = MemoryPlaceCache()
+            val data1 = FakePlaceData().apply { nexusDown = true }
+            val pages1 = controller(data1, cache = cacheNoKept, viewer = "me", followed = followed)
+            pages1.open(schober)
+            advanceUntilIdle()
+            assertTrue(pages1.state.value!!.followedFallback)
+            assertEquals(
+                listOf("pastries"),
+                pages1.state.value!!
+                    .tags
+                    .map { it.label },
+            )
+            val saved1 = cacheNoKept.saved[FakePlaceData.SCHOBER]!!
+            assertEquals(null, saved1.social)
+            assertEquals(null, saved1.socialAt)
+            assertTrue(saved1.posts.isEmpty())
+            assertTrue(saved1.people.none { it.id == "alice" })
+
+            // With kept social loaded first: UI shows kept + pastries, cache keeps kept social & its original date (never now).
+            val cacheWithKept = MemoryPlaceCache()
+            val pages2 =
+                controller(data1, cache = cacheWithKept, viewer = "me", kept = KeptSchober(fetchedAt = 5_000), followed = followed)
+            pages2.open(schober)
+            advanceUntilIdle()
+            assertTrue(pages2.state.value!!.followedFallback)
+            assertEquals(
+                setOf("kept", "pastries"),
+                pages2.state.value!!
+                    .tags
+                    .map { it.label }
+                    .toSet(),
+            )
+            val saved2 = cacheWithKept.saved[FakePlaceData.SCHOBER]!!
+            assertEquals(listOf("kept"), saved2.social?.tags?.map { it.label })
+            assertEquals(5_000L, saved2.socialAt)
+            assertTrue(saved2.posts.isEmpty())
+        }
 }

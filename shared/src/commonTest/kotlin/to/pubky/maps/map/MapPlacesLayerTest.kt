@@ -550,4 +550,71 @@ class MapPlacesLayerTest {
             assertEquals(12, layer.state.value.places.size)
             assertEquals(MapPlacesFallback.FollowedAndOffline, layer.state.value.fallback)
         }
+
+    @Test
+    fun keepsAlreadyShownFollowedPlacesInViewWhileReaskingAfterCameraMove() =
+        runTest {
+            val gate = kotlinx.coroutines.CompletableDeferred<Unit>()
+            var blockSecondLookup = false
+            val insideBoth = MapPlace("geo:47.375,8.542?q=Both", "Both", 47.375, 8.542, null, null)
+            val onlySecond = MapPlace("geo:47.380,8.545?q=Next", "Next", 47.380, 8.545, null, null)
+            val followed =
+                object : FollowedPlaceSource {
+                    override suspend fun socialOf(
+                        links: List<String>,
+                        viewer: String,
+                        force: Boolean,
+                    ): SourceAnswer<FollowedPlaceSocial> =
+                        SourceAnswer.Answered(
+                            FollowedPlaceSocial(PlaceSocial(emptyList(), emptyList(), 0, 0), emptyList(), emptyMap()),
+                            "h",
+                        )
+
+                    override suspend fun placesIn(
+                        area: GeoBox,
+                        viewer: String,
+                        force: Boolean,
+                    ): SourceAnswer<List<MapPlace>> {
+                        if (blockSecondLookup) {
+                            gate.await()
+                            return SourceAnswer.Answered(listOf(insideBoth, onlySecond), "h")
+                        }
+                        return SourceAnswer.Answered(listOf(insideBoth), "h")
+                    }
+                }
+            val data = AreaData().apply { down = true }
+            val kept = KeptArea(GeoBox(8.5, 47.3125, 8.5625, 47.4375), data.pages.single().places)
+            val layer =
+                MapPlacesLayer(
+                    data,
+                    this,
+                    TestClock(),
+                    offline = kept,
+                    io = StandardTestDispatcher(testScheduler),
+                    followed = followed,
+                    viewer = { "me" },
+                )
+            layer.onCameraIdle(oldTown, zoom = 15.0)
+            advanceUntilIdle()
+            assertEquals(12, layer.state.value.places.size)
+            assertEquals(MapPlacesFallback.FollowedAndOffline, layer.state.value.fallback)
+
+            // Pan to a nearby view outside asked.area while blocking the new followed scan: insideBoth stays visible with no blink.
+            blockSecondLookup = true
+            val panned = GeoBox(oldTown.west + 0.02, oldTown.south + 0.02, oldTown.east + 0.02, oldTown.north + 0.02)
+            layer.onCameraIdle(panned, zoom = 15.0)
+            testScheduler.runCurrent()
+            val whileAsking = layer.state.value.places
+            assertTrue(whileAsking.any { it.uri == insideBoth.uri })
+            assertTrue(whileAsking.size > 1)
+            assertEquals(MapPlacesFallback.FollowedAndOffline, layer.state.value.fallback)
+
+            gate.complete(Unit)
+            advanceUntilIdle()
+            val afterScan = layer.state.value.places
+            assertTrue(afterScan.any { it.uri == insideBoth.uri })
+            assertTrue(afterScan.any { it.uri == onlySecond.uri })
+            assertEquals(whileAsking.size + 1, afterScan.size)
+            assertEquals(MapPlacesFallback.FollowedAndOffline, layer.state.value.fallback)
+        }
 }

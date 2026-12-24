@@ -381,7 +381,7 @@ internal fun offlineNoteText(
             if (savedDate != null) {
                 "Showing tags and posts from people you follow, and the saved copy from $savedDate."
             } else {
-                "Showing tags and posts from people you follow (Pubky index unreachable)."
+                "Showing tags and posts from people you follow. Those of others could not load."
             }
         }
 

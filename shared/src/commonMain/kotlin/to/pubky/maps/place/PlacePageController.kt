@@ -172,6 +172,9 @@ class PlacePageController(
     /** Per Nexus resource and stream (replies vs embeds): how many items it has and how many were loaded. */
     private val postPages = mutableMapOf<PostStream, PageProgress>()
 
+    /** Pre-fallback Tags, Posts, and date so followed-homeserver results never write into the cache as Nexus data. */
+    private var beforeFollowed: SocialBeforeFollowed? = null
+
     private data class PostStream(
         val resourceId: String,
         val embeds: Boolean,
@@ -185,6 +188,12 @@ class PlacePageController(
     private data class PostPagesResult(
         val posts: List<PlacePost>,
         val failed: Boolean,
+    )
+
+    private data class SocialBeforeFollowed(
+        val social: PlaceSocial?,
+        val socialAt: Long?,
+        val posts: List<PlacePost>,
     )
 
     /**
@@ -208,6 +217,7 @@ class PlacePageController(
         localityJob?.cancel()
         localityJob = null
         postPages.clear()
+        beforeFollowed = null
         _state.value = PlacePageState(place, viewer = viewer())
         job = scope.launch { load(place) }
     }
@@ -219,6 +229,7 @@ class PlacePageController(
         localityJob?.cancel()
         job = null
         localityJob = null
+        beforeFollowed = null
         _state.value = null
     }
 
@@ -498,6 +509,9 @@ class PlacePageController(
                     val hasFollowed =
                         followedSocial != null && (followedSocial.social.tags.isNotEmpty() || followedSocial.posts.isNotEmpty())
                     update(place) {
+                        if (hasFollowed) {
+                            beforeFollowed = SocialBeforeFollowed(it.social, it.socialAt, it.posts)
+                        }
                         it.copy(
                             social = mergeFollowedSocial(it.social, followedSocial?.social),
                             people = if (followedSocial == null) it.people else mergePeople(it.people, followedSocial.people),
@@ -604,19 +618,37 @@ class PlacePageController(
             return
         }
         val now = clock.now().toEpochMilliseconds()
+        val savedBefore = beforeFollowed?.takeIf { page.followedFallback }
+        val socialToSave = if (savedBefore != null) savedBefore.social else page.social
+        val socialAtToSave = if (savedBefore != null) savedBefore.socialAt else page.social?.let { page.socialAt ?: now }
+        val postsToSave = if (savedBefore != null) savedBefore.posts else page.posts.take(POSTS_PAGE)
+        val peopleToSave =
+            if (savedBefore != null) {
+                val keptIds =
+                    buildSet {
+                        socialToSave?.tags?.forEach { addAll(it.taggers) }
+                        postsToSave.forEach { add(it.author) }
+                    }
+                page.people
+                    .filterKeys { it in keptIds }
+                    .values
+                    .toList()
+            } else {
+                page.people.values.toList()
+            }
         val snapshot =
             PlaceSnapshot(
                 uri = place.uri,
                 card = page.card,
-                social = page.social,
-                people = page.people.values.toList(),
-                posts = page.posts.take(POSTS_PAGE),
+                social = socialToSave,
+                people = peopleToSave,
+                posts = postsToSave,
                 photos = page.photos,
                 // The cache keeps the newest; the parts shown from a saved or kept copy keep their dates, for
                 // the offline note, and the tags' also to be compared with kept ones.
                 savedAt = now,
                 contentAt = page.savedAt?.takeIf { page.failed.any { it != PlacePart.Social } } ?: now,
-                socialAt = page.social?.let { page.socialAt ?: now },
+                socialAt = socialAtToSave,
                 viewer = page.viewer,
                 wikipedia = page.wikipedia,
                 wikipediaAt = page.wikipedia?.let { page.wikipediaAt ?: now },

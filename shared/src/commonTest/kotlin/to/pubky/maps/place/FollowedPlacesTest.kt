@@ -1,6 +1,7 @@
 package to.pubky.maps.place
 
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.runTest
@@ -420,5 +421,216 @@ class FollowedPlacesTest {
                     .map { it.label }
                     .toSet(),
             )
+        }
+
+    @Test
+    fun hangingPersonDoesNotBlockRestOfFollows() =
+        runTest {
+            val users = listOf("u0", "u1", "u2", "u3", "u4", "u5")
+            val reader =
+                object : FollowedPlaceReader {
+                    override suspend fun follows(): List<String> = users
+
+                    override suspend fun scanUser(
+                        user: String,
+                        maxTags: Int,
+                        tagsCursor: String?,
+                        maxPosts: Int,
+                    ): FollowedUserScan {
+                        if (user == "u0") awaitCancellation()
+                        return FollowedUserScan(
+                            user = user,
+                            name = user,
+                            tags = listOf(FollowedTagItem("geo:47.375,8.542", "tag-$user", 10)),
+                            posts = emptyList(),
+                        )
+                    }
+
+                    override fun normalizeUri(uri: String): String = uri
+                }
+            val index =
+                FollowedPlaceIndex(
+                    reader = { reader },
+                    scope = backgroundScope,
+                    io = StandardTestDispatcher(testScheduler),
+                    limits = FollowedScanLimits(parallel = 4, perUserTimeout = 4.seconds, budget = 12.seconds),
+                    offlineMode = { false },
+                )
+            val answer = assertIs<SourceAnswer.Answered<FollowedPlaceSocial>>(index.socialOf(listOf("geo:47.375,8.542"), "me"))
+            assertEquals(
+                setOf("tag-u1", "tag-u2", "tag-u3", "tag-u4", "tag-u5"),
+                answer.value.social.tags
+                    .map { it.label }
+                    .toSet(),
+            )
+        }
+
+    @Test
+    fun allFourInitialPeopleHangingStillReachesLaterPeopleAndAdvancesNextScan() =
+        runTest {
+            val users = listOf("u0", "u1", "u2", "u3", "u4", "u5")
+            val hanging = setOf("u0", "u1", "u2", "u3")
+
+            // Case 1: per-user timeout (4s) frees all 4 workers before budget (12s), so u4 and u5 answer in the first scan.
+            val readerWithinBudget =
+                object : FollowedPlaceReader {
+                    override suspend fun follows(): List<String> = users
+
+                    override suspend fun scanUser(
+                        user: String,
+                        maxTags: Int,
+                        tagsCursor: String?,
+                        maxPosts: Int,
+                    ): FollowedUserScan {
+                        if (user in hanging) awaitCancellation()
+                        return FollowedUserScan(
+                            user = user,
+                            name = user,
+                            tags = listOf(FollowedTagItem("geo:47.375,8.542", "tag-$user", 10)),
+                            posts = emptyList(),
+                        )
+                    }
+
+                    override fun normalizeUri(uri: String): String = uri
+                }
+            val index1 =
+                FollowedPlaceIndex(
+                    reader = { readerWithinBudget },
+                    scope = backgroundScope,
+                    io = StandardTestDispatcher(testScheduler),
+                    limits = FollowedScanLimits(parallel = 4, perUserTimeout = 4.seconds, budget = 12.seconds),
+                    offlineMode = { false },
+                )
+            val firstAnswer = assertIs<SourceAnswer.Answered<FollowedPlaceSocial>>(index1.socialOf(listOf("geo:47.375,8.542"), "me"))
+            assertEquals(
+                setOf("tag-u4", "tag-u5"),
+                firstAnswer.value.social.tags
+                    .map { it.label }
+                    .toSet(),
+            )
+
+            // Case 2: even when budget expires before any of the 4 hanging workers finishes, the next scan starts after them.
+            val scannedOrder = mutableListOf<String>()
+            val readerShortBudget =
+                object : FollowedPlaceReader {
+                    override suspend fun follows(): List<String> = users
+
+                    override suspend fun scanUser(
+                        user: String,
+                        maxTags: Int,
+                        tagsCursor: String?,
+                        maxPosts: Int,
+                    ): FollowedUserScan {
+                        scannedOrder += user
+                        if (user in hanging) awaitCancellation()
+                        return FollowedUserScan(
+                            user = user,
+                            name = user,
+                            tags = listOf(FollowedTagItem("geo:47.375,8.542", "tag-$user", 10)),
+                            posts = emptyList(),
+                        )
+                    }
+
+                    override fun normalizeUri(uri: String): String = uri
+                }
+            val index2 =
+                FollowedPlaceIndex(
+                    reader = { readerShortBudget },
+                    scope = backgroundScope,
+                    io = StandardTestDispatcher(testScheduler),
+                    limits = FollowedScanLimits(parallel = 4, perUserTimeout = 4.seconds, budget = 2.seconds),
+                    offlineMode = { false },
+                )
+            assertIs<SourceAnswer.Unreachable>(index2.socialOf(listOf("geo:47.375,8.542"), "me"))
+            val nextAnswer =
+                assertIs<SourceAnswer.Answered<FollowedPlaceSocial>>(
+                    index2.socialOf(listOf("geo:47.375,8.542"), "me", force = true),
+                )
+            assertEquals(
+                setOf("tag-u4", "tag-u5"),
+                nextAnswer.value.social.tags
+                    .map { it.label }
+                    .toSet(),
+            )
+            // The forced second scan begins with u4 and u5 instead of restarting on u0..u3.
+            assertEquals(listOf("u4", "u5"), scannedOrder.drop(4).take(2))
+        }
+
+    @Test
+    fun fullTagScanAndPostRangeDropDeletedItems() =
+        runTest {
+            val clock = TestClock()
+            var phase = 1
+            val reader =
+                object : FollowedPlaceReader {
+                    override suspend fun follows(): List<String> = listOf("alice")
+
+                    override suspend fun scanUser(
+                        user: String,
+                        maxTags: Int,
+                        tagsCursor: String?,
+                        maxPosts: Int,
+                    ): FollowedUserScan =
+                        when (phase) {
+                            1 -> {
+                                FollowedUserScan(
+                                    user = user,
+                                    name = "Alice",
+                                    tags =
+                                        listOf(
+                                            FollowedTagItem("geo:47.375,8.542", "deleted-tag", 1),
+                                            FollowedTagItem("geo:47.375,8.542", "kept-tag", 2),
+                                        ),
+                                    posts =
+                                        listOf(
+                                            FollowedPostItem("p3", "p3", "geo:47.375,8.542", "note", "deleted inside range", 300),
+                                            FollowedPostItem("p2", "p2", "geo:47.375,8.542", "note", "still here", 200),
+                                            FollowedPostItem("p0", "p0", "geo:47.375,8.542", "note", "older before range", 50),
+                                        ),
+                                    tagsNextCursor = null,
+                                )
+                            }
+
+                            else -> {
+                                FollowedUserScan(
+                                    user = user,
+                                    name = "Alice",
+                                    tags = listOf(FollowedTagItem("geo:47.375,8.542", "kept-tag", 2)),
+                                    posts = listOf(FollowedPostItem("p2", "p2", "geo:47.375,8.542", "note", "still here", 200)),
+                                    tagsNextCursor = null,
+                                )
+                            }
+                        }
+
+                    override fun normalizeUri(uri: String): String = uri
+                }
+            val index =
+                FollowedPlaceIndex(
+                    reader = { reader },
+                    scope = backgroundScope,
+                    clock = clock,
+                    io = StandardTestDispatcher(testScheduler),
+                    limits = FollowedScanLimits(staleAfter = 10.minutes),
+                    offlineMode = { false },
+                )
+            val r1 = assertIs<SourceAnswer.Answered<FollowedPlaceSocial>>(index.socialOf(listOf("geo:47.375,8.542"), "me"))
+            assertEquals(
+                setOf("deleted-tag", "kept-tag"),
+                r1.value.social.tags
+                    .map { it.label }
+                    .toSet(),
+            )
+            assertEquals(listOf("p3", "p2", "p0"), r1.value.posts.map { it.uri })
+
+            phase = 2
+            clock.ms += 11.minutes.inWholeMilliseconds
+            val r2 = assertIs<SourceAnswer.Answered<FollowedPlaceSocial>>(index.socialOf(listOf("geo:47.375,8.542"), "me"))
+            assertEquals(
+                listOf("kept-tag"),
+                r2.value.social.tags
+                    .map { it.label },
+            )
+            // p3 fell in [200..inf) and was deleted; p0 (< 200) fell outside the range read and stays.
+            assertEquals(listOf("p2", "p0"), r2.value.posts.map { it.uri })
         }
 }

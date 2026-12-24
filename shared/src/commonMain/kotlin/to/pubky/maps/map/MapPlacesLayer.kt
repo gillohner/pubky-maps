@@ -84,6 +84,7 @@ class MapPlacesLayer(
 
     private var job: Job? = null
     private var asked: Asked? = null
+    private var shownFollowed: List<MapPlace> = emptyList()
 
     /** The view the camera last stopped on, asked again by the map's Try again. */
     private var lastView: Pair<GeoBox, Double>? = null
@@ -160,14 +161,23 @@ class MapPlacesLayer(
                     asked = null
                     health?.failed(ServicePart.Pinakes)
                     val kept = keptIn(area)
-                    if (kept != null) {
+                    val carriedFollowed = shownFollowed.filter { area.contains(GeoPoint(it.lat, it.lon)) }
+                    if (kept != null || carriedFollowed.isNotEmpty()) {
+                        val initial = (kept.orEmpty() + carriedFollowed).distinctBy { it.uri }
+                        val initialFallback =
+                            when {
+                                !kept.isNullOrEmpty() && carriedFollowed.isNotEmpty() -> MapPlacesFallback.FollowedAndOffline
+                                !kept.isNullOrEmpty() -> MapPlacesFallback.OfflineAreas
+                                carriedFollowed.isNotEmpty() -> MapPlacesFallback.Followed
+                                else -> null
+                            }
                         _state.value =
                             MapPlacesState(
-                                kept,
+                                initial,
                                 area,
-                                kept.size >= MAX_PLACES,
+                                initial.size >= MAX_PLACES,
                                 hidden = _state.value.hidden,
-                                fallback = MapPlacesFallback.OfflineAreas.takeIf { kept.isNotEmpty() },
+                                fallback = initialFallback,
                             )
                     }
                     val activeViewer = viewer()
@@ -177,25 +187,34 @@ class MapPlacesLayer(
                         } else {
                             emptyList()
                         }
+                    shownFollowed = followedPlaces
                     if (kept == null && followedPlaces.isEmpty()) {
-                        _state.value = _state.value.copy(fallback = null)
+                        if (carriedFollowed.isNotEmpty()) {
+                            _state.value = _state.value.copy(places = emptyList(), fallback = null)
+                        } else {
+                            _state.value = _state.value.copy(fallback = null)
+                        }
                         return@launch
                     }
-                    if (followedPlaces.isNotEmpty()) {
-                        val merged = (kept.orEmpty() + followedPlaces).distinctBy { it.uri }
-                        val fallback =
-                            if (!kept.isNullOrEmpty()) MapPlacesFallback.FollowedAndOffline else MapPlacesFallback.Followed
-                        _state.value =
-                            MapPlacesState(
-                                merged,
-                                area,
-                                merged.size >= MAX_PLACES,
-                                hidden = _state.value.hidden,
-                                fallback = fallback,
-                            )
-                    }
+                    val merged = (kept.orEmpty() + followedPlaces).distinctBy { it.uri }
+                    val fallback =
+                        when {
+                            followedPlaces.isNotEmpty() && !kept.isNullOrEmpty() -> MapPlacesFallback.FollowedAndOffline
+                            followedPlaces.isNotEmpty() -> MapPlacesFallback.Followed
+                            !kept.isNullOrEmpty() -> MapPlacesFallback.OfflineAreas
+                            else -> null
+                        }
+                    _state.value =
+                        MapPlacesState(
+                            merged,
+                            area,
+                            merged.size >= MAX_PLACES,
+                            hidden = _state.value.hidden,
+                            fallback = fallback,
+                        )
                     return@launch
                 }
+                shownFollowed = emptyList()
                 health?.recovered(ServicePart.Pinakes)
                 asked = asked?.copy(truncated = fetched.more)
                 _state.value = MapPlacesState(fetched.places, area, fetched.more, hidden = _state.value.hidden)
