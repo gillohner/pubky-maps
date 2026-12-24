@@ -485,6 +485,12 @@ fun MapRoute(
             ?.state
             ?.collectAsStateWithLifecycle()
             ?.value
+    val foragingFindLayer = places?.foragingFinds
+    val foragingFindState =
+        foragingFindLayer
+            ?.state
+            ?.collectAsStateWithLifecycle()
+            ?.value
     val foragingOn = MapDetail.Foraging in shownDetails
     val openMeteoServers = remember(servers) { servers[Service.OpenMeteo].map { it.url } }
     val photonServers = remember(servers) { servers[Service.Photon].map { it.url } }
@@ -494,10 +500,11 @@ fun MapRoute(
             ?.collectAsStateWithLifecycle()
             ?.value
             .orEmpty()
-    LaunchedEffect(foragingLayer, foragingForestLayer, foragingOn) {
+    LaunchedEffect(foragingLayer, foragingForestLayer, foragingFindLayer, foragingOn) {
         if (!foragingOn) {
             foragingLayer?.hide()
             foragingForestLayer?.hide()
+            foragingFindLayer?.hide()
         }
     }
     val foragingCells by rememberUpdatedState(
@@ -506,24 +513,35 @@ fun MapRoute(
     val foragingForests by rememberUpdatedState(
         foragingForestState?.takeIf { foragingOn && !it.zoomedOut }?.places?.takeIf { it.isNotEmpty() },
     )
+    val foragingFinds by rememberUpdatedState(
+        foragingFindState?.takeIf { foragingOn && !it.zoomedOut }?.cells?.takeIf { it.isNotEmpty() },
+    )
     var selectedForaging by rememberSaveable(stateSaver = ForagingForecastSaver) {
         mutableStateOf<to.pubky.maps.place.ForagingForecast?>(null)
     }
     var selectedForagingForest by rememberSaveable(stateSaver = ForagingForestSaver) {
         mutableStateOf<to.pubky.maps.place.ForagingForest?>(null)
     }
+    var selectedForagingFind by rememberSaveable(stateSaver = ForagingFindAreaSaver) {
+        mutableStateOf<to.pubky.maps.place.ForagingFindArea?>(null)
+    }
     var foragingAreaPicking by remember { mutableStateOf(false) }
+    var pickingForagingFind by rememberSaveable { mutableStateOf(false) }
+    var pickedForagingCellState by remember { mutableStateOf<to.pubky.maps.place.ForagingFindCell?>(null) }
     LaunchedEffect(foragingOn) {
         if (!foragingOn) {
             selectedForaging = null
             selectedForagingForest = null
+            selectedForagingFind = null
+            pickingForagingFind = false
         }
     }
     val activeForagingCell =
-        selectedForaging?.cell ?: selectedForagingForest?.let {
-            to.pubky.maps.place
-                .foragingCellOf(it.lat, it.lon)
-        }
+        selectedForaging?.cell
+            ?: selectedForagingForest?.let {
+                to.pubky.maps.place
+                    .foragingCellOf(it.lat, it.lon)
+            } ?: selectedForagingFind?.cell?.parentCell
     LaunchedEffect(foragingLayer, activeForagingCell, photonServers, layerChoice.usable) {
         val cell = activeForagingCell ?: return@LaunchedEffect
         if (layerChoice.usable) foragingLayer?.lookupRegion(cell, photonServers)
@@ -535,6 +553,7 @@ fun MapRoute(
         onClosePlace()
         tapped = null
         selectedForagingForest = null
+        selectedForagingFind = null
         selectedForaging = forecast
     }
 
@@ -543,11 +562,24 @@ fun MapRoute(
         search?.controller?.close()
         onClosePlace()
         tapped = null
+        selectedForagingFind = null
         val cell =
             to.pubky.maps.place
                 .foragingCellOf(forest.lat, forest.lon)
         selectedForaging = foragingState?.cells?.firstOrNull { it.cell == cell } ?: foragingLayer?.forecastOf(cell)
         selectedForagingForest = forest
+    }
+
+    fun openForagingFind(find: to.pubky.maps.place.ForagingFindArea) {
+        if (guiding || foragingAreaPicking) return
+        search?.controller?.close()
+        onClosePlace()
+        tapped = null
+        selectedForagingForest = null
+        selectedForaging =
+            foragingState?.cells?.firstOrNull { it.cell == find.cell.parentCell }
+                ?: foragingLayer?.forecastOf(find.cell.parentCell)
+        selectedForagingFind = find
     }
     // The map type's tiles and the overlays, each from the first server of its list that answers.
     val tileLayers = places?.tileLayers
@@ -637,6 +669,12 @@ fun MapRoute(
             }
             foragingForests?.let { shown ->
                 ForagingForestPins(shown, under = poiBase?.streetNames, onSelect = ::openForagingForest)
+            }
+            foragingFinds?.let { shown ->
+                ForagingFindPins(shown, under = poiBase?.streetNames, onSelect = ::openForagingFind)
+            }
+            pickedForagingCellState?.let { picked ->
+                ForagingFindPickerPin(picked, under = poiBase?.streetNames)
             }
             if (poiBase != null && pubkyPois.highlights.isNotEmpty()) {
                 PubkyPoiHighlights(
@@ -836,6 +874,17 @@ fun MapRoute(
             foragingForestLayer::onCameraIdle,
         )
     }
+    if (foragingFindLayer != null && foragingOn) {
+        ForagingFindIdle(
+            mapState = mapState,
+            serversKey = servers[Service.Pinakes],
+            online = layerChoice.usable,
+            layerHeld = layerHeld,
+            layer = foragingFindLayer,
+            typed = places.typed.takeIf { typedPosts },
+            writes = writes,
+        )
+    }
 
     val mapSearch =
         if (search != null && searchState != null) {
@@ -862,6 +911,8 @@ fun MapRoute(
         if (searchOpen || linkedPlace.opening || (place != null && !place.viewOnly) || tapped != null || guiding) {
             selectedForaging = null
             selectedForagingForest = null
+            selectedForagingFind = null
+            pickingForagingFind = false
         }
     }
 
@@ -1220,6 +1271,22 @@ fun MapRoute(
         onClosePlace()
         tapped = null
         selectedForaging = null
+        selectedForagingForest = null
+        selectedForagingFind = null
+        pickingForagingFind = false
+    }
+    val pickedForagingCell =
+        if (pickingForagingFind) {
+            val center = mapState.cameraPosition.center
+            to.pubky.maps.place
+                .foragingFindCellOf(center.latitude, center.longitude)
+        } else {
+            null
+        }
+    SideEffect { pickedForagingCellState = pickedForagingCell }
+    LaunchedEffect(foragingLayer, pickedForagingCell?.parentCell, photonServers, layerChoice.usable) {
+        val cell = pickedForagingCell?.parentCell ?: return@LaunchedEffect
+        if (layerChoice.usable) foragingLayer?.lookupRegion(cell, photonServers)
     }
     // An offline map's area the user asked to see (its row in Offline maps): the map frames it, with no
     // place open over it, above an open track's card as a track's fit does. The move waits for the map,
@@ -1245,12 +1312,12 @@ fun MapRoute(
             )
         }
     }
-    // While the area picker is open the map only frames the area: a long-press drops no pin.
-    val pickingArea by rememberUpdatedState(areaPicker != null)
+    // While the area picker or foraging square picker is open the map only frames the pick: a long-press drops no pin.
+    val pickingArea by rememberUpdatedState(areaPicker != null || pickingForagingFind)
     // Updated for the MapInteractions callback, which is remembered across recompositions.
     val currentShown by rememberUpdatedState(shown)
     val currentRouteUri by rememberUpdatedState(directionsState?.placeUri)
-    SideEffect { foragingAreaPicking = areaPicker != null }
+    SideEffect { foragingAreaPicking = areaPicker != null || pickingForagingFind }
     // An update offered on the map: the chip's swipe puts it away until the app starts again.
     var updateDismissed by rememberSaveable { mutableLongStateOf(0L) }
     val update =
@@ -1262,8 +1329,8 @@ fun MapRoute(
             onDismiss = { updateDismissed = it },
         )
     val haptics = LocalHapticFeedback.current
-    // Guidance follows the user and the area picker frames its area: neither leaves the map to a track.
-    val mapTaken = guidance != null || areaPicker != null
+    // Guidance follows the user and a picker has the map: neither leaves the map to a track.
+    val mapTaken = guidance != null || areaPicker != null || pickingForagingFind
     // A track opened from a file: the map fits it once per opening, above its card, and search and the
     // open place (tapped, picked or a link's) close so the card shows. Saved, as for a link's place, so
     // returning from Settings or recreating the activity keeps where the user has moved the map since.
@@ -1360,7 +1427,7 @@ fun MapRoute(
         foragingCell = selectedForaging,
         foragingForest = selectedForagingForest,
         foragingForestSummary =
-            if (selectedForagingForest == null && selectedForaging != null) {
+            if (selectedForagingForest == null && selectedForagingFind == null && selectedForaging != null) {
                 foragingForestLayer
                     ?.forestsInCell(selectedForaging!!.cell)
                     ?.let {
@@ -1370,9 +1437,47 @@ fun MapRoute(
             } else {
                 null
             },
+        foragingFind = selectedForagingFind,
+        foragingCellFinds =
+            if (selectedForagingFind == null && selectedForagingForest == null && selectedForaging != null) {
+                foragingFindLayer?.findsInCell(selectedForaging!!.cell).orEmpty()
+            } else {
+                emptyList()
+            },
+        foragingFindsUnreachable = foragingOn && foragingFindState?.unreachable == true,
+        onRetryForagingFinds = { foragingFindLayer?.tryAgain() },
+        onShareForagingFind = {
+            val cell = activeForagingCell
+            selectedForaging = null
+            selectedForagingForest = null
+            selectedForagingFind = null
+            pickingForagingFind = true
+            foragingPickerTarget(
+                userPosition = locationState.lastLocation?.position,
+                cell = cell,
+                cameraCenter = mapState.cameraPosition.center,
+                currentZoom = mapState.cameraPosition.zoom,
+            )?.let { (target, zoom) ->
+                scope.launch { moves.toPlace(target, zoom = zoom) }
+            }
+        },
+        foragingPicker =
+            pickedForagingCell?.let { cell ->
+                ForagingGridPickerUi(
+                    cell = cell,
+                    region = foragingRegions[cell.parentCell],
+                    followLocalRules = followLocalRules,
+                    onShareHere = {
+                        pickingForagingFind = false
+                        openTapped(cell.toPlaceRef())
+                    },
+                    onCancel = { pickingForagingFind = false },
+                )
+            },
         onOpenForagingPlace = { ref ->
             selectedForaging = null
             selectedForagingForest = null
+            selectedForagingFind = null
             openTapped(ref)
         },
         foragingRegion = activeForagingCell?.let { foragingRegions[it] },
@@ -1381,6 +1486,7 @@ fun MapRoute(
         onCloseForagingCell = {
             selectedForaging = null
             selectedForagingForest = null
+            selectedForagingFind = null
         },
         update = update,
         snackbarHostState = snackbarHostState,
@@ -1460,6 +1566,7 @@ fun MapRoute(
                         veganLayer?.tryAgain()
                         foragingLayer?.tryAgain()
                         foragingForestLayer?.tryAgain()
+                        foragingFindLayer?.tryAgain()
                         for (service in tileServices) tileLayers.retry(service, servers[service])
                     },
                     bitcoinNeedsList = bitcoinNeedsList(layerChoice, needsConnection = bitcoinState == BitcoinLayerState.NeedsConnection),
@@ -2716,6 +2823,72 @@ private fun OverpassLayerIdle(
                 // A view across the antimeridian is left out (no box can say it to Overpass).
                 val view = viewBox(bounds.west, bounds.south, bounds.east, bounds.north) ?: return@collectLatest
                 onIdle(view, viewport.cameraPosition.zoom, servers, online)
+            }
+    }
+}
+
+@Composable
+private fun ForagingFindIdle(
+    mapState: MapState,
+    serversKey: List<ServerEntry>,
+    online: Boolean,
+    layerHeld: State<Boolean>,
+    layer: to.pubky.maps.place.ForagingFindLayer,
+    typed: to.pubky.maps.typed.TypedServices?,
+    writes: WriteController?,
+) {
+    val index =
+        typed
+            ?.index
+            ?.state
+            ?.collectAsStateWithLifecycle()
+            ?.value
+    val own = writes?.own?.collectAsStateWithLifecycle()?.value
+    val typedFinds =
+        remember(typed != null, index?.posts, own?.typedPosts, own?.deletedTypedPosts, own?.viewer) {
+            if (typed == null || index == null) {
+                emptyList()
+            } else {
+                val sent =
+                    own
+                        ?.viewer
+                        ?.let { viewer ->
+                            to.pubky.maps.typed
+                                .sentViews(own.typedPosts, viewer)
+                        }.orEmpty()
+                to.pubky.maps.typed.mergeTypedPosts(
+                    index.posts,
+                    sent,
+                    emptyList(),
+                    own?.deletedTypedPosts.orEmpty(),
+                )
+            }
+        }
+    val typedPoints = own?.points.orEmpty()
+    val latestFinds by rememberUpdatedState(typedFinds)
+    val latestPoints by rememberUpdatedState(typedPoints)
+    val latestNormalize by rememberUpdatedState<(String) -> String> { link -> writes?.normalize(link) ?: link }
+    val serverUrls = remember(serversKey) { serversKey.map { it.url } }
+    LaunchedEffect(layer, typedFinds, typedPoints) {
+        layer.updateTypedFinds(typedFinds, typedPoints, latestNormalize)
+    }
+    LaunchedEffect(mapState, layer, serverUrls, online) {
+        snapshotFlow { if (mapState.isCameraMoving) null else mapState.viewport }
+            .filterNotNull()
+            .collectLatest { viewport ->
+                delay(CAMERA_REST_MS)
+                if (layerHeld.value) return@collectLatest
+                val bounds = viewport.visibleBounds
+                val view = viewBox(bounds.west, bounds.south, bounds.east, bounds.north) ?: return@collectLatest
+                layer.onCameraIdle(
+                    view = view,
+                    zoom = viewport.cameraPosition.zoom,
+                    online = online,
+                    servers = serverUrls,
+                    typedFinds = latestFinds,
+                    typedPoints = latestPoints,
+                    normalize = latestNormalize,
+                )
             }
     }
 }

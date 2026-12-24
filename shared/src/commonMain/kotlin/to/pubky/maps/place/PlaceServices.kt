@@ -45,6 +45,8 @@ class PlaceServices(
     val foraging: ForagingLayer? = null,
     /** Forest leaf types on the foraging layer, from Overpass per 1/64° grid cell from zoom 14. */
     val foragingForests: ForagingForestLayer? = null,
+    /** S2 Pubky foraging finds on the foraging layer, snapped to 0.01° (~1 km) grid cells. */
+    val foragingFinds: ForagingFindLayer? = null,
     /** Typed posts (experimental) of the open place and the app index; they ask nothing while their switch is off. */
     val typed: to.pubky.maps.typed.TypedServices? = null,
 )

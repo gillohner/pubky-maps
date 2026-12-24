@@ -119,6 +119,12 @@ fun androidPlaceServices(
     val vegan = VeganLayer(OverpassVegan(client), main, health, offline = veganOffline)
     val foraging = ForagingLayer(HttpOpenMeteo(client), main, health, regionSource = HttpForagingRegionSource(client))
     val foragingForests = ForagingForestLayer(OverpassForagingForests(client), main, health)
+    val foragingFinds =
+        ForagingFindLayer(
+            HttpForagingFindSource(client, { readablePinakes(servers(Service.Pinakes)) }, pinakesLimits),
+            main,
+            viewsSource = { uris -> data.views(uris, viewer = null) },
+        )
     return PlaceServices(
         pages =
             PlacePageController(
@@ -172,6 +178,7 @@ fun androidPlaceServices(
         vegan = vegan,
         foraging = foraging,
         foragingForests = foragingForests,
+        foragingFinds = foragingFinds,
         typed = typed?.let { androidTypedServices(context, main, it.core, it.account, it.deleted, settings, client) },
     )
 }
