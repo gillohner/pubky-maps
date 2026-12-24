@@ -50,7 +50,7 @@ private const val OSM = "https://www.openstreetmap.org/node/270803095"
 private const val GOOGLE = "https://maps.app.goo.gl/x1"
 private val SCHOBER = GeoPoint(47.37159, 8.54531)
 private const val SCHOBER_SUMMARY = "Café · Napfgasse 4, 8001 Zürich"
-private const val TAGGED_COFFEE = "Tagged “coffee”. Tags are public."
+private const val TAGGED_COFFEE = "Tagged “coffee”. Public: anyone can read it and see that it is yours."
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class WriteControllerTest {
@@ -2240,5 +2240,51 @@ class WriteControllerTest {
             assertEquals(OSM, writer.composerRequested.value)
             writer.clearComposerRequest(OSM)
             assertNull(writer.composerRequested.value)
+        }
+
+    @Test
+    fun publicIsExplainedOnceOnFirstTagAndNotRepeated() =
+        runTest {
+            signedIn()
+            val writer = controller()
+            assertFalse(writer.publicWritesExplained.value)
+
+            writer.tag(target, "coffee")
+            runCurrent()
+            assertTrue(writer.publicWritesExplained.value)
+            assertTrue(phone.flag(PUBLIC_WRITES_EXPLAINED))
+
+            writer.tag(target, "tea")
+            runCurrent()
+            assertEquals(
+                listOf(
+                    TAGGED_COFFEE,
+                    "Tagged “tea”.",
+                ),
+                messages,
+            )
+
+            // Persisted across restarts and sign-outs.
+            account.value = AccountState.SignedOut()
+            runCurrent()
+            val restarted = controller()
+            assertTrue(restarted.publicWritesExplained.value)
+        }
+
+    @Test
+    fun firstPostThroughComposerMarksPublicExplainedSoNextTagIsShort() =
+        runTest {
+            signedIn()
+            val writer = controller()
+            assertFalse(writer.publicWritesExplained.value)
+
+            writer.compose(target, "Lovely terrace", photos = emptyList())
+            runCurrent()
+            assertTrue(writer.publicWritesExplained.value)
+            assertTrue(phone.flag(PUBLIC_WRITES_EXPLAINED))
+
+            writer.tag(target, "coffee")
+            runCurrent()
+            assertEquals(listOf("Tagged “coffee”."), messages)
         }
 }

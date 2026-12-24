@@ -4,14 +4,11 @@ import kotlinx.datetime.TimeZone
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.builtins.ListSerializer
-import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonArray
-import kotlinx.serialization.json.jsonObject
-import kotlinx.serialization.json.jsonPrimitive
 import to.pubky.maps.search.SearchJson
 import to.pubky.maps.search.geoPointOrNull
 import to.pubky.maps.search.isEventType
@@ -142,22 +139,6 @@ internal fun addressLine(address: Map<String, String>): String? {
     return listOfNotNull(street, town).joinToString(", ").ifEmpty { null }
 }
 
-/** One page of the public lists that hold a place (`GET /v1/resources/{id}/collections`). */
-data class CollectionRefs(
-    val items: List<CollectionRef>,
-    val cursor: String?,
-)
-
-data class CollectionRef(
-    val uri: String,
-    val author: String,
-)
-
-fun parsePinakesCollections(json: String): CollectionRefs {
-    val page = SearchJson.decodeFromString(PinakesCollectionPage.serializer(), json)
-    return CollectionRefs(page.items.map { CollectionRef(it.uri, it.author) }, page.cursor)
-}
-
 /** One Nexus resource view (`POST /v1/stream/resources/by_ids`), as the page merges them. */
 data class ResourceView(
     val id: String,
@@ -235,7 +216,7 @@ fun parseNexusPosts(
             kind = post.kind,
             content = post.content.trim(),
             indexedAt = post.indexedAt,
-            images = post.attachments.mapNotNull { nexusImage(it, server) },
+            images = post.attachments.mapNotNull { nexusImage(it, server) }.distinctBy { it.url },
         )
     }
 
@@ -272,58 +253,6 @@ fun parseNexusUsers(
                 followed = user.relationship?.following == true,
             )
         }
-
-/**
- * Reads Nexus' collection posts (`POST /v1/stream/posts/by_ids`) as lists: a collection's content is
- * `{"name", "items": [{"uri"}, ...]}`; other posts and unknown ones are skipped. A list counts only
- * its items whose URI [mayBeMapPlace] (the core's rule, the one the user's bookmarks are filtered with),
- * so another app's objects in it (a pubky.app post, a profile) are not called places.
- */
-fun parseNexusCollections(
-    json: String,
-    viewer: String?,
-    mayBeMapPlace: (String) -> Boolean,
-): List<PlaceList> =
-    SearchJson
-        .parseToJsonElement(json)
-        .jsonArray
-        .filterIsInstance<JsonObject>()
-        .map { SearchJson.decodeFromJsonElement(NexusPostView.serializer(), it).details }
-        .filter { it.kind == "collection" && !it.deleted }
-        .map { post ->
-            val content = runCatching { SearchJson.parseToJsonElement(post.content).jsonObject }.getOrNull()
-            PlaceList(
-                uri = post.uri,
-                author = post.author,
-                name =
-                    content
-                        ?.get("name")
-                        ?.jsonPrimitive
-                        ?.contentOrNull
-                        ?.trim()
-                        ?.ifEmpty { null },
-                itemCount = (content?.get("items") as? JsonArray)?.let { placeCount(it, mayBeMapPlace) },
-                mine = post.author == viewer,
-            )
-        }
-
-/** How many of a collection's [items] point at something that may be a place; an item without a URI is not one. */
-private fun placeCount(
-    items: JsonArray,
-    mayBeMapPlace: (String) -> Boolean,
-): Int =
-    items.count { item ->
-        val uri = ((item as? JsonObject)?.get("uri") as? JsonPrimitive)?.takeIf { it.isString }?.content
-        uri != null && mayBeMapPlace(uri)
-    }
-
-/** `author:postId` of a `pubky://<author>/pub/social/v1/posts/<id>` post, as Nexus' by_ids takes it. */
-internal fun globalPostId(uri: String): String? {
-    val rest = uri.removePrefix("pubky://").takeIf { it != uri } ?: return null
-    val author = rest.substringBefore('/')
-    val id = rest.substringAfter("/pub/social/v1/posts/", "").takeIf { it.isNotEmpty() && '/' !in it } ?: return null
-    return "$author:$id"
-}
 
 @Serializable
 private data class PinakesCardRead(
@@ -392,18 +321,6 @@ private data class PinakesCredit(
     val author: String? = null,
     val license: String? = null,
     @SerialName("license_url") val licenseUrl: String? = null,
-)
-
-@Serializable
-private data class PinakesCollectionPage(
-    val items: List<PinakesCollection> = emptyList(),
-    val cursor: String? = null,
-)
-
-@Serializable
-private data class PinakesCollection(
-    val uri: String,
-    val author: String,
 )
 
 @Serializable

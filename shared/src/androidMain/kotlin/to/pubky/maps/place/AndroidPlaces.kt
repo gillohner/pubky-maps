@@ -7,7 +7,6 @@ import kotlinx.coroutines.Dispatchers
 import to.pubky.maps.config.AppSettings
 import to.pubky.maps.config.Service
 import to.pubky.maps.config.SettingsRepository
-import to.pubky.maps.core.mayBeMapPlace
 import to.pubky.maps.map.HttpTileProbe
 import to.pubky.maps.map.MapPlacesLayer
 import to.pubky.maps.map.StyleIcons
@@ -92,7 +91,6 @@ fun androidPlaceServices(
             client = client,
             pinakesServers = { readablePinakes(servers(Service.Pinakes)) },
             nexusServers = { servers(Service.Nexus) },
-            mayBeMapPlace = ::mayBeMapPlace,
             pinakesLimits = pinakesLimits,
             pinakesResolves = pinakesResolves,
         )

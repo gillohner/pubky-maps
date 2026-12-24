@@ -438,12 +438,13 @@ class WriteInteractionTest {
 
     private fun assertAboveKeyboard(
         imeHeight: Dp,
+        snackbarText: String = "Tagged “cozy”.",
         checkSuggestionsAndCounter: Boolean = true,
     ) {
         val keyboardTop = compose.onRoot().getUnclippedBoundsInRoot().bottom - imeHeight
         val undo = compose.onNodeWithText("Undo").getBoundsInRoot()
         assertTrue("Undo snackbar bottom ${undo.bottom} <= keyboard top $keyboardTop", undo.bottom <= keyboardTop)
-        val snackbar = compose.onNodeWithText("Tagged “cozy”. Tags are public.").getBoundsInRoot()
+        val snackbar = compose.onNodeWithText(snackbarText).getBoundsInRoot()
         assertTrue("Snackbar bottom ${snackbar.bottom} <= keyboard top $keyboardTop", snackbar.bottom <= keyboardTop)
 
         if (checkSuggestionsAndCounter) {
@@ -463,7 +464,7 @@ class WriteInteractionTest {
         mine = listOf(OwnTag(osm, "cozy", pending = true))
         showPlace(
             initialStop = SheetStop.Full,
-            snackbarText = "Tagged “cozy”. Tags are public.",
+            snackbarText = "Tagged “cozy”.",
             initialTagEditing = true,
             imeHeight = imeHeight,
         )
@@ -477,16 +478,17 @@ class WriteInteractionTest {
     fun largeFontPhoneImeKeepsSnackbarFieldCounterAndSuggestionsAboveKeyboard() {
         val imeHeight = 280.dp
         mine = listOf(OwnTag(osm, "cozy", pending = true))
+        val firstTag = "Tagged “cozy”. Public: anyone can read it and see that it is yours."
         showPlace(
             initialStop = SheetStop.Full,
-            snackbarText = "Tagged “cozy”. Tags are public.",
+            snackbarText = firstTag,
             initialTagEditing = true,
             fontScale = 2f,
             imeHeight = imeHeight,
         )
         compose.onNodeWithContentDescription("Add tag").performTextInput("1234567890123456")
         compose.waitForIdle()
-        assertAboveKeyboard(imeHeight)
+        assertAboveKeyboard(imeHeight, snackbarText = firstTag)
     }
 
     @Test
@@ -496,7 +498,7 @@ class WriteInteractionTest {
         mine = listOf(OwnTag(osm, "cozy", pending = true))
         showPlace(
             initialStop = SheetStop.Full,
-            snackbarText = "Tagged “cozy”. Tags are public.",
+            snackbarText = "Tagged “cozy”.",
             initialTagEditing = true,
             fontScale = 2f,
             imeHeight = imeHeight,
@@ -513,13 +515,13 @@ class WriteInteractionTest {
         mine = listOf(OwnTag(osm, "cozy", pending = true))
         showPlace(
             initialStop = SheetStop.Full,
-            snackbarText = "Tagged “cozy”. Tags are public.",
+            snackbarText = "Tagged “cozy”.",
             initialTagEditing = true,
             imeHeight = imeHeight,
         )
         compose.waitForIdle()
         val keyboardTop = compose.onRoot().getUnclippedBoundsInRoot().bottom - imeHeight
-        val snackbar = compose.onNodeWithText("Tagged “cozy”. Tags are public.").getBoundsInRoot()
+        val snackbar = compose.onNodeWithText("Tagged “cozy”.").getBoundsInRoot()
         assertTrue("Snackbar bottom ${snackbar.bottom} <= keyboard top $keyboardTop", snackbar.bottom <= keyboardTop)
         val field = compose.onNodeWithContentDescription("Add tag").getBoundsInRoot()
         assertTrue("Tag field bottom ${field.bottom} <= keyboard top $keyboardTop", field.bottom <= keyboardTop)
@@ -532,7 +534,7 @@ class WriteInteractionTest {
         mine = listOf(OwnTag(osm, "cozy", pending = true))
         showPlace(
             initialStop = SheetStop.Half,
-            snackbarText = "Tagged “cozy”. Tags are public.",
+            snackbarText = "Tagged “cozy”.",
             imeHeight = imeHeight,
         )
         assertAboveKeyboard(imeHeight, checkSuggestionsAndCounter = false)
@@ -560,10 +562,22 @@ class WriteInteractionTest {
         assertTrue("Last suggestion bottom ${suggestion.bottom} <= keyboard top $keyboardTop", suggestion.bottom <= keyboardTop)
     }
 
-    private fun placeTagUndo(name: String) {
+    private fun placeTagUndo(
+        name: String,
+        snackbarText: String = "Tagged “cozy”.",
+        fontScale: Float? = null,
+        aboveHeader: Boolean = true,
+    ) {
         mine = listOf(OwnTag(osm, "cozy", pending = true))
-        showPlace(initialStop = SheetStop.Half, snackbarText = "Tagged “cozy”. Tags are public.")
-        compose.onNodeWithText("Undo").assertExists()
+        showPlace(initialStop = SheetStop.Half, snackbarText = snackbarText, fontScale = fontScale)
+        compose.onNodeWithText(snackbarText).assertExists()
+        val root = compose.onRoot().getUnclippedBoundsInRoot()
+        val undo = compose.onNodeWithText("Undo").getBoundsInRoot()
+        assertTrue("Undo stays inside width (${undo.right} <= ${root.right})", undo.right <= root.right)
+        if (aboveHeader) {
+            val headerTop = compose.onNodeWithText("Conditorei Schober").getBoundsInRoot().top
+            assertTrue("Snackbar (${undo.bottom}) stays above the place name ($headerTop)", undo.bottom <= headerTop)
+        }
         captureScreenRoboImage("screenshots/$name.png")
     }
 
@@ -577,9 +591,27 @@ class WriteInteractionTest {
 
     @Test
     @Config(qualifiers = "$TABLET-notnight-mdpi")
-    fun tagUndoTabletLight() = placeTagUndo("write-place-tag-undo-tablet-light")
+    fun tagUndoTabletLight() = placeTagUndo("write-place-tag-undo-tablet-light", aboveHeader = false)
 
     @Test
     @Config(qualifiers = "$TABLET-night-mdpi")
-    fun tagUndoTabletDark() = placeTagUndo("write-place-tag-undo-tablet-dark")
+    fun tagUndoTabletDark() = placeTagUndo("write-place-tag-undo-tablet-dark", aboveHeader = false)
+
+    @Test
+    @Config(qualifiers = "$SMALL_PHONE-notnight-mdpi")
+    fun tagUndoFirstLargeFontSmallPhoneLight() =
+        placeTagUndo(
+            "write-place-tag-undo-first-large-font-smallphone-light",
+            snackbarText = "Tagged “cozy”. Public: anyone can read it and see that it is yours.",
+            fontScale = 2f,
+        )
+
+    @Test
+    @Config(qualifiers = "$SMALL_PHONE-night-mdpi")
+    fun tagUndoFirstLargeFontSmallPhoneDark() =
+        placeTagUndo(
+            "write-place-tag-undo-first-large-font-smallphone-dark",
+            snackbarText = "Tagged “cozy”. Public: anyone can read it and see that it is yours.",
+            fontScale = 2f,
+        )
 }

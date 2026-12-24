@@ -207,7 +207,7 @@ class PlaceSheetInteractionTest {
         compose.setContent {
             PubkyMapsTheme {
                 val host = remember { SnackbarHostState() }
-                LaunchedEffect(Unit) { host.showSnackbar("Tagged “hot-chocolate”. Tags are public.", "Undo") }
+                LaunchedEffect(Unit) { host.showSnackbar("Tagged “hot-chocolate”.", "Undo") }
                 MapScreen(
                     attribution =
                         ServerDefaults.lists

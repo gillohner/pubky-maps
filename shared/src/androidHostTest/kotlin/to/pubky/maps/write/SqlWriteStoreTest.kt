@@ -12,6 +12,7 @@ import java.util.Properties
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 private const val USER = "8pinxxgqs41n4aididenw5apqp1urfmzdztr8jt4abrkdn435ewo"
@@ -329,8 +330,11 @@ class SqlWriteStoreTest {
         phone.putPointPlace("geo:3,4")
         phone.putPointPlace("geo:5,6")
         phone.deletePointPlace("geo:5,6")
+        assertFalse(phone.flag(PUBLIC_WRITES_EXPLAINED))
+        phone.setFlag(PUBLIC_WRITES_EXPLAINED)
 
-        val read = SqlPhoneStore(driver).read()
+        val reopened = SqlPhoneStore(driver)
+        val read = reopened.read()
         assertEquals(
             listOf(
                 PhoneSaved("https://www.openstreetmap.org/node/1", "Schober", 30, GeoPoint(47.37159, 8.54531), "Café · Napfgasse 4"),
@@ -340,6 +344,7 @@ class SqlWriteStoreTest {
         )
         assertEquals(listOf(phoneList), read.lists)
         assertEquals(setOf("geo:3,4"), read.pointPlaces)
+        assertTrue(reopened.flag(PUBLIC_WRITES_EXPLAINED))
     }
 
     @Test

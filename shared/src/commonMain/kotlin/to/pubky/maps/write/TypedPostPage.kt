@@ -4,7 +4,10 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Button
@@ -20,6 +23,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -27,6 +31,7 @@ import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import to.pubky.maps.links.GeoPoint
@@ -35,6 +40,7 @@ import to.pubky.maps.search.osmIdFromUrl
 import to.pubky.maps.settings.TypedPostsGrant
 import to.pubky.maps.ui.AppIcons
 import to.pubky.maps.ui.RadioRow
+import to.pubky.maps.ui.Space
 import kotlin.math.abs
 import kotlin.math.sign
 import kotlin.math.truncate
@@ -185,10 +191,20 @@ fun TypedPostPage(
     onPost: () -> Unit,
     onSignInAgain: () -> Unit,
     onClose: () -> Unit,
+    publicExplained: Boolean = false,
 ) {
     val draft = form.draft(choices)
     WritePage(title = "Add a typed post", place = placeName, onClose = onClose, action = {
-        Button(onClick = onPost, enabled = draft?.canPost() == true && grant != TypedPostsGrant.NotAllowed) { Text("Post") }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Icon(
+                AppIcons.Public,
+                contentDescription = "Posts are public",
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(18.dp),
+            )
+            Spacer(Modifier.width(Space.sm))
+            Button(onClick = onPost, enabled = draft?.canPost() == true && grant != TypedPostsGrant.NotAllowed) { Text("Post") }
+        }
     }) {
         if (grant == TypedPostsGrant.NotAllowed) {
             Column {
@@ -196,7 +212,7 @@ fun TypedPostPage(
                 TextButton(onClick = onSignInAgain) { Text("Sign in again") }
             }
         }
-        KeptNote(Kept.Public)
+        if (!publicExplained) KeptNote(Kept.Public)
         WriteSection("What") {
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 for (kind in TypedKind.entries) {
@@ -431,6 +447,7 @@ fun TypedPostRoute(
     onClose: () -> Unit,
 ) {
     var form by rememberSaveable(stateSaver = TypedForm.saver) { androidx.compose.runtime.mutableStateOf(TypedForm()) }
+    val publicExplained by writes.publicWritesExplained.collectAsStateWithLifecycle()
     val choices = FoundChoices.of(target.uri, target.point)
     TypedPostPage(
         placeName = target.name,
@@ -447,5 +464,6 @@ fun TypedPostRoute(
         },
         onSignInAgain = onSignInAgain,
         onClose = onClose,
+        publicExplained = publicExplained,
     )
 }

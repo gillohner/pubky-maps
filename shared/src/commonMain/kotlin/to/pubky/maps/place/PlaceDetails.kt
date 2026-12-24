@@ -168,18 +168,6 @@ data class PlacePhoto(
     val thumbnailUrl: String,
 )
 
-/** A public list (collection post) that holds the place. */
-@Serializable
-data class PlaceList(
-    val uri: String,
-    val author: String,
-    val name: String?,
-    /** How many of its items can be places (other apps' objects in it are not counted); null when unreadable. */
-    val itemCount: Int?,
-    /** The signed-in user's own list. */
-    val mine: Boolean,
-)
-
 /** Pubky's social data about the place, from Nexus. */
 @Serializable
 data class PlaceSocial(
@@ -199,12 +187,11 @@ data class PlaceSnapshot(
     val people: List<PlacePerson> = emptyList(),
     val posts: List<PlacePost> = emptyList(),
     val photos: List<PlacePhoto> = emptyList(),
-    val lists: List<PlaceList> = emptyList(),
     /** When it was saved, epoch milliseconds: the cache keeps the newest. */
     val savedAt: Long = 0,
     /**
-     * How old its card, posts and lists are (epoch ms): the date of the saved copy they came from when
-     * a part failed, else [savedAt]; null in copies saved before this field: [savedAt].
+     * How old its card and posts are (epoch ms): the date of the saved copy they came from when a part
+     * failed, else [savedAt]; null in copies saved before this field: [savedAt].
      */
     val contentAt: Long? = null,
     /**
@@ -214,8 +201,8 @@ data class PlaceSnapshot(
      */
     val socialAt: Long? = null,
     /**
-     * Whose page it was (the signed-in user's pubky id, null signed out): their own tags and lists and
-     * whom they follow are true only for them.
+     * Whose page it was (the signed-in user's pubky id, null signed out): their own tags and whom they
+     * follow are true only for them.
      */
     val viewer: String? = null,
     /** Wikipedia article introduction cached for offline reopening; null when the place had none. */
@@ -229,14 +216,13 @@ data class PlaceSnapshot(
 ) {
     /**
      * This snapshot as [viewer] may see it: for someone else (another account, or signed out), nothing
-     * is theirs and they follow nobody; lists they wrote are theirs again.
+     * is theirs and they follow nobody.
      */
     fun forViewer(viewer: String?): PlaceSnapshot {
         if (viewer == this.viewer) return this
         return copy(
             social = social?.copy(tags = social.tags.map { it.copy(mine = false) }),
             people = people.map { it.copy(followed = false) },
-            lists = lists.map { it.copy(mine = viewer != null && it.author == viewer) },
             viewer = viewer,
         )
     }

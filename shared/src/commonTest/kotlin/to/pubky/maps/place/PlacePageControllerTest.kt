@@ -37,14 +37,21 @@ internal class FakePlaceData : PlaceData {
 
     /** Only Nexus' posts (replies and photos) do not answer. */
     var postsDown = false
+    var repliesDown = false
+    var embedsDown = false
     var cardGate: CompletableDeferred<Unit>? = null
     val viewers = mutableListOf<String?>()
     val askedLinks = mutableListOf<List<String>>()
     val askedCards = mutableListOf<List<String>>()
+    val askedPeople = mutableListOf<List<String>>()
     val replyPages = mutableListOf<Int>()
+    val embedPages = mutableListOf<Int>()
 
     /** Replies Nexus has for the Schober (newest first), 20 per page. */
     var replies: List<PlacePost> = parseNexusPosts(PlaceFixtures.read("nexus-replies-schober.json"), PlaceFixtures.NEXUS)
+
+    /** Embed posts Nexus has for the Schober (newest first), 40 per page. */
+    var embeds: List<PlacePost> = parseNexusPosts(PlaceFixtures.read("nexus-embeds-schober.json"), PlaceFixtures.NEXUS)
 
     /** The OSM details the Schober's card brings; null keeps the recorded card's (none). */
     var schoberFacts: Map<String, String>? = null
@@ -86,11 +93,6 @@ internal class FakePlaceData : PlaceData {
         return pinakes { resolves[uri]?.let { parseResolvedCard(PlaceFixtures.read(it)) } }
     }
 
-    override suspend fun collections(
-        cardId: String,
-        viewer: String?,
-    ) = pinakes { parsePinakesCollections(PlaceFixtures.read("pinakes-collections-schober.json")) }
-
     override suspend fun placesIn(
         bbox: GeoBox,
         cursor: String?,
@@ -109,6 +111,7 @@ internal class FakePlaceData : PlaceData {
                     if (view.uri == SCHOBER) {
                         view.copy(
                             replies = replies.size,
+                            embeds = embeds.size,
                             tags =
                                 view.tags.map {
                                     if (it.label == "cake" &&
@@ -132,33 +135,34 @@ internal class FakePlaceData : PlaceData {
         embeds: Boolean,
         skip: Int,
         limit: Int,
-    ): SourceAnswer<List<PlacePost>> =
-        if (postsDown) {
+    ): SourceAnswer<List<PlacePost>> {
+        val streamDown = postsDown || if (embeds) embedsDown else repliesDown
+        return if (streamDown) {
             SourceAnswer.Unreachable
         } else {
             nexus {
                 if (embeds) {
-                    parseNexusPosts(PlaceFixtures.read("nexus-embeds-schober.json"), PlaceFixtures.NEXUS)
+                    embedPages += skip
+                    this.embeds.drop(skip).take(limit)
                 } else {
                     replyPages += skip
                     replies.drop(skip).take(limit)
                 }
             }
         }
+    }
 
     override suspend fun people(
         ids: List<String>,
         viewer: String?,
-    ) = nexus {
-        parseNexusUsers(PlaceFixtures.read("nexus-users.json"), PlaceFixtures.NEXUS)
-            .filter { it.id in ids }
-            .map { if (it.name == "Pinakes Test 5") it.copy(followed = true) else it }
+    ): SourceAnswer<List<PlacePerson>> {
+        askedPeople += ids
+        return nexus {
+            parseNexusUsers(PlaceFixtures.read("nexus-users.json"), PlaceFixtures.NEXUS)
+                .filter { it.id in ids }
+                .map { if (it.name == "Pinakes Test 5") it.copy(followed = true) else it }
+        }
     }
-
-    override suspend fun lists(
-        postUris: List<String>,
-        viewer: String?,
-    ) = nexus { parseNexusCollections(PlaceFixtures.read("nexus-collection-posts.json"), viewer, PlaceFixtures.webLinks) }
 
     companion object {
         const val SCHOBER = "https://www.openstreetmap.org/node/270803095"
@@ -693,15 +697,14 @@ class PlacePageControllerTest {
             val data = FakePlaceData()
             val pages = controller(data)
             pages.open(schober)
-            assertEquals(PlacePart.entries.toSet(), pages.state.value!!.loading)
+            assertEquals(setOf(PlacePart.Card, PlacePart.Social, PlacePart.Posts), pages.state.value!!.loading)
             advanceUntilIdle()
             val page = pages.state.value!!
             assertEquals(emptySet<PlacePart>(), page.loading)
             assertFalse(page.offline)
             assertEquals("Conditorei schober", page.card?.name)
             assertEquals("coffee", page.tags.first().label)
-            assertEquals(1, page.posts.size)
-            assertEquals(3, page.lists.size)
+            assertEquals(3, page.posts.size)
             assertEquals("Pinakes Test 10", page.people[PlaceFixtures.TESTER]?.name)
             // Nexus is asked about every spelling people used for the place.
             assertTrue(data.askedLinks.single().containsAll(listOf(FakePlaceData.SCHOBER, "https://www.openstreetmap.org/node/270803095/")))
@@ -720,7 +723,6 @@ class PlacePageControllerTest {
             assertTrue(page.tags.first().mine)
             val coffee = page.tags.single { it.label == "coffee" }
             assertEquals(true, page.people[coffee.taggers.first()]?.followed)
-            assertTrue(page.lists.all { it.mine })
         }
 
     @Test
@@ -798,8 +800,7 @@ class PlacePageControllerTest {
             assertEquals(saved.savedAt, page.savedAt)
             assertEquals("Conditorei schober", page.card?.name)
             assertEquals(4, page.tags.size)
-            assertEquals(3, page.lists.size)
-            assertEquals(1, page.posts.size)
+            assertEquals(3, page.posts.size)
             // Nothing new to keep: the saved copy stays as it was.
             assertEquals(saved, cache.saved[FakePlaceData.SCHOBER])
         }
@@ -816,11 +817,6 @@ class PlacePageControllerTest {
                     .tags
                     .any { it.mine },
             )
-            assertTrue(
-                signedIn.state.value!!
-                    .lists
-                    .all { it.mine },
-            )
             assertEquals(PlaceFixtures.TESTER, cache.saved[FakePlaceData.SCHOBER]?.viewer)
 
             // Signed out, everything offline: the saved page, with nothing of the old account's.
@@ -836,20 +832,14 @@ class PlacePageControllerTest {
             assertTrue(page.offline)
             assertEquals(4, page.tags.size)
             assertFalse(page.tags.any { it.mine })
-            assertFalse(page.lists.any { it.mine })
             assertFalse(page.people.values.any { it.followed })
 
-            // Another account: its own lists are its own again.
+            // Another account: its own data is hidden.
             val other = controller(down, cache, viewer = "someoneelse").also { it.open(schober) }
             advanceUntilIdle()
             assertFalse(
                 other.state.value!!
                     .tags
-                    .any { it.mine },
-            )
-            assertFalse(
-                other.state.value!!
-                    .lists
                     .any { it.mine },
             )
         }
@@ -919,7 +909,7 @@ class PlacePageControllerTest {
             assertEquals(listOf("kept"), page.tags.map { it.label })
             assertFalse(page.tags.single().mine)
             assertEquals("Conditorei schober", page.card?.name)
-            assertEquals(1, page.posts.size)
+            assertEquals(3, page.posts.size)
             assertEquals(saved.savedAt, page.shownAt)
         }
 
@@ -1019,22 +1009,14 @@ class PlacePageControllerTest {
         }
 
     @Test
-    fun theListCountIsTheCardsNotThePageShown() =
-        runTest {
-            val pages = controller(FakePlaceData())
-            pages.open(schober)
-            advanceUntilIdle()
-            val page = pages.state.value!!
-            assertEquals(3, page.listCount)
-            val bigger = page.copy(card = page.card!!.copy(collections = 25))
-            assertEquals(25, bigger.listCount)
-        }
-
-    @Test
     fun postsArePaged() =
         runTest {
             val one = parseNexusPosts(PlaceFixtures.read("nexus-replies-schober.json"), PlaceFixtures.NEXUS).single()
-            val data = FakePlaceData().apply { replies = (0 until 45).map { one.copy(uri = "${one.uri}-$it", indexedAt = 1000L - it) } }
+            val data =
+                FakePlaceData().apply {
+                    replies = (0 until 45).map { one.copy(uri = "${one.uri}-$it", indexedAt = 1000L - it) }
+                    embeds = emptyList()
+                }
             val pages = controller(data)
             pages.open(schober)
             advanceUntilIdle()
@@ -1057,14 +1039,108 @@ class PlacePageControllerTest {
         }
 
     @Test
-    fun aPlacePinakesDoesNotKnowHasNoCardAndNoLists() =
+    fun embedPostsAppearInPostsSortedByDateWithAuthorsAndShareCacheAndOwnPostDedup() =
+        runTest {
+            val reply = parseNexusPosts(PlaceFixtures.read("nexus-replies-schober.json"), PlaceFixtures.NEXUS).single()
+            val existingEmbeds = parseNexusPosts(PlaceFixtures.read("nexus-embeds-schober.json"), PlaceFixtures.NEXUS)
+            val newestAt = (listOf(reply) + existingEmbeds).maxOf { it.indexedAt } + 50_000
+            val rankedReply = reply.copy(indexedAt = newestAt - 10_000)
+            val embedNew =
+                reply.copy(
+                    uri = "pubky://embed/new",
+                    author = PlaceFixtures.TESTER,
+                    content = "Photo post newest",
+                    indexedAt = newestAt,
+                )
+            val data =
+                FakePlaceData().apply {
+                    replies = listOf(rankedReply)
+                    embeds = listOf(embedNew) + existingEmbeds
+                }
+            val cache = MemoryPlaceCache()
+            val pages = controller(data, cache)
+            pages.open(schober)
+            advanceUntilIdle()
+            val page = pages.state.value!!
+            assertEquals(4, page.posts.size)
+            assertEquals(listOf(embedNew.uri, rankedReply.uri), page.posts.take(2).map { it.uri })
+            assertTrue(page.posts.any { it.content.startsWith("A place, for the card overview.") })
+            assertEquals("Pinakes Test 10", page.people[PlaceFixtures.TESTER]?.name)
+            // Own post row is dropped once Nexus' merged posts carry that URI (no double card).
+            val own =
+                listOf(
+                    to.pubky.maps.write
+                        .OwnPost(FakePlaceData.SCHOBER, "Photo post newest", embedNew.indexedAt, uri = embedNew.uri),
+                    to.pubky.maps.write
+                        .OwnPost(FakePlaceData.SCHOBER, "Pending post", embedNew.indexedAt + 1, uri = null),
+                )
+            val ownShown =
+                to.pubky.maps.write
+                    .ownPostRows(own, page.posts, PlaceFixtures.TESTER)
+            assertEquals(listOf("Pending post"), ownShown.map { it.content })
+        }
+
+    @Test
+    fun embedsArePagedAlongsideRepliesAndCoverCachedPageAndOneFailingKeepsCache() =
+        runTest {
+            val one = parseNexusPosts(PlaceFixtures.read("nexus-replies-schober.json"), PlaceFixtures.NEXUS).single()
+            val embedBase = parseNexusPosts(PlaceFixtures.read("nexus-embeds-schober.json"), PlaceFixtures.NEXUS).first()
+            val cache = MemoryPlaceCache()
+            val data =
+                FakePlaceData().apply {
+                    replies = (0 until 5).map { one.copy(uri = "${one.uri}-r$it", indexedAt = 100L - it) }
+                    embeds = (0 until 45).map { embedBase.copy(uri = "${embedBase.uri}-e$it", indexedAt = 1000L - it) }
+                }
+            val pages = controller(data, cache)
+            pages.open(schober)
+            advanceUntilIdle()
+            val first = pages.state.value!!
+            assertEquals(45, first.posts.size)
+            assertTrue(first.morePosts)
+            // Cached snapshot keeps only the newest POSTS_PAGE posts.
+            assertEquals(PlacePageController.POSTS_PAGE, cache.saved[FakePlaceData.SCHOBER]?.posts?.size)
+
+            pages.loadMorePosts()
+            advanceUntilIdle()
+            val second = pages.state.value!!
+            assertEquals(50, second.posts.size)
+            assertFalse(second.morePosts)
+            assertEquals(listOf(0, 40), data.embedPages)
+
+            // When only embeds fail later, the cached posts remain intact and loading marks failure.
+            val partialFail = FakePlaceData().apply { embedsDown = true }
+            val reopened = controller(partialFail, cache)
+            reopened.open(schober)
+            advanceUntilIdle()
+            val offlinePage = reopened.state.value!!
+            assertTrue(PlacePart.Posts in offlinePage.failed)
+            assertEquals(PlacePageController.POSTS_PAGE, offlinePage.posts.size)
+        }
+
+    @Test
+    fun signedInViewersProfileIsFetchedEvenWithoutTagsOrPosts() =
+        runTest {
+            val data =
+                FakePlaceData().apply {
+                    replies = emptyList()
+                    embeds = emptyList()
+                }
+            val pages = controller(data, viewer = PlaceFixtures.TESTER)
+            pages.open(schober)
+            advanceUntilIdle()
+            val page = pages.state.value!!
+            assertEquals("Pinakes Test 10", page.people[PlaceFixtures.TESTER]?.name)
+            assertTrue(data.askedPeople.any { PlaceFixtures.TESTER in it })
+        }
+
+    @Test
+    fun aPlacePinakesDoesNotKnowHasNoCardOrTags() =
         runTest {
             val pages = controller(FakePlaceData())
             pages.open(PlaceRef(uri = "geo:47.37,8.54", name = null, point = null, osm = null, source = PlaceSource.Coordinates))
             advanceUntilIdle()
             val page = pages.state.value!!
             assertNull(page.card)
-            assertEquals(emptyList(), page.lists)
             assertEquals(emptyList(), page.tags)
             assertFalse(page.offline)
         }
@@ -1410,7 +1486,6 @@ class PlacePageControllerTest {
                     people = emptyList(),
                     posts = emptyList(),
                     photos = emptyList(),
-                    lists = emptyList(),
                     savedAt = 10_000,
                     wikipedia = cachedSummary,
                     wikipediaAt = 10_000,

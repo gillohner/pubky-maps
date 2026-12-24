@@ -33,7 +33,7 @@ class HttpPlaceDataTest {
                         respond(PlaceFixtures.read("pinakes-bbox-zurich.json"), HttpStatusCode.OK, json)
                     },
                 )
-            val data = HttpPlaceData(client, { listOf("https://pinakes.example.org") }, { emptyList() }, mayBeMapPlace = { true })
+            val data = HttpPlaceData(client, { listOf("https://pinakes.example.org") }, { emptyList() })
 
             val answer = data.placesIn(zurich, cursor = "next")
 
@@ -68,7 +68,6 @@ class HttpPlaceDataTest {
                     client,
                     { listOf("https://old.example.org", "https://pinakes.example.org") },
                     { emptyList() },
-                    mayBeMapPlace = { true },
                 )
 
             val answer = data.placesIn(zurich, cursor = null)
@@ -78,32 +77,6 @@ class HttpPlaceDataTest {
             // The next server is asked, with the filter: an unfiltered answer would badge every point of interest.
             assertEquals(listOf("old.example.org", "pinakes.example.org"), asked.map { it.host })
             assertEquals(listOf("true", "true"), asked.map { it.parameters["referenced"] })
-        }
-
-    @Test
-    fun aCollectionCountsOnlyTheItemsTheCoresPlaceRuleTakes() =
-        runTest {
-            val asked = ArrayList<Pair<Url, String>>()
-            val client =
-                HttpClient(
-                    MockEngine { request ->
-                        asked += request.url to request.body.toByteArray().decodeToString()
-                        respond(PlaceFixtures.read("nexus-collection-posts.json"), HttpStatusCode.OK, json)
-                    },
-                )
-            // The rule the core gives: here only OpenStreetMap links, so pubky:// objects and other web links are no places.
-            val osmOnly = { uri: String -> uri.startsWith("https://www.openstreetmap.org/") }
-            val data = HttpPlaceData(client, { emptyList() }, { listOf("https://nexus.example.org") }, mayBeMapPlace = osmOnly)
-            val post = "pubky://${PlaceFixtures.TESTER}/pub/social/v1/posts/0035ZRTMYFEZ2"
-
-            val answer = data.lists(listOf(post, "https://not-a-post.example.org"), viewer = null)
-
-            assertIs<SourceAnswer.Answered<List<PlaceList>>>(answer)
-            assertEquals(listOf(7, 7, 1), answer.value.map { it.itemCount })
-            val (url, body) = asked.single()
-            assertEquals("/v1/stream/posts/by_ids", url.encodedPath)
-            // Nexus takes author:id; a URI that is no post is not asked for.
-            assertEquals("""{"post_ids":["${PlaceFixtures.TESTER}:0035ZRTMYFEZ2"]}""", body)
         }
 
     @Test
@@ -117,7 +90,7 @@ class HttpPlaceDataTest {
                         respond(PlaceFixtures.read("pinakes-lookup-zurich.json"), HttpStatusCode.OK, json)
                     },
                 )
-            val data = HttpPlaceData(client, { listOf("https://pinakes.example.org") }, { emptyList() }, mayBeMapPlace = { true })
+            val data = HttpPlaceData(client, { listOf("https://pinakes.example.org") }, { emptyList() })
             val museum = "https://www.openstreetmap.org/relation/3768127"
             val cafe = "https://www.openstreetmap.org/node/270803095"
 
@@ -159,7 +132,6 @@ class HttpPlaceDataTest {
                     client,
                     { listOf("https://small.example.org", "https://pinakes.example.org") },
                     { emptyList() },
-                    mayBeMapPlace = { true },
                     pinakesLimits = { server -> if (server == "https://small.example.org") PinakesLimits(lookup = 2) else null },
                 )
             val links = (1..5).map { "https://www.openstreetmap.org/node/$it" }
@@ -200,7 +172,6 @@ class HttpPlaceDataTest {
                     client,
                     { listOf("https://small.example.org", "https://pinakes.example.org") },
                     { emptyList() },
-                    mayBeMapPlace = { true },
                     pinakesLimits = { server -> if (server == "https://small.example.org") PinakesLimits(lookup = 2) else null },
                 )
 
@@ -229,7 +200,6 @@ class HttpPlaceDataTest {
                     client,
                     { listOf("https://pinakes.example.org") },
                     { emptyList() },
-                    mayBeMapPlace = { true },
                     pinakesLimits = { PinakesLimits(searchPage = 10_000) },
                 )
 
@@ -254,7 +224,6 @@ class HttpPlaceDataTest {
                     client,
                     { listOf("https://pinakes.example.org") },
                     { emptyList() },
-                    mayBeMapPlace = { true },
                     pinakesLimits = { PinakesLimits(searchPage = 100) },
                 )
 
@@ -283,7 +252,6 @@ class HttpPlaceDataTest {
                     client,
                     { listOf("https://old.example.org", "https://pinakes.example.org") },
                     { emptyList() },
-                    mayBeMapPlace = { true },
                 )
 
             val answer = data.cards(listOf("https://www.openstreetmap.org/relation/3768127"))
@@ -305,7 +273,7 @@ class HttpPlaceDataTest {
                         respond(PlaceFixtures.read("pinakes-resolve-cafe8.json"), HttpStatusCode.OK, json)
                     },
                 )
-            val data = HttpPlaceData(client, { listOf("https://pinakes.example.org") }, { emptyList() }, mayBeMapPlace = { true })
+            val data = HttpPlaceData(client, { listOf("https://pinakes.example.org") }, { emptyList() })
             val cafe = "https://www.openstreetmap.org/node/10297992469"
 
             val answer = data.resolve(cafe)
@@ -334,7 +302,7 @@ class HttpPlaceDataTest {
                     },
                 )
             val refusing =
-                HttpPlaceData(client, { listOf("https://refusing.example.org", "https://pinakes.example.org") }, { emptyList() }, { true })
+                HttpPlaceData(client, { listOf("https://refusing.example.org", "https://pinakes.example.org") }, { emptyList() })
             val refused = refusing.resolve("notalink")
             assertIs<SourceAnswer.Answered<PlaceCardInfo?>>(refused)
             assertEquals(null, refused.value)
@@ -343,7 +311,7 @@ class HttpPlaceDataTest {
             // A server that fails, or an older one without reads on demand (404), hands over to the next.
             asked.clear()
             val servers = listOf("https://down.example.org", "https://old.example.org", "https://pinakes.example.org")
-            val failing = HttpPlaceData(client, { servers }, { emptyList() }, { true })
+            val failing = HttpPlaceData(client, { servers }, { emptyList() })
             val answer = failing.resolve("https://www.openstreetmap.org/node/10297992469")
             assertIs<SourceAnswer.Answered<PlaceCardInfo?>>(answer)
             assertEquals("https://pinakes.example.org", answer.server)
@@ -380,7 +348,7 @@ class HttpPlaceDataTest {
             val cafe = "https://www.openstreetmap.org/node/10297992469"
 
             // Asked, the first would refuse the element as a broken link and end the read without a card.
-            val answer = HttpPlaceData(client, { servers }, { emptyList() }, { true }, pinakesResolves = resolves::get).resolve(cafe)
+            val answer = HttpPlaceData(client, { servers }, { emptyList() }, pinakesResolves = resolves::get).resolve(cafe)
             assertIs<SourceAnswer.Answered<PlaceCardInfo?>>(answer)
             assertEquals("Café 8", answer.value?.name)
             assertEquals("https://older.example.org", answer.server, "one whose info names no kinds is asked")
@@ -388,7 +356,7 @@ class HttpPlaceDataTest {
 
             asked.clear()
             val named =
-                HttpPlaceData(client, { servers - "https://older.example.org" }, { emptyList() }, { true }, pinakesResolves = resolves::get)
+                HttpPlaceData(client, { servers - "https://older.example.org" }, { emptyList() }, pinakesResolves = resolves::get)
             assertEquals("https://pinakes.example.org", (named.resolve(cafe) as SourceAnswer.Answered).server)
             assertEquals(listOf("pinakes.example.org"), asked)
 
@@ -399,7 +367,6 @@ class HttpPlaceDataTest {
                     client,
                     { listOf("https://web-only.example.org") },
                     { emptyList() },
-                    { true },
                     pinakesResolves = resolves::get,
                 )
             assertEquals(SourceAnswer.Unreachable, none.resolve(cafe))
@@ -421,7 +388,7 @@ class HttpPlaceDataTest {
                         }
                     },
                 )
-            val data = HttpPlaceData(client, { listOf("https://pinakes.example.org") }, { emptyList() }, mayBeMapPlace = { true })
+            val data = HttpPlaceData(client, { listOf("https://pinakes.example.org") }, { emptyList() })
 
             assertEquals(SourceAnswer.Unreachable, data.resolve("https://www.openstreetmap.org/node/10297992469"))
             // Its rate limit for reads on demand cools only those down.
@@ -434,7 +401,7 @@ class HttpPlaceDataTest {
     fun aCardReadThatFindsOnlyAFailedReadOnDemandIsNoCard() =
         runTest {
             val client = HttpClient(MockEngine { respond(PlaceFixtures.read("pinakes-resolve-missing.json"), HttpStatusCode.OK, json) })
-            val data = HttpPlaceData(client, { listOf("https://pinakes.example.org") }, { emptyList() }, mayBeMapPlace = { true })
+            val data = HttpPlaceData(client, { listOf("https://pinakes.example.org") }, { emptyList() })
 
             val answer = data.card(listOf("https://www.openstreetmap.org/node/3815076017"))
 

@@ -32,9 +32,9 @@ import kotlin.math.floor
 import kotlin.time.Duration.Companion.seconds
 
 /**
- * What the place page and the map's Pubky places layer read: Pinakes (cards, lists, places in an
- * area) and Nexus (tags, posts, people, list names). Each answer says which server gave it, or that
- * no server of the list answered.
+ * What the place page and the map's Pubky places layer read: Pinakes (cards, places in an area) and
+ * Nexus (tags, posts, people). Each answer says which server gave it, or that no server of the list
+ * answered.
  */
 interface PlaceData {
     /** The card of the first of [uris] Pinakes knows; an answer of null when it knows none. */
@@ -55,12 +55,6 @@ interface PlaceData {
      * what it read, so a later [card] finds the link.
      */
     suspend fun resolve(uri: String): SourceAnswer<PlaceCardInfo?>
-
-    /** The public lists that hold the card [cardId], the [viewer]'s own first. */
-    suspend fun collections(
-        cardId: String,
-        viewer: String?,
-    ): SourceAnswer<CollectionRefs>
 
     /**
      * The places someone referenced on Pubky in [bbox] (west, south, east, north), one page from
@@ -92,12 +86,6 @@ interface PlaceData {
         ids: List<String>,
         viewer: String?,
     ): SourceAnswer<List<PlacePerson>>
-
-    /** The collection posts [postUris] (at most 100) as named lists, each counting the items that can be places. */
-    suspend fun lists(
-        postUris: List<String>,
-        viewer: String?,
-    ): SourceAnswer<List<PlaceList>>
 }
 
 /** The most links one Pinakes lookup (`POST /v1/resources/lookup`) takes. */
@@ -145,8 +133,6 @@ class HttpPlaceData(
     private val client: HttpClient,
     private val pinakesServers: () -> List<String>,
     private val nexusServers: () -> List<String>,
-    /** Whether a collection item's URI can be a place (the core's `mayBeMapPlace`), for [lists]' counts. */
-    private val mayBeMapPlace: (String) -> Boolean,
     /**
      * What each Pinakes said it takes in one request (`/v1/info`); null for a server that has not
      * said, which gets the app's own caps ([LOOKUP_BATCH], [MAP_PAGE]).
@@ -205,20 +191,6 @@ class HttpPlaceData(
                 val json = response.bodyOrThrow()
                 withContext(Dispatchers.Default) { parseResolvedCard(json) }
             }
-        }
-
-    override suspend fun collections(
-        cardId: String,
-        viewer: String?,
-    ): SourceAnswer<CollectionRefs> =
-        pinakes.first(pinakesServers()) { server ->
-            val url =
-                url(server, "v1", "resources", cardId, "collections") {
-                    append("limit", LISTS_PAGE.toString())
-                    if (viewer != null) append("viewer", viewer)
-                }
-            // A card that was removed meanwhile is held by no list.
-            getOrNull(url)?.let(::parsePinakesCollections) ?: CollectionRefs(emptyList(), null)
         }
 
     override suspend fun placesIn(
@@ -291,16 +263,6 @@ class HttpPlaceData(
             parseNexusUsers(post(url(server, "v1", "stream", "users", "by_ids"), body.toString()), server)
         }
 
-    override suspend fun lists(
-        postUris: List<String>,
-        viewer: String?,
-    ): SourceAnswer<List<PlaceList>> =
-        nexus.first(nexusServers()) { server ->
-            val ids = postUris.mapNotNull(::globalPostId).take(BATCH)
-            val body = JsonObject(mapOf("post_ids" to JsonArray(ids.map(::JsonPrimitive))))
-            parseNexusCollections(post(url(server, "v1", "stream", "posts", "by_ids"), body.toString()), viewer, mayBeMapPlace)
-        }
-
     /** The body of a 2xx answer, null on 404; any other status is a failure of the server. */
     private suspend fun getOrNull(url: String): String? {
         val response = client.get(url) { header(HttpHeaders.Accept, "application/json") }
@@ -347,7 +309,6 @@ class HttpPlaceData(
         const val BATCH = 100
         const val TAGS_PER_PLACE = 20
         const val TAGGERS_PER_TAG = 5
-        const val LISTS_PAGE = 20
 
         /** Pinakes' answers to a read on demand that mean no card on any server: a refused link. */
         val NO_PREVIEW = setOf(400, 422)

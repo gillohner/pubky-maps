@@ -52,11 +52,6 @@ private class PagingPinakes(
 
     override suspend fun resolve(uri: String): SourceAnswer<PlaceCardInfo?> = error("not used")
 
-    override suspend fun collections(
-        cardId: String,
-        viewer: String?,
-    ): SourceAnswer<CollectionRefs> = error("not used")
-
     override suspend fun views(
         uris: List<String>,
         viewer: String?,
@@ -73,11 +68,6 @@ private class PagingPinakes(
         ids: List<String>,
         viewer: String?,
     ): SourceAnswer<List<PlacePerson>> = error("not used")
-
-    override suspend fun lists(
-        postUris: List<String>,
-        viewer: String?,
-    ): SourceAnswer<List<PlaceList>> = error("not used")
 }
 
 class AreaPlacesTest {

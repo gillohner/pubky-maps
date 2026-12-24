@@ -129,6 +129,7 @@ class PlaceComposerTest {
     private var typedPostsState by mutableStateOf(false)
     private var grantState by mutableStateOf(TypedPostsGrant.Allowed)
     private var maxPhotosState by mutableStateOf<Int?>(null)
+    private var publicExplainedState by mutableStateOf(true)
     private var postQueued by mutableStateOf(true)
     private var hasCameraState by mutableStateOf(true)
     private var stop by mutableStateOf(SheetStop.Full)
@@ -204,12 +205,14 @@ class PlaceComposerTest {
         fontScale: Float? = null,
         imeHeight: Dp = 0.dp,
         snackbarText: String? = null,
+        publicExplained: Boolean = true,
     ) {
         visible = initialVisible
         draft = initialDraft
         typedPostsState = typedPosts
         grantState = grant
         maxPhotosState = maxPhotos
+        publicExplainedState = publicExplained
         postQueued = true
         hasCameraState = hasCamera
         stop = SheetStop.Full
@@ -290,6 +293,7 @@ class PlaceComposerTest {
                                         maxPhotos = maxPhotosState,
                                         onSignInAgain = { signInAgainCalls++ },
                                         focusOnOpen = focusOnOpen,
+                                        publicExplained = publicExplainedState,
                                         snackbars = snackbars,
                                     )
                                 },
@@ -830,4 +834,19 @@ class PlaceComposerTest {
     @Test
     @Config(qualifiers = "$COMPOSER_PHONE-notnight-mdpi")
     fun composerAltImePhoneLight() = captureComposerIme("write-composer-alt-ime-phone-light", openAlt = true)
+
+    @Test
+    @Config(qualifiers = "$COMPOSER_PHONE-notnight-mdpi")
+    fun publicIsExplainedOnlyBeforeFirstWriteThenOnlyGlobeIconShows() {
+        showComposer(publicExplained = false)
+        compose.onNodeWithText("Public").assertExists()
+        compose.onNodeWithText("Anyone can read it and see that it is yours.").assertExists()
+        compose.onNodeWithContentDescription("Posts are public").assertExists()
+
+        publicExplainedState = true
+        compose.waitForIdle()
+        compose.onNodeWithText("Public").assertDoesNotExist()
+        compose.onNodeWithText("Anyone can read it and see that it is yours.").assertDoesNotExist()
+        compose.onNodeWithContentDescription("Posts are public").assertExists()
+    }
 }

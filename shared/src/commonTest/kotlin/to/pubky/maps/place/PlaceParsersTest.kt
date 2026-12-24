@@ -1,6 +1,5 @@
 package to.pubky.maps.place
 
-import kotlinx.serialization.json.JsonPrimitive
 import okio.FileSystem
 import okio.Path.Companion.toPath
 import to.pubky.maps.search.SearchJson
@@ -19,12 +18,6 @@ internal object PlaceFixtures {
 
     const val NEXUS = "https://nexus.example.org"
     const val TESTER = "466weoro4e45cxdfdtxfjcuss1x6w91dfjn9mcmkksh6fexmx5xy"
-
-    /**
-     * A stand-in for the core's `mayBeMapPlace` that takes web links only (the fixtures' items are
-     * web links or `pubky://` objects); the real rule is checked in the host test RealCorePlaceCountTest.
-     */
-    val webLinks: (String) -> Boolean = { it.startsWith("https://") || it.startsWith("http://") }
 }
 
 class PlaceParsersTest {
@@ -188,52 +181,6 @@ class PlaceParsersTest {
     }
 
     @Test
-    fun listsHoldingAPlace() {
-        val refs = parsePinakesCollections(read("pinakes-collections-schober.json"))
-        assertEquals(3, refs.items.size)
-        assertNull(refs.cursor)
-        assertEquals(PlaceFixtures.TESTER, refs.items[0].author)
-
-        val lists = parseNexusCollections(read("nexus-collection-posts.json"), viewer = PlaceFixtures.TESTER, PlaceFixtures.webLinks)
-        assertEquals(
-            listOf("Card review: every card type", "Card review: places and events", "RTI audit list (test data)"),
-            lists.map { it.name },
-        )
-        // The first list holds 63 items, two of them other apps' pubky:// objects (a Loopky deck, a room).
-        assertEquals(listOf(61, 10, 2), lists.map { it.itemCount })
-        assertTrue(lists.all { it.mine })
-        assertFalse(parseNexusCollections(read("nexus-collection-posts.json"), viewer = null, PlaceFixtures.webLinks).any { it.mine })
-        assertEquals(refs.items.map { it.uri }, lists.map { it.uri })
-    }
-
-    @Test
-    fun aListCountsOnlyTheItemsTheRuleTakes() {
-        val osmOnly = { uri: String -> uri.startsWith("https://www.openstreetmap.org/") }
-        val lists = parseNexusCollections(read("nexus-collection-posts.json"), viewer = null, osmOnly)
-        assertEquals(listOf(7, 7, 1), lists.map { it.itemCount })
-    }
-
-    @Test
-    fun anItemWithoutAUriIsNotCountedAndItemsThatAreNoListAreUnknown() {
-        fun post(
-            id: String,
-            content: String,
-        ) = """{"details": {"id": "$id", "author": "a", "kind": "collection", "deleted": false,
-            |"uri": "pubky://a/pub/social/v1/posts/$id", "content": ${JsonPrimitive(content)}}}
-            """.trimMargin()
-        val json =
-            listOf(
-                post(
-                    "A",
-                    """{"name": "Mixed", "items": [{"uri": "https://osm.org/node/1"}, {"name": "no uri"}, "https://x.org", {"uri": 5}]}""",
-                ),
-                post("B", """{"name": "Odd", "items": {"uri": "https://osm.org/node/1"}}"""),
-            ).joinToString(",", "[", "]")
-        val lists = parseNexusCollections(json, viewer = null) { true }
-        assertEquals(listOf(1, null), lists.map { it.itemCount })
-    }
-
-    @Test
     fun nexusViewsMergeIntoTags() {
         val views = parseNexusResourceViews(read("nexus-by-ids-zurich.json"))
         assertEquals(4, views.size)
@@ -281,6 +228,18 @@ class PlaceParsersTest {
     }
 
     @Test
+    fun duplicateImageAttachmentsAreRemovedPerPost() {
+        val file = "pubky://${PlaceFixtures.TESTER}/pub/social/v1/files/0035ZRTMYFEZ2.jpg"
+        val json =
+            """[{"details":{"uri":"pubky://${PlaceFixtures.TESTER}/pub/social/v1/posts/1","author":"${PlaceFixtures.TESTER}","kind":"image","content":"Same photo twice","indexed_at":1000,"attachments":["$file","$file"],"deleted":false}}]"""
+        val parsed = parseNexusPosts(json, PlaceFixtures.NEXUS).single()
+        assertEquals(
+            listOf("${PlaceFixtures.NEXUS}/v1/static/files/${PlaceFixtures.TESTER}/0035ZRTMYFEZ2.jpg/main"),
+            parsed.images.map { it.url },
+        )
+    }
+
+    @Test
     fun imageAttachmentsBecomeNexusFileUrls() {
         // No image post about a place is on the development Nexus yet: the attachment form of the specs.
         val photo = nexusImage("pubky://${PlaceFixtures.TESTER}/pub/social/v1/files/0035ZRTMYFEZ2.jpg", "${PlaceFixtures.NEXUS}/")!!
@@ -320,13 +279,6 @@ class PlaceParsersTest {
             ),
             page.refs[schober.uri],
         )
-    }
-
-    @Test
-    fun globalPostIds() {
-        assertEquals("abc:0035Z", globalPostId("pubky://abc/pub/social/v1/posts/0035Z"))
-        assertNull(globalPostId("https://abc/pub/social/v1/posts/0035Z"))
-        assertNull(globalPostId("pubky://abc/pub/social/v1/tags/X"))
     }
 
     @Test

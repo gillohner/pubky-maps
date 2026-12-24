@@ -282,6 +282,7 @@ open class MemoryWriteStore : WriteStore {
 
 class MemoryPhoneStore : PhoneStore {
     var data = PhoneData()
+    val flags = mutableSetOf<String>()
 
     override fun read(): PhoneData = data
 
@@ -303,6 +304,12 @@ class MemoryPhoneStore : PhoneStore {
 
     override fun deletePointPlace(place: String) {
         data = data.copy(pointPlaces = data.pointPlaces - place)
+    }
+
+    override fun flag(name: String): Boolean = name in flags
+
+    override fun setFlag(name: String) {
+        flags += name
     }
 }
 

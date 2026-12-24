@@ -431,9 +431,11 @@ to say.
 Built ([Place pages](../features/places.md#layout)): `ui/MapSheet.kt` on `AnchoredDraggableState`
 with its stops, spring, fling rule, close by a drag and the handle's TalkBack actions; the place
 sheet's lowest stop with 3 tap targets (handle, Directions, Bookmark; 10 before, counted by
-`PlaceIconActionsTest`), Share and More over it; `titleMedium` section titles without dividers, one
-**Add** row, grey bars for every part that loads, one clock; the place card gone, a link read in
-the same sheet with grey bars; the track, Layers and Map data on the sheet; one side panel
+`PlaceIconActionsTest`), Share and More over it; `titleMedium` section titles without dividers,
+one **Posts** list with **Share your experience** at its top and photos inside each post card (photo
+strip before description, collections under Bookmark), grey bars for every part that loads, waiting
+clocks without extra lines; the place card gone, a link read in the same sheet with grey bars; the
+track, Layers and Map data on the sheet; one side panel
 (`ui/SidePanel.kt`, 360 or 400 wide) with the header at its top; the pin growing in. Two details
 changed while building it, each with its decision line: the map's camera takes no `viewportInsets`
 (see [The map under a sheet](#the-map-under-a-sheet)), and a signed-out place has Directions alone
