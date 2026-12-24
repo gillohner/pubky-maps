@@ -173,6 +173,11 @@ fun MapSheet(
     ride: RideFade? = null,
     snackbars: (@Composable () -> Unit)? = null,
     snackbarSpace: Dp = 0.dp,
+    /**
+     * When true, places [snackbars] just above the sheet's top edge while that stays below [topSpace],
+     * falling back to [snackbarSpace] from the bottom when the sheet is tall enough to reach the top.
+     */
+    snackbarsAboveSheet: Boolean = false,
     onMapBottom: (Dp) -> Unit = {},
     onDragStart: () -> Unit = {},
     onRestStop: (SheetStop) -> Unit = {},
@@ -668,7 +673,13 @@ fun MapSheet(
                     val aboveBottom = constraints.maxHeight - snackbarSpace.roundToPx() - snackbar.height
                     // Keep the snackbar above the sheet while controls ride on it instead of dropping onto the header on small phones at 200 % font.
                     val overAbove = shownAbove?.let { (offset - it.height - snackbar.height).coerceAtLeast(Space.xs.roundToPx()) }
-                    val y = if (overAbove != null) minOf(overAbove, aboveBottom) else aboveBottom
+                    val overSheet =
+                        if (snackbarsAboveSheet) {
+                            (offset - snackbar.height).takeIf { it >= top }
+                        } else {
+                            null
+                        }
+                    val y = overSheet ?: if (overAbove != null) minOf(overAbove, aboveBottom) else aboveBottom
                     snackbar.place((width - snackbar.width) / 2, y)
                 }
             }

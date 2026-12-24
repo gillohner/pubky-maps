@@ -16,10 +16,13 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.material3.Icon
@@ -62,6 +65,7 @@ internal fun StartSearchOverlay(
     wide: Boolean,
     panelWidth: Dp,
     reach: SearchReach = SearchReach.Online,
+    snackbars: @Composable () -> Unit = {},
 ) {
     var kept by remember { mutableStateOf(startSearch) }
     if (startSearch != null) kept = startSearch
@@ -92,7 +96,16 @@ internal fun StartSearchOverlay(
         } else {
             // The bar has no container of its own on a page: the page has the bar's fill, as the search page.
             Surface(Modifier.fillMaxSize(), color = MapSurfaces.control) {
-                Box(Modifier.windowInsetsPadding(WindowInsets.safeDrawing)) { StartSearchContent(shown, reach) }
+                Box(Modifier.fillMaxSize()) {
+                    Box(Modifier.windowInsetsPadding(WindowInsets.safeDrawing)) { StartSearchContent(shown, reach) }
+                    Box(
+                        Modifier
+                            .align(Alignment.BottomCenter)
+                            .windowInsetsPadding(
+                                WindowInsets.ime.union(WindowInsets.navigationBars).only(WindowInsetsSides.Bottom),
+                            ),
+                    ) { snackbars() }
+                }
             }
         }
     }
