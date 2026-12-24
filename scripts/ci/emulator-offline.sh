@@ -75,6 +75,36 @@ open_at() {
     sleep 5
 }
 
+# Prints the resting map view and each downloaded area's bounds when a water check fails.
+offline_area_diag() {
+    local view
+    view=$(adb shell "run-as $pkg cat no_backup/map-view.json 2>/dev/null" || true)
+    echo "resting map view: ${view:-missing}"
+    adb exec-out run-as "$pkg" cat no_backup/maplibre.db > "$out/maplibre-diag.db" 2>/dev/null || true
+    python3 -I - "$out/maplibre-diag.db" <<'PY' || true
+import json, math, sqlite3, sys
+def tile_bounds(w, s, e, n, z=14):
+    m = 2**z
+    def tx(lon): return min(max(int(math.floor((lon + 180) / 360 * m)), 0), m - 1)
+    def ty(lat):
+        c = max(min(lat, 85.05112878), -85.05112878) * math.pi / 180
+        return min(max(int(math.floor((1 - math.log(math.tan(c) + 1 / math.cos(c)) / math.pi) / 2 * m)), 0), m - 1)
+    def pt(x, y):
+        return x / m * 360 - 180, math.degrees(math.atan(math.sinh(math.pi * (1 - 2 * y / m))))
+    tw, tn = pt(tx(w), ty(n))
+    te, ts = pt(tx(e) + 1, ty(s) + 1)
+    return tw, ts, te, tn
+try:
+    db = sqlite3.connect(f"file:{sys.argv[1]}?mode=ro", uri=True)
+    for row_id, desc in db.execute("SELECT id, description FROM regions").fetchall():
+        meta = json.loads(desc)
+        tb = tile_bounds(meta["west"], meta["south"], meta["east"], meta["north"])
+        print(f"region {row_id}: {meta.get('name')} bounds=({meta.get('west')}, {meta.get('south')}, {meta.get('east')}, {meta.get('north')}) z14_tiles={tb}")
+except Exception as e:
+    print(f"could not read regions: {e}")
+PY
+}
+
 # Waits until the map shows the fixture's water colour $2 over most of the frame's top half.
 expect_water() {
     local stats share=0
@@ -88,6 +118,7 @@ expect_water() {
         fi
         sleep 2
     done
+    offline_area_diag
     fail "the offline map does not draw ($1): water covers $share of the map"
 }
 
@@ -391,6 +422,48 @@ open_at "47.3785,8.5405?z=14.8"
 wait_for "Settings" 30 > /dev/null || fail "the map screen did not appear over the bakery in Offline mode"
 wait_for "Directions" 15 > /dev/null || fail "the geo link did not open its place sheet"
 back_until_gone "Directions" 15 || fail "Back did not close the geo place sheet"
+rested=""
+deadline=$((SECONDS + 20))
+while ((SECONDS < deadline)); do
+    view=$(adb shell "run-as $pkg cat no_backup/map-view.json 2>/dev/null" || true)
+    adb exec-out run-as "$pkg" cat no_backup/maplibre.db > "$out/maplibre-diag.db" 2>/dev/null || true
+    if python3 -I - "$out/maplibre-diag.db" "$view" <<'PY'
+import json, math, sqlite3, sys
+def tile_bounds(w, s, e, n, z=14):
+    m = 2**z
+    def tx(lon): return min(max(int(math.floor((lon + 180) / 360 * m)), 0), m - 1)
+    def ty(lat):
+        c = max(min(lat, 85.05112878), -85.05112878) * math.pi / 180
+        return min(max(int(math.floor((1 - math.log(math.tan(c) + 1 / math.cos(c)) / math.pi) / 2 * m)), 0), m - 1)
+    def pt(x, y):
+        return x / m * 360 - 180, math.degrees(math.atan(math.sinh(math.pi * (1 - 2 * y / m))))
+    tw, tn = pt(tx(w), ty(n))
+    te, ts = pt(tx(e) + 1, ty(s) + 1)
+    return tw, ts, te, tn
+try:
+    v = json.loads(sys.argv[2])["view"]
+    if not v or v["zoom"] < 14:
+        sys.exit(1)
+    db = sqlite3.connect(f"file:{sys.argv[1]}?mode=ro", uri=True)
+    for (desc,) in db.execute("SELECT description FROM regions").fetchall():
+        meta = json.loads(desc)
+        tw, ts, te, tn = tile_bounds(meta["west"], meta["south"], meta["east"], meta["north"])
+        if tw <= v["lon"] <= te and ts <= v["lat"] <= tn:
+            sys.exit(0)
+except Exception:
+    pass
+sys.exit(1)
+PY
+    then
+        rested=1
+        break
+    fi
+    sleep 1
+done
+if [ -z "$rested" ]; then
+    offline_area_diag
+    fail "the camera did not rest inside the offline area's zoom-14 tiles"
+fi
 expect_water offline-bitcoin-before "$water"
 amber_spots() { python3 -I "$here/png_spots.py" "$out/$1.png" 0.03 0.11 0.97 0.78 '#c36b05,#d97706' 200; }
 amber_spots offline-bitcoin-before > "$out/offline-bitcoin-before.txt" || fail "png_spots could not read offline-bitcoin-before.png"

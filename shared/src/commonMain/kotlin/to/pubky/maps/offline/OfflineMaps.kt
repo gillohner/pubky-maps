@@ -61,15 +61,16 @@ val OfflineMap.complete: Boolean
         }
 
 /**
- * Where the custom areas whose map is whole ([complete]) are: those that take the map and silence
- * the region notice. None while [state] is not read yet.
+ * Where the custom areas whose map is whole ([complete]) are: the ground of their zoom-14 tiles
+ * ([tileBounds]), which is what MapLibre keeps on the phone. Those take the map and silence the
+ * region notice. None while [state] is not read yet.
  */
 fun wholeAreaBounds(state: OfflineMapsState?): List<AreaBounds> =
     (state as? OfflineMapsState.Ready)
         ?.maps
         .orEmpty()
         .filter { it.complete }
-        .mapNotNull { it.bounds }
+        .mapNotNull { it.bounds?.let(::tileBounds) }
 
 sealed interface OfflineMapStatus {
     /**

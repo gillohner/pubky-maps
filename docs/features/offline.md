@@ -66,12 +66,13 @@ connection.
 
 ### The map's style without a network
 
-- Where a custom area whose map is whole (Ready, or updating a Ready area) holds the map's resting
-  centre, the online styles come first, then the regions' style, in Offline mode, and without a
-  connection or online when regions are on the phone: the area draws from its style's
-  kept copy and its tiles in MapLibre's database. In Offline mode that copy is answered by the app
-  (no request goes out) and every other online style fails at once. Moving off the area switches
-  the style (the map loads once more).
+- Where a custom area whose map is whole (Ready, or updating a Ready area) has its zoom-14 tile
+  box around the map's resting centre—or, when no region or world map is on the phone and the map
+  is at zoom 7 or closer, touches the visible map—the online styles come first, then the regions'
+  style, in Offline mode, and without a connection or online when regions are on the phone: the
+  area draws from its style's kept copy and its tiles in MapLibre's database. In Offline mode that
+  copy is answered by the app (no request goes out) and every other online style fails at once.
+  Moving off the area switches the style (the map loads once more).
 - Elsewhere in Offline mode the map's style list is only the regions' style.
 - Online with regions on the phone, the regions' style is the last entry of the list: when every
   online style fails, the map draws the regions.
@@ -122,7 +123,8 @@ the search bar names the smallest region around the map's centre (the list's bou
   with no world map, a dismissed chip, further out than zoom 7 with nothing downloaded), the notice
   says "No map of this area on this phone"; a tap opens Offline maps. Without a connection, a map
   whose online styles failed says the same, and loads again by itself once the connection is back.
-- A region on the phone, or a whole custom area, that holds the centre draws the map: no notice.
+- A region on the phone, or a whole custom area's zoom-14 tile box, that holds the centre draws the
+  map: no notice.
 - The chip's Download does what a row's Download does: the mobile-data question, and a snackbar
   naming both sizes when the phone has no room (in place of any other snackbar).
 - A sheet raised over the chip covers it, and TalkBack does not reach it there.

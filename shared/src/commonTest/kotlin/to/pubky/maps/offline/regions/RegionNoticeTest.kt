@@ -1,10 +1,20 @@
 package to.pubky.maps.offline.regions
 
 import to.pubky.maps.config.ServerEntry
+import to.pubky.maps.map.MapRestView
+import to.pubky.maps.map.customAreaInView
 import to.pubky.maps.map.mapStyleList
+import to.pubky.maps.offline.AreaBounds
+import to.pubky.maps.offline.OfflineMap
+import to.pubky.maps.offline.OfflineMapStatus
+import to.pubky.maps.offline.OfflineMapsState
 import to.pubky.maps.offline.complete
+import to.pubky.maps.offline.holds
+import to.pubky.maps.offline.tileBounds
+import to.pubky.maps.offline.wholeAreaBounds
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
@@ -203,5 +213,50 @@ class RegionNoticeTest {
         // Online with Offline mode off and no regions, an area changes nothing.
         assertEquals(online, mapStyleList(online, regions, offlineMode = false, hasRegions = false, connected = true, areaInView = true))
         assertEquals(online, mapStyleList(online, regions, offlineMode = false, hasRegions = false, connected = false, areaInView = true))
+    }
+
+    @Test
+    fun wholeAreaBoundsCoversTheZoom14TilesAndSilencesTheNoticeAroundTheEdge() {
+        val zurichFrame = AreaBounds(west = 8.5398, south = 47.3741, east = 8.5436, north = 47.3779)
+        val area = OfflineMap("z", "Fixture Town", 1, OfflineMapStatus.Ready, 1, bounds = zurichFrame)
+        val whole = wholeAreaBounds(OfflineMapsState.Ready(listOf(area)))
+        // (8.5405, 47.3785) lies just north of the picker's frame yet inside its downloaded z14 tile.
+        assertFalse(zurichFrame.holds(8.5405, 47.3785))
+        assertTrue(tileBounds(zurichFrame).holds(8.5405, 47.3785))
+        assertEquals(listOf(tileBounds(zurichFrame)), whole)
+
+        // When that point falls inside a region, the custom area's z14 tile still silences the chip.
+        val boxInCity = AreaBounds(west = 4.99, south = 4.99, east = 5.01, north = 5.01)
+        val edgePointLon = 5.0
+        val edgePointLat = tileBounds(boxInCity).north - 0.0005
+        assertFalse(boxInCity.holds(edgePointLon, edgePointLat))
+        val cityArea = OfflineMap("c", "City Area", 1, OfflineMapStatus.Ready, 1, bounds = boxInCity)
+        assertNull(notice(edgePointLon, edgePointLat, areas = wholeAreaBounds(OfflineMapsState.Ready(listOf(cityArea)))))
+    }
+
+    @Test
+    fun customAreaInViewChecksOverlapOnlyWithoutRegionsAndFromZoom7() {
+        val frame = AreaBounds(west = 8.5398, south = 47.3741, east = 8.5436, north = 47.3779)
+        val areas = wholeAreaBounds(OfflineMapsState.Ready(listOf(OfflineMap("z", "Zurich", 1, OfflineMapStatus.Ready, 1, bounds = frame))))
+        val tiles = areas.single()
+        // Inside the z14 tile box: active both with and without regions.
+        val inside = MapRestView(8.5405, 47.3785, zoom = 14.8)
+        assertTrue(customAreaInView(inside, areas, hasRegions = false))
+        assertTrue(customAreaInView(inside, areas, hasRegions = true))
+
+        // Just outside the z14 tile box, with the area still touching the visible map.
+        val nearby = AreaBounds(west = tiles.east - 0.001, south = tiles.south, east = tiles.east + 0.02, north = tiles.north)
+        val nearbyRest = MapRestView(tiles.east + 0.01, tiles.centerLat, zoom = 14.0, view = nearby)
+        assertTrue(customAreaInView(nearbyRest, areas, hasRegions = false))
+        assertTrue(customAreaInView(nearbyRest.copy(zoom = RegionNotice.MIN_ZOOM), areas, hasRegions = false))
+        assertFalse(customAreaInView(nearbyRest, areas, hasRegions = true))
+        // Further out than zoom 7, or without visible bounds outside the box: false.
+        assertFalse(customAreaInView(nearbyRest.copy(zoom = 6.5), areas, hasRegions = false))
+        assertFalse(customAreaInView(nearbyRest.copy(view = null), areas, hasRegions = false))
+        // Disjoint view or missing rest/areas: false.
+        val farView = AreaBounds(west = 9.0, south = 47.0, east = 9.1, north = 47.1)
+        assertFalse(customAreaInView(MapRestView(9.05, 47.05, zoom = 14.0, view = farView), areas, hasRegions = false))
+        assertFalse(customAreaInView(null, areas, hasRegions = false))
+        assertFalse(customAreaInView(inside, emptyList(), hasRegions = false))
     }
 }
