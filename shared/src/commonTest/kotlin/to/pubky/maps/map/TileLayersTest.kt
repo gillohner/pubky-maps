@@ -6,6 +6,7 @@ import kotlinx.coroutines.test.runTest
 import to.pubky.maps.config.MapDetail
 import to.pubky.maps.config.MapLayerChoice
 import to.pubky.maps.config.MapType
+import to.pubky.maps.config.ServerDefaults
 import to.pubky.maps.config.ServerEntry
 import to.pubky.maps.config.Service
 import to.pubky.maps.status.ServiceHealth
@@ -356,4 +357,41 @@ class TileLayersTest {
         assertEquals(null, offline.changedFromDefault)
         assertEquals(emptyList(), unreachableLayers(offline, false, emptyMap(), foragingUnreachable = true))
     }
+
+    @Test
+    fun satelliteProbesOnlyGlobalFallbackAndNeverSendsOutOfCountryProbes() =
+        runTest {
+            val asked = mutableListOf<String>()
+            val layers = TileLayers({ template -> asked += template }, backgroundScope)
+            val defaults = ServerDefaults.lists[Service.Satellite]
+            layers.show(Service.Satellite, defaults)
+            runCurrent()
+            assertEquals(listOf(ServerDefaults.SENTINEL2_URL), asked)
+            assertEquals(TileLayerState.Shown(defaults.last()), layers.state.value[Service.Satellite])
+
+            // When the user removes Sentinel-2 and leaves only swisstopo, the probe uses a Swiss tile at z12.
+            asked.clear()
+            layers.show(Service.Satellite, listOf(defaults.first()))
+            runCurrent()
+            assertEquals(1, asked.size)
+            assertTrue("/3857/12/" in asked.single(), asked.single())
+            assertEquals(TileLayerState.Shown(defaults.first()), layers.state.value[Service.Satellite])
+        }
+
+    @Test
+    fun nationalAerialSourcesStillDrawWhenSentinel2IsUnreachable() =
+        runTest {
+            val defaults = ServerDefaults.lists[Service.Satellite]
+            val asked = mutableListOf<String>()
+            val layers =
+                TileLayers({ template ->
+                    asked += template
+                    if ("s2cloudless_3857" in template) error("eox down")
+                }, backgroundScope)
+            layers.show(Service.Satellite, defaults)
+            runCurrent()
+            assertEquals(ServerDefaults.SENTINEL2_URL, asked.first())
+            assertTrue("/3857/12/" in asked[1], asked[1])
+            assertEquals(TileLayerState.Shown(defaults.first()), layers.state.value[Service.Satellite])
+        }
 }

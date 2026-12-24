@@ -356,12 +356,15 @@ unset settings
 # restoring back to Default, with no layer edit refused by MapLibre.
 open_satellite() {
     local name=$1
+    local lat=${2:-47.0502}
+    local lon=${3:-8.3093}
+    local zoom=${4:-15.0}
     adb shell am force-stop "$pkg"
     adb push "$out/settings-satellite.json" /data/local/tmp/pubky-maps-settings.json > /dev/null
     adb shell chmod 644 /data/local/tmp/pubky-maps-settings.json
     adb shell run-as "$pkg" mkdir -p files/datastore no_backup
     adb shell run-as "$pkg" cp /data/local/tmp/pubky-maps-settings.json files/datastore/settings.json
-    printf '{"view":{"lat":47.0502,"lon":8.3093,"zoom":15.0}}' > "$out/map-view.json"
+    printf '{"view":{"lat":%s,"lon":%s,"zoom":%s}}' "$lat" "$lon" "$zoom" > "$out/map-view.json"
     adb push "$out/map-view.json" /data/local/tmp/pubky-maps-view.json > /dev/null
     adb shell chmod 644 /data/local/tmp/pubky-maps-view.json
     adb shell run-as "$pkg" cp /data/local/tmp/pubky-maps-view.json no_backup/map-view.json
@@ -489,6 +492,16 @@ adb shell cmd uimode night no
 open_satellite satellite-light-lucerne
 again satellite-light-lucerne expect_satellite_light satellite-light-lucerne
 check_no_refused_edits satellite-light-lucerne
+dump=$(dump_ui sat-lucerne) || exit 1
+if grep -q "No sharper imagery here" "$dump"; then
+    fail "Lucerne (covered by swisstopo) showed 'No sharper imagery here'"
+fi
+
+# Berlin at zoom 15 has only Sentinel-2: verify the note shows without covering the map.
+open_satellite satellite-berlin-z15 52.5200 13.4050 15.0
+wait_for "No sharper imagery here" 10 > /dev/null || fail "Sentinel-2-only Berlin z15 did not show 'No sharper imagery here'"
+check_no_refused_edits satellite-berlin-z15
+open_satellite satellite-light-lucerne
 
 xy=$(wait_for "Map layers" 10) || fail "no Map layers button on Satellite"
 xy=$(tap_to "$xy" "Map layers" "Default" 10) || fail "the layers panel did not open on Satellite"

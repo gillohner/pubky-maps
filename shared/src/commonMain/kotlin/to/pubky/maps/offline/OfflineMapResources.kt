@@ -24,6 +24,7 @@ import org.maplibre.compose.resource.MapResourceLoad
 import org.maplibre.compose.resource.MapResourceLoadRequest
 import org.maplibre.compose.resource.MapResourceProvider
 import org.maplibre.compose.resource.MapResourceRequest
+import to.pubky.maps.config.isBlankAerialTileCandidate
 import to.pubky.maps.net.OfflineMode
 import to.pubky.maps.search.searchHttpEngine
 import to.pubky.maps.search.searchUserAgent
@@ -91,6 +92,8 @@ class OfflineMapResources(
     private val local: LocalMapFiles? = null,
     /** Whether Offline mode is on ([to.pubky.maps.net.OfflineMode]): then no map request leaves the phone. */
     private val offlineMode: () -> Boolean = { OfflineMode.on },
+    /** Returns true when a fetched tile from a regional aerial WMTS is an opaque blank border tile. */
+    private val blankTile: (ByteArray) -> Boolean = ::isBlankAerialTile,
 ) : MapResourceProvider {
     private val client by lazy(createClient)
     private val downloads = Semaphore(OfflineLimits.PARALLEL_REQUESTS)
@@ -102,7 +105,15 @@ class OfflineMapResources(
         kind: MapResourceKind,
     ): Boolean =
         local?.holds(url) == true ||
-            ((url.startsWith("https://") || url.startsWith("http://")) && (kind == MapResourceKind.Style || downloading() || offlineMode()))
+            (
+                (url.startsWith("https://") || url.startsWith("http://")) &&
+                    (
+                        kind == MapResourceKind.Style ||
+                            downloading() ||
+                            offlineMode() ||
+                            (kind == MapResourceKind.Tile && isBlankAerialTileCandidate(url))
+                    )
+            )
 
     override suspend fun load(request: MapResourceLoadRequest): MapResourceLoad =
         load(
@@ -235,13 +246,18 @@ class OfflineMapResources(
         val load =
             when (val status = response.status.value) {
                 200, 206 -> {
-                    MapResourceLoad.Bytes(
-                        bytes = response.readRawBytes(),
-                        etag = response.headers[HttpHeaders.ETag],
-                        mustRevalidate = mustRevalidate,
-                        modified = modified,
-                        expires = expires,
-                    )
+                    val bytes = response.readRawBytes()
+                    if (isBlankAerialTileCandidate(url) && blankTile(bytes)) {
+                        MapResourceLoad.NoContent(modified, expires)
+                    } else {
+                        MapResourceLoad.Bytes(
+                            bytes = bytes,
+                            etag = response.headers[HttpHeaders.ETag],
+                            mustRevalidate = mustRevalidate,
+                            modified = modified,
+                            expires = expires,
+                        )
+                    }
                 }
 
                 // The map has no copy yet (it was held back to revalidate): unchanged, it is the data,
@@ -337,6 +353,8 @@ class OfflineMapResources(
 }
 
 internal expect fun isPlatformTimeout(e: Throwable): Boolean
+
+expect fun isBlankAerialTile(bytes: ByteArray): Boolean
 
 /** The client of offline downloads: the app's User-Agent, timeouts for a tile on a slow connection. */
 fun offlineHttpClient(appVersion: String): HttpClient =

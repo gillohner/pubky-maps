@@ -29,6 +29,20 @@ object ServerDefaults {
     private val terrainTiles =
         AttributionLink("Terrain Tiles (Mapzen, AWS)", "https://github.com/tilezen/joerd/blob/master/docs/attribution.md")
     private val mapterhorn = AttributionLink("© Mapterhorn", "https://mapterhorn.com/attribution")
+    private val swisstopo =
+        AttributionLink(
+            "© swisstopo",
+            "https://www.swisstopo.admin.ch/en/terms-of-use-free-geodata-and-geoservices",
+        )
+    private val ignFrance = AttributionLink("© IGN", "https://cartes.gouv.fr/cgu")
+    private val basemapAt = AttributionLink("© basemap.at", "https://basemap.at")
+    private val pdok = AttributionLink("© PDOK / Beeldmateriaal", "https://www.pdok.nl")
+    private val pnoa = AttributionLink("© IGN España (PNOA)", "https://www.ign.es")
+    private val usgs =
+        AttributionLink(
+            "USGS The National Map",
+            "https://basemap.nationalmap.gov/arcgis/rest/services/USGSImageryOnly/MapServer",
+        )
     private val sentinel2 =
         AttributionLink(
             "Sentinel-2 cloudless 2016 by EOX (modified Copernicus Sentinel data 2016 & 2017)",
@@ -41,6 +55,21 @@ object ServerDefaults {
 
     /** Where users report a wrong road or a missing path in OpenStreetMap. */
     val fixTheMap = AttributionLink("Report a map error", "https://www.openstreetmap.org/fixthemap")
+
+    const val SWISSTOPO_URL =
+        "https://wmts.geo.admin.ch/1.0.0/ch.swisstopo.swissimage/default/current/3857/{z}/{x}/{y}.jpeg"
+    const val IGN_FRANCE_URL =
+        "https://data.geopf.fr/wmts?SERVICE=WMTS&REQUEST=GetTile&VERSION=1.0.0&LAYER=ORTHOIMAGERY.ORTHOPHOTOS&STYLE=normal&FORMAT=image/jpeg&TILEMATRIXSET=PM&TILEMATRIX={z}&TILEROW={y}&TILECOL={x}"
+    const val BASEMAP_AT_URL =
+        "https://mapsneu.wien.gv.at/basemap/bmaporthofoto30cm/normal/google3857/{z}/{y}/{x}.jpeg"
+    const val PDOK_NL_URL =
+        "https://service.pdok.nl/hwh/luchtfotorgb/wmts/v1_0/Actueel_orthoHR/EPSG:3857/{z}/{x}/{y}.jpeg"
+    const val PNOA_SPAIN_URL =
+        "https://www.ign.es/wmts/pnoa-ma?SERVICE=WMTS&REQUEST=GetTile&VERSION=1.0.0&LAYER=OI.OrthoimageCoverage&STYLE=default&FORMAT=image/jpeg&TILEMATRIXSET=GoogleMapsCompatible&TILEMATRIX={z}&TILEROW={y}&TILECOL={x}"
+    const val USGS_URL =
+        "https://basemap.nationalmap.gov/arcgis/rest/services/USGSImageryOnly/MapServer/tile/{z}/{y}/{x}"
+    const val SENTINEL2_URL =
+        "https://tiles.maps.eox.at/wmts/1.0.0/s2cloudless_3857/default/g/{z}/{y}/{x}.jpg"
 
     const val WIKIPEDIA_DEFAULT_URL = "https://wikipedia.org"
     const val WIKIVOYAGE_DEFAULT_URL = "https://wikivoyage.org"
@@ -138,16 +167,18 @@ object ServerDefaults {
                         ),
                         ServerEntry("Mapterhorn", "https://tiles.mapterhorn.com/{z}/{x}/{y}.webp", listOf(mapterhorn)),
                     ),
-                // The Satellite map type: EOX's Sentinel-2 cloudless mosaic of 2016, the one year under
-                // CC BY 4.0 (the later ones are for non-commercial use only). Keyless; no other server
-                // serves it.
+                // The Satellite map type: national aerial orthophotos inside their countries and zoom
+                // ranges (swisstopo first), over EOX's Sentinel-2 cloudless mosaic of 2016 (CC BY 4.0)
+                // for the world, low zooms and any tile that falls through.
                 Service.Satellite to
                     listOf(
-                        ServerEntry(
-                            "Sentinel-2 cloudless 2016 (EOX)",
-                            "https://tiles.maps.eox.at/wmts/1.0.0/s2cloudless_3857/default/g/{z}/{y}/{x}.jpg",
-                            listOf(sentinel2),
-                        ),
+                        ServerEntry("swisstopo SWISSIMAGE", SWISSTOPO_URL, listOf(swisstopo)),
+                        ServerEntry("IGN France", IGN_FRANCE_URL, listOf(ignFrance)),
+                        ServerEntry("basemap.at", BASEMAP_AT_URL, listOf(basemapAt)),
+                        ServerEntry("PDOK Netherlands", PDOK_NL_URL, listOf(pdok)),
+                        ServerEntry("PNOA Spain", PNOA_SPAIN_URL, listOf(pnoa)),
+                        ServerEntry("USGS The National Map", USGS_URL, listOf(usgs)),
+                        ServerEntry("Sentinel-2 cloudless 2016 (EOX)", SENTINEL2_URL, listOf(sentinel2)),
                     ),
                 // The Layers panel's overlays, keyless volunteer tile servers drawing OpenStreetMap data:
                 // OpenRailwayMap for transit, Waymarked Trails for signed cycle routes and hiking trails.

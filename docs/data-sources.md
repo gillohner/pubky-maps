@@ -21,8 +21,12 @@ The app uses only public sources that need no key. Each one is credited where it
   [AWS Terrain Tiles](https://registry.opendata.aws/terrain-tiles/) (Mapzen and its
   [sources](https://github.com/tilezen/joerd/blob/master/docs/attribution.md)), then
   [Mapterhorn](https://mapterhorn.com/attribution); Satellite imagery from
-  [Sentinel-2 cloudless 2016](https://s2maps.eu) by EOX IT Services (CC BY 4.0, modified Copernicus
-  Sentinel data 2016 and 2017); Transit from [OpenRailwayMap](https://www.openrailwaymap.org)
+  [swisstopo](https://www.swisstopo.admin.ch/en/terms-of-use-free-geodata-and-geoservices) (OGD),
+  [IGN France](https://cartes.gouv.fr/cgu) (Licence Ouverte 2.0), [basemap.at](https://basemap.at)
+  (CC BY 4.0), [PDOK](https://www.pdok.nl) (CC BY 4.0), [PNOA Spain](https://www.ign.es)
+  (CC BY 4.0 scne.es), [USGS The National Map](https://basemap.nationalmap.gov/arcgis/rest/services/USGSImageryOnly/MapServer)
+  (public domain), and [Sentinel-2 cloudless 2016](https://s2maps.eu) by EOX IT Services (CC BY 4.0,
+  modified Copernicus Sentinel data 2016 and 2017); Transit from [OpenRailwayMap](https://www.openrailwaymap.org)
   (CC BY-SA 2.0, OpenStreetMap data); Cycling and Hiking from
   [Waymarked Trails](https://waymarkedtrails.org) (OpenStreetMap data).
 - Pubky data: Pinakes (place cards with their own credits) and Nexus (Tags, Posts, counts).

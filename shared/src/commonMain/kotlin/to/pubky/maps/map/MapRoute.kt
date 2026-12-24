@@ -12,6 +12,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.State
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
@@ -82,10 +83,13 @@ import to.pubky.maps.config.AttributionLink
 import to.pubky.maps.config.MapDetail
 import to.pubky.maps.config.MapLayerChoice
 import to.pubky.maps.config.MapType
+import to.pubky.maps.config.NO_SHARPER_IMAGERY_TEXT
 import to.pubky.maps.config.ServerDefaults
 import to.pubky.maps.config.ServerEntry
 import to.pubky.maps.config.ServerLists
 import to.pubky.maps.config.Service
+import to.pubky.maps.config.satelliteCreditsOf
+import to.pubky.maps.config.showNoSharperImageryNote
 import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.links.LinkProvider
 import to.pubky.maps.links.LinkedPlaceState
@@ -628,6 +632,7 @@ fun MapRoute(
                     server,
                     labels = poiTiles.base?.labels,
                     satelliteAnchor = poiTiles.base?.satelliteAnchor,
+                    satelliteServers = servers[Service.Satellite],
                     reducedMotion = noMotion,
                 )
             }
@@ -1383,11 +1388,38 @@ fun MapRoute(
         keepTrackMarkInView(snapshotFlow { trackMarkPoint(openTrack, trackMark) }, mapState.keepInViewMap(moves)) { cardCover }
     }
 
+    val satelliteServers = servers[Service.Satellite]
+    val satelliteWinner = typeTiles?.takeIf { it.first == MapType.Satellite }?.second
+    val satelliteCredits by remember(satelliteServers, satelliteWinner) {
+        derivedStateOf {
+            if (satelliteWinner == null) return@derivedStateOf emptyList()
+            val cam = mapState.cameraPosition
+            satelliteCreditsOf(
+                servers = satelliteServers,
+                winner = satelliteWinner,
+                center = GeoPoint(cam.center.latitude, cam.center.longitude),
+                zoom = cam.zoom,
+            )
+        }
+    }
+    val noSharperImagery by remember(satelliteServers, satelliteWinner) {
+        derivedStateOf {
+            if (satelliteWinner == null) return@derivedStateOf false
+            val cam = mapState.cameraPosition
+            showNoSharperImageryNote(
+                satelliteActive = true,
+                servers = satelliteServers,
+                winner = satelliteWinner,
+                center = GeoPoint(cam.center.latitude, cam.center.longitude),
+                zoom = cam.zoom,
+            )
+        }
+    }
     val mapCredits =
         mapCreditsOf(
             style = (fallback.current ?: sources.first()).attribution,
             layers =
-                typeTiles?.second?.attribution.orEmpty() +
+                (if (typeTiles?.first == MapType.Satellite) satelliteCredits else typeTiles?.second?.attribution.orEmpty()) +
                     overlayTiles.flatMap { it.second.attribution } +
                     listOfNotNull(photoTiles?.let { streetPhotoCredit(it) }) +
                     (if (btcMapPlaces != null) servers[Service.BtcMap].flatMap { it.attribution } else emptyList()) +
@@ -1488,6 +1520,7 @@ fun MapRoute(
             selectedForagingForest = null
             selectedForagingFind = null
         },
+        imageryNote = NO_SHARPER_IMAGERY_TEXT.takeIf { noSharperImagery },
         update = update,
         snackbarHostState = snackbarHostState,
         search = mapSearch,

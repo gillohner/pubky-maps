@@ -16,7 +16,7 @@ enum class MapType(
     /** Hills shaded from an elevation model (Terrarium tiles), over the base map. */
     Terrain("terrain", "Terrain", Service.Terrain),
 
-    /** Sentinel-2 cloudless imagery under the base map's labels. */
+    /** National aerial imagery over Sentinel-2 cloudless imagery, under the hybrid overlay. */
     Satellite("satellite", "Satellite", Service.Satellite),
     ;
 

@@ -115,9 +115,12 @@ class MapLayerKindsTest {
                 assertIs<ServerUrl.Valid>(ServerUrl.parse(entry.url))
             }
         }
-        // Terrain has a fallback; the satellite list holds only the CC BY 4.0 year of EOX's mosaic.
+        // Terrain has a fallback; Satellite has the six national aerial sources (swisstopo first) over Sentinel-2.
         assertEquals(2, ServerDefaults.lists[Service.Terrain].size)
-        assertTrue("s2cloudless_3857" in ServerDefaults.lists[Service.Satellite].single().url)
+        val satelliteUrls = ServerDefaults.lists[Service.Satellite].map { it.url }
+        assertEquals(ServerDefaults.SWISSTOPO_URL, satelliteUrls.first())
+        assertEquals(ServerDefaults.SENTINEL2_URL, satelliteUrls.last())
+        assertEquals(7, satelliteUrls.size)
         // Each layer that needs a server names its list; Bitcoin and Wheelchair access name theirs but draw from the phone too.
         for (type in MapType.entries) assertEquals(type != MapType.Default, type.service != null)
         for (detail in MapDetail.entries - MapDetail.Bitcoin - MapDetail.Wheelchair - MapDetail.Vegan) {
