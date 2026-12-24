@@ -702,9 +702,9 @@ class OfflineMapResourcesTest {
             assertTrue(provider.accepts(ServerDefaults.BASEMAP_AT_URL, MapResourceKind.Tile))
             assertTrue(provider.accepts(ServerDefaults.PDOK_NL_URL, MapResourceKind.Tile))
             assertTrue(provider.accepts(ServerDefaults.PNOA_SPAIN_URL, MapResourceKind.Tile))
+            assertTrue(provider.accepts(ServerDefaults.USGS_URL, MapResourceKind.Tile))
             assertFalse(provider.accepts("https://data.geopf.fr/wmts?LAYER=GEOGRAPHICALGRIDSYSTEMS", MapResourceKind.Tile))
             assertFalse(provider.accepts(sentinelTile, MapResourceKind.Tile))
-            assertFalse(provider.accepts(ServerDefaults.USGS_URL, MapResourceKind.Tile))
 
             assertIs<MapResourceLoad.NoContent>(provider.load(offline = false, url = ignBlank, style = false))
             val partialLoad = assertIs<MapResourceLoad.Bytes>(provider.load(offline = false, url = ignPartlyBlank, style = false))

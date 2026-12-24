@@ -226,12 +226,15 @@ sheet:
    boxes from zoom 12; IGN France and basemap.at sit above swisstopo so sharp French and Austrian
    photos cover swisstopo's out-of-country mosaic while their transparent/blank border tiles let
    swisstopo through inside Switzerland) over Sentinel-2 cloudless imagery of 2016 (zooms 0–15
-   globally, falling through on failed or blank/partly-blank border tiles whose solid edge-connected
-   border colour is made transparent while interior whites such as snow and roofs stay opaque; a
-   quiet "No sharper imagery here" note shows above the credits chip past zoom 14 where only
-   Sentinel-2 exists; because coverage uses stepped bounding rectangles rather than exact country
-   polygons, narrow strips along a diagonal border can still sit inside a national box), with a
-   hybrid overlay built from the style's
+   globally, falling through on failed or blank/partly-blank border tiles whose solid opaque
+   edge-connected border colour—including USGS zoom-12 white JPEG borders, while leaving zoom-13+
+   PNGs with alpha untouched—is made transparent while interior whites such as snow and roofs
+   stay opaque; a quiet "No sharper imagery here" note shows above the credits chip past zoom 14
+   where only Sentinel-2 exists; because coverage uses stepped bounding rectangles rather than
+   exact country polygons, adjacent border strips and cross-border corner towns—such as around
+   Switzerland's single box in northern Italy and southern Germany, and along the US–Canada and
+   US–Mexico rivers and coasts—can still sit inside a national box without sharp photos, falling
+   through on blank/404 tiles without showing the note), with a hybrid overlay built from the style's
    layers: fills, buildings and land cover are hidden so the imagery sits over them at full
    brightness, with thin light see-through roads with a soft dark casing (motorways and main roads
    stronger, small streets from zoom 15), borders, white labels with a dark halo for places,

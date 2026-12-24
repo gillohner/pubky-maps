@@ -24,6 +24,11 @@ class SatelliteImageryTest {
     private val paris = GeoPoint(48.8566, 2.3522)
     private val strasbourg = GeoPoint(48.5734, 7.7521)
     private val mulhouse = GeoPoint(47.7508, 7.3359)
+    private val colmar = GeoPoint(48.0794, 7.3585)
+    private val lauterbourg = GeoPoint(48.9750, 8.1750)
+    private val forbach = GeoPoint(49.1880, 6.9000)
+    private val freiburg = GeoPoint(47.9990, 7.8421)
+    private val saarbruecken = GeoPoint(49.2402, 6.9969)
     private val annecy = GeoPoint(45.8992, 6.1294)
     private val chamonix = GeoPoint(45.9237, 6.8694)
     private val nice = GeoPoint(43.7102, 7.2620)
@@ -34,9 +39,24 @@ class SatelliteImageryTest {
     private val vienna = GeoPoint(48.2082, 16.3738)
     private val bregenz = GeoPoint(47.5031, 9.7471)
     private val feldkirch = GeoPoint(47.2390, 9.5980)
+    private val hainburg = GeoPoint(48.1480, 16.9420)
+    private val kittsee = GeoPoint(48.0950, 17.0600)
+    private val spielfeld = GeoPoint(46.7100, 15.6300)
+    private val bratislava = GeoPoint(48.1486, 17.1077)
+    private val maribor = GeoPoint(46.5547, 15.6459)
     private val amsterdam = GeoPoint(52.3676, 4.9041)
     private val maastricht = GeoPoint(50.8510, 5.6910)
+    private val vaals = GeoPoint(50.7700, 6.0180)
+    private val kerkrade = GeoPoint(50.8660, 6.0630)
+    private val venlo = GeoPoint(51.3704, 6.1724)
+    private val nijmegen = GeoPoint(51.8126, 5.8372)
+    private val aachen = GeoPoint(50.7753, 6.0839)
+    private val kleve = GeoPoint(51.7893, 6.1355)
     private val madrid = GeoPoint(40.4168, -3.7038)
+    private val cartagena = GeoPoint(37.6000, -0.9860)
+    private val ibiza = GeoPoint(38.9067, 1.4206)
+    private val menorca = GeoPoint(39.9496, 4.1104)
+    private val tarifa = GeoPoint(36.0139, -5.6069)
     private val vigo = GeoPoint(42.2406, -8.7207)
     private val tuy = GeoPoint(42.0460, -8.6450)
     private val pueblaSanabria = GeoPoint(42.0500, -6.6300)
@@ -50,6 +70,9 @@ class SatelliteImageryTest {
     private val ceuta = GeoPoint(35.8894, -5.3213)
     private val melilla = GeoPoint(35.2923, -2.9381)
     private val canary = GeoPoint(28.1235, -15.4363)
+    private val algiers = GeoPoint(36.7550, 3.0600)
+    private val mostaganem = GeoPoint(35.9300, 0.0900)
+    private val tangier = GeoPoint(35.7595, -5.8340)
     private val braganca = GeoPoint(41.8060, -6.7570)
     private val chaves = GeoPoint(41.7400, -7.4710)
     private val portalegre = GeoPoint(39.2970, -7.4280)
@@ -65,8 +88,16 @@ class SatelliteImageryTest {
     private val nyc = GeoPoint(40.7128, -74.0060)
     private val buffalo = GeoPoint(42.8860, -78.8780)
     private val detroit = GeoPoint(42.3310, -83.0460)
+    private val elPaso = GeoPoint(31.7619, -106.4850)
+    private val bigBend = GeoPoint(29.1275, -103.2425)
+    private val laredo = GeoPoint(27.5036, -99.5075)
+    private val brownsville = GeoPoint(25.9017, -97.4975)
+    private val juneau = GeoPoint(58.3019, -134.4197)
     private val anch = GeoPoint(61.2181, -149.9003)
     private val honolulu = GeoPoint(21.3069, -157.8583)
+    private val monterrey = GeoPoint(25.6866, -100.3161)
+    private val chihuahua = GeoPoint(28.6330, -106.0691)
+    private val whitehorse = GeoPoint(60.7212, -135.0568)
     private val mexicoCity = GeoPoint(19.4326, -99.1332)
     private val brussels = GeoPoint(50.8503, 4.3517)
     private val munich = GeoPoint(48.1351, 11.5820)
@@ -108,6 +139,9 @@ class SatelliteImageryTest {
         assertTrue(ign.covers(paris))
         assertTrue(ign.covers(strasbourg))
         assertTrue(ign.covers(mulhouse))
+        assertTrue(ign.covers(colmar))
+        assertTrue(ign.covers(lauterbourg))
+        assertTrue(ign.covers(forbach))
         assertTrue(ign.covers(annecy))
         assertTrue(ign.covers(chamonix))
         assertTrue(ign.covers(nice))
@@ -119,6 +153,8 @@ class SatelliteImageryTest {
         assertTrue(ign.covers(pau))
         assertTrue(ign.covers(foix))
         assertTrue(ign.covers(perpignan))
+        assertFalse(ign.covers(freiburg))
+        assertFalse(ign.covers(saarbruecken))
         assertFalse(ign.covers(bern))
         assertFalse(ign.covers(lucerne))
         assertFalse(ign.covers(zurich))
@@ -136,6 +172,11 @@ class SatelliteImageryTest {
         assertTrue(basemapAt.covers(vienna))
         assertTrue(basemapAt.covers(bregenz))
         assertTrue(basemapAt.covers(feldkirch))
+        assertTrue(basemapAt.covers(hainburg))
+        assertTrue(basemapAt.covers(kittsee))
+        assertTrue(basemapAt.covers(spielfeld))
+        assertFalse(basemapAt.covers(bratislava))
+        assertFalse(basemapAt.covers(maribor))
         assertFalse(basemapAt.covers(zurich))
         assertFalse(basemapAt.covers(stGallen))
         assertFalse(basemapAt.covers(munich))
@@ -145,6 +186,12 @@ class SatelliteImageryTest {
         val pdok = satelliteSpecOf(ServerDefaults.PDOK_NL_URL)
         assertTrue(pdok.covers(amsterdam))
         assertTrue(pdok.covers(maastricht))
+        assertTrue(pdok.covers(vaals))
+        assertTrue(pdok.covers(kerkrade))
+        assertTrue(pdok.covers(venlo))
+        assertTrue(pdok.covers(nijmegen))
+        assertFalse(pdok.covers(aachen))
+        assertFalse(pdok.covers(kleve))
         assertFalse(pdok.covers(brussels))
         assertFalse(pdok.covers(paris))
         assertFalse(pdok.covers(berlin))
@@ -152,6 +199,10 @@ class SatelliteImageryTest {
 
         val pnoa = satelliteSpecOf(ServerDefaults.PNOA_SPAIN_URL)
         assertTrue(pnoa.covers(madrid))
+        assertTrue(pnoa.covers(cartagena))
+        assertTrue(pnoa.covers(ibiza))
+        assertTrue(pnoa.covers(menorca))
+        assertTrue(pnoa.covers(tarifa))
         assertTrue(pnoa.covers(vigo))
         assertTrue(pnoa.covers(tuy))
         assertTrue(pnoa.covers(pueblaSanabria))
@@ -165,6 +216,9 @@ class SatelliteImageryTest {
         assertTrue(pnoa.covers(ceuta))
         assertTrue(pnoa.covers(melilla))
         assertTrue(pnoa.covers(canary))
+        assertFalse(pnoa.covers(algiers))
+        assertFalse(pnoa.covers(mostaganem))
+        assertFalse(pnoa.covers(tangier))
         assertFalse(pnoa.covers(braganca))
         assertFalse(pnoa.covers(chaves))
         assertFalse(pnoa.covers(portalegre))
@@ -183,8 +237,16 @@ class SatelliteImageryTest {
         assertTrue(usgs.covers(nyc))
         assertTrue(usgs.covers(buffalo))
         assertTrue(usgs.covers(detroit))
+        assertTrue(usgs.covers(elPaso))
+        assertTrue(usgs.covers(bigBend))
+        assertTrue(usgs.covers(laredo))
+        assertTrue(usgs.covers(brownsville))
+        assertTrue(usgs.covers(juneau))
         assertTrue(usgs.covers(anch))
         assertTrue(usgs.covers(honolulu))
+        assertFalse(usgs.covers(monterrey))
+        assertFalse(usgs.covers(chihuahua))
+        assertFalse(usgs.covers(whitehorse))
         assertFalse(usgs.covers(toronto))
         assertFalse(usgs.covers(mexicoCity))
         assertFalse(usgs.covers(zurich))
@@ -206,7 +268,7 @@ class SatelliteImageryTest {
         val urls = drawn.map { it.url }
         assertTrue(urls.indexOfLast { it == ServerDefaults.IGN_FRANCE_URL } > urls.indexOfLast { it == ServerDefaults.SWISSTOPO_URL })
         assertTrue(urls.indexOfLast { it == ServerDefaults.BASEMAP_AT_URL } > urls.indexOfLast { it == ServerDefaults.SWISSTOPO_URL })
-        assertEquals(1 + 10 + 2 + 2 + 10 + 9 + 1, drawn.size)
+        assertEquals(1 + 13 + 4 + 1 + 5 + 12 + 17, drawn.size)
         assertTrue(drawn.all { it.idSuffix.startsWith("satellite") })
     }
 
@@ -228,18 +290,50 @@ class SatelliteImageryTest {
     }
 
     @Test
-    fun regionalProbeTileTargetsInsideSourceBoxAtMinZoom() {
+    fun regionalProbeTileTargetsInsideInlandSourceBoxAtMinZoom() {
         val ign = defaultList.first()
-        val probe = regionalProbeTile(ign)
-        assertNotNull(probe)
+        val probe = assertNotNull(regionalProbeTile(ign))
         assertEquals(12, probe.first)
+        // Central France strip (lon 1.78..3.70, lat 42.44..51.10) — not the Bay of Biscay.
+        val n = 1 shl probe.first
+        val lon = probe.second.toDouble() / n * 360.0 - 180.0
+        assertTrue(lon in 1.78..3.70, "Expected IGN France probe on inland France (was lon=$lon)")
+
+        for (entry in defaultList.filter(::isRegionalSatellite)) {
+            val tile = assertNotNull(regionalProbeTile(entry))
+            assertEquals(12, tile.first)
+        }
         assertNull(regionalProbeTile(sentinel2))
     }
 
     @Test
     fun nonCoveredBorderCitiesAndSentinel2CitiesCreditSentinel2OnlyAndShowNotePastZ14() {
         val sentinelLabel = sentinel2.attribution.single().label
-        for (city in listOf(brussels, munich, turin, brighton, toronto, braganca, lisbon, berlin, milan)) {
+        val outsideCities =
+            listOf(
+                brussels,
+                munich,
+                turin,
+                brighton,
+                toronto,
+                braganca,
+                lisbon,
+                berlin,
+                milan,
+                algiers,
+                mostaganem,
+                tangier,
+                monterrey,
+                chihuahua,
+                whitehorse,
+                freiburg,
+                saarbruecken,
+                bratislava,
+                maribor,
+                aachen,
+                kleve,
+            )
+        for (city in outsideCities) {
             assertEquals(
                 listOf(sentinelLabel),
                 satelliteCreditsOf(defaultList, sentinel2, city, zoom = 16.0).map { it.label },
@@ -282,7 +376,32 @@ class SatelliteImageryTest {
         assertTrue(showNoSharperImageryNote(true, defaultList, sentinel2, tokyo, 18.0))
 
         // Inside any national aerial source past z14: never shown.
-        for (covered in listOf(lucerne, basel, geneva, mulhouse, annecy, chamonix, paris, bregenz, vienna, amsterdam, madrid, nyc)) {
+        val coveredCities =
+            listOf(
+                lucerne,
+                basel,
+                geneva,
+                mulhouse,
+                annecy,
+                chamonix,
+                paris,
+                bregenz,
+                vienna,
+                amsterdam,
+                madrid,
+                cartagena,
+                ibiza,
+                menorca,
+                ceuta,
+                tarifa,
+                nyc,
+                elPaso,
+                bigBend,
+                laredo,
+                brownsville,
+                juneau,
+            )
+        for (covered in coveredCities) {
             assertFalse(
                 showNoSharperImageryNote(true, defaultList, sentinel2, covered, 16.0),
                 "Did not expect note inside national coverage at $covered",
@@ -305,7 +424,7 @@ class SatelliteImageryTest {
         assertEquals(AerialBorderColor.White, aerialBorderColorOf(ServerDefaults.BASEMAP_AT_URL))
         assertEquals(AerialBorderColor.White, aerialBorderColorOf(ServerDefaults.PDOK_NL_URL))
         assertEquals(AerialBorderColor.PnoaVoid, aerialBorderColorOf(ServerDefaults.PNOA_SPAIN_URL))
+        assertEquals(AerialBorderColor.White, aerialBorderColorOf(ServerDefaults.USGS_URL))
         assertNull(aerialBorderColorOf(ServerDefaults.SENTINEL2_URL))
-        assertNull(aerialBorderColorOf(ServerDefaults.USGS_URL))
     }
 }

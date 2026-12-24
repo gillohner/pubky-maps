@@ -193,6 +193,58 @@ class BlankAerialTileTest {
     }
 
     @Test
+    fun realUsgsBuffaloZ12StripsSolidWhiteBorderAndZ13PngWithAlphaPassesUnchanged() {
+        val z12 = resourceBytes("aerial/usgs-buffalo-z12-1149-1506.jpg")
+        val filteredZ12 = filterAerialTileBorder(z12, AerialBorderColor.White) as AerialTileFilter.TransparentPng
+        val decodedZ12 = BitmapFactory.decodeByteArray(filteredZ12.bytes, 0, filteredZ12.bytes.size)
+        try {
+            assertTrue(decodedZ12.hasAlpha())
+            // Left/centre-left Canadian side was solid white border -> transparent; right Buffalo side stays opaque.
+            assertEquals(0, Color.alpha(decodedZ12.getPixel(0, 255)))
+            assertEquals(0, Color.alpha(decodedZ12.getPixel(128, 128)))
+            assertEquals(255, Color.alpha(decodedZ12.getPixel(255, 255)))
+
+            var transparentCount = 0
+            var opaqueCount = 0
+            for (y in 0 until decodedZ12.height) {
+                for (x in 0 until decodedZ12.width) {
+                    when (Color.alpha(decodedZ12.getPixel(x, y))) {
+                        0 -> transparentCount++
+                        255 -> opaqueCount++
+                    }
+                }
+            }
+            assertTrue("Expected large transparent border wedge on Buffalo z12 (got $transparentCount)", transparentCount > 35_000)
+            assertTrue("Expected opaque Buffalo imagery part (got $opaqueCount)", opaqueCount > 10_000)
+        } finally {
+            decodedZ12.recycle()
+        }
+
+        // Real USGS z13 PNG with alpha border passes through unchanged without re-encoding.
+        val z13 = resourceBytes("aerial/usgs-buffalo-z13-2299-3013.png")
+        assertEquals(AerialTileFilter.Keep, filterAerialTileBorder(z13, AerialBorderColor.White))
+
+        // Synthetic PNG whose edge contains semi-transparent/transparent white (alpha < 255) also stays Keep.
+        val alphaWhite =
+            Bitmap.createBitmap(256, 256, Bitmap.Config.ARGB_8888).apply {
+                eraseColor(Color.rgb(40, 80, 50))
+                for (y in 0 until 256) {
+                    for (x in 0 until 128) {
+                        setPixel(x, y, Color.argb(252, 255, 255, 255))
+                    }
+                }
+            }
+        try {
+            assertEquals(
+                AerialTileFilter.Keep,
+                filterAerialTileBorder(encode(alphaWhite, Bitmap.CompressFormat.PNG), AerialBorderColor.White),
+            )
+        } finally {
+            alphaWhite.recycle()
+        }
+    }
+
+    @Test
     fun emptyPayloadReturnsKeep() {
         assertEquals(AerialTileFilter.Keep, filterAerialTileBorder(ByteArray(0), AerialBorderColor.White))
     }

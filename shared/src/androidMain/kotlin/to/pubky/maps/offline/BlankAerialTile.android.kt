@@ -14,11 +14,13 @@ private const val VOID_TOLERANCE = 6
 private const val MIN_CLEARED_BORDER_PIXELS = 16
 
 /**
- * Strips solid edge-connected border pixels ([AerialBorderColor.White] for IGN/swisstopo/basemap.at/PDOK,
- * [AerialBorderColor.PnoaVoid] `#201A26` for PNOA Spain) to transparent alpha in a PNG so layers underneath
- * (swisstopo or Sentinel-2) show through without holes, while leaving interior white snow or roofs untouched.
- * Whole-tile blanks return [AerialTileFilter.Empty]; normal photo tiles return [AerialTileFilter.Keep]
- * after a quick edge-only check without re-encoding.
+ * Strips solid opaque edge-connected border pixels ([AerialBorderColor.White] for
+ * IGN/swisstopo/basemap.at/PDOK/USGS z12, [AerialBorderColor.PnoaVoid] `#201A26` for PNOA Spain)
+ * to transparent alpha in a PNG so layers underneath (swisstopo or Sentinel-2) show through without
+ * holes, while leaving interior white snow or roofs and already-transparent PNGs (such as USGS
+ * z13+ alpha tiles) untouched. Whole-tile blanks return [AerialTileFilter.Empty]; normal photo
+ * tiles and PNGs with alpha borders return [AerialTileFilter.Keep] after a quick edge-only check
+ * without re-encoding.
  */
 actual fun filterAerialTileBorder(
     bytes: ByteArray,
@@ -111,6 +113,7 @@ private fun isBorderPixel(
     px: Int,
     borderColor: AerialBorderColor,
 ): Boolean {
+    if ((px ushr 24) and 0xff != 0xff) return false
     val r = (px ushr 16) and 0xff
     val g = (px ushr 8) and 0xff
     val b = px and 0xff
