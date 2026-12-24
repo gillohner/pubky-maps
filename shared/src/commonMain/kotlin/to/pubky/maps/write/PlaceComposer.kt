@@ -113,7 +113,7 @@ class PhotoInput(
 
 /** Starts the picker or the camera; [take] is null where there is no camera app. [keepLocation] keeps a photo's GPS spot. */
 class PhotoLaunchers(
-    val choose: (keepLocation: Boolean) -> Unit,
+    val choose: (keepLocation: Boolean, remaining: Int?) -> Unit,
     val take: ((keepLocation: Boolean) -> Unit)?,
 )
 
@@ -149,11 +149,31 @@ data class PlaceComposerDraft(
     val preparing: Boolean = false,
     val error: String? = null,
 ) {
-    /** Appends [added] photos, assigning unique ids, and clears any preparing/error flag. */
-    fun withPhotos(added: List<PreparedPhoto>): PlaceComposerDraft {
+    /**
+     * Appends up to [maxPhotos] total photos (assigning unique ids), drops any extras returned past
+     * that limit with an error message, and clears the preparing flag.
+     */
+    fun withPhotos(
+        added: List<PreparedPhoto>,
+        maxPhotos: Int? = null,
+    ): PlaceComposerDraft {
+        val room = maxPhotos?.let { (it - photos.size).coerceAtLeast(0) } ?: added.size
+        val accepted = added.take(room)
+        val dropped = added.size - accepted.size
         var nextId = nextPhotoId
-        val items = added.map { photo -> ComposerPhoto(id = nextId++, photo = photo) }
-        return copy(photos = photos + items, nextPhotoId = nextId, preparing = false, error = null)
+        val items = accepted.map { photo -> ComposerPhoto(id = nextId++, photo = photo) }
+        val error =
+            if (dropped > 0 && maxPhotos != null) {
+                "Up to $maxPhotos photos per post ($dropped skipped)."
+            } else {
+                null
+            }
+        return copy(
+            photos = photos + items,
+            nextPhotoId = nextId,
+            preparing = false,
+            error = error,
+        )
     }
 
     fun withoutPhoto(id: Int): PlaceComposerDraft = copy(photos = photos.filterNot { it.id == id }, error = null)
@@ -167,10 +187,12 @@ data class PlaceComposerDraft(
     fun canPost(
         typedPosts: Boolean,
         grant: TypedPostsGrant = TypedPostsGrant.Allowed,
+        maxPhotos: Int? = null,
     ): Boolean {
         if (preparing) return false
         val textLen = postLength(text)
         if (textLen > POST_MAX) return false
+        if (maxPhotos != null && photos.size > maxPhotos) return false
         if (photos.any { altLength(it.alt) > ALT_MAX }) return false
         val rated = typedPosts && rating in 1..5
         if (rated && grant == TypedPostsGrant.NotAllowed) return false
@@ -207,6 +229,7 @@ fun PlaceComposerSheet(
     modifier: Modifier = Modifier,
     typedPosts: Boolean = false,
     grant: TypedPostsGrant = TypedPostsGrant.Allowed,
+    maxPhotos: Int? = null,
     onSignInAgain: (() -> Unit)? = null,
     focusOnOpen: Boolean = true,
     snackbars: @Composable () -> Unit = {},
@@ -226,7 +249,7 @@ fun PlaceComposerSheet(
             if (editingAltId != null) editingAltId = null else currentOnClose()
         }
     }
-    val canSubmit = draft.canPost(typedPosts, grant)
+    val canSubmit = draft.canPost(typedPosts, grant, maxPhotos)
     val navBottom =
         WindowInsets.navigationBars
             .exclude(WindowInsets.ime)
@@ -264,6 +287,7 @@ fun PlaceComposerSheet(
                 draft = draft,
                 typedPosts = typedPosts,
                 grant = grant,
+                maxPhotos = maxPhotos,
                 onSignInAgain = onSignInAgain,
                 focusOnOpen = focusOnOpen,
                 editingAltId = editingAltId,
@@ -318,6 +342,7 @@ private fun PlaceComposerBody(
     draft: PlaceComposerDraft,
     typedPosts: Boolean,
     grant: TypedPostsGrant,
+    maxPhotos: Int?,
     onSignInAgain: (() -> Unit)?,
     focusOnOpen: Boolean,
     editingAltId: Int?,
@@ -414,11 +439,19 @@ private fun PlaceComposerBody(
             )
         }
         if (onChoosePhotos != null) {
+            val atLimit = maxPhotos != null && draft.photos.size >= maxPhotos
             AddPhotosButton(
-                enabled = !draft.preparing,
+                enabled = !draft.preparing && !atLimit,
                 onChoose = onChoosePhotos,
                 onTake = onTakePhoto,
             )
+            if (atLimit) {
+                Text(
+                    "Up to $maxPhotos photos per post.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
         }
     }
 }

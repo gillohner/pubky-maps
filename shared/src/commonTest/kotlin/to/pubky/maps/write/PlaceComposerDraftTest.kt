@@ -77,4 +77,17 @@ class PlaceComposerDraftTest {
         // Unrated text or photos still post even when typed posts are not granted.
         assertTrue(PlaceComposerDraft(text = "Lovely").canPost(typedPosts = true, grant = TypedPostsGrant.NotAllowed))
     }
+
+    @Test
+    fun withPhotosRespectsLimitDropsExtrasAndExplains() {
+        val initial = PlaceComposerDraft().withPhotos(listOf(samplePhoto, samplePhoto), maxPhotos = 3)
+        assertEquals(2, initial.photos.size)
+        assertNull(initial.error)
+
+        val capped = initial.withPhotos(listOf(samplePhoto, samplePhoto, samplePhoto), maxPhotos = 3)
+        assertEquals(3, capped.photos.size)
+        assertEquals("Up to 3 photos per post (2 skipped).", capped.error)
+        assertTrue(capped.canPost(typedPosts = false, maxPhotos = 3))
+        assertFalse(capped.canPost(typedPosts = false, maxPhotos = 2))
+    }
 }

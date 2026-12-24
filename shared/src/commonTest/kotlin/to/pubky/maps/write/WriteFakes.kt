@@ -31,8 +31,13 @@ class FakePubkyWrites : PubkyWrites {
 
     /** Thrown when the private lists are read (a homeserver refusing /priv). */
     var privateListsFailure: Throwable? = null
-    var scans: Map<Boolean, ListScan> = mapOf(true to ListScan(emptyList(), emptyList()), false to ListScan(emptyList(), emptyList()))
+    var scans: Map<Boolean, ListScan> =
+        mapOf(
+            true to ListScan(emptyList(), emptyList()),
+            false to ListScan(emptyList(), emptyList()),
+        )
     val skipped = mutableListOf<List<String>>()
+    override var maxPhotoAttachments: Int = 10
     private var posts = 0
 
     private suspend fun call(name: String) {
@@ -68,23 +73,30 @@ class FakePubkyWrites : PubkyWrites {
         )
     }
 
-    override fun buildPhoto(
+    override fun buildPhotos(
         author: String,
         place: String,
-        image: ByteArray,
-        mimeType: String,
-        alt: String?,
+        photos: List<PhotoAttachmentInput>,
         caption: String?,
-    ): BuiltPhoto {
-        builds += "photo($place, $mimeType, $alt, $caption)"
+    ): BuiltPhotoSet {
+        if (photos.size > maxPhotoAttachments) {
+            throw to.pubky.maps.account.CoreFailure
+                .Other("attachments: at most $maxPhotoAttachments")
+        }
+        val summary = photos.joinToString(";") { "${it.mimeType}:${it.alt}" }
+        builds += "photos($place, $summary, $caption)"
         val id = "I${++posts}"
-        return BuiltPhoto(
-            filePath = "/pub/social/v1/files/F${image.size}.jpg",
+        val filePaths =
+            photos.mapIndexed { index, item ->
+                "/pub/social/v1/files/F${item.image.size}-$index.jpg"
+            }
+        return BuiltPhotoSet(
+            filePaths = filePaths,
             post =
                 BuiltWrite(
                     "/pub/social/v1/posts/$id/$id.json",
                     "pubky://$author/pub/social/v1/posts/$id",
-                    """{"kind":"image","alt":"$alt","caption":"$caption"}""",
+                    """{"kind":"image","files":${filePaths.size},"caption":"$caption"}""",
                 ),
         )
     }

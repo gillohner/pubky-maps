@@ -60,6 +60,38 @@ class SqlWriteStoreTest {
     }
 
     @Test
+    fun theOutboxDecodesLegacySinglePhotoAndStoresMultiPhoto() {
+        val db = accountDb()
+        CacheDatabase(db).cacheQueries.putOutbox(
+            """{"type":"photo","place":"geo:47.1,8.5","file":"/data/old.photo","caption":"Legacy","at":5,"filePath":"/pub/social/v1/files/OLD.jpg","path":"/pub/social/v1/posts/OLD/OLD.json","uri":"pubky://x","json":"{}"}""",
+        )
+        val multi =
+            WriteOp.Photo(
+                place = "geo:47.1,8.5",
+                caption = "Multi",
+                at = 10,
+                path = "/pub/social/v1/posts/M/M.json",
+                uri = "pubky://x/m",
+                json = "{}",
+                files =
+                    listOf(
+                        WriteOp.PhotoUpload("/data/1.photo", "/pub/social/v1/files/F1.jpg"),
+                        WriteOp.PhotoUpload("/data/2.photo", "/pub/social/v1/files/F2.jpg"),
+                    ),
+            )
+        val store = SqlWriteStore(db)
+        store.enqueue(multi)
+
+        val queued = store.queue()
+        assertEquals(2, queued.size)
+        val legacy = queued[0].op as WriteOp.Photo
+        assertEquals(listOf(WriteOp.PhotoUpload("/data/old.photo", "/pub/social/v1/files/OLD.jpg")), legacy.uploads)
+        val decodedMulti = queued[1].op as WriteOp.Photo
+        assertEquals(2, decodedMulti.uploads.size)
+        assertEquals("/data/2.photo", decodedMulti.uploads[1].file)
+    }
+
+    @Test
     fun listsAreReplacedPerRoot() {
         val store = SqlWriteStore(accountDb())
         store.replaceLists(private = false, listOf(list))

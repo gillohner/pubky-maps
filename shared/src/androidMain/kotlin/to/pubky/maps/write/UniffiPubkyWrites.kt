@@ -15,12 +15,14 @@ import to.pubky.maps.core.CoreException
 import to.pubky.maps.core.FoundSpot
 import to.pubky.maps.core.OwnCollection
 import to.pubky.maps.core.PaidMethod
+import to.pubky.maps.core.PhotoAttachment
 import to.pubky.maps.core.PubkyMapsCore
 import to.pubky.maps.core.TypedPostDraft
 import to.pubky.maps.core.buildPhotoFile
 import to.pubky.maps.core.buildPhotoPost
 import to.pubky.maps.core.buildReview
 import to.pubky.maps.core.buildTypedPost
+import to.pubky.maps.core.maxPostAttachments
 import to.pubky.maps.core.normalizePlaceUri
 import to.pubky.maps.core.buildList as coreBuildList
 
@@ -46,23 +48,31 @@ class UniffiPubkyWrites(
         label: String,
     ) = mapped { core().untagPlace(place, label) }
 
+    override val maxPhotoAttachments: Int
+        get() = maxPostAttachments().toInt()
+
     override fun buildPost(
         author: String,
         place: String,
         text: String,
     ): BuiltWrite = mapped { buildReview(author, place, text).toWrite() }
 
-    override fun buildPhoto(
+    override fun buildPhotos(
         author: String,
         place: String,
-        image: ByteArray,
-        mimeType: String,
-        alt: String?,
+        photos: List<PhotoAttachmentInput>,
         caption: String?,
-    ): BuiltPhoto =
+    ): BuiltPhotoSet =
         mapped {
-            val file = buildPhotoFile(author, image, mimeType)
-            BuiltPhoto(filePath = file.path, post = buildPhotoPost(author, place, file.uri, alt, caption).toWrite())
+            val builtFiles = photos.map { item -> buildPhotoFile(author, item.image, item.mimeType) }
+            val attachments =
+                builtFiles.mapIndexed { index, file ->
+                    PhotoAttachment(fileUri = file.uri, alt = photos[index].alt)
+                }
+            BuiltPhotoSet(
+                filePaths = builtFiles.map { it.path },
+                post = buildPhotoPost(author, place, attachments, caption).toWrite(),
+            )
         }
 
     override fun buildList(

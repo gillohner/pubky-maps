@@ -275,24 +275,44 @@ pub fn build_photo_file(
     photo_file(&author, image, &mime_type).map(|(file, _)| file)
 }
 
-/// A photo of a place: an `image` post with `embed` = the place and the uploaded file as its
-/// attachment. Upload the file before writing the post.
+/// One attached photo in a place's `image` post: its uploaded `pubky://` file URI and optional alt text.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct PhotoAttachment {
+    pub file_uri: String,
+    pub alt: Option<String>,
+}
+
+/// Maximum number of photo attachments one post holds, from `pubky-social-specs`.
+#[uniffi::export]
+pub fn max_post_attachments() -> u32 {
+    VALIDATION_LIMITS.post_attachments_max_count as u32
+}
+
+/// Photos of a place: one `image` post with `embed` = the place and all uploaded files as
+/// attachments (up to [`max_post_attachments`]). Upload every file before writing the post.
 #[uniffi::export]
 pub fn build_photo_post(
     author: String,
     place: String,
-    file_uri: String,
-    alt: Option<String>,
+    attachments: Vec<PhotoAttachment>,
     caption: Option<String>,
 ) -> Result<BuiltObject, CoreError> {
+    if attachments.is_empty() {
+        return Err(CoreError::validation(
+            "a photo post needs at least one photo",
+        ));
+    }
     let target = normalize_place_uri(place)?;
-    let attachment = PubkySocialAttachment::new(file_uri, alt, None);
+    let attachments = attachments
+        .into_iter()
+        .map(|item| PubkySocialAttachment::new(item.file_uri, item.alt, None))
+        .collect();
     let post = PubkySocialPost::new(
         caption.unwrap_or_default(),
         PubkySocialPostKind::Image,
         None,
         Some(target),
-        vec![attachment],
+        attachments,
     );
     mint_new_post(&author, &post)
 }
@@ -754,8 +774,10 @@ mod tests {
         let built = build_photo_post(
             AUTHOR.into(),
             "geo:47.37687,8.54169".into(),
-            file.uri.clone(),
-            Some("The terrace".into()),
+            vec![PhotoAttachment {
+                file_uri: file.uri.clone(),
+                alt: Some("The terrace".into()),
+            }],
             None,
         )
         .unwrap();
@@ -766,6 +788,66 @@ mod tests {
         assert_eq!(json["attachments"][0]["uri"], file.uri);
         assert_eq!(json["attachments"][0]["alt"], "The terrace");
         assert_eq!(json["content"], "");
+    }
+
+    #[test]
+    fn photo_post_attaches_multiple_photos_up_to_spec_limit() {
+        let mut second = jpeg();
+        second.extend_from_slice(b"second");
+        let f1 = build_photo_file(AUTHOR.into(), jpeg(), "image/jpeg".into()).unwrap();
+        let f2 = build_photo_file(AUTHOR.into(), second, "image/jpeg".into()).unwrap();
+        let built = build_photo_post(
+            AUTHOR.into(),
+            "geo:47.37687,8.54169".into(),
+            vec![
+                PhotoAttachment {
+                    file_uri: f1.uri.clone(),
+                    alt: Some("Front entrance".into()),
+                },
+                PhotoAttachment {
+                    file_uri: f2.uri.clone(),
+                    alt: None,
+                },
+            ],
+            Some("Two views".into()),
+        )
+        .unwrap();
+        let json: serde_json::Value = serde_json::from_str(&built.json).unwrap();
+        assert_eq!(json["content"], "Two views");
+        assert_eq!(json["attachments"].as_array().unwrap().len(), 2);
+        assert_eq!(json["attachments"][0]["uri"], f1.uri);
+        assert_eq!(json["attachments"][0]["alt"], "Front entrance");
+        assert_eq!(json["attachments"][1]["uri"], f2.uri);
+        assert!(json["attachments"][1]["alt"].is_null());
+
+        assert!(
+            build_photo_post(AUTHOR.into(), "geo:47.37687,8.54169".into(), vec![], None).is_err()
+        );
+
+        let max = max_post_attachments() as usize;
+        let at_limit = (0..max)
+            .map(|_| PhotoAttachment {
+                file_uri: f1.uri.clone(),
+                alt: None,
+            })
+            .collect::<Vec<_>>();
+        assert!(
+            build_photo_post(
+                AUTHOR.into(),
+                "geo:47.37687,8.54169".into(),
+                at_limit.clone(),
+                None
+            )
+            .is_ok()
+        );
+        let mut over = at_limit;
+        over.push(PhotoAttachment {
+            file_uri: f2.uri.clone(),
+            alt: None,
+        });
+        assert!(
+            build_photo_post(AUTHOR.into(), "geo:47.37687,8.54169".into(), over, None).is_err()
+        );
     }
 
     fn items(n: usize) -> Vec<CollectionItem> {

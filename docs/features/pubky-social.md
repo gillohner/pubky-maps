@@ -146,8 +146,10 @@ Tags go directly on the place page in a row right under the action buttons, on t
 Tapping **Post**, **Write a post**, **Add photo**, **Photo** or **Post** in the empty **Add** row
 opens one composer bottom sheet over the place page, so the place stays visible above the scrim and
 the keyboard pushes the composer up cleanly. Swiping the sheet down, tapping the scrim or pressing
-Back closes it and keeps your draft (text, star rating and attached photos) for that place until you
-post or close the place page.
+Back closes it and keeps your draft (text, star rating and attached photos) while that place page
+stays open; text and star rating (plus an active camera/picker flow) also survive an activity
+restart, whereas attached photo previews stay in memory for the current session and need to be
+re-attached after an activity restart.
 
 - **Text:** one field, up to 2000 characters, sent without the whitespace around it and counted in
   code points as the spec counts it (most emoji are one character); whitespace alone cannot be
@@ -158,18 +160,20 @@ post or close the place page.
   allow typed posts yet, choosing a rating asks you to sign in again and keeps **Post** off until
   you sign in again or clear the rating. With a rating, text up to 1000 characters is posted as a
   `Review` typed post; longer text is sent alongside the rating as a separate `note` post (or as the
-  first photo's caption when photos are attached).
-- **Photos:** **Add photos** opens the photo picker (several photos at once) or lets you choose
-  between **Choose photos** and **Take a photo** when the phone has a camera. Each photo is
-  re-encoded on the phone as JPEG (HEIC too), stripping camera and phone details and, unless Photo
-  locations is Public, its GPS spot (when a camera photo keeps its location, the composer says so).
+  caption on the photo post when photos are attached).
+- **Photos:** **Add photos** opens the photo picker (for up to the remaining slots of the spec's 10
+  attachments) or lets you choose between **Choose photos** and **Take a photo** when the phone has
+  a camera. At 10 photos, **Add photos** disables with a note; any extra photos a picker returns are
+  dropped with a message. Each photo is re-encoded on the phone as JPEG (HEIC too), stripping camera
+  and phone details and, unless Photo locations is Public, its GPS spot (when a camera photo keeps
+  its location, the composer says so).
 - Each attached photo shows as a thumbnail with an **×** button to remove it and a small **Alt**
   pill that opens an optional description field (up to 1000 characters, counter from 800 on) for
   people who cannot see the photo.
-- **Post** (with a small globe icon beside it showing posts are public) sends the rating, text and
-  photos into the outbox in order: when text is sent in an image post (with photos and no star
-  rating, or with text over 1000 characters alongside a rating), the text goes on the first photo
-  post's caption and any extra photos attach without repeating the caption.
+- **Post** (with a small globe icon beside it showing posts are public) queues the rating (when set)
+  and **one** `image` post attaching every photo (uploading every file before writing the post) or one
+  `note` post when no photo is attached, and clears the draft only once it is in the outbox (if
+  building or saving to the phone fails, the composer reopens with the draft kept).
 
 ### Bookmarks
 

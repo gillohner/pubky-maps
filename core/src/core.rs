@@ -99,6 +99,21 @@ pub struct PhotoPost {
     pub post: BuiltObject,
 }
 
+/// One photo prepared to attach to an `image` post.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct NewPhoto {
+    pub image: Vec<u8>,
+    pub mime_type: String,
+    pub alt: Option<String>,
+}
+
+/// Files uploaded and the single `image` post that attaches them.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct PhotoPosts {
+    pub files: Vec<BuiltFile>,
+    pub post: BuiltObject,
+}
+
 /// One of the signed-in user's lists, as its newest version on the homeserver says.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct OwnCollection {
@@ -1145,6 +1160,44 @@ impl PubkyMapsCore {
         .await
     }
 
+    /// Uploads one or more photos (JPEG, PNG or WebP; EXIF already stripped) and posts them as a
+    /// single `image` post embedding the place. Every file goes first; an identical file already
+    /// uploaded is not sent again.
+    pub async fn post_photos(
+        &self,
+        place: String,
+        photos: Vec<NewPhoto>,
+        caption: Option<String>,
+    ) -> Result<PhotoPosts, CoreError> {
+        let inner = Arc::clone(&self.inner);
+        self.run(async move {
+            let session = inner.session()?;
+            let author = session.public_key().z32();
+            let mut prepared = Vec::with_capacity(photos.len());
+            let mut attachments = Vec::with_capacity(photos.len());
+            for item in photos {
+                let (file, bytes) = objects::photo_file(&author, item.image, &item.mime_type)?;
+                attachments.push(objects::PhotoAttachment {
+                    file_uri: file.uri.clone(),
+                    alt: item.alt,
+                });
+                prepared.push((file, bytes));
+            }
+            let post = objects::build_photo_post(author, place, attachments, caption)?;
+            let storage = session.storage();
+            let mut files = Vec::with_capacity(prepared.len());
+            for (file, bytes) in prepared {
+                if !storage.exists(file.path.as_str()).await? {
+                    storage.put(file.path.as_str(), bytes).await?;
+                }
+                files.push(file);
+            }
+            storage.put(post.path.as_str(), post.json.clone()).await?;
+            Ok(PhotoPosts { files, post })
+        })
+        .await
+    }
+
     /// Uploads a photo (JPEG, PNG or WebP; EXIF already stripped) and posts it as an
     /// `image` post embedding the place. The file goes first; an identical file already
     /// uploaded is not sent again.
@@ -1156,20 +1209,26 @@ impl PubkyMapsCore {
         alt: Option<String>,
         caption: Option<String>,
     ) -> Result<PhotoPost, CoreError> {
-        let inner = Arc::clone(&self.inner);
-        self.run(async move {
-            let session = inner.session()?;
-            let author = session.public_key().z32();
-            let (file, bytes) = objects::photo_file(&author, image, &mime_type)?;
-            let post = objects::build_photo_post(author, place, file.uri.clone(), alt, caption)?;
-            let storage = session.storage();
-            if !storage.exists(file.path.as_str()).await? {
-                storage.put(file.path.as_str(), bytes).await?;
-            }
-            storage.put(post.path.as_str(), post.json.clone()).await?;
-            Ok(PhotoPost { file, post })
+        let res = self
+            .post_photos(
+                place,
+                vec![NewPhoto {
+                    image,
+                    mime_type,
+                    alt,
+                }],
+                caption,
+            )
+            .await?;
+        let file = res
+            .files
+            .into_iter()
+            .next()
+            .ok_or_else(|| CoreError::internal("missing uploaded file"))?;
+        Ok(PhotoPost {
+            file,
+            post: res.post,
         })
-        .await
     }
 
     /// Creates a list (at most 100 places): public under `/pub`, or with `private` under

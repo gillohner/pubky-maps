@@ -490,90 +490,118 @@ class WriteController(
 
     /**
      * Posts from the unified composer: optional star [rating] (when experimental typed posts are on),
-     * optional [text], and zero or more [photos] (each with optional alt text). Builds every object
-     * before writing photo bytes or queueing anything, so a validation refusal leaves nothing partial.
+     * optional [text], and zero or more [photos] (each with optional alt text). Sends ONE `image` post
+     * attaching every photo (plus a separate `Review` / `note` post as needed). Builds every object
+     * and stores all photo bytes on this phone before enqueueing anything, and notifies [onQueued] once
+     * everything is queued (`true`) or refused/failed (`false`) so the UI never discards an unsent draft.
      */
     fun compose(
         target: WriteTarget,
         text: String,
         photos: List<ComposerPhoto>,
         rating: Int = 0,
+        onQueued: (Boolean) -> Unit = {},
     ) = enqueue {
-        val trimmed = frozenTrim(text)
-        val hasText = trimmed.isNotEmpty()
-        val hasRating = rating in 1..5
-        val reviewText = if (hasRating && hasText && codePointCount(trimmed) <= TypedLimits.REVIEW_TEXT) trimmed else null
-        val postText = if (hasText && reviewText == null) trimmed else null
-        val at = now()
-        val prepared =
-            build { core, author ->
-                val review =
-                    if (hasRating) {
-                        val draft = TypedDraft.Review(rating, reviewText)
-                        draft to core.buildTypedPost(author, target.uri, draft)
-                    } else {
-                        null
-                    }
-                val builtPhotos =
-                    photos.mapIndexed { index, item ->
-                        val caption = if (index == 0) postText else null
-                        val builtPhoto =
-                            core.buildPhoto(
+        var queued = false
+        try {
+            val trimmed = frozenTrim(text)
+            val hasText = trimmed.isNotEmpty()
+            val hasRating = rating in 1..5
+            val reviewText = if (hasRating && hasText && codePointCount(trimmed) <= TypedLimits.REVIEW_TEXT) trimmed else null
+            val postText = if (hasText && reviewText == null) trimmed else null
+            val at = now()
+            val prepared =
+                build { core, author ->
+                    val review =
+                        if (hasRating) {
+                            val draft = TypedDraft.Review(rating, reviewText)
+                            draft to core.buildTypedPost(author, target.uri, draft)
+                        } else {
+                            null
+                        }
+                    val builtPhotos =
+                        if (photos.isEmpty()) {
+                            null
+                        } else {
+                            core.buildPhotos(
                                 author,
                                 target.uri,
-                                item.photo.bytes,
-                                item.photo.mimeType,
-                                photoAlt(item.alt),
-                                caption,
+                                photos.map { PhotoAttachmentInput(it.photo.bytes, it.photo.mimeType, photoAlt(it.alt)) },
+                                postText,
                             )
-                        Triple(item.photo.bytes, caption, builtPhoto)
-                    }
-                val builtPost = if (photos.isEmpty() && postText != null) core.buildPost(author, target.uri, postText) else null
-                Triple(review, builtPhotos, builtPost)
-            } ?: return@enqueue
-        val (review, builtPhotos, builtPost) = prepared
-        if (review == null && builtPhotos.isEmpty() && builtPost == null) return@enqueue
-        val writtenFiles =
-            if (builtPhotos.isEmpty()) {
-                emptyList()
-            } else {
-                io {
-                    val written = ArrayList<String>(builtPhotos.size)
-                    try {
-                        for ((bytes, _, _) in builtPhotos) {
-                            written += files.write(bytes)
                         }
-                        written
-                    } catch (e: Throwable) {
-                        written.forEach { path -> runCatching { files.delete(path) } }
-                        throw e
+                    val builtPost = if (photos.isEmpty() && postText != null) core.buildPost(author, target.uri, postText) else null
+                    Triple(review, builtPhotos, builtPost)
+                } ?: return@enqueue
+            val (review, builtPhotos, builtPost) = prepared
+            if (review == null && builtPhotos == null && builtPost == null) return@enqueue
+            val writtenFiles =
+                if (builtPhotos == null) {
+                    emptyList()
+                } else {
+                    val fileResult =
+                        attempt {
+                            io {
+                                val written = ArrayList<String>(photos.size)
+                                try {
+                                    for (item in photos) {
+                                        written += files.write(item.photo.bytes)
+                                    }
+                                    written
+                                } catch (e: Throwable) {
+                                    written.forEach { path -> runCatching { files.delete(path) } }
+                                    throw e
+                                }
+                            }
+                        }
+                    val err = fileResult.exceptionOrNull()
+                    if (err != null) {
+                        tell("Couldn't keep the photos on this phone: ${(err as? CoreFailure)?.reason ?: err.message}")
+                        return@enqueue
                     }
+                    fileResult.getOrNull() ?: return@enqueue
                 }
+            val uploads =
+                builtPhotos
+                    ?.filePaths
+                    ?.mapIndexed { index, remotePath ->
+                        WriteOp.PhotoUpload(file = writtenFiles[index], filePath = remotePath)
+                    }.orEmpty()
+            var ok = true
+            review?.let { (draft, built) ->
+                ok = ok && add(target, WriteOp.TypedPost(target.uri, draft, at, built.path, built.uri, built.json))
             }
-        review?.let { (draft, built) ->
-            add(target, WriteOp.TypedPost(target.uri, draft, at, built.path, built.uri, built.json))
+            if (ok && builtPhotos != null) {
+                ok =
+                    add(
+                        target,
+                        WriteOp.Photo(
+                            place = target.uri,
+                            caption = postText,
+                            at = at,
+                            path = builtPhotos.post.path,
+                            uri = builtPhotos.post.uri,
+                            json = builtPhotos.post.json,
+                            files = uploads,
+                        ),
+                    )
+            }
+            if (ok && builtPost != null) {
+                ok = add(target, WriteOp.Post(target.uri, postText!!, at, builtPost.path, builtPost.uri, builtPost.json))
+            }
+            if (!ok) {
+                if (writtenFiles.isNotEmpty()) ioOrNull { writtenFiles.forEach { path -> files.delete(path) } }
+                return@enqueue
+            }
+            queued = true
+            send()
+        } finally {
+            onQueued(queued)
         }
-        writtenFiles.forEachIndexed { index, file ->
-            val (_, caption, built) = builtPhotos[index]
-            add(
-                target,
-                WriteOp.Photo(
-                    place = target.uri,
-                    file = file,
-                    caption = caption,
-                    at = at,
-                    filePath = built.filePath,
-                    path = built.post.path,
-                    uri = built.post.uri,
-                    json = built.post.json,
-                ),
-            )
-        }
-        builtPost?.let { built ->
-            add(target, WriteOp.Post(target.uri, postText!!, at, built.path, built.uri, built.json))
-        }
-        send()
     }
+
+    /** The Rust core's attachment limit per post, read off the main thread once the core loads. */
+    suspend fun photoLimit(): Int = coreWrites().maxPhotoAttachments
 
     /** Saves the place where the user keeps saved places: on this phone, or privately on the homeserver. */
     fun save(target: WriteTarget) =
@@ -931,7 +959,8 @@ class WriteController(
                 // The answers Pinakes gave in this process apply at once; the next scan asks about the rest.
                 checkListPages(ask = false)
                 // Photos of writes that are no longer queued (sent, or dropped by a sign-out) are not needed.
-                io { files.deleteAllBut(queue.mapNotNull { (it.op as? WriteOp.Photo)?.file }.toSet()) }
+                val keepFiles = queue.flatMap { (it.op as? WriteOp.Photo)?.uploads.orEmpty().map { u -> u.file } }.toSet()
+                io { files.deleteAllBut(keepFiles) }
             } else {
                 queue = emptyList()
                 lists = emptyList()
@@ -996,10 +1025,16 @@ class WriteController(
                 core.deleteTypedPost(op.uri)
             }
 
-            // The file first, then the post that attaches it.
+            // Every file first, then the single post that attaches them.
             is WriteOp.Photo -> {
-                val bytes = io { files.read(op.file) } ?: throw CoreFailure.Other("the photo is no longer on this phone")
-                core.putFile(op.filePath, bytes)
+                val uploads = op.uploads
+                if (uploads.isEmpty()) throw CoreFailure.Other("the photo post has no photo")
+                val bytesList =
+                    uploads.map { upload ->
+                        val bytes = io { files.read(upload.file) } ?: throw CoreFailure.Other("the photo is no longer on this phone")
+                        upload.filePath to bytes
+                    }
+                bytesList.forEach { (remotePath, bytes) -> core.putFile(remotePath, bytes) }
                 core.put(op.path, op.json)
                 op.uri
             }
@@ -1082,7 +1117,10 @@ class WriteController(
         io { store.remove(head.seq) }
         queue = queue.drop(1)
         (head.op as? WriteOp.Photo)?.let { op ->
-            if (queue.none { (it.op as? WriteOp.Photo)?.file == op.file }) io { files.delete(op.file) }
+            val remaining = queue.flatMap { (it.op as? WriteOp.Photo)?.uploads.orEmpty().map { u -> u.file } }.toSet()
+            op.uploads.forEach { upload ->
+                if (upload.file !in remaining) io { files.delete(upload.file) }
+            }
         }
         publish()
     }

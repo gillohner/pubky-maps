@@ -10,8 +10,10 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
@@ -28,6 +30,7 @@ import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isFocused
+import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -83,6 +86,9 @@ import to.pubky.maps.write.ALT_MAX
 import to.pubky.maps.write.OwnPlace
 import to.pubky.maps.write.POST_COUNT_FROM
 import to.pubky.maps.write.POST_MAX
+import to.pubky.maps.write.PhotoInput
+import to.pubky.maps.write.PhotoLaunchers
+import to.pubky.maps.write.PhotoResult
 import to.pubky.maps.write.PlaceComposerDraft
 import to.pubky.maps.write.PlaceComposerSheet
 import to.pubky.maps.write.PreparedPhoto
@@ -121,6 +127,8 @@ class PlaceComposerTest {
     private var draft by mutableStateOf(PlaceComposerDraft())
     private var typedPostsState by mutableStateOf(false)
     private var grantState by mutableStateOf(TypedPostsGrant.Allowed)
+    private var maxPhotosState by mutableStateOf<Int?>(null)
+    private var postQueued by mutableStateOf(true)
     private var hasCameraState by mutableStateOf(true)
     private var stop by mutableStateOf(SheetStop.Full)
     private var postedCount = 0
@@ -189,6 +197,7 @@ class PlaceComposerTest {
         initialDraft: PlaceComposerDraft = PlaceComposerDraft(),
         typedPosts: Boolean = false,
         grant: TypedPostsGrant = TypedPostsGrant.Allowed,
+        maxPhotos: Int? = null,
         hasCamera: Boolean = true,
         focusOnOpen: Boolean = true,
         fontScale: Float? = null,
@@ -199,6 +208,8 @@ class PlaceComposerTest {
         draft = initialDraft
         typedPostsState = typedPosts
         grantState = grant
+        maxPhotosState = maxPhotos
+        postQueued = true
         hasCameraState = hasCamera
         stop = SheetStop.Full
         postedCount = 0
@@ -265,12 +276,17 @@ class PlaceComposerTest {
                                         onAltChange = { id, alt -> draft = draft.withAlt(id, alt) },
                                         onPost = {
                                             postedCount++
-                                            draft = PlaceComposerDraft()
                                             visible = false
+                                            if (postQueued) {
+                                                draft = PlaceComposerDraft()
+                                            } else {
+                                                visible = true
+                                            }
                                         },
                                         onClose = { visible = false },
                                         typedPosts = typedPostsState,
                                         grant = grantState,
+                                        maxPhotos = maxPhotosState,
                                         onSignInAgain = { signInAgainCalls++ },
                                         focusOnOpen = focusOnOpen,
                                         snackbars = snackbars,
@@ -569,6 +585,111 @@ class PlaceComposerTest {
             compose.waitForIdle()
         }
         captureScreenRoboImage("screenshots/$fileName.png")
+    }
+
+    @Test
+    @Config(qualifiers = "$COMPOSER_PHONE-notnight-mdpi")
+    fun addPhotosDisablesAtLimitAndShowsShortLine() {
+        val atLimit = PlaceComposerDraft(text = "Two views").withPhotos(listOf(samplePhoto, samplePhoto), maxPhotos = 2)
+        showComposer(initialDraft = atLimit, maxPhotos = 2)
+
+        compose.onNodeWithText("Add photos").assertIsNotEnabled()
+        compose.onNodeWithText("Up to 2 photos per post.").assertExists()
+    }
+
+    @Test
+    @Config(qualifiers = "$COMPOSER_PHONE-notnight-mdpi")
+    fun failedPostKeepsDraftAndReopensComposer() {
+        val initial = PlaceComposerDraft(text = "Kept text", rating = 4).withPhotos(listOf(samplePhoto))
+        showComposer(initialDraft = initial, typedPosts = true)
+        postQueued = false
+
+        compose.onNode(postButton).performClick()
+        compose.waitForIdle()
+
+        assertEquals(1, postedCount)
+        assertTrue(visible)
+        assertEquals("Kept text", draft.text)
+        assertEquals(4, draft.rating)
+        assertEquals(1, draft.photos.size)
+        compose.onNodeWithText("Kept text").assertExists()
+        compose.onNodeWithContentDescription("4 stars").assertExists()
+    }
+
+    @Test
+    @Config(qualifiers = "$COMPOSER_PHONE-notnight-mdpi")
+    fun cameraPhotoDeliveredAfterRestartStillLandsInOpenComposer() {
+        val restoration = StateRestorationTester(compose)
+        var deliverResult: ((PhotoResult) -> Unit)? = null
+        var takeLaunched = 0
+        val photoInput =
+            PhotoInput(
+                rememberLaunchers = { onResult ->
+                    deliverResult = onResult
+                    PhotoLaunchers(choose = { _, _ -> }, take = { _ -> takeLaunched++ })
+                },
+            )
+        var observedDraft = PlaceComposerDraft()
+        restoration.setContent {
+            var restoredOpen by rememberSaveable(osm) { mutableStateOf(true) }
+            var restoredText by rememberSaveable(osm) { mutableStateOf("Still here after restart") }
+            var restoredRating by rememberSaveable(osm) { mutableIntStateOf(5) }
+            var restoredDraft by remember(osm) { mutableStateOf(PlaceComposerDraft()) }
+            var pickingPlaceUri by rememberSaveable(osm) { mutableStateOf<String?>(null) }
+            val launchers =
+                photoInput.rememberLaunchers { result ->
+                    if (pickingPlaceUri != osm) return@rememberLaunchers
+                    restoredDraft =
+                        when (result) {
+                            PhotoResult.Preparing -> restoredDraft.copy(preparing = true, error = null)
+                            is PhotoResult.Ready -> restoredDraft.withPhotos(result.photos, maxPhotos = 10)
+                            is PhotoResult.Failed -> restoredDraft.copy(preparing = false, error = result.reason)
+                            PhotoResult.Cancelled -> restoredDraft.copy(preparing = false)
+                        }
+                }
+            val active = restoredDraft.copy(text = restoredText, rating = restoredRating)
+            observedDraft = active
+            PubkyMapsTheme {
+                Box(Modifier.fillMaxSize()) {
+                    PlaceComposerSheet(
+                        visible = restoredOpen,
+                        placeName = "Conditorei Schober",
+                        draft = active,
+                        onTextChange = { restoredText = it },
+                        onRatingChange = { restoredRating = it },
+                        onChoosePhotos = {
+                            pickingPlaceUri = osm
+                            launchers.choose(false, 10)
+                        },
+                        onTakePhoto = {
+                            pickingPlaceUri = osm
+                            launchers.take?.invoke(false)
+                        },
+                        onRemovePhoto = { id -> restoredDraft = restoredDraft.withoutPhoto(id) },
+                        onAltChange = { id, alt -> restoredDraft = restoredDraft.withAlt(id, alt) },
+                        onPost = {},
+                        onClose = { restoredOpen = false },
+                        typedPosts = true,
+                        maxPhotos = 10,
+                    )
+                }
+            }
+        }
+        compose.waitForIdle()
+        compose.onNodeWithText("Add photos").performClick()
+        compose.onNodeWithText("Take a photo").performClick()
+        assertEquals(1, takeLaunched)
+
+        restoration.emulateSavedInstanceStateRestore()
+        compose.waitForIdle()
+        deliverResult!!.invoke(PhotoResult.Ready(samplePhoto))
+        compose.waitForIdle()
+
+        assertEquals("Still here after restart", observedDraft.text)
+        assertEquals(5, observedDraft.rating)
+        assertEquals(1, observedDraft.photos.size)
+        compose.onNodeWithText("Still here after restart").assertExists()
+        compose.onNodeWithContentDescription("Photo 1").assertExists()
     }
 
     @Test

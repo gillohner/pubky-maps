@@ -37,9 +37,26 @@ data class OwnPost(
     val at: Long,
     /** The post's URI once the homeserver has it. */
     val uri: String?,
-    /** The photo file on this phone, for a photo post. */
-    val photoFile: String? = null,
-)
+    /** The photo files on this phone, for a photo post. */
+    val photoFiles: List<String> = emptyList(),
+) {
+    /** Single-photo convenience constructor kept compatible with existing callers and tests. */
+    constructor(
+        place: String,
+        text: String,
+        at: Long,
+        uri: String?,
+        photoFile: String?,
+    ) : this(
+        place = place,
+        text = text,
+        at = at,
+        uri = uri,
+        photoFiles = listOfNotNull(photoFile),
+    )
+
+    val photoFile: String? get() = photoFiles.firstOrNull()
+}
 
 /** A write that went through, kept so the user sees it until the account cache reflects it. */
 data class Confirmed(
@@ -119,8 +136,8 @@ data class OwnData(
             tags = if (known) tags.filter { it.place in links } else null,
             saved = saved.filter { it.place in links },
             lists = lists.filter { list -> list.items.any { it in links } },
-            posts = posts.filter { it.photoFile == null },
-            photos = posts.filter { it.photoFile != null },
+            posts = posts.filter { it.photoFiles.isEmpty() },
+            photos = posts.filter { it.photoFiles.isNotEmpty() },
             allLists = lists.map { it.uri }.toSet(),
             typedPosts = typedPosts.filter { it.place in links }.sortedByDescending { it.at },
         )
@@ -233,7 +250,14 @@ internal fun ownData(
                 }
 
                 op is WriteOp.Photo -> {
-                    posts += OwnPost(normalize(op.place), op.caption.orEmpty(), op.at, done.uri, photoFile = op.file)
+                    posts +=
+                        OwnPost(
+                            normalize(op.place),
+                            op.caption.orEmpty(),
+                            op.at,
+                            done.uri,
+                            photoFiles = op.uploads.map { it.file },
+                        )
                 }
 
                 op is WriteOp.TypedPost -> {
@@ -260,7 +284,14 @@ internal fun ownData(
                 }
 
                 is WriteOp.Photo -> {
-                    posts += OwnPost(normalize(op.place), op.caption.orEmpty(), op.at, uri = null, photoFile = op.file)
+                    posts +=
+                        OwnPost(
+                            normalize(op.place),
+                            op.caption.orEmpty(),
+                            op.at,
+                            uri = null,
+                            photoFiles = op.uploads.map { it.file },
+                        )
                 }
 
                 is WriteOp.TypedPost -> {
@@ -414,10 +445,10 @@ fun ownPostRows(
             PlacePost(
                 uri = post.uri ?: "pending:${post.at}",
                 author = viewer,
-                kind = if (post.photoFile != null) "image" else "note",
+                kind = if (post.photoFiles.isNotEmpty()) "image" else "note",
                 content = post.text,
                 indexedAt = post.at,
-                images = listOfNotNull(post.photoFile?.let { PlacePhoto(viewer, url = "file://$it", thumbnailUrl = "file://$it") }),
+                images = post.photoFiles.map { PlacePhoto(viewer, url = "file://$it", thumbnailUrl = "file://$it") },
                 pending = post.uri == null,
             )
         }

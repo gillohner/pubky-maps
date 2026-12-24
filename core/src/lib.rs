@@ -23,8 +23,8 @@ pub use crate::auth::{
 };
 pub use crate::config::{CoreConfig, DEFAULT_REQUEST_TIMEOUT_MS, default_core_config};
 pub use crate::core::{
-    CollectionScan, ListEntry, ListOptions, ListPage, OwnCollection, PhotoPost, PubkyMapsCore,
-    SavedPlace, SavedPlacePage, SessionInfo, SignedIn,
+    CollectionScan, ListEntry, ListOptions, ListPage, NewPhoto, OwnCollection, PhotoPost,
+    PhotoPosts, PubkyMapsCore, SavedPlace, SavedPlacePage, SessionInfo, SignedIn,
 };
 pub use crate::error::CoreError;
 pub use crate::links::{
@@ -39,8 +39,9 @@ pub use crate::maps::{
     grants_typed_posts, read_typed_post,
 };
 pub use crate::objects::{
-    BuiltFile, BuiltObject, CollectionEdit, CollectionItem, build_bookmark, build_collection,
-    build_list, build_photo_file, build_photo_post, build_review, build_tag, edit_collection,
+    BuiltFile, BuiltObject, CollectionEdit, CollectionItem, PhotoAttachment, build_bookmark,
+    build_collection, build_list, build_photo_file, build_photo_post, build_review, build_tag,
+    edit_collection, max_post_attachments,
 };
 pub use crate::place::{
     GEO_MAX_FRACTION_DIGITS, OsmElement, geo_place_uri, normalize_place_uri, osm_place_uri,

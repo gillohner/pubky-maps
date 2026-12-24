@@ -1782,13 +1782,19 @@ private fun rememberPlacePage(
     var composerRating by rememberSaveable(shown?.place?.uri) { mutableIntStateOf(0) }
     var composerDraft by remember(shown?.place?.uri) { mutableStateOf(PlaceComposerDraft()) }
     var pickingPlaceUri by rememberSaveable(shown?.place?.uri) { mutableStateOf<String?>(null) }
+    var maxPhotos by rememberSaveable { mutableStateOf<Int?>(null) }
+    LaunchedEffect(composerOpen, writes) {
+        if (composerOpen && maxPhotos == null && writes != null) {
+            maxPhotos = runCatching { writes.photoLimit() }.getOrNull()
+        }
+    }
     val launchers =
         photos?.rememberLaunchers { result ->
             if (pickingPlaceUri != currentPlaceUri) return@rememberLaunchers
             composerDraft =
                 when (result) {
                     PhotoResult.Preparing -> composerDraft.copy(preparing = true, error = null)
-                    is PhotoResult.Ready -> composerDraft.withPhotos(result.photos)
+                    is PhotoResult.Ready -> composerDraft.withPhotos(result.photos, maxPhotos)
                     is PhotoResult.Failed -> composerDraft.copy(preparing = false, error = result.reason)
                     PhotoResult.Cancelled -> composerDraft.copy(preparing = false)
                 }
@@ -1960,7 +1966,8 @@ private fun rememberPlacePage(
                             launchers?.let { l ->
                                 {
                                     pickingPlaceUri = page.place.uri
-                                    l.choose(photoLocationsPublic)
+                                    val remaining = maxPhotos?.let { (it - activeDraft.photos.size).coerceAtLeast(0) }
+                                    l.choose(photoLocationsPublic, remaining)
                                 }
                             },
                         onTakePhoto =
@@ -1973,20 +1980,29 @@ private fun rememberPlacePage(
                         onRemovePhoto = { id -> composerDraft = composerDraft.withoutPhoto(id) },
                         onAltChange = { id, alt -> composerDraft = composerDraft.withAlt(id, alt) },
                         onPost = {
+                            val targetUri = page.place.uri
+                            composerOpen = false
                             controller.compose(
                                 target = page.writeTarget,
                                 text = activeDraft.text,
                                 photos = activeDraft.photos,
                                 rating = if (typedPosts) activeDraft.rating else 0,
+                                onQueued = { queued ->
+                                    if (currentPlaceUri != targetUri) return@compose
+                                    if (queued) {
+                                        composerText = ""
+                                        composerRating = 0
+                                        composerDraft = PlaceComposerDraft()
+                                    } else {
+                                        composerOpen = true
+                                    }
+                                },
                             )
-                            composerText = ""
-                            composerRating = 0
-                            composerDraft = PlaceComposerDraft()
-                            composerOpen = false
                         },
                         onClose = { composerOpen = false },
                         typedPosts = typedPosts,
                         grant = typedPostsGrant,
+                        maxPhotos = maxPhotos,
                         onSignInAgain = onSignInAgainForTypedPosts,
                         snackbars = snackbars,
                     )
