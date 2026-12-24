@@ -1107,14 +1107,106 @@ class PlacePageControllerTest {
             assertFalse(second.morePosts)
             assertEquals(listOf(0, 40), data.embedPages)
 
-            // When only embeds fail later, the cached posts remain intact and loading marks failure.
-            val partialFail = FakePlaceData().apply { embedsDown = true }
+            // When only embeds fail later, cached posts stay intact alongside the replies that answered, and failure is marked.
+            val cachedUris = cache.saved[FakePlaceData.SCHOBER]!!.posts.map { it.uri }
+            val partialFail =
+                FakePlaceData().apply {
+                    replies = data.replies
+                    embeds = data.embeds
+                    embedsDown = true
+                }
             val reopened = controller(partialFail, cache)
             reopened.open(schober)
             advanceUntilIdle()
             val offlinePage = reopened.state.value!!
             assertTrue(PlacePart.Posts in offlinePage.failed)
-            assertEquals(PlacePageController.POSTS_PAGE, offlinePage.posts.size)
+            assertTrue(cachedUris.all { uri -> offlinePage.posts.any { it.uri == uri } })
+            assertEquals(PlacePageController.POSTS_PAGE + 5, offlinePage.posts.size)
+
+            // When both streams fail, only the cached posts stay.
+            val bothDown = FakePlaceData().apply { postsDown = true }
+            val cachedOnly = controller(bothDown, cache)
+            cachedOnly.open(schober)
+            advanceUntilIdle()
+            assertTrue(PlacePart.Posts in cachedOnly.state.value!!.failed)
+            assertEquals(
+                PlacePageController.POSTS_PAGE,
+                cachedOnly.state.value!!
+                    .posts.size,
+            )
+        }
+
+    @Test
+    fun loadMorePostsRetryClearsPostsFailure() =
+        runTest {
+            val one = parseNexusPosts(PlaceFixtures.read("nexus-replies-schober.json"), PlaceFixtures.NEXUS).single()
+            val data =
+                FakePlaceData().apply {
+                    replies = (0 until 45).map { one.copy(uri = "${one.uri}-$it", indexedAt = 1000L - it) }
+                    embeds = emptyList()
+                }
+            val pages = controller(data)
+            pages.open(schober)
+            advanceUntilIdle()
+            assertEquals(emptySet(), pages.state.value!!.failed)
+
+            data.repliesDown = true
+            pages.loadMorePosts()
+            advanceUntilIdle()
+            assertTrue(PlacePart.Posts in pages.state.value!!.failed)
+            assertEquals(
+                20,
+                pages.state.value!!
+                    .posts.size,
+            )
+            assertTrue(pages.state.value!!.morePosts)
+
+            data.repliesDown = false
+            pages.loadMorePosts()
+            advanceUntilIdle()
+            assertFalse(PlacePart.Posts in pages.state.value!!.failed)
+            assertFalse(pages.state.value!!.offline)
+            assertEquals(
+                40,
+                pages.state.value!!
+                    .posts.size,
+            )
+        }
+
+    @Test
+    fun firstVisitWithOnePostStreamDownShowsAnsweredStreamMarksFailedAndRetriesOnlyFailedStream() =
+        runTest {
+            val one = parseNexusPosts(PlaceFixtures.read("nexus-replies-schober.json"), PlaceFixtures.NEXUS).single()
+            val embedBase = parseNexusPosts(PlaceFixtures.read("nexus-embeds-schober.json"), PlaceFixtures.NEXUS).first()
+            val data =
+                FakePlaceData().apply {
+                    replies = (0 until 5).map { one.copy(uri = "${one.uri}-r$it", indexedAt = 100L - it) }
+                    embeds = (0 until 3).map { embedBase.copy(uri = "${embedBase.uri}-e$it", indexedAt = 200L - it) }
+                    embedsDown = true
+                }
+            val pages = controller(data)
+            pages.open(schober)
+            advanceUntilIdle()
+
+            val first = pages.state.value!!
+            assertEquals(5, first.posts.size)
+            assertTrue(PlacePart.Posts in first.failed)
+            assertTrue(first.morePosts)
+            assertEquals(listOf(0), data.replyPages)
+            assertEquals(emptyList(), data.embedPages)
+
+            // Retrying asks only the failed embeds stream, not replies again, and clears the failure.
+            data.embedsDown = false
+            pages.loadMorePosts()
+            advanceUntilIdle()
+
+            val retried = pages.state.value!!
+            assertEquals(8, retried.posts.size)
+            assertEquals(retried.posts.sortedByDescending { it.indexedAt }, retried.posts)
+            assertFalse(PlacePart.Posts in retried.failed)
+            assertFalse(retried.morePosts)
+            assertEquals(listOf(0), data.replyPages)
+            assertEquals(listOf(0), data.embedPages)
         }
 
     @Test

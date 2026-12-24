@@ -441,6 +441,7 @@ fun ownPostRows(
     val shownUris = shown.map { it.uri }.toSet()
     return own
         .filter { it.uri == null || it.uri !in shownUris }
+        .sortedByDescending { it.at }
         .map { post ->
             PlacePost(
                 uri = post.uri ?: "pending:${post.at}",

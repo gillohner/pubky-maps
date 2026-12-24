@@ -172,6 +172,11 @@ class PlacePageController(
         val loaded: Int,
     )
 
+    private data class PostPagesResult(
+        val posts: List<PlacePost>,
+        val failed: Boolean,
+    )
+
     /**
      * Opens the page of [place]; the same place again keeps what is loaded, its district and town
      * too (a search result's, when the same place is then tapped on the map).
@@ -215,23 +220,23 @@ class PlacePageController(
         update(page.place) { it.copy(loadingMorePosts = true) }
         moreJob =
             scope.launch {
-                val loaded = morePostPages()
+                val result = morePostPages()
                 update(page.place) {
                     val merged =
-                        if (loaded == null) {
+                        if (result.posts.isEmpty()) {
                             it.posts
                         } else {
-                            (it.posts + loaded).distinctBy { post -> post.uri }.sortedByDescending { post -> post.indexedAt }
+                            (it.posts + result.posts).distinctBy { post -> post.uri }.sortedByDescending { post -> post.indexedAt }
                         }
                     it.copy(
                         posts = merged,
                         photos = merged.flatMap { post -> post.images }.distinctBy { photo -> photo.url },
-                        morePosts = hasMorePosts(),
+                        morePosts = merged.isNotEmpty() && hasMorePosts(),
                         loadingMorePosts = false,
-                        failed = if (loaded == null) it.failed + PlacePart.Posts else it.failed,
+                        failed = if (result.failed) it.failed + PlacePart.Posts else it.failed - PlacePart.Posts,
                     )
                 }
-                if (loaded != null) loadPeople(page.place, loaded.map { it.author } + listOfNotNull(viewer), viewer)
+                if (result.posts.isNotEmpty()) loadPeople(page.place, result.posts.map { it.author } + listOfNotNull(viewer), viewer)
             }
     }
 
@@ -482,27 +487,37 @@ class PlacePageController(
         }
         views.filter { it.embeds > 0 }.forEach { postPages[PostStream(it.id, embeds = true)] = PageProgress(total = it.embeds, loaded = 0) }
 
-        val loaded = morePostPages()
-        val posts = loaded?.distinctBy { it.uri }?.sortedByDescending { it.indexedAt }.orEmpty()
-        val photos = posts.flatMap { it.images }.distinctBy { it.url }
+        val result = morePostPages()
+        val fetched = result.posts.distinctBy { it.uri }.sortedByDescending { it.indexedAt }
+        var shownPosts: List<PlacePost> = fetched
         update(place) {
+            // When every stream answered, replace cached posts so deleted ones leave; on a partial
+            // failure, keep cached posts together with whatever streams did answer.
+            val merged =
+                if (!result.failed) {
+                    fetched
+                } else {
+                    (it.posts + fetched).distinctBy { post -> post.uri }.sortedByDescending { post -> post.indexedAt }
+                }
+            shownPosts = merged
             it.copy(
-                posts = if (loaded == null) it.posts else posts,
-                photos = if (loaded == null) it.photos else photos,
-                morePosts = loaded != null && hasMorePosts(),
+                posts = merged,
+                photos = merged.flatMap { post -> post.images }.distinctBy { photo -> photo.url },
+                morePosts = merged.isNotEmpty() && hasMorePosts(),
                 loading = it.loading - PlacePart.Posts,
-                failed = if (loaded == null) it.failed + PlacePart.Posts else it.failed - PlacePart.Posts,
+                failed = if (result.failed) it.failed + PlacePart.Posts else it.failed - PlacePart.Posts,
             )
         }
-        loadPeople(place, social.tags.flatMap { it.taggers } + posts.map { it.author } + listOfNotNull(viewer), viewer)
+        loadPeople(place, social.tags.flatMap { it.taggers } + shownPosts.map { it.author } + listOfNotNull(viewer), viewer)
     }
 
     /**
-     * The next page of replies and embeds of every resource that has more, or null when Nexus did not
-     * answer for one of them; then no stream counts as read, so a retry asks for the same pages.
+     * The next page of replies and embeds of every stream that still has more. Streams that answer
+     * advance their page so retries only ask failed or remaining streams again.
      */
-    private suspend fun morePostPages(): List<PlacePost>? {
+    private suspend fun morePostPages(): PostPagesResult {
         val asked = postPages.filter { (_, page) -> page.loaded < page.total }
+        if (asked.isEmpty()) return PostPagesResult(emptyList(), failed = false)
         val answers =
             coroutineScope {
                 asked
@@ -511,15 +526,26 @@ class PlacePageController(
                         async { stream to data.posts(stream.resourceId, embeds = stream.embeds, skip = page.loaded, limit = limit) }
                     }.awaitAll()
             }
-        if (answers.any { it.second == SourceAnswer.Unreachable }) return null
-        return answers.flatMap { (stream, answer) ->
-            val posts = (answer as SourceAnswer.Answered).value
-            val page = asked.getValue(stream)
-            val limit = if (stream.embeds) PHOTO_POSTS else POSTS_PAGE
-            // An empty page means Nexus has no more (some were deleted or are not posts).
-            postPages[stream] = page.copy(loaded = if (posts.isEmpty()) page.total else page.loaded + limit)
-            posts
-        }
+        var anyFailed = false
+        val collected =
+            answers.flatMap { (stream, answer) ->
+                when (answer) {
+                    SourceAnswer.Unreachable -> {
+                        anyFailed = true
+                        emptyList()
+                    }
+
+                    is SourceAnswer.Answered -> {
+                        val posts = answer.value
+                        val page = asked.getValue(stream)
+                        val limit = if (stream.embeds) PHOTO_POSTS else POSTS_PAGE
+                        // An empty page means Nexus has no more (some were deleted or are not posts).
+                        postPages[stream] = page.copy(loaded = if (posts.isEmpty()) page.total else page.loaded + limit)
+                        posts
+                    }
+                }
+            }
+        return PostPagesResult(collected, failed = anyFailed)
     }
 
     private fun hasMorePosts(): Boolean = postPages.values.any { it.loaded < it.total }

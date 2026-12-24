@@ -784,7 +784,14 @@ class WriteController(
                 return@enqueue
             }
             if (!editList(target, list, remove = false)) return@enqueue
-            tell(WriteMessage("Added to “${list.name}”.", "Undo") { removeFromList(target, setOf(normalize(target.uri)), list) })
+            val firstPublic = list.kept == Kept.Public && markPublicWritesExplainedNow()
+            val text =
+                if (firstPublic) {
+                    "Added to “${list.name}”. Public: anyone can read it and see that it is yours."
+                } else {
+                    "Added to “${list.name}”."
+                }
+            tell(WriteMessage(text, "Undo") { removeFromList(target, setOf(normalize(target.uri)), list) })
         }
 
     /** Removes the place whose links are [links] from [list]. */

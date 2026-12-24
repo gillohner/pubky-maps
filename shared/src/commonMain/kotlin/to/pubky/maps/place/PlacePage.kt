@@ -514,7 +514,7 @@ fun PlaceSections(
                 }
             }
         }
-        val posts = ownRows + page.posts
+        val posts = (ownRows + page.posts).sortedByDescending { it.indexedAt }
         val postsLoading = PlacePart.Posts in page.loading && posts.isEmpty()
         val postsSay = postsLoading && !loadingSaid
         if (writes != null) {

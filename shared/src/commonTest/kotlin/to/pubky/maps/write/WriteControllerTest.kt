@@ -1790,7 +1790,7 @@ class WriteControllerTest {
 
             writer.addToList(target, coffeeList)
             runCurrent()
-            assertEquals("Added to “Coffee”.", messages.last())
+            assertEquals("Added to “Coffee”. Public: anyone can read it and see that it is yours.", messages.last())
             actions.last().action!!.invoke()
             runCurrent()
 
@@ -2286,5 +2286,38 @@ class WriteControllerTest {
             writer.tag(target, "coffee")
             runCurrent()
             assertEquals(listOf("Tagged “coffee”."), messages)
+        }
+
+    @Test
+    fun publicIsExplainedOnceWhenAddingToAnExistingPublicCollection() =
+        runTest {
+            val privateList = OwnList("pubky://me/pub/social/v1/posts/L2", Kept.Private, "Private", listOf("geo:1,2"))
+            writes.scans =
+                mapOf(
+                    false to ListScan(listOf(coffeeList, privateList), emptyList()),
+                    true to ListScan(emptyList(), emptyList()),
+                )
+            signedIn()
+            val writer = controller()
+            assertFalse(writer.publicWritesExplained.value)
+
+            writer.addToList(target, privateList)
+            runCurrent()
+            assertFalse(writer.publicWritesExplained.value)
+            assertFalse(phone.flag(PUBLIC_WRITES_EXPLAINED))
+            assertEquals(listOf("Added to “Private”."), messages)
+
+            writer.addToList(target, coffeeList)
+            runCurrent()
+            assertTrue(writer.publicWritesExplained.value)
+            assertTrue(phone.flag(PUBLIC_WRITES_EXPLAINED))
+            assertEquals(
+                "Added to “Coffee”. Public: anyone can read it and see that it is yours.",
+                messages.last(),
+            )
+
+            writer.addToList(WriteTarget(GOOGLE, "Other"), coffeeList)
+            runCurrent()
+            assertEquals("Added to “Coffee”.", messages.last())
         }
 }

@@ -160,7 +160,7 @@ With Android's animations removed the sheet stands at each stop on the frame aft
    eastern Poland and Belgrade, it uses the phone's zone.
 8. **Posts**: a single section holding a **Share your experience** prompt row at the top (opening
    the composer bottom sheet when signed in, or sign-in when signed out) followed by the posts
-   about the place from Nexus, newest first. Each post card shows its author's picture and name,
+   about the place from Nexus and your own posts written here, newest first. Each post card shows its author's picture and name,
    date (or a small clock when waiting to be sent), text, and attached photos in one card.
    Collections stay under **Bookmark** / **Bookmarks** and **More → Add to collection**.
 9. The same place on other services ("Also on").

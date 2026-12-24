@@ -315,4 +315,60 @@ class PlaceOrderAndPostsTest {
         compose.onNodeWithText("Same file attached twice.").assertExists()
         compose.onAllNodesWithContentDescription("Photo").assertCountEquals(1)
     }
+
+    @Test
+    fun postsSortOwnTextOwnPhotoAndOthersPostsNewestFirst() {
+        val mixedOwn =
+            OwnPlace(
+                tags = emptyList(),
+                saved = emptyList(),
+                lists = emptyList(),
+                posts = listOf(OwnPost(osm, "Older own text", 1_795_540_000_000, uri = "pubky://$me/pub/social/v1/posts/T1")),
+                photos =
+                    listOf(
+                        OwnPost(
+                            osm,
+                            "Newer own photo",
+                            1_795_550_000_000,
+                            uri = null,
+                            photoFiles = listOf("/tmp/photo.jpg"),
+                        ),
+                    ),
+                allLists = emptySet(),
+            )
+        val mixedPage =
+            page.copy(
+                posts =
+                    listOf(
+                        PlacePost(
+                            uri = "pubky://$anna/pub/social/v1/posts/A2",
+                            author = anna,
+                            kind = "note",
+                            content = "Even newer from Anna",
+                            indexedAt = 1_795_560_000_000,
+                            images = emptyList(),
+                        ),
+                    ),
+                photos = emptyList(),
+            )
+        val mixedActions =
+            actions(waiting = true).let { act ->
+                act.copy(writes = act.writes?.copy(own = mixedOwn))
+            }
+        compose.setContent {
+            CompositionLocalProvider(LocalRemoteImage provides images) {
+                PubkyMapsTheme {
+                    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
+                        PlaceSections(mixedPage, context, mixedActions)
+                    }
+                }
+            }
+        }
+        compose.waitForIdle()
+        val annaTop = compose.onNodeWithText("Even newer from Anna").getUnclippedBoundsInRoot().top
+        val ownPhotoTop = compose.onNodeWithText("Newer own photo").getUnclippedBoundsInRoot().top
+        val ownTextTop = compose.onNodeWithText("Older own text").getUnclippedBoundsInRoot().top
+        assertTrue("Anna ($annaTop) above newer own photo ($ownPhotoTop)", annaTop < ownPhotoTop)
+        assertTrue("Newer own photo ($ownPhotoTop) above older own text ($ownTextTop)", ownPhotoTop < ownTextTop)
+    }
 }
