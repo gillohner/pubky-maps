@@ -313,6 +313,14 @@ internal class OverpassCellLayer<P : Any>(
             .filter(predicate)
     }
 
+    /** Freshly cached places from any loaded cells whose grid cell matches [cellMatches]. */
+    internal fun cachedPlacesInCells(cellMatches: (GridCell) -> Boolean): List<P> {
+        val now = clock.now()
+        return kept.value.entries
+            .filter { (cell, entry) -> now - entry.at < maxAge && cellMatches(cell) }
+            .flatMap { it.value.places }
+    }
+
     private fun refreshOffline(missing: List<GridCell>) {
         offlineJob?.cancel()
         val keptOffline = offline
@@ -417,7 +425,9 @@ internal class OverpassCellLayer<P : Any>(
 
     private fun placesInView(): List<P> {
         val now = clock.now()
-        return inView.flatMap { cell -> freshKept(cell, now)?.places ?: offlineInView[cell].orEmpty() }
+        return inView
+            .flatMap { cell -> freshKept(cell, now)?.places ?: offlineInView[cell].orEmpty() }
+            .distinctBy(osmOf)
     }
 
     private fun recoverOutage() {

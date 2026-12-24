@@ -115,7 +115,8 @@ class ForagingForestScreenshotTest {
 
         compose.onNodeWithText("Zürichberg").assertIsDisplayed()
         compose.onNodeWithText("Broadleaf forest · 47.38° N, 8.58° E").assertIsDisplayed()
-        compose.onNodeWithText("Good · 72 / 100").assertIsDisplayed()
+        compose.onNodeWithText("Good · 68 / 100").assertIsDisplayed()
+        compose.onNodeWithText("Good · 72 / 100").assertDoesNotExist()
         compose.onNodeWithText("Spruce, pine and beech · Matches broadleaf forest").assertIsDisplayed()
         compose.onNodeWithText("Mixed and conifer moss · Prefers conifer or mixed").assertIsDisplayed()
         compose.onNodeWithText("Open-Meteo (CC BY 4.0)").assertIsDisplayed()
@@ -161,9 +162,31 @@ class ForagingForestScreenshotTest {
         foragingNow = Instant.parse("2026-09-15T10:00:00Z")
         show()
 
-        compose.onNodeWithText("Forests in view: 6 broadleaf · 3 mixed · 1 conifer").assertIsDisplayed()
+        compose.onNodeWithText("Forests loaded here: 6 broadleaf · 3 mixed · 1 conifer").assertIsDisplayed()
         compose.onNodeWithText("Mixed and conifer moss · Matches forests here").assertIsDisplayed()
         compose.onNodeWithText("© OpenStreetMap contributors").assertIsDisplayed()
+    }
+
+    @Test
+    fun broadleafForestWithoutMatchingInSeasonSpeciesShowsLeafTypePill() {
+        foragingCell =
+            sampleForecast().copy(
+                inSeason = listOf(SpeciesForecast(ForagingSpecies.Chanterelle, 72, ForagingRating.Good)),
+            )
+        foragingForest =
+            ForagingForest(
+                osm = OsmId(OsmType.Relation, 77094),
+                lat = 47.3803291,
+                lon = 8.5841496,
+                name = "Zürichberg",
+                leafType = ForestType.Broadleaved,
+            )
+        foragingRegion = CellRegionLookup.Ready(ForagingRegion("CH", "Switzerland", "Zürich"))
+        foragingNow = Instant.parse("2026-06-15T10:00:00Z")
+        show()
+
+        compose.onNodeWithText("Broadleaf").assertIsDisplayed()
+        compose.onNodeWithText("Good · 72 / 100").assertDoesNotExist()
     }
 
     @Test

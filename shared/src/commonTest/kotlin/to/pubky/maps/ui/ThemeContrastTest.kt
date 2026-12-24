@@ -5,6 +5,7 @@ import androidx.compose.material3.ColorScheme
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.unit.dp
+import to.pubky.maps.map.FORAGING_MUTED_SPECIES_ALPHA
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
@@ -26,6 +27,18 @@ class ThemeContrastTest {
         listOf(
             Theme("light", LightColors, SuccessLight, dark = false),
             Theme("dark", DarkColors, SuccessDark, dark = true),
+        )
+
+    private fun composite(
+        fg: Color,
+        alpha: Float,
+        bg: Color,
+    ): Color =
+        Color(
+            red = fg.red * alpha + bg.red * (1f - alpha),
+            green = fg.green * alpha + bg.green * (1f - alpha),
+            blue = fg.blue * alpha + bg.blue * (1f - alpha),
+            alpha = 1f,
         )
 
     private fun contrast(
@@ -147,6 +160,20 @@ class ThemeContrastTest {
             val fill = DarkColors.surfaces().getValue(surface)
             val ratio = contrast(DarkColors.outlineVariant, fill)
             assertTrue(ratio >= 1.5, "dark outlineVariant on $surface is $ratio, needs >= 1.5:1")
+        }
+    }
+
+    @Test
+    fun foragingMutedSpeciesTextMeetsAaInBothThemes() {
+        for (theme in themes) {
+            val sheet = mapSurfaceStyle(theme.scheme, theme.dark).sheet
+            val surfaces = mapOf("sheet" to sheet) + theme.scheme.surfaces()
+            for ((name, bg) in surfaces) {
+                for ((role, fg) in listOf("onSurface" to theme.scheme.onSurface, "onSurfaceVariant" to theme.scheme.onSurfaceVariant)) {
+                    val ratio = contrast(composite(fg, FORAGING_MUTED_SPECIES_ALPHA, bg), bg)
+                    assertTrue(ratio >= 4.5, "${theme.name}: muted $role on $name is $ratio, needs >= 4.5:1")
+                }
+            }
         }
     }
 }

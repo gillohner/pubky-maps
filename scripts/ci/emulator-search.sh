@@ -650,7 +650,7 @@ wait_for "Foraging forecast" 15 > /dev/null || fail "tapping a foraging badge di
 wait_for "Closed 1st–10th of each month · Max 1 kg/person/day · No picking in nature reserves." 10 > /dev/null || fail "Foraging forecast sheet missing Canton Zürich local rules"
 dump_foraging=$(dump_ui "foraging-sheet") || exit 1
 grep -q 'Canton Zürich, Switzerland' "$dump_foraging" || fail "Foraging forecast sheet missing Canton Zürich header (foraging-sheet.xml)"
-grep -q 'Forests in view: 1 broadleaf · 1 mixed' "$dump_foraging" || fail "Foraging forecast sheet missing loaded forest summary (foraging-sheet.xml)"
+grep -q 'Forests loaded here: 2 broadleaf · 1 mixed' "$dump_foraging" || fail "Foraging forecast sheet missing loaded forest summary (foraging-sheet.xml)"
 wait_for "Open-Meteo (CC BY 4.0)" 5 > /dev/null || fail "Foraging forecast sheet missing Open-Meteo credit"
 grep -q 'OpenStreetMap contributors' "$dump_foraging" || fail "Foraging forecast sheet missing OpenStreetMap credit (foraging-sheet.xml)"
 screenshot foraging-sheet

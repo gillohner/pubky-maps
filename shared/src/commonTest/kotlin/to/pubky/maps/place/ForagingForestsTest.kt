@@ -24,6 +24,7 @@ import to.pubky.maps.links.OsmType
 import to.pubky.maps.map.ForagingForestSaver
 import to.pubky.maps.map.foragingForestFeatures
 import to.pubky.maps.map.foragingForestOfPin
+import to.pubky.maps.map.foragingPillScore
 import to.pubky.maps.schedulerClock
 import to.pubky.maps.search.SourceAnswer
 import to.pubky.maps.status.ServiceHealth
@@ -63,39 +64,43 @@ class ForagingForestsTest {
     }
 
     @Test
-    fun aRealOverpassAnswerParsesEachForestAndFiltersEdgesAndInvalidLines() {
-        val parsed = assertNotNull(parseOverpassForests(answer, cell.box))
+    fun aRealOverpassAnswerParsesEachForestIncludingCentresOutsideTheCellAndFiltersInvalidLines() {
+        val parsed = assertNotNull(parseOverpassForests(answer))
         assertTrue(parsed.mapped)
-        // way 978246195 (lat 47.3594896) lies north of 47.359375 and is dropped for this cell.
-        assertEquals(2, parsed.places.size)
+        // way 978246195 touches the cell even though its centre (47.3594896) lies north of 47.359375.
+        assertEquals(3, parsed.places.size)
         assertEquals(
-            ForagingForest(OsmId(OsmType.Way, 1119341147), 47.3537433, 8.5526393, null, ForestType.Mixed),
+            ForagingForest(OsmId(OsmType.Way, 978246195), 47.3594896, 8.5602764, null, ForestType.Broadleaved),
             parsed.places[0],
         )
         assertEquals(
-            ForagingForest(OsmId(OsmType.Way, 312661403), 47.3580214, 8.5608600, null, ForestType.Broadleaved),
+            ForagingForest(OsmId(OsmType.Way, 1119341147), 47.3537433, 8.5526393, null, ForestType.Mixed),
             parsed.places[1],
+        )
+        assertEquals(
+            ForagingForest(OsmId(OsmType.Way, 312661403), 47.3580214, 8.5608600, null, ForestType.Broadleaved),
+            parsed.places[2],
         )
 
         val customText =
             "way\t10\t47.35\t8.55\tSihlwald\tbroadleaved\n" +
-                "relation\t20\t47.351\t8.552\tAdlisberg\tneedleleaved\n" +
+                "relation\t20\t48.3981548\t2.6551917\tFontainebleau\tneedleleaved\n" +
+                "relation\t20\t48.3981548\t2.6551917\tFontainebleau\tneedleleaved\n" +
                 "node\t30\t47.351\t8.552\tTree\tbroadleaved\n" +
                 "way\t40\t47.351\t8.552\tWinter\tleafless\n" +
-                "way\t50\t47.359375\t8.552\tNorth Edge\tmixed\n" +
-                "way\t60\t47.351\t8.5625\tEast Edge\tmixed\n" +
                 "probe\t1\t\t\t99\t\n" +
                 "end\t2\t\t\t\t\n"
-        val custom = assertNotNull(parseOverpassForests(customText, cell.box))
+        val custom = assertNotNull(parseOverpassForests(customText))
         assertEquals(2, custom.places.size)
         assertEquals("Sihlwald", custom.places[0].name)
         assertEquals(ForestType.Broadleaved, custom.places[0].leafType)
         assertEquals(OsmId(OsmType.Relation, 20), custom.places[1].osm)
+        assertEquals("Fontainebleau", custom.places[1].name)
         assertEquals(ForestType.Needleleaved, custom.places[1].leafType)
 
-        assertNull(parseOverpassForests(answer.substringBefore("probe"), cell.box))
-        assertNull(parseOverpassForests(answer.substringBefore("end"), cell.box))
-        val unmapped = assertNotNull(parseOverpassForests("probe\t1\t\t\t0\t\nend\t2\t\t\t\t\n", cell.box))
+        assertNull(parseOverpassForests(answer.substringBefore("probe")))
+        assertNull(parseOverpassForests(answer.substringBefore("end")))
+        val unmapped = assertNotNull(parseOverpassForests("probe\t1\t\t\t0\t\nend\t2\t\t\t\t\n"))
         assertEquals(emptyList(), unmapped.places)
         assertFalse(unmapped.mapped)
     }
@@ -123,10 +128,89 @@ class ForagingForestsTest {
                     OverpassForagingForests(HttpClient(engine)).forestsIn(servers, cell.box),
                 )
             assertEquals("https://ok.example/api/interpreter", got.server)
-            assertEquals(2, got.value.size)
+            assertEquals(3, got.value.size)
             assertEquals(listOf("eu.example", "busy.example", "cut.example", "ok.example"), asked)
             assertEquals(overpassForestQuery(cell.box), queries.first()?.replace('+', ' ')?.decodeURLQueryComponent())
         }
+
+    @Test
+    fun aCellInsideALargeForestShowsItAndTwoCellsShareOneBadgeAndOneCount() =
+        runTest {
+            val dispatcher = StandardTestDispatcher(testScheduler)
+            val largeForest =
+                ForagingForest(
+                    osm = OsmId(OsmType.Relation, 3273950),
+                    lat = 48.3981548,
+                    lon = 2.6551917,
+                    name = "Forêt de Fontainebleau",
+                    leafType = ForestType.Needleleaved,
+                )
+            var calls = 0
+            val forestLayer =
+                ForagingForestLayer(
+                    source = { _, _ ->
+                        calls++
+                        SourceAnswer.Answered(listOf(largeForest), "https://overpass.example")
+                    },
+                    scope = backgroundScope,
+                    io = dispatcher,
+                )
+            // View spanning two adjacent 1/64° cells inside 0.1° cell (484, 26), while largeForest's
+            // bounding-box centre (48.398) lies south in (483, 26).
+            forestLayer.onCameraIdle(
+                GeoBox(west = 2.642, south = 48.408, east = 2.658, north = 48.420),
+                14.0,
+                listOf("https://overpass.example"),
+            )
+            runCurrent()
+            assertEquals(2, calls)
+            assertEquals(listOf(largeForest), forestLayer.state.value.places)
+            val cellForests = forestLayer.forestsInCell(ForagingCell(484, 26))
+            assertEquals(listOf(largeForest), cellForests)
+            assertEquals(ForestSummary(needleleaved = 1), summarizeForests(cellForests))
+        }
+
+    @Test
+    fun forestRatingPillUsesBestMatchingInSeasonSpeciesOrFallsBackToLeafType() {
+        val forecast =
+            ForagingForecast(
+                cell = ForagingCell(473, 85),
+                score = 72,
+                rating = ForagingRating.Good,
+                rain14dMm = 42.0,
+                rainRecent5dMm = 14.0,
+                tempMean7dC = 14.0,
+                tempMin7dC = 8.0,
+                inSeason =
+                    listOf(
+                        SpeciesForecast(ForagingSpecies.Chanterelle, 72, ForagingRating.Good),
+                        SpeciesForecast(ForagingSpecies.Porcini, 68, ForagingRating.Good),
+                    ),
+                fetchedAt = 1_700_000_000_000L,
+            )
+        assertEquals(ForagingRating.Good to 72, foragingPillScore(forecast, null))
+        assertEquals(
+            ForagingRating.Good to 68,
+            foragingPillScore(
+                forecast,
+                ForagingForest(OsmId(OsmType.Relation, 77094), 47.38, 8.58, "Zürichberg", ForestType.Broadleaved),
+            ),
+        )
+        assertEquals(
+            ForagingRating.Good to 72,
+            foragingPillScore(
+                forecast,
+                ForagingForest(OsmId(OsmType.Way, 965708024), 47.37, 8.55, null, ForestType.Needleleaved),
+            ),
+        )
+        val juneForecast = forecast.copy(inSeason = listOf(SpeciesForecast(ForagingSpecies.Chanterelle, 72, ForagingRating.Good)))
+        assertNull(
+            foragingPillScore(
+                juneForecast,
+                ForagingForest(OsmId(OsmType.Relation, 77094), 47.38, 8.58, "Zürichberg", ForestType.Broadleaved),
+            ),
+        )
+    }
 
     @Test
     fun forestLayerRespectsMinZoomCachesAndSharesServicePartIndependently() =

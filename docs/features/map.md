@@ -401,21 +401,23 @@ zoom 12 and 13 as one cell fills the screen, while the centre badge stays visibl
   map layers](settings-and-servers.md#server-lists) server list (Overpass) per 1/64° grid cell in
   view (nearest the centre first, up to 9 cells, kept 1 day in memory up to 32 cells) for tagged
   woodlands (`landuse=forest` or `natural=wood` with `leaf_type=broadleaved`, `needleleaved`, or
-  `mixed`). It draws 20 dp forest badges under street names (broadleaf green with a leaf glyph,
-  conifer pine green and mixed olive-green with forest trees), yielding to each other where crowded.
+  `mixed`). Every forest touching a cell stays (including large forests whose centre lies outside
+  the cell), drawn once per element across cells as a 20 dp badge under street names (broadleaf
+  green with a leaf glyph, conifer pine green and mixed olive-green with forest trees), yielding to
+  each other where crowded.
 - **Map data** and the forecast sheet credit Open-Meteo (CC BY 4.0) while shown, and credit
   OpenStreetMap while forest leaf types are shown.
 - Tapping a 0.1° cell's centre badge opens **Foraging forecast**, showing the 14-day rain and 7-day
-  temperature summary, any forest leaf types loaded in that cell, in-season species with their
-  habitat and scores (matching species listed first when forest data is loaded), verified local
-  picking rules for the region at the cell's centre (noting that another canton or country can
-  start inside the ~11 km cell; closed days, night restrictions, daily limits, protected areas and,
-  in Switzerland, VAPKO inspection advice), and **"Forecast, not a guarantee. Never eat any wild
-  mushroom unless you are certain of its identity."**
+  temperature summary, any forest leaf types loaded in that cell (`"Forests loaded here: …"`, counted
+  once per element), in-season species with their habitat and scores (matching species listed first
+  when forest data is loaded), verified local picking rules for the region at the cell's centre
+  (noting that another canton or country can start inside the ~11 km cell; closed days, night
+  restrictions, daily limits, protected areas and, in Switzerland, VAPKO inspection advice), and
+  **"Forecast, not a guarantee. Never eat any wild mushroom unless you are certain of its identity."**
 - Tapping a woodland badge at zoom 14 or closer opens **Foraging forecast** for that forest (its
-  name and leaf type, the surrounding 0.1° cell's weather rating when available, in-season species
-  sorted with species matching that forest type first, local picking rules, and **View place** to
-  open its OpenStreetMap page).
+  name and leaf type, rated by the best in-season species that matches its leaf type when weather
+  data is available, in-season species sorted with species matching that forest type first, local
+  picking rules, and **View place** to open its OpenStreetMap page).
 - When a cell is tapped online, the app looks up the country and state/canton of that 0.1° cell's
   centre once per session via Search (Photon `/reverse`). When Settings → Privacy → **Follow local
   rules** is on (the default) and local law closes picking today or at night, the sheet highlights

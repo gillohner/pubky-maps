@@ -112,6 +112,8 @@ data class GeoBox(
 ) {
     fun contains(other: GeoBox): Boolean = other.west >= west && other.east <= east && other.south >= south && other.north <= north
 
+    fun overlaps(other: GeoBox): Boolean = west < other.east && east > other.west && south < other.north && north > other.south
+
     fun contains(point: GeoPoint): Boolean = point.lon in west..east && point.lat in south..north
 
     /** This box widened to the [step]-degree grid around it, kept on the globe. */

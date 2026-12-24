@@ -125,15 +125,13 @@ internal fun overpassForestQuery(box: GeoBox): String {
 }
 
 /**
- * Parses an answer to [overpassForestQuery], keeping only forests whose centre lies inside [box]
- * (west and south inclusive, east and north exclusive). Returns null when [PROBE_LINE] or
- * [END_LINE] is missing.
+ * Parses an answer to [overpassForestQuery], keeping every valid forest touching the queried cell
+ * (including large forests whose bounding-box centre lies outside it). Returns null when
+ * [PROBE_LINE] or [END_LINE] is missing.
  */
-internal fun parseOverpassForests(
-    text: String,
-    box: GeoBox,
-): OverpassCellAnswer<ForagingForest>? {
+internal fun parseOverpassForests(text: String): OverpassCellAnswer<ForagingForest>? {
     val forests = ArrayList<ForagingForest>()
+    val seen = HashSet<OsmId>()
     var roads: Long? = null
     var complete = false
     for (cells in overpassRecords(text)) {
@@ -153,9 +151,11 @@ internal fun parseOverpassForests(
         val id = cells[1].toLongOrNull()?.takeIf { it > 0 } ?: continue
         val lat = cells[2].toDoubleOrNull() ?: continue
         val lon = cells[3].toDoubleOrNull() ?: continue
-        if (lat < box.south || lat >= box.north || lon < box.west || lon >= box.east) continue
         val leafType = ForestType.fromOsm(cells[5]) ?: continue
-        forests += ForagingForest(OsmId(type, id), lat, lon, cells[4].trim().ifEmpty { null }, leafType)
+        val osm = OsmId(type, id)
+        if (seen.add(osm)) {
+            forests += ForagingForest(osm, lat, lon, cells[4].trim().ifEmpty { null }, leafType)
+        }
     }
     val probed = roads ?: return null
     return OverpassCellAnswer(forests, mapped = probed > 0).takeIf { complete }
@@ -181,7 +181,7 @@ class OverpassForagingForests(
         box: GeoBox,
     ): SourceAnswer<List<ForagingForest>> =
         fetchOverpassCell(client, fallback, servers, overpassForestQuery(box), QUERY_TIMEOUT_S) { text ->
-            parseOverpassForests(text, box)
+            parseOverpassForests(text)
         }
 }
 
@@ -234,9 +234,12 @@ class ForagingForestLayer(
 
     fun hide() = runner.hide()
 
-    /** Freshly cached forests whose centres fall inside [cell]. */
+    /** Freshly cached forests whose centre lies inside [cell] or that were loaded for a grid cell overlapping [cell]. */
     fun forestsInCell(cell: ForagingCell): List<ForagingForest> =
-        runner.cachedPlacesWhere { foragingCellOf(it.lat, it.lon) == cell }.distinctBy { it.osm }
+        buildList {
+            addAll(runner.cachedPlacesWhere { foragingCellOf(it.lat, it.lon) == cell })
+            addAll(runner.cachedPlacesInCells { it.box.overlaps(cell.box) })
+        }.distinctBy { it.osm }
 
     companion object {
         /** Woodland zoom where the 0.1° weather heat tint has faded out (`HEAT_MAX_ZOOM = 13`). */

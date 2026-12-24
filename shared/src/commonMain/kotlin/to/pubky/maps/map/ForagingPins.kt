@@ -104,6 +104,7 @@ private const val HEAT_MAX_ZOOM = 13f
 private val ForagingBadgeSize = DpSize(24.dp, 24.dp)
 private val ForestBadgeSize = DpSize(20.dp, 20.dp)
 
+internal const val FORAGING_MUTED_SPECIES_ALPHA = 0.82f
 internal const val FORAGING_DISCLAIMER = "Forecast, not a guarantee. Never eat any wild mushroom unless you are certain of its identity."
 internal const val FORAGING_LOCAL_RULES = "Check local picking rules (closed days, daily limits, and protected areas)."
 internal const val FORAGING_CELL_BOUNDARY_NOTE =
@@ -460,6 +461,19 @@ internal val ForagingForestSaver: Saver<ForagingForest?, Any> =
 
 internal fun foragingAttributionHost(url: String): String = ServerUrl.hostOf(url) ?: url
 
+internal fun foragingPillScore(
+    forecast: ForagingForecast,
+    forest: ForagingForest?,
+): Pair<ForagingRating, Int>? {
+    if (forest == null) return forecast.rating to forecast.score
+    val best =
+        forecast.inSeason
+            .filter { it.species.matchesForest(forest.leafType) }
+            .maxByOrNull { it.score }
+            ?: return null
+    return best.rating to best.score
+}
+
 private data class ForagingSheetSpeciesRow(
     val species: ForagingSpecies,
     val score: Int?,
@@ -518,14 +532,16 @@ internal fun ForagingForecastPanel(
         val rule = (shownRegion as? CellRegionLookup.Ready)?.region?.let(::foragingRuleFor)
         val status = rule?.statusAt(evaluatedAt)
         val closedEnforced = followLocalRules && status is ForagingRuleStatus.Closed
+        val matchedPill = active?.let { foragingPillScore(it, activeForest) }
         val (pillBg, pillFg, pillText) =
             when {
-                active != null -> {
-                    val (bg, fg) = active.rating.colors()
+                matchedPill != null -> {
+                    val (rating, score) = matchedPill
+                    val (bg, fg) = rating.colors()
                     Triple(
                         if (closedEnforced) MaterialTheme.colorScheme.surfaceVariant else bg,
                         if (closedEnforced) MaterialTheme.colorScheme.onSurfaceVariant else fg,
-                        "${active.rating.label} · ${active.score} / 100",
+                        "${rating.label} · $score / 100",
                     )
                 }
 
@@ -639,7 +655,7 @@ internal fun ForagingForecastPanel(
             if (activeForest == null && summary != null) {
                 Spacer(Modifier.height(Space.sm))
                 Text(
-                    "Forests in view: ${summary.formatSummary()}",
+                    "Forests loaded here: ${summary.formatSummary()}",
                     style = MaterialTheme.typography.bodyMedium,
                 )
             }
@@ -682,8 +698,8 @@ internal fun ForagingForecastPanel(
                         }
                     val speciesAlpha =
                         when {
-                            activeForest != null && !item.species.matchesForest(activeForest.leafType) -> 0.72f
-                            summary != null && !summary.matches(item.species) -> 0.72f
+                            activeForest != null && !item.species.matchesForest(activeForest.leafType) -> FORAGING_MUTED_SPECIES_ALPHA
+                            summary != null && !summary.matches(item.species) -> FORAGING_MUTED_SPECIES_ALPHA
                             else -> 1f
                         }
                     Row(
