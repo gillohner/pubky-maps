@@ -41,6 +41,10 @@ import to.pubky.maps.ui.Space
 import to.pubky.maps.ui.TouchTarget
 import to.pubky.maps.ui.sidePanelWidth
 
+internal const val TRACK_CASING_LAYER_ID = "track-casing"
+internal const val TRACK_LAYER_ID = "track"
+internal const val TRACK_MARK_LAYER_ID = "track-mark"
+
 /** The lines of a track opened from a file: purple with a darker edge, thinner than a route's line. */
 @Composable
 internal fun TrackLine(track: Track) {
@@ -57,7 +61,7 @@ internal fun TrackLine(track: Track) {
         }
     val source = rememberGeoJsonSource(GeoJsonData.Features(features))
     LineLayer(
-        id = "track-casing",
+        id = TRACK_CASING_LAYER_ID,
         source = source,
         color = const(MapColors.TrackCasing),
         width = const(7.dp),
@@ -65,7 +69,7 @@ internal fun TrackLine(track: Track) {
         join = const(LineJoin.Round),
     )
     LineLayer(
-        id = "track",
+        id = TRACK_LAYER_ID,
         source = source,
         color = const(MapColors.Track),
         width = const(4.dp),
@@ -83,7 +87,7 @@ internal fun TrackProfileMark(point: GeoPoint) {
     // A drag along the chart moves the mark: the source takes each new point.
     val source = rememberGeoJsonSource(GeoJsonData.Features(Point(Position(longitude = point.lon, latitude = point.lat))))
     CircleLayer(
-        id = "track-mark",
+        id = TRACK_MARK_LAYER_ID,
         source = source,
         radius = const(7.dp),
         color = const(Color.White),

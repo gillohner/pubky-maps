@@ -63,9 +63,10 @@ private const val GRID_TILES_MAX_ZOOM = 5
 /** Each photo's point from this zoom on, as in Panoramax' viewer: a street's photos lie metres apart. */
 internal const val STREET_PHOTO_POINTS_ZOOM = 16f
 
-private const val SEQUENCES_ID = "street-photos-sequences"
-private const val PANORAMAS_ID = "street-photos-panoramas"
-private const val FLAT_PHOTOS_ID = "street-photos-pictures"
+internal const val STREET_PHOTOS_LAYER_PREFIX = "street-photos-"
+private const val SEQUENCES_ID = "${STREET_PHOTOS_LAYER_PREFIX}sequences"
+private const val PANORAMAS_ID = "${STREET_PHOTOS_LAYER_PREFIX}panoramas"
+private const val FLAT_PHOTOS_ID = "${STREET_PHOTOS_LAYER_PREFIX}pictures"
 
 /**
  * Where Panoramax has street-level photos, drawn over the base map as Google Maps draws its Street View
@@ -100,7 +101,7 @@ private fun StreetPhotoLayers(tiles: StreetPhotoTiles) {
         // line (about 2.8 MB over France), which the map would load for a few hundred dots.
         val gridSource = rememberVectorTileSource(listOf(tiles.tiles)) { maxZoom = minOf(tiles.maxZoom, GRID_TILES_MAX_ZOOM) }
         CircleLayer(
-            id = "street-photos-grid",
+            id = "${STREET_PHOTOS_LAYER_PREFIX}grid",
             source = gridSource,
             sourceLayer = GRID_LAYER,
             minZoom = STREET_PHOTO_GRID_ZOOM,

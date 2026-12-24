@@ -19,7 +19,9 @@
 # shops) are drawn from zoom 16 (expect_dense); on the dark map, which draws none of its own, the map
 # draws Liberty's (AddedBasePois), from the same zooms; on VersaTiles' styles (Shortbread) the map's
 # own, opaque, from 16 too (expect_shortbread_dense). Screenshots at zoom 16, 14, 13 and 12 are kept
-# for a look.
+# for a look. In Lucerne at zoom 15, the Satellite hybrid overlay (SatelliteOverlay.kt) is checked on
+# the dark and light maps (base fills hidden so imagery shows, no layer edit refused) and switched
+# back to Default in the Layers panel so the base light fills restore.
 # Usage: emulator-pubky-pois.sh <apk> <out dir>
 set -euo pipefail
 
@@ -349,6 +351,167 @@ open_at pois-z16-versatiles-dark 16
 again pois-z16-versatiles-dark expect_shortbread_dense pois-z16-versatiles-dark '#848484'
 adb shell cmd uimode night no
 unset settings
+
+# Satellite hybrid overlay in Lucerne (47.0502, 8.3093 at zoom 15): dark and light themes, plus
+# restoring back to Default, with no layer edit refused by MapLibre.
+open_satellite() {
+    local name=$1
+    adb shell am force-stop "$pkg"
+    adb push "$out/settings-satellite.json" /data/local/tmp/pubky-maps-settings.json > /dev/null
+    adb shell chmod 644 /data/local/tmp/pubky-maps-settings.json
+    adb shell run-as "$pkg" mkdir -p files/datastore no_backup
+    adb shell run-as "$pkg" cp /data/local/tmp/pubky-maps-settings.json files/datastore/settings.json
+    printf '{"view":{"lat":47.0502,"lon":8.3093,"zoom":15.0}}' > "$out/map-view.json"
+    adb push "$out/map-view.json" /data/local/tmp/pubky-maps-view.json > /dev/null
+    adb shell chmod 644 /data/local/tmp/pubky-maps-view.json
+    adb shell run-as "$pkg" cp /data/local/tmp/pubky-maps-view.json no_backup/map-view.json
+    adb shell am start -W -n "$pkg/.android.MainActivity" > /dev/null 2>&1 || true
+    wait_for "Show my location" 60 > /dev/null || fail "the map did not open ($name)"
+    sleep 8
+    screenshot "$name"
+    check_alive "$name"
+}
+
+check_no_refused_edits() {
+    local name=$1
+    if adb logcat -d | grep -E "Layer '.*' .* kept its previous" > "$out/refused-$name.txt"; then
+        fail "MapLibre refused a layer edit ($name: $(head -1 "$out/refused-$name.txt"))"
+    fi
+}
+
+# Returns "<magenta> <near_white_all> <near_white_label>" shares over the middle map band.
+satellite_label_shares() {
+    python3 -I -c '
+import sys
+sys.path.insert(0, sys.argv[1])
+import png_stats
+width, height, bpp, rows = png_stats.read_png(sys.argv[2])
+mag = nw_all = nw_label = total = 0
+for y in range(int(0.15 * height), int(0.88 * height), 2):
+    row = rows[y]
+    for x in range(0, width, 2):
+        r, g, b = row[x * bpp : x * bpp + 3]
+        total += 1
+        if r > 150 and b > 150 and g < 80:
+            mag += 1
+        mn, mx = min(r, g, b), max(r, g, b)
+        if mn >= 210 and mx - mn <= 15:
+            nw_all += 1
+            if mx <= 250:
+                nw_label += 1
+print(f"{mag / total:.5f} {nw_all / total:.5f} {nw_label / total:.5f}")
+' "$here" "$out/$1.png"
+}
+
+# In OpenFreeMap Dark without Satellite, a dark map at zoom 16 has ~0.121 non-dark pixels (> 45);
+# Satellite imagery + white labels bring ~0.650 in Lucerne once fills/buildings are hidden (bar 0.35).
+# Unfixed labels draw magenta (~0.025) and leave near-white pixels at ~0.017 (fixed: ~0.042, mag ~0).
+expect_satellite_dark() {
+    local dark_lit shares mag nw_all _nw_label
+    dark_lit=$(python3 -I -c '
+import sys
+sys.path.insert(0, sys.argv[1])
+import png_stats
+width, height, bpp, rows = png_stats.read_png(sys.argv[2])
+lit = total = 0
+for y in range(int(0.15 * height), int(0.88 * height), 2):
+    row = rows[y]
+    for x in range(0, width, 2):
+        r, g, b = row[x * bpp : x * bpp + 3]
+        total += 1
+        lit += max(r, g, b) > 45
+print(f"{lit / total:.3f}")
+' "$here" "$out/$1.png") || fail "png_stats could not read $1.png"
+    shares=$(satellite_label_shares "$1") || fail "png_stats could not read $1.png"
+    read -r mag nw_all _nw_label <<< "$shares"
+    echo "$1: lit pixel share $dark_lit, magenta share $mag, near-white share $nw_all"
+    python3 -I -c "import sys; sys.exit(0 if float(sys.argv[1]) >= 0.35 else 1)" "$dark_lit" ||
+        fail "Satellite imagery is covered on Dark theme ($1; lit share: $dark_lit)"
+    python3 -I -c "import sys; sys.exit(0 if float(sys.argv[1]) <= 0.001 else 1)" "$mag" ||
+        fail "Satellite labels drew magenta on Dark theme ($1; magenta share: $mag)"
+    python3 -I -c "import sys; sys.exit(0 if float(sys.argv[1]) >= 0.028 else 1)" "$nw_all" ||
+        fail "Satellite near-white labels missing on Dark theme ($1; near-white share: $nw_all)"
+}
+
+light_fill_share() {
+    python3 -I -c '
+import sys
+sys.path.insert(0, sys.argv[1])
+import png_stats
+width, height, bpp, rows = png_stats.read_png(sys.argv[2])
+bright = total = 0
+for y in range(int(0.15 * height), int(0.88 * height), 2):
+    row = rows[y]
+    for x in range(0, width, 2):
+        r, g, b = row[x * bpp : x * bpp + 3]
+        total += 1
+        bright += min(r, g, b) >= 180
+print(f"{bright / total:.3f}")
+' "$here" "$out/$1.png"
+}
+
+# In OpenFreeMap Liberty, base light fills (min >= 180) cover >= 30 % of Lucerne; Satellite
+# hides all fills so only thin white road lines and labels remain bright (< 20 %).
+# Unfixed labels draw magenta (~0.022) and leave 210..250 near-white pixels at ~0.005 (fixed: ~0.019, mag ~0).
+expect_satellite_light() {
+    local light_fill shares mag _nw_all nw_label
+    light_fill=$(light_fill_share "$1") || fail "png_stats could not read $1.png"
+    shares=$(satellite_label_shares "$1") || fail "png_stats could not read $1.png"
+    read -r mag _nw_all nw_label <<< "$shares"
+    echo "$1: light fill share $light_fill, magenta share $mag, near-white label share $nw_label"
+    python3 -I -c "import sys; sys.exit(0 if float(sys.argv[1]) < 0.20 else 1)" "$light_fill" ||
+        fail "Base light style fills still cover Satellite ($1; bright share: $light_fill)"
+    python3 -I -c "import sys; sys.exit(0 if float(sys.argv[1]) <= 0.001 else 1)" "$mag" ||
+        fail "Satellite labels drew magenta on Light theme ($1; magenta share: $mag)"
+    python3 -I -c "import sys; sys.exit(0 if float(sys.argv[1]) >= 0.010 else 1)" "$nw_label" ||
+        fail "Satellite near-white labels missing on Light theme ($1; near-white label share: $nw_label)"
+}
+
+expect_restored_light() {
+    local light_fill
+    light_fill=$(light_fill_share "$1") || fail "png_stats could not read $1.png"
+    echo "$1: light fill share $light_fill"
+    python3 -I -c "import sys; sys.exit(0 if float(sys.argv[1]) >= 0.30 else 1)" "$light_fill" ||
+        fail "Base light style fills did not restore after switching Satellite off ($1; bright share: $light_fill)"
+}
+
+cat > "$out/settings-satellite.json" <<JSON
+{"schemaVersion": 1, "mapType": "satellite", "servers": {
+  "pinakes": [{"name": "Fixtures", "url": "http://127.0.0.1:$port"}],
+  "nexus": [{"name": "Fixtures", "url": "http://127.0.0.1:$port"}]}}
+JSON
+adb shell cmd uimode night yes
+open_satellite satellite-dark-lucerne
+again satellite-dark-lucerne expect_satellite_dark satellite-dark-lucerne
+check_no_refused_edits satellite-dark-lucerne
+
+adb shell cmd uimode night no
+open_satellite satellite-light-lucerne
+again satellite-light-lucerne expect_satellite_light satellite-light-lucerne
+check_no_refused_edits satellite-light-lucerne
+
+xy=$(wait_for "Map layers" 10) || fail "no Map layers button on Satellite"
+xy=$(tap_to "$xy" "Map layers" "Default" 10) || fail "the layers panel did not open on Satellite"
+dump=$(dump_ui sat-panel) || exit 1
+[ "$(checked_of "$dump" "Satellite")" = true ] || fail "Satellite is not checked in the layers panel"
+if grep -q "Can't reach" "$dump"; then fail "Satellite is unreachable in the layers panel"; fi
+adb shell input tap $xy  # not tap_to: a radio map-type choice
+restored=false
+for _ in $(seq 1 5); do
+    dump=$(dump_ui sat-default) || exit 1
+    if [ "$(checked_of "$dump" "Default")" = true ] && [ "$(checked_of "$dump" "Satellite")" = false ]; then
+        restored=true
+        break
+    fi
+    sleep 1
+done
+$restored || fail "Default did not become checked after switching Satellite off"
+adb shell input keyevent KEYCODE_BACK
+wait_for "Show my location" 10 > /dev/null || fail "Back did not close the layers panel after switching to Default"
+screenshot satellite-restored-light
+again satellite-restored-light expect_restored_light satellite-restored-light
+check_alive "satellite restored to default"
+check_no_refused_edits satellite-restore
 
 check_strict_mode "Pubky points of interest"
 echo "Pubky points of interest test passed"

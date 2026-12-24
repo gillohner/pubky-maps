@@ -82,6 +82,11 @@ fun rememberRouteLineStop(
  * line that had [drawn] before (the map came back from another page, the phone was turned) stands
  * whole at once; [onDrawn] is told when a new one has drawn in.
  */
+internal const val ROUTE_CASING_LAYER_ID = "route-casing"
+internal const val ROUTE_LAYER_ID = "route"
+internal const val ROUTE_STEP_LAYER_ID = "route-step"
+internal const val ROUTE_START_LAYER_ID = "route-start"
+
 @Composable
 internal fun RouteLine(
     points: List<GeoPoint>,
@@ -103,7 +108,7 @@ internal fun RouteLine(
     val source = rememberGeoJsonSource(GeoJsonData.Features(features), GeoJsonOptions { lineMetrics = true })
     val stop = rememberRouteLineStop(points, drawn, onDrawn)
     LineLayer(
-        id = "route-casing",
+        id = ROUTE_CASING_LAYER_ID,
         source = source,
         color = const(MapColors.RouteCasing),
         gradient = drawnTo(stop, MapColors.RouteCasing),
@@ -112,7 +117,7 @@ internal fun RouteLine(
         join = const(LineJoin.Round),
     )
     LineLayer(
-        id = "route",
+        id = ROUTE_LAYER_ID,
         source = source,
         color = const(MapColors.Route),
         gradient = drawnTo(stop, MapColors.Route),
@@ -137,7 +142,7 @@ internal fun RouteStepMark(point: GeoPoint) {
     key(point) {
         val source = rememberGeoJsonSource(GeoJsonData.Features(Point(Position(longitude = point.lon, latitude = point.lat))))
         CircleLayer(
-            id = "route-step",
+            id = ROUTE_STEP_LAYER_ID,
             source = source,
             radius = const(7.dp),
             color = const(Color.White),
@@ -157,7 +162,7 @@ internal fun RouteStartMark(point: GeoPoint) {
     key(point) {
         val source = rememberGeoJsonSource(GeoJsonData.Features(Point(Position(longitude = point.lon, latitude = point.lat))))
         CircleLayer(
-            id = "route-start",
+            id = ROUTE_START_LAYER_ID,
             source = source,
             radius = const(6.dp),
             color = const(Color.White),

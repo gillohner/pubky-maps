@@ -92,6 +92,8 @@ internal fun savedPointPlace(
  * text and never push the map's own labels away (the place's name stays readable beside the badge).
  * Tapping one opens its place.
  */
+internal const val SAVED_PLACES_LAYER_ID = "saved-places"
+
 @Composable
 internal fun SavedPins(
     saved: List<SavedEntry>,
@@ -101,7 +103,7 @@ internal fun SavedPins(
     val source = rememberGeoJsonSource(GeoJsonData.Features(features))
     val painter = rememberVectorPainter(remember { savedPinIcon() })
     SymbolLayer(
-        id = "saved-places",
+        id = SAVED_PLACES_LAYER_ID,
         source = source,
         iconImage = image(painter, SavedPinSize),
         iconAllowOverlap = const(true),

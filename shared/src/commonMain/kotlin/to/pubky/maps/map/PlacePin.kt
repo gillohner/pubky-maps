@@ -24,6 +24,7 @@ import kotlin.time.Duration.Companion.milliseconds
 
 /** How long the open place's pin takes to grow from nothing to its size, while its sheet opens. */
 internal val PinGrowTime = 250.milliseconds
+internal const val LINKED_PLACE_LAYER_ID = "linked-place"
 
 /**
  * The pin on the open place (a tapped, picked or linked place, a dropped pin). MapLibre draws it, so
@@ -52,7 +53,7 @@ internal fun PlacePin(
         }
         val grow = TransitionOptions(duration = PinGrowTime)
         CircleLayer(
-            id = "linked-place",
+            id = LINKED_PLACE_LAYER_ID,
             source = source,
             radius = const(if (grown) 9.dp else 0.dp),
             radiusTransition = grow,
