@@ -120,6 +120,14 @@ object MapColors {
     val ForagingDarkGlyph = WheelchairLimitedGlyph
 
     /**
+     * Forest leaf types on the foraging layer (`landuse=forest` / `natural=wood` + `leaf_type`):
+     * broadleaf green (5.1:1), deep conifer pine (8.0:1) and mixed olive (5.8:1), all WCAG AA with white glyphs.
+     */
+    val ForestBroadleaved = Color(0xFF2E7D32)
+    val ForestNeedleleaved = Color(0xFF165B4A)
+    val ForestMixed = Color(0xFF5F6B17)
+
+    /**
      * The little maps of the Layers panel's map types, drawn by the app (no screenshot of a map):
      * land, water, a park and roads for Default; shaded hills for Terrain; fields and forest for
      * Satellite. One set for both themes, as a map's thumbnail is a picture.

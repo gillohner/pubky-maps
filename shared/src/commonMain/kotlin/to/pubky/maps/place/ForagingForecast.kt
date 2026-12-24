@@ -67,6 +67,16 @@ data class ForagingCell(
     }
 }
 
+/** The 0.1° [ForagingCell] containing ([lat], [lon]). */
+fun foragingCellOf(
+    lat: Double,
+    lon: Double,
+): ForagingCell =
+    ForagingCell(
+        latTenths = floor(lat / ForagingCell.STEP).toInt().coerceIn(-900, 899),
+        lonTenths = floor(lon / ForagingCell.STEP).toInt().coerceIn(-1800, 1799),
+    )
+
 /** The 0.1° grid cells [view] touches, nearest its centre first, capped at [maxCells]. */
 internal fun foragingCellsOf(
     view: GeoBox,
@@ -110,6 +120,7 @@ enum class ForagingSpecies(
     val idealTempMaxC: Double,
     val coldLimitC: Double,
     val habitat: String,
+    val forestTypes: Set<ForestType>,
 ) {
     Chanterelle(
         commonName = "Chanterelle",
@@ -119,6 +130,7 @@ enum class ForagingSpecies(
         idealTempMaxC = 21.0,
         coldLimitC = 7.0,
         habitat = "Mixed and conifer moss",
+        forestTypes = setOf(ForestType.Needleleaved, ForestType.Mixed),
     ),
     Porcini(
         commonName = "Porcini",
@@ -128,6 +140,7 @@ enum class ForagingSpecies(
         idealTempMaxC = 18.0,
         coldLimitC = 5.0,
         habitat = "Spruce, pine and beech",
+        forestTypes = setOf(ForestType.Needleleaved, ForestType.Broadleaved, ForestType.Mixed),
     ),
     Morel(
         commonName = "Morel",
@@ -137,6 +150,7 @@ enum class ForagingSpecies(
         idealTempMaxC = 17.0,
         coldLimitC = 4.0,
         habitat = "Broadleaf woodland and riverbanks",
+        forestTypes = setOf(ForestType.Broadleaved, ForestType.Mixed),
     ),
     Oyster(
         commonName = "Oyster mushroom",
@@ -146,7 +160,24 @@ enum class ForagingSpecies(
         idealTempMaxC = 14.0,
         coldLimitC = -1.0,
         habitat = "Broadleaf deadwood",
+        forestTypes = setOf(ForestType.Broadleaved, ForestType.Mixed),
     ),
+    ;
+
+    fun matchesForest(type: ForestType): Boolean = type in forestTypes
+
+    fun forestMatchHint(type: ForestType): String =
+        if (matchesForest(type)) {
+            "Matches ${type.shortLabel.lowercase()} forest"
+        } else {
+            val preferred =
+                when (this) {
+                    Chanterelle -> "conifer or mixed"
+                    Morel, Oyster -> "broadleaf or mixed"
+                    Porcini -> "conifer, broadleaf or mixed"
+                }
+            "Prefers $preferred"
+        }
 }
 
 /** How favourable conditions are for fruiting in a cell or for a species. */
@@ -527,6 +558,17 @@ class ForagingLayer(
         launched.start()
     }
 
+    /** Returns a fresh cached [ForagingForecast] for [cell] when available, even outside [state]. */
+    fun forecastOf(cell: ForagingCell): ForagingForecast? {
+        val entry = fresh(cell) ?: return null
+        val month =
+            clock
+                .now()
+                .toLocalDateTime(TimeZone.currentSystemDefault())
+                .month.number
+        return computeForagingForecast(cell, entry.weather, month, entry.at.toEpochMilliseconds())
+    }
+
     /** Stops drawing and asking; keeps cached cells for when the user turns the layer back on. */
     fun hide() {
         shown = false
@@ -638,10 +680,10 @@ class ForagingLayer(
     private fun updateOutage(outage: Boolean) {
         if (outage) {
             reportedOutage = true
-            health?.failed(ServicePart.Foraging)
+            health?.failed(ServicePart.Foraging, reporter = this)
         } else if (reportedOutage) {
             reportedOutage = false
-            health?.recovered(ServicePart.Foraging)
+            health?.recovered(ServicePart.Foraging, reporter = this)
         }
     }
 

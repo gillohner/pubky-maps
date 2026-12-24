@@ -258,6 +258,9 @@ fun MapScreen(
     retrying: Set<ServicePart> = emptySet(),
     /** Selected foraging grid cell forecast, opened when tapping a foraging badge on the map. */
     foragingCell: to.pubky.maps.place.ForagingForecast? = null,
+    foragingForest: to.pubky.maps.place.ForagingForest? = null,
+    foragingForestSummary: to.pubky.maps.place.ForestSummary? = null,
+    onOpenForagingPlace: ((to.pubky.maps.place.PlaceRef) -> Unit)? = null,
     foragingRegion: to.pubky.maps.place.CellRegionLookup? = null,
     followLocalRules: Boolean = true,
     foragingNow: kotlin.time.Instant? = null,
@@ -412,12 +415,13 @@ fun MapScreen(
         val searchPage = search != null && !wide && mode == SearchMode.Editing
         val closePanels = searchPage || startSearch != null
         val composerShown = placePage?.composer != null && placePage.composerOpen && areaPicker == null && guidance == null && !closePanels
+        val foragingOpen = foragingCell != null || foragingForest != null
         // Under an open Map data panel nothing else is in TalkBack's reach, as under a modal sheet.
         // The list of missing parts covers guidance too: nothing under it is in TalkBack's reach.
         Box(
             Modifier.fillMaxSize().then(
                 if (mapDataOpen || missingOpen ||
-                    foragingCell != null
+                    foragingOpen
                 ) {
                     Modifier.clearAndSetSemantics {}
                 } else {
@@ -857,7 +861,7 @@ fun MapScreen(
                             snackbars = { PanelSnackbars(snackbarHostState) },
                         )
                     }
-                    if (!closePanels) placePage?.composer?.invoke { if (foragingCell == null) PanelSnackbars(snackbarHostState) }
+                    if (!closePanels) placePage?.composer?.invoke { if (!foragingOpen) PanelSnackbars(snackbarHostState) }
                 }
                 // The room a page left in view is not the guidance screen's.
                 if (guidance != null) SideEffect { report(null) }
@@ -872,7 +876,7 @@ fun MapScreen(
             }
         }
         // Guidance, the composer and the place sheet keep their own snackbar host in sight: one host at a time.
-        val ownHost = (guidance != null || composerShown || (page != null && !wide && areaPicker == null)) && foragingCell == null
+        val ownHost = (guidance != null || composerShown || (page != null && !wide && areaPicker == null)) && !foragingOpen
         if (missingOpen) SystemBack { missingOpen = false }
         MissingServicesPanel(
             visible = missingOpen,
@@ -889,10 +893,13 @@ fun MapScreen(
             onClose = { mapDataOpen = false },
             snackbars = { if (!ownHost) PanelSnackbars(snackbarHostState) },
         )
-        if (foragingCell != null) SystemBack { onCloseForagingCell() }
+        if (foragingOpen) SystemBack { onCloseForagingCell() }
         ForagingForecastPanel(
             forecast = foragingCell,
             onClose = onCloseForagingCell,
+            forest = foragingForest,
+            forestSummary = foragingForestSummary,
+            onOpenForestPlace = onOpenForagingPlace,
             region = foragingRegion,
             followLocalRules = followLocalRules,
             now = foragingNow,

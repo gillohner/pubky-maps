@@ -102,6 +102,7 @@ fun androidPlaceServices(
     val wheelchair = WheelchairLayer(OverpassWheelchair(client), main, health, offline = wheelchairOffline)
     val vegan = VeganLayer(OverpassVegan(client), main, health, offline = veganOffline)
     val foraging = ForagingLayer(HttpOpenMeteo(client), main, health, regionSource = HttpForagingRegionSource(client))
+    val foragingForests = ForagingForestLayer(OverpassForagingForests(client), main, health)
     return PlaceServices(
         pages =
             PlacePageController(
@@ -153,6 +154,7 @@ fun androidPlaceServices(
         wheelchair = wheelchair,
         vegan = vegan,
         foraging = foraging,
+        foragingForests = foragingForests,
         typed = typed?.let { androidTypedServices(context, main, it.core, it.account, it.deleted, settings, client) },
     )
 }

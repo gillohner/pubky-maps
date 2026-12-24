@@ -582,14 +582,15 @@ adb shell input keyevent KEYCODE_BACK
 wait_for "Search" 10 > /dev/null || fail "back from the vegan badge's place did not return to the map"
 layer_switch "Vegan" false
 
-# Foraging: over Zürich cell (473, 85) centre (47.35, 8.55), turning Foraging on asks Open-Meteo
-# for the 14-day history and draws the cell's badge, whose tap opens the Foraging forecast sheet.
+# Foraging: over Zürich cell (473, 85) centre (47.35, 8.55) at zoom 14, turning Foraging on asks
+# Open-Meteo for the 14-day history and Overpass for forest leaf types, drawing both the cell's
+# badge and the forest badges; tapping the cell badge opens the Foraging forecast sheet.
 xy=$(wait_for "Search" 10) || fail "no search bar for Foraging"
 tap_to "$xy" "Search" "Back" 10 > /dev/null || fail "the search bar did not open (no Back)"
 sleep 1
-adb shell input text "47.35,8.55"
+adb shell input text "'geo:47.35,8.55?z=14'"
 adb shell input keyevent KEYCODE_ENTER
-wait_for "Coordinates" 15 > /dev/null || fail "Foraging cell coordinates did not open a card"
+wait_for "Coordinates" 15 > /dev/null || fail "Foraging cell geo link did not open a card"
 adb shell input keyevent KEYCODE_BACK
 wait_for "Search" 10 > /dev/null || fail "no search bar after Foraging coordinates"
 sleep 5
@@ -611,13 +612,32 @@ for take in 1 2 3 4 5 6; do
 done
 check_alive "foraging"
 [ "$((badges - before))" -ge 1 ] || fail "no foraging badge drawn over 47.35, 8.55 (foraging.png)"
+forest_spots() {
+    python3 -I "$here/png_spots.py" "$out/$1.png" 0.03 0.11 0.97 0.78 \
+        '#2E7D32,#29702D,#165B4A,#145243,#5F6B17,#556015' 250
+}
+forest_before=$(head -1 <<< "$(forest_spots foraging-before)") || fail "png_spots could not read foraging-before.png for forests"
+forest_badges=0
+for take in 1 2 3 4 5 6; do
+    if grep -q '"leaf_type": true' "$log"; then
+        screenshot foraging-forests
+        forest_badges=$(head -1 <<< "$(forest_spots foraging-forests)") || fail "png_spots could not read foraging-forests.png"
+        echo "foraging forest badges, take $take: $forest_badges (before: $forest_before)"
+        [ "$((forest_badges - forest_before))" -ge 1 ] && break
+    fi
+    sleep 2
+done
+[ "$((forest_badges - forest_before))" -ge 1 ] || fail "no foraging forest type badge drawn at zoom 14 (foraging-forests.png)"
 python3 -I -c "
 import json, sys
 asked = [json.loads(l) for l in open(sys.argv[1]) if l.strip()]
 om = [l for l in asked if l['path'] == '/v1/forecast']
 assert om, 'Foraging layer did not query Open-Meteo /v1/forecast'
 assert all(l['ua'].startswith('PubkyMaps/') for l in om), 'an Open-Meteo request without the app User-Agent'
-" "$log" || fail "the foraging layer did not query Open-Meteo as expected"
+forests = [l for l in asked if l['path'] == '/api/interpreter' and l.get('leaf_type')]
+assert forests, 'Foraging layer did not query Overpass for forest leaf_type at zoom 14'
+assert all(l['ua'].startswith('PubkyMaps/') for l in forests), 'a forest Overpass request without the app User-Agent'
+" "$log" || fail "the foraging layer did not query Open-Meteo and Overpass as expected"
 badge=$(python3 -I -c "
 import sys
 before = [tuple(map(int, l.split())) for l in open(sys.argv[1]).read().splitlines()[1:]]
@@ -630,7 +650,9 @@ wait_for "Foraging forecast" 15 > /dev/null || fail "tapping a foraging badge di
 wait_for "Closed 1st–10th of each month · Max 1 kg/person/day · No picking in nature reserves." 10 > /dev/null || fail "Foraging forecast sheet missing Canton Zürich local rules"
 dump_foraging=$(dump_ui "foraging-sheet") || exit 1
 grep -q 'Canton Zürich, Switzerland' "$dump_foraging" || fail "Foraging forecast sheet missing Canton Zürich header (foraging-sheet.xml)"
+grep -q 'Forests in view: 1 broadleaf · 1 mixed' "$dump_foraging" || fail "Foraging forecast sheet missing loaded forest summary (foraging-sheet.xml)"
 wait_for "Open-Meteo (CC BY 4.0)" 5 > /dev/null || fail "Foraging forecast sheet missing Open-Meteo credit"
+grep -q 'OpenStreetMap contributors' "$dump_foraging" || fail "Foraging forecast sheet missing OpenStreetMap credit (foraging-sheet.xml)"
 screenshot foraging-sheet
 python3 -I -c "
 import json, sys

@@ -43,6 +43,8 @@ class PlaceServices(
     val vegan: VeganLayer? = null,
     /** The Layers panel's foraging layer, from Open-Meteo per 0.1° grid cell in view. */
     val foraging: ForagingLayer? = null,
+    /** Forest leaf types on the foraging layer, from Overpass per 1/64° grid cell from zoom 14. */
+    val foragingForests: ForagingForestLayer? = null,
     /** Typed posts (experimental) of the open place and the app index; they ask nothing while their switch is off. */
     val typed: to.pubky.maps.typed.TypedServices? = null,
 )
