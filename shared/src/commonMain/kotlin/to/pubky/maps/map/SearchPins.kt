@@ -55,6 +55,11 @@ private val PickedRingRadius = 12.dp
 private const val KIND = "k"
 private const val SELECTED = "s"
 
+/** Prefix of the kind-grouped search result pin layers on the map. */
+internal const val SEARCH_RESULTS_LAYER_PREFIX = "search-results-"
+internal const val SEARCH_SELECTED_LAYER_ID = "search-selected"
+internal const val SEARCH_SELECTED_RING_LAYER_ID = "search-selected-ring"
+
 /**
  * The map's pins of [results] that have a point, each with its result's place (for [resultOfPin]),
  * its kind (for its icon) and whether it is the [selected] one.
@@ -132,7 +137,7 @@ internal fun SearchPins(
             }
             val grow = TransitionOptions(duration = PinGrowTime)
             CircleLayer(
-                id = "search-selected-ring",
+                id = SEARCH_SELECTED_RING_LAYER_ID,
                 source = source,
                 filter = feature[SELECTED].asBoolean(),
                 radius = const(if (grown) PickedRingRadius else 0.dp),
@@ -161,7 +166,7 @@ internal fun SearchPins(
             key(kind) {
                 val painter = rememberVectorPainter(remember(kind) { pinIcon(kind, MapColors.Pin) })
                 SymbolLayer(
-                    id = "search-results-${kind.name.lowercase()}",
+                    id = "$SEARCH_RESULTS_LAYER_PREFIX${kind.name.lowercase()}",
                     source = source,
                     filter = (feature[KIND].asString() eq const(kind.name)) and !feature[SELECTED].asBoolean(),
                     iconImage = image(painter, PinSize),
@@ -182,7 +187,7 @@ internal fun SearchPins(
             key(pickedKind) {
                 val painter = rememberVectorPainter(remember(pickedKind) { pinIcon(pickedKind, MapColors.Pin) })
                 SymbolLayer(
-                    id = "search-selected",
+                    id = SEARCH_SELECTED_LAYER_ID,
                     source = source,
                     filter = feature[SELECTED].asBoolean(),
                     iconImage = image(painter, PinSize),

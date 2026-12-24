@@ -44,6 +44,8 @@ internal fun conditionDotFeatures(dots: List<ConditionDot>): FeatureCollection<P
  * OK, a red one where it says closed, dirty, broken or dry, as Google Maps marks a reported problem.
  * A tap opens the place. Drawn only while Settings > Experimental's switch is on.
  */
+internal const val CONDITION_LAYER_PREFIX = "typed-conditions-"
+
 @Composable
 internal fun ConditionDots(
     dots: List<ConditionDot>,
@@ -51,8 +53,8 @@ internal fun ConditionDots(
 ) {
     val ok = remember(dots) { dots.filter { it.state == ConditionIs.Ok } }
     val problems = remember(dots) { dots.filter { it.state != ConditionIs.Ok } }
-    ConditionLayer("typed-conditions-ok", ok, MapColors.ConditionOk, onSelect)
-    ConditionLayer("typed-conditions-problem", problems, MapColors.ConditionProblem, onSelect)
+    ConditionLayer("${CONDITION_LAYER_PREFIX}ok", ok, MapColors.ConditionOk, onSelect)
+    ConditionLayer("${CONDITION_LAYER_PREFIX}problem", problems, MapColors.ConditionProblem, onSelect)
 }
 
 @Composable

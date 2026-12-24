@@ -65,6 +65,10 @@ internal fun bitcoinPlaceOfPin(
  * Like the bookmarks' badges they carry no text and never push the map's labels away. Tapping a
  * badge opens the place; tapping a cluster zooms in on it ([onCluster] gets its position).
  */
+internal const val BITCOIN_CLUSTERS_LAYER_ID = "bitcoin-place-clusters"
+internal const val BITCOIN_PLACES_LAYER_ID = "bitcoin-places"
+internal const val BITCOIN_OSM_LAYER_ID = "bitcoin-osm-places"
+
 @Composable
 internal fun BitcoinPins(
     places: List<BitcoinPlace>,
@@ -86,7 +90,7 @@ internal fun BitcoinPins(
                     clusterMaxZoom = 14
                 }
             CircleLayer(
-                id = "bitcoin-place-clusters",
+                id = BITCOIN_CLUSTERS_LAYER_ID,
                 source = source,
                 filter = feature.has("point_count"),
                 radius = step(feature["point_count"].asNumber(), const(10.dp), 10 to const(13.dp), 100 to const(16.dp)),
@@ -105,7 +109,7 @@ internal fun BitcoinPins(
                 },
             )
             SymbolLayer(
-                id = "bitcoin-places",
+                id = BITCOIN_PLACES_LAYER_ID,
                 source = source,
                 filter = !feature.has("point_count"),
                 iconImage = image(painter, BitcoinPinSize),
@@ -131,7 +135,7 @@ internal fun BitcoinPins(
         features?.let { shown ->
             val source = rememberGeoJsonSource(GeoJsonData.Features(shown))
             SymbolLayer(
-                id = "bitcoin-osm-places",
+                id = BITCOIN_OSM_LAYER_ID,
                 source = source,
                 iconImage = image(painter, BitcoinPinSize),
                 iconAllowOverlap = const(true),

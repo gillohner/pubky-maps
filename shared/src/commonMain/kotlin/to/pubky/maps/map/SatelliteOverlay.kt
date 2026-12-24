@@ -72,37 +72,32 @@ private enum class RoadTier {
 
 private val APP_LAYER_EXACT_IDS =
     setOf(
-        "user-location",
-        "linked-place",
-        "saved-places",
-        "pubky-places",
-        "pubky-place-clusters",
-        "bitcoin-places",
-        "bitcoin-place-clusters",
-        "bitcoin-osm-places",
-        "track",
-        "track-casing",
-        "track-mark",
-        "track-waypoints",
-        "route",
-        "route-casing",
-        "route-step",
-        "route-start",
-        "street-photos-grid",
-        "street-photos-sequences",
-        "street-photos-panoramas",
-        "street-photos-flat",
-        "search-selected",
-        "search-selected-ring",
+        USER_LOCATION_LAYER_ID,
+        LINKED_PLACE_LAYER_ID,
+        SAVED_PLACES_LAYER_ID,
+        BITCOIN_PLACES_LAYER_ID,
+        BITCOIN_CLUSTERS_LAYER_ID,
+        BITCOIN_OSM_LAYER_ID,
+        TRACK_LAYER_ID,
+        TRACK_CASING_LAYER_ID,
+        TRACK_MARK_LAYER_ID,
+        TRACK_WAYPOINTS_LAYER_ID,
+        ROUTE_LAYER_ID,
+        ROUTE_CASING_LAYER_ID,
+        ROUTE_STEP_LAYER_ID,
+        ROUTE_START_LAYER_ID,
+        SEARCH_SELECTED_LAYER_ID,
+        SEARCH_SELECTED_RING_LAYER_ID,
     )
 
 private val APP_LAYER_PREFIXES =
     listOf(
         APP_LAYER_PREFIX,
         CATEGORY_LAYER_PREFIX,
-        "layers-",
-        "search-results-",
-        "typed-conditions-",
+        TILE_LAYER_PREFIX,
+        SEARCH_RESULTS_LAYER_PREFIX,
+        STREET_PHOTOS_LAYER_PREFIX,
+        CONDITION_LAYER_PREFIX,
     )
 
 /** Whether [id] belongs to an app-composed layer or a style slot placeholder rather than base style content. */

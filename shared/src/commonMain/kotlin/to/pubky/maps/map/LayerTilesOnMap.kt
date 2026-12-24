@@ -24,6 +24,9 @@ private const val TERRAIN_MAX_ZOOM = 15
 /** Sentinel-2's 10 m pixels have nothing more to show past zoom 15. */
 private const val SATELLITE_MAX_ZOOM = 15
 
+/** Prefix of the raster and hillshade layers [MapTypeTiles] and [DetailTiles] add to the map. */
+internal const val TILE_LAYER_PREFIX = "layers-"
+
 /** Waymarked Trails and OpenRailwayMap draw to zoom 18 (their pages' zoom range). */
 private const val OVERLAY_MAX_ZOOM = 18
 
@@ -58,7 +61,7 @@ internal fun MapTypeTiles(
                             encoding = RasterDemEncoding.Terrarium,
                         ) { maxZoom = TERRAIN_MAX_ZOOM }
                     HillshadeLayer(
-                        id = "layers-terrain",
+                        id = "${TILE_LAYER_PREFIX}terrain",
                         source = dem,
                         shadowColor = const(MapColors.HillShadow),
                         highlightColor = const(MapColors.HillHighlight),
@@ -70,7 +73,7 @@ internal fun MapTypeTiles(
                 MapType.Satellite -> {
                     val imagery = rememberRasterTileSource(listOf(server.url), TILE_SIZE) { maxZoom = SATELLITE_MAX_ZOOM }
                     RasterLayer(
-                        id = "layers-satellite",
+                        id = "${TILE_LAYER_PREFIX}satellite",
                         source = imagery,
                         fadeDuration = const(if (reducedMotion) 0.milliseconds else TILE_FADE),
                     )
@@ -92,7 +95,7 @@ internal fun DetailTiles(
         key(detail, server.url) {
             val tiles = rememberRasterTileSource(listOf(server.url), TILE_SIZE) { maxZoom = OVERLAY_MAX_ZOOM }
             RasterLayer(
-                id = "layers-${detail.key}",
+                id = "$TILE_LAYER_PREFIX${detail.key}",
                 source = tiles,
                 opacity = const(0.9f),
                 fadeDuration = const(if (reducedMotion) 0.milliseconds else TILE_FADE),

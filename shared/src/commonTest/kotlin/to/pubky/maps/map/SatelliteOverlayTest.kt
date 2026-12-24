@@ -56,6 +56,60 @@ class SatelliteOverlayTest {
     }
 
     @Test
+    fun anchorAndEditsSkipEveryRealAppLayerId() {
+        val realAppLayers =
+            listOf(
+                StyleLayerRef(null, null, USER_LOCATION_LAYER_ID, "circle"),
+                StyleLayerRef(null, null, LINKED_PLACE_LAYER_ID, "circle"),
+                StyleLayerRef(null, null, SAVED_PLACES_LAYER_ID, "symbol"),
+                StyleLayerRef(null, null, "${APP_LAYER_PREFIX}places", "circle"),
+                StyleLayerRef(null, null, "${APP_LAYER_PREFIX}place-clusters", "circle"),
+                StyleLayerRef("s", "l", "${APP_LAYER_PREFIX}base-poi-r1", "symbol"),
+                StyleLayerRef("s", "l", "${APP_LAYER_PREFIX}pois-near-0-own", "symbol"),
+                StyleLayerRef("s", "l", "${APP_LAYER_PREFIX}outdoor-0-water", "symbol"),
+                StyleLayerRef(null, null, "${APP_LAYER_PREFIX}wheelchair-yes", "symbol"),
+                StyleLayerRef(null, null, "${APP_LAYER_PREFIX}vegan-only", "symbol"),
+                StyleLayerRef(null, null, "${APP_LAYER_PREFIX}foraging-heat-peak", "fill"),
+                StyleLayerRef(null, null, "${APP_LAYER_PREFIX}foraging-badge-peak", "symbol"),
+                StyleLayerRef(null, null, BITCOIN_PLACES_LAYER_ID, "symbol"),
+                StyleLayerRef(null, null, BITCOIN_CLUSTERS_LAYER_ID, "circle"),
+                StyleLayerRef(null, null, BITCOIN_OSM_LAYER_ID, "symbol"),
+                StyleLayerRef(null, null, TRACK_CASING_LAYER_ID, "line"),
+                StyleLayerRef(null, null, TRACK_LAYER_ID, "line"),
+                StyleLayerRef(null, null, TRACK_MARK_LAYER_ID, "circle"),
+                StyleLayerRef(null, null, TRACK_WAYPOINTS_LAYER_ID, "symbol"),
+                StyleLayerRef(null, null, ROUTE_CASING_LAYER_ID, "line"),
+                StyleLayerRef(null, null, ROUTE_LAYER_ID, "line"),
+                StyleLayerRef(null, null, ROUTE_STEP_LAYER_ID, "circle"),
+                StyleLayerRef(null, null, ROUTE_START_LAYER_ID, "circle"),
+                StyleLayerRef("p", "grid", "${STREET_PHOTOS_LAYER_PREFIX}grid", "circle"),
+                StyleLayerRef("p", "sequences", "${STREET_PHOTOS_LAYER_PREFIX}sequences", "line"),
+                StyleLayerRef("p", "pictures", "${STREET_PHOTOS_LAYER_PREFIX}panoramas", "circle"),
+                StyleLayerRef("p", "pictures", "${STREET_PHOTOS_LAYER_PREFIX}pictures", "symbol"),
+                StyleLayerRef("s", "l", "${CATEGORY_LAYER_PREFIX}0", "symbol"),
+                StyleLayerRef(null, null, "${SEARCH_RESULTS_LAYER_PREFIX}cafe", "symbol"),
+                StyleLayerRef(null, null, SEARCH_SELECTED_LAYER_ID, "symbol"),
+                StyleLayerRef(null, null, SEARCH_SELECTED_RING_LAYER_ID, "circle"),
+                StyleLayerRef(null, null, "${TILE_LAYER_PREFIX}terrain", "hillshade"),
+                StyleLayerRef(null, null, "${TILE_LAYER_PREFIX}satellite", "raster"),
+                StyleLayerRef(null, null, "${TILE_LAYER_PREFIX}transit", "raster"),
+                StyleLayerRef(null, null, "${CONDITION_LAYER_PREFIX}ok", "circle"),
+                StyleLayerRef(null, null, "${CONDITION_LAYER_PREFIX}problem", "circle"),
+            )
+        for (layer in realAppLayers) {
+            assertTrue(isAppMapLayer(layer.id), "expected app layer to be skipped: ${layer.id}")
+        }
+        assertEquals("water_name", satelliteAnchorOf(realAppLayers + darkLayers))
+        val edits =
+            satelliteLayerEdits(
+                realAppLayers.map { SatelliteLayerSpec(it.id, it.type, it.sourceLayer) } + specsFor("dark"),
+            ).associateBy { it.id }
+        for (layer in realAppLayers) {
+            assertNull(edits[layer.id], "expected no Satellite edit for app layer ${layer.id}")
+        }
+    }
+
+    @Test
     fun fillsBuildingsLandcoverWaterwaysPiersAndOnewaysAreHiddenOnBothSchemasAndThemes() {
         for (name in listOf("liberty", "dark", "colorful", "colorful-dark")) {
             val specs = specsFor(name)
@@ -226,12 +280,12 @@ class SatelliteOverlayTest {
     fun appLayersAreNeverEdited() {
         val appSpecs =
             listOf(
-                SatelliteLayerSpec("pubky-places", "circle", "places"),
-                SatelliteLayerSpec("pubky-pois-near-0-own", "symbol", "poi"),
-                SatelliteLayerSpec("saved-places", "symbol", null),
-                SatelliteLayerSpec("route", "line", null),
-                SatelliteLayerSpec("layers-satellite", "raster", null),
-                SatelliteLayerSpec("user-location", "circle", null),
+                SatelliteLayerSpec("${APP_LAYER_PREFIX}places", "circle", "places"),
+                SatelliteLayerSpec("${APP_LAYER_PREFIX}pois-near-0-own", "symbol", "poi"),
+                SatelliteLayerSpec(SAVED_PLACES_LAYER_ID, "symbol", null),
+                SatelliteLayerSpec(ROUTE_LAYER_ID, "line", null),
+                SatelliteLayerSpec("${TILE_LAYER_PREFIX}satellite", "raster", null),
+                SatelliteLayerSpec(USER_LOCATION_LAYER_ID, "circle", null),
             )
         assertEquals(emptyList(), satelliteLayerEdits(appSpecs))
     }

@@ -286,7 +286,9 @@ maps, its name wins against the base map's labels, and a tap opens its page. The
 highlight only once it is idle, which can come well after the 8 s the test waits (the emulator's
 software renderer is slow, a tile may still be on its way), so the first check of each screenshot
 takes it again 5 s after each failed try, up to 6 times (`again`; `scripts/ci/emulator-lib-check.py`
-fails a first check without it).
+fails a first check without it). In Lucerne it also checks the Satellite hybrid overlay on the dark
+and light maps (base fills hidden, no layer edit refused) and switches back to Default in the Layers
+panel so the base light fills restore.
 
 ### Offline maps (`scripts/ci/emulator-offline.sh`)
 

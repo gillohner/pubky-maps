@@ -144,6 +144,8 @@ internal fun waypointOf(
  * and Google My Maps show a file's points. Every badge is drawn, also over another. Tapping one
  * opens [onSelect] with it.
  */
+internal const val TRACK_WAYPOINTS_LAYER_ID = "track-waypoints"
+
 @Composable
 internal fun TrackWaypoints(
     waypoints: List<Waypoint>,
@@ -155,7 +157,7 @@ internal fun TrackWaypoints(
     val source = rememberGeoJsonSource(GeoJsonData.Features(features))
     val painter = rememberVectorPainter(remember { waypointPinIcon() })
     SymbolLayer(
-        id = "track-waypoints",
+        id = TRACK_WAYPOINTS_LAYER_ID,
         source = source,
         iconImage = image(painter, WaypointPinSize),
         iconAllowOverlap = const(true),

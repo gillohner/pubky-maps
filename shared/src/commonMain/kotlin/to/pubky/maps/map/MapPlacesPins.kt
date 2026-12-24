@@ -63,7 +63,7 @@ internal fun MapPlacesPins(
             clusterMaxZoom = 15
         }
     CircleLayer(
-        id = "pubky-place-clusters",
+        id = "${APP_LAYER_PREFIX}place-clusters",
         source = source,
         filter = feature.has("point_count"),
         radius = step(feature["point_count"].asNumber(), const(12.dp), 10 to const(16.dp), 50 to const(20.dp)),
@@ -82,7 +82,7 @@ internal fun MapPlacesPins(
         },
     )
     CircleLayer(
-        id = "pubky-places",
+        id = "${APP_LAYER_PREFIX}places",
         source = source,
         filter = !feature.has("point_count"),
         radius = const(6.dp),

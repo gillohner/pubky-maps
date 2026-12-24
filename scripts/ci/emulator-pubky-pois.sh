@@ -19,7 +19,9 @@
 # shops) are drawn from zoom 16 (expect_dense); on the dark map, which draws none of its own, the map
 # draws Liberty's (AddedBasePois), from the same zooms; on VersaTiles' styles (Shortbread) the map's
 # own, opaque, from 16 too (expect_shortbread_dense). Screenshots at zoom 16, 14, 13 and 12 are kept
-# for a look.
+# for a look. In Lucerne at zoom 15, the Satellite hybrid overlay (SatelliteOverlay.kt) is checked on
+# the dark and light maps (base fills hidden so imagery shows, no layer edit refused) and switched
+# back to Default in the Layers panel so the base light fills restore.
 # Usage: emulator-pubky-pois.sh <apk> <out dir>
 set -euo pipefail
 
@@ -353,7 +355,7 @@ unset settings
 # Satellite hybrid overlay in Lucerne (47.0502, 8.3093 at zoom 15): dark and light themes, plus
 # restoring back to Default, with no layer edit refused by MapLibre.
 open_satellite() {
-    local name=$1 active=false dump
+    local name=$1
     adb shell am force-stop "$pkg"
     adb push "$out/settings-satellite.json" /data/local/tmp/pubky-maps-settings.json > /dev/null
     adb shell chmod 644 /data/local/tmp/pubky-maps-settings.json
@@ -365,30 +367,23 @@ open_satellite() {
     adb shell run-as "$pkg" cp /data/local/tmp/pubky-maps-view.json no_backup/map-view.json
     adb shell am start -W -n "$pkg/.android.MainActivity" > /dev/null 2>&1 || true
     wait_for "Show my location" 60 > /dev/null || fail "the map did not open ($name)"
-    for _ in $(seq 1 10); do
-        dump=$(dump_ui "sat-wait-$name") || exit 1
-        if grep -q "Satellite on" "$dump"; then active=true; break; fi
-        sleep 2
-    done
-    $active || fail "Satellite did not activate on the map ($name)"
-    sleep 6
+    sleep 8
     screenshot "$name"
     check_alive "$name"
-    if adb logcat -d | grep -E "Layer '.*' .* kept its previous" > "$out/refused-satellite-$name.txt"; then
-        fail "MapLibre refused a Satellite overlay layer edit ($name: $(head -1 "$out/refused-satellite-$name.txt"))"
+}
+
+check_no_refused_edits() {
+    local name=$1
+    if adb logcat -d | grep -E "Layer '.*' .* kept its previous" > "$out/refused-$name.txt"; then
+        fail "MapLibre refused a layer edit ($name: $(head -1 "$out/refused-$name.txt"))"
     fi
 }
 
-cat > "$out/settings-satellite.json" <<JSON
-{"schemaVersion": 1, "mapType": "satellite", "servers": {
-  "pinakes": [{"name": "Fixtures", "url": "http://127.0.0.1:$port"}],
-  "nexus": [{"name": "Fixtures", "url": "http://127.0.0.1:$port"}]}}
-JSON
-adb shell cmd uimode night yes
-open_satellite satellite-dark-lucerne
-# In OpenFreeMap Dark without Satellite, Lucerne is dark grayscale (<= 45); Satellite imagery +
-# white labels bring non-dark pixels (> 45) across the map once fills/buildings are hidden.
-dark_lit=$(python3 -I -c '
+# In OpenFreeMap Dark without Satellite, a dark map at zoom 16 has ~0.121 non-dark pixels (> 45);
+# Satellite imagery + white labels bring ~0.650 in Lucerne once fills/buildings are hidden (bar 0.35).
+expect_satellite_dark() {
+    local dark_lit
+    dark_lit=$(python3 -I -c '
 import sys
 sys.path.insert(0, sys.argv[1])
 import png_stats
@@ -401,31 +396,14 @@ for y in range(int(0.15 * height), int(0.88 * height), 2):
         total += 1
         lit += max(r, g, b) > 45
 print(f"{lit / total:.3f}")
-' "$here" "$out/satellite-dark-lucerne.png") || fail "png_stats could not read satellite-dark-lucerne.png"
-echo "satellite-dark-lucerne: lit pixel share $dark_lit"
-python3 -I -c "import sys; sys.exit(0 if float(sys.argv[1]) >= 0.15 else 1)" "$dark_lit" ||
-    fail "Satellite imagery is covered on Dark theme (lit share: $dark_lit)"
+' "$here" "$out/$1.png") || fail "png_stats could not read $1.png"
+    echo "$1: lit pixel share $dark_lit"
+    python3 -I -c "import sys; sys.exit(0 if float(sys.argv[1]) >= 0.35 else 1)" "$dark_lit" ||
+        fail "Satellite imagery is covered on Dark theme ($1; lit share: $dark_lit)"
+}
 
-adb shell cmd uimode night no
-open_satellite satellite-light-lucerne
-
-xy=$(wait_for "Map layers" 10) || fail "no Map layers button on Satellite"
-xy=$(tap_to "$xy" "Map layers" "Default" 10) || fail "the layers panel did not open on Satellite"
-adb shell input tap $xy  # not tap_to: a radio map-type choice
-sleep 1
-adb shell input keyevent KEYCODE_BACK
-wait_for "Show my location" 10 > /dev/null || fail "Back did not close the layers panel after switching to Default"
-restored=false
-for _ in $(seq 1 5); do
-    dump=$(dump_ui sat-restored) || exit 1
-    if ! grep -q "Satellite on" "$dump"; then restored=true; break; fi
-    sleep 1
-done
-$restored || fail "Satellite state did not clear after switching back to Default"
-sleep 3
-screenshot satellite-restored-light
-check_alive "satellite restored to default"
-light_fill=$(python3 -I -c '
+light_fill_share() {
+    python3 -I -c '
 import sys
 sys.path.insert(0, sys.argv[1])
 import png_stats
@@ -438,13 +416,64 @@ for y in range(int(0.15 * height), int(0.88 * height), 2):
         total += 1
         bright += min(r, g, b) >= 180
 print(f"{bright / total:.3f}")
-' "$here" "$out/satellite-restored-light.png") || fail "png_stats could not read satellite-restored-light.png"
-echo "satellite-restored-light: light fill share $light_fill"
-python3 -I -c "import sys; sys.exit(0 if float(sys.argv[1]) >= 0.30 else 1)" "$light_fill" ||
-    fail "Base light style fills did not restore after switching Satellite off (bright share: $light_fill)"
-if adb logcat -d | grep -E "Layer '.*' .* kept its previous" > "$out/refused-satellite-restore.txt"; then
-    fail "MapLibre refused a Satellite overlay restore edit ($(head -1 "$out/refused-satellite-restore.txt"))"
-fi
+' "$here" "$out/$1.png"
+}
+
+# In OpenFreeMap Liberty, base light fills (min >= 180) cover >= 30 % of Lucerne; Satellite
+# hides all fills so only thin white road lines and labels remain bright (< 20 %).
+expect_satellite_light() {
+    local light_fill
+    light_fill=$(light_fill_share "$1") || fail "png_stats could not read $1.png"
+    echo "$1: light fill share $light_fill"
+    python3 -I -c "import sys; sys.exit(0 if float(sys.argv[1]) < 0.20 else 1)" "$light_fill" ||
+        fail "Base light style fills still cover Satellite ($1; bright share: $light_fill)"
+}
+
+expect_restored_light() {
+    local light_fill
+    light_fill=$(light_fill_share "$1") || fail "png_stats could not read $1.png"
+    echo "$1: light fill share $light_fill"
+    python3 -I -c "import sys; sys.exit(0 if float(sys.argv[1]) >= 0.30 else 1)" "$light_fill" ||
+        fail "Base light style fills did not restore after switching Satellite off ($1; bright share: $light_fill)"
+}
+
+cat > "$out/settings-satellite.json" <<JSON
+{"schemaVersion": 1, "mapType": "satellite", "servers": {
+  "pinakes": [{"name": "Fixtures", "url": "http://127.0.0.1:$port"}],
+  "nexus": [{"name": "Fixtures", "url": "http://127.0.0.1:$port"}]}}
+JSON
+adb shell cmd uimode night yes
+open_satellite satellite-dark-lucerne
+again satellite-dark-lucerne expect_satellite_dark satellite-dark-lucerne
+check_no_refused_edits satellite-dark-lucerne
+
+adb shell cmd uimode night no
+open_satellite satellite-light-lucerne
+again satellite-light-lucerne expect_satellite_light satellite-light-lucerne
+check_no_refused_edits satellite-light-lucerne
+
+xy=$(wait_for "Map layers" 10) || fail "no Map layers button on Satellite"
+xy=$(tap_to "$xy" "Map layers" "Default" 10) || fail "the layers panel did not open on Satellite"
+dump=$(dump_ui sat-panel) || exit 1
+[ "$(checked_of "$dump" "Satellite")" = true ] || fail "Satellite is not checked in the layers panel"
+if grep -q "Can't reach" "$dump"; then fail "Satellite is unreachable in the layers panel"; fi
+adb shell input tap $xy  # not tap_to: a radio map-type choice
+restored=false
+for _ in $(seq 1 5); do
+    dump=$(dump_ui sat-default) || exit 1
+    if [ "$(checked_of "$dump" "Default")" = true ] && [ "$(checked_of "$dump" "Satellite")" = false ]; then
+        restored=true
+        break
+    fi
+    sleep 1
+done
+$restored || fail "Default did not become checked after switching Satellite off"
+adb shell input keyevent KEYCODE_BACK
+wait_for "Show my location" 10 > /dev/null || fail "Back did not close the layers panel after switching to Default"
+screenshot satellite-restored-light
+again satellite-restored-light expect_restored_light satellite-restored-light
+check_alive "satellite restored to default"
+check_no_refused_edits satellite-restore
 
 check_strict_mode "Pubky points of interest"
 echo "Pubky points of interest test passed"

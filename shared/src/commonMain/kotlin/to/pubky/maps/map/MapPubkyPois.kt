@@ -403,7 +403,7 @@ private fun HighlightLayers(
             val styleSource: Source? = getBaseSource(poiSource.source)
             val source = styleSource as? VectorSource
             val icon = icons[poiSource]
-            val prefix = "pubky-pois-${band.name}-$index"
+            val prefix = "${APP_LAYER_PREFIX}pois-${band.name}-$index"
             if (source != null) {
                 if (icon != null) {
                     val ringFill = if (dark && !satellite) MapColors.PubkyPlaceRingDark else Color.White

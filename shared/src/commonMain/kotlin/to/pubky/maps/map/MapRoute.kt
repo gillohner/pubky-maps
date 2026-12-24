@@ -204,6 +204,9 @@ private fun searchCredits(
     state: SearchState,
 ): List<AttributionLink> = if (state.offlineMaps == SourceState.Answered) servers.mapAttribution() else servers.searchAttribution()
 
+/** The map layer id of the user's own blue location dot. */
+internal const val USER_LOCATION_LAYER_ID = "user-location"
+
 /** The zoom a tapped route step is shown at: its crossing and the streets' names, as Google Maps shows a step. */
 private const val STEP_ZOOM = 17.0
 
@@ -609,7 +612,7 @@ fun MapRoute(
                 RouteLine(points, drawn = routeLineDrawn(drawnRoute, routeKey), onDrawn = { drawnRoute = routeKey })
             }
             routeStart?.let { RouteStartMark(it) }
-            LocationIndicatorLayer(id = "user-location", locationState = locationState)
+            LocationIndicatorLayer(id = USER_LOCATION_LAYER_ID, locationState = locationState)
             // The Pubky places the base map has as points of interest are drawn highlighted; the others are dots.
             val pubkyPois = remember(pubkyPlaces, poiTiles.base, poiTiles.found) { poiTiles.split(pubkyPlaces) }
             val poiBase = poiTiles.base
