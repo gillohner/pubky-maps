@@ -488,7 +488,7 @@ times on the API 35 emulator, with animations on:
 
 | Path | What it does |
 | --- | --- |
-| `mapPan` | 6 swipes over the idle map, then a pinch out and in. The map draws itself on its own thread, so a pan alone gives the app next to no frames; a zoom shows the scale bar |
+| `mapPan` | 6 swipes over the idle map, then four pinches out and in. The map draws itself on its own thread, so a pan alone gives the app next to no frames; a zoom shows the scale bar |
 | `placeSheet` | Opens a place from its link, drags its sheet to each stop, closes it |
 | `searchOpen` | Opens search (the bar grows into the page, its tiles come in), types "kunsthaus", shows the results on the map, drags their sheet, picks a result (its row grows into the place's sheet), goes back to the results and to the map |
 | `routePlan` | Directions to a place (the route panel slides in, the route takes the sheet), each mode's tab, the sheet dragged up to the steps, Start, 10 s of guidance along a moving GPS, End |
