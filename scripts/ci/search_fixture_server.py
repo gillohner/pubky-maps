@@ -33,8 +33,10 @@ EMPTY = {"/api": {"type": "FeatureCollection", "features": []}, "/v1/search": {"
 FILES = {"/api": "photon", "/v1/search": "pinakes"}
 OPEN_METEO_FIXTURE = "../place/open-meteo-zurich.json"
 WHEELCHAIR_CELL = "[bbox:47.359375,8.531250,47.375000,8.546875]"
+FORAGING_FOREST_CELL = "[bbox:47.343750,8.546875,47.359375,8.562500]"
 NO_MAP_WHEELCHAIR = "probe\t1\t\t\t0\t\t\nend\t2\t\t\t\t\t\n"
 NO_MAP_VEGAN = "probe\t1\t\t\t0\t\nend\t2\t\t\t\t\n"
+NO_MAP_FOREST = "probe\t1\t\t\t0\t\nend\t2\t\t\t\t\n"
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -88,14 +90,28 @@ class Handler(BaseHTTPRequestHandler):
         length = int(self.headers.get("Content-Length", "0"))
         query = parse_qs(self.rfile.read(length).decode("utf-8")).get("data", [""])[0]
         bbox = re.search(r"\[bbox:([^\]]*)\]", query)
+        vegan = "diet:vegan" in query
+        forest = "leaf_type" in query
         with open(log_path, "a", encoding="utf-8") as log:
-            line = {"path": url.path, "q": None, "uri": None, "bbox": bbox and bbox.group(1), "ua": self.headers.get("User-Agent", "")}
+            line = {
+                "path": url.path,
+                "q": None,
+                "uri": None,
+                "bbox": bbox and bbox.group(1),
+                "ua": self.headers.get("User-Agent", ""),
+                "leaf_type": forest,
+            }
             log.write(json.dumps(line) + "\n")
         if url.path != "/api/interpreter":
             self.send_error(404)
             return
-        vegan = "diet:vegan" in query
-        if WHEELCHAIR_CELL in query:
+        if forest:
+            if FORAGING_FOREST_CELL in query:
+                with open(f"{fixtures}/../overpass/forest-zurich-cell.tsv", "rb") as f:
+                    body = f.read()
+            else:
+                body = NO_MAP_FOREST.encode()
+        elif WHEELCHAIR_CELL in query:
             fixture = "vegan-zurich-cell.tsv" if vegan else "wheelchair-zurich-cell-full.tsv"
             with open(f"{fixtures}/../overpass/{fixture}", "rb") as f:
                 body = f.read()

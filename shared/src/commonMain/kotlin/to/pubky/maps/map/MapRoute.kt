@@ -476,6 +476,12 @@ fun MapRoute(
             ?.state
             ?.collectAsStateWithLifecycle()
             ?.value
+    val foragingForestLayer = places?.foragingForests
+    val foragingForestState =
+        foragingForestLayer
+            ?.state
+            ?.collectAsStateWithLifecycle()
+            ?.value
     val foragingOn = MapDetail.Foraging in shownDetails
     val openMeteoServers = remember(servers) { servers[Service.OpenMeteo].map { it.url } }
     val photonServers = remember(servers) { servers[Service.Photon].map { it.url } }
@@ -485,18 +491,39 @@ fun MapRoute(
             ?.collectAsStateWithLifecycle()
             ?.value
             .orEmpty()
-    LaunchedEffect(foragingLayer, foragingOn) { if (!foragingOn) foragingLayer?.hide() }
+    LaunchedEffect(foragingLayer, foragingForestLayer, foragingOn) {
+        if (!foragingOn) {
+            foragingLayer?.hide()
+            foragingForestLayer?.hide()
+        }
+    }
     val foragingCells by rememberUpdatedState(
         foragingState?.takeIf { foragingOn && !it.zoomedOut }?.cells?.takeIf { it.isNotEmpty() },
+    )
+    val foragingForests by rememberUpdatedState(
+        foragingForestState?.takeIf { foragingOn && !it.zoomedOut }?.places?.takeIf { it.isNotEmpty() },
     )
     var selectedForaging by rememberSaveable(stateSaver = ForagingForecastSaver) {
         mutableStateOf<to.pubky.maps.place.ForagingForecast?>(null)
     }
+    var selectedForagingForest by rememberSaveable(stateSaver = ForagingForestSaver) {
+        mutableStateOf<to.pubky.maps.place.ForagingForest?>(null)
+    }
     var foragingAreaPicking by remember { mutableStateOf(false) }
-    LaunchedEffect(foragingOn) { if (!foragingOn) selectedForaging = null }
-    LaunchedEffect(foragingLayer, selectedForaging, photonServers, layerChoice.usable) {
-        val picked = selectedForaging ?: return@LaunchedEffect
-        if (layerChoice.usable) foragingLayer?.lookupRegion(picked.cell, photonServers)
+    LaunchedEffect(foragingOn) {
+        if (!foragingOn) {
+            selectedForaging = null
+            selectedForagingForest = null
+        }
+    }
+    val activeForagingCell =
+        selectedForaging?.cell ?: selectedForagingForest?.let {
+            to.pubky.maps.place
+                .foragingCellOf(it.lat, it.lon)
+        }
+    LaunchedEffect(foragingLayer, activeForagingCell, photonServers, layerChoice.usable) {
+        val cell = activeForagingCell ?: return@LaunchedEffect
+        if (layerChoice.usable) foragingLayer?.lookupRegion(cell, photonServers)
     }
 
     fun openForaging(forecast: to.pubky.maps.place.ForagingForecast) {
@@ -504,7 +531,20 @@ fun MapRoute(
         search?.controller?.close()
         onClosePlace()
         tapped = null
+        selectedForagingForest = null
         selectedForaging = forecast
+    }
+
+    fun openForagingForest(forest: to.pubky.maps.place.ForagingForest) {
+        if (guiding || foragingAreaPicking) return
+        search?.controller?.close()
+        onClosePlace()
+        tapped = null
+        val cell =
+            to.pubky.maps.place
+                .foragingCellOf(forest.lat, forest.lon)
+        selectedForaging = foragingState?.cells?.firstOrNull { it.cell == cell } ?: foragingLayer?.forecastOf(cell)
+        selectedForagingForest = forest
     }
     // The map type's tiles and the overlays, each from the first server of its list that answers.
     val tileLayers = places?.tileLayers
@@ -582,6 +622,9 @@ fun MapRoute(
             }
             foragingCells?.let { shown ->
                 ForagingPins(shown, under = poiBase?.streetNames, onSelect = ::openForaging)
+            }
+            foragingForests?.let { shown ->
+                ForagingForestPins(shown, under = poiBase?.streetNames, onSelect = ::openForagingForest)
             }
             if (poiBase != null && pubkyPois.highlights.isNotEmpty()) {
                 PubkyPoiHighlights(
@@ -769,6 +812,16 @@ fun MapRoute(
     if (foragingLayer != null && foragingOn) {
         OverpassLayerIdle(mapState, openMeteoServers, layerChoice.usable, layerHeld, foragingLayer, foragingLayer::onCameraIdle)
     }
+    if (foragingForestLayer != null && foragingOn) {
+        OverpassLayerIdle(
+            mapState,
+            overpassServers,
+            layerChoice.usable,
+            layerHeld,
+            foragingForestLayer,
+            foragingForestLayer::onCameraIdle,
+        )
+    }
 
     val mapSearch =
         if (search != null && searchState != null) {
@@ -794,6 +847,7 @@ fun MapRoute(
     LaunchedEffect(searchOpen, linkedPlace.opening, place, tapped, guiding) {
         if (searchOpen || linkedPlace.opening || (place != null && !place.viewOnly) || tapped != null || guiding) {
             selectedForaging = null
+            selectedForagingForest = null
         }
     }
 
@@ -1258,7 +1312,7 @@ fun MapRoute(
                     (if (btcMapPlaces != null) servers[Service.BtcMap].flatMap { it.attribution } else emptyList()) +
                     (if (foragingCells != null) servers[Service.OpenMeteo].flatMap { it.attribution } else emptyList()),
             wheelchair = wheelchairPlaces != null,
-            openStreetMap = bitcoinOsmPlaces != null || veganPlaces != null,
+            openStreetMap = bitcoinOsmPlaces != null || veganPlaces != null || foragingForests != null,
         )
     // A download from the chip that does not fit says so here, as on Offline maps.
     if (regions != null) RegionMessages(regions.messages, snackbarHostState)
@@ -1289,10 +1343,30 @@ fun MapRoute(
         onTryAgain = onTryAgain,
         retrying = retrying,
         foragingCell = selectedForaging,
-        foragingRegion = selectedForaging?.let { foragingRegions[it.cell] },
+        foragingForest = selectedForagingForest,
+        foragingForestSummary =
+            if (selectedForagingForest == null && selectedForaging != null) {
+                foragingForestLayer
+                    ?.forestsInCell(selectedForaging!!.cell)
+                    ?.let {
+                        to.pubky.maps.place
+                            .summarizeForests(it)
+                    }?.takeIf { it.total > 0 }
+            } else {
+                null
+            },
+        onOpenForagingPlace = { ref ->
+            selectedForaging = null
+            selectedForagingForest = null
+            openTapped(ref)
+        },
+        foragingRegion = activeForagingCell?.let { foragingRegions[it] },
         followLocalRules = followLocalRules,
         foragingCredits = servers[Service.OpenMeteo].flatMap { it.attribution }.distinct(),
-        onCloseForagingCell = { selectedForaging = null },
+        onCloseForagingCell = {
+            selectedForaging = null
+            selectedForagingForest = null
+        },
         update = update,
         snackbarHostState = snackbarHostState,
         search = mapSearch,
@@ -1346,7 +1420,8 @@ fun MapRoute(
                                     bitcoinDrawn = bitcoinDrawn,
                                     wheelchairUnreachable = wheelchairOn && wheelchairState?.unreachable == true,
                                     veganUnreachable = veganOn && veganState?.unreachable == true,
-                                    foragingUnreachable = foragingOn && foragingState?.unreachable == true,
+                                    foragingUnreachable =
+                                        foragingOn && foragingCells == null && foragingState?.unreachable == true,
                                 ),
                         ),
                     onMapTypeChange = onMapTypeChange,
@@ -1359,7 +1434,9 @@ fun MapRoute(
                             bitcoinUnreachable = bitcoinUnreachable,
                             wheelchairUnreachable = wheelchairOn && wheelchairState?.unreachable == true,
                             veganUnreachable = veganOn && veganState?.unreachable == true,
-                            foragingUnreachable = foragingOn && foragingState?.unreachable == true,
+                            foragingUnreachable =
+                                foragingOn &&
+                                    (foragingState?.unreachable == true || foragingForestState?.unreachable == true),
                         ),
                     onRetry = {
                         if (photoLayerState == StreetPhotoLayerState.Unreachable) photoLayer.show(panoramaxServers)
@@ -1367,6 +1444,7 @@ fun MapRoute(
                         wheelchairLayer?.tryAgain()
                         veganLayer?.tryAgain()
                         foragingLayer?.tryAgain()
+                        foragingForestLayer?.tryAgain()
                         for (service in tileServices) tileLayers.retry(service, servers[service])
                     },
                     bitcoinNeedsList = bitcoinNeedsList(layerChoice, needsConnection = bitcoinState == BitcoinLayerState.NeedsConnection),

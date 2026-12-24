@@ -238,13 +238,13 @@ sheet:
 | Outdoor essentials | Blue badges from zoom 15 ([below](#outdoor-essentials)) | The base map's own tiles: no server of its own |
 | Wheelchair access | Green, yellow and red badges from zoom 16 ([below](#wheelchair-access)) | Place details and map layers: Overpass online, and your regions and areas offline |
 | Vegan | Dark green, green and yellow badges from zoom 16 ([below](#vegan)) | Place details and map layers: Overpass online, and your regions and areas offline |
-| Foraging | Tinted 0.1° heat cells (zoom 10–13) and centre badges from zoom 10 ([below](#foraging)) | Foraging forecast: Open-Meteo |
+| Foraging | Tinted 0.1° heat cells (zoom 10–13), centre badges from zoom 10, and forest leaf-type badges from zoom 14 ([below](#foraging)) | Foraging forecast: Open-Meteo, and Place details and map layers: Overpass |
 
 - The choice is kept in the settings, and the map opens with it the next time.
 - Each tile layer is drawn from the first server of its list that serves a tile ([Settings and
   servers](settings-and-servers.md)); Bitcoin draws from the phone, Outdoor essentials from the
   base map's tiles, Wheelchair access and Vegan from Overpass online or from your regions and
-  areas offline (below), and Foraging from Open-Meteo online from zoom 10. A layer's credit shows in **Map data** while it is drawn. A layer
+  areas offline (below), and Foraging from Open-Meteo online from zoom 10 (with forest leaf types from Overpass from zoom 14). A layer's credit shows in **Map data** while it is drawn. A layer
   that is off asks nothing. Pubky places off also stops asking Pinakes for the places in view.
 - When no server of a layer's list answers, one line under the toggles names every such layer
   ("Can't reach the terrain map and the hiking layer") with **Try again**, and the map's notice
@@ -397,21 +397,36 @@ zoom 12 and 13 as one cell fills the screen, while the centre badge stays visibl
   minimum temperature (with a frost penalty), and the hemisphere-adjusted calendar season of four
   temperate mushroom groups (Chanterelle, Porcini, Morel, Oyster mushroom).
 - In Offline mode or without a connection the toggle is greyed out and asks nothing.
-- **Map data** and the forecast sheet credit Open-Meteo (CC BY 4.0) while shown.
-- Tapping a cell's centre badge opens **Foraging forecast**, showing the 14-day rain and 7-day
-  temperature summary, in-season species with their habitat and scores, verified local picking rules
-  for the region at the cell's centre (noting that another canton or country can start inside the
-  ~11 km cell; closed days, night restrictions, daily limits, protected areas and, in Switzerland,
-  VAPKO inspection advice), and **"Forecast, not a guarantee. Never eat any wild mushroom unless you
-  are certain of its identity."**
+- From zoom 14, once the 0.1° heat tint has faded out, the app also asks the [Place details and
+  map layers](settings-and-servers.md#server-lists) server list (Overpass) per 1/64° grid cell in
+  view (nearest the centre first, up to 9 cells, kept 1 day in memory up to 32 cells) for tagged
+  woodlands (`landuse=forest` or `natural=wood` with `leaf_type=broadleaved`, `needleleaved`, or
+  `mixed`). Every forest touching a cell stays (including large forests whose centre lies outside
+  the cell), drawn once per element across cells as a 20 dp badge under street names (broadleaf
+  green with a leaf glyph, conifer pine green and mixed olive-green with forest trees), yielding to
+  each other where crowded.
+- **Map data** and the forecast sheet credit Open-Meteo (CC BY 4.0) while shown, and credit
+  OpenStreetMap while forest leaf types are shown.
+- Tapping a 0.1° cell's centre badge opens **Foraging forecast**, showing the 14-day rain and 7-day
+  temperature summary, any forest leaf types loaded in that cell (`"Forests loaded here: …"`, counted
+  once per element), in-season species with their habitat and scores (matching species listed first
+  when forest data is loaded), verified local picking rules for the region at the cell's centre
+  (noting that another canton or country can start inside the ~11 km cell; closed days, night
+  restrictions, daily limits, protected areas and, in Switzerland, VAPKO inspection advice), and
+  **"Forecast, not a guarantee. Never eat any wild mushroom unless you are certain of its identity."**
+- Tapping a woodland badge at zoom 14 or closer opens **Foraging forecast** for that forest (its
+  name and leaf type, rated by the best in-season species that matches its leaf type when weather
+  data is available, in-season species sorted with species matching that forest type first, local
+  picking rules, and **View place** to open its OpenStreetMap page).
 - When a cell is tapped online, the app looks up the country and state/canton of that 0.1° cell's
   centre once per session via Search (Photon `/reverse`). When Settings → Privacy → **Follow local
   rules** is on (the default) and local law closes picking today or at night, the sheet highlights
   **Picking closed today** (or **Picking closed at night**) and mutes the rating pill; turning
   **Follow local rules** off shows the same rule as a reminder without marking the sheet closed.
   When Photon cannot be reached or the app has no rule for that region, the general reminder stays.
-- When no Open-Meteo server answers for a cell in view, the map's notice says "Can't reach the
-  foraging forecast" and the panel says the same with **Try again**.
+- When no Open-Meteo server answers for a cell in view, or no Overpass server answers for a
+  forest cell at zoom 14 or closer, the map's notice says "Can't reach the foraging forecast" and
+  the panel says the same with **Try again**.
 - The layer asks nothing while the page of typed coordinates or a dropped pin is open and you have
   not moved the map.
 
@@ -525,7 +540,7 @@ Paths are under `shared/src/commonMain/kotlin/to/pubky/maps/`.
 - `place/BitcoinPlaces.kt`, `map/BitcoinPins.kt`: the Bitcoin layer's list on the phone and its badges.
 - `place/WheelchairPlaces.kt`, `map/WheelchairPins.kt`: the wheelchair access layer's cells from Overpass online, its offline reads from regions and areas, and its badges.
 - `place/OverpassCells.kt`, `place/VeganPlaces.kt`, `map/VeganPins.kt`: shared Overpass cell grid and the vegan layer.
-- `place/ForagingForecast.kt`, `place/ForagingRules.kt`, `map/ForagingPins.kt`: Open-Meteo 0.1° foraging forecast, heat cells, local picking rules and sheet.
+- `place/ForagingForecast.kt`, `place/ForagingForests.kt`, `place/ForagingRules.kt`, `map/ForagingPins.kt`: Open-Meteo 0.1° foraging forecast, heat cells, Overpass 1/64° woodland leaf types, local picking rules and sheet.
 
 ## Decisions
 
