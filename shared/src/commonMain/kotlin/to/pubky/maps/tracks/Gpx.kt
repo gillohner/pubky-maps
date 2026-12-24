@@ -562,6 +562,7 @@ private class GpxReader : XmlHandler {
     private var waypointDesc: String? = null
     private var waypointComment: String? = null
     private var waypointText: StringBuilder? = null
+    private var waypointTextFull = false
 
     /** The OpenStreetMap place of the waypoint open now: its first link that names one. [urlText]: a GPX 1.0 `url` being read. */
     private var waypointOsm: OsmId? = null
@@ -672,7 +673,10 @@ private class GpxReader : XmlHandler {
             "desc", "cmt" -> {
                 // Only right in a waypoint being read: a description in its extensions is another thing's.
                 // Past the waypoints kept, nothing is read.
-                if (inWaypointRead(parent)) waypointText = StringBuilder()
+                if (inWaypointRead(parent)) {
+                    waypointText = StringBuilder()
+                    waypointTextFull = false
+                }
             }
 
             "name" -> {
@@ -687,21 +691,41 @@ private class GpxReader : XmlHandler {
         return true
     }
 
-    /** Adds [tag] to a description being read when it is HTML that descriptions use; another element adds nothing. */
+    /**
+     * Adds [tag] to a description being read when it is HTML that descriptions use; another element
+     * adds nothing. Only whole tags are appended so the cap never leaves a broken fragment like `<spa`.
+     */
     private fun appendHtmlTag(
         text: StringBuilder,
         tag: String,
     ) {
-        if (Gpx.isHtmlTag(tag)) appendRead(text, tag)
+        if (waypointTextFull || !Gpx.isHtmlTag(tag)) return
+        if (text.length + tag.length > Gpx.MAX_DESCRIPTION_READ) {
+            waypointTextFull = true
+            return
+        }
+        text.append(tag)
     }
 
-    /** Adds [read] to a description being read, up to [Gpx.MAX_DESCRIPTION_READ] characters in all. */
+    /**
+     * Adds [read] to a description being read, up to [Gpx.MAX_DESCRIPTION_READ] characters in all,
+     * backing off a trailing high surrogate at the cut so a surrogate pair is never split.
+     */
     private fun appendRead(
         text: StringBuilder,
         read: String,
     ) {
+        if (waypointTextFull) return
         val room = Gpx.MAX_DESCRIPTION_READ - text.length
-        if (room > 0) text.append(read, 0, minOf(room, read.length))
+        if (read.length <= room) {
+            text.append(read)
+            return
+        }
+        // Once the cap cuts text or skips a tag/emoji, stop reading so later chunks cannot slip past it.
+        waypointTextFull = true
+        var cut = room
+        if (cut > 0 && read[cut - 1].isHighSurrogate()) cut--
+        if (cut > 0) text.append(read, 0, cut)
     }
 
     override fun text(text: String) {
@@ -819,6 +843,7 @@ private class GpxReader : XmlHandler {
                 if (parent != "wpt" || path.size != 2) return
                 val read = waypointText?.toString()?.let(Gpx::waypointText)
                 waypointText = null
+                waypointTextFull = false
                 if (read != null) {
                     if (name == "desc" && waypointDesc == null) waypointDesc = read
                     if (name == "cmt" && waypointComment == null) waypointComment = read

@@ -739,6 +739,67 @@ class GpxTest {
     }
 
     @Test
+    fun aDescriptionCutAtItsReadLimitKeepsTagsWhole() {
+        val pairs = (Gpx.MAX_DESCRIPTION_READ - 14) / 13
+        val markup = "<span></span>".repeat(pairs)
+        val pad = Gpx.MAX_DESCRIPTION_READ - markup.length - "Start".length
+
+        // An opening HTML tag that does not fit whole at the 64,000-char cap is not split into "<sp".
+        val openCut =
+            "<gpx><wpt lat=\"47.1\" lon=\"8.1\"><name>Hut</name><desc>" +
+                markup + "Start" + "a".repeat(pad - 2) + "<span><b>After</b></span></desc></wpt></gpx>"
+        assertEquals("Start" + "a".repeat(pad - 2), assertNotNull(Gpx.read(openCut)).waypoints.single().description)
+
+        // A closing HTML tag that does not fit whole at the cap is not split into "</s".
+        val closeCut =
+            "<gpx><wpt lat=\"47.1\" lon=\"8.1\"><name>Hut</name><desc>" +
+                markup + "Start" + "a".repeat(pad - 9) + "<span></span>" + "</desc></wpt></gpx>"
+        assertEquals("Start" + "a".repeat(pad - 9), assertNotNull(Gpx.read(closeCut)).waypoints.single().description)
+
+        // A skipped tag stops reading further text/CDATA after it so a `<br>` or `<span>` cannot be bypassed.
+        val afterSkippedTag =
+            "<gpx><wpt lat=\"47.1\" lon=\"8.1\"><name>Hut</name><desc>" +
+                markup + "Start" + "a".repeat(pad - 2) + "<br><![CDATA[After]]></desc></wpt></gpx>"
+        assertEquals("Start" + "a".repeat(pad - 2), assertNotNull(Gpx.read(afterSkippedTag)).waypoints.single().description)
+
+        // A non-HTML tag that is ignored by the reader does not trip the cap.
+        val nonHtmlTag =
+            "<gpx><wpt lat=\"47.1\" lon=\"8.1\"><name>Hut</name><desc>" +
+                markup + "Start" + "a".repeat(pad - 2) + "<custom>ok</custom></desc></wpt></gpx>"
+        assertEquals("Start" + "a".repeat(pad - 2) + "ok", assertNotNull(Gpx.read(nonHtmlTag)).waypoints.single().description)
+    }
+
+    @Test
+    fun aDescriptionCutAtItsReadLimitDropsATrailingHighSurrogate() {
+        val pairs = (Gpx.MAX_DESCRIPTION_READ - 14) / 13
+        val markup = "<span></span>".repeat(pairs)
+        val pad = Gpx.MAX_DESCRIPTION_READ - markup.length - "Start".length
+        val emoji = "\uD83D\uDE00"
+
+        // An emoji that fits whole right up to the cap is kept.
+        val exactEmoji =
+            "<gpx><wpt lat=\"47.1\" lon=\"8.1\"><name>Hut</name><desc>" +
+                markup + "Start" + "a".repeat(pad - 2) + emoji + "After</desc></wpt></gpx>"
+        assertEquals("Start" + "a".repeat(pad - 2) + emoji, assertNotNull(Gpx.read(exactEmoji)).waypoints.single().description)
+
+        // A surrogate pair at the cap drops its high surrogate instead of leaving a lone surrogate.
+        val splitInChunk =
+            "<gpx><wpt lat=\"47.1\" lon=\"8.1\"><name>Hut</name><desc>" +
+                markup + "Start" + "a".repeat(pad - 1) + emoji + "After</desc></wpt></gpx>"
+        val splitDesc = assertNotNull(assertNotNull(Gpx.read(splitInChunk)).waypoints.single().description)
+        assertEquals("Start" + "a".repeat(pad - 1), splitDesc)
+        assertTrue(splitDesc.none { it.isSurrogate() }, splitDesc.takeLast(4))
+
+        // Dropping an emoji that hits the cap also stops later chunks from slipping into the remaining character.
+        val splitAcrossChunks =
+            "<gpx><wpt lat=\"47.1\" lon=\"8.1\"><name>Hut</name><desc>" +
+                markup + "Start" + "a".repeat(pad - 1) + "<![CDATA[$emoji]]><![CDATA[After]]></desc></wpt></gpx>"
+        val chunkDesc = assertNotNull(assertNotNull(Gpx.read(splitAcrossChunks)).waypoints.single().description)
+        assertEquals("Start" + "a".repeat(pad - 1), chunkDesc)
+        assertTrue(chunkDesc.none { it.isSurrogate() }, chunkDesc.takeLast(4))
+    }
+
+    @Test
     fun anEmptyParagraphWrittenAsMarkupAddsNoBlankLine() {
         val gpx =
             """
