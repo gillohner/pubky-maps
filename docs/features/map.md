@@ -234,7 +234,8 @@ sheet:
    exact country polygons, adjacent border strips and cross-border corner towns—such as around
    Switzerland's single box in northern Italy and southern Germany, and along the US–Canada and
    US–Mexico rivers and coasts—can still sit inside a national box without sharp photos, falling
-   through on blank/404 tiles without showing the note), with a hybrid overlay built from the style's
+   through on blank/404 tiles without showing the note; small border places can also lie outside
+   their national box and then show Sentinel-2 with the note), with a hybrid overlay built from the style's
    layers: fills, buildings and land cover are hidden so the imagery sits over them at full
    brightness, with thin light see-through roads with a soft dark casing (motorways and main roads
    stronger, small streets from zoom 15), borders, white labels with a dark halo for places,
