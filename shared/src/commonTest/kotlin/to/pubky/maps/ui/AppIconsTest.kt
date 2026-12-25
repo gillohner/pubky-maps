@@ -40,6 +40,9 @@ class AppIconsTest {
             AppIcons.Share,
             AppIcons.Bookmark,
             AppIcons.Forest,
+            AppIcons.Bus,
+            AppIcons.Tram,
+            AppIcons.Subway,
         )
 
     @Test

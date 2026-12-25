@@ -170,7 +170,10 @@ class ValhallaTest {
         assertEquals(listOf(47.0, 47.5), locations.map { it["lat"]!!.jsonPrimitive.double })
         assertEquals(listOf(8.0, 8.5), locations.map { it["lon"]!!.jsonPrimitive.double })
         assertEquals(listOf("break", "break"), locations.map { it["type"]!!.jsonPrimitive.content })
-        assertEquals(listOf("auto", "bicycle", "pedestrian"), TravelMode.entries.map { it.costing })
+        assertEquals(
+            listOf("auto", "bicycle", "pedestrian"),
+            listOf(TravelMode.Car, TravelMode.Bike, TravelMode.Walk).map { it.costing },
+        )
     }
 
     @Test

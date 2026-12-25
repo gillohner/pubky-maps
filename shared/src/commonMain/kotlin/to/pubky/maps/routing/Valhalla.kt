@@ -9,13 +9,14 @@ import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
 import to.pubky.maps.links.GeoPoint
 
-/** How the user travels: by car, by bike or on foot, with Valhalla's costing model for each. */
+/** How the user travels: by car, by bike, on foot (Valhalla), or by public transport (MOTIS / Transitous). */
 enum class TravelMode(
     val costing: String,
 ) {
     Car("auto"),
     Bike("bicycle"),
     Walk("pedestrian"),
+    Transit("transit"),
 }
 
 /** One leg of a route (between two consecutive stops): how long it takes, how long it is, its slice of [Route.steps], and its end point index in [Route.points]. */
@@ -134,6 +135,9 @@ enum class NoRouteReason {
 
     /** The two ends are not connected for this mode (Valhalla 170, 442/443, and any other refusal). */
     NotConnected,
+
+    /** Public transport server answered cleanly with no trips between these places. */
+    NoTransitTrips,
 }
 
 /**
@@ -236,7 +240,19 @@ fun noRouteReason(code: Int): NoRouteReason =
  * Decodes an encoded polyline with 6 decimals (Valhalla's `polyline6`): latitude then longitude, each
  * the difference to the point before. A truncated string ends at its last whole point.
  */
-fun decodePolyline6(encoded: String): List<GeoPoint> {
+fun decodePolyline6(encoded: String): List<GeoPoint> = decodePolyline(encoded, precision = 6)
+
+/**
+ * Decodes an encoded polyline with [precision] decimals (6 for Valhalla and MOTIS 2, 5 or 7 on
+ * some MOTIS deployments): latitude then longitude, each the difference to the point before.
+ * A truncated string ends at its last whole point, and out-of-range coordinates are clamped.
+ */
+fun decodePolyline(
+    encoded: String,
+    precision: Int = 6,
+): List<GeoPoint> {
+    var scale = 1.0
+    repeat(precision.coerceIn(1, 9)) { scale *= 10.0 }
     val points = ArrayList<GeoPoint>()
     var index = 0
     var lat = 0L
@@ -258,7 +274,9 @@ fun decodePolyline6(encoded: String): List<GeoPoint> {
         val dLon = next() ?: break
         lat += dLat
         lon += dLon
-        points += GeoPoint(lat / 1e6, lon / 1e6)
+        val pLat = (lat / scale).coerceIn(-90.0, 90.0)
+        val pLon = (lon / scale).coerceIn(-180.0, 180.0)
+        points += GeoPoint(pLat, pLon)
     }
     return points
 }

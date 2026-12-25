@@ -1,0 +1,72 @@
+{
+  "connections": [
+    {
+      "from": {
+        "departureTimestamp": 1798229100
+      },
+      "to": {
+        "arrivalTimestamp": 1798232280
+      },
+      "capacity1st": 1,
+      "capacity2nd": 1,
+      "sections": [
+        {
+          "journey": {
+            "category": "IR",
+            "number": "70"
+          },
+          "departure": {
+            "departureTimestamp": 1798229340,
+            "delay": 1,
+            "platform": "3",
+            "prognosis": {
+              "platform": null,
+              "capacity1st": 1,
+              "capacity2nd": 1
+            }
+          },
+          "arrival": {
+            "platform": "4",
+            "prognosis": {
+              "platform": null
+            }
+          }
+        }
+      ]
+    },
+    {
+      "from": {
+        "departureTimestamp": 1798230600
+      },
+      "to": {
+        "arrivalTimestamp": 1798234320
+      },
+      "capacity1st": 1,
+      "capacity2nd": 1,
+      "sections": [
+        {
+          "journey": {
+            "category": "IR",
+            "number": "75"
+          },
+          "departure": {
+            "departureTimestamp": 1798230900,
+            "delay": 0,
+            "platform": "3",
+            "prognosis": {
+              "platform": null,
+              "capacity1st": 1,
+              "capacity2nd": 1
+            }
+          },
+          "arrival": {
+            "platform": "7",
+            "prognosis": {
+              "platform": null
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

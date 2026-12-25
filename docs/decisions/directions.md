@@ -76,3 +76,9 @@ Format and how to add one: [README](README.md).
 - 2026-11-28 **A step's warning comes about 30 s ahead and its own sentence about 7 s ahead at the pace of the stretch, with minimum distances per mode and the warning capped at 2 km.** Fixed distances are too late on a motorway and too early on foot.
 - 2026-11-28 **Voice is on by default, with a round speaker switch over the guidance bar that stays off for later routes once switched off; hidden without a speech engine or an English voice.** Google Maps, CoMaps and OsmAnd all speak by default, and a control is shown only when it works.
 - 2026-11-28 **Prompts are queued, not flushed, and audio focus is held (ducking others) until every queued sentence is done.** The way to start and the first warning are both said, and music ducks once, not per sentence.
+
+## Public transport
+
+- 2026-12-25 **Public transport directions use a separate `Service.PublicTransport` list (`Transitous (MOTIS)` by default, `/api/v5/plan`), enriched in parallel inside Switzerland by `Service.Departures` (`/v1/connections`) for 1st/2nd class occupancy and fallback platforms/delays.** Transitous works worldwide with full leg geometries and cursors without a key, while Opendata.ch adds Swiss occupancy and keeping them separate lets users replace either server independently.
+- 2026-12-25 **Every transit request is cached in memory for two minutes and asks once per search (never while typing or panning), with contact `User-Agent` and a visible `transitous.org/sources/` link.** Transitous' API policy treats more than 720 `/plan` requests per 24 hours as heavy use, and caching keeps Car/Bike/Walk/Transit tab switches free.
+- 2026-12-25 **On phones, Transit opens at `Half` with an SBB-style trip list and opens a swipeable trip pager at `Lowest`, keeping the map preview visible in both.** Users can inspect the full list alongside the top half of the map or pull down and swipe trips with most of the map in view.

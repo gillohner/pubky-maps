@@ -79,6 +79,7 @@ Every service has an ordered list of servers:
 - Nexus
 - Place details and map layers (Overpass)
 - Valhalla
+- Transit routes (Transitous / MOTIS)
 - OpenStreetMap API
 - Panoramax
 - Terrain map, Satellite map, Transit layer, Cycling layer, Hiking layer (the Layers panel's tiles)

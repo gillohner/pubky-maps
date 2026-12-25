@@ -35,6 +35,8 @@ import to.pubky.maps.routing.RouteHeader
 import to.pubky.maps.routing.RouteStatus
 import to.pubky.maps.routing.RouteStepList
 import to.pubky.maps.routing.RouteStepsLoading
+import to.pubky.maps.routing.TransitTripList
+import to.pubky.maps.routing.TravelMode
 import to.pubky.maps.routing.routeTitle
 import to.pubky.maps.ui.LOADING
 import to.pubky.maps.ui.MapSheet
@@ -49,6 +51,7 @@ import to.pubky.maps.ui.Space
 import to.pubky.maps.ui.pillShape
 import to.pubky.maps.ui.placeBoundsKey
 import to.pubky.maps.ui.sharedBoundsOf
+import kotlin.time.Clock
 
 /** What TalkBack names the sheet while a link's place is being read. */
 const val OPENING_LINK = "Opening the link…"
@@ -136,11 +139,13 @@ fun PlaceSheet(
         }
     }
     val steps = route?.directions?.steps.orEmpty()
+    val transitFound = route?.directions?.status as? RouteStatus.TransitFound
+    val hasTransitTrips = transitFound != null && transitFound.plan.itineraries.isNotEmpty()
     // The steps of the route found last, for the grey rows that hold their place while another is asked for.
     var lastSteps by remember { mutableStateOf(steps) }
     if (steps.isNotEmpty()) lastSteps = steps
-    if (route == null && lastSteps.isNotEmpty()) lastSteps = emptyList()
-    val noSteps = routeShown && steps.isEmpty()
+    if ((route == null || route.directions.mode == TravelMode.Transit) && lastSteps.isNotEmpty()) lastSteps = emptyList()
+    val noSteps = routeShown && steps.isEmpty() && !hasTransitTrips
     // The stop the sheet has arrived at: on its way down it is still the one it left.
     var settled by remember { mutableStateOf(stop) }
     // A route without steps keeps the sheet's stops, with grey rows as its page, while the sheet is
@@ -223,6 +228,17 @@ fun PlaceSheet(
                         when {
                             showsRoute && keepsPage -> {
                                 RouteStepsLoading(lastSteps)
+                            }
+
+                            showsRoute && ui?.directions?.status is RouteStatus.TransitFound -> {
+                                val found = ui.directions.status
+                                TransitTripList(
+                                    found = found,
+                                    now = ui.transitNow ?: Clock.System.now(),
+                                    onSelectTrip = ui.onSelectTransitTrip,
+                                    onEarlier = ui.onEarlierTransit,
+                                    onLater = ui.onLaterTransit,
+                                )
                             }
 
                             showsRoute && ui != null -> {
@@ -340,12 +356,14 @@ fun PlacePanel(
         }
     }
     val steps = route?.directions?.steps.orEmpty()
+    val transitFound = route?.directions?.status as? RouteStatus.TransitFound
+    val hasTransitTrips = transitFound != null && transitFound.plan.itineraries.isNotEmpty()
     // While another route is asked for, grey rows hold the place of the last route's steps, so the
     // panel keeps its height.
     var lastSteps by remember { mutableStateOf(steps) }
     if (steps.isNotEmpty()) lastSteps = steps
-    if (route == null && lastSteps.isNotEmpty()) lastSteps = emptyList()
-    val stepsLoading = routeShown && steps.isEmpty() && lastSteps.isNotEmpty() && routeMayCome(route.directions)
+    if ((route == null || route.directions.mode == TravelMode.Transit) && lastSteps.isNotEmpty()) lastSteps = emptyList()
+    val stepsLoading = routeShown && steps.isEmpty() && !hasTransitTrips && lastSteps.isNotEmpty() && routeMayCome(route.directions)
     SidePanel(
         title =
             when {
@@ -385,6 +403,17 @@ fun PlacePanel(
                         RouteStepsLoading(lastSteps)
                     }
 
+                    showsRoute && ui?.directions?.status is RouteStatus.TransitFound -> {
+                        val found = ui.directions.status
+                        TransitTripList(
+                            found = found,
+                            now = ui.transitNow ?: Clock.System.now(),
+                            onSelectTrip = ui.onSelectTransitTrip,
+                            onEarlier = ui.onEarlierTransit,
+                            onLater = ui.onLaterTransit,
+                        )
+                    }
+
                     showsRoute && ui != null -> {
                         RouteStepList(
                             ui.directions,
@@ -393,7 +422,6 @@ fun PlacePanel(
                             placeName = page.title,
                         )
                     }
-
                     else -> {
                         PlaceSections(page, context, actions, tagEditing = tagEditing, onTagEditingChange = { tagEditing = it })
                     }

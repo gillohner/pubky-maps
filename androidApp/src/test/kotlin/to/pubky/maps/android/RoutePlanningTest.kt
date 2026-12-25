@@ -172,13 +172,14 @@ class RoutePlanningTest {
                 "Car",
                 "Bike",
                 "Walk",
+                "Transit",
             ),
             panel,
         )
         // The search bar has left for the panel, and the place's own actions for the route's.
         compose.onNodeWithContentDescription("You").assertDoesNotExist()
         compose.onNode(hasText("Directions") and hasClickAction()).assertDoesNotExist()
-        assertEquals(14, tapTargets().size)
+        assertEquals(15, tapTargets().size)
     }
 
     @Test
@@ -367,7 +368,7 @@ class RoutePlanningTest {
         compose.onNodeWithContentDescription("Start: Your location").assertIsDisplayed()
         compose.onNodeWithContentDescription("Destination: Kunsthaus Zürich").assertIsDisplayed()
         val panel = tapTargets() - sheetTargets().toSet() - onTheMap.toSet()
-        assertEquals(listOf("Back", "Swap start and destination", "Car", "Bike", "Walk"), panel)
+        assertEquals(listOf("Back", "Swap start and destination", "Car", "Bike", "Walk", "Transit"), panel)
         // Each end is one thing for TalkBack to read, not a box and its text.
         assertEquals(0, compose.onAllNodes(hasText("Your location")).fetchSemanticsNodes().size)
     }

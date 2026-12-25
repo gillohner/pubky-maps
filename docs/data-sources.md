@@ -21,6 +21,10 @@ The app uses only public sources that need no key. Each one is credited where it
 - Place details of offline areas: Overpass (OpenStreetMap data).
 - Routes: [Valhalla](https://github.com/valhalla/valhalla) on [FOSSGIS](https://www.fossgis.de)' public
   server (OpenStreetMap data), credited under each route.
+- Public transport routes: [Transitous](https://transitous.org) (MOTIS 2, worldwide), credited under
+  each trip list (`https://transitous.org/sources/`) and in Map data, with Swiss 1st/2nd class
+  occupancy and platform enrichment from [opentransportdata.swiss](https://opentransportdata.swiss)
+  via Opendata.ch's [Transport API](https://transport.opendata.ch).
 - Departures: Opendata.ch's [Transport API](https://transport.opendata.ch) from the Swiss national
   timetable on [opentransportdata.swiss](https://opentransportdata.swiss) inside the Swiss box,
   and [Transitous](https://transitous.org) ([sources](https://transitous.org/sources/)) via its

@@ -215,6 +215,23 @@ fun routeCredits(
     return credits + ServerDefaults.fixTheMap
 }
 
+/**
+ * The credits under a public transport trip: those of the server in [Service.PublicTransport] that
+ * answered (defaulting to the first configured entry), Opendata.ch when Swiss occupancy/platforms
+ * enriched the trips, and the OSM error-report link.
+ */
+fun transitCredits(
+    servers: ServerLists,
+    server: String?,
+    enrichedBySwiss: Boolean = false,
+): List<AttributionLink> {
+    val list = servers[Service.PublicTransport]
+    val entry = list.firstOrNull { it.url == server } ?: list.first()
+    val base = entry.attribution.ifEmpty { listOf(ServerDefaults.transitous, ServerDefaults.openStreetMap) }
+    val swiss = listOfNotNull(ServerDefaults.opendataChTimetable.takeIf { enrichedBySwiss })
+    return (base + swiss + ServerDefaults.fixTheMap).distinctBy { it.url }
+}
+
 /** Room around a fitted route, past the map's edges of [room]; less in a room under 4 x as tall or wide. */
 private val ROUTE_MARGIN = Space.xxl
 

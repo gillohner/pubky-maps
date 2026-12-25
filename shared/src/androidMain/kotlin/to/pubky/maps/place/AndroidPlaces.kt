@@ -21,7 +21,9 @@ import to.pubky.maps.osm.settingsNoteController
 import to.pubky.maps.place.db.PlaceCacheDatabase
 import to.pubky.maps.routing.DirectionsController
 import to.pubky.maps.routing.HttpRouting
+import to.pubky.maps.routing.HttpTransitRouting
 import to.pubky.maps.routing.routingHttpClient
+import to.pubky.maps.routing.transitHttpClient
 import to.pubky.maps.search.PinakesLimits
 import to.pubky.maps.search.ServerFallback
 import to.pubky.maps.search.searchHttpClient
@@ -198,6 +200,12 @@ fun androidPlaceServices(
                 HttpRouting(routingHttpClient(appVersion), servers = { servers(Service.Valhalla) }),
                 main,
                 health = health,
+                transit =
+                    HttpTransitRouting(
+                        transitHttpClient(appVersion),
+                        servers = { servers(Service.PublicTransport) },
+                        swissServers = { servers(Service.Departures) },
+                    ),
             ),
         notes =
             settingsNoteController(

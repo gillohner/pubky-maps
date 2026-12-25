@@ -10,6 +10,7 @@ internal val TravelMode.icon: ImageVector
             TravelMode.Car -> AppIcons.Car
             TravelMode.Bike -> AppIcons.Bike
             TravelMode.Walk -> AppIcons.Walk
+            TravelMode.Transit -> AppIcons.Train
         }
 
 /** The icon of a route step. */

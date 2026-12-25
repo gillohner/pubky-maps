@@ -138,7 +138,7 @@ internal fun promptDistances(
         when (mode) {
             TravelMode.Car -> 500.0 to 120.0
             TravelMode.Bike -> 250.0 to 50.0
-            TravelMode.Walk -> 100.0 to 25.0
+            TravelMode.Walk, TravelMode.Transit -> 100.0 to 25.0
         }
     return maxOf(warnAtLeast, minOf(speed * 30, MAX_WARNING_METERS)) to maxOf(sayAtLeast, speed * 7)
 }
