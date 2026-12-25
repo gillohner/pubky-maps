@@ -114,6 +114,23 @@ class RegionManifestTest {
     }
 
     @Test
+    fun readsOverturePlacesFileKindWhenListed() {
+        val regions =
+            listOf(
+                regionJson("europe", "Europe", null, files = false),
+                """{"id":"switzerland","name":"Switzerland","parent":"europe","bbox":[5.9,45.8,10.5,47.8],"files":{""" +
+                    """"tiles":${fileJson("ch.openmaptiles.pmtiles", 300, sha(1))},""" +
+                    """"search":${fileJson("ch.search.db", 130, sha(2))},""" +
+                    """"overture":${fileJson("ch.overture.db", 60, sha(3))}}}""",
+            ).joinToString(",")
+        val manifest = assertIs<ManifestReadResult.Valid>(readTest(signedFile(manifestJson(regions = regions)))).manifest
+        val ch = manifest.regions.last()
+        assertEquals(setOf(RegionFileKind.Tiles, RegionFileKind.Search, RegionFileKind.Overture), ch.files.keys)
+        assertEquals("ch.overture.db", ch.files.getValue(RegionFileKind.Overture).name)
+        assertEquals(490L, ch.bytes)
+    }
+
+    @Test
     fun readsAPlanetilerBuildWithSourcesByKindAndADateForEachRegion() {
         // The shape of the pipeline's OpenMapTiles builds: sources by kind of file, the world its own.
         val manifest =

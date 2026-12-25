@@ -49,6 +49,7 @@ import to.pubky.maps.offline.configureMapRuntime
 import to.pubky.maps.offline.regions.AllLocalMapFiles
 import to.pubky.maps.offline.regions.OfflineSources
 import to.pubky.maps.offline.regions.Regions
+import to.pubky.maps.offline.regions.androidRegionOverture
 import to.pubky.maps.offline.regions.androidRegionSearch
 import to.pubky.maps.offline.regions.androidRegions
 import to.pubky.maps.offline.startMapRuntime
@@ -114,6 +115,8 @@ class PubkyMapsApplication : Application() {
             areaWheelchair = offlineDetails,
             areaBitcoin = offlineDetails,
             areaVegan = offlineDetails,
+            overture = androidRegionOverture(regions.downloads, scope, log = BuildConfig.DEBUG),
+            hiddenOverture = { if (::writes.isInitialized) writes.hiddenOverture.value else emptySet() },
         )
     }
 
@@ -171,6 +174,7 @@ class PubkyMapsApplication : Application() {
             bitcoinOffline = offlineSources,
             veganOffline = offlineSources,
             core = core::get,
+            findOverturePlace = offlineSources::overturePlace,
         )
     }
 

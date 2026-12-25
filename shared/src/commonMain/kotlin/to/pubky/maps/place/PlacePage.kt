@@ -171,6 +171,8 @@ data class PlacePageActions(
     val departures: DeparturesState? = null,
     /** The place's typed posts (experimental); null while Settings > Experimental's switch is off. */
     val typed: to.pubky.maps.typed.TypedPlaceUi? = null,
+    /** Hides an Overture Maps place marked "Not here?" on this phone; null for other places. */
+    val onNotHere: (() -> Unit)? = null,
 )
 
 /** "Start here" on a place page: the place as the start of directions to the places opened next. */
@@ -646,15 +648,21 @@ fun PlaceSections(
         // From outside Pubky, as "Also on": after the Pubky sections, before the map problem button.
         if (actions.streetPhotos.isNotEmpty()) StreetPhotosSection(actions.streetPhotos, actions.onOpenStreetPhoto, actions.onOpenLink)
         // After the card, as the coordinates: under a loading page it would drop down as the sections come.
-        if (!page.cardLoading) actions.onReportProblem?.let { ReportProblemButton(it) }
+        if (!page.cardLoading) {
+            if (page.place.source != PlaceSource.Overture) {
+                actions.onReportProblem?.let { ReportProblemButton(it) }
+            } else {
+                actions.onNotHere?.let { NotHereButton(it) }
+            }
+        }
         DataCredits(page)
     }
 }
 
 /**
  * Under the tags: the place's address (else its district and town, else while the card loads its
- * coordinates, and where a link came from), the offline note, and "Directions to other places start
- * here." while the place is the chosen start.
+ * coordinates, and where a link came from), the offline note, the Overture disclaimer when from
+ * Overture, and "Directions to other places start here." while the place is the chosen start.
  */
 @Composable
 private fun PlaceIntro(
@@ -663,14 +671,18 @@ private fun PlaceIntro(
     actions: PlacePageActions,
 ) {
     val detail = page.detailText(context.provider)
+    val overture = page.place.source == PlaceSource.Overture
     val start = actions.routeStart?.chosen == true
-    if (detail == null && !page.offline && !start) return
+    if (detail == null && !page.offline && !overture && !start) return
     Column(Modifier.padding(horizontal = Space.lg).padding(bottom = Space.sm), verticalArrangement = Arrangement.spacedBy(Space.xs)) {
         detail?.let { DetailLine(it, page.streetAddress) }
+        if (overture) NoteWithIcon(AppIcons.Info, OVERTURE_NOTE)
         OfflineNote(page, context)
         if (start) SmallText("Directions to other places start here.")
     }
 }
+
+internal const val OVERTURE_NOTE = "From Overture, may be out of date"
 
 /** A small line with its icon: the offline note. */
 @Composable
@@ -1987,6 +1999,20 @@ private fun ReportProblemButton(onClick: () -> Unit) {
     }
 }
 
+/** Lets the user hide a stale Overture Maps place on this phone. */
+@Composable
+private fun NotHereButton(onClick: () -> Unit) {
+    OutlinedButton(
+        onClick = onClick,
+        contentPadding = PaddingValues(start = 12.dp, end = 16.dp),
+        modifier = Modifier.padding(start = Space.lg, end = Space.lg, top = Space.xl).heightIn(min = TouchTarget),
+    ) {
+        LabelIcon(AppIcons.Close)
+        Spacer(Modifier.width(Space.sm))
+        Text("Not here?")
+    }
+}
+
 @Composable
 private fun NothingOnPubky() {
     Text(
@@ -2008,12 +2034,14 @@ private fun DataCredits(page: PlacePageState) {
             page.followedFallback -> "Tags and posts: Pubky (people you follow)"
             else -> "Tags and posts: Pubky (Nexus)"
         }
+    val mapLines =
+        if (page.place.source == PlaceSource.Overture) {
+            ServerDefaults.overtureAttribution.map { it.label }
+        } else {
+            listOfNotNull(page.card?.attribution ?: page.osm?.let { "© OpenStreetMap contributors (ODbL)" })
+        }
     val lines =
-        listOfNotNull(
-            page.card?.let { "Place card: Pinakes" },
-            page.card?.attribution ?: page.osm?.let { "© OpenStreetMap contributors (ODbL)" },
-            pubkyCredit,
-        )
+        listOfNotNull(page.card?.let { "Place card: Pinakes" }) + mapLines + listOfNotNull(pubkyCredit)
     if (lines.isEmpty()) return
     Column(
         Modifier.padding(start = Space.lg, end = Space.lg, top = Space.xl, bottom = Space.lg),

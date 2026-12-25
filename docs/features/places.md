@@ -12,7 +12,8 @@ on Pubky. It opens from search, from the map, and from links of other apps.
 - Share it or open it in another map app (**Open in**).
 - Signed in: Bookmark it, Tag it, write a Post, add a photo, add it to a collection (see
   [Pubky social](pubky-social.md)).
-- [Report a map problem](map-notes.md) to OpenStreetMap's mappers.
+- [Report a map problem](map-notes.md) to OpenStreetMap's mappers (for OpenStreetMap places,
+  links and dropped pins; Overture Maps places offer **Not here?** instead).
 - See [street-level photos](street-level-photos.md) of it.
 - At a public transport stop in and around Switzerland, see its next [departures](departures.md).
 
@@ -221,6 +222,24 @@ to the account that saw them.
 A long-press anywhere on the map drops a pin there, also on a point of interest. It does nothing
 while an area is picked for download. The pin's page is named by its coordinates and says
 "Dropped pin".
+
+## Overture Maps places
+
+Places opened from a downloaded region's Overture Maps places file (`<region>.overture.db`) show
+**"From Overture, may be out of date"** under the address, any website, phone number and email
+address stored in the file, and **Not here?** at the end of the page instead of **Report a map
+problem** (Overture data is never sent to OpenStreetMap). Tapping **Not here?** hides that place
+from offline search and map pins on this phone only, with an **Undo** snackbar.
+
+Tags, Posts, Bookmarks and Collections on an Overture place use the unique target stored in the
+region's Overture file: its website when unique across the Overture release, else its `geo:` URI
+when no other place in the release shares the same rounded point. Places that share both website
+and point with other places in the release open read-only (Directions, Share, details and **Not
+here?**, without Tag, Post, Bookmark, photo or collection actions) and ask Pinakes and Nexus
+nothing. Reopening a bookmarked or collected Overture place resolves it back to its Overture page
+(with **Not here?** and no **Report a map problem**) while the region's file is on the phone.
+The data credits at the end of the page credit Overture Maps Foundation (CDLA-Permissive-2.0),
+Foursquare OS Places (Apache-2.0) and AllThePlaces (CC0-1.0).
 
 Typed coordinates, a dropped pin and a GPX file's waypoint ([Tracks](tracks.md); one linked to an
 OpenStreetMap place opens as that place) open a page without any request. This holds also when they were

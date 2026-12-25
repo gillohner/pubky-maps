@@ -19,6 +19,9 @@ object MapColors {
     /** A place's pin, search's result pins and the marks of a kind of place. */
     val Pin = Color(0xFFD93025)
 
+    /** Search result pins from Overture Maps: smaller and plainer than OpenStreetMap's [Pin]. */
+    val OverturePin = Color(0xFF5F6368)
+
     /** Bookmarked places. */
     val Bookmark = Color(0xFF7B1FA2)
 

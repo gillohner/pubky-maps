@@ -36,4 +36,10 @@ class NoteTargetTest {
         assertNull(PlacePageState(view).noteTarget)
         assertNull(PlacePageState(PlaceRef("https://example.org", null, null, null, PlaceSource.LinkText)).noteTarget)
     }
+
+    @Test
+    fun anOverturePlaceNeverWritesBackToOsmNotes() {
+        val overture = PlaceRef("https://baeckerei-muster.ch", "Bäckerei Muster", schober, null, PlaceSource.Overture, overtureId = "ov-1")
+        assertNull(PlacePageState(overture).noteTarget)
+    }
 }

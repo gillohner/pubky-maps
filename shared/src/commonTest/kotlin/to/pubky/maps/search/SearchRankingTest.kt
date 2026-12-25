@@ -103,6 +103,57 @@ class SearchRankingTest {
     }
 
     @Test
+    fun overtureResultsRankBelowOsmAndPinakesAndMergeMatchingUri() {
+        val exactOverture =
+            OfflinePlace(
+                name = "Kunsthaus",
+                osm = null,
+                key = "overture",
+                value = "coffee_shop",
+                category = "Coffee shop",
+                point = GeoPoint(47.3702, 8.5480),
+                locality = "8001 Zürich",
+                address = "Heimplatz 2",
+                overtureId = "ov-1",
+                uri = "https://coffee-kunsthaus.ch",
+            )
+        val osmPartial =
+            OfflinePlace(
+                name = "Kunsthaus Café Zürich",
+                osm = OsmId(OsmType.Node, 42),
+                key = "amenity",
+                value = "cafe",
+                category = "Café",
+                point = GeoPoint(47.3705, 8.5485),
+            )
+        val pinakesOnOverture =
+            PinakesPlace(
+                uri = "https://coffee-kunsthaus.ch",
+                name = "Kunsthaus Coffee",
+                type = "CafeOrCoffeeShop",
+                osm = null,
+                point = GeoPoint(47.3702, 8.5480),
+                rank = 0,
+                collections = 2,
+            )
+        val ranked =
+            SearchRanking.rank(
+                query = "kunsthaus",
+                area = Fixtures.zurich,
+                photon = emptyList(),
+                pinakes = listOf(pinakesOnOverture),
+                offline = listOf(osmPartial, exactOverture),
+            )
+        assertEquals(2, ranked.size, "Overture and Pinakes sharing uri merge into one row")
+        assertEquals(PlaceSource.Map, ranked[0].place.source, "OSM result ranks above Overture even with partial text match")
+        assertEquals(PlaceSource.Overture, ranked[1].place.source)
+        assertEquals("ov-1", ranked[1].place.overtureId)
+        assertEquals(PlaceKind.Cafe, ranked[1].kind)
+        assertTrue(ranked[1].onPubky)
+        assertEquals(2, ranked[1].collections)
+    }
+
+    @Test
     fun normalizationIgnoresCaseAccentsAndPunctuation() {
         assertEquals("strasse 1 zurich", normalizeForMatch("  Straße  1,Zürich "))
         assertEquals("eth zurich zentrum", normalizeForMatch("ETH Zürich, Zentrum"))

@@ -10,6 +10,11 @@ The app uses only public sources that need no key. Each one is credited where it
   [OpenMapTiles](https://www.openmaptiles.org/)), with [VersaTiles](https://versatiles.org) (Colorful
   and Colorful Dark) as the fallback.
 - Search: [Photon](https://photon.komoot.io) by komoot (OpenStreetMap data), and Pinakes.
+- Additional offline places: [Overture Maps Foundation](https://docs.overturemaps.org/attribution/)
+  (CDLA-Permissive-2.0), including [Foursquare OS Places](https://opensource.foursquare.com/places-notice-txt/)
+  (Apache-2.0; Copyright 2024 Foursquare Labs, Inc.) and [AllThePlaces](https://alltheplaces.xyz/)
+  (CC0-1.0), kept in a separate file per region and credited in Settings → Map data, on Overture
+  place pages and in Map data while Overture results are shown.
 - Place details of offline areas: Overpass (OpenStreetMap data).
 - Routes: [Valhalla](https://github.com/valhalla/valhalla) on [FOSSGIS](https://www.fossgis.de)' public
   server (OpenStreetMap data), credited under each route.

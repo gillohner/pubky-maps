@@ -2320,4 +2320,26 @@ class WriteControllerTest {
             runCurrent()
             assertEquals("Added to “Coffee”.", messages.last())
         }
+
+    @Test
+    fun hidingAndUnhidingAnOverturePlacePersistsOnThePhone() =
+        runTest {
+            val writer = controller()
+            runCurrent()
+            assertEquals(emptySet(), writer.hiddenOverture.value)
+
+            writer.hideOverture("ov-stale-1")
+            runCurrent()
+            assertEquals(setOf("ov-stale-1"), writer.hiddenOverture.value)
+            assertEquals(setOf("ov-stale-1"), phone.read().hiddenOverture)
+
+            val restarted = controller()
+            runCurrent()
+            assertEquals(setOf("ov-stale-1"), restarted.hiddenOverture.value)
+
+            restarted.unhideOverture("ov-stale-1")
+            runCurrent()
+            assertEquals(emptySet(), restarted.hiddenOverture.value)
+            assertEquals(emptySet(), phone.read().hiddenOverture)
+        }
 }

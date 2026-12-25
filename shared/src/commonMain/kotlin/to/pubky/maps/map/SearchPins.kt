@@ -34,13 +34,16 @@ import org.maplibre.spatialk.geojson.Feature
 import org.maplibre.spatialk.geojson.FeatureCollection
 import org.maplibre.spatialk.geojson.Point
 import org.maplibre.spatialk.geojson.Position
+import to.pubky.maps.place.PlaceSource
 import to.pubky.maps.search.SearchResult
+import to.pubky.maps.search.overturePinIcon
 import to.pubky.maps.search.pinIcon
 import to.pubky.maps.ui.MapColors
 import kotlin.time.Duration.Companion.milliseconds
 
 /** Size of a pin on the map; the picked one is drawn [SELECTED_SCALE] times as large. */
 private val PinSize = DpSize(24.dp, 30.dp)
+private val OverturePinSize = DpSize(18.dp, 22.dp)
 private const val SELECTED_SCALE = 1.4f
 
 /** How long the results' pins take to fade in and settle into place. */
@@ -54,9 +57,11 @@ private val PickedRingRadius = 12.dp
 
 private const val KIND = "k"
 private const val SELECTED = "s"
+private const val OVERTURE = "o"
 
 /** Prefix of the kind-grouped search result pin layers on the map. */
 internal const val SEARCH_RESULTS_LAYER_PREFIX = "search-results-"
+internal const val SEARCH_OVERTURE_LAYER_ID = "search-overture"
 internal const val SEARCH_SELECTED_LAYER_ID = "search-selected"
 internal const val SEARCH_SELECTED_RING_LAYER_ID = "search-selected-ring"
 
@@ -79,6 +84,7 @@ internal fun searchPinFeatures(
                             tapKeyProperty(result.place.uri),
                             KIND to JsonPrimitive(result.kind.name),
                             SELECTED to JsonPrimitive(result == selected),
+                            OVERTURE to JsonPrimitive(result.place.source == PlaceSource.Overture),
                         ),
                     ),
             )
@@ -128,6 +134,7 @@ internal fun SearchPins(
     // transition runs only from a value the layer had ([PlacePin]).
     val picked = selected?.takeIf { it.place.point != null }
     if (picked != null) {
+        val pickedColor = if (picked.place.source == PlaceSource.Overture) MapColors.OverturePin else MapColors.Pin
         key(picked.place.uri) {
             var grown by remember { mutableStateOf(false) }
             LaunchedEffect(Unit) {
@@ -142,8 +149,8 @@ internal fun SearchPins(
                 filter = feature[SELECTED].asBoolean(),
                 radius = const(if (grown) PickedRingRadius else 0.dp),
                 radiusTransition = grow,
-                color = const(MapColors.Pin.copy(alpha = 0.2f)),
-                strokeColor = const(MapColors.Pin),
+                color = const(pickedColor.copy(alpha = 0.2f)),
+                strokeColor = const(pickedColor),
                 strokeWidth = const(if (grown) 1.5.dp else 0.dp),
                 strokeWidthTransition = grow,
             )
@@ -160,15 +167,36 @@ internal fun SearchPins(
         val fade = TransitionOptions(duration = PinFadeTime)
         val opacity = const(if (settled) 1f else 0f)
         val translate = const(if (settled) DpOffset.Zero else DpOffset(0.dp, -PinDrop))
+        // Overture results draw first as smaller, plainer pins under OpenStreetMap results.
+        if (results.any { it.place.source == PlaceSource.Overture && it != picked }) {
+            val painter = rememberVectorPainter(remember { overturePinIcon(MapColors.OverturePin) })
+            SymbolLayer(
+                id = SEARCH_OVERTURE_LAYER_ID,
+                source = source,
+                filter = feature[OVERTURE].asBoolean() and !feature[SELECTED].asBoolean(),
+                iconImage = image(painter, OverturePinSize),
+                iconOpacity = opacity,
+                iconOpacityTransition = fade,
+                iconAnchor = const(SymbolAnchor.Bottom),
+                iconAllowOverlap = const(true),
+                iconIgnorePlacement = const(true),
+                iconTranslate = translate,
+                iconTranslateTransition = fade,
+                onClick = onClick,
+            )
+        }
         // One layer per kind shown, each with its own icon; the picked pin last, so it is drawn on top.
-        val kinds = remember(results) { results.map { it.kind }.distinct() }
+        val kinds = remember(results) { results.filter { it.place.source != PlaceSource.Overture }.map { it.kind }.distinct() }
         for (kind in kinds) {
             key(kind) {
                 val painter = rememberVectorPainter(remember(kind) { pinIcon(kind, MapColors.Pin) })
                 SymbolLayer(
                     id = "$SEARCH_RESULTS_LAYER_PREFIX${kind.name.lowercase()}",
                     source = source,
-                    filter = (feature[KIND].asString() eq const(kind.name)) and !feature[SELECTED].asBoolean(),
+                    filter =
+                        (feature[KIND].asString() eq const(kind.name)) and
+                            !feature[OVERTURE].asBoolean() and
+                            !feature[SELECTED].asBoolean(),
                     iconImage = image(painter, PinSize),
                     iconOpacity = opacity,
                     iconOpacityTransition = fade,
@@ -184,13 +212,19 @@ internal fun SearchPins(
         }
         val pickedKind = picked?.kind
         if (pickedKind != null) {
-            key(pickedKind) {
-                val painter = rememberVectorPainter(remember(pickedKind) { pinIcon(pickedKind, MapColors.Pin) })
+            val isOverture = picked.place.source == PlaceSource.Overture
+            key(pickedKind, isOverture) {
+                val painter =
+                    rememberVectorPainter(
+                        remember(pickedKind, isOverture) {
+                            if (isOverture) overturePinIcon(MapColors.OverturePin) else pinIcon(pickedKind, MapColors.Pin)
+                        },
+                    )
                 SymbolLayer(
                     id = SEARCH_SELECTED_LAYER_ID,
                     source = source,
                     filter = feature[SELECTED].asBoolean(),
-                    iconImage = image(painter, PinSize),
+                    iconImage = image(painter, if (isOverture) OverturePinSize else PinSize),
                     iconOpacity = opacity,
                     iconOpacityTransition = fade,
                     iconSize = const(SELECTED_SCALE),

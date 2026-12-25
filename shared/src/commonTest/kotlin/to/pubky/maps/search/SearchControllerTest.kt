@@ -3275,4 +3275,112 @@ class SearchControllerTest {
             assertTrue(c.back())
             assertEquals(SearchMode.Idle, c.state.value.mode)
         }
+
+    @Test
+    fun hideOvertureRemovesPlaceFromResultsAndClosesSelection() =
+        runTest {
+            search.photonDown = true
+            search.pinakesDown = true
+            offlinePlaces =
+                listOf(
+                    OfflinePlace(
+                        name = "Stale Bakery",
+                        osm = null,
+                        key = "overture",
+                        value = "bakery",
+                        category = "Bakery",
+                        point = GeoPoint(47.37, 8.54),
+                        overtureId = "ov-hide-1",
+                        uri = "geo:47.37,8.54",
+                    ),
+                    OfflinePlace(
+                        name = "Other Bakery",
+                        osm = OsmId(OsmType.Node, 2),
+                        key = "amenity",
+                        value = "bakery",
+                        category = "Bakery",
+                        point = GeoPoint(47.371, 8.541),
+                    ),
+                )
+            val c = controller()
+            c.onQueryChange("bakery", area)
+            c.submit(area)
+            advanceUntilIdle()
+
+            val overtureRow =
+                c.state.value.listed
+                    .single { it.place.overtureId == "ov-hide-1" }
+            c.select(overtureRow)
+            assertEquals(SearchMode.Selected, c.state.value.mode)
+
+            c.hideOverture("ov-hide-1")
+            assertEquals(SearchMode.Results, c.state.value.mode)
+            assertNull(c.state.value.selected)
+            assertEquals(
+                listOf("Other Bakery"),
+                c.state.value.listed
+                    .map { it.place.title },
+            )
+
+            // Toggling scope after hiding must not resurrect the hidden Overture place from answers.
+            c.setScope(SearchScope.Everywhere)
+            assertEquals(
+                listOf("Other Bakery"),
+                c.state.value.listed
+                    .map { it.place.title },
+            )
+
+            // Undo restores the hidden Overture place to results.
+            c.unhideOverture("ov-hide-1")
+            assertEquals(SearchMode.Results, c.state.value.mode)
+            assertEquals(
+                listOf("Other Bakery", "Stale Bakery"),
+                c.state.value.listed
+                    .map { it.place.title },
+            )
+        }
+
+    @Test
+    fun unhideOvertureAfterHidingLoneResultRestoresScopeEverywhere() =
+        runTest {
+            search.photonDown = true
+            search.pinakesDown = true
+            offlinePlaces =
+                listOf(
+                    OfflinePlace(
+                        name = "Lone Overture Bakery",
+                        osm = null,
+                        key = "overture",
+                        value = "bakery",
+                        category = "Bakery",
+                        point = GeoPoint(47.37, 8.54),
+                        overtureId = "ov-lone-1",
+                        uri = "http://www.lone-bakery.ch/a?id=3",
+                    ),
+                )
+            val c = controller()
+            c.onQueryChange("bakery", area)
+            c.submit(area)
+            advanceUntilIdle()
+
+            c.setScope(SearchScope.Everywhere)
+            val row =
+                c.state.value.listed
+                    .single()
+            c.select(row)
+            assertEquals(SearchMode.Selected, c.state.value.mode)
+
+            c.hideOverture("ov-lone-1")
+            assertEquals(SearchMode.Idle, c.state.value.mode)
+            assertEquals(emptyList(), c.state.value.listed)
+
+            c.unhideOverture("ov-lone-1")
+            assertEquals(SearchMode.Results, c.state.value.mode)
+            assertEquals(SearchScope.Everywhere, c.state.value.scope)
+            assertEquals(
+                listOf("Lone Overture Bakery"),
+                c.state.value.listed
+                    .map { it.place.title },
+            )
+        }
 }

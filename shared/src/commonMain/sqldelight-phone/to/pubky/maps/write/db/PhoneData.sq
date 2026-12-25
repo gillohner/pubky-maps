@@ -36,6 +36,12 @@ CREATE TABLE point_place (
     place TEXT NOT NULL PRIMARY KEY
 );
 
+-- Overture Maps places the user marked "Not here?": hidden from offline search and map pins on
+-- this phone only. Never sent to any server or to OpenStreetMap.
+CREATE TABLE hidden_overture (
+    ov_id TEXT NOT NULL PRIMARY KEY
+);
+
 savedPlaces:
 SELECT * FROM saved_place ORDER BY saved_at DESC;
 
@@ -65,3 +71,12 @@ INSERT OR REPLACE INTO point_place(place) VALUES (?);
 
 deletePointPlace:
 DELETE FROM point_place WHERE place = ?;
+
+hiddenOverture:
+SELECT ov_id FROM hidden_overture;
+
+putHiddenOverture:
+INSERT OR REPLACE INTO hidden_overture(ov_id) VALUES (?);
+
+deleteHiddenOverture:
+DELETE FROM hidden_overture WHERE ov_id = ?;

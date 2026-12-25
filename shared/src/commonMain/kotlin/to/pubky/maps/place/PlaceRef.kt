@@ -28,6 +28,9 @@ enum class PlaceSource {
      * waypoint linked to an OpenStreetMap place.
      */
     Map,
+
+    /** An offline place from a region's Overture Maps places file (`<region>.overture.db`). */
+    Overture,
 }
 
 /**
@@ -64,6 +67,14 @@ data class PlaceRef(
      * where a card's text goes; null for a place from anywhere else.
      */
     val description: String? = null,
+    /** Overture Maps GERS id when [source] is [PlaceSource.Overture], for loading details and hiding stale places. */
+    val overtureId: String? = null,
+    /**
+     * Whether [uri] is a real Pubky / Pinakes target URI. False for an Overture place whose file
+     * holds `NULL` `uri` (shares both website and point with another place): [uri] is its local
+     * Overture key, Pinakes and Nexus are not asked, and write actions stay hidden.
+     */
+    val hasPubkyUri: Boolean = true,
 ) {
     /** True when [point] is the place, so the map pins it: not a map view, not a search near it. */
     val pinned: Boolean get() = point != null && !pointIsView && query == null

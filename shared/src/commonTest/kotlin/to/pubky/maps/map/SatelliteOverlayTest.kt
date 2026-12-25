@@ -87,6 +87,7 @@ class SatelliteOverlayTest {
                 StyleLayerRef("p", "pictures", "${STREET_PHOTOS_LAYER_PREFIX}panoramas", "circle"),
                 StyleLayerRef("p", "pictures", "${STREET_PHOTOS_LAYER_PREFIX}pictures", "symbol"),
                 StyleLayerRef("s", "l", "${CATEGORY_LAYER_PREFIX}0", "symbol"),
+                StyleLayerRef(null, null, SEARCH_OVERTURE_LAYER_ID, "symbol"),
                 StyleLayerRef(null, null, "${SEARCH_RESULTS_LAYER_PREFIX}cafe", "symbol"),
                 StyleLayerRef(null, null, SEARCH_SELECTED_LAYER_ID, "symbol"),
                 StyleLayerRef(null, null, SEARCH_SELECTED_RING_LAYER_ID, "circle"),

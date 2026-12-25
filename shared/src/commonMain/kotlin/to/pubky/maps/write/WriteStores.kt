@@ -244,6 +244,12 @@ interface PhoneStore {
     fun flag(name: String): Boolean
 
     fun setFlag(name: String)
+
+    /** Marks an Overture place ([ovId]) as "Not here?" on this phone. */
+    fun putHiddenOverture(ovId: String)
+
+    /** Restores an Overture place ([ovId]) hidden on this phone. */
+    fun deleteHiddenOverture(ovId: String)
 }
 
 /** [PhoneStore] in its own SQLite database, kept when the user signs out. */
@@ -265,6 +271,7 @@ class SqlPhoneStore(
                     runCatching { storeJson.decodeFromString(OwnList.serializer(), it) }.getOrNull()
                 },
             pointPlaces = queries.pointPlaces().executeAsList().toSet(),
+            hiddenOverture = queries.hiddenOverture().executeAsList().toSet(),
         )
 
     override fun save(saved: PhoneSaved) {
@@ -299,5 +306,13 @@ class SqlPhoneStore(
 
     override fun setFlag(name: String) {
         queries.putFlag(name)
+    }
+
+    override fun putHiddenOverture(ovId: String) {
+        queries.putHiddenOverture(ovId)
+    }
+
+    override fun deleteHiddenOverture(ovId: String) {
+        queries.deleteHiddenOverture(ovId)
     }
 }

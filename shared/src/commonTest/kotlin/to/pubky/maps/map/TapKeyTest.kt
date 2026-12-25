@@ -4,6 +4,8 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import org.maplibre.spatialk.geojson.FeatureCollection
 import to.pubky.maps.links.GeoPoint
+import to.pubky.maps.links.OsmId
+import to.pubky.maps.links.OsmType
 import to.pubky.maps.place.MapPlace
 import to.pubky.maps.place.PlaceRef
 import to.pubky.maps.place.PlaceSource
@@ -100,6 +102,31 @@ class TapKeyTest {
         assertEquals(2, drawn.size)
         assertEquals(listOf(result(schober), result(kunsthaus)), drawn.map { resultOfPin(listOf(it), readAgain) })
         assertNull(resultOfPin(listOf(drawn[1]), listOf(result(schober))))
+    }
+
+    @Test
+    fun overtureSearchPinsAreMarkedApartFromOsmPinsAndSelectOnTap() {
+        val osmResult =
+            SearchResult(
+                PlaceRef("https://www.openstreetmap.org/node/1", "Café", GeoPoint(47.37, 8.54), OsmId(OsmType.Node, 1), PlaceSource.Map),
+            )
+        val overtureResult =
+            SearchResult(
+                PlaceRef(
+                    "https://example.ch",
+                    "Bäckerei",
+                    GeoPoint(47.371, 8.541),
+                    osm = null,
+                    source = PlaceSource.Overture,
+                    overtureId = "ov-1",
+                ),
+            )
+        val drawn = properties(searchPinFeatures(listOf(osmResult, overtureResult), selected = overtureResult))
+        assertEquals(2, drawn.size)
+        assertEquals(JsonPrimitive(false), drawn[0]?.get("o"))
+        assertEquals(JsonPrimitive(true), drawn[1]?.get("o"))
+        assertEquals(JsonPrimitive(true), drawn[1]?.get("s"))
+        assertEquals(overtureResult, resultOfPin(listOf(drawn[1]), listOf(osmResult, overtureResult)))
     }
 
     @Test

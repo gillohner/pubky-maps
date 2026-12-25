@@ -85,6 +85,8 @@ fun androidPlaceServices(
     veganOffline: KeptVeganPlaces? = null,
     /** Rust core for direct followed-homeserver fallback when Pinakes and Nexus are unreachable. */
     core: (suspend () -> to.pubky.maps.core.PubkyMapsCore)? = typed?.core,
+    /** Looks up a bookmarked or collected Overture place in downloaded regions by target URI. */
+    findOverturePlace: (suspend (uri: String) -> PlaceRef?)? = null,
 ): PlaceServices {
     fun servers(service: Service): List<String> = (settings.settings.value ?: AppSettings()).servers[service].map { it.url }
     val client = searchHttpClient(appVersion)
@@ -135,7 +137,16 @@ fun androidPlaceServices(
                 viewer = viewer,
                 localities = localities,
                 // A place the wheelchair access or vegan layer drew says so when its card has no OSM details.
-                details = { osm -> mergeKeptDetails(details.detailsOf(osm), wheelchair.detailsOf(osm), vegan.detailsOf(osm)) },
+                details =
+                    object : KeptPlaceDetails {
+                        override fun detailsOf(osm: to.pubky.maps.links.OsmId): KeptDetails? =
+                            mergeKeptDetails(details.detailsOf(osm), wheelchair.detailsOf(osm), vegan.detailsOf(osm))
+
+                        override fun detailsOfOverture(
+                            overtureId: String,
+                            point: to.pubky.maps.links.GeoPoint?,
+                        ): KeptDetails? = details.detailsOfOverture(overtureId, point)
+                    },
                 wikipedia = HttpWikipedia(client, { servers(Service.Wikipedia) }),
                 wikivoyage = HttpWikipedia(client, { servers(Service.Wikivoyage) }, site = WikiSite.Wikivoyage),
                 language = { Locale.getDefault().language },
@@ -180,5 +191,6 @@ fun androidPlaceServices(
         foragingForests = foragingForests,
         foragingFinds = foragingFinds,
         typed = typed?.let { androidTypedServices(context, main, it.core, it.account, it.deleted, settings, client) },
+        findOverturePlace = findOverturePlace,
     )
 }

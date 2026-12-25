@@ -182,8 +182,9 @@ region's name ("Download Zürich", "Pause the download of Zürich").
 - The list is taken only when it is signed with the app's key (the update feed's key) and names its
   type; a list older than the one kept is not taken. **Try again** fetches it when it could not be.
 - A region is the files the list names for it: its map, its search file where the list has one
-  (the builds from December 2026 on), and its land cover where the list has one. A region
-  downloaded from an earlier list gets its search file as an update.
+  (the builds from December 2026 on), its Overture places file where the list has one, and its land
+  cover where the list has one. A region downloaded from an earlier list gets its search and
+  Overture files as an update.
   The first region also brings the map of the whole world at zoom 0 to 6 (34 MB), which draws
   around the regions; the world's land cover is not downloaded.
 - A row's month is that of the region's OpenStreetMap data, which the list names for each region
@@ -448,7 +449,9 @@ Paths are under `shared/src/commonMain/kotlin/to/pubky/maps/`.
 - `offline/OfflinePlaceIndexer.kt`, `offline/OfflinePlaceIndex.kt`: the custom areas' search index.
 - `offline/regions/RegionSearchFile.kt`, `offline/regions/RegionSearch.kt`: a region's search file
   (places, houses, details, district and town), and regions and areas together;
-  `offline/regions/AndroidRegionSearch.kt`: the file opened read-only with Android's SQLite.
+  `offline/regions/RegionOvertureFile.kt`, `offline/regions/RegionOverture.kt`: a region's Overture
+  Maps places file, opened with `offline/regions/AndroidRegionOverture.kt` and
+  `offline/regions/AndroidRegionSearch.kt`.
 - `offline/regions/RegionManifest.kt`, `offline/regions/RegionCatalog.kt`: reading and checking the
   signed list of regions, and keeping it.
 - `offline/regions/RegionDownloads.kt`, `offline/regions/RegionHttp.kt`, `offline/regions/Regions.kt`:

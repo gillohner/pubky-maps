@@ -28,6 +28,9 @@ enum class RegionFileKind(
     /** The region's search index, once the pipeline builds one. */
     Search("search"),
 
+    /** The region's Overture Maps places index, separate from OpenStreetMap's [Search]. */
+    Overture("overture"),
+
     /** The region's routing data, once the pipeline builds it. */
     Routing("routing"),
     ;

@@ -288,16 +288,19 @@ class PlacePageController(
      */
     private suspend fun keptDetailsOf(place: PlaceRef): KeptDetails? {
         val details = details ?: return null
-        val osm = place.osm ?: return null
-        return withContext(io) { runCatching { details.detailsOf(osm) }.getOrNull() }
+        val osm = place.osm
+        if (osm != null) return withContext(io) { runCatching { details.detailsOf(osm) }.getOrNull() }
+        val overtureId = place.overtureId ?: return null
+        return withContext(io) { runCatching { details.detailsOfOverture(overtureId, place.point) }.getOrNull() }
     }
 
     private suspend fun load(place: PlaceRef) {
-        // Coordinates the user typed or a pin dropped on the map never leave the phone (search's rule):
-        // no source is asked; the offline areas are on the phone.
-        if (place.source == PlaceSource.Coordinates) {
+        // Coordinates the user typed or a pin dropped on the map never leave the phone (search's rule);
+        // an Overture place with no Pubky URI has no shared target on Pinakes or Nexus either.
+        if (place.source == PlaceSource.Coordinates || !place.hasPubkyUri) {
+            val kept = if (place.source == PlaceSource.Overture) keptDetailsOf(place) else null
             // Marked at once, so a dropped pin's page does not offer "Dropped pin" alone as its summary to a save.
-            update(place) { it.copy(loading = emptySet(), localityLoading = needsLocality(place)) }
+            update(place) { it.copy(keptDetails = kept, loading = emptySet(), localityLoading = needsLocality(place)) }
             loadLocality(place)
             return
         }
