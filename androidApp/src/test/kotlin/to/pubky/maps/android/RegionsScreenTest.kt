@@ -3,20 +3,28 @@ package to.pubky.maps.android
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.platform.SoftwareKeyboardController
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertHasClickAction
 import androidx.compose.ui.test.assertHasNoClickAction
+import androidx.compose.ui.test.assertIsFocused
+import androidx.compose.ui.test.assertIsNotFocused
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performImeAction
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.dp
 import com.github.takahirom.roborazzi.ExperimentalRoborazziApi
 import com.github.takahirom.roborazzi.captureRoboImage
 import com.github.takahirom.roborazzi.captureScreenRoboImage
@@ -197,8 +205,11 @@ class RegionsScreenTest {
 
     // Search.
 
-    private fun search(name: String) {
-        show { Root(ui()) }
+    private fun search(
+        name: String,
+        fontScale: Float = 1f,
+    ) {
+        show(fontScale = fontScale) { Root(ui()) }
         compose.onNodeWithContentDescription("Search regions").performClick()
         compose.onNode(hasSetTextAction()).performTextInput("b")
         compose.onNodeWithText("Bayern").assertExists()
@@ -219,19 +230,64 @@ class RegionsScreenTest {
     fun searchTabletLight() = search("offline-regions-search-tablet-light")
 
     @Test
+    @Config(qualifiers = TABLET_DARK)
+    fun searchTabletDark() = search("offline-regions-search-tablet-dark")
+
+    @Test
+    @Config(qualifiers = PHONE_LIGHT)
+    fun searchLargeFontPhoneLight() = search("offline-regions-search-large-font-phone-light", fontScale = 2f)
+
+    @Test
     @Config(qualifiers = PHONE_LIGHT)
     fun searchFindsRegionsByNameWithTheirCountryAndBackClosesIt() {
-        show { Root(ui()) }
+        var keyboardShows = 0
+        var keyboardHides = 0
+        val keyboard =
+            object : SoftwareKeyboardController {
+                override fun show() {
+                    keyboardShows++
+                }
+
+                override fun hide() {
+                    keyboardHides++
+                }
+            }
+        compose.setContent {
+            PubkyMapsTheme {
+                CompositionLocalProvider(LocalSoftwareKeyboardController provides keyboard) {
+                    Root(ui())
+                }
+            }
+        }
         compose.onNodeWithContentDescription("Search regions").performClick()
-        // The page's own rows give way to the results.
+        // The page's own rows give way to the results; TalkBack reads only the field's label, not the hint too.
         compose.onNodeWithText("Download on Wi-Fi only").assertDoesNotExist()
-        compose.onNode(hasSetTextAction()).performTextInput("ber")
+        compose.onNodeWithText("Search regions").assertDoesNotExist()
+        compose.onNodeWithContentDescription("Clear search").assertDoesNotExist()
+        val field = compose.onNodeWithContentDescription("Search regions by name")
+        assertTrue(field.getUnclippedBoundsInRoot().let { it.bottom - it.top } >= 48.dp)
+        assertEquals(ImeAction.Search, field.fetchSemanticsNode().config.getOrNull(SemanticsProperties.ImeAction))
+        field.performTextInput("ber")
         compose.onNodeWithText("Berlin").assertExists()
         // A result names its country.
         compose.onNodeWithText("Germany · ", substring = true).assertExists()
         compose.onNodeWithText("Bayern").assertDoesNotExist()
+        compose.onNodeWithContentDescription("Clear search").assertHasClickAction()
         compose.onNode(hasSetTextAction()).performTextInput("zzz")
         compose.onNodeWithText("No region is called “berzzz”.").assertExists()
+        // Pressing Search on the keyboard clears focus and hides the keyboard while leaving the live results open.
+        compose.onNode(hasSetTextAction()).performImeAction()
+        compose.onNode(hasSetTextAction()).assertIsNotFocused()
+        assertEquals(1, keyboardHides)
+        // Clear removes the query, restores focus and reopens the keyboard, and drops the clear icon until typed again.
+        val showsBeforeClear = keyboardShows
+        compose.onNodeWithContentDescription("Clear search").performClick()
+        compose.onNodeWithContentDescription("Clear search").assertDoesNotExist()
+        compose.onNodeWithText("Download on Wi-Fi only").assertDoesNotExist()
+        compose.onNode(hasSetTextAction()).assertIsFocused()
+        assertEquals(showsBeforeClear + 1, keyboardShows)
+        compose.onNode(hasSetTextAction()).performTextInput("sw")
+        compose.onNodeWithText("Switzerland").assertExists()
         // Back leaves the search first, not the page.
         compose.onNodeWithContentDescription("Close search").performClick()
         compose.onNodeWithText("Download on Wi-Fi only").assertExists()
