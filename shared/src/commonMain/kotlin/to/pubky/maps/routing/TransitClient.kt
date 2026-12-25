@@ -22,6 +22,7 @@ import kotlinx.datetime.toLocalDateTime
 import to.pubky.maps.config.ServerDefaults
 import to.pubky.maps.config.ServerUrl
 import to.pubky.maps.links.GeoPoint
+import to.pubky.maps.net.OfflineMode
 import to.pubky.maps.net.OfflineModeGate
 import to.pubky.maps.search.SearchHttpException
 import to.pubky.maps.search.ServerFallback
@@ -79,6 +80,7 @@ class HttpTransitRouting(
     private val swissServers: () -> List<String> = { emptyList() },
     private val clock: Clock = Clock.System,
     private val cacheTtl: Duration = 120.seconds,
+    private val offlineMode: () -> Boolean = { OfflineMode.on },
 ) : TransitRouting {
     private val fallback = ServerFallback(clock)
     private val cacheMutex = Mutex()
@@ -99,6 +101,7 @@ class HttpTransitRouting(
         pageCursor: String?,
         bypassCache: Boolean,
     ): TransitPlanAnswer {
+        if (offlineMode()) return TransitPlanAnswer.Unreachable
         val serverList = servers()
         if (serverList.isEmpty()) return TransitPlanAnswer.Unreachable
         val now = clock.now()
@@ -134,6 +137,7 @@ class HttpTransitRouting(
         preferredServer: String?,
         bypassCache: Boolean,
     ): TransitTripRunAnswer {
+        if (offlineMode()) return TransitTripRunAnswer.Unreachable
         val cleanId = tripId.trim()
         if (cleanId.isEmpty()) return TransitTripRunAnswer.NotFound
         val serverList = servers()
@@ -201,7 +205,7 @@ class HttpTransitRouting(
     ): TransitPlanAnswer =
         coroutineScope {
             val swissJob =
-                if (isInSwissTransitBox(from) && isInSwissTransitBox(to)) {
+                if (pageCursor == null && isInSwissTransitBox(from) && isInSwissTransitBox(to)) {
                     async { fetchSwissConnections(from, to, time) }
                 } else {
                     null

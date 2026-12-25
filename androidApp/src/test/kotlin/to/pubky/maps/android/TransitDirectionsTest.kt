@@ -304,11 +304,182 @@ class TransitDirectionsTest {
         compose.waitForIdle()
         compose.onNodeWithText("Transit needs a connection").assertIsDisplayed()
         compose.onNodeWithText("Turn off Offline mode").assertIsDisplayed()
+        compose.onNodeWithText("Depart now").assertIsDisplayed()
 
-        status = RouteStatus.NoRoute(NoRouteReason.NoTransitTrips)
         offline = false
         compose.waitForIdle()
+        compose.onNodeWithText("Can't reach routing").assertIsDisplayed()
+        compose.onNodeWithText("Depart now").assertIsDisplayed()
+
+        status = RouteStatus.NoRoute(NoRouteReason.NoTransitTrips)
+        compose.waitForIdle()
         compose.onNodeWithText("No transit trips found").assertIsDisplayed()
+        compose.onNodeWithText("Depart now").assertIsDisplayed()
+    }
+
+    @Test
+    fun noTripsAtNightKeepsTimeControlAndNowReloadsTrips() {
+        val lateNight = Instant.parse("2026-12-26T02:00:00Z") // 03:00 CET
+        var status by mutableStateOf<RouteStatus>(RouteStatus.NoRoute(NoRouteReason.NoTransitTrips))
+        var chosenTime by mutableStateOf(TransitTimeChoice(TransitTimeMode.DepartAt, lateNight))
+        val expectedNightLabel =
+            "Depart ${to.pubky.maps.routing.formatTransitClock(lateNight, kotlinx.datetime.TimeZone.currentSystemDefault(), now)}"
+        compose.setContent {
+            PubkyMapsTheme {
+                RouteScreen(
+                    DirectionsUi(
+                        directions =
+                            Directions(
+                                RouteFixtures.place.uri,
+                                RouteFixtures.kunsthaus,
+                                TravelMode.Transit,
+                                RouteFixtures.hb,
+                                status,
+                                transitTime = chosenTime,
+                            ),
+                        onMode = {},
+                        onStep = {},
+                        onClose = {},
+                        onSwap = {},
+                        onRetry = {},
+                        onOpenSettings = {},
+                        onTransitTime = { next ->
+                            chosenTime = next
+                            if (next.at == null) {
+                                status = RouteStatus.TransitFound(samplePlan())
+                            }
+                        },
+                        transitNow = now,
+                    ),
+                    stop = SheetStop.Lowest,
+                )
+            }
+        }
+        compose.waitForIdle()
+
+        compose.onNodeWithText("No transit trips found").assertIsDisplayed()
+        compose.onNodeWithText(expectedNightLabel).assertIsDisplayed().performClick()
+        compose.waitForIdle()
+
+        compose.onNodeWithText("Now").performClick()
+        compose.waitForIdle()
+
+        compose.onNodeWithText("Depart now").assertIsDisplayed()
+        compose.onNodeWithText("IR70").assertIsDisplayed()
+    }
+
+    @Test
+    fun cardShowsDoorToDoorSpanAndPreservesSixMinuteMotisDelay() {
+        val start = Instant.parse("2026-12-25T20:05:00Z") // 21:05 CET
+        val end = Instant.parse("2026-12-25T20:59:00Z") // 21:59 CET
+        val walkIn =
+            TransitLeg(
+                mode = TransitLegMode.Walk,
+                routeShortName = null,
+                routeLongName = null,
+                routeColorHex = null,
+                routeTextColorHex = null,
+                headsign = null,
+                agencyName = null,
+                from = TransitStopPoint("Start", luzern, time = start, scheduledTime = start, timeZoneId = "Europe/Zurich"),
+                to =
+                    TransitStopPoint(
+                        "Luzern",
+                        luzern,
+                        time = Instant.parse("2026-12-25T20:10:00Z"),
+                        scheduledTime = Instant.parse("2026-12-25T20:10:00Z"),
+                        timeZoneId = "Europe/Zurich",
+                    ),
+                durationSeconds = 300,
+                distanceMeters = 350.0,
+                points = listOf(luzern, luzern),
+                intermediateStops = emptyList(),
+                realTime = false,
+                cancelled = false,
+            )
+        val train =
+            TransitLeg(
+                mode = TransitLegMode.RegionalRail,
+                routeShortName = "IR70",
+                routeLongName = null,
+                routeColorHex = "1f6fb2",
+                routeTextColorHex = "ffffff",
+                headsign = "Zürich HB",
+                agencyName = "SBB",
+                from =
+                    TransitStopPoint(
+                        "Luzern",
+                        luzern,
+                        track = "3",
+                        time = Instant.parse("2026-12-25T20:15:00Z"),
+                        scheduledTime = Instant.parse("2026-12-25T20:09:00Z"),
+                        timeZoneId = "Europe/Zurich",
+                    ),
+                to =
+                    TransitStopPoint(
+                        "Zürich HB",
+                        zurich,
+                        track = "4",
+                        time = Instant.parse("2026-12-25T20:51:00Z"),
+                        scheduledTime = Instant.parse("2026-12-25T20:51:00Z"),
+                        timeZoneId = "Europe/Zurich",
+                    ),
+                durationSeconds = 2460,
+                distanceMeters = null,
+                points = listOf(luzern, zurich),
+                intermediateStops = emptyList(),
+                realTime = true,
+                cancelled = false,
+            )
+        val walkOut =
+            TransitLeg(
+                mode = TransitLegMode.Walk,
+                routeShortName = null,
+                routeLongName = null,
+                routeColorHex = null,
+                routeTextColorHex = null,
+                headsign = null,
+                agencyName = null,
+                from =
+                    TransitStopPoint(
+                        "Zürich HB",
+                        zurich,
+                        time = Instant.parse("2026-12-25T20:51:00Z"),
+                        scheduledTime = Instant.parse("2026-12-25T20:51:00Z"),
+                        timeZoneId = "Europe/Zurich",
+                    ),
+                to = TransitStopPoint("END", zurich, arrivalTime = end, scheduledArrivalTime = end, timeZoneId = "Europe/Zurich"),
+                durationSeconds = 480,
+                distanceMeters = 540.0,
+                points = listOf(zurich, zurich),
+                intermediateStops = emptyList(),
+                realTime = false,
+                cancelled = false,
+            )
+        val plan =
+            TransitPlan(
+                itineraries =
+                    listOf(
+                        TransitItinerary(
+                            id = "door-to-door",
+                            startTime = start,
+                            endTime = end,
+                            durationSeconds = 3240, // 54 min
+                            transfers = 0,
+                            legs = listOf(walkIn, train, walkOut),
+                        ),
+                    ),
+                server = "https://api.transitous.org",
+            )
+        compose.setContent {
+            PubkyMapsTheme {
+                RouteScreen(transitUi(status = RouteStatus.TransitFound(plan)), stop = SheetStop.Half)
+            }
+        }
+        compose.waitForIdle()
+        compose.onNodeWithText("54 min · Direct").assertIsDisplayed()
+        compose.onNodeWithText("21:05\u00A0+6").assertIsDisplayed()
+        compose.onNodeWithText("21:59").assertIsDisplayed()
     }
 
     @Test

@@ -3621,7 +3621,8 @@ private fun rememberMapDirections(
         wasOfflineMode = offlineMode
         if (again) {
             OfflineMode.awaitOff()
-            directions?.retry()
+            val controller = directions ?: return@LaunchedEffect
+            retryAfterOfflineMode(controller, controller.directions.value?.status)
         }
     }
     val directionsUi =

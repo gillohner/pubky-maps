@@ -786,7 +786,20 @@ fun RouteHeader(
                         }
 
                         HeaderPart.Notice -> {
-                            RouteNoticeLine(shownUi)
+                            val showTransitTime =
+                                shownDirections.mode == TravelMode.Transit &&
+                                    (
+                                        shownDirections.status == RouteStatus.NoRoute(NoRouteReason.NoTransitTrips) ||
+                                            shownDirections.status == RouteStatus.Unreachable
+                                    )
+                            if (showTransitTime) {
+                                Column(verticalArrangement = Arrangement.spacedBy(Space.xs)) {
+                                    TransitNoticeTimeHeader(shownUi, now)
+                                    RouteNoticeLine(shownUi)
+                                }
+                            } else {
+                                RouteNoticeLine(shownUi)
+                            }
                         }
 
                         HeaderPart.TransitRun,

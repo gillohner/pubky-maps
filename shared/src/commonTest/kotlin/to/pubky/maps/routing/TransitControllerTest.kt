@@ -660,4 +660,126 @@ class TransitControllerTest {
             runCurrent()
             assertEquals(zug to luzern, askedPlanEnds.last())
         }
+
+    @Test
+    fun cancellingEarlierWithLaterClearsLoadingEarlierAndBothButtonsRecover() =
+        runTest {
+            val t0 = trip("t0", 1798229000, 1798231400, "IR70")
+            val tEarlier = trip("tEarly", 1798227000, 1798229400, "IR70")
+            val tLater = trip("tLate", 1798233000, 1798235400, "IR75")
+            val earlierGate = CompletableDeferred<TransitPlanAnswer>()
+            val laterGate = CompletableDeferred<TransitPlanAnswer>()
+            val transit =
+                TransitRouting { _, _, _, cursor ->
+                    when (cursor) {
+                        "PREV" -> {
+                            earlierGate.await()
+                        }
+
+                        "NEXT" -> {
+                            laterGate.await()
+                        }
+
+                        else -> {
+                            TransitPlanAnswer.Found(
+                                TransitPlan(
+                                    itineraries = listOf(t0),
+                                    previousCursor = "PREV",
+                                    nextCursor = "NEXT",
+                                    server = "https://api.transitous.org",
+                                ),
+                            )
+                        }
+                    }
+                }
+            val carRouting = Routing { _, _, _ -> RouteAnswer.Unreachable }
+            val controller = DirectionsController(carRouting, backgroundScope, transit = transit)
+
+            controller.start("osm:node/1", zurich, luzern)
+            controller.selectMode(TravelMode.Transit)
+            runCurrent()
+
+            // Start Earlier, then tap Later before Earlier answers
+            controller.loadEarlierTransit()
+            runCurrent()
+            var found = assertIs<RouteStatus.TransitFound>(controller.directions.value?.status)
+            assertTrue(found.loadingEarlier)
+            assertFalse(found.loadingLater)
+
+            controller.loadLaterTransit()
+            runCurrent()
+            found = assertIs<RouteStatus.TransitFound>(controller.directions.value?.status)
+            assertFalse(found.loadingEarlier)
+            assertTrue(found.loadingLater)
+
+            laterGate.complete(
+                TransitPlanAnswer.Found(
+                    TransitPlan(listOf(tLater), previousCursor = "PREV", nextCursor = "NEXT2", server = "https://api.transitous.org"),
+                ),
+            )
+            runCurrent()
+            found = assertIs<RouteStatus.TransitFound>(controller.directions.value?.status)
+            assertFalse(found.loadingEarlier)
+            assertFalse(found.loadingLater)
+            assertEquals(listOf("t0", "tLate"), found.plan.itineraries.map { it.id })
+
+            // Earlier button still works afterwards
+            controller.loadEarlierTransit()
+            runCurrent()
+            found = assertIs<RouteStatus.TransitFound>(controller.directions.value?.status)
+            assertTrue(found.loadingEarlier)
+            earlierGate.complete(
+                TransitPlanAnswer.Found(
+                    TransitPlan(listOf(tEarlier), previousCursor = "PREV2", nextCursor = "NEXT", server = "https://api.transitous.org"),
+                ),
+            )
+            runCurrent()
+            found = assertIs<RouteStatus.TransitFound>(controller.directions.value?.status)
+            assertFalse(found.loadingEarlier)
+            assertFalse(found.loadingLater)
+            assertEquals(listOf("tEarly", "t0", "tLate"), found.plan.itineraries.map { it.id })
+        }
+
+    @Test
+    fun setTransitTimeReasksFromNoTripsAndWhenRetryingSameChoiceAfterFailure() =
+        runTest {
+            val t0 = trip("t0", 1798229000, 1798231400, "IR70")
+            val night = Instant.parse("2026-12-26T02:00:00Z")
+            var asked = 0
+            var returnTrips = false
+            val transit =
+                TransitRouting { _, _, time, _ ->
+                    asked++
+                    if (time.at == night || !returnTrips) {
+                        TransitPlanAnswer.NoTrips
+                    } else {
+                        TransitPlanAnswer.Found(TransitPlan(listOf(t0), server = "https://api.transitous.org"))
+                    }
+                }
+            val controller = DirectionsController(Routing { _, _, _ -> RouteAnswer.Unreachable }, backgroundScope, transit = transit)
+
+            controller.start("osm:node/1", zurich, luzern)
+            controller.selectMode(TravelMode.Transit)
+            runCurrent()
+            assertEquals(RouteStatus.NoRoute(NoRouteReason.NoTransitTrips), controller.directions.value?.status)
+            assertEquals(1, asked)
+
+            // Same "Depart now" choice re-asks while not TransitFound
+            returnTrips = true
+            controller.setTransitTime(TransitTimeChoice(TransitTimeMode.DepartAt, null))
+            runCurrent()
+            assertEquals(2, asked)
+            assertIs<RouteStatus.TransitFound>(controller.directions.value?.status)
+
+            // Switch to 03:00 -> NoTransitTrips, then back to Now -> Found
+            controller.setTransitTime(TransitTimeChoice(TransitTimeMode.DepartAt, night))
+            runCurrent()
+            assertEquals(3, asked)
+            assertEquals(RouteStatus.NoRoute(NoRouteReason.NoTransitTrips), controller.directions.value?.status)
+
+            controller.setTransitTime(TransitTimeChoice(TransitTimeMode.DepartAt, null))
+            runCurrent()
+            assertEquals(4, asked)
+            assertIs<RouteStatus.TransitFound>(controller.directions.value?.status)
+        }
 }

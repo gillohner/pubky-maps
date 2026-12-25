@@ -252,6 +252,29 @@ data class TransitItinerary(
                 }
             }
 
+    /**
+     * Door-to-door start and arrival times matching [durationSeconds]: keeps [startTime] / [endTime]
+     * when the itinerary begins or ends with a walk so initial and trailing walks are included in
+     * both the summary times and "Arrive by", and uses the transit endpoint's scheduled time when a
+     * transit leg is the first or last leg so a `+N` delay badge is not added on top of an
+     * already-shifted time.
+     */
+    internal fun displayEndpoints(): Pair<Instant, Instant> {
+        val dep =
+            if (legs.firstOrNull()?.isTransit == true) {
+                firstTransitLeg?.from?.plannedTime ?: startTime
+            } else {
+                startTime
+            }
+        val arr =
+            if (legs.lastOrNull()?.isTransit == true) {
+                transitLegs.lastOrNull()?.to?.plannedArrivalTime ?: endTime
+            } else {
+                endTime
+            }
+        return dep to arr
+    }
+
     fun boundingBox(): BoundingBox? {
         val pts = allPoints
         if (pts.isEmpty()) return null
@@ -675,7 +698,7 @@ fun enrichWithSwissConnections(
                                     from =
                                         leg.from.copy(
                                             track = leg.from.track ?: sec.departurePlatform,
-                                            delayMinutes = leg.from.delayMinutes ?: sec.delayMinutes,
+                                            delayMinutes = leg.from.computedDelayMinutes ?: sec.delayMinutes,
                                         ),
                                     to = leg.to.copy(track = leg.to.track ?: sec.arrivalPlatform),
                                     realTime = leg.realTime || sec.delayMinutes != null,

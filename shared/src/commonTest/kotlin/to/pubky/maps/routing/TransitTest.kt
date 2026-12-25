@@ -13,6 +13,7 @@ import kotlinx.datetime.TimeZone
 import okio.FileSystem
 import okio.Path.Companion.toPath
 import to.pubky.maps.links.GeoPoint
+import to.pubky.maps.net.OfflineMode
 import to.pubky.maps.place.PlaceSource
 import to.pubky.maps.place.isTransitStop
 import to.pubky.maps.ui.MapColors
@@ -593,4 +594,133 @@ class TransitTest {
             assertIs<TransitTripRunAnswer.Found>(routing.trip("hanzomon-1", preferredServer = null, bypassCache = true))
             assertEquals(2, tripHits)
         }
+
+    @Test
+    fun swissEnrichmentPreservesMotisComputedDelayOverOpendataZero() {
+        val motis = parseMotisPlan(luzernZurich, "https://api.transitous.org")
+        val first = motis.itineraries[0]
+        val delayedFirst =
+            first.copy(
+                legs =
+                    first.legs.map { leg ->
+                        if (!leg.isTransit) {
+                            leg
+                        } else {
+                            val sched = leg.from.scheduledTime!!
+                            leg.copy(
+                                from =
+                                    leg.from.copy(
+                                        delayMinutes = null,
+                                        scheduledTime = sched,
+                                        time = sched + 360.seconds,
+                                    ),
+                            )
+                        }
+                    },
+            )
+        val swiss =
+            parseSwissConnections(chConnections).map { conn ->
+                conn.copy(sections = conn.sections.map { sec -> sec.copy(delayMinutes = 0) })
+            }
+
+        val enriched = enrichWithSwissConnections(motis.copy(itineraries = listOf(delayedFirst)), swiss)
+        assertEquals(
+            6,
+            enriched.itineraries[0]
+                .firstTransitLeg
+                ?.from
+                ?.computedDelayMinutes,
+        )
+    }
+
+    @Test
+    fun cursorPagingSkipsOpendataEnrichmentInSwitzerland() =
+        runTest {
+            var motisHits = 0
+            var swissHits = 0
+            val engine =
+                MockEngine { request ->
+                    when (request.url.host) {
+                        "motis.test" -> {
+                            motisHits++
+                            respond(luzernZurich, HttpStatusCode.OK, jsonHeaders)
+                        }
+
+                        "swiss.test" -> {
+                            swissHits++
+                            respond(chConnections, HttpStatusCode.OK, jsonHeaders)
+                        }
+
+                        else -> {
+                            respondError(HttpStatusCode.NotFound)
+                        }
+                    }
+                }
+            val routing =
+                HttpTransitRouting(
+                    client = HttpClient(engine) { expectSuccess = false },
+                    servers = { listOf("https://motis.test") },
+                    swissServers = { listOf("https://swiss.test") },
+                )
+            val luzern = GeoPoint(47.0502, 8.3093)
+            val zurich = GeoPoint(47.3769, 8.5417)
+
+            assertIs<TransitPlanAnswer.Found>(routing.plan(luzern, zurich, TransitTimeChoice(), null))
+            assertEquals(1, motisHits)
+            assertEquals(1, swissHits)
+
+            assertIs<TransitPlanAnswer.Found>(routing.plan(luzern, zurich, TransitTimeChoice(), "LATER|1"))
+            assertEquals(2, motisHits)
+            assertEquals(1, swissHits)
+        }
+
+    @Test
+    fun offlineModeBypassesInMemoryCacheForPlansAndTrips() =
+        runTest {
+            var planHits = 0
+            var tripHits = 0
+            val engine =
+                MockEngine { request ->
+                    if (request.url.encodedPath.endsWith("/trip")) {
+                        tripHits++
+                        respond(tokyoTrip, HttpStatusCode.OK, jsonHeaders)
+                    } else {
+                        planHits++
+                        respond(luzernZurich, HttpStatusCode.OK, jsonHeaders)
+                    }
+                }
+            val routing =
+                HttpTransitRouting(
+                    client = HttpClient(engine) { expectSuccess = false },
+                    servers = { listOf("https://motis.test") },
+                )
+            val from = GeoPoint(47.0502, 8.3093)
+            val to = GeoPoint(47.3769, 8.5417)
+
+            assertIs<TransitPlanAnswer.Found>(routing.plan(from, to, TransitTimeChoice(), null))
+            assertIs<TransitTripRunAnswer.Found>(routing.trip("hanzomon-1"))
+            assertEquals(1, planHits)
+            assertEquals(1, tripHits)
+
+            OfflineMode.set(true)
+            try {
+                assertEquals(TransitPlanAnswer.Unreachable, routing.plan(from, to, TransitTimeChoice(), null))
+                assertEquals(TransitTripRunAnswer.Unreachable, routing.trip("hanzomon-1"))
+                assertEquals(1, planHits)
+                assertEquals(1, tripHits)
+            } finally {
+                OfflineMode.set(false)
+            }
+        }
+
+    @Test
+    fun displayEndpointsMatchDoorToDoorSpanIncludingTrailingWalk() {
+        val ch = parseMotisPlan(luzernZurich, "https://api.transitous.org")
+        val first = ch.itineraries[0]
+        val (dep, arr) = first.displayEndpoints()
+        // Initial walk starts 20:05, trailing walk reaches destination at 20:59 (54 min = durationSeconds).
+        assertEquals(first.startTime, dep)
+        assertEquals(first.endTime, arr)
+        assertEquals(first.durationSeconds, (arr - dep).inWholeSeconds)
+    }
 }

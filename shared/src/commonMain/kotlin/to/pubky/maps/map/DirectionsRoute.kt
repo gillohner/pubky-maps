@@ -36,6 +36,7 @@ import to.pubky.maps.routing.NoLocationReason
 import to.pubky.maps.routing.RouteStart
 import to.pubky.maps.routing.RouteStatus
 import to.pubky.maps.routing.RouteStop
+import to.pubky.maps.routing.TransitRunState
 import to.pubky.maps.ui.Space
 
 /**
@@ -349,15 +350,36 @@ internal fun CoroutineScope.retryLocationFor(
 }
 
 /**
- * Whether the route is asked for again because Offline mode was switched off: it [wasOn] and is no
- * longer [on], and the open directions say no server was reached ([status]), which in Offline mode
- * means none was asked. A route found, still asked for, or missing for another reason is left alone.
+ * Failed full-vehicle-run state that can recover once Offline mode is switched off (excludes 404
+ * `NotFound`, where retrying would still find no run).
+ */
+internal fun failedTransitRunForOfflineRetry(status: RouteStatus?): TransitRunState.Failed? =
+    ((status as? RouteStatus.TransitFound)?.tripRun as? TransitRunState.Failed)?.takeUnless { it.notFound }
+
+/**
+ * Whether the route (or an open full transit run) is asked for again because Offline mode was
+ * switched off: it [wasOn] and is no longer [on], and the open directions say no server was
+ * reached ([status]), which in Offline mode means none was asked. A route found, still asked for,
+ * or missing for another reason is left alone.
  */
 internal fun asksAgainAfterOfflineMode(
     wasOn: Boolean,
     on: Boolean,
     status: RouteStatus?,
-): Boolean = wasOn && !on && status == RouteStatus.Unreachable
+): Boolean = wasOn && !on && (status == RouteStatus.Unreachable || failedTransitRunForOfflineRetry(status) != null)
+
+/** Retries either the failed full transit run or the whole route after Offline mode is switched off. */
+internal fun retryAfterOfflineMode(
+    directions: DirectionsController,
+    status: RouteStatus?,
+) {
+    val failedRun = failedTransitRunForOfflineRetry(status)
+    if (failedRun != null) {
+        directions.openTransitLegRun(failedRun.leg)
+    } else if (status == RouteStatus.Unreachable) {
+        directions.retry()
+    }
+}
 
 /** The directions [StartDirections] opens: to the place [uri] at [to] (its OpenStreetMap element [osm]), or back from it when [reversed]. */
 internal data class DirectionsToOpen(

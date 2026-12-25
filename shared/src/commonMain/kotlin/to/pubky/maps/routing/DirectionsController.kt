@@ -1278,7 +1278,11 @@ class DirectionsController(
     /** Updates Depart at / Arrive by time for Transit and re-plans if Transit is open. */
     fun setTransitTime(choice: TransitTimeChoice) {
         val current = state.value ?: return
-        if (current.transitTime == choice) return
+        if (current.transitTime == choice &&
+            (current.mode != TravelMode.Transit || current.status is RouteStatus.TransitFound || current.status == RouteStatus.Finding)
+        ) {
+            return
+        }
         val updated = current.copy(transitTime = choice)
         if (updated.mode == TravelMode.Transit && updated.origin != null) {
             ask(updated)
@@ -1309,8 +1313,8 @@ class DirectionsController(
             current.copy(
                 status =
                     found.copy(
-                        loadingEarlier = if (earlier) true else found.loadingEarlier,
-                        loadingLater = if (!earlier) true else found.loadingLater,
+                        loadingEarlier = earlier,
+                        loadingLater = !earlier,
                         pagingError = false,
                     ),
             )
@@ -1334,8 +1338,8 @@ class DirectionsController(
                                     nowFound.copy(
                                         plan = merged,
                                         selectedIndex = keptIndex,
-                                        loadingEarlier = if (earlier) false else nowFound.loadingEarlier,
-                                        loadingLater = if (!earlier) false else nowFound.loadingLater,
+                                        loadingEarlier = false,
+                                        loadingLater = false,
                                         pagingError = false,
                                     ),
                             )
@@ -1352,8 +1356,8 @@ class DirectionsController(
                                             } else {
                                                 nowFound.plan.copy(nextCursor = null)
                                             },
-                                        loadingEarlier = if (earlier) false else nowFound.loadingEarlier,
-                                        loadingLater = if (!earlier) false else nowFound.loadingLater,
+                                        loadingEarlier = false,
+                                        loadingLater = false,
                                     ),
                             )
                     }
@@ -1363,8 +1367,8 @@ class DirectionsController(
                             now.copy(
                                 status =
                                     nowFound.copy(
-                                        loadingEarlier = if (earlier) false else nowFound.loadingEarlier,
-                                        loadingLater = if (!earlier) false else nowFound.loadingLater,
+                                        loadingEarlier = false,
+                                        loadingLater = false,
                                         pagingError = true,
                                     ),
                             )

@@ -26,6 +26,7 @@ import to.pubky.maps.map.MapScreen
 import to.pubky.maps.routing.Directions
 import to.pubky.maps.routing.DirectionsUi
 import to.pubky.maps.routing.GuidanceUi
+import to.pubky.maps.routing.NoRouteReason
 import to.pubky.maps.routing.RouteStatus
 import to.pubky.maps.routing.TransitItinerary
 import to.pubky.maps.routing.TransitLeg
@@ -530,4 +531,45 @@ class TransitScreenshotTest {
     @Test
     fun followMissedPhoneDark() =
         capture("transit-follow-missed", Device.Phone, dark = true) { Following(followUi(TransitStepKind.Disrupted)) }
+
+    private fun noticeUi(
+        status: RouteStatus = RouteStatus.NoRoute(NoRouteReason.NoTransitTrips),
+        offlineMode: Boolean = false,
+    ): DirectionsUi =
+        DirectionsUi(
+            directions =
+                Directions(
+                    RouteFixtures.place.uri,
+                    RouteFixtures.kunsthaus,
+                    TravelMode.Transit,
+                    RouteFixtures.hb,
+                    status,
+                ),
+            onMode = {},
+            onStep = {},
+            onClose = {},
+            onSwap = {},
+            onRetry = {},
+            onOpenSettings = {},
+            onOpenMapData = {},
+            onReportMapError = {},
+            offlineMode = offlineMode,
+            transitNow = now,
+        )
+
+    @Test
+    fun noticeNoTripsPhoneLight() = capture("transit-notice", Device.Phone, dark = false) { RouteScreen(noticeUi(), SheetStop.Lowest) }
+
+    @Test
+    fun noticeNoTripsPhoneDark() = capture("transit-notice", Device.Phone, dark = true) { RouteScreen(noticeUi(), SheetStop.Lowest) }
+
+    @Test
+    fun noticeNoTripsLargeFontPhoneLight() =
+        capture("transit-notice", Device.Phone, dark = false, largeFont = true) { RouteScreen(noticeUi(), SheetStop.Lowest) }
+
+    @Test
+    fun noticeNoTripsTabletLight() = capture("transit-notice", Device.Tablet, dark = false) { RouteScreen(noticeUi()) }
+
+    @Test
+    fun noticeNoTripsTabletDark() = capture("transit-notice", Device.Tablet, dark = true) { RouteScreen(noticeUi()) }
 }

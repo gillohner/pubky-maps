@@ -7,6 +7,7 @@ import to.pubky.maps.offline.regions.regionHttpClient
 import to.pubky.maps.osm.osmHttpClient
 import to.pubky.maps.place.departuresHttpClient
 import to.pubky.maps.routing.routingHttpClient
+import to.pubky.maps.routing.transitHttpClient
 import to.pubky.maps.search.searchHttpClient
 import kotlin.test.Test
 import kotlin.test.assertNotNull
@@ -22,6 +23,7 @@ class OfflineModeClientsTest {
         for (client in listOf(
             searchHttpClient("t"),
             routingHttpClient("t"),
+            transitHttpClient("t"),
             overpassHttpClient("t"),
             osmHttpClient("t"),
             departuresHttpClient("t"),

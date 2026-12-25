@@ -267,20 +267,48 @@ internal fun TransitTimeHeader(
     now: Instant,
     modifier: Modifier = Modifier,
 ) {
+    TransitTimeControlRow(
+        found = found,
+        ui = ui,
+        now = now,
+        modifier = modifier.padding(start = Space.lg, end = Space.xs, bottom = Space.xs),
+    )
+}
+
+/**
+ * Depart at / Arrive by selector row kept above a transit notice (`No transit trips found`,
+ * `Transit needs a connection`, or `Can't reach routing`) so the user can pick another time or
+ * reset to Now without leaving Transit mode.
+ */
+@Composable
+internal fun TransitNoticeTimeHeader(
+    ui: DirectionsUi,
+    now: Instant,
+    modifier: Modifier = Modifier,
+) {
+    TransitTimeControlRow(found = null, ui = ui, now = now, modifier = modifier)
+}
+
+@Composable
+private fun TransitTimeControlRow(
+    found: RouteStatus.TransitFound?,
+    ui: DirectionsUi,
+    now: Instant,
+    modifier: Modifier = Modifier,
+) {
     var showTimeDialog by remember { mutableStateOf(false) }
     val zone =
         resolveTransitZone(
-            found.selectedTrip?.timeZoneId ?: found.plan.itineraries
-                .firstOrNull()
-                ?.timeZoneId,
+            found?.selectedTrip?.timeZoneId
+                ?: found
+                    ?.plan
+                    ?.itineraries
+                    ?.firstOrNull()
+                    ?.timeZoneId,
         )
-    val count = found.plan.itineraries.size
-    val countText = if (count == 1) "1 trip" else "$count trips"
 
     Row(
-        modifier
-            .fillMaxWidth()
-            .padding(start = Space.lg, end = Space.xs, bottom = Space.xs),
+        modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         TransitTimePill(
@@ -288,12 +316,18 @@ internal fun TransitTimeHeader(
             onClick = { showTimeDialog = true },
         )
         Spacer(Modifier.width(Space.md))
-        Text(
-            countText,
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.weight(1f),
-        )
+        if (found != null) {
+            val count = found.plan.itineraries.size
+            val countText = if (count == 1) "1 trip" else "$count trips"
+            Text(
+                countText,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.weight(1f),
+            )
+        } else {
+            Spacer(Modifier.weight(1f))
+        }
         TransitMoreMenu(ui)
     }
     if (showTimeDialog) {
@@ -503,12 +537,11 @@ private fun TransitTripCardContent(
     val zone = resolveTransitZone(itinerary.timeZoneId)
     val firstTransit = itinerary.firstTransitLeg
     val lastTransit = itinerary.transitLegs.lastOrNull()
-    val depPlanned = firstTransit?.from?.plannedTime ?: itinerary.startTime
-    val arrPlanned = lastTransit?.to?.plannedTime ?: itinerary.endTime
+    val (depInstant, arrInstant) = itinerary.displayEndpoints()
     val depDelay = firstTransit?.from?.computedDelayMinutes?.takeIf { it > 0 }
     val arrDelay = lastTransit?.to?.computedDelayMinutes?.takeIf { it > 0 }
-    val depText = formatTransitClock(itinerary.startTime.let { if (firstTransit == null) it else depPlanned }, zone, now)
-    val arrText = formatTransitClock(itinerary.endTime.let { if (lastTransit == null) it else arrPlanned }, zone, now)
+    val depText = formatTransitClock(depInstant, zone, now)
+    val arrText = formatTransitClock(arrInstant, zone, now)
     val errorColor = MaterialTheme.colorScheme.error
     val summaryText = "${durationText(itinerary.durationSeconds.toDouble())} · ${transitChangesText(itinerary.transfers)}"
     val largeFont = LocalDensity.current.fontScale >= 1.3f
@@ -761,9 +794,9 @@ internal fun transitCardDescription(
 ): String {
     val zone = resolveTransitZone(itinerary.timeZoneId)
     val first = itinerary.firstTransitLeg
-    val last = itinerary.transitLegs.lastOrNull()
-    val dep = formatTransitClock(first?.from?.plannedTime ?: itinerary.startTime, zone, now)
-    val arr = formatTransitClock(last?.to?.plannedTime ?: itinerary.endTime, zone, now)
+    val (depInstant, arrInstant) = itinerary.displayEndpoints()
+    val dep = formatTransitClock(depInstant, zone, now)
+    val arr = formatTransitClock(arrInstant, zone, now)
     val depDelay =
         first
             ?.from
@@ -800,12 +833,9 @@ internal fun TransitTripPageHeader(
 ) {
     val itinerary = found.selectedTrip ?: return
     val zone = resolveTransitZone(itinerary.timeZoneId)
-    val firstTransit = itinerary.firstTransitLeg
-    val lastTransit = itinerary.transitLegs.lastOrNull()
-    val depPlanned = firstTransit?.from?.plannedTime ?: itinerary.startTime
-    val arrPlanned = lastTransit?.to?.plannedTime ?: itinerary.endTime
-    val depText = formatTransitClock(if (firstTransit == null) itinerary.startTime else depPlanned, zone, now)
-    val arrText = formatTransitClock(if (lastTransit == null) itinerary.endTime else arrPlanned, zone, now)
+    val (depInstant, arrInstant) = itinerary.displayEndpoints()
+    val depText = formatTransitClock(depInstant, zone, now)
+    val arrText = formatTransitClock(arrInstant, zone, now)
     val occ = occupancyText(itinerary.occupancy)
     val summary =
         listOfNotNull(
