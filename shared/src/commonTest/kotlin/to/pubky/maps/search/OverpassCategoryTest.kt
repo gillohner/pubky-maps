@@ -191,4 +191,192 @@ class OverpassCategoryTest {
             assertEquals(first.value, second.value)
             assertEquals("テスト薬局", first.value.single().name)
         }
+
+    @Test
+    fun queryPlacesProbeFirstGroupsTagsByRingAndMarksEachInnerRing() {
+        val berlin = GeoPoint(52.52, 13.405)
+        val box = GeoBox(13.38, 52.50, 13.43, 52.54)
+        val bars = assertNotNull(searchCategoryOf("bars"))
+        val query = overpassCategoryQuery(bars, box, berlin)
+
+        val probeIdx = query.indexOf("make probe name=count(ways);out;")
+        val bar300Idx = query.indexOf("""nwr["amenity"="bar"][name](around:300,52.52,13.405);out center qt 200;""")
+        val pub300Idx = query.indexOf("""nwr["amenity"="pub"][name](around:300,52.52,13.405);out center qt 200;""")
+        val ring1Idx = query.indexOf("make ring;out;")
+        val bar1000Idx = query.indexOf("""nwr["amenity"="bar"][name](around:1000,52.52,13.405);out center qt 200;""")
+        val pub1000Idx = query.indexOf("""nwr["amenity"="pub"][name](around:1000,52.52,13.405);out center qt 200;""")
+        val ring2Idx = query.indexOf("make ring;out;", ring1Idx + 1)
+        val barBoxIdx = query.indexOf("""nwr["amenity"="bar"][name];out center qt 200;""")
+        val pubBoxIdx = query.indexOf("""nwr["amenity"="pub"][name];out center qt 200;""")
+        val endIdx = query.indexOf("make end;out;")
+
+        assertTrue(probeIdx in 0 until bar300Idx, query)
+        assertTrue(bar300Idx < ring1Idx && pub300Idx in 0 until ring1Idx, query)
+        assertTrue(ring1Idx < bar1000Idx && pub1000Idx in (ring1Idx + 1) until ring2Idx, query)
+        assertTrue(ring2Idx < barBoxIdx && pubBoxIdx in (ring2Idx + 1) until endIdx, query)
+    }
+
+    @Test
+    fun keepsCompletedInnerRingsWhenCutOffBeforeEndAndDiscardsUnfinishedTail() {
+        val paris = GeoPoint(48.8566, 2.3522)
+        val restaurant = assertNotNull(searchCategoryOf("restaurant"))
+        val cutBody =
+            listOf(
+                "probe\t\t\t\t120\t\t\t\t\t\t\t\t",
+                "node\t901\t48.8570\t2.3524\tBistro Ring 1\t\t\t\t\t\t\t\trestaurant",
+                "ring\t\t\t\t\t\t\t\t\t\t\t\t",
+                "node\t902\t48.8620\t2.3530\tBrasserie Ring 2\t\t\t\t\t\t\t\trestaurant",
+                "ring\t\t\t\t\t\t\t\t\t\t\t\t",
+                // Ring 3 started emitting and was cut off mid-line before "end".
+                "node\t903\t48.8800\t2.3600\tFar Unfinished\t\t\t\t\t\t\t\trestaurant",
+                "node\t904\t48.88",
+            ).joinToString("\n")
+
+        val parsed = assertNotNull(parseOverpassCategory(cutBody, restaurant, paris))
+        assertTrue(parsed.mapped)
+        assertEquals(listOf("Bistro Ring 1", "Brasserie Ring 2"), parsed.places.map { it.name })
+
+        // Cut off during the first ring (before any "ring" marker) must be rejected so fallback can try another server.
+        val cutInFirstRing =
+            listOf(
+                "probe\t\t\t\t120\t\t\t\t\t\t\t\t",
+                "node\t901\t48.8570\t2.3524\tBistro Ring 1\t\t\t\t\t\t\t\trestaurant",
+            ).joinToString("\n")
+        assertNull(parseOverpassCategory(cutInFirstRing, restaurant, paris))
+
+        // Cut off after empty inner rings (no places yet) must also fall back rather than return an empty answer.
+        val cutWithEmptyInnerRings =
+            listOf(
+                "probe\t\t\t\t120\t\t\t\t\t\t\t\t",
+                "ring\t\t\t\t\t\t\t\t\t\t\t\t",
+                "ring\t\t\t\t\t\t\t\t\t\t\t\t",
+                "node\t903\t48.8800\t2.3600\tFar Unfinished\t\t\t\t\t\t\t\trestaurant",
+            ).joinToString("\n")
+        assertNull(parseOverpassCategory(cutWithEmptyInnerRings, restaurant, paris))
+
+        // Multi-tag category deduplicates within a ring and across rings, and discards an unfinished outer ring.
+        val bars = assertNotNull(searchCategoryOf("bars"))
+        val multiTagCut =
+            listOf(
+                "probe\t\t\t\t120\t\t\t\t\t\t\t\t",
+                "node\t10\t48.8567\t2.3523\tBar One\t\t\t\t\t\t\t\tbar",
+                "node\t10\t48.8567\t2.3523\tBar One\t\t\t\t\t\t\t\tpub",
+                "node\t11\t48.8569\t2.3525\tPub One\t\t\t\t\t\t\t\tpub",
+                "ring\t\t\t\t\t\t\t\t\t\t\t\t",
+                // Ring 2 repeated node/11 and cut off after bar before pub and "ring".
+                "node\t11\t48.8569\t2.3525\tPub One\t\t\t\t\t\t\t\tbar",
+                "node\t12\t48.8620\t2.3530\tUnfinished Ring 2 Bar\t\t\t\t\t\t\t\tbar",
+            ).joinToString("\n")
+        val barsParsed = assertNotNull(parseOverpassCategory(multiTagCut, bars, paris))
+        assertEquals(listOf("Bar One", "Pub One"), barsParsed.places.map { it.name })
+    }
+
+    @Test
+    fun cutOffPartialAnswerIsReturnedWithoutCachingAndCutFirstRingFallsBack() =
+        runTest {
+            val cutPartialBody =
+                listOf(
+                    "probe\t\t\t\t80\t\t\t\t\t\t\t\t",
+                    "node\t555\t35.6765\t139.6505\tテスト薬局\t\t\t\t\t\t\t\tpharmacy",
+                    "ring\t\t\t\t\t\t\t\t\t\t\t\t",
+                    "node\t556\t35.6800\t139.6550\tUnfinished Ring 2\t\t\t\t\t\t\t\tpharmacy",
+                ).joinToString("\n")
+            val fullBody =
+                listOf(
+                    "probe\t\t\t\t80\t\t\t\t\t\t\t\t",
+                    "node\t555\t35.6765\t139.6505\tテスト薬局\t\t\t\t\t\t\t\tpharmacy",
+                    "ring\t\t\t\t\t\t\t\t\t\t\t\t",
+                    "ring\t\t\t\t\t\t\t\t\t\t\t\t",
+                    "node\t557\t35.6900\t139.6600\t駅薬局\t\t\t\t\t\t\t\tpharmacy",
+                    "end\t\t\t\t\t\t\t\t\t\t\t\t",
+                ).joinToString("\n")
+            var hits = 0
+            val engine =
+                MockEngine {
+                    hits++
+                    respond(
+                        content = if (hits == 1) cutPartialBody else fullBody,
+                        status = HttpStatusCode.OK,
+                        headers = headersOf(HttpHeaders.ContentType, "text/csv; charset=utf-8"),
+                    )
+                }
+            val now = Instant.fromEpochSeconds(1_700_000_000)
+            val clock =
+                object : Clock {
+                    override fun now(): Instant = now
+                }
+            val search = OverpassCategorySearch(HttpClient(engine), ServerFallback(clock), { defaultServers }, clock)
+            val tokyo = SearchArea(GeoPoint(35.6762, 139.6503), zoom = 14.0, halfDiagonalMeters = 1_500.0)
+            val pharmacy = assertNotNull(searchCategoryOf("pharmacy"))
+
+            val partial = assertIs<SourceAnswer.Answered<List<to.pubky.maps.offline.OfflinePlace>>>(search.search(pharmacy, tokyo))
+            assertEquals(listOf("テスト薬局"), partial.value.map { it.name })
+            assertEquals(1, hits)
+
+            // Partial answer was not cached, so the next search queries Overpass again and caches the complete answer.
+            val full = assertIs<SourceAnswer.Answered<List<to.pubky.maps.offline.OfflinePlace>>>(search.search(pharmacy, tokyo))
+            assertEquals(listOf("テスト薬局", "駅薬局"), full.value.map { it.name })
+            assertEquals(2, hits)
+
+            val cached = assertIs<SourceAnswer.Answered<List<to.pubky.maps.offline.OfflinePlace>>>(search.search(pharmacy, tokyo))
+            assertEquals(full.value, cached.value)
+            assertEquals(2, hits)
+
+            // Cut off before any completed ring falls back to the next server.
+            var fallbackHits = 0
+            val cutFirstRing =
+                listOf(
+                    "probe\t\t\t\t80\t\t\t\t\t\t\t\t",
+                    "node\t555\t35.6765\t139.6505\tテスト薬局\t\t\t\t\t\t\t\tpharmacy",
+                ).joinToString("\n")
+            val fallbackEngine =
+                MockEngine {
+                    fallbackHits++
+                    respond(
+                        content = if (fallbackHits == 1) cutFirstRing else fullBody,
+                        status = HttpStatusCode.OK,
+                        headers = headersOf(HttpHeaders.ContentType, "text/csv; charset=utf-8"),
+                    )
+                }
+            val fallbackSearch =
+                OverpassCategorySearch(HttpClient(fallbackEngine), ServerFallback(clock), { defaultServers }, clock)
+            val recovered =
+                assertIs<SourceAnswer.Answered<List<to.pubky.maps.offline.OfflinePlace>>>(
+                    fallbackSearch.search(pharmacy, tokyo),
+                )
+            assertEquals(listOf("テスト薬局", "駅薬局"), recovered.value.map { it.name })
+            assertEquals(2, fallbackHits)
+
+            // Unmapped server (complete=true, mapped=false) followed by partial server (complete=false) must not cache.
+            val unmappedBody = "probe\t\t\t\t0\t\t\t\t\t\t\t\t\nend\t\t\t\t\t\t\t\t\t\t\t\t"
+            var unmappedPartialHits = 0
+            val unmappedThenPartialEngine =
+                MockEngine {
+                    unmappedPartialHits++
+                    respond(
+                        content =
+                            when (unmappedPartialHits) {
+                                1 -> unmappedBody
+                                2 -> cutPartialBody
+                                else -> fullBody
+                            },
+                        status = HttpStatusCode.OK,
+                        headers = headersOf(HttpHeaders.ContentType, "text/csv; charset=utf-8"),
+                    )
+                }
+            val unmappedThenPartialSearch =
+                OverpassCategorySearch(HttpClient(unmappedThenPartialEngine), ServerFallback(clock), { defaultServers }, clock)
+            val partialAfterUnmapped =
+                assertIs<SourceAnswer.Answered<List<to.pubky.maps.offline.OfflinePlace>>>(
+                    unmappedThenPartialSearch.search(pharmacy, tokyo),
+                )
+            assertEquals(listOf("テスト薬局"), partialAfterUnmapped.value.map { it.name })
+            assertEquals(2, unmappedPartialHits)
+            val refetchedAfterUnmappedPartial =
+                assertIs<SourceAnswer.Answered<List<to.pubky.maps.offline.OfflinePlace>>>(
+                    unmappedThenPartialSearch.search(pharmacy, tokyo),
+                )
+            assertEquals(listOf("テスト薬局", "駅薬局"), refetchedAfterUnmappedPartial.value.map { it.name })
+            assertEquals(3, unmappedPartialHits)
+        }
 }

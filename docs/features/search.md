@@ -190,7 +190,9 @@ Photon, and the base map's tiles, and marks every place of that kind in view bey
 
 - Places of that kind in view come first, then the nearest nearby places (`85%` distance + `15%`
   Pubky collections); Overpass queries from the map's centre outward (300 m, 1 km, then the box)
-  and keeps the nearest 200 places; name-only matches follow, while far matches (beyond the local
+  and keeps the nearest 200 places (when a busy server stops early after finishing an inner ring,
+  the finished rings are kept for that search without caching the partial answer); name-only matches
+  follow, while far matches (beyond the local
   radius) appear only under **Everywhere** (except a Photon settlement such as a city or town whose
   whole name equals the typed word, which stays in the list).
 - Kinds that are often unnamed on OpenStreetMap (`atm`, `toilets`, `drinking_water`, `bench`,
