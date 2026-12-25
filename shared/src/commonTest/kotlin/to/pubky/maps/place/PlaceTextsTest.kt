@@ -1,5 +1,6 @@
 package to.pubky.maps.place
 
+import kotlinx.coroutines.test.runTest
 import kotlinx.datetime.LocalDate
 import kotlinx.datetime.LocalDateTime
 import kotlinx.datetime.LocalTime
@@ -8,6 +9,7 @@ import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.links.LinkProvider
 import to.pubky.maps.links.OsmId
 import to.pubky.maps.links.OsmType
+import to.pubky.maps.search.registerTestSearchAssets
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -436,15 +438,20 @@ class PlaceTextsTest {
     }
 
     @Test
-    fun anEventsTimesAreInItsOwnZone() {
-        val tokyo = GeoPoint(35.68, 139.76)
-        val zurichPoint = GeoPoint(47.37, 8.54)
-        val event = CardEvent(0, zone = "Asia/Tokyo")
-        assertEquals(TimeZone.of("Asia/Tokyo"), event.zoneOf(zurichPoint, TimeZone.UTC), "the card's zone first")
-        assertEquals(TimeZone.of("Europe/Zurich"), CardEvent(0).zoneOf(zurichPoint, TimeZone.UTC), "else the place's clock")
-        assertEquals(TimeZone.UTC, CardEvent(0).zoneOf(tokyo, TimeZone.UTC), "else the phone's")
-        assertEquals(TimeZone.UTC, CardEvent(0).zoneOf(null, TimeZone.UTC), "with no point, the phone's")
-    }
+    fun anEventsTimesAreInItsOwnZone() =
+        runTest {
+            registerTestSearchAssets()
+            PlaceTimeZones.ensureLoaded()
+            val tokyo = GeoPoint(35.68, 139.76)
+            val zurichPoint = GeoPoint(47.37, 8.54)
+            val ocean = GeoPoint(30.0, -40.0)
+            val event = CardEvent(0, zone = "Asia/Tokyo")
+            assertEquals(TimeZone.of("Asia/Tokyo"), event.zoneOf(zurichPoint, TimeZone.UTC), "the card's zone first")
+            assertEquals(TimeZone.of("Europe/Zurich"), CardEvent(0).zoneOf(zurichPoint, TimeZone.UTC), "else the place's clock")
+            assertEquals(TimeZone.of("Asia/Tokyo"), CardEvent(0).zoneOf(tokyo, TimeZone.UTC), "else the place's clock worldwide")
+            assertEquals(TimeZone.UTC, CardEvent(0).zoneOf(ocean, TimeZone.UTC), "else the phone's over open ocean")
+            assertEquals(TimeZone.UTC, CardEvent(0).zoneOf(null, TimeZone.UTC), "with no point, the phone's")
+        }
 
     @Test
     fun anEventsVenueStandsWhereAnAddressGoes() {

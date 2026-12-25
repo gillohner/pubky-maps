@@ -12,6 +12,7 @@ import org.maplibre.compose.map.MapState
 import to.pubky.maps.config.AttributionLink
 import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.place.PlaceClock
+import to.pubky.maps.place.PlaceTimeZones
 import to.pubky.maps.routing.Directions
 import to.pubky.maps.routing.DirectionsController
 import to.pubky.maps.routing.RouteStart
@@ -222,7 +223,8 @@ internal fun rememberStartSearch(
     val now =
         if (rowsTellTime(state.listed)) {
             val instant by remember { minuteClock() }.collectAsStateWithLifecycle(Clock.System.now())
-            PlaceClock(instant, TimeZone.currentSystemDefault())
+            val tzVersion by PlaceTimeZones.version.collectAsStateWithLifecycle()
+            PlaceClock(instant, TimeZone.currentSystemDefault(), tzVersion)
         } else {
             null
         }

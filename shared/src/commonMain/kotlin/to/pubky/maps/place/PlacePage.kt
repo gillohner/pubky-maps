@@ -231,6 +231,8 @@ data class PlacePageContext(
     val distance: String?,
     /** The app whose link opened the place, null when it was not a link. */
     val provider: LinkProvider? = null,
+    /** Increments once bundled time zone boundaries finish loading so event lines re-evaluate. */
+    val zonesVersion: Int = 0,
 )
 
 /**
