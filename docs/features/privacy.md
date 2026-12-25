@@ -58,6 +58,7 @@ For every file, see [Architecture](../architecture.md#data-on-the-phone).
 | Overpass | Which areas you keep; the kind of place you search for and the part of the map around it; online with the Wheelchair access or Vegan layer on (from zoom 16), or Trail conditions or Foraging forest leaf types on (from zoom 14), the map's view (widened to a 1/64° grid) |
 | Offline regions (and the servers its list names) | That you opened Offline maps, at most once a day, and which regions you download and update |
 | Valhalla | The start and end of each route |
+| Departures | The point of each public transport stop opened (Opendata.ch only inside the Swiss box; Transitous / MOTIS worldwide), never your position; off in Offline mode |
 | OpenStreetMap API | The notes you send (public, anonymous) |
 | Panoramax | The point of each place opened; with the layer on, the tiles the map shows |
 | BTC Map (Bitcoin layer on) | That the layer is on, when the map shows it online and the list on the phone is a day old (again after a failed try); nothing about where you are or look (the whole list comes to the phone) |

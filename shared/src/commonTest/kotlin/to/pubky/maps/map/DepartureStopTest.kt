@@ -74,7 +74,7 @@ class DepartureStopTest {
     }
 
     @Test
-    fun otherPlacesAndStopsOutsideTheTimetablesCountryAskNothing() {
+    fun otherPlacesAskNothingWhileStopsOutsideSwitzerlandAlsoAsk() {
         val cafe = tappedPlace(12345691, mapOf("name" to "Schober", "class" to "cafe", "subclass" to "cafe"), bahnhofplatz)!!
         assertNull(PlacePageState(cafe).departureStop)
         val munich =
@@ -83,7 +83,14 @@ class DepartureStopTest {
                 mapOf("name" to "Marienplatz", "class" to "railway", "subclass" to "station"),
                 GeoPoint(48.1372, 11.5755),
             )!!
-        assertNull(PlacePageState(munich).departureStop)
+        assertEquals(TransitStop("Marienplatz", GeoPoint(48.1372, 11.5755)), PlacePageState(munich).departureStop)
+        val tokyoSubway =
+            tappedPlace(
+                21497616471L,
+                mapOf("name" to "東京", "class" to "railway", "subclass" to "subway"),
+                GeoPoint(35.6812546, 139.766706),
+            )!!
+        assertEquals(TransitStop("東京", GeoPoint(35.6812546, 139.766706)), PlacePageState(tokyoSubway).departureStop)
     }
 
     @Test

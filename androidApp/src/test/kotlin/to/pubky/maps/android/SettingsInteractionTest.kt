@@ -41,8 +41,10 @@ import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import to.pubky.maps.config.AppSettings
 import to.pubky.maps.config.DataKind
+import to.pubky.maps.config.DeparturesApi
 import to.pubky.maps.config.ServerCheck
 import to.pubky.maps.config.ServerChecker
+import to.pubky.maps.config.ServerDefaults
 import to.pubky.maps.config.Service
 import to.pubky.maps.config.StorageChoice
 import to.pubky.maps.settings.AddServerScreen
@@ -561,5 +563,42 @@ class SettingsInteractionTest {
         for (title in listOf("Home and work", "Check-ins", "Recorded tracks", "Location history")) {
             compose.onNodeWithText(title).assertDoesNotExist()
         }
+    }
+
+    @Test
+    @Config(qualifiers = "$PHONE-notnight-mdpi")
+    fun departuresServerListShowsApiTypesAndAddScreenLetsUserPickType() {
+        var adding by mutableStateOf(false)
+        show { onUpdate ->
+            if (adding) {
+                AddServerScreen(Service.Departures, settings, onUpdate, onDone = { adding = false })
+            } else {
+                ServerListScreen(Service.Departures, settings, onUpdate, onAddServer = { adding = true }, onBack = {})
+            }
+        }
+        compose.onNodeWithText("Transport API (Switzerland)").assertExists()
+        compose.onNodeWithText("Transitous / MOTIS (worldwide)").assertExists()
+        capture("server-list-departures-phone-light")
+
+        compose.onNodeWithText("Add server").performClick()
+        compose.onNodeWithText("Server type").assertExists()
+        capture("add-server-departures-phone-light", textCursor = true)
+
+        compose.onNode(hasText("Transport API (Switzerland)") and isSelectable()).performClick()
+        compose.onNode(hasSetTextAction() and hasText("https://")).performTextReplacement("https://transport.example.ch")
+        compose.onNodeWithText("Add").performClick()
+
+        val added = settings.servers[Service.Departures].last()
+        assertEquals("https://transport.example.ch", added.url)
+        assertEquals(DeparturesApi.TransportApi, added.departuresApi)
+        assertEquals(listOf(ServerDefaults.opendataChTimetable), added.attribution)
+    }
+
+    @Test
+    @Config(qualifiers = "$PHONE-night-mdpi")
+    fun departuresAddServerPhoneDark() {
+        show { onUpdate -> AddServerScreen(Service.Departures, settings, onUpdate, onDone = {}) }
+        compose.onNodeWithText("Server type").assertExists()
+        capture("add-server-departures-phone-dark", textCursor = true)
     }
 }

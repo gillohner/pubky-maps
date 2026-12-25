@@ -160,7 +160,6 @@ import to.pubky.maps.place.VeganPlace
 import to.pubky.maps.place.WheelchairPlace
 import to.pubky.maps.place.foragingCellOf
 import to.pubky.maps.place.foragingFindCellOf
-import to.pubky.maps.place.inTransportApiArea
 import to.pubky.maps.place.isTransitStop
 import to.pubky.maps.place.summarizeForests
 import to.pubky.maps.place.summary
@@ -2142,13 +2141,13 @@ internal val PlacePageState.streetPhotoPoint: GeoPoint? get() = placePoint.takeU
 
 /**
  * The public transport stop whose departures the page shows: a place the card, the map or search names
- * a stop ([isTransitStop]), with its own point in the timetable's area. Not for a point of the user's
- * own, which is asked of no server.
+ * a stop ([isTransitStop]), with its own point. Not for a point of the user's own, which is asked
+ * of no server.
  */
 internal val PlacePageState.departureStop: TransitStop?
     get() {
         if (place.source == PlaceSource.Coordinates) return null
-        val point = placePoint?.takeIf(::inTransportApiArea) ?: return null
+        val point = placePoint ?: return null
         if (!isTransitStop(card?.category, card?.typePath.orEmpty(), place.category)) return null
         return TransitStop(card?.name ?: place.name, point)
     }

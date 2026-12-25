@@ -15,7 +15,7 @@ on Pubky. It opens from search, from the map, and from links of other apps.
 - [Report a map problem](map-notes.md) to OpenStreetMap's mappers (for OpenStreetMap places,
   links and dropped pins; Overture Maps places offer **Not here?** instead).
 - See [street-level photos](street-level-photos.md) of it.
-- At a public transport stop in and around Switzerland, see its next [departures](departures.md).
+- At a public transport stop, see its next [departures](departures.md).
 
 ## Layout
 

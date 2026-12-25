@@ -314,4 +314,32 @@ class SettingsCodecTest {
         assertTrue(decodedDefault.isDefaultServerList(Service.Terrain))
         assertEquals(AppSettings(), decodedDefault)
     }
+
+    @Test
+    fun departuresServersKeepTheirApiTypeAndUpgradeLegacySettingsSafely() {
+        val custom =
+            (
+                AppSettings().withServerAdded(
+                    Service.Departures,
+                    "https://motis.example.org",
+                    "Custom MOTIS",
+                    DeparturesApi.Motis,
+                ) as AppSettings.AddServerResult.Added
+            ).settings
+                .withServerMovedTo(Service.Departures, "https://api.transitous.org", 0)
+        val roundTripped = codec.decode(codec.encode(custom))
+        assertEquals(custom, roundTripped)
+        assertEquals(
+            listOf(DeparturesApi.Motis, DeparturesApi.TransportApi, DeparturesApi.Motis),
+            roundTripped.servers[Service.Departures].map { it.departuresApi },
+        )
+
+        val legacyJson =
+            """{"schemaVersion": $SETTINGS_SCHEMA_VERSION, "servers": {"departures": [{"name": "Transport", "url": "https://transport.opendata.ch"}, {"name": "Custom", "url": "https://custom.example.org"}]}}"""
+        val upgraded = codec.decode(legacyJson)
+        assertEquals(
+            listOf(DeparturesApi.TransportApi, DeparturesApi.TransportApi),
+            upgraded.servers[Service.Departures].map { it.departuresApi },
+        )
+    }
 }

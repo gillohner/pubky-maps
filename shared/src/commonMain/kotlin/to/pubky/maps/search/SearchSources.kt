@@ -274,6 +274,19 @@ internal fun mergePinakesAnswers(
     return rows
 }
 
+/** Result of trying a single server through [ServerFallback.attempt]. */
+sealed interface ServerAttempt<out T> {
+    data class Answered<T>(
+        val value: T,
+    ) : ServerAttempt<T>
+
+    /** Skipped because the server is cooling down after a 429 response. */
+    data object Skipped : ServerAttempt<Nothing>
+
+    /** The request failed (network error, timeout, HTTP error, or unreadable answer). */
+    data object Failed : ServerAttempt<Nothing>
+}
+
 /**
  * Tries a list of servers in order. Remembers which servers asked to be left alone (HTTP 429) and
  * until when; shared by the searches of one source.
@@ -289,18 +302,34 @@ class ServerFallback(
         fetch: suspend (server: String) -> T,
     ): SourceAnswer<T> {
         for (server in servers) {
-            if (isCooling(server)) continue
-            try {
-                return SourceAnswer.Answered(fetch(server), server)
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: SearchHttpException) {
-                if (e.status == HttpStatusCode.TooManyRequests.value) coolDown(server, e.retryAfter ?: DEFAULT_COOL_DOWN)
-            } catch (e: Exception) {
-                // No connection, timeout, unreadable answer: the next server.
+            when (val result = attempt(server) { fetch(server) }) {
+                is ServerAttempt.Answered -> {
+                    return SourceAnswer.Answered(result.value, server)
+                }
+
+                ServerAttempt.Skipped, ServerAttempt.Failed -> {}
             }
         }
         return SourceAnswer.Unreachable
+    }
+
+    /** Tries [server] once unless it is cooling down after a 429 response. */
+    suspend fun <T> attempt(
+        server: String,
+        fetch: suspend () -> T,
+    ): ServerAttempt<T> {
+        if (isCooling(server)) return ServerAttempt.Skipped
+        return try {
+            ServerAttempt.Answered(fetch())
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: SearchHttpException) {
+            if (e.status == HttpStatusCode.TooManyRequests.value) coolDown(server, e.retryAfter ?: DEFAULT_COOL_DOWN)
+            ServerAttempt.Failed
+        } catch (e: Exception) {
+            // No connection, timeout, unreadable answer: the next server.
+            ServerAttempt.Failed
+        }
     }
 
     private suspend fun isCooling(server: String): Boolean =

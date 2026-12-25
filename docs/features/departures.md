@@ -1,77 +1,101 @@
 # Departures
 
-The page of a public transport stop in and around Switzerland starts with its next departures, as
-Google Maps lists them on a stop's page.
+The page of a public transport stop (tram, bus, train, metro, light rail, monorail, ferry) starts
+with its next departures, as Google Maps lists them on a stop's page.
 
 ## What you can do
 
-- Open a tram or bus stop, a station or a ferry terminal (from the map, search or a link) and see
-  when the next trams, buses, trains or boats leave, and where to.
+- Open a stop (from the map, search or a link) anywhere in the world and see when the next trams,
+  buses, subways, trains or boats leave, and where to.
 
 ## Which pages show departures
 
 - A place counts as a stop by its Pinakes card's OpenStreetMap category or schema.org type, else by
-  the kind the map or search named it. Airports do not count.
-- The place must be in the box around Switzerland and Liechtenstein. The box takes in border towns
-  such as Konstanz or Annecy, where only stops of lines the Swiss timetable holds have departures.
-- The app asks the timetable for the stops near the place's own point and takes the nearest one
-  within 300 m named as the place (the timetable puts the town first: "Zürich, Central" is the map's
-  "Central"), else the nearest within 50 m, else none. A place the timetable has no stop for has no
-  section.
+  the kind the map or search named it (including `railway=subway`, `railway=light_rail` and
+  `railway=monorail`). Airports do not count.
+- Inside the box around Switzerland and Liechtenstein (`45.81°..47.81° N`, `5.95°..10.50° E`, which
+  takes in border towns such as Konstanz, Lörrach and Annecy), the app asks Opendata.ch's Transport
+  API first and falls back to Transitous (MOTIS 2) when Opendata.ch fails or has no stop there.
+- Elsewhere in the world, the app skips Transport API servers without a request and asks Transitous
+  (or any custom MOTIS 2 server on the list). A place where the timetable has no stops or no
+  departures has no section.
+- Candidate matching within 300 m prefers exact name matches (handling town prefixes such as
+  `"Zürich, Central"`, semicolon bilingual names such as `"BTS สยาม;BTS Siam"`, non-Latin + Latin
+  pairs such as `"東京 Tōkyō"`, and standard station abbreviations), then boundary name matches,
+  then stops within 50 m; MOTIS platforms sharing a `parentId` merge into one candidate, and a stop
+  whose departures list is empty is skipped for the next candidate.
 - When the page calls the stop by another name, the timetable's name shows under the section's
   title ("From Zürich, Bahnhofplatz/HB").
 - A point of your own (typed coordinates, a dropped pin) asks nothing.
 
 ## What the section shows
 
-- Up to six departures. Each has its line ("S2", "IR 36", "Tram 3", "Bus 31"), where it goes, its
-  time by the timetable with the minutes it is late in red ("12:03 +3"), its platform, and in how
-  many minutes it leaves ("Now" in the clock minute it leaves; none for an hour or more ahead).
-- The times are Swiss time, as on the stop's signs, also on a phone set to another time zone.
-- Each departure is one TalkBack stop that says all of it.
+- Up to six departures. Each has its line badge (capped in width so long line labels never crowd
+  the destination), where it goes, its timetable time with delay in red (`"12:03 +3"`), `"Live"` in
+  green when live real-time data is present (`realTime` on MOTIS or non-null `delay` on Opendata.ch),
+  its platform, and in how many minutes it leaves (`"Now"` in the clock minute it leaves; none an
+  hour or more ahead).
+- Times are shown in the stop's own time zone (`tz` returned by the server, falling back to the
+  place's local zone or the phone's zone), regardless of the phone's time zone.
+- Each departure is one TalkBack stop that says line, destination, time, delay, `"live"` when live,
+  platform and minutes until departure.
 - A stop with no departure left in its answer says "No departures soon".
-- Under the list: "Timetable: opentransportdata.swiss", which opens its terms.
+- Under the list: the source attribution for the server that answered (`"Timetable:
+  opentransportdata.swiss"` or `"Timetable: Transitous sources"`, opening `https://transitous.org/sources/`).
 - Until the first answer, a placeholder row per departure holds the list's room.
 
-## Refreshing
+## Refreshing and caching
 
-- The stop's next 12 departures are asked at once, and again every minute while the page stays
-  open on screen. A refresh asks only for the departures of the stop the server matched before,
-  one question instead of two. When that question fails, the next server of the list answers;
-  the stop is matched again when the server no longer knows it, or when another stop opens. Nothing is asked while the app is
-  in the background or Settings is open; a missed minute is asked on return.
-- The minutes count by the clock, as the stop's signs do: at 14:05 the 14:07 tram leaves in
-  2 min. The page's clock moves on as each minute begins, so a departure that has left drops off
-  and "Now" moves to the next one with the phone's clock.
+- The stop's next 12 departures are asked at once, and again every 60 s while the page stays open on
+  screen. Previously fetched answers are cached in memory per stop and server list for 60 s across
+  closing and reopening the page.
+- A refresh asks only for the departures of the stop matched before (`/v1/stationboard` or
+  `/api/v1/stoptimes`), one request instead of two. When a kept stop is no longer known (e.g. HTTP
+  404 from MOTIS or null station from Opendata.ch), the stop is matched again at once.
+- Nothing is asked while the app is in the background, Settings is open, or Offline mode is on; a
+  missed refresh is asked on return.
 
 ## When the timetable is not reachable
 
-- When every server of the Departures list fails, the section is left out, or keeps the
-  departures already shown with "Not updated: can't reach the timetable". The map's notice leaves
+- When every applicable server of the Departures list fails, the section is left out, or keeps the
+  departures already shown with `"Not updated: can't reach the timetable"`. The map's notice leaves
   departures out: a missing timetable is said only on the stop's page.
-- A later answer with no stop for the place keeps the departures shown with "Not updated", as the
+- When all configured servers are skipped solely because none covers the area (for example, after
+  removing Transitous outside Switzerland), the page shows no departures and no outage.
+- A later answer with no stop for the place keeps the departures shown with `"Not updated"`, as the
   timetable was reached.
 
 ## Servers and requests
 
-Departures come from the Departures server list (Settings → Server lists → Directions): Opendata.ch's
-[Transport API](https://transport.opendata.ch), which serves the Swiss national timetable and its
-real-time data from [opentransportdata.swiss](https://opentransportdata.swiss). A failing server
-hands over to the next one, also between the stop question and the departures question.
+Departures come from the Departures server list (Settings → Server lists → Directions), where each
+server declares its protocol (`Transport API (Switzerland)` or `Transitous / MOTIS (worldwide)`):
 
-The server learns the point of each stop opened, never your position.
+1. Opendata.ch's [Transport API](https://transport.opendata.ch) (`https://transport.opendata.ch`),
+   serving Switzerland and border towns with data from
+   [opentransportdata.swiss](https://opentransportdata.swiss).
+2. [Transitous](https://transitous.org) (`https://api.transitous.org`), a keyless MOTIS 2
+   instance covering stops worldwide, sent with `User-Agent: PubkyMaps/<version>
+   (+https://github.com/gillohner/pubky-maps)`.
+
+Users can remove, reorder or replace either server, and choose the server type when adding a new
+Departures server. Requests are suppressed when Offline mode is on. The server learns only the point
+and name match of the transit stop opened, never your position.
 
 ## Code
 
 Paths are under `shared/src/commonMain/kotlin/to/pubky/maps/`.
 
-- `place/Departures.kt`: the Transport API reader, stop matching, line names and the controller
-  that refreshes every minute.
-- `place/DeparturesSection.kt`: the section on the place page.
-- `map/MapRoute.kt`: which pages ask (`PlacePageState.departureStop`).
-- `config/ServerDefaults.kt`: the Departures list's default.
+- `place/Departures.kt`: `departuresHttpClient`, `HttpDepartures`, Transport API and MOTIS 2 parsers,
+  stop matching, platform merging and `DeparturesController` with 60 s caching.
+- `place/DeparturesSection.kt`: the section on the place page (`Live` indicator, local zone clock,
+  capped badge width, source link).
+- `config/ServerConfig.kt`, `config/ServerDefaults.kt`, `config/SettingsCodec.kt`: `DeparturesApi`
+  per server entry.
+- `settings/AddServerScreen.kt`, `settings/ServerListScreen.kt`: server type picker and row label.
+- `map/MapRoute.kt`: `PlacePageState.departureStop`.
 
-The reader is tested against recorded answers (`shared/src/commonTest/fixtures/transport/`).
+The readers and international matching are tested against recorded answers
+(`shared/src/commonTest/fixtures/transport/`).
 
 ## Decisions
 
