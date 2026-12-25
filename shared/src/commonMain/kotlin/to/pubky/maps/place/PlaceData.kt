@@ -21,6 +21,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.search.PINAKES_RESOLVES_OSM
+import to.pubky.maps.search.PINAKES_RESOLVES_WEB
 import to.pubky.maps.search.PinakesLimits
 import to.pubky.maps.search.SearchHttpException
 import to.pubky.maps.search.ServerFallback
@@ -55,6 +56,12 @@ interface PlaceData {
      * what it read, so a later [card] finds the link.
      */
     suspend fun resolve(uri: String): SourceAnswer<PlaceCardInfo?>
+
+    /**
+     * The preview card Pinakes makes of a place's own website [uri] (`GET /v1/resources/by-uri`,
+     * falling back to `POST /v1/resolve` on servers supporting [PINAKES_RESOLVES_WEB]).
+     */
+    suspend fun resolveWebsite(uri: String): SourceAnswer<PlaceCardInfo?> = SourceAnswer.Answered(null, server = "")
 
     /**
      * The places someone referenced on Pubky in [bbox] (west, south, east, north), one page from
@@ -204,10 +211,31 @@ class HttpPlaceData(
             }
         }
 
-    override suspend fun resolve(uri: String): SourceAnswer<PlaceCardInfo?> =
+    override suspend fun resolve(uri: String): SourceAnswer<PlaceCardInfo?> = resolveKind(uri, PINAKES_RESOLVES_OSM)
+
+    override suspend fun resolveWebsite(uri: String): SourceAnswer<PlaceCardInfo?> =
+        when (val known = card(listOf(uri))) {
+            SourceAnswer.Unreachable -> {
+                SourceAnswer.Unreachable
+            }
+
+            is SourceAnswer.Answered -> {
+                val existing = known.value
+                if (existing != null && (existing.name != null || existing.description != null || existing.image != null)) {
+                    known
+                } else {
+                    resolveKind(uri, PINAKES_RESOLVES_WEB)
+                }
+            }
+        }
+
+    private suspend fun resolveKind(
+        uri: String,
+        kind: String,
+    ): SourceAnswer<PlaceCardInfo?> =
         // A server without a reader for them refuses the link (400) as it would a broken one, which
         // would end the read there: it is not asked, and the next one that reads them is.
-        previews.first(pinakesServers().filter { mayResolve(pinakesResolves(it), PINAKES_RESOLVES_OSM) }) { server ->
+        previews.first(pinakesServers().filter { mayResolve(pinakesResolves(it), kind) }) { server ->
             val body = JsonObject(mapOf("uri" to JsonPrimitive(uri)))
             val response =
                 client.post(url(server, "v1", "resolve")) {

@@ -120,7 +120,9 @@ With Android's animations removed the sheet stands at each stop on the frame aft
 4. At a public transport stop, its next [departures](departures.md).
 5. The photo strip: the Pinakes card's photo first (and its credit), followed by public Nexus
    photos for the place when present (when only the card's photo is present it sits in the wide
-   16:9 card frame; multiple photos sit in a horizontal strip).
+   16:9 card frame; multiple photos sit in a horizontal strip). When the place has neither a card
+   photo nor Pubky photos, a non-generic photo from the place's own website preview fills the photo
+   strip, credited to the site.
 6. **About** introduction and **Travel guide**, with their credits:
    - Where the place has an explicit Wikipedia or Wikidata link (from the Pinakes card's "Also on",
      its card's OpenStreetMap `wikipedia` or `wikidata` tag, or kept OpenStreetMap details),
@@ -151,7 +153,14 @@ With Android's animations removed the sheet stands at each stop on the frame aft
      while it is.
 7. OpenStreetMap details: opening hours with open or closed now, phone, website, wheelchair access,
    cuisine, vegan options, and trail difficulty (`sac_scale`), trail visibility and surface when the
-   place is a trail. They come from the card's facts when Pinakes serves them, or, when the
+   place is a trail. When the website row comes into view online (from OpenStreetMap `website`/
+   `contact:website` or from Overture, unless the page's own card is already that website), Pinakes
+   reads it on demand (`GET /v1/resources/by-uri`, else `POST /v1/resolve` on servers listing
+   `web`) and shows a preview card under the row with its site name, up to two lines of text, and
+   a small picture (omitted when it has neither text nor a usable picture, and ignoring generic
+   logos, favicons, tracking pixels and extreme banner shapes); nothing is fetched from the site's
+   HTML directly before a tap, and previews are cached in `place-cache.db` for offline reopening.
+   They come from the card's facts when Pinakes serves them, or, when the
    card brings none, from those a downloaded region or a custom area
    [keeps on the phone](offline.md#place-details-without-a-connection), together with any missing
    wheelchair access, vegan options or trail conditions that a newer answer of the
@@ -290,7 +299,7 @@ by `scripts/place/record-fixtures.py`).
 
 Paths are under `shared/src/commonMain/kotlin/to/pubky/maps/`.
 
-- `place/PlacePageController.kt`, `place/PlacePage.kt`, `place/PlaceSheet.kt`: loading and layout.
+- `place/PlacePageController.kt`, `place/PlacePage.kt`, `place/PlaceSheet.kt`, `place/WebsitePreview.kt`: loading, website preview resolution/filtering and layout.
 - `place/FollowedPlaces.kt`: bounded direct homeserver fallback for followed users' public Tags and Posts.
 - `place/Wikipedia.kt`: Wikipedia introductions and Wikivoyage travel guides in the phone's language (else English).
 - `place/MangroveReviews.kt`: read-only open reviews from Mangrove (`mangrove.reviews`).

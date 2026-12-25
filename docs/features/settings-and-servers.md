@@ -127,8 +127,9 @@ that names none, a limit that is no whole number above 0, or a server whose info
 gets the app's own.
 
 It also says which kinds of link it reads on demand (`resolves`). A place page asks a server to
-read a place's OpenStreetMap element only when that server lists `osm`; one that lists other kinds
-only is skipped for these reads, and the next server of the list is asked. A server whose info has no
+read a place's OpenStreetMap element only when that server lists `osm`, and a place's own website
+for its preview card only when that server lists `web`; one that lists other kinds only is skipped
+for those reads, and the next server of the list is asked. A server whose info has no
 `resolves` (an older Pinakes), or whose info is not read yet, is asked; one whose `resolves` is
 empty reads none and is skipped. When no server of the list
 reads them, the page asks nothing and shows no card.

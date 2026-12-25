@@ -39,8 +39,11 @@ data class PinakesInfo(
     val resolves: Set<String>? = null,
 )
 
-/** The kind of link in a Pinakes' `resolves` for an OpenStreetMap element, the only kind the app asks Pinakes to read. */
+/** The kind of link in a Pinakes' `resolves` for an OpenStreetMap element. */
 const val PINAKES_RESOLVES_OSM = "osm"
+
+/** The kind of link in a Pinakes' `resolves` for a web page preview. */
+const val PINAKES_RESOLVES_WEB = "web"
 
 /**
  * Whether a Pinakes that said it reads the kinds [resolves] (null when its info has no `resolves`

@@ -981,6 +981,7 @@ fun MapRoute(
                 typedPosts = writes.typedPosts,
                 typedPostsGrant = writes.typedPostsGrant,
                 opening = linkedPlace.opening,
+                offlineMode = regions.offlineMode,
             ) {
                 sheetMoved = true
             }
@@ -1629,6 +1630,7 @@ private fun rememberPlacePage(
     typedPosts: Boolean,
     typedPostsGrant: TypedPostsGrant,
     opening: Boolean,
+    offlineMode: Boolean,
     onSheetMoved: () -> Unit,
 ): PlacePageSlot? {
     val currentPlaceUri by rememberUpdatedState(shown?.place?.uri)
@@ -1778,6 +1780,8 @@ private fun rememberPlacePage(
             onOpenStreetPhoto = { photo -> onOpenStreetView(StreetViewStart.AtPhoto(photo, streetPhotos?.point)) },
             departures = departures?.takeIf { it.stop == page.departureStop },
             typed = typedUi,
+            onWebsitePreviewVisible = places.pages::loadWebsitePreview,
+            offlineMode = offlineMode,
         )
     val activeDraft = composer.activeDraft()
     return placePageSlot(
