@@ -82,6 +82,19 @@ class SqlPlaceCacheTest {
                     lang = "de",
                     title = "Zürich",
                 )
+            val reviews =
+                listOf(
+                    MangroveReview(
+                        signature = "JHn1RdZrcsQe",
+                        subject = "geo:47.369829,8.5207027?q=Famiglia%20Tremonte&u=30",
+                        author = "mokeol",
+                        rating = 80,
+                        opinion = "Gute Sandwiches",
+                        writtenAtMillis = 1_797_968_920_000L,
+                        license = "CC-BY-4.0",
+                        images = listOf(MangroveReviewImage("https://files.mangrove.reviews/photo.jpg", "Sandwich")),
+                    ),
+                )
             cache.write(
                 PlaceSnapshot(
                     uri = FakePlaceData.SCHOBER,
@@ -90,6 +103,8 @@ class SqlPlaceCacheTest {
                     wikipediaAt = 9_000,
                     wikivoyage = voyage,
                     wikivoyageAt = 8_000,
+                    mangroveReviews = reviews,
+                    mangroveAt = 7_500,
                 ),
             )
             val read = assertNotNull(cache.read(FakePlaceData.SCHOBER))
@@ -97,5 +112,7 @@ class SqlPlaceCacheTest {
             assertEquals(9_000, read.wikipediaAt)
             assertEquals(voyage, read.wikivoyage)
             assertEquals(8_000, read.wikivoyageAt)
+            assertEquals(reviews, read.mangroveReviews)
+            assertEquals(7_500, read.mangroveAt)
         }
 }

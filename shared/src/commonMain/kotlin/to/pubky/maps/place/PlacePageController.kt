@@ -76,6 +76,10 @@ data class PlacePageState(
     val wikivoyage: WikipediaSummary? = null,
     /** When [wikivoyage] was fetched (epoch ms), when it came from the cache; null when fetched now or absent. */
     val wikivoyageAt: Long? = null,
+    /** Open reviews from Mangrove (`mangrove.reviews`), fetched on open or loaded from the place cache; empty when absent. */
+    val mangroveReviews: List<MangroveReview> = emptyList(),
+    /** When [mangroveReviews] were fetched (epoch ms), when they came from the cache; null when fetched now or empty. */
+    val mangroveAt: Long? = null,
     /**
      * Nexus could not be reached, so tags and posts shown here include those read directly from
      * the homeservers of people the signed-in user follows.
@@ -100,6 +104,7 @@ data class PlacePageState(
                 keptDetails?.takeIf { cardOsm == null && osm != null }?.fetchedAt,
                 wikipedia?.let { wikipediaAt },
                 wikivoyage?.let { wikivoyageAt },
+                mangroveReviews.takeIf { it.isNotEmpty() }?.let { mangroveAt },
             ).minOrNull()
 
     /** Nexus answered and nobody tagged or wrote about the place. */
@@ -152,6 +157,7 @@ class PlacePageController(
     private val details: KeptPlaceDetails? = null,
     private val wikipedia: WikipediaSource? = null,
     private val wikivoyage: WikipediaSource? = null,
+    private val mangrove: MangroveSource? = null,
     /** The phone's ISO 639-1 language code, for choosing the Wikipedia and Wikivoyage language. */
     private val language: () -> String = { "en" },
     /**
@@ -331,6 +337,8 @@ class PlacePageController(
                     wikipediaAt = cached.wikipedia?.let { cached.wikipediaAt ?: cached.savedAt },
                     wikivoyage = cached.wikivoyage,
                     wikivoyageAt = cached.wikivoyage?.let { cached.wikivoyageAt ?: cached.savedAt },
+                    mangroveReviews = cached.mangroveReviews,
+                    mangroveAt = cached.mangroveReviews.takeIf { it.isNotEmpty() }?.let { cached.mangroveAt ?: cached.savedAt },
                 )
             }
         }
@@ -396,11 +404,13 @@ class PlacePageController(
         // Details win as a whole; still read kept Wikimedia tags for About / Travel guide if needed.
         val facts = if (checkedKept) keptFacts else keptFacts ?: keptGuideFacts(place, card, lang)
         val wikiJob = launch { loadWikipedia(place, card, facts, lang, clearIfEmpty) }
+        val mangroveJob = launch { loadMangrove(place, card, clearIfEmpty) }
         if (wikivoyageTargets(card, facts, lang).isEmpty()) {
             // No Wikidata or Wikivoyage link yet: Wikipedia's pageprops may bring a Wikidata id.
             wikiJob.join()
         }
         loadWikivoyage(place, card, facts, lang, clearIfEmpty)
+        mangroveJob.join()
     }
 
     private suspend fun keptGuideFacts(
@@ -498,6 +508,27 @@ class PlacePageController(
         incoming: WikipediaSummary?,
         language: String,
     ): Boolean = cached != null && cached.lang == normalizePhoneLanguage(language) && incoming?.partialFallback == true
+
+    /** Open reviews from Mangrove (`mangrove.reviews`), kept silent when empty or unreachable. */
+    private suspend fun loadMangrove(
+        place: PlaceRef,
+        card: PlaceCardInfo?,
+        clearIfEmpty: Boolean,
+    ) {
+        val subject = mangroveSubjectFor(place, card)
+        if (subject == null) {
+            if (clearIfEmpty) update(place) { it.copy(mangroveReviews = emptyList(), mangroveAt = null) }
+            return
+        }
+        val source = mangrove ?: return
+        when (val answer = source.reviews(subject, place.osm)) {
+            is SourceAnswer.Answered -> {
+                update(place) { it.copy(mangroveReviews = answer.value, mangroveAt = null) }
+            }
+
+            SourceAnswer.Unreachable -> {}
+        }
+    }
 
     /** Tags and counts of every link of the place, then its posts and photos, then the people in them. */
     private suspend fun loadSocial(
@@ -638,7 +669,8 @@ class PlacePageController(
         // Nothing new to keep when every part failed and no fresh guide summary came in.
         if (page.failed.containsAll(listOf(PlacePart.Card, PlacePart.Social)) &&
             (page.wikipedia == null || page.wikipediaAt != null) &&
-            (page.wikivoyage == null || page.wikivoyageAt != null)
+            (page.wikivoyage == null || page.wikivoyageAt != null) &&
+            (page.mangroveReviews.isEmpty() || page.mangroveAt != null)
         ) {
             return
         }
@@ -680,6 +712,8 @@ class PlacePageController(
                 wikipediaAt = page.wikipedia?.let { page.wikipediaAt ?: now },
                 wikivoyage = page.wikivoyage,
                 wikivoyageAt = page.wikivoyage?.let { page.wikivoyageAt ?: now },
+                mangroveReviews = page.mangroveReviews,
+                mangroveAt = page.mangroveReviews.takeIf { it.isNotEmpty() }?.let { page.mangroveAt ?: now },
             )
         cache?.let { withContext(io) { runCatching { it.write(snapshot) } } }
     }

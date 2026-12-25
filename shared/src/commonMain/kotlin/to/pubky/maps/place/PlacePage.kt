@@ -645,6 +645,9 @@ fun PlaceSections(
                     )
                 }.orEmpty()
         if (alsoOn.isNotEmpty()) AlsoOnSection(alsoOn, actions)
+        if (page.mangroveReviews.isNotEmpty()) {
+            MangroveReviewsSection(page, context, actions)
+        }
         // From outside Pubky, as "Also on": after the Pubky sections, before the map problem button.
         if (actions.streetPhotos.isNotEmpty()) StreetPhotosSection(actions.streetPhotos, actions.onOpenStreetPhoto, actions.onOpenLink)
         // After the card, as the coordinates: under a loading page it would drop down as the sections come.
@@ -1985,6 +1988,184 @@ private fun AlsoOnSection(
     }
 }
 
+private const val INITIAL_MANGROVE_REVIEWS = 3
+
+/** Read-only open reviews from Mangrove (`mangrove.reviews`) with attribution and link to Mangrove. */
+@Composable
+private fun MangroveReviewsSection(
+    page: PlacePageState,
+    context: PlacePageContext,
+    actions: PlacePageActions,
+) {
+    val reviews = page.mangroveReviews
+    val webSubject =
+        mangroveSubjectFor(page.place, page.card)
+            ?: reviews.firstNotNullOfOrNull { r -> r.subject.takeUnless { it.startsWith("urn:maresi:", ignoreCase = true) } }
+            ?: reviews.first().subject
+    var expanded by remember(page.place.uri) { mutableStateOf(false) }
+    val rated = reviews.mapNotNull { it.rating }
+    val summaryText =
+        if (rated.isNotEmpty()) {
+            val average = rated.average()
+            "${formatMangroveRating(average)} / 5 · ${reviewCountText(reviews.size)}"
+        } else {
+            reviewCountText(reviews.size)
+        }
+    val summaryDescription =
+        if (rated.isNotEmpty()) {
+            "${formatMangroveRating(rated.average())} out of 5, ${reviewCountText(reviews.size)}"
+        } else {
+            reviewCountText(reviews.size)
+        }
+    val shown = if (expanded) reviews else reviews.take(INITIAL_MANGROVE_REVIEWS)
+
+    Column {
+        SectionTitle("Reviews from Mangrove")
+        Row(
+            modifier =
+                Modifier
+                    .padding(horizontal = Space.lg)
+                    .padding(bottom = Space.sm)
+                    .semantics(mergeDescendants = true) { contentDescription = summaryDescription },
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            if (rated.isNotEmpty()) {
+                TextIcon(AppIcons.Star, contentDescription = null, size = 16.sp, tint = MaterialTheme.colorScheme.primary)
+                Spacer(Modifier.width(Space.xs))
+            }
+            Text(
+                summaryText,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        shown.forEach { review ->
+            MangroveReviewCard(review, context, actions)
+        }
+        if (reviews.size > INITIAL_MANGROVE_REVIEWS && !expanded) {
+            TextButton(
+                onClick = { expanded = true },
+                modifier = Modifier.padding(horizontal = Space.lg - SectionActionInset).heightIn(min = TouchTarget),
+            ) {
+                Text("Show all ${reviews.size} reviews")
+            }
+        }
+        OutlinedButton(
+            onClick = { actions.onOpenLink(mangroveSubjectWebUrl(webSubject)) },
+            contentPadding = PaddingValues(horizontal = 16.dp),
+            modifier = Modifier.padding(horizontal = Space.lg, vertical = Space.xs).heightIn(min = TouchTarget),
+        ) {
+            Text("Read on Mangrove")
+        }
+        mangroveCreditEntries(reviews).forEach { (creditLabel, licenceUrl) ->
+            SmallText(
+                creditLabel,
+                Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = TouchTarget)
+                    .clickable(onClickLabel = "Open the licence") { actions.onOpenLink(licenceUrl) }
+                    .padding(horizontal = Space.lg)
+                    .wrapContentHeight(Alignment.CenterVertically),
+            )
+        }
+    }
+}
+
+private fun reviewCountText(count: Int): String = if (count == 1) "1 review" else "$count reviews"
+
+@Composable
+private fun MangroveReviewCard(
+    review: MangroveReview,
+    context: PlacePageContext,
+    actions: PlacePageActions,
+) {
+    Surface(
+        shape = MaterialTheme.shapes.medium,
+        color = MaterialTheme.colorScheme.surfaceContainer,
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .padding(horizontal = Space.lg, vertical = Space.xs),
+    ) {
+        Column(
+            Modifier.padding(Space.md),
+            verticalArrangement = Arrangement.spacedBy(Space.sm),
+        ) {
+            Row(verticalAlignment = Alignment.Top) {
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        review.author ?: "Anonymous",
+                        style = MaterialTheme.typography.titleSmall,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    val then = Instant.fromEpochMilliseconds(review.writtenAtMillis).toLocalDateTime(context.timeZone)
+                    Text(
+                        ageText(context.nowMillis, review.writtenAtMillis, then.date),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                review.rating?.let { rating ->
+                    val ratingText = formatMangroveRating(rating)
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier =
+                            Modifier
+                                .padding(start = Space.sm)
+                                .semantics(mergeDescendants = true) { contentDescription = "Rated $ratingText out of 5" },
+                    ) {
+                        TextIcon(AppIcons.Star, contentDescription = null, size = 16.sp, tint = MaterialTheme.colorScheme.primary)
+                        Spacer(Modifier.width(Space.xs))
+                        Text(ratingText, style = MaterialTheme.typography.titleSmall)
+                    }
+                }
+            }
+            val notice =
+                listOfNotNull(
+                    if (review.generated) "Automated review" else null,
+                    if (review.affiliated) "Affiliated with this place" else null,
+                ).joinToString(" · ")
+            if (notice.isNotEmpty()) {
+                SmallText(notice)
+            }
+            review.opinion?.let { opinion ->
+                Text(opinion, style = MaterialTheme.typography.bodyLarge, maxLines = 8, overflow = TextOverflow.Ellipsis)
+            }
+            if (review.images.isNotEmpty()) {
+                MangroveReviewPhotos(review.images, actions)
+            }
+            if (review.license.uppercase() != "CC-BY-4.0") {
+                SmallText(licenceText(review.license))
+            }
+        }
+    }
+}
+
+@Composable
+private fun MangroveReviewPhotos(
+    images: List<MangroveReviewImage>,
+    actions: PlacePageActions,
+) {
+    val failed = remember(images) { mutableStateListOf<String>() }
+    val shown = images.distinctBy { it.url }.filterNot { it.url in failed }
+    if (shown.isEmpty()) return
+    LazyRow(horizontalArrangement = Arrangement.spacedBy(Space.sm)) {
+        items(shown, key = { it.url }) { image ->
+            RemoteImage(
+                image.url,
+                contentDescription = image.label ?: "Review photo",
+                modifier =
+                    Modifier
+                        .size(96.dp)
+                        .clip(MaterialTheme.shapes.small)
+                        .clickable(onClickLabel = "Open the photo", role = Role.Button) { actions.onOpenLink(image.url) },
+                onFailed = { failed += image.url },
+            )
+        }
+    }
+}
+
 /** Google Maps' "Suggest an edit" at the end of a place: here a note to OpenStreetMap's mappers. */
 @Composable
 private fun ReportProblemButton(onClick: () -> Unit) {
@@ -2041,7 +2222,12 @@ private fun DataCredits(page: PlacePageState) {
             listOfNotNull(page.card?.attribution ?: page.osm?.let { "© OpenStreetMap contributors (ODbL)" })
         }
     val lines =
-        listOfNotNull(page.card?.let { "Place card: Pinakes" }) + mapLines + listOfNotNull(pubkyCredit)
+        listOfNotNull(page.card?.let { "Place card: Pinakes" }) +
+            mapLines +
+            listOfNotNull(
+                pubkyCredit,
+                if (page.mangroveReviews.isNotEmpty()) "Reviews: Mangrove" else null,
+            )
     if (lines.isEmpty()) return
     Column(
         Modifier.padding(start = Space.lg, end = Space.lg, top = Space.xl, bottom = Space.lg),

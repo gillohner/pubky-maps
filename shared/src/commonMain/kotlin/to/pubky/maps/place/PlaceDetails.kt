@@ -168,6 +168,32 @@ data class PlacePhoto(
     val thumbnailUrl: String,
 )
 
+/** An attached photo on a [MangroveReview]. */
+@Serializable
+data class MangroveReviewImage(
+    val url: String,
+    val label: String? = null,
+)
+
+/** One open review from Mangrove (`mangrove.reviews`), kept in the place cache. */
+@Serializable
+data class MangroveReview(
+    val signature: String,
+    /** Subject URI the review was written for (e.g. `geo:47.37,8.52?q=...&u=30`), for web links. */
+    val subject: String,
+    val author: String? = null,
+    /** Rating on Mangrove's 0–100 scale (`rating / 25.0 + 1.0` on a 1–5 star scale), or null when unrated. */
+    val rating: Int? = null,
+    val opinion: String? = null,
+    /** When the review was written, epoch milliseconds. */
+    val writtenAtMillis: Long,
+    /** SPDX licence identifier from the review (`CC-BY-4.0` when omitted). */
+    val license: String = "CC-BY-4.0",
+    val images: List<MangroveReviewImage> = emptyList(),
+    val affiliated: Boolean = false,
+    val generated: Boolean = false,
+)
+
 /** Pubky's social data about the place, from Nexus. */
 @Serializable
 data class PlaceSocial(
@@ -213,6 +239,10 @@ data class PlaceSnapshot(
     val wikivoyage: WikipediaSummary? = null,
     /** When [wikivoyage] was fetched (epoch ms); null when absent or in copies saved before this field ([savedAt]). */
     val wikivoyageAt: Long? = null,
+    /** Open reviews from Mangrove cached for offline reopening; empty when absent. */
+    val mangroveReviews: List<MangroveReview> = emptyList(),
+    /** When [mangroveReviews] were fetched (epoch ms); null when empty or in older copies ([savedAt]). */
+    val mangroveAt: Long? = null,
 ) {
     /**
      * This snapshot as [viewer] may see it: for someone else (another account, or signed out), nothing

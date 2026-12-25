@@ -234,6 +234,7 @@ class PlacePageControllerTest {
         details: KeptPlaceDetails? = null,
         wikipedia: WikipediaSource? = null,
         wikivoyage: WikipediaSource? = null,
+        mangrove: MangroveSource? = null,
         language: String = "en",
         io: CoroutineDispatcher = StandardTestDispatcher(testScheduler),
         followed: FollowedPlaceSource? = null,
@@ -249,6 +250,7 @@ class PlacePageControllerTest {
         details = details,
         wikipedia = wikipedia,
         wikivoyage = wikivoyage,
+        mangrove = mangrove,
         language = { language },
         followed = followed,
     )
@@ -2409,5 +2411,212 @@ class PlacePageControllerTest {
             assertEquals("+41 44 100 00 02", page2.osm?.phone)
             assertTrue(data.askedCards.isEmpty())
             assertTrue(data.askedLinks.isEmpty())
+        }
+
+    @Test
+    fun mangroveReviewsLoadCacheReopenOfflineAndClearWhenGone() =
+        runTest {
+            val cache = MemoryPlaceCache()
+            val tremonte =
+                PlaceRef(
+                    uri = "https://www.openstreetmap.org/node/1924110438",
+                    name = "Famiglia Tremonte",
+                    point = GeoPoint(47.369829, 8.5207027),
+                    osm = OsmId(OsmType.Node, 1924110438),
+                    source = PlaceSource.Map,
+                )
+            val parsed = parseMangroveReviews(PlaceFixtures.read("mangrove-reviews-tremonte.json"), tremonte.osm)
+            val mangrove =
+                MangroveSource { subject, osm ->
+                    assertEquals("geo:47.36983,8.5207?q=Famiglia%20Tremonte&u=50", subject)
+                    assertEquals(tremonte.osm, osm)
+                    SourceAnswer.Answered(parsed, "https://api.mangrove.reviews")
+                }
+            val pages = controller(FakePlaceData(), cache, mangrove = mangrove, clock = TestClock(10_000))
+            pages.open(tremonte)
+            advanceUntilIdle()
+
+            val online = pages.state.value!!
+            assertEquals(parsed, online.mangroveReviews)
+            assertNull(online.mangroveAt)
+            assertNull(online.shownAt)
+            assertEquals(parsed, cache.read(tremonte.uri)?.mangroveReviews)
+
+            // Offline reopening keeps cached reviews and exposes their date via shownAt.
+            val offlinePages =
+                controller(
+                    FakePlaceData().apply {
+                        pinakesDown = true
+                        nexusDown = true
+                    },
+                    cache,
+                    mangrove = MangroveSource { _, _ -> SourceAnswer.Unreachable },
+                    clock = TestClock(20_000),
+                )
+            offlinePages.open(tremonte)
+            advanceUntilIdle()
+            val offline = offlinePages.state.value!!
+            assertEquals(parsed, offline.mangroveReviews)
+            assertEquals(10_000L, offline.mangroveAt)
+            assertEquals(10_000L, offline.shownAt)
+
+            // When Mangrove later answers empty, cached reviews clear.
+            val clearedPages =
+                controller(
+                    FakePlaceData(),
+                    cache,
+                    mangrove = MangroveSource { _, _ -> SourceAnswer.Answered(emptyList(), "https://api.mangrove.reviews") },
+                    clock = TestClock(30_000),
+                )
+            clearedPages.open(tremonte)
+            advanceUntilIdle()
+            val cleared = clearedPages.state.value!!
+            assertTrue(cleared.mangroveReviews.isEmpty())
+            val cachedAfterClear = cache.read(tremonte.uri)
+            assertEquals(emptyList(), cachedAfterClear?.mangroveReviews.orEmpty())
+        }
+
+    @Test
+    fun coordinatesPlaceNeverAsksMangrove() =
+        runTest {
+            var asked = 0
+            val pin = droppedPin(47.37, 8.54)
+            val pages =
+                controller(
+                    FakePlaceData(),
+                    mangrove =
+                        MangroveSource { _, _ ->
+                            asked++
+                            SourceAnswer.Answered(emptyList(), "https://api.mangrove.reviews")
+                        },
+                )
+            pages.open(pin)
+            advanceUntilIdle()
+            assertEquals(0, asked)
+            val state = pages.state.value!!
+            assertTrue(state.mangroveReviews.isEmpty())
+        }
+
+    @Test
+    fun privateGeoLinksForagingCellsAndUncardedWebLinksNeverAskMangrove() =
+        runTest {
+            val asked = mutableListOf<String>()
+            val mangrove =
+                MangroveSource { subject, _ ->
+                    asked += subject
+                    SourceAnswer.Answered(emptyList(), "https://api.mangrove.reviews")
+                }
+            val pages = controller(FakePlaceData(), mangrove = mangrove)
+
+            pages.open(ForagingFindCell(4738, 854).toPlaceRef())
+            advanceUntilIdle()
+
+            pages.open(
+                PlaceRef(
+                    uri = "geo:47.3,8.5?q=47.3,8.5(Home)",
+                    name = "Home",
+                    point = GeoPoint(47.3, 8.5),
+                    osm = null,
+                    source = PlaceSource.LinkText,
+                ),
+            )
+            advanceUntilIdle()
+
+            pages.open(
+                PlaceRef(
+                    uri = "https://example.org/private-place",
+                    name = null,
+                    point = null,
+                    osm = null,
+                    source = PlaceSource.Pinakes,
+                ),
+            )
+            advanceUntilIdle()
+            assertTrue(asked.isEmpty())
+
+            val webCard =
+                PlaceCardInfo(
+                    id = "card-web",
+                    uri = "https://example.org/public-cafe",
+                    name = "Public Café",
+                    type = "CafeOrCoffeeShop",
+                    category = "amenity/cafe",
+                    address = null,
+                    lat = null,
+                    lon = null,
+                    description = null,
+                    image = null,
+                    credits = emptyList(),
+                    attribution = null,
+                    alsoOn = emptyList(),
+                    refs = emptyList(),
+                    collections = 0,
+                    facts = emptyMap(),
+                )
+            val cardData =
+                object : PlaceData by FakePlaceData() {
+                    override suspend fun card(uris: List<String>) = SourceAnswer.Answered(webCard, "pinakes")
+                }
+            val cardPages = controller(cardData, mangrove = mangrove)
+            cardPages.open(
+                PlaceRef(
+                    uri = "https://example.org/public-cafe",
+                    name = null,
+                    point = null,
+                    osm = null,
+                    source = PlaceSource.Pinakes,
+                ),
+            )
+            advanceUntilIdle()
+            assertEquals(listOf("https://example.org/public-cafe"), asked)
+        }
+
+    @Test
+    fun overturePlaceAsksMangroveOnlyWhenItHasPubkyUri() =
+        runTest {
+            val askedSubjects = mutableListOf<String>()
+            val parsed = parseMangroveReviews(PlaceFixtures.read("mangrove-reviews-tremonte.json"))
+            val mangrove =
+                MangroveSource { subject, osm ->
+                    askedSubjects += subject
+                    assertNull(osm)
+                    SourceAnswer.Answered(parsed, "https://api.mangrove.reviews")
+                }
+
+            val withoutUri =
+                PlaceRef(
+                    uri = "overture:ov-no-uri",
+                    name = "Institute A",
+                    point = GeoPoint(47.39675, 8.5487),
+                    osm = null,
+                    source = PlaceSource.Overture,
+                    overtureId = "ov-no-uri",
+                    hasPubkyUri = false,
+                )
+            val pagesNoUri = controller(FakePlaceData(), mangrove = mangrove)
+            pagesNoUri.open(withoutUri)
+            advanceUntilIdle()
+            assertTrue(askedSubjects.isEmpty())
+            assertTrue(
+                pagesNoUri.state.value!!
+                    .mangroveReviews
+                    .isEmpty(),
+            )
+
+            val withUri =
+                PlaceRef(
+                    uri = "https://baeckerei-muster.ch",
+                    name = "Bäckerei Muster",
+                    point = GeoPoint(47.37, 8.54),
+                    osm = null,
+                    source = PlaceSource.Overture,
+                    overtureId = "ov-with-uri",
+                    hasPubkyUri = true,
+                )
+            val pagesWithUri = controller(FakePlaceData(), mangrove = mangrove)
+            pagesWithUri.open(withUri)
+            advanceUntilIdle()
+            assertEquals(listOf("geo:47.37,8.54?q=B%C3%A4ckerei%20Muster&u=50"), askedSubjects)
+            assertEquals(parsed, pagesWithUri.state.value!!.mangroveReviews)
         }
 }

@@ -91,7 +91,11 @@ object ServerDefaults {
     const val WIKIPEDIA_DEFAULT_URL = "https://wikipedia.org"
     const val WIKIVOYAGE_DEFAULT_URL = "https://wikivoyage.org"
     const val WIKIDATA_COMPANION_URL = "https://www.wikidata.org"
+    const val MANGROVE_DEFAULT_URL = "https://api.mangrove.reviews"
+    const val MANGROVE_WEB_URL = "https://mangrove.reviews"
+    const val CC_BY_4_URL = "https://creativecommons.org/licenses/by/4.0/"
     const val CC_BY_SA_4_URL = "https://creativecommons.org/licenses/by-sa/4.0/"
+    const val CC_BY_SA_3_URL = "https://creativecommons.org/licenses/by-sa/3.0/"
 
     val lists =
         ServerLists(
@@ -141,6 +145,8 @@ object ServerDefaults {
                 // Wikivoyage travel guides for towns, districts and sights in the phone's language
                 // (else English), fetched when a place page opens. Off in Offline mode except cached guides.
                 Service.Wikivoyage to listOf(ServerEntry("Wikivoyage", WIKIVOYAGE_DEFAULT_URL)),
+                // Open place reviews (CC BY 4.0 / CC BY-SA per review), read-only on place pages.
+                Service.Mangrove to listOf(ServerEntry("Mangrove", MANGROVE_DEFAULT_URL)),
                 Service.Nexus to
                     listOf(ServerEntry("Nexus (development)", "https://8080--main--pubky-staging--gil.coder.riginode.xyz")),
                 // Public Overpass instances that need no key. dresel.systems' default endpoint holds

@@ -74,6 +74,7 @@ Every service has an ordered list of servers:
 - Pinakes
 - Wikipedia
 - Wikivoyage
+- Mangrove reviews
 - Nexus
 - Place details and map layers (Overpass)
 - Valhalla
@@ -148,7 +149,7 @@ do not fit on one line), and on a list page the server has the badge under its a
 | Sign-in with Pubky Passport | Pubky Passport | Only the first address opens, read at each tap; it is a page in the browser, so the app cannot see it fail, and each address keeps its own identities |
 | Opening a map link | Pinakes | In order |
 | Search | Photon, Pinakes | The next server takes over on an error, a timeout or "too many requests" |
-| Place pages, the map's Pubky places | Pinakes, Nexus, Wikipedia, Wikivoyage | Pinakes and Nexus in order; Wikipedia fetches place introductions and Wikivoyage travel guides for towns, districts, sights and airports in the phone's language (else English) on page open, off in Offline mode |
+| Place pages, the map's Pubky places | Pinakes, Nexus, Wikipedia, Wikivoyage, Mangrove reviews | Pinakes and Nexus in order; Wikipedia fetches place introductions, Wikivoyage travel guides for towns, districts, sights and airports, and Mangrove read-only open reviews on page open, all off in Offline mode |
 | Foraging local rules | Photon | When a foraging cell is tapped online, `/reverse` is asked once per session for that 0.1° cell centre's country and state/canton |
 | Offline areas' place details | Place details and map layers (Overpass) | The same way |
 | The Layers panel's [Wheelchair access](map.md#wheelchair-access) and [Vegan](map.md#vegan) | Place details and map layers (Overpass) | Online, the same way for each cell in view; a server with no map of the cell hands over too; none answering is said in the panel with Try again, and kept regions and areas draw as fallback and in Offline mode without asking |
@@ -166,7 +167,7 @@ The update feeds are a server list too (`ServerDefaults.updateFeeds`), but they 
 build and not part of your settings (see [Updates](updates.md)).
 
 The Experimental Nexus list (for [typed posts](typed-posts.md#servers)) is on Settings →
-Experimental, not under Server lists, and not counted in Server lists' "5 of 23 lists use Synonym
+Experimental, not under Server lists, and not counted in Server lists' "5 of 24 lists use Synonym
 servers". It is asked only while typed posts are on.
 
 The defaults live in `shared/src/commonMain/kotlin/to/pubky/maps/config/ServerDefaults.kt`. The

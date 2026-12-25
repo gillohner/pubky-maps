@@ -21,7 +21,7 @@ import sys
 import time
 import zlib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from urllib.parse import parse_qs, urlparse
+from urllib.parse import parse_qs, unquote, urlparse
 
 port = int(sys.argv[1])
 fixtures = sys.argv[2]
@@ -96,12 +96,20 @@ class Handler(BaseHTTPRequestHandler):
         extra = {"uri": uri, "referenced": query.get("referenced", [None])[0]}
         if "place_position" in query:
             extra["place_position"] = query["place_position"][0]
-        for key in ("x", "y", "id", "ids", "bbox"):
+        for key in ("x", "y", "id", "ids", "bbox", "sub"):
             if key in query:
                 extra[key] = query[key][0]
         self.log_request_line(extra)
         path = url.path
-        if path == "/api/search":
+        if path == "/reviews":
+            sub = unquote(query.get("sub", [""])[0])
+            self.answer(
+                200,
+                load("mangrove-reviews-tremonte.json")
+                if "Famiglia Tremonte" in sub
+                else {"reviews": [], "issuers": None, "maresi_subjects": None},
+            )
+        elif path == "/api/search":
             self.answer(200, STREET_PHOTOS)
         elif path.startswith(("/panoramax/thumb/", "/panoramax/sd/")):
             self.send_response(200)

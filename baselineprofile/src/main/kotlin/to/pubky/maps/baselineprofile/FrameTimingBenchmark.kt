@@ -385,6 +385,7 @@ class FrameTimingBenchmark {
                     "nexus" to "$PLACE_PORT",
                     "valhalla" to "$PLACE_PORT",
                     "panoramax" to "$PLACE_PORT",
+                    "mangrove" to "$PLACE_PORT",
                     "departures" to "$PLACE_PORT",
                     // Nothing listens there: the region list cannot be fetched, at once and every time.
                     "regions" to "$CLOSED_PORT/regions.json",
