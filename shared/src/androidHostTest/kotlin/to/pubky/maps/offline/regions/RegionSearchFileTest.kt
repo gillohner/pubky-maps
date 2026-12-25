@@ -11,6 +11,7 @@ import to.pubky.maps.offline.wordsOf
 import to.pubky.maps.place.GeoBox
 import to.pubky.maps.place.Vegan
 import to.pubky.maps.place.Wheelchair
+import to.pubky.maps.search.OsmTag
 import to.pubky.maps.search.SearchArea
 import java.io.File
 import java.nio.file.Files
@@ -597,5 +598,13 @@ class RegionSearchFileTest {
         search("cafe seldwyla")
         val asked = reader.queries - before
         assertTrue(asked in 1..60, "a search ran $asked statements")
+    }
+
+    @Test
+    fun placesByTagsFindsCategoryInViewRegardlessOfLanguage() {
+        val restaurants = file.placesByTags(listOf(OsmTag("amenity", "restaurant")), seldwyla)
+        assertTrue(restaurants.any { it.name == "Gasthaus Krone" }, restaurants.toString())
+        val cafes = file.placesByTags(listOf(OsmTag("amenity", "cafe")), seldwyla)
+        assertEquals(listOf(node(10), node(19)), cafes.map { it.osm })
     }
 }

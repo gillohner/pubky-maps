@@ -7,12 +7,14 @@ data class OsmTag(
 )
 
 /**
- * A kind of place typed in place of a name ("cafe", "restaurants", "bakery"): the OSM tags of the
- * places it stands for, and the [kind] of their icon.
+ * A kind of place typed in place of a name ("cafe", "restaurants", "bakery", "apotheke", "薬局"):
+ * the OSM tags of the places it stands for, the [kind] of their icon, and whether the category
+ * includes points that commonly have no `name` tag in OpenStreetMap (ATMs, toilets, parking).
  */
 data class SearchCategory(
     val tags: List<OsmTag>,
     val kind: PlaceKind,
+    val allowsUnnamed: Boolean = false,
 )
 
 /** One tile of the search page's grid: the word it shows, which is also the text its tap searches. */
@@ -32,17 +34,37 @@ val SEARCH_GRID: List<SearchGridKind> =
     listOf("Restaurants", "Cafés", "Bars", "Supermarkets", "Bakeries", "Hotels", "Pharmacies", "Petrol stations").map(::SearchGridKind)
 
 /**
- * The category [text] names as a whole, or null: its words, accents and case ignored, are the label
- * the app gives the tag ([categoryOf]: "Café", "Petrol station", "Bookshop"), the tag's value
- * ("fast_food" as "fast food"), the plural of either ("cafes", "bakeries"), or one of a few other
- * English words for it ("coffee shop", "gas station"). Text with more than the category ("cafe
- * odeon", "bakery wollishofen") names no category: it is a search for a place.
+ * The category [text] names as a whole in any of [languages] (default English), or null.
  *
- * Only the kinds of place people look for around them and the base map's tiles hold with a name
- * ([CATEGORY_TAGS]); kinds mostly without a name (toilets, parking, ATMs) are left out, as their
- * points open no place page.
+ * Checks the app's English category list ([CATEGORY_TAGS], [EXTRA_CATEGORY_TAGS], [OTHER_WORDS])
+ * and OpenStreetMap iD preset translations ([CategoryPresets]) in [languages] order (phone language,
+ * country in view's official languages, English). Text with more than the category ("cafe odeon",
+ * "Tokyo Tower", "10 Downing Street") names no category: it is a search for a place.
  */
-fun searchCategoryOf(text: String): SearchCategory? = CATEGORIES_BY_WORDS[normalizeForMatch(text)]
+fun searchCategoryOf(
+    text: String,
+    languages: List<String> = listOf("en"),
+): SearchCategory? {
+    val norm = normalizeForMatch(text)
+    if (norm.length < 2) return null
+    for (lang in languages) {
+        val base = lang.substringBefore('-').lowercase()
+        if (base == "en") {
+            CATEGORIES_BY_WORDS[norm]?.let { return it }
+        }
+        CategoryPresets.lookup(norm, listOf(lang))?.let { tags ->
+            return searchCategoryForTags(tags)
+        }
+    }
+    return null
+}
+
+/** Category for [text] in [phoneLanguage], English, or the official languages of the country at [area]. */
+fun searchCategoryOf(
+    text: String,
+    area: SearchArea,
+    phoneLanguage: String,
+): SearchCategory? = searchCategoryOf(text, CountryLanguages.languagesFor(area.centre, phoneLanguage))
 
 /**
  * The tags a typed category can stand for. Each is its own category, except where one word names
@@ -117,6 +139,33 @@ internal val CATEGORY_TAGS: List<OsmTag> =
         "leisure" to "playground",
     ).map { (key, value) -> OsmTag(key, value) }
 
+/** Additional utility POI tags that are commonly unnamed in OpenStreetMap. */
+internal val EXTRA_CATEGORY_TAGS: List<OsmTag> =
+    listOf(
+        "amenity" to "atm",
+        "amenity" to "toilets",
+        "amenity" to "parking",
+        "amenity" to "drinking_water",
+        "amenity" to "charging_station",
+        "amenity" to "bicycle_parking",
+        "amenity" to "shelter",
+        "amenity" to "bench",
+        "amenity" to "post_box",
+        "amenity" to "recycling",
+        "tourism" to "picnic_site",
+        "tourism" to "information",
+        "tourism" to "viewpoint",
+    ).map { (key, value) -> OsmTag(key, value) }
+
+private val UNNAMED_TOLERANT_TAGS: Set<OsmTag> = EXTRA_CATEGORY_TAGS.toSet()
+
+internal fun searchCategoryForTags(tags: List<OsmTag>): SearchCategory =
+    SearchCategory(
+        tags = tags,
+        kind = placeKindOf(tags.first().key, tags.first().value, photonType = null),
+        allowsUnnamed = tags.any { it in UNNAMED_TOLERANT_TAGS },
+    )
+
 /** Other words people type for a category, with the tags they mean. */
 private val OTHER_WORDS: Map<String, List<OsmTag>> =
     mapOf(
@@ -133,6 +182,11 @@ private val OTHER_WORDS: Map<String, List<OsmTag>> =
         "bike shop" to listOf(OsmTag("shop", "bicycle")),
         // A chemist sells medicine in British English, toiletries elsewhere (shop=chemist, "Drugstore").
         "chemist" to listOf(OsmTag("amenity", "pharmacy"), OsmTag("shop", "chemist")),
+        "toilet" to listOf(OsmTag("amenity", "toilets")),
+        "restroom" to listOf(OsmTag("amenity", "toilets")),
+        "bathroom" to listOf(OsmTag("amenity", "toilets")),
+        "wc" to listOf(OsmTag("amenity", "toilets")),
+        "cash machine" to listOf(OsmTag("amenity", "atm")),
     )
 
 /**
@@ -150,9 +204,18 @@ internal fun withPlural(words: String): Set<String> {
     return setOf(words, plural)
 }
 
+/** English singular + plural forms for iD preset names that may already be plural (e.g. "Toilets"). */
+internal fun withSingularAndPlural(words: String): Set<String> {
+    val base = withPlural(words)
+    if (words.length > 3 && words.endsWith("s") && !words.endsWith("ss") && !words.endsWith("us") && !words.endsWith("is")) {
+        return base + words.dropLast(1)
+    }
+    return base
+}
+
 private val CATEGORIES_BY_WORDS: Map<String, SearchCategory> =
     buildMap {
-        for (tag in CATEGORY_TAGS) {
+        for (tag in CATEGORY_TAGS + EXTRA_CATEGORY_TAGS) {
             val label = categoryOf(tag.key, tag.value, photonType = null) ?: continue
             val words = withPlural(normalizeForMatch(label)) + withPlural(normalizeForMatch(tag.value))
             for (word in words) {
@@ -162,7 +225,7 @@ private val CATEGORIES_BY_WORDS: Map<String, SearchCategory> =
         }
         // The other words name their tags whatever the labels say ("bar" also finds pubs).
         for ((words, tags) in OTHER_WORDS) withPlural(normalizeForMatch(words)).forEach { put(it, tags) }
-    }.mapValues { (_, tags) -> SearchCategory(tags, placeKindOf(tags.first().key, tags.first().value, photonType = null)) }
+    }.mapValues { (_, tags) -> searchCategoryForTags(tags) }
 
 /**
  * The category a search shows on the map: that of the text the results answer, while they are on the
@@ -178,8 +241,14 @@ val SearchState.categoryOnMap: SearchCategory?
                 SearchMode.Editing -> resultsAreCurrent
                 SearchMode.Idle -> false
             }
-        if (!shown || filters.pinakesOnly || (photon == SourceState.Idle && pinakes == SourceState.Idle)) return null
-        return searchCategoryOf(resultsQuery)
+        if (!shown || filters.pinakesOnly || (photon == SourceState.Idle && pinakes == SourceState.Idle && overpass == SourceState.Idle)) {
+            return null
+        }
+        return if (resultsCategoryQuery.isNotEmpty() && resultsCategoryQuery.trim() == resultsQuery.trim()) {
+            resultsCategory
+        } else {
+            searchCategoryOf(resultsQuery)
+        }
     }
 
 /** Whether [selected] is a place picked on the map that is no row of [results] (a category's mark). */

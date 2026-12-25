@@ -117,6 +117,7 @@ object SearchRanking {
     const val NEAR_WEIGHT = 0.25
     const val ORDER_WEIGHT = 0.20
     const val SOCIAL_WEIGHT = 0.15
+    const val CATEGORY_NEAR_WEIGHT = 0.85
     const val COLLECTIONS_FOR_FULL_SOCIAL = 5
 
     /** At most this many rows are shown. */
@@ -124,6 +125,21 @@ object SearchRanking {
 
     /** Rows kept for places outside the view when there are that many, however many are inside. */
     const val MIN_ELSEWHERE = 5
+
+    /** Name-only matches outside view beyond this radius are hidden unless [SearchScope.Everywhere]. */
+    const val NEARBY_CATEGORY_METERS = 3_000.0
+
+    /** Category matches outside view beyond this radius are hidden unless [SearchScope.Everywhere]. */
+    const val MAX_CATEGORY_RADIUS_METERS = 15_000.0
+
+    /** Fallback regional radius when nothing lies within [MAX_CATEGORY_RADIUS_METERS] (keeps same-region, drops cross-continent). */
+    const val MAX_LOCAL_REGION_METERS = 200_000.0
+
+    /** Ranked results together with whether far matches were omitted under a local scope. */
+    internal data class RankedResults(
+        val results: List<SearchResult>,
+        val farLeftOut: Boolean = false,
+    )
 
     fun rank(
         query: String,
@@ -133,8 +149,35 @@ object SearchRanking {
         offline: List<OfflinePlace> = emptyList(),
         scope: SearchScope = SearchScope.AreaFirst,
         filters: SearchFilters = SearchFilters(),
-    ): List<SearchResult> {
+        category: SearchCategory? = null,
+        overpass: List<OfflinePlace> = emptyList(),
+    ): List<SearchResult> = rankWithMeta(query, area, photon, pinakes, offline, scope, filters, category, overpass).results
+
+    internal fun rankWithMeta(
+        query: String,
+        area: SearchArea,
+        photon: List<PhotonPlace>,
+        pinakes: List<PinakesPlace>,
+        offline: List<OfflinePlace> = emptyList(),
+        scope: SearchScope = SearchScope.AreaFirst,
+        filters: SearchFilters = SearchFilters(),
+        category: SearchCategory? = null,
+        overpass: List<OfflinePlace> = emptyList(),
+    ): RankedResults {
         val tagSearch = parseTagSearch(query)
+        val isCategorySearch =
+            category != null &&
+                tagSearch == null &&
+                filters.tags.isEmpty() &&
+                filters.type != SearchTypeFilter.Events &&
+                !isEventSearch(query)
+        val categoryTagPairs =
+            category
+                ?.tags
+                ?.map { it.key to it.value }
+                ?.toSet()
+                .orEmpty()
+        val combinedOffline = if (overpass.isEmpty()) offline else overpass + offline
         val ranked =
             when {
                 isEventSearch(query) || tagSearch?.eventsOnly == true || filters.type == SearchTypeFilter.Events -> {
@@ -149,19 +192,128 @@ object SearchRanking {
                     val byType = if (filters.type == SearchTypeFilter.Places) pinakes.filter { it.event == null } else pinakes
                     // Events tagged on Pubky keep their own row and never merge into their venue's OSM element.
                     val cards = byType.map { if (it.event != null) it.copy(osm = null) else it }.distinctBy { it.uri }
-                    merge(photon, cards, offline)
+                    merge(photon, cards, combinedOffline)
                         .map { it.copy(score = score(q, area, it)) }
                         .sortedWith(
                             compareBy<SearchResult> { it.place.source == PlaceSource.Overture }
                                 .thenByDescending { it.score }
                                 .thenBy { it.place.title },
                         ).withoutRepeatedStops()
+                }
+
+                isCategorySearch -> {
+                    val q = normalizeForMatch(query)
+                    val byType = if (filters.type == SearchTypeFilter.Places) pinakes.filter { it.event == null } else pinakes
+                    val photonCategoryOsm =
+                        photon
+                            .filter { p ->
+                                p.osm != null && p.osmKey != null && p.osmValue != null &&
+                                    (p.osmKey to p.osmValue) in categoryTagPairs
+                            }.mapNotNull { it.osm }
+                            .toSet()
+                    val photonCategoryPoints =
+                        photon
+                            .filter { p ->
+                                p.osm == null && p.osmKey != null && p.osmValue != null &&
+                                    (p.osmKey to p.osmValue) in categoryTagPairs
+                            }.map { it.point }
+                            .toSet()
+                    val offlineCategoryOsm =
+                        combinedOffline
+                            .filter { it.overtureId == null && (it.key to it.value) in categoryTagPairs }
+                            .mapNotNull { it.osm }
+                            .toSet()
+                    val offlineCategoryPoints =
+                        combinedOffline
+                            .filter { it.overtureId == null && it.osm == null && (it.key to it.value) in categoryTagPairs }
+                            .map { it.point }
+                            .toSet()
+                    val exactSettlementOsm =
+                        photon
+                            .filter { p -> p.osm != null && p.isSettlement() && p.name != null && normalizeForMatch(p.name) == q }
+                            .mapNotNull { it.osm }
+                            .toSet()
+                    val exactSettlementPoints =
+                        photon
+                            .filter { p -> p.osm == null && p.isSettlement() && p.name != null && normalizeForMatch(p.name) == q }
+                            .map { it.point }
+                            .toSet()
+
+                    fun isMatch(r: SearchResult): Boolean {
+                        if (r.onPubky) return true
+                        val osm = r.place.osm
+                        if (osm != null && (osm in photonCategoryOsm || osm in offlineCategoryOsm)) return true
+                        val pt = r.place.point
+                        return pt != null && (pt in photonCategoryPoints || pt in offlineCategoryPoints)
+                    }
+
+                    fun isExactSettlement(r: SearchResult): Boolean {
+                        val osm = r.place.osm
+                        if (osm != null && osm in exactSettlementOsm) return true
+                        val pt = r.place.point
+                        return osm == null && pt != null && pt in exactSettlementPoints
+                    }
+                    merge(photon, byType, combinedOffline)
+                        .map { row ->
+                            val match = isMatch(row)
+                            val rowScore = if (match) categoryScore(area, row) else score(q, area, row)
+                            row.copy(score = rowScore) to match
+                        }.sortedWith(
+                            compareBy<Pair<SearchResult, Boolean>> { it.first.place.source == PlaceSource.Overture }
+                                .thenByDescending { it.second }
+                                .thenByDescending { it.first.score }
+                                .thenBy { it.first.place.title },
+                        ).let { sorted ->
+                            val matchesByUri = sorted.associate { (r, m) -> r.place.uri to m }
+                            val cleaned = sorted.map { it.first }.withoutRepeatedStops()
+                            val view = area.view
+                            val withView =
+                                if (view == null) {
+                                    cleaned
+                                } else {
+                                    cleaned.map { row -> row.copy(inView = row.place.point?.let(view::contains) == true) }
+                                }
+                            if (scope == SearchScope.Everywhere) {
+                                return RankedResults(withView.take(MAX_RESULTS))
+                            }
+                            val nearbyNameRadius = maxOf(NEARBY_CATEGORY_METERS, area.halfDiagonalMeters * 2.0)
+                            val nearbyCategoryRadius = maxOf(MAX_CATEGORY_RADIUS_METERS, area.halfDiagonalMeters * 2.0)
+                            val hasNearMatch =
+                                withView.any { row ->
+                                    row.inView == true ||
+                                        (row.place.point?.let { distanceMeters(area.centre, it) <= nearbyCategoryRadius } == true)
+                                }
+                            val fallbackRadius = maxOf(MAX_LOCAL_REGION_METERS, nearbyCategoryRadius)
+                            var farLeftOut = false
+                            val kept =
+                                withView.filter { row ->
+                                    if (row.inView == true || isExactSettlement(row)) return@filter true
+                                    val dist = row.place.point?.let { distanceMeters(area.centre, it) } ?: Double.POSITIVE_INFINITY
+                                    val isCat = matchesByUri[row.place.uri] == true
+                                    val limit =
+                                        when {
+                                            !hasNearMatch -> fallbackRadius
+                                            view != null && !isCat -> nearbyNameRadius
+                                            else -> nearbyCategoryRadius
+                                        }
+                                    val inside = dist <= limit
+                                    if (!inside) farLeftOut = true
+                                    inside
+                                }
+                            if (view == null) return RankedResults(kept.take(MAX_RESULTS), farLeftOut)
+                            if (scope == SearchScope.ThisArea) {
+                                return RankedResults(kept.filter { it.inView == true }.take(MAX_RESULTS), farLeftOut)
+                            }
+                            val (inside, outside) = kept.partition { it.inView == true }
+                            val shownInside = inside.take(MAX_RESULTS - min(outside.size, MIN_ELSEWHERE))
+                            return RankedResults(shownInside + outside.take(MAX_RESULTS - shownInside.size), farLeftOut)
+                        }
                 }
 
                 else -> {
                     val q = normalizeForMatch(query)
                     val byType = if (filters.type == SearchTypeFilter.Places) pinakes.filter { it.event == null } else pinakes
-                    merge(photon, byType, offline)
+                    merge(photon, byType, combinedOffline)
                         .map { it.copy(score = score(q, area, it)) }
                         .sortedWith(
                             compareBy<SearchResult> { it.place.source == PlaceSource.Overture }
@@ -170,22 +322,22 @@ object SearchRanking {
                         ).withoutRepeatedStops()
                 }
             }
-        val view = area.view ?: return ranked.take(MAX_RESULTS)
+        val view = area.view ?: return RankedResults(ranked.take(MAX_RESULTS))
         val marked = ranked.map { row -> row.copy(inView = row.place.point?.let(view::contains) == true) }
         when (scope) {
             SearchScope.ThisArea -> {
-                return marked.filter { it.inView == true }.take(MAX_RESULTS)
+                return RankedResults(marked.filter { it.inView == true }.take(MAX_RESULTS))
             }
 
             SearchScope.Everywhere -> {
-                return marked.take(MAX_RESULTS)
+                return RankedResults(marked.take(MAX_RESULTS))
             }
 
             SearchScope.AreaFirst -> {}
         }
         val (inside, outside) = marked.partition { it.inView == true }
         val shownInside = inside.take(MAX_RESULTS - min(outside.size, MIN_ELSEWHERE))
-        return shownInside + outside.take(MAX_RESULTS - shownInside.size)
+        return RankedResults(shownInside + outside.take(MAX_RESULTS - shownInside.size))
     }
 
     internal fun merge(
@@ -222,11 +374,44 @@ object SearchRanking {
                     }
                 }
         }
+        val offlineByOsm = HashMap<OsmId, OfflinePlace>()
+        for (place in offline) {
+            if (place.overtureId != null) continue
+            val osm = place.osm ?: continue
+            val prev = offlineByOsm[osm]
+            offlineByOsm[osm] =
+                if (prev == null) {
+                    place
+                } else {
+                    prev.copy(
+                        address = prev.address ?: place.address,
+                        locality = prev.locality ?: place.locality,
+                        category = prev.category ?: place.category,
+                        otherWords = prev.otherWords ?: place.otherWords,
+                        openingHours = prev.openingHours ?: place.openingHours,
+                    )
+                }
+        }
         val rows = ArrayList<SearchResult>()
         val photonOsm = photon.mapNotNull { it.osm }.toSet()
         for (place in photon) {
             val card = place.osm?.let { pinakesByOsm[it] }
-            rows += if (card != null) merged(place, card) else fromPhoton(place)
+            val extra = place.osm?.let { offlineByOsm[it] }
+            val base = if (card != null) merged(place, card) else fromPhoton(place)
+            rows +=
+                if (extra != null) {
+                    base.copy(
+                        place =
+                            base.place.copy(
+                                address = base.place.address ?: extra.address,
+                                locality = base.place.locality ?: extra.locality,
+                                category = base.place.category ?: extra.category,
+                            ),
+                        openingHours = base.openingHours ?: extra.openingHours,
+                    )
+                } else {
+                    base
+                }
         }
         val offlineOsm = HashSet<OsmId>()
         val pinakesOtherByUri = pinakesOther.associateBy { it.uri }
@@ -248,8 +433,9 @@ object SearchRanking {
             }
             val osm = place.osm
             if (osm != null && (osm in photonOsm || !offlineOsm.add(osm))) continue
+            val mergedPlace = osm?.let(offlineByOsm::get) ?: place
             val card = osm?.let { pinakesByOsm[it] }
-            rows += if (card != null) merged(place, card) else fromOffline(place)
+            rows += if (card != null) merged(mergedPlace, card) else fromOffline(mergedPlace)
         }
         for ((osm, card) in pinakesByOsm) if (osm !in photonOsm && osm !in offlineOsm) rows += fromPinakes(card)
         for (card in pinakesOther) if (card.uri !in handledPinakesUris) rows += fromPinakes(card)
@@ -333,6 +519,7 @@ object SearchRanking {
                 ),
             prominence = prominenceOf(place.key, place.value),
             kind = placeKindOf(place.key, place.value, place.photonType),
+            openingHours = place.openingHours,
             otherWords = place.otherWords,
         )
 
@@ -352,6 +539,7 @@ object SearchRanking {
                 ),
             prominence = prominenceOf(place.key, place.value),
             kind = placeKindOf(place.key, place.value, place.photonType).takeIf { it != PlaceKind.Other } ?: row.kind,
+            openingHours = place.openingHours,
             otherWords = place.otherWords,
         )
     }
@@ -378,6 +566,20 @@ object SearchRanking {
         prominence = prominenceOf(place.osmKey, place.osmValue),
         kind = placeKindOf(place.osmKey, place.osmValue, place.type).takeIf { it != PlaceKind.Other } ?: placeKindOf(card.typePath),
     )
+
+    private fun categoryScore(
+        area: SearchArea,
+        result: SearchResult,
+    ): Double {
+        val near = result.place.point?.let { 1.0 / (1.0 + distanceMeters(area.centre, it) / area.proximityScaleMeters) } ?: 0.0
+        val social =
+            if (result.onPubky) {
+                0.5 + 0.5 * min(1.0, result.collections.toDouble() / COLLECTIONS_FOR_FULL_SOCIAL)
+            } else {
+                0.0
+            }
+        return CATEGORY_NEAR_WEIGHT * near + SOCIAL_WEIGHT * social
+    }
 
     internal fun score(
         normalizedQuery: String,
@@ -677,6 +879,13 @@ internal fun hasNormalizedWordStartingWith(
         i = start
     }
 }
+
+private val SETTLEMENT_PHOTON_TYPES = setOf("city", "locality", "district")
+private val SETTLEMENT_OSM_VALUES =
+    setOf("city", "town", "village", "hamlet", "suburb", "quarter", "borough", "municipality", "locality")
+
+private fun PhotonPlace.isSettlement(): Boolean =
+    type in SETTLEMENT_PHOTON_TYPES || (osmKey == "place" && osmValue in SETTLEMENT_OSM_VALUES)
 
 private val FOLDS: Map<Char, String> =
     buildMap {

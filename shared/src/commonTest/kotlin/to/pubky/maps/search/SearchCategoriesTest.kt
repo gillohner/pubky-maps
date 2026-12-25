@@ -2,6 +2,7 @@ package to.pubky.maps.search
 
 import to.pubky.maps.place.PlaceRef
 import to.pubky.maps.place.PlaceSource
+import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
@@ -9,6 +10,11 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class SearchCategoriesTest {
+    @BeforeTest
+    fun setUp() {
+        registerTestSearchAssets()
+    }
+
     private fun tagsOf(text: String) = searchCategoryOf(text)?.tags?.map { "${it.key}=${it.value}" }
 
     @Test
@@ -109,9 +115,11 @@ class SearchCategoriesTest {
         assertNull(searchCategoryOf("kunsthaus"))
         assertNull(searchCategoryOf("caf"))
         assertNull(searchCategoryOf(""))
-        // Mostly unnamed on the map: their points open no place page.
-        assertNull(searchCategoryOf("toilets"))
-        assertNull(searchCategoryOf("parking"))
+        // Unnamed-friendly category queries now resolve so ATMs and toilets work like other categories.
+        assertEquals(listOf("amenity=toilets"), tagsOf("toilets"))
+        assertEquals(true, searchCategoryOf("toilets")?.allowsUnnamed)
+        assertEquals(listOf("amenity=parking"), tagsOf("parking"))
+        assertEquals(true, searchCategoryOf("parking")?.allowsUnnamed)
     }
 
     @Test

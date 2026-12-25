@@ -8,6 +8,7 @@ import to.pubky.maps.links.OsmId
 import to.pubky.maps.links.OsmType
 import to.pubky.maps.offline.db.OfflinePlacesDatabase
 import to.pubky.maps.place.GeoBox
+import to.pubky.maps.search.OsmTag
 import to.pubky.maps.search.SearchArea
 import to.pubky.maps.search.distanceMeters
 import java.io.ByteArrayOutputStream
@@ -85,6 +86,22 @@ class OfflinePlaceIndexDatabaseTest {
         assertEquals(listOf("Bahnhofstrasse"), index.find("street"))
         assertEquals(emptyList(), index.find("hofstrasse"))
         assertEquals(emptyList(), index.find("  "))
+    }
+
+    @Test
+    fun findsPlacesByOsmTagsAcrossAreas() {
+        val index = index()
+        index.replace(
+            "a",
+            0,
+            sequenceOf(
+                place("Apotheke", 47.3769, 8.5417, osm = 10, key = "amenity", value = "pharmacy", category = "Pharmacy"),
+                place("Rosa", 47.3775, 8.5425, osm = 11, key = "amenity", value = "cafe", category = "Café"),
+                place("Gesundbrunnen", 47.3820, 8.5460, osm = 12, key = "amenity", value = "pharmacy", category = "Pharmacy"),
+            ),
+        )
+        val pharmacies = runBlocking { index.searchCategory(listOf(OsmTag("amenity", "pharmacy")), zurich) }
+        assertEquals(listOf("Apotheke", "Gesundbrunnen"), pharmacies?.map { it.name })
     }
 
     @Test
@@ -350,7 +367,7 @@ class OfflinePlaceIndexDatabaseTest {
             "INSERT INTO place VALUES (2, 'a', 'Zürich', 'Node', 10, 'place', 'city', NULL, 47.3700, 8.5400, NULL)",
             "INSERT INTO word VALUES ('rosa', 1)",
         ).forEach { driver.execute(null, it, 0) }
-        assertEquals(4L, OfflinePlacesDatabase.Schema.version)
+        assertEquals(5L, OfflinePlacesDatabase.Schema.version)
 
         OfflinePlacesDatabase.Schema.migrate(driver, 2, OfflinePlacesDatabase.Schema.version)
 
@@ -366,7 +383,7 @@ class OfflinePlaceIndexDatabaseTest {
                         .Value(buildList { while (c.next().value) add(c.getString(0)!!) })
                 }, 0)
                 .value
-        assertEquals(setOf("place_area", "place_osm", "place_point", "place_label"), indexes.toSet())
+        assertEquals(setOf("place_area", "place_osm", "place_point", "place_label", "place_tag"), indexes.toSet())
     }
 
     @Test

@@ -9,7 +9,10 @@ The app uses only public sources that need no key. Each one is credited where it
 - Map tiles and styles: [OpenFreeMap](https://openfreemap.org) (styles Liberty and Dark, built on
   [OpenMapTiles](https://www.openmaptiles.org/)), with [VersaTiles](https://versatiles.org) (Colorful
   and Colorful Dark) as the fallback.
-- Search: [Photon](https://photon.komoot.io) by komoot (OpenStreetMap data), and Pinakes.
+- Search: [Photon](https://photon.komoot.io) by komoot (OpenStreetMap data), Pinakes, and Overpass (for
+  kind-of-place searches; offline language boundaries and preset names from
+  [Natural Earth](https://www.naturalearthdata.com) public domain, Unicode CLDR, and
+  [@openstreetmap/id-tagging-schema](https://github.com/openstreetmap/id-tagging-schema) under ISC).
 - Additional offline places: [Overture Maps Foundation](https://docs.overturemaps.org/attribution/)
   (CDLA-Permissive-2.0), including [Foursquare OS Places](https://opensource.foursquare.com/places-notice-txt/)
   (Apache-2.0; Copyright 2024 Foursquare Labs, Inc.) and [AllThePlaces](https://alltheplaces.xyz/)

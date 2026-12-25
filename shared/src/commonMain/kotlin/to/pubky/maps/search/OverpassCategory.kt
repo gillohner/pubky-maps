@@ -1,0 +1,291 @@
+package to.pubky.maps.search
+
+import io.ktor.client.HttpClient
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import to.pubky.maps.links.GeoPoint
+import to.pubky.maps.links.OsmId
+import to.pubky.maps.links.OsmType
+import to.pubky.maps.offline.OfflinePlace
+import to.pubky.maps.offline.overpassRecords
+import to.pubky.maps.place.GeoBox
+import to.pubky.maps.place.OverpassCellAnswer
+import to.pubky.maps.place.fetchOverpassCell
+import kotlin.math.PI
+import kotlin.math.cos
+import kotlin.math.floor
+import kotlin.math.roundToLong
+import kotlin.time.Clock
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.minutes
+import kotlin.time.Instant
+
+/**
+ * Queries Overpass for a typed or grid-selected [SearchCategory] around [SearchArea.centre] and
+ * within [SearchArea.view], so category searches ("pharmacy", "apotheke", "cafe", "ATM", "toilet")
+ * find nearby OpenStreetMap places in every city worldwide without depending on Photon name matching.
+ */
+internal class OverpassCategorySearch(
+    private val client: HttpClient,
+    private val fallback: ServerFallback,
+    private val servers: () -> List<String>,
+    private val clock: Clock = Clock.System,
+    private val cacheTtl: Duration = DEFAULT_CACHE_TTL,
+) {
+    private data class CacheKey(
+        val tags: List<OsmTag>,
+        val centreLatE3: Long,
+        val centreLonE3: Long,
+        val westE2: Long,
+        val southE2: Long,
+        val eastE2: Long,
+        val northE2: Long,
+    )
+
+    private data class CacheEntry(
+        val places: List<OfflinePlace>,
+        val server: String,
+        val at: Instant,
+    )
+
+    private val cacheMutex = Mutex()
+    private val cache = LinkedHashMap<CacheKey, CacheEntry>()
+
+    suspend fun search(
+        category: SearchCategory,
+        area: SearchArea,
+    ): SourceAnswer<List<OfflinePlace>> {
+        val list = servers()
+        if (list.isEmpty()) return SourceAnswer.Unreachable
+        val box = overpassCategoryBox(area)
+        val key =
+            CacheKey(
+                tags = category.tags,
+                centreLatE3 = floor(area.centre.lat * 1000.0).roundToLong(),
+                centreLonE3 = floor(area.centre.lon * 1000.0).roundToLong(),
+                westE2 = floor(box.west * 100.0).roundToLong(),
+                southE2 = floor(box.south * 100.0).roundToLong(),
+                eastE2 = floor(box.east * 100.0).roundToLong(),
+                northE2 = floor(box.north * 100.0).roundToLong(),
+            )
+        val now = clock.now()
+        cacheMutex.withLock {
+            cache[key]?.takeIf { now - it.at < cacheTtl }?.let { entry ->
+                return SourceAnswer.Answered(entry.places, entry.server)
+            }
+        }
+        val orderedServers = serversForBox(list, box)
+        val query = overpassCategoryQuery(category, box, area.centre)
+        val answer =
+            fetchOverpassCell(
+                client = client,
+                fallback = fallback,
+                servers = orderedServers,
+                query = query,
+                timeoutSeconds = QUERY_TIMEOUT_S,
+            ) { text -> parseOverpassCategory(text, category, area.centre) }
+        if (answer is SourceAnswer.Answered) {
+            cacheMutex.withLock {
+                if (cache.size >= MAX_CACHE_ENTRIES) {
+                    val oldest = cache.entries.minByOrNull { it.value.at }?.key
+                    if (oldest != null) cache.remove(oldest)
+                }
+                cache[key] = CacheEntry(answer.value, answer.server, clock.now())
+            }
+        }
+        return answer
+    }
+
+    companion object {
+        const val QUERY_TIMEOUT_S = 8
+        const val MAX_PLACES = 200
+        private const val MAX_CACHE_ENTRIES = 24
+        private val DEFAULT_CACHE_TTL = 5.minutes
+    }
+}
+
+private val EUROPE_OVERPASS_BOX = GeoBox(west = -25.0, south = 34.0, east = 45.0, north = 72.0)
+private const val DRESEL_HOST = "ovp.dresel.systems"
+
+/**
+ * Reorders `ovp.dresel.systems` (which serves Europe only) after global Overpass servers when
+ * [box] is outside Europe, saving an unnecessary round-trip in the Americas, Asia, Africa and Oceania.
+ */
+internal fun serversForBox(
+    servers: List<String>,
+    box: GeoBox,
+): List<String> {
+    if (EUROPE_OVERPASS_BOX.overlaps(box)) return servers
+    val (europeOnly, rest) = servers.partition { DRESEL_HOST in it.lowercase() }
+    return if (rest.isNotEmpty()) rest + europeOnly else servers
+}
+
+/**
+ * The bounding box for a category Overpass search: covers [SearchArea.view] expanded to at least
+ * ~3 km around [SearchArea.centre] and clamped to ~8.9 km each way so zoomed-out views stay fast.
+ */
+internal fun overpassCategoryBox(area: SearchArea): GeoBox {
+    val cosLat = cos(area.centre.lat * PI / 180.0).coerceAtLeast(0.2)
+    val minHalfLat = 0.027
+    val minHalfLon = (minHalfLat / cosLat).coerceAtMost(1.0)
+    val maxHalfLat = 0.08
+    val maxHalfLon = (maxHalfLat / cosLat).coerceAtMost(2.0)
+    val cLat = area.centre.lat
+    val cLon = area.centre.lon
+    val view = area.view
+    val south =
+        (if (view != null) minOf(view.south, cLat - minHalfLat) else cLat - minHalfLat)
+            .coerceAtLeast(cLat - maxHalfLat)
+            .coerceAtLeast(-89.9)
+    val north =
+        (if (view != null) maxOf(view.north, cLat + minHalfLat) else cLat + minHalfLat)
+            .coerceAtMost(cLat + maxHalfLat)
+            .coerceAtMost(89.9)
+    val west =
+        (if (view != null) minOf(view.west, cLon - minHalfLon) else cLon - minHalfLon)
+            .coerceAtLeast(cLon - maxHalfLon)
+            .coerceAtLeast(-180.0)
+    val east =
+        (if (view != null) maxOf(view.east, cLon + minHalfLon) else cLon + minHalfLon)
+            .coerceAtMost(cLon + maxHalfLon)
+            .coerceAtMost(180.0)
+    return GeoBox(west = west, south = south, east = east, north = north)
+}
+
+internal fun overpassCategoryQuery(
+    category: SearchCategory,
+    box: GeoBox,
+    centre: GeoPoint,
+): String {
+    val tagKeys = category.tags.map { it.key }.distinct()
+    val cols =
+        listOf(
+            "::type",
+            "::id",
+            "::lat",
+            "::lon",
+            "\"name\"",
+            "\"brand\"",
+            "\"operator\"",
+            "\"addr:street\"",
+            "\"addr:housenumber\"",
+            "\"addr:postcode\"",
+            "\"addr:city\"",
+            "\"opening_hours\"",
+        ) + tagKeys.map { "\"$it\"" }
+    val bbox = listOf(box.south, box.west, box.north, box.east).joinToString(",") { formatCoord(it) }
+    val cLat = formatCoord(centre.lat)
+    val cLon = formatCoord(centre.lon)
+    val filter = if (category.allowsUnnamed) "" else "[name]"
+    val filters =
+        category.tags.joinToString("") { tag ->
+            val selector = "nwr[\"${tag.key}\"=\"${tag.value}\"]$filter"
+            "$selector(around:$INNER_RING_METERS,$cLat,$cLon);out center qt ${OverpassCategorySearch.MAX_PLACES};" +
+                "$selector(around:$MIDDLE_RING_METERS,$cLat,$cLon);out center qt ${OverpassCategorySearch.MAX_PLACES};" +
+                "$selector;out center qt ${OverpassCategorySearch.MAX_PLACES};"
+        }
+    val probeHalf = 0.015
+    val probeBox =
+        listOf(
+            (centre.lat - probeHalf).coerceAtLeast(-89.9),
+            (centre.lon - probeHalf).coerceAtLeast(-180.0),
+            (centre.lat + probeHalf).coerceAtMost(89.9),
+            (centre.lon + probeHalf).coerceAtMost(180.0),
+        ).joinToString(",") { formatCoord(it) }
+    return "[out:csv(${cols.joinToString(",")};false)][timeout:${OverpassCategorySearch.QUERY_TIMEOUT_S}][bbox:$bbox];" +
+        filters +
+        "way[highway]($probeBox);make $PROBE_LINE name=count(ways);out;make $END_LINE;out;"
+}
+
+internal fun parseOverpassCategory(
+    text: String,
+    category: SearchCategory,
+    centre: GeoPoint,
+): OverpassCellAnswer<OfflinePlace>? {
+    val tagKeys = category.tags.map { it.key }.distinct()
+    val expectedCols = BASE_COLS + tagKeys.size
+    val places = ArrayList<OfflinePlace>()
+    val seen = HashSet<OsmId>()
+    var roads: Long? = null
+    var complete = false
+    for (cells in overpassRecords(text)) {
+        if (cells.size == 1 && cells[0].isBlank()) continue
+        complete = cells.size == expectedCols && cells[0] == END_LINE
+        if (complete || cells.size != expectedCols) continue
+        if (cells[0] == PROBE_LINE) {
+            roads = cells[4].trim().toLongOrNull()
+            continue
+        }
+        val type =
+            when (cells[0]) {
+                "node" -> OsmType.Node
+                "way" -> OsmType.Way
+                "relation" -> OsmType.Relation
+                else -> continue
+            }
+        val id = cells[1].toLongOrNull()?.takeIf { it > 0 } ?: continue
+        val osm = OsmId(type, id)
+        if (osm in seen) continue
+        val lat = cells[2].toDoubleOrNull() ?: continue
+        val lon = cells[3].toDoubleOrNull() ?: continue
+        val point = geoPointOrNull(lat, lon) ?: continue
+        val rawName = cells[4].trim()
+        val brand = cells[5].trim()
+        val operator = cells[6].trim()
+        val street = cells[7].trim().ifEmpty { null }
+        val houseNumber = cells[8].trim().ifEmpty { null }
+        val postcode = cells[9].trim().ifEmpty { null }
+        val city = cells[10].trim().ifEmpty { null }
+        val openingHours = cells[11].trim().ifEmpty { null }
+
+        val matchedTag =
+            category.tags.firstOrNull { tag ->
+                val idx = tagKeys.indexOf(tag.key)
+                idx >= 0 && cells[BASE_COLS + idx].trim() == tag.value
+            } ?: category.tags.first()
+        val categoryLabel = categoryOf(matchedTag.key, matchedTag.value, photonType = null)
+        val title =
+            rawName
+                .ifEmpty { brand }
+                .ifEmpty { operator }
+                .ifEmpty { if (category.allowsUnnamed) categoryLabel.orEmpty() else "" }
+        if (title.isEmpty()) continue
+
+        val streetLine = street?.let { listOfNotNull(it, houseNumber).joinToString(" ") }
+        val town = listOfNotNull(postcode, city).joinToString(" ").ifEmpty { null }
+        val address =
+            listOfNotNull(streetLine, town)
+                .filter { it != title }
+                .distinct()
+                .joinToString(", ")
+                .ifEmpty { null }
+
+        seen.add(osm)
+        places +=
+            OfflinePlace(
+                name = title,
+                osm = osm,
+                key = matchedTag.key,
+                value = matchedTag.value,
+                category = categoryLabel,
+                point = point,
+                address = address,
+                openingHours = openingHours,
+            )
+    }
+    val probed = roads ?: return null
+    if (!complete) return null
+    val nearest =
+        places
+            .sortedBy { distanceMeters(centre, it.point) }
+            .take(OverpassCategorySearch.MAX_PLACES)
+    return OverpassCellAnswer(nearest, mapped = probed > 0)
+}
+
+private const val INNER_RING_METERS = 300
+private const val MIDDLE_RING_METERS = 1_000
+private const val BASE_COLS = 12
+private const val PROBE_LINE = "probe"
+private const val END_LINE = "end"
+
+private fun formatCoord(v: Double): String = ((v * 1_000_000.0).roundToLong() / 1_000_000.0).toString()

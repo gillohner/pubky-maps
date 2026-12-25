@@ -38,6 +38,7 @@ data class OfflinePlace(
     val house: Boolean = false,
     val overtureId: String? = null,
     val uri: String? = null,
+    val openingHours: String? = null,
 ) {
     /** The kind of place in Photon's words, for its zoom and icon: `house`, `city`, `district`, `locality`, `street`, or null. */
     internal val photonType: String?

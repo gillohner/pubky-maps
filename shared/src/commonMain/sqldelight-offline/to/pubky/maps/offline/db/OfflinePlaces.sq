@@ -25,6 +25,8 @@ CREATE TABLE place (
 
 CREATE INDEX place_area ON place(area);
 
+CREATE INDEX place_tag ON place(tag_key, tag_value);
+
 -- For a place page: the place by its OpenStreetMap element, the places near a point, the labels
 -- around it (Localities).
 CREATE INDEX place_osm ON place(osm_id, osm_type) WHERE osm_id IS NOT NULL;
@@ -202,3 +204,16 @@ JOIN details_area a ON a.id = d.area
 WHERE p.osm_id IS NOT NULL
 AND p.lat >= :south AND p.lat < :north AND p.lon >= :west AND p.lon < :east
 ORDER BY a.fetched_at DESC;
+
+placesByTag:
+SELECT * FROM place
+WHERE tag_key = :key AND tag_value = :value
+ORDER BY (lat - :lat) * (lat - :lat) + (lon - :lon) * (lon - :lon)
+LIMIT :limit;
+
+placesByTagIn:
+SELECT * FROM place
+WHERE tag_key = :key AND tag_value = :value
+AND lat BETWEEN :south AND :north AND lon BETWEEN :west AND :east
+ORDER BY (lat - :lat) * (lat - :lat) + (lon - :lon) * (lon - :lon)
+LIMIT :limit;

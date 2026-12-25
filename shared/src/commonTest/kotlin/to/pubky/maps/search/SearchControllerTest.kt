@@ -3,6 +3,7 @@ package to.pubky.maps.search
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.currentTime
@@ -19,6 +20,7 @@ import to.pubky.maps.place.PlaceSource
 import to.pubky.maps.status.ServiceHealth
 import to.pubky.maps.status.ServicePart
 import kotlin.math.abs
+import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -28,6 +30,11 @@ import kotlin.test.assertTrue
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class SearchControllerTest {
+    @BeforeTest
+    fun setUp() {
+        registerTestSearchAssets()
+    }
+
     /**
      * Answers from the fixtures after [photonDelay] / [pinakesDelay] ms, or Unreachable when told to
      * fail; a request for the map in view after [viewDelay] ms, Photon's from [viewFixture].
@@ -59,6 +66,17 @@ class SearchControllerTest {
         /** Tag facets Pinakes returns on the near / view answers. */
         var pinakesFacets: List<PinakesTagFacet> = emptyList()
         var pinakesViewFacets: List<PinakesTagFacet>? = null
+
+        var overpassResult: SourceAnswer<List<OfflinePlace>> = SourceAnswer.Unreachable
+        val overpassQueries = ArrayList<SearchCategory>()
+
+        override suspend fun overpassCategory(
+            category: SearchCategory,
+            area: SearchArea,
+        ): SourceAnswer<List<OfflinePlace>> {
+            overpassQueries += category
+            return overpassResult
+        }
 
         /** Dynamic Pinakes responder when a test exercises filter transitions. */
         var pinakesResponder: ((query: String, within: GeoBox?, filters: SearchFilters) -> PinakesAnswer)? = null
@@ -123,7 +141,9 @@ class SearchControllerTest {
 
     /** The offline maps' places: [offlinePlaces] for every query, null as when no area can be searched. */
     private var offlinePlaces: List<OfflinePlace>? = null
+    private var offlineCategoryPlaces: List<OfflinePlace>? = null
     private val offlineQueries = ArrayList<String>()
+    private val offlineCategoryQueries = ArrayList<List<OsmTag>>()
 
     /** Whether the offline maps that answer hold street addresses (a downloaded region's search file does). */
     private val offline =
@@ -134,6 +154,14 @@ class SearchControllerTest {
             ): List<OfflinePlace>? {
                 offlineQueries += query
                 return offlinePlaces
+            }
+
+            override suspend fun searchCategory(
+                tags: List<OsmTag>,
+                area: SearchArea,
+            ): List<OfflinePlace>? {
+                offlineCategoryQueries += tags
+                return offlineCategoryPlaces
             }
         }
 
@@ -149,7 +177,16 @@ class SearchControllerTest {
         }
 
     private fun TestScope.controller(viewer: String? = null) =
-        SearchController(search, recents, this, viewer = { viewer }, health = health, offline = offline, hours = hours)
+        SearchController(
+            search,
+            recents,
+            this,
+            viewer = { viewer },
+            health = health,
+            offline = offline,
+            hours = hours,
+            io = UnconfinedTestDispatcher(testScheduler),
+        )
 
     private fun SearchController.type(text: String) {
         for (i in 1..text.length) onQueryChange(text.take(i), area)
@@ -3382,5 +3419,166 @@ class SearchControllerTest {
                 c.state.value.listed
                     .map { it.place.title },
             )
+        }
+
+    @Test
+    fun multilingualCategorySearchQueriesOverpassAndRanksLocalResultsBeforeFarNameMatches() =
+        runTest {
+            val berlin =
+                SearchArea(
+                    GeoPoint(52.5200, 13.4050),
+                    zoom = 15.0,
+                    halfDiagonalMeters = 1_200.0,
+                    view = GeoBox(13.385, 52.510, 13.425, 52.530),
+                )
+            search.photonEmpty = true
+            search.pinakesEmpty = true
+            search.overpassResult =
+                SourceAnswer.Answered(
+                    listOf(
+                        OfflinePlace(
+                            name = "Bären-Apotheke",
+                            osm = OsmId(OsmType.Node, 501),
+                            key = "amenity",
+                            value = "pharmacy",
+                            category = "Pharmacy",
+                            point = GeoPoint(52.5204, 13.4055),
+                        ),
+                    ),
+                    "overpass",
+                )
+            val c =
+                SearchController(
+                    search,
+                    recents,
+                    this,
+                    health = health,
+                    languagesFor = { a -> CountryLanguages.languagesFor(a.centre, "en") },
+                    io = UnconfinedTestDispatcher(testScheduler),
+                )
+            c.onQueryChange("apotheke", berlin)
+            c.submit(berlin)
+            advanceUntilIdle()
+
+            assertEquals(listOf(listOf(OsmTag("amenity", "pharmacy"))), search.overpassQueries.map { it.tags })
+            val state = c.state.value
+            assertEquals(
+                "amenity",
+                state.categoryOnMap
+                    ?.tags
+                    ?.first()
+                    ?.key,
+            )
+            assertEquals(
+                "pharmacy",
+                state.categoryOnMap
+                    ?.tags
+                    ?.first()
+                    ?.value,
+            )
+            assertEquals(listOf("Bären-Apotheke"), state.listed.map { it.place.title })
+
+            // Closing a single category result card returns to the list instead of leaving search.
+            c.select(state.listed.single())
+            c.closeCard()
+            assertEquals(SearchMode.Results, c.state.value.mode)
+
+            // Famous address does not trigger category Overpass query.
+            search.overpassQueries.clear()
+            c.startEditing()
+            c.onQueryChange("Torstrasse 100", berlin)
+            c.submit(berlin)
+            advanceUntilIdle()
+            assertEquals(emptyList(), search.overpassQueries)
+            assertNull(c.state.value.categoryOnMap)
+        }
+
+    @Test
+    fun offlineCategoryWordAlsoAsksTextSearchListsKindFirstAndSkipsTextSearchOnline() =
+        runTest {
+            val berlin =
+                SearchArea(
+                    GeoPoint(52.5200, 13.4050),
+                    zoom = 15.0,
+                    halfDiagonalMeters = 1_200.0,
+                    view = GeoBox(13.385, 52.510, 13.425, 52.530),
+                )
+            val postOffice =
+                OfflinePlace(
+                    name = "Postfiliale Mitte",
+                    osm = OsmId(OsmType.Node, 701),
+                    key = "amenity",
+                    value = "post_office",
+                    category = "Post office",
+                    point = GeoPoint(52.5210, 13.4060),
+                )
+            val closerHotelPost =
+                OfflinePlace(
+                    name = "Hotel Post",
+                    osm = OsmId(OsmType.Node, 702),
+                    key = "tourism",
+                    value = "hotel",
+                    category = "Hotel",
+                    point = GeoPoint(52.5201, 13.4051),
+                )
+            val postStrasse =
+                OfflinePlace(
+                    name = "Poststraße",
+                    osm = null,
+                    key = "highway",
+                    value = "residential",
+                    category = "Street",
+                    point = GeoPoint(52.5202, 13.4052),
+                )
+
+            // Offline: category + text search both run; kind comes first even when a name match is closer, one row per element.
+            search.photonDown = true
+            search.pinakesDown = true
+            offlineCategoryPlaces = listOf(postOffice)
+            offlinePlaces = listOf(postOffice, closerHotelPost, postStrasse)
+            val c = controller()
+            c.onQueryChange("post", berlin)
+            c.submit(berlin)
+            advanceUntilIdle()
+
+            assertEquals(listOf("post"), offlineQueries)
+            assertEquals(listOf(listOf(OsmTag("amenity", "post_office"))), offlineCategoryQueries)
+            assertEquals(SourceState.Answered, c.state.value.offlineMaps)
+            assertEquals(
+                listOf("Postfiliale Mitte", "Hotel Post", "Poststraße"),
+                c.state.value.listed
+                    .map { it.place.title },
+            )
+            assertEquals(
+                1,
+                c.state.value.listed
+                    .count { it.place.osm == postOffice.osm },
+            )
+
+            // Offline with no place of the kind: text-search name matches still show.
+            offlineQueries.clear()
+            offlineCategoryPlaces = emptyList()
+            offlinePlaces = listOf(closerHotelPost, postStrasse)
+            c.onQueryChange("post", berlin)
+            c.submit(berlin)
+            advanceUntilIdle()
+
+            assertEquals(listOf("post"), offlineQueries)
+            assertEquals(
+                listOf("Hotel Post", "Poststraße"),
+                c.state.value.listed
+                    .map { it.place.title },
+            )
+
+            // Online (Photon answers): text search of the offline maps is not asked.
+            offlineQueries.clear()
+            search.photonDown = false
+            search.pinakesDown = false
+            offlineCategoryPlaces = listOf(postOffice)
+            c.onQueryChange("post", berlin)
+            c.submit(berlin)
+            advanceUntilIdle()
+
+            assertEquals(emptyList(), offlineQueries)
         }
 }

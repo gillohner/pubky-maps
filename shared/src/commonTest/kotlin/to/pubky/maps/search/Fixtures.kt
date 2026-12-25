@@ -22,3 +22,15 @@ internal object Fixtures {
     val oldTown = GeoBox(west = 8.5418, south = 47.3692, east = 8.5462, north = 47.3758)
     val oldTownArea = SearchArea(centre = GeoPoint(47.3725, 8.544), zoom = 16.0, halfDiagonalMeters = 400.0, view = oldTown)
 }
+
+internal fun registerTestSearchAssets() {
+    registerSearchAssets { path ->
+        val file =
+            listOf(
+                "../androidApp/src/main/assets/$path".toPath(),
+                "androidApp/src/main/assets/$path".toPath(),
+                "src/main/assets/$path".toPath(),
+            ).firstOrNull { FileSystem.SYSTEM.exists(it) } ?: return@registerSearchAssets null
+        FileSystem.SYSTEM.read(file) { readByteArray() }
+    }
+}

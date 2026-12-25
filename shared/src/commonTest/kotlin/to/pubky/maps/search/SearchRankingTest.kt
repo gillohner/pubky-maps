@@ -5,14 +5,22 @@ import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.links.OsmId
 import to.pubky.maps.links.OsmType
 import to.pubky.maps.offline.OfflinePlace
+import to.pubky.maps.place.GeoBox
 import to.pubky.maps.place.PlaceSource
+import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.test.fail
 
 class SearchRankingTest {
+    @BeforeTest
+    fun setUp() {
+        registerTestSearchAssets()
+    }
+
     private fun rank(
         slug: String,
         query: String,
@@ -255,6 +263,318 @@ class SearchRankingTest {
         assertEquals("10 km", formatDistance(9_960.0))
         assertEquals("156 km", formatDistance(155_800.0))
         assertEquals(155.8, distanceMeters(Fixtures.zurich.centre, GeoPoint(46.0038007, 8.9512275)) / 1000, 0.1)
+    }
+
+    @Test
+    fun categorySearchRanksNearbyPlacesFirstAndHidesFarNameMatchesUntilEverywhere() {
+        val berlin =
+            SearchArea(
+                GeoPoint(52.5200, 13.4050),
+                zoom = 15.0,
+                halfDiagonalMeters = 1_200.0,
+                view = GeoBox(13.385, 52.510, 13.425, 52.530),
+            )
+        val apotheke = searchCategoryOf("apotheke", listOf("de", "en"))!!
+        // Photon only returns a literal "Pharmacy" in Toronto (6,465 km) and a nearby shop named Apotheke.
+        val torontoPharmacy =
+            photonPlace(999, "Pharmacy", 43.6532, -79.3832, rank = 0, key = "shop", value = "gift")
+        val nearNameOnly =
+            photonPlace(998, "Apotheke Museum", 52.5210, 13.4060, rank = 1, key = "tourism", value = "museum")
+        // Overpass returns local German-named pharmacies with opening hours (none containing "apotheke" in name).
+        val overpass =
+            listOf(
+                OfflinePlace(
+                    name = "Bären-Apotheke",
+                    osm = OsmId(OsmType.Node, 1),
+                    key = "amenity",
+                    value = "pharmacy",
+                    category = "Pharmacy",
+                    point = GeoPoint(52.5202, 13.4052),
+                    address = "Torstraße 10, Berlin",
+                    openingHours = "Mo-Fr 08:00-19:00",
+                ),
+                OfflinePlace(
+                    name = "Grüne Gesundbrunnen",
+                    osm = OsmId(OsmType.Node, 2),
+                    key = "amenity",
+                    value = "pharmacy",
+                    category = "Pharmacy",
+                    point = GeoPoint(52.5208, 13.4058),
+                ),
+            )
+        val local =
+            SearchRanking.rankWithMeta(
+                query = "apotheke",
+                area = berlin,
+                photon = listOf(torontoPharmacy, nearNameOnly),
+                pinakes = emptyList(),
+                scope = SearchScope.AreaFirst,
+                category = apotheke,
+                overpass = overpass,
+            )
+        assertTrue(local.farLeftOut)
+        assertEquals(listOf("Bären-Apotheke", "Grüne Gesundbrunnen", "Apotheke Museum"), local.results.map { it.place.title })
+        assertEquals("Mo-Fr 08:00-19:00", local.results.first().openingHours)
+
+        val everywhere =
+            SearchRanking.rankWithMeta(
+                query = "apotheke",
+                area = berlin,
+                photon = listOf(torontoPharmacy, nearNameOnly),
+                pinakes = emptyList(),
+                scope = SearchScope.Everywhere,
+                category = apotheke,
+                overpass = overpass,
+            )
+        assertTrue(everywhere.results.any { it.place.title == "Pharmacy" })
+    }
+
+    @Test
+    fun unnamedCategoryResultsAndFamousAddressesRankCorrectly() {
+        val tokyo =
+            SearchArea(
+                GeoPoint(35.6762, 139.6503),
+                zoom = 14.0,
+                halfDiagonalMeters = 6_000.0,
+                view = GeoBox(139.635, 35.650, 139.760, 35.690),
+            )
+        val atm = searchCategoryOf("ATM")!!
+        val rows =
+            SearchRanking.rank(
+                query = "ATM",
+                area = tokyo,
+                photon = listOf(photonPlace(50, "Atrium Mall", 35.6763, 139.6504, rank = 0, key = "shop", value = "mall")),
+                pinakes = emptyList(),
+                category = atm,
+                overpass =
+                    listOf(
+                        OfflinePlace("Seven Bank", OsmId(OsmType.Node, 10), "amenity", "atm", "ATM", GeoPoint(35.6764, 139.6505)),
+                        OfflinePlace("ATM", OsmId(OsmType.Node, 11), "amenity", "atm", "ATM", GeoPoint(35.6768, 139.6508)),
+                    ),
+            )
+        assertEquals(listOf("Seven Bank", "ATM", "Atrium Mall"), rows.map { it.place.title })
+
+        val tokyoTower =
+            SearchRanking.rank(
+                query = "Tokyo Tower",
+                area = tokyo,
+                photon =
+                    listOf(
+                        photonPlace(60, "Tokyo Tower", 35.6586, 139.7454, rank = 0, key = "tourism", value = "attraction"),
+                        photonPlace(61, "Tower Cafe", 35.6762, 139.6503, rank = 1, key = "amenity", value = "cafe"),
+                    ),
+                pinakes = emptyList(),
+                category = searchCategoryOf("Tokyo Tower", listOf("en", "ja")),
+            )
+        assertEquals("Tokyo Tower", tokyoTower.first().place.title)
+    }
+
+    @Test
+    fun farPhotonSettlementWhoseWholeNameMatchesCategoryStaysListed() {
+        val berlin =
+            SearchArea(
+                GeoPoint(52.5200, 13.4050),
+                zoom = 15.0,
+                halfDiagonalMeters = 1_200.0,
+                view = GeoBox(13.385, 52.510, 13.425, 52.530),
+            )
+        val liegeCategory = assertNotNull(searchCategoryOf("Liege", listOf("de", "en")))
+        val liegeCity =
+            PhotonPlace(
+                osm = OsmId(OsmType.Relation, 1_407_192),
+                name = "Liège",
+                point = GeoPoint(50.6326, 5.5797),
+                osmKey = "place",
+                osmValue = "city",
+                type = "city",
+                street = null,
+                houseNumber = null,
+                postcode = null,
+                city = "Liège",
+                state = "Wallonia",
+                country = "Belgium",
+                rank = 0,
+            )
+        val farNamedCafe =
+            photonPlace(777, "Liege", 48.1351, 11.5820, rank = 1, key = "amenity", value = "cafe")
+        val localLounger =
+            OfflinePlace(
+                name = "Parkliege",
+                osm = OsmId(OsmType.Node, 888),
+                key = "amenity",
+                value = "lounger",
+                category = "Lounger",
+                point = GeoPoint(52.5205, 13.4055),
+            )
+
+        val withoutLocal =
+            SearchRanking.rankWithMeta(
+                query = "Liege",
+                area = berlin,
+                photon = listOf(liegeCity, farNamedCafe),
+                pinakes = emptyList(),
+                scope = SearchScope.AreaFirst,
+                category = liegeCategory,
+            )
+        assertTrue(withoutLocal.results.any { it.place.title == "Liège" })
+        assertTrue(withoutLocal.results.none { it.place.title == "Liege" })
+        assertTrue(withoutLocal.farLeftOut)
+
+        val withLocal =
+            SearchRanking.rankWithMeta(
+                query = "Liege",
+                area = berlin,
+                photon = listOf(liegeCity, farNamedCafe),
+                pinakes = emptyList(),
+                scope = SearchScope.AreaFirst,
+                category = liegeCategory,
+                overpass = listOf(localLounger),
+            )
+        assertEquals(listOf("Parkliege", "Liège"), withLocal.results.map { it.place.title })
+        assertTrue(withLocal.farLeftOut)
+    }
+
+    @Test
+    fun offlineCategoryAndNameMatchesRankKindFirstAndCutOffFarNameMatches() {
+        val zurich =
+            SearchArea(
+                GeoPoint(47.3769, 8.5417),
+                zoom = 15.0,
+                halfDiagonalMeters = 800.0,
+                view = GeoBox(8.530, 47.370, 8.555, 47.385),
+            )
+        val stationCategory = SearchCategory(listOf(OsmTag("railway", "station")), PlaceKind.Transit)
+        val station =
+            OfflinePlace(
+                name = "Zürich HB",
+                osm = OsmId(OsmType.Node, 1001),
+                key = "railway",
+                value = "station",
+                category = "Train station",
+                point = GeoPoint(47.3779, 8.5403),
+            )
+        val nearRestaurant =
+            OfflinePlace(
+                name = "Restaurant Bahnhof",
+                osm = OsmId(OsmType.Node, 1002),
+                key = "amenity",
+                value = "restaurant",
+                category = "Restaurant",
+                point = GeoPoint(47.3770, 8.5416),
+            )
+        val farRestaurant =
+            OfflinePlace(
+                name = "Restaurant Bahnhof Aarau",
+                osm = OsmId(OsmType.Node, 1003),
+                key = "amenity",
+                value = "restaurant",
+                category = "Restaurant",
+                point = GeoPoint(47.3920, 8.0510),
+            )
+        val osmNullStation =
+            OfflinePlace(
+                name = "Bahnhof Selnau",
+                osm = null,
+                key = "railway",
+                value = "station",
+                category = "Train station",
+                point = GeoPoint(47.3720, 8.5320),
+            )
+        val osmNullNearRestaurant =
+            OfflinePlace(
+                name = "Café Bahnhof",
+                osm = null,
+                key = "amenity",
+                value = "cafe",
+                category = "Café",
+                point = GeoPoint(47.3772, 8.5419),
+            )
+
+        // With both category and name matches: station comes first, nearby restaurant follows, far restaurant is cut off.
+        val both =
+            SearchRanking.rankWithMeta(
+                query = "bahnhof",
+                area = zurich,
+                photon = emptyList(),
+                pinakes = emptyList(),
+                offline = listOf(farRestaurant, nearRestaurant, station, osmNullNearRestaurant, osmNullStation),
+                scope = SearchScope.AreaFirst,
+                category = stationCategory,
+            )
+        assertTrue(both.farLeftOut)
+        assertEquals(
+            listOf("Zürich HB", "Bahnhof Selnau", "Restaurant Bahnhof", "Café Bahnhof"),
+            both.results.map { it.place.title },
+        )
+
+        // With no place of the kind: name matches still show.
+        val namesOnly =
+            SearchRanking.rankWithMeta(
+                query = "bahnhof",
+                area = zurich,
+                photon = emptyList(),
+                pinakes = emptyList(),
+                offline = listOf(nearRestaurant, farRestaurant),
+                scope = SearchScope.AreaFirst,
+                category = stationCategory,
+            )
+        assertTrue(namesOnly.farLeftOut)
+        assertEquals(listOf("Restaurant Bahnhof"), namesOnly.results.map { it.place.title })
+
+        // Everywhere includes the far restaurant too.
+        val everywhere =
+            SearchRanking.rankWithMeta(
+                query = "bahnhof",
+                area = zurich,
+                photon = emptyList(),
+                pinakes = emptyList(),
+                offline = listOf(farRestaurant, nearRestaurant, station),
+                scope = SearchScope.Everywhere,
+                category = stationCategory,
+            )
+        assertTrue(everywhere.results.any { it.place.title == "Restaurant Bahnhof Aarau" })
+    }
+
+    @Test
+    fun overpassRowFoundThroughSecondaryPresetTagStillCountsAsCategoryMatch() {
+        val london =
+            SearchArea(
+                GeoPoint(51.5072, -0.1276),
+                zoom = 15.0,
+                halfDiagonalMeters = 800.0,
+                view = GeoBox(-0.140, 51.500, -0.115, 51.515),
+            )
+        val chemist = assertNotNull(searchCategoryOf("chemist", listOf("en-GB", "en")))
+        val secondaryOverpass =
+            OfflinePlace(
+                name = "Boots",
+                osm = OsmId(OsmType.Node, 2001),
+                key = "shop",
+                value = "chemist",
+                category = "Chemist shop",
+                point = GeoPoint(51.5080, -0.1280),
+            )
+        val closerNameOnly =
+            OfflinePlace(
+                name = "Chemist Bar",
+                osm = OsmId(OsmType.Node, 2002),
+                key = "amenity",
+                value = "bar",
+                category = "Bar",
+                point = GeoPoint(51.5072, -0.1276),
+            )
+        val ranked =
+            SearchRanking.rank(
+                query = "chemist",
+                area = london,
+                photon = emptyList(),
+                pinakes = emptyList(),
+                offline = listOf(closerNameOnly),
+                scope = SearchScope.AreaFirst,
+                category = chemist,
+                overpass = listOf(secondaryOverpass),
+            )
+        assertEquals(listOf("Boots", "Chemist Bar"), ranked.map { it.place.title })
     }
 
     /**

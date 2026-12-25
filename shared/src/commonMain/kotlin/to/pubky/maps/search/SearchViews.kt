@@ -497,7 +497,11 @@ internal fun recentsFor(
     recents: List<RecentSearch>,
 ): List<RecentSearch>? {
     val text = state.query.trim()
-    if (state.listed.isNotEmpty() || state.photon != SourceState.Idle || state.pinakes != SourceState.Idle) return null
+    if (state.listed.isNotEmpty() || state.photon != SourceState.Idle || state.pinakes != SourceState.Idle ||
+        state.overpass != SourceState.Idle
+    ) {
+        return null
+    }
     if (text.isEmpty()) return recents
     if (text.length >= SearchController.MIN_QUERY_LENGTH) return null
     val prefix = normalizeForMatch(text)
@@ -574,7 +578,7 @@ internal fun statusLine(
             "Search is not answering: places from your offline maps"
         }
 
-        state.photon == SourceState.Unreachable -> {
+        state.photon == SourceState.Unreachable && state.overpass != SourceState.Answered -> {
             "Search is not answering: no addresses or streets"
         }
 
@@ -585,7 +589,7 @@ internal fun statusLine(
         !state.searching &&
             state.resultsAreCurrent &&
             state.listed.isEmpty() &&
-            (state.photon == SourceState.Answered || state.pinakes == SourceState.Answered) -> {
+            (state.photon == SourceState.Answered || state.pinakes == SourceState.Answered || state.overpass == SourceState.Answered) -> {
             // A category's places in view are on the map, from its tiles (CategoryPins), list or not.
             if (state.categoryOnMap != null) {
                 "Nothing to list for “$text”: the map marks any in view"

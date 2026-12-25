@@ -1,7 +1,10 @@
 package to.pubky.maps.search
 
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.IO
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
@@ -51,8 +54,13 @@ data class SearchState(
     val results: List<SearchResult> = emptyList(),
     val photon: SourceState = SourceState.Idle,
     val pinakes: SourceState = SourceState.Idle,
-    /** The offline maps' places: asked when Photon cannot be reached; Idle when not asked or none can be searched. */
+    val overpass: SourceState = SourceState.Idle,
+    /** The offline maps' places: asked on failure or category search; Idle when unused. */
     val offlineMaps: SourceState = SourceState.Idle,
+    /** The category resolved for [resultsCategoryQuery] (using phone, English, or local country languages). */
+    val resultsCategory: SearchCategory? = null,
+    val resultsCategoryQuery: String = "",
+    val farLeftOut: Boolean = false,
     val selected: SearchResult? = null,
     /** Counts the times search itself set [query] (not typing), so the bar takes the new text. */
     val textSetBySearch: Int = 0,
@@ -139,8 +147,17 @@ data class SearchState(
      */
     val listedScope: SearchScope
         get() =
-            if (!filters.pinakesOnly && scope == SearchScope.AreaFirst && !fittedElsewhere &&
-                listsAreaByDefault(resultsQuery, resultsViewKnown, scopePickedFor) &&
+            if (resultsViewKnown && !filters.pinakesOnly && scope == SearchScope.AreaFirst && !fittedElsewhere &&
+                listsAreaByDefault(
+                    resultsQuery,
+                    resultsViewKnown,
+                    scopePickedFor,
+                    if (resultsCategoryQuery.isNotEmpty() && resultsCategoryQuery.trim() == resultsQuery.trim()) {
+                        resultsCategory
+                    } else {
+                        searchCategoryOf(resultsQuery)
+                    },
+                ) &&
                 (results.any { it.inView == true } || marked.any { it.liesIn(markedArea) })
             ) {
                 SearchScope.ThisArea
@@ -182,10 +199,11 @@ data class SearchState(
                 mode == SearchMode.Results &&
                     resultsAreCurrent &&
                     resultsQuery.trim() != fittedQuery &&
-                    r.any { it.place.point != null }
+                    r.any { it.place.point != null } &&
+                    !(categoryOnMap != null && r.none { it.inView == true } && overpass == SourceState.Loading)
             }
 
-    val searching: Boolean get() = photon == SourceState.Loading || pinakes == SourceState.Loading
+    val searching: Boolean get() = photon == SourceState.Loading || pinakes == SourceState.Loading || overpass == SourceState.Loading
 
     /**
      * "Search this area" ([SearchController.searchThisArea]) is offered: the results of a text search
@@ -198,7 +216,7 @@ data class SearchState(
                 mapMovedSinceAsked &&
                 resultsAreCurrent &&
                 resultsQuery.isNotBlank() &&
-                (photon != SourceState.Idle || pinakes != SourceState.Idle)
+                (photon != SourceState.Idle || pinakes != SourceState.Idle || overpass != SourceState.Idle)
 
     /**
      * The chips This area / Everywhere are shown over the results: their search knew the map's view,
@@ -215,6 +233,7 @@ data class SearchState(
                 (
                     scope != SearchScope.AreaFirst ||
                         (listedScope == SearchScope.ThisArea && (elsewhereLeftOut || results.any { it.inView == false })) ||
+                        (resultsAreCurrent && farLeftOut) ||
                         (resultsAreCurrent && scopePickedFor == resultsQuery.trim()) ||
                         (listed.any { it.inView == true } && listed.any { it.inView == false })
                 )
@@ -262,7 +281,11 @@ data class SearchState(
     val offersChips: Boolean get() = offersScope || offersTypeFilter || offeredTags.isNotEmpty()
 
     /** Neither source could be reached: search is offline. */
-    val offline: Boolean get() = photon == SourceState.Unreachable && pinakes == SourceState.Unreachable
+    val offline: Boolean
+        get() =
+            photon == SourceState.Unreachable &&
+                pinakes == SourceState.Unreachable &&
+                (overpass == SourceState.Unreachable || overpass == SourceState.Idle)
 
     /** True when [text] combined with [filters] asks Pinakes alone (no Photon or offline places). */
     internal fun asksPinakesOnly(text: String): Boolean = isEventSearch(text) || parseTagSearch(text) != null || filters.pinakesOnly
@@ -306,6 +329,8 @@ class SearchController(
     private val debounce: Duration = DEBOUNCE,
     private val offline: OfflinePlaceSearch? = null,
     private val hours: KeptOpeningHours? = null,
+    private val languagesFor: (SearchArea) -> List<String> = { area -> CountryLanguages.languagesFor(area.centre, "en") },
+    private val io: CoroutineDispatcher = Dispatchers.IO,
 ) {
     private val _state = MutableStateFlow(SearchState())
     val state: StateFlow<SearchState> = _state.asStateFlow()
@@ -476,7 +501,9 @@ class SearchController(
                     val pinakesOnly = current.asksPinakesOnly(searchText)
                     val photonDone =
                         current.photon == SourceState.Answered || (pinakesOnly && current.photon == SourceState.Idle)
-                    photonDone && current.pinakes == SourceState.Answered
+                    val overpassDone =
+                        current.overpass == SourceState.Answered || current.overpass == SourceState.Idle
+                    photonDone && current.pinakes == SourceState.Answered && overpassDone
                 }
         // A search for this very text that is already on its way is awaited, not asked again; but not
         // a plus code's town looked up as typed, which takes only a town of that very name.
@@ -543,7 +570,8 @@ class SearchController(
         _state.update {
             val elsewhere =
                 it.scope == SearchScope.AreaFirst && it.listedScope == SearchScope.AreaFirst &&
-                    it.resultsQuery.trim() == query.trim() && listsAreaByDefault(query, it.resultsViewKnown, it.scopePickedFor)
+                    it.resultsQuery.trim() == query.trim() &&
+                    listsAreaByDefault(query, it.resultsViewKnown, it.scopePickedFor, it.resultsCategory)
             it.copy(fittedQuery = query.trim(), fittedElsewhere = it.fittedElsewhere || elsewhere)
         }
 
@@ -659,7 +687,8 @@ class SearchController(
             if (from == null) {
                 s.copy(scope = scope)
             } else {
-                val again = from.copy(results = ranked(from.text, from.area, from.answers, scope, s.filters))
+                val ranked = ranked(from.text, from.area, from.answers, scope, s.filters, from.category)
+                val again = from.copy(results = ranked.results)
                 listed = again
                 // The bar's text, as fitting and the chips compare it (a source may be asked a text parsed from it).
                 val text = s.resultsQuery.trim().takeIf { s.resultsAreCurrent }
@@ -668,6 +697,7 @@ class SearchController(
                         scope = scope,
                         results = again.results,
                         elsewhereLeftOut = false,
+                        farLeftOut = ranked.farLeftOut,
                         // Only results on the map: a tap while typing moved nothing, and Search then still fits them.
                         fittedQuery = text?.takeIf { s.mode == SearchMode.Results } ?: s.fittedQuery,
                         // Also for a tap while typing: these answers list the scope tapped, not This area by default.
@@ -863,7 +893,15 @@ class SearchController(
         if (!sameIdle && !sameSearch) return
         val scope = if (sameIdle) snapshot.state.scope else currentState.scope
         val filters = if (sameIdle) snapshot.state.filters else currentState.filters
-        val restored = ranked(snapshot.shown.text, snapshot.shown.area, snapshot.shown.answers, scope, filters)
+        val restored =
+            ranked(
+                snapshot.shown.text,
+                snapshot.shown.area,
+                snapshot.shown.answers,
+                scope,
+                filters,
+                snapshot.shown.category,
+            ).results
         shown = snapshot.shown.copy(results = restored)
         _state.update { s ->
             val base = if (s.mode == SearchMode.Idle) snapshot.state else s
@@ -963,7 +1001,11 @@ class SearchController(
             resultsQuery = "",
             photon = SourceState.Idle,
             pinakes = SourceState.Idle,
+            overpass = SourceState.Idle,
             offlineMaps = SourceState.Idle,
+            resultsCategory = null,
+            resultsCategoryQuery = "",
+            farLeftOut = false,
             resultsViewKnown = false,
             marked = emptyList(),
             elsewhereLeftOut = false,
@@ -987,7 +1029,11 @@ class SearchController(
         waitsForSearch = false,
         photon = SourceState.Idle,
         pinakes = SourceState.Idle,
+        overpass = SourceState.Idle,
         offlineMaps = SourceState.Idle,
+        resultsCategory = null,
+        resultsCategoryQuery = "",
+        farLeftOut = false,
         resultsViewKnown = false,
         marked = emptyList(),
         elsewhereLeftOut = false,
@@ -1003,9 +1049,10 @@ class SearchController(
         a: Answers,
         scope: SearchScope,
         filters: SearchFilters,
-    ): List<SearchResult> =
-        SearchRanking
-            .rank(
+        category: SearchCategory?,
+    ): SearchRanking.RankedResults {
+        val ranked =
+            SearchRanking.rankWithMeta(
                 text,
                 area,
                 mergePhotonAnswers(a.photon.inView, a.photon.near),
@@ -1013,7 +1060,11 @@ class SearchController(
                 a.offline,
                 scope,
                 filters,
-            ).map { r -> r.withHours(a.hours) }
+                category = category,
+                overpass = a.overpass,
+            )
+        return ranked.copy(results = ranked.results.map { r -> r.withHours(a.hours) })
+    }
 
     /**
      * The results [a] give for [text] (in the bar as [query]) searched in [area], listed as [s] lists
@@ -1028,16 +1079,22 @@ class SearchController(
         area: SearchArea,
         a: Answers,
         marked: List<SearchResult>,
-    ): Pair<List<SearchResult>, Boolean> {
+        category: SearchCategory?,
+    ): Triple<List<SearchResult>, Boolean, Boolean> {
         val byDefault =
             !s.filters.pinakesOnly && s.scope == SearchScope.AreaFirst && !s.fittedElsewhere &&
-                listsAreaByDefault(query, area.view != null, s.scopePickedFor)
-        if (!byDefault) return ranked(text, area, a, s.scope, s.filters) to false
-        val both = ranked(text, area, a, SearchScope.AreaFirst, s.filters)
-        val inArea = ranked(text, area, a, SearchScope.ThisArea, s.filters)
+                listsAreaByDefault(query, area.view != null, s.scopePickedFor, category)
+        if (!byDefault) {
+            val res = ranked(text, area, a, s.scope, s.filters, category)
+            return Triple(res.results, false, res.farLeftOut)
+        }
+        val both = ranked(text, area, a, SearchScope.AreaFirst, s.filters, category)
+        val inArea = ranked(text, area, a, SearchScope.ThisArea, s.filters, category)
         // The rows "Search this area" keeps of the area before are no place in this one.
-        if (inArea.isEmpty() && marked.none { it.liesIn(area) }) return both to false
-        return inArea to both.any { it.inView == false }
+        if (inArea.results.isEmpty() && marked.none { it.liesIn(area) }) {
+            return Triple(both.results, false, both.farLeftOut)
+        }
+        return Triple(inArea.results, both.results.any { it.inView == false }, inArea.farLeftOut || both.farLeftOut)
     }
 
     /** Asks both sources; the list updates as each answers. */
@@ -1048,18 +1105,23 @@ class SearchController(
         keepUserMoved: Boolean = false,
     ) {
         plusCodeNearTown(text)?.let { return placeNearTown(it, area, typing) }
+        CategoryPresets.ensureLoaded(io)
+        CountryLanguages.ensureLoaded(io)
         val current = state.value
         val query = current.query
         val filters = current.filters
         // Events, Pubky `#tag` searches and active tag/event filter chips ask Pinakes alone.
         val pinakesOnly = current.asksPinakesOnly(text)
+        val category = if (pinakesOnly) null else searchCategoryOf(text, languagesFor(area))
         val viewState = if (area.viewToAsk != null) SourceState.Loading else SourceState.Idle
         val photonAnswers =
             SourceAnswers<PhotonPlace>(
                 nearState = if (pinakesOnly) SourceState.Idle else SourceState.Loading,
                 inViewState = if (pinakesOnly) SourceState.Idle else viewState,
             )
-        val answers = MutableStateFlow(Answers(photonAnswers, SourceAnswers<PinakesPlace>(inViewState = viewState)))
+        val overpassState = if (category != null) SourceState.Loading else SourceState.Idle
+        val answers =
+            MutableStateFlow(Answers(photonAnswers, SourceAnswers<PinakesPlace>(inViewState = viewState), overpassState = overpassState))
         // Only if the text is still the same: a search cancelled in between must not leave a spinner.
         // From here the results answer the map as it is now, until the user moves it.
         _state.update {
@@ -1067,6 +1129,7 @@ class SearchController(
                 it.copy(
                     photon = if (pinakesOnly) SourceState.Idle else SourceState.Loading,
                     pinakes = SourceState.Loading,
+                    overpass = overpassState,
                     mapMovedSinceAsked = if (keepUserMoved) it.mapMovedSinceAsked else false,
                     scopePickedFor = null,
                     markedArea = if (filters.pinakesOnly || (keepUserMoved && it.mapMovedSinceAsked)) null else area,
@@ -1084,17 +1147,21 @@ class SearchController(
                 if (!it.stillFor(query)) return@update it
                 // The marks of another text's search are no places of this one.
                 val marked = if (!it.filters.pinakesOnly && it.resultsQuery.trim() == query.trim()) it.marked else emptyList()
-                val (results, elsewhereLeftOut) = rankedFor(it, query, text, area, a, marked)
-                val now = Shown(text, area, a, results)
+                val (results, elsewhereLeftOut, farLeftOut) = rankedFor(it, query, text, area, a, marked, category)
+                val now = Shown(text, area, a, results, category)
                 listed = now
                 val next =
                     it.copy(
                         results = now.results,
                         marked = marked,
                         elsewhereLeftOut = elsewhereLeftOut,
+                        farLeftOut = farLeftOut,
+                        resultsCategory = category,
+                        resultsCategoryQuery = query,
                         resultsQuery = query,
                         photon = a.photon.state,
                         pinakes = a.pinakes.state,
+                        overpass = a.overpassState,
                         offlineMaps = a.offlineState,
                         resultsViewKnown = area.view != null,
                     )
@@ -1104,19 +1171,27 @@ class SearchController(
                 )
             }
             listed?.let { shown = it }
+            val allOnlineDown =
+                a.photon.state == SourceState.Unreachable &&
+                    a.pinakes.state == SourceState.Unreachable &&
+                    (a.overpassState == SourceState.Unreachable || a.overpassState == SourceState.Idle)
+            val anyAnswered =
+                a.photon.state == SourceState.Answered ||
+                    a.pinakes.state == SourceState.Answered ||
+                    a.overpassState == SourceState.Answered
             when {
-                a.photon.state == SourceState.Unreachable && a.pinakes.state == SourceState.Unreachable -> {
+                allOnlineDown -> {
                     health?.failed(ServicePart.Search)
                 }
 
-                a.photon.state == SourceState.Answered || a.pinakes.state == SourceState.Answered -> {
+                anyAnswered -> {
                     health?.recovered(ServicePart.Search)
                 }
 
                 else -> {}
             }
         }
-        searchBoth(text, area, filters, answers, ::publish, askPhoton = !pinakesOnly)
+        searchBoth(text, area, filters, category, answers, ::publish, askPhoton = !pinakesOnly)
     }
 
     /**
@@ -1195,25 +1270,75 @@ class SearchController(
         text: String,
         area: SearchArea,
         filters: SearchFilters,
+        category: SearchCategory?,
         answers: MutableStateFlow<Answers>,
         publish: (Answers) -> Unit,
         askPhoton: Boolean,
     ) {
         val view = area.viewToAsk
         coroutineScope {
+            val offlineCategoryJob =
+                if (category != null && offline != null) {
+                    launch {
+                        val places = searchOfflineCategory(category.tags, area)
+                        if (!places.isNullOrEmpty()) {
+                            val kept = keptHours(places.map { it.osm })
+                            publish(
+                                answers.updateAndGet {
+                                    it.copy(
+                                        offline = mergeOfflinePlaces(it.offline, places),
+                                        offlineState = SourceState.Answered,
+                                        hours = it.hours + kept,
+                                    )
+                                },
+                            )
+                        }
+                    }
+                } else {
+                    null
+                }
             if (askPhoton) {
                 launch {
                     val answer = search.photon(text, area)
                     // Asked before Photon's failure shows, so the list goes straight to the offline places.
-                    val places = if (answer is SourceAnswer.Unreachable) searchOffline(text, area) else null
+                    // Even for a category word, text search still runs so places named after the word are listed too.
+                    val places =
+                        if (answer is SourceAnswer.Unreachable) {
+                            offlineCategoryJob?.join()
+                            searchOffline(text, area)
+                        } else {
+                            null
+                        }
                     // Read before the rows show, so a row does not grow a line under the finger.
                     val kept = keptHours(answer.valueOrEmpty().map { it.osm } + places.orEmpty().map { it.osm })
                     publish(
                         answers.updateAndGet {
+                            val mergedOffline =
+                                if (places != null) {
+                                    mergeOfflinePlaces(it.offline, places)
+                                } else {
+                                    it.offline
+                                }
                             it.copy(
                                 photon = it.photon.copy(near = answer.valueOrEmpty(), nearState = answer.state()),
-                                offline = places.orEmpty(),
-                                offlineState = if (places != null) SourceState.Answered else SourceState.Idle,
+                                offline = mergedOffline,
+                                offlineState = if (places != null) SourceState.Answered else it.offlineState,
+                                hours = it.hours + kept,
+                            )
+                        },
+                    )
+                }
+            }
+            if (category != null) {
+                launch {
+                    val answer = search.overpassCategory(category, area)
+                    val places = answer.valueOrEmpty()
+                    val kept = keptHours(places.map { it.osm })
+                    publish(
+                        answers.updateAndGet {
+                            it.copy(
+                                overpass = places,
+                                overpassState = answer.state(),
                                 hours = it.hours + kept,
                             )
                         },
@@ -1269,6 +1394,19 @@ class SearchController(
         }
     }
 
+    /** The offline maps' places for [tags]; null when there are none to search or they cannot be read. */
+    private suspend fun searchOfflineCategory(
+        tags: List<OsmTag>,
+        area: SearchArea,
+    ): List<OfflinePlace>? =
+        try {
+            offline?.searchCategory(tags, area)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            null
+        }
+
     /** The offline maps' places for [text]; null when there are none to search or they cannot be read. */
     private suspend fun searchOffline(
         text: String,
@@ -1301,6 +1439,7 @@ class SearchController(
         val area: SearchArea,
         val answers: Answers,
         val results: List<SearchResult>,
+        val category: SearchCategory? = null,
     )
 
     private class HiddenOverture(
@@ -1312,6 +1451,8 @@ class SearchController(
     private data class Answers(
         val photon: SourceAnswers<PhotonPlace>,
         val pinakes: SourceAnswers<PinakesPlace>,
+        val overpass: List<OfflinePlace> = emptyList(),
+        val overpassState: SourceState = SourceState.Idle,
         val offline: List<OfflinePlace> = emptyList(),
         val offlineState: SourceState = SourceState.Idle,
         /** The opening hours kept for the answers' elements. */
@@ -1379,6 +1520,43 @@ class SearchController(
         /** The zoom a typed point is shown at. */
         const val COORDINATE_ZOOM = 16.0
     }
+}
+
+private fun mergeOfflinePlaces(
+    first: List<OfflinePlace>,
+    second: List<OfflinePlace>,
+): List<OfflinePlace> {
+    if (first.isEmpty()) return second
+    if (second.isEmpty()) return first
+    val merged = ArrayList<OfflinePlace>(first.size + second.size)
+    val osmIndex = HashMap<OsmId, Int>(first.size + second.size)
+    val nonOsm = HashSet<OfflinePlace>()
+
+    fun add(place: OfflinePlace) {
+        val osm = place.osm
+        if (osm != null) {
+            val existing = osmIndex[osm]
+            if (existing == null) {
+                osmIndex[osm] = merged.size
+                merged += place
+            } else {
+                val prev = merged[existing]
+                merged[existing] =
+                    prev.copy(
+                        address = prev.address ?: place.address,
+                        locality = prev.locality ?: place.locality,
+                        category = prev.category ?: place.category,
+                        otherWords = prev.otherWords ?: place.otherWords,
+                        openingHours = prev.openingHours ?: place.openingHours,
+                    )
+            }
+        } else if (nonOsm.add(place)) {
+            merged += place
+        }
+    }
+    first.forEach(::add)
+    second.forEach(::add)
+    return merged
 }
 
 private fun <T> MutableStateFlow<T>.updateAndGet(transform: (T) -> T): T {
@@ -1483,7 +1661,8 @@ internal fun listsAreaByDefault(
     query: String,
     viewKnown: Boolean,
     scopePickedFor: String?,
-): Boolean = viewKnown && scopePickedFor != query.trim() && searchCategoryOf(query) != null
+    category: SearchCategory? = searchCategoryOf(query),
+): Boolean = viewKnown && scopePickedFor != query.trim() && category != null
 
 /** True when the place lies in the view of [area], or [area] is not known (a mark listed before the map moved). */
 private fun SearchResult.liesIn(area: SearchArea?): Boolean {

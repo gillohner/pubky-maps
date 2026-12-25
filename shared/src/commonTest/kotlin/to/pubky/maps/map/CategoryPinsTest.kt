@@ -13,9 +13,11 @@ import to.pubky.maps.place.PlaceSource
 import to.pubky.maps.search.OsmTag
 import to.pubky.maps.search.PlaceKind
 import to.pubky.maps.search.SearchResult
+import to.pubky.maps.search.registerTestSearchAssets
 import to.pubky.maps.search.searchCategoryOf
 import to.pubky.maps.write.Kept
 import to.pubky.maps.write.SavedEntry
+import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -24,6 +26,11 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class CategoryPinsTest {
+    @BeforeTest
+    fun setUp() {
+        registerTestSearchAssets()
+    }
+
     private val cafes = assertNotNull(searchCategoryOf("cafe"))
     private val bars = assertNotNull(searchCategoryOf("bars"))
 
@@ -145,10 +152,31 @@ class CategoryPinsTest {
         val shop = assertNotNull(categoryPinResult(369164182, mapOf("name" to "Orell Füssli", "shop" to "books"), 47.37, 8.54))
         assertEquals("Bookshop", shop.place.category)
         assertEquals(PlaceKind.Shop, shop.kind)
-        // No name or no OSM element: no place page to open.
+        val toiletsCat = assertNotNull(searchCategoryOf("toilet"))
+        // Unnamed points stay hidden for named categories (cafe) but open by category label for toilets/ATMs.
         assertNull(categoryPinResult(8932932431, mapOf("subclass" to "cafe"), 47.37, 8.54))
+        val toilet =
+            assertNotNull(
+                categoryPinResult(
+                    id = 8932932431,
+                    properties = mapOf("class" to "toilets", "subclass" to "toilets"),
+                    lat = 47.37,
+                    lon = 8.54,
+                    category = toiletsCat,
+                ),
+            )
+        assertEquals("Toilets", toilet.place.name)
         assertNull(categoryPinResult(null, mapOf("name" to "Cafe", "subclass" to "cafe"), 47.37, 8.54))
         assertEquals(listOf(OsmTag("amenity", "cafe")), cafes.tags)
+
+        assertEquals(
+            """["match",["get","subclass"],["toilets"],true,false]""",
+            categoryFilterOf(toiletsCat, "poi", without = emptyList()).toString(),
+        )
+        assertEquals(
+            """["any",["==",["get","amenity"],"toilets"]]""",
+            categoryFilterOf(toiletsCat, "pois", without = emptyList()).toString(),
+        )
     }
 
     @Test
