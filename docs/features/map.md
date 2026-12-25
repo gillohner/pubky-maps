@@ -220,7 +220,9 @@ sheet:
 
 1. **Offline mode** ([Offline maps](offline.md#offline-mode)).
 2. **Map type**: three little maps side by side, one picked. **Default** is the base map alone.
-   **Terrain** shades the hills over it under the base map's labels. **Satellite** draws national
+   **Terrain** shades the hills over the base map's fills, buildings, roads and bridges, under
+   the labels after them (thin border lines that sit after street names in a dark style may cross
+   over Terrain). **Satellite** draws national
    aerial orthophotos where they exist (IGN France, basemap.at, PDOK Netherlands and PNOA Spain to
    zoom 19, swisstopo SWISSIMAGE to zoom 20, USGS to zoom 16, each bounded to stepped country
    boxes declared only where they overlap a buffered view area from zoom 10.5 and drawn from
@@ -268,12 +270,16 @@ sheet:
 
 - The choice is kept in the settings, and the map opens with it the next time.
 - Each tile layer is drawn from the first server of its list that serves a tile ([Settings and
-  servers](settings-and-servers.md)); Bitcoin draws from the phone, Outdoor essentials from the
-  base map's tiles, Wheelchair access and Vegan from Overpass online or from your regions and
-  areas offline (below), Trail conditions from Overpass online from zoom 14, and Foraging from
-  Open-Meteo online from zoom 10 (with forest leaf types from Overpass from zoom 14). A layer's
-  credit shows in **Map data** while it is drawn. A layer
-  that is off asks nothing. Pubky places off also stops asking Pinakes for the places in view.
+  servers](settings-and-servers.md)); Terrain, Transit, Cycling, Hiking, Trail conditions and
+  Street view all draw above every fill, building, road and bridge of the base map and under the
+  street and place names after them (labels a dark style puts lower, such as water names, stay
+  readable through them, and thin border lines that follow street names may cross over an overlay),
+  over Satellite and in Offline mode too (Trail conditions only online). Bitcoin draws from the
+  phone, Outdoor essentials from the base map's tiles, Wheelchair access and Vegan from Overpass
+  online or from your regions and areas offline (below), Trail conditions from Overpass online from
+  zoom 14, and Foraging from Open-Meteo online from zoom 10 (with forest leaf types from Overpass
+  from zoom 14). A layer's credit shows in **Map data** while it is drawn. A layer that is off
+  asks nothing. Pubky places off also stops asking Pinakes for the places in view.
 - When no server of a layer's list answers, one line under the toggles names every such layer
   ("Can't reach the terrain map and the hiking layer") with **Try again**, and the map's notice
   says "Can't reach map layers" (street-level photos keep their own "Can't reach street-level
@@ -503,14 +509,15 @@ zoom 12 and 13 as one cell fills the screen, while the centre badge stays visibl
 
 The map always shows the copyright credits of the style and imagery it draws, from their
 server-list entries, as one chip: "© OpenMapTiles © OpenStreetMap" on the default style
-("contributors" is left out), joined on Satellite by the active imagery's short credit (such as
-"© swisstopo", "USGS" or "Sentinel-2 by EOX"), or every credit when none is a copyright or named
-chip credit. TalkBack reads it as "Map data" with its credits. A tap opens **Map data**, a panel at
-the bottom with every credit of what the map shows in full, each a link: the map's style and
-layers, search's sources while results are on the map, the routing server's while a route is on it,
-and last **Report a map error**. The panel reaches at most under the status bar; on a short screen (a
-phone in landscape, the largest font) its rows scroll under its title. See
-[Data sources](../data-sources.md).
+("contributors" is left out), joined by the short credit of each active map type or overlay
+("© Mapterhorn", "Terrain Tiles", "© swisstopo", "USGS", "Sentinel-2 by EOX", "OpenRailwayMap",
+"Waymarked Trails", "Panoramax", "BTC Map", "Open-Meteo", or a custom overlay server's name), or
+every credit when none is a copyright or named chip credit. TalkBack reads it as "Map data" with
+its credits. A tap opens **Map data**, a panel at the bottom with every credit of what the map
+shows in full, each a link: the map's style and layers, search's sources while results are on the
+map, the routing server's while a route is on it, and last **Report a map error**. The panel
+reaches at most under the status bar; on a short screen (a phone in landscape, the largest font) its
+rows scroll under its title. See [Data sources](../data-sources.md).
 
 The results, the route sheet and guidance show no credits of their own; the route sheet's **More**
 opens Map data too. A search page that covers the whole map names its results' sources under them.

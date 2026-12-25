@@ -61,10 +61,12 @@ private val PlaceNameLayers = setOf("place", "place_labels")
 /**
  * The id of the base style's lowest layer of place names ([layers] from the bottom up, as the style
  * lists them), the one the highlights go under below [POI_HIGHLIGHT_OVER_PLACE_NAMES_ZOOM]: every
- * place name is then placed before them. Null when the style draws no place names.
+ * place name is then placed before them. Low-zoom `world` overview labels (`world-places`,
+ * `maxzoom: 7`, placed below regional roads and buildings) are skipped. Null when the style draws
+ * no place names.
  */
 fun placeNamesLayerOf(layers: List<StyleLayerRef>): String? =
-    layers.firstOrNull { it.type == "symbol" && it.sourceLayer in PlaceNameLayers && it.id.isNotEmpty() }?.id
+    layers.firstOrNull { it.type == "symbol" && it.sourceLayer in PlaceNameLayers && it.source != "world" && it.id.isNotEmpty() }?.id
 
 /** The source layers of street names: OpenMapTiles' and Shortbread's. */
 private val StreetNameLayers = setOf("transportation_name", "street_labels")
@@ -82,12 +84,33 @@ fun streetNamesLayerOf(layers: List<StyleLayerRef>): String? =
             it.type == "symbol" && it.sourceLayer in StreetNameLayers && it.id.isNotEmpty() && !it.id.startsWith(APP_LAYER_PREFIX)
         }?.id
 
+/** Layer types that draw base-map geometry or imagery (as opposed to text/icon `symbol` layers and `slot-` placeholders). */
+internal val OverlayGeometryTypes =
+    setOf("fill", "line", "fill-extrusion", "circle", "raster", "hillshade", "heatmap", "color-relief")
+
 /**
- * The id of the base style's lowest label layer ([layers] from the bottom up): what the map draws
- * over the base map (the street-level photo lines) goes under it, so street and place names stay
- * readable. Null when the style has no labels.
+ * The id of the first base-style symbol layer after the style's last drawn non-border geometry
+ * layer ([OverlayGeometryTypes], excluding [BOUNDARY_SOURCE_LAYERS] and ignoring app-composed
+ * layers and `slot-` placeholders): what the map draws over the base map ([DetailTiles],
+ * [StreetPhotoCoverage], [MapTypeTiles] Terrain) goes under it, so no fill, building, road, or
+ * bridge sits above the overlay while street names, place names, and lower labels such as
+ * `water_name` stay readable (thin border lines that follow street names in a style such as
+ * OpenFreeMap Dark may cross over the overlay). Null when no symbol layer follows that last
+ * geometry layer.
  */
-fun lowestLabelLayerOf(layers: List<StyleLayerRef>): String? = layers.firstOrNull { it.type == "symbol" && it.id.isNotEmpty() }?.id
+fun overlayAnchorOf(layers: List<StyleLayerRef>): String? {
+    val lastGeometry =
+        layers.indexOfLast { ref ->
+            ref.id.isNotEmpty() &&
+                !isAppMapLayer(ref.id) &&
+                ref.type in OverlayGeometryTypes &&
+                ref.sourceLayer !in BOUNDARY_SOURCE_LAYERS
+        }
+    return layers
+        .drop(lastGeometry + 1)
+        .firstOrNull { ref -> ref.id.isNotEmpty() && !isAppMapLayer(ref.id) && ref.type == "symbol" }
+        ?.id
+}
 
 /**
  * The base map's sources of points of interest. A source whose style draws its points of interest

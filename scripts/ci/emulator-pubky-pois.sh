@@ -670,23 +670,44 @@ dump=$(dump_ui terrain-kathmandu) || exit 1
 grep -q "Mapterhorn" "$dump" || fail "Kathmandu Terrain credits chip did not show Mapterhorn"
 
 for layer_spec in \
-    "transit transit-light-zurich Transit 47.3779 8.5402 15.0" \
-    "cycling cycling-light-lucerne Cycling 47.0502 8.3093 14.0" \
-    "hiking hiking-light-lucerne Hiking 47.0502 8.3093 14.0"; do
-    read -r key shot label lat lon zoom <<< "$layer_spec"
-    cat > "$out/settings-$key.json" <<JSON
-{"schemaVersion": 1, "mapDetails": {"$key": true}, "servers": {
+    "light|transit|transit-light-zurich|Transit|47.3779|8.5402|15.0" \
+    "light|cycling|cycling-light-lucerne|Cycling|47.0502|8.3093|14.0" \
+    "light|hiking|hiking-light-lucerne|Hiking|47.0502|8.3093|14.0" \
+    "dark|transit|transit-dark-zurich|Transit|47.3779|8.5402|15.0" \
+    "dark|cycling|cycling-dark-lucerne|Cycling|47.0502|8.3093|14.0" \
+    "dark|hiking|hiking-dark-lucerne|Hiking|47.0502|8.3093|14.0" \
+    "dark|street_photos|street-view-dark-paris|Street view|48.8566|2.3522|15.0"; do
+    IFS='|' read -r theme key shot label lat lon zoom <<< "$layer_spec"
+    if [ "$theme" = "dark" ]; then
+        adb shell cmd uimode night yes
+    else
+        adb shell cmd uimode night no
+    fi
+    if [ "$key" = "street_photos" ]; then
+        detail_json='"streetPhotosLayer": true'
+    else
+        detail_json="\"mapDetails\": {\"$key\": true}"
+    fi
+    cat > "$out/settings-$shot.json" <<JSON
+{"schemaVersion": 1, $detail_json, "servers": {
   "pinakes": [{"name": "Fixtures", "url": "http://127.0.0.1:$port"}],
   "nexus": [{"name": "Fixtures", "url": "http://127.0.0.1:$port"}]}}
 JSON
-    open_with_settings "$shot" "$out/settings-$key.json" "$lat" "$lon" "$zoom"
+    open_with_settings "$shot" "$out/settings-$shot.json" "$lat" "$lon" "$zoom"
     check_no_refused_edits "$shot"
-    xy=$(wait_for "Map layers" 10) || fail "no Map layers button on $label"
-    xy=$(tap_to "$xy" "Map layers" "$label" 10) || fail "the layers panel did not open on $label"
-    dump=$(dump_ui "$key-panel") || exit 1
-    [ "$(checked_of "$dump" "$label")" = true ] || fail "$label is not checked in the layers panel"
-    if grep -q "Can't reach" "$dump"; then fail "$label is unreachable in the layers panel"; fi
+    xy=$(wait_for "Map layers" 10) || fail "no Map layers button on $label ($theme)"
+    xy=$(tap_to "$xy" "Map layers" "$label" 10) || fail "the layers panel did not open on $label ($theme)"
+    dump=$(dump_ui "$shot-panel") || exit 1
+    [ "$(checked_of "$dump" "$label")" = true ] || fail "$label is not checked in the layers panel ($theme)"
+    if grep -q "Can't reach" "$dump"; then
+        if [ "$key" = "street_photos" ]; then
+            echo "::warning::no Panoramax server answered; $shot still recorded"
+        else
+            fail "$label is unreachable in the layers panel ($theme)"
+        fi
+    fi
 done
+adb shell cmd uimode night no
 
 check_strict_mode "Pubky points of interest"
 echo "Pubky points of interest test passed"

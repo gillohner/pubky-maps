@@ -95,6 +95,49 @@ class MapChromeTest {
             "©\u00A0OpenMapTiles ©\u00A0OpenStreetMap USGS Sentinel-2 by EOX",
             creditsChipText((openFreeMap + usgs + sentinel2).distinctBy { it.url }),
         )
+        // Every active overlay and terrain fallback shows its short credit on the chip once.
+        val mapterhorn = ServerDefaults.lists[to.pubky.maps.config.Service.Terrain][0].attribution
+        val awsTerrain = ServerDefaults.lists[to.pubky.maps.config.Service.Terrain][1].attribution
+        val transit = ServerDefaults.lists[to.pubky.maps.config.Service.Transit].single().attribution
+        val cycling = ServerDefaults.lists[to.pubky.maps.config.Service.Cycling].single().attribution
+        val hiking = ServerDefaults.lists[to.pubky.maps.config.Service.Hiking].single().attribution
+        val bitcoin = ServerDefaults.lists[to.pubky.maps.config.Service.BtcMap].single().attribution
+        val foraging = ServerDefaults.lists[to.pubky.maps.config.Service.OpenMeteo].single().attribution
+        val panoramax =
+            listOf(
+                streetPhotoCredit(
+                    to.pubky.maps.place
+                        .StreetPhotoTiles("https://panoramax.test/{z}/{x}/{y}.mvt", 15, "https://api.panoramax.xyz"),
+                ),
+            )
+        assertEquals(
+            "©\u00A0OpenMapTiles ©\u00A0OpenStreetMap ©\u00A0Mapterhorn",
+            creditsChipText(mapCreditsOf(openFreeMap, mapterhorn)),
+        )
+        assertEquals(
+            "©\u00A0OpenMapTiles ©\u00A0OpenStreetMap Terrain Tiles",
+            creditsChipText(mapCreditsOf(openFreeMap, awsTerrain)),
+        )
+        assertEquals(
+            "©\u00A0OpenMapTiles ©\u00A0OpenStreetMap OpenRailwayMap",
+            creditsChipText(mapCreditsOf(openFreeMap, transit)),
+        )
+        assertEquals(
+            "©\u00A0OpenMapTiles ©\u00A0OpenStreetMap Waymarked Trails",
+            creditsChipText(mapCreditsOf(openFreeMap, cycling + hiking)),
+        )
+        assertEquals(
+            "©\u00A0OpenMapTiles ©\u00A0OpenStreetMap Panoramax",
+            creditsChipText(mapCreditsOf(openFreeMap, panoramax)),
+        )
+        assertEquals(
+            "©\u00A0OpenMapTiles ©\u00A0OpenStreetMap BTC Map",
+            creditsChipText(mapCreditsOf(openFreeMap, bitcoin)),
+        )
+        assertEquals(
+            "©\u00A0OpenMapTiles ©\u00A0OpenStreetMap Open-Meteo",
+            creditsChipText(mapCreditsOf(openFreeMap, foraging)),
+        )
 
         val data =
             MapDataUi(

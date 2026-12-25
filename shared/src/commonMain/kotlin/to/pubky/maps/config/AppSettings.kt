@@ -259,13 +259,17 @@ data class AppSettings(
         // A layer's tiles credit their host; the overlays draw OpenStreetMap data too.
         val attribution =
             when {
-                service.isMapStyle || service == Service.Photon || service == Service.Valhalla ||
-                    service == Service.Transit || service == Service.Cycling || service == Service.Hiking -> {
+                service.isMapStyle || service == Service.Photon || service == Service.Valhalla -> {
                     listOf(AttributionLink(shownName, parsed.origin), ServerDefaults.openStreetMap)
                 }
 
-                service == Service.Terrain || service == Service.Satellite -> {
-                    listOf(AttributionLink(shownName, parsed.origin))
+                service == Service.Transit || service == Service.Cycling || service == Service.Hiking ||
+                    service == Service.BtcMap -> {
+                    listOf(AttributionLink(shownName, parsed.origin, chipLabel = shownName), ServerDefaults.openStreetMap)
+                }
+
+                service == Service.Terrain || service == Service.Satellite || service == Service.OpenMeteo -> {
+                    listOf(AttributionLink(shownName, parsed.origin, chipLabel = shownName))
                 }
 
                 else -> {

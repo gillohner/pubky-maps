@@ -73,19 +73,19 @@ private const val FLAT_PHOTOS_ID = "${STREET_PHOTOS_LAYER_PREFIX}pictures"
  * layer: blue dots of coverage from zoom 3, a blue line along each sequence (the way a camera was
  * carried) from zoom 7, and from zoom 16 each photo's point: a dot for a 360° photo, a cone that
  * looks where the camera looked for a flat one. Drawn from [tiles]; at zooms past the server's last
- * tiles MapLibre draws those larger. Under the base map's [labels] layer (its lowest label layer, null
- * while unknown) so street and place names stay readable over the lines. A tap on a line or a point
- * opens street view there ([streetViewAt]).
+ * tiles MapLibre draws those larger. A tap on a line or a point opens street view there
+ * ([streetViewAt]). Drawn under [overlayAnchor] ([overlayAnchorOf]) so fills, buildings, roads,
+ * and bridges never cut it while labels after it stay readable.
  */
 @Composable
 internal fun StreetPhotoCoverage(
     tiles: StreetPhotoTiles,
-    labels: String?,
+    overlayAnchor: String?,
 ) {
-    // Keyed: another style has its labels in another layer.
-    key(labels) {
-        if (labels != null) {
-            Anchor.Below(labels) { StreetPhotoLayers(tiles) }
+    // Keyed: another style has its overlay anchor in another layer.
+    key(overlayAnchor) {
+        if (overlayAnchor != null) {
+            Anchor.Below(overlayAnchor) { StreetPhotoLayers(tiles) }
         } else {
             StreetPhotoLayers(tiles)
         }
@@ -256,4 +256,5 @@ private const val PANORAMA_TYPE = "equirectangular"
  * The credit for the layer's lines while the map draws them: Panoramax, linking to the server whose
  * tiles they are (its photos are credited by name on the place page and in street view).
  */
-internal fun streetPhotoCredit(tiles: StreetPhotoTiles): AttributionLink = AttributionLink("Panoramax", tiles.server)
+internal fun streetPhotoCredit(tiles: StreetPhotoTiles): AttributionLink =
+    AttributionLink("Panoramax", tiles.server, chipLabel = "Panoramax")

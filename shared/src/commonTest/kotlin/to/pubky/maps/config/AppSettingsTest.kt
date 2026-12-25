@@ -166,6 +166,31 @@ class AppSettingsTest {
     }
 
     @Test
+    fun anAddedOverlayServerCarriesItsShortChipCredit() {
+        for (service in listOf(Service.Transit, Service.Cycling, Service.Hiking, Service.BtcMap)) {
+            val url = if (service.isTileTemplate) "https://overlay.example.org/{z}/{x}/{y}.png" else "https://overlay.example.org"
+            val updated = defaults.added(service, url, "My Layer")
+            assertEquals(
+                listOf(
+                    AttributionLink("My Layer", "https://overlay.example.org", chipLabel = "My Layer"),
+                    ServerDefaults.openStreetMap,
+                ),
+                updated.servers[service].last().attribution,
+                service.name,
+            )
+        }
+        for (service in listOf(Service.Terrain, Service.Satellite, Service.OpenMeteo)) {
+            val url = if (service.isTileTemplate) "https://overlay.example.org/{z}/{x}/{y}.png" else "https://overlay.example.org"
+            val updated = defaults.added(service, url, "My Source")
+            assertEquals(
+                listOf(AttributionLink("My Source", "https://overlay.example.org", chipLabel = "My Source")),
+                updated.servers[service].last().attribution,
+                service.name,
+            )
+        }
+    }
+
+    @Test
     fun anAddedPhotonServerIsCreditedForSearch() {
         val own = defaults.added(Service.Photon, "https://photon.example.org", "My Photon")
 
