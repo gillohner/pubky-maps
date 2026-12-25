@@ -794,12 +794,19 @@ internal fun transitCardDescription(
 ): String {
     val zone = resolveTransitZone(itinerary.timeZoneId)
     val first = itinerary.firstTransitLeg
+    val last = itinerary.transitLegs.lastOrNull()
     val (depInstant, arrInstant) = itinerary.displayEndpoints()
     val dep = formatTransitClock(depInstant, zone, now)
     val arr = formatTransitClock(arrInstant, zone, now)
     val depDelay =
         first
             ?.from
+            ?.computedDelayMinutes
+            ?.takeIf { it > 0 }
+            ?.let { "+$it minutes" }
+    val arrDelay =
+        last
+            ?.to
             ?.computedDelayMinutes
             ?.takeIf { it > 0 }
             ?.let { "+$it minutes" }
@@ -810,6 +817,7 @@ internal fun transitCardDescription(
         "Depart $dep",
         depDelay,
         "arrive $arr",
+        arrDelay,
         durationText(itinerary.durationSeconds.toDouble()),
         transitChangesText(itinerary.transfers),
         lines.takeIf { it.isNotEmpty() },

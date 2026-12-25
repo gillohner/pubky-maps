@@ -1,12 +1,19 @@
 package to.pubky.maps.routing
 
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.currentTime
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import to.pubky.maps.config.AppSettings
 import to.pubky.maps.config.ServerDefaults
 import to.pubky.maps.config.Service
 import to.pubky.maps.links.GeoPoint
+import to.pubky.maps.map.pollLiveTransit
+import to.pubky.maps.map.pollTransitTicks
 import to.pubky.maps.map.transitCredits
 import to.pubky.maps.status.ServiceHealth
 import to.pubky.maps.status.ServicePart
@@ -18,6 +25,7 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.time.Instant
 
+@OptIn(ExperimentalCoroutinesApi::class)
 class TransitControllerTest {
     private val luzern = GeoPoint(47.0502, 8.3093)
     private val zurich = GeoPoint(47.3769, 8.5417)
@@ -781,5 +789,319 @@ class TransitControllerTest {
             runCurrent()
             assertEquals(4, asked)
             assertIs<RouteStatus.TransitFound>(controller.directions.value?.status)
+        }
+
+    @Test
+    fun replanTransitOnReversedTripWithoutPositionRoutesFromPlaceToOrigin() =
+        runTest {
+            val kunsthaus = GeoPoint(47.3702, 8.5486)
+            val revTrip = trip("rev", 1798229000, 1798231400, "S2")
+            val askedPlanEnds = mutableListOf<Pair<GeoPoint, GeoPoint>>()
+            val transit =
+                TransitRouting { from, to, _, _ ->
+                    askedPlanEnds += from to to
+                    TransitPlanAnswer.Found(TransitPlan(listOf(revTrip), server = "https://api.transitous.org"))
+                }
+            val controller =
+                DirectionsController(
+                    Routing { _, _, _ -> RouteAnswer.Unreachable },
+                    backgroundScope,
+                    transit = transit,
+                )
+
+            controller.chooseStart(RouteStart("osm:node/2", luzern, "Luzern"))
+            controller.start("osm:node/1", kunsthaus, position = null, reversed = true)
+            runCurrent()
+            controller.selectMode(TravelMode.Transit)
+            runCurrent()
+            controller.openTransitTrip(0)
+            controller.startGuidance(position = null)
+
+            assertNull(controller.directions.value?.position)
+            assertEquals(luzern, controller.directions.value?.transitDestination)
+
+            controller.replanTransit()
+            runCurrent()
+            assertEquals(kunsthaus to luzern, askedPlanEnds.last())
+        }
+
+    @Test
+    fun refreshTransitLiveSkipsWalkOnlyTripAndStartsFromCurrentLegIndexWhileGuiding() =
+        runTest {
+            val walkOnly =
+                TransitItinerary(
+                    id = "walk-only",
+                    startTime = Instant.parse("2026-12-25T20:00:00Z"),
+                    endTime = Instant.parse("2026-12-25T20:10:00Z"),
+                    durationSeconds = 600,
+                    transfers = 0,
+                    legs =
+                        listOf(
+                            TransitLeg(
+                                mode = TransitLegMode.Walk,
+                                routeShortName = null,
+                                routeLongName = null,
+                                routeColorHex = null,
+                                routeTextColorHex = null,
+                                headsign = null,
+                                agencyName = null,
+                                from = TransitStopPoint("Luzern", luzern),
+                                to = TransitStopPoint("Zürich", zurich),
+                                durationSeconds = 600,
+                                distanceMeters = 800.0,
+                                points = listOf(luzern, zurich),
+                                intermediateStops = emptyList(),
+                                realTime = false,
+                                cancelled = false,
+                            ),
+                        ),
+                )
+            var planCalls = 0
+            val askedTripIds = mutableListOf<String>()
+            val fiveLegTrip =
+                TransitItinerary(
+                    id = "five-legs",
+                    startTime = Instant.parse("2026-12-25T20:00:00Z"),
+                    endTime = Instant.parse("2026-12-25T21:30:00Z"),
+                    durationSeconds = 5400,
+                    transfers = 4,
+                    legs =
+                        listOf(
+                            walkOnly.legs.first().copy(durationSeconds = 120),
+                            TransitLeg(
+                                mode = TransitLegMode.Bus,
+                                routeShortName = "1",
+                                routeLongName = null,
+                                routeColorHex = null,
+                                routeTextColorHex = null,
+                                headsign = null,
+                                agencyName = null,
+                                from = TransitStopPoint("S1", luzern, time = Instant.parse("2026-12-25T20:02:00Z")),
+                                to = TransitStopPoint("S2", luzern, time = Instant.parse("2026-12-25T20:12:00Z")),
+                                durationSeconds = 600,
+                                distanceMeters = null,
+                                points = listOf(luzern, luzern),
+                                intermediateStops = emptyList(),
+                                realTime = true,
+                                cancelled = false,
+                                tripId = "leg-1",
+                            ),
+                            TransitLeg(
+                                mode = TransitLegMode.Bus,
+                                routeShortName = "2",
+                                routeLongName = null,
+                                routeColorHex = null,
+                                routeTextColorHex = null,
+                                headsign = null,
+                                agencyName = null,
+                                from = TransitStopPoint("S2", luzern, time = Instant.parse("2026-12-25T20:15:00Z")),
+                                to = TransitStopPoint("S3", luzern, time = Instant.parse("2026-12-25T20:30:00Z")),
+                                durationSeconds = 900,
+                                distanceMeters = null,
+                                points = listOf(luzern, luzern),
+                                intermediateStops = emptyList(),
+                                realTime = true,
+                                cancelled = false,
+                                tripId = "leg-2",
+                            ),
+                            TransitLeg(
+                                mode = TransitLegMode.Tram,
+                                routeShortName = "3",
+                                routeLongName = null,
+                                routeColorHex = null,
+                                routeTextColorHex = null,
+                                headsign = null,
+                                agencyName = null,
+                                from = TransitStopPoint("S3", luzern, time = Instant.parse("2026-12-25T20:35:00Z")),
+                                to = TransitStopPoint("S4", zurich, time = Instant.parse("2026-12-25T20:50:00Z")),
+                                durationSeconds = 900,
+                                distanceMeters = null,
+                                points = listOf(luzern, zurich),
+                                intermediateStops = emptyList(),
+                                realTime = true,
+                                cancelled = false,
+                                tripId = "leg-3",
+                            ),
+                            TransitLeg(
+                                mode = TransitLegMode.RegionalRail,
+                                routeShortName = "4",
+                                routeLongName = null,
+                                routeColorHex = null,
+                                routeTextColorHex = null,
+                                headsign = null,
+                                agencyName = null,
+                                from = TransitStopPoint("S4", zurich, time = Instant.parse("2026-12-25T20:55:00Z")),
+                                to = TransitStopPoint("S5", zurich, time = Instant.parse("2026-12-25T21:10:00Z")),
+                                durationSeconds = 900,
+                                distanceMeters = null,
+                                points = listOf(zurich, zurich),
+                                intermediateStops = emptyList(),
+                                realTime = true,
+                                cancelled = false,
+                                tripId = "leg-4",
+                            ),
+                            TransitLeg(
+                                mode = TransitLegMode.Subway,
+                                routeShortName = "5",
+                                routeLongName = null,
+                                routeColorHex = null,
+                                routeTextColorHex = null,
+                                headsign = null,
+                                agencyName = null,
+                                from = TransitStopPoint("S5", zurich, time = Instant.parse("2026-12-25T21:15:00Z")),
+                                to = TransitStopPoint("S6", zurich, time = Instant.parse("2026-12-25T21:30:00Z")),
+                                durationSeconds = 900,
+                                distanceMeters = null,
+                                points = listOf(zurich, zurich),
+                                intermediateStops = emptyList(),
+                                realTime = true,
+                                cancelled = false,
+                                tripId = "leg-5",
+                            ),
+                        ),
+                )
+            var useFiveLeg = false
+            val transit =
+                object : TransitRouting {
+                    override suspend fun plan(
+                        from: GeoPoint,
+                        to: GeoPoint,
+                        time: TransitTimeChoice,
+                        pageCursor: String?,
+                    ): TransitPlanAnswer {
+                        planCalls++
+                        val item = if (useFiveLeg) fiveLegTrip else walkOnly
+                        return TransitPlanAnswer.Found(TransitPlan(listOf(item), server = "https://api.transitous.org"))
+                    }
+
+                    override suspend fun trip(
+                        tripId: String,
+                        preferredServer: String?,
+                    ): TransitTripRunAnswer {
+                        askedTripIds += tripId
+                        return TransitTripRunAnswer.NotFound
+                    }
+                }
+            var now = Instant.parse("2026-12-25T20:00:00Z")
+            val controller =
+                DirectionsController(
+                    Routing { _, _, _ -> RouteAnswer.Unreachable },
+                    backgroundScope,
+                    clock =
+                        object : kotlin.time.Clock {
+                            override fun now(): Instant = now
+                        },
+                    transit = transit,
+                )
+
+            controller.start("osm:node/1", zurich, luzern)
+            controller.selectMode(TravelMode.Transit)
+            runCurrent()
+            assertEquals(1, planCalls)
+
+            // Walk-only trip open: refreshTransitLive must not call /plan or /trip
+            controller.openTransitTrip(0)
+            controller.refreshTransitLive()
+            runCurrent()
+            assertEquals(1, planCalls)
+            assertEquals(emptyList(), askedTripIds)
+
+            // Five-leg trip while guiding on legIndex = 2 (leg-2) skips finished leg-1 and reaches leg-5
+            useFiveLeg = true
+            controller.start("osm:node/1", zurich, luzern)
+            controller.selectMode(TravelMode.Transit)
+            runCurrent()
+            controller.openTransitTrip(0)
+            controller.startGuidance(luzern)
+            now = Instant.parse("2026-12-25T20:16:00Z")
+            controller.tickTransit(now)
+            assertEquals(
+                2,
+                controller.directions.value
+                    ?.transitProgress
+                    ?.legIndex,
+            )
+
+            controller.refreshTransitLive()
+            runCurrent()
+            assertEquals(listOf("leg-2", "leg-3", "leg-4", "leg-5"), askedTripIds)
+
+            // Ending guidance back to the open trip page preserves the last answer age; closing clears it.
+            assertTrue(controller.transitAnswerAgeMs() != null)
+            controller.endGuidance()
+            assertTrue(controller.transitAnswerAgeMs() != null)
+            controller.close()
+            assertNull(controller.transitAnswerAgeMs())
+        }
+
+    @Test
+    fun pollLiveTransitAndPollTransitTicksStopWhenOffScreenAndResumeOnReturn() =
+        runTest {
+            val active = MutableStateFlow(true)
+            val started = MutableStateFlow(true)
+            var lastAnswerAt = 0L
+            var refreshes = 0
+            val ticks = mutableListOf<Long>()
+
+            backgroundScope.launch {
+                pollLiveTransit(
+                    active = active,
+                    started = started,
+                    intervalMs = 60_000L,
+                    lastAnswerAgeMs = { currentTime - lastAnswerAt },
+                    refresh = {
+                        refreshes++
+                        lastAnswerAt = currentTime
+                    },
+                )
+            }
+            backgroundScope.launch {
+                pollTransitTicks(
+                    started = started,
+                    intervalMs = 15_000L,
+                    now = { Instant.fromEpochMilliseconds(currentTime) },
+                    onTick = { ticks += currentTime },
+                )
+            }
+            runCurrent()
+
+            // Stop at t = 10 s for 20 s: no ticks or refreshes while stopped
+            advanceTimeBy(10_000L)
+            runCurrent()
+            assertEquals(0, refreshes)
+            assertEquals(emptyList(), ticks)
+
+            started.value = false
+            runCurrent()
+            advanceTimeBy(20_000L) // t = 30 s while stopped -> still 0
+            runCurrent()
+            assertEquals(0, refreshes)
+            assertEquals(emptyList(), ticks)
+
+            // Return at t = 30 s (< 60 s since last answer): ticks at once, refresh waits remaining 30 s
+            started.value = true
+            runCurrent()
+            assertEquals(listOf(30_000L), ticks)
+            assertEquals(0, refreshes)
+
+            advanceTimeBy(30_000L) // t = 60 s -> first refresh fires
+            runCurrent()
+            assertEquals(1, refreshes)
+            assertEquals(listOf(30_000L, 45_000L, 60_000L), ticks)
+
+            // Stop at t = 65 s for 90 s (total age > 60 s): zero calls while stopped, BOTH tick and refresh at once on return
+            advanceTimeBy(5_000L)
+            runCurrent()
+            started.value = false
+            runCurrent()
+            advanceTimeBy(90_000L) // t = 155 s
+            runCurrent()
+            assertEquals(1, refreshes)
+            assertEquals(listOf(30_000L, 45_000L, 60_000L), ticks)
+
+            started.value = true
+            runCurrent()
+            assertEquals(2, refreshes)
+            assertEquals(listOf(30_000L, 45_000L, 60_000L, 155_000L), ticks)
         }
 }

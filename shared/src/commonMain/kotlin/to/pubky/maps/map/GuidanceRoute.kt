@@ -9,8 +9,12 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.filterNotNull
@@ -84,13 +88,7 @@ internal fun rememberGuidance(
     val guiding = open?.guiding == true
     val tripPageOpen = (open?.status as? RouteStatus.TransitFound)?.tripPageOpen == true
     val pollLiveTransit = open?.mode == TravelMode.Transit && (guiding || tripPageOpen) && !offlineMode
-    LaunchedEffect(directions, pollLiveTransit) {
-        if (!pollLiveTransit) return@LaunchedEffect
-        while (true) {
-            delay(LIVE_TRANSIT_POLL_MS)
-            directions.refreshTransitLive()
-        }
-    }
+    rememberTransitLivePoll(directions, pollLiveTransit)
     // The speech engine only while guiding: it starts with Start and stops with End.
     val speaker = if (guiding) rememberSpeaker() else null
     val currentSpeaker by rememberUpdatedState(speaker)
@@ -173,14 +171,7 @@ internal fun rememberGuidance(
             }
     }
     // Also while the user stands still (at a light or on a train): the arrival and transit progress tick with the clock.
-    val now by produceState(Clock.System.now(), guiding) {
-        while (guiding) {
-            delay(ARRIVAL_TICK_MS)
-            val tick = Clock.System.now()
-            value = tick
-            directions.tickTransit(tick)
-        }
-    }
+    val now = rememberTransitArrivalNow(directions, guiding)
     if (open == null || !open.guiding) return null
     val transitFound = open.status as? RouteStatus.TransitFound
     val arrival =
@@ -249,3 +240,97 @@ internal fun arrivalText(
 private val LocationMeasurement.point: GeoPoint get() = GeoPoint(position.latitude, position.longitude)
 
 private val LocationMeasurement.accuracyMeters: Double? get() = horizontalAccuracy?.inMeters
+
+/**
+ * Polls live transit updates only while [active] and [started] (lifecycle at least `STARTED`),
+ * refreshing at once on return when the last answer is older than [intervalMs].
+ */
+@Composable
+fun rememberTransitLivePoll(
+    directions: DirectionsController,
+    active: Boolean,
+    intervalMs: Long = LIVE_TRANSIT_POLL_MS,
+) {
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    val activeNow by rememberUpdatedState(active)
+    LaunchedEffect(directions, lifecycle, intervalMs) {
+        pollLiveTransit(
+            active = snapshotFlow { activeNow },
+            started = lifecycle.currentStateFlow.map { it.isAtLeast(Lifecycle.State.STARTED) },
+            intervalMs = intervalMs,
+            lastAnswerAgeMs = directions::transitAnswerAgeMs,
+            refresh = directions::refreshTransitLive,
+        )
+    }
+}
+
+/**
+ * Ticks the clock and [DirectionsController.tickTransit] while [guiding] and the lifecycle is at
+ * least `STARTED`, ticking at once when returning from the background or another screen.
+ */
+@Composable
+fun rememberTransitArrivalNow(
+    directions: DirectionsController,
+    guiding: Boolean,
+    intervalMs: Long = ARRIVAL_TICK_MS,
+    clock: Clock = Clock.System,
+): Instant {
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    val now by produceState(clock.now(), directions, guiding, lifecycle, intervalMs, clock) {
+        value = clock.now()
+        if (!guiding) return@produceState
+        pollTransitTicks(
+            started = lifecycle.currentStateFlow.map { it.isAtLeast(Lifecycle.State.STARTED) },
+            intervalMs = intervalMs,
+            now = clock::now,
+            onTick = { tick ->
+                value = tick
+                directions.tickTransit(tick)
+            },
+        )
+    }
+    return now
+}
+
+internal suspend fun pollLiveTransit(
+    active: Flow<Boolean>,
+    started: Flow<Boolean>,
+    intervalMs: Long = LIVE_TRANSIT_POLL_MS,
+    lastAnswerAgeMs: () -> Long? = { null },
+    refresh: suspend () -> Unit,
+) {
+    combine(active, started, ::Pair)
+        .distinctUntilChanged()
+        .collectLatest { (isActive, onScreen) ->
+            if (!isActive || !onScreen) return@collectLatest
+            val remaining = lastAnswerAgeMs()?.let { (intervalMs - it).coerceAtLeast(0L) } ?: intervalMs
+            if (remaining > 0L) delay(remaining)
+            while (true) {
+                refresh()
+                delay(intervalMs)
+            }
+        }
+}
+
+internal suspend fun pollTransitTicks(
+    started: Flow<Boolean>,
+    intervalMs: Long = ARRIVAL_TICK_MS,
+    now: () -> Instant = { Clock.System.now() },
+    onTick: (Instant) -> Unit,
+) {
+    var wasStopped = false
+    started.distinctUntilChanged().collectLatest { onScreen ->
+        if (!onScreen) {
+            wasStopped = true
+            return@collectLatest
+        }
+        if (wasStopped) {
+            wasStopped = false
+            onTick(now())
+        }
+        while (true) {
+            delay(intervalMs)
+            onTick(now())
+        }
+    }
+}

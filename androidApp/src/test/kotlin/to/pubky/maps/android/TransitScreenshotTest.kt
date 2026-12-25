@@ -278,7 +278,7 @@ class TransitScreenshotTest {
                     listOf(
                         TransitItinerary(
                             id = "t1",
-                            startTime = Instant.parse("2026-12-25T20:04:00Z"),
+                            startTime = Instant.parse("2026-12-25T20:05:00Z"),
                             endTime = Instant.parse("2026-12-25T21:03:00Z"),
                             durationSeconds = 3540,
                             transfers = 1,

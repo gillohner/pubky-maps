@@ -716,11 +716,223 @@ class TransitTest {
     @Test
     fun displayEndpointsMatchDoorToDoorSpanIncludingTrailingWalk() {
         val ch = parseMotisPlan(luzernZurich, "https://api.transitous.org")
+        // Itinerary 0 starts with a 5-min walk (20:05) to a +1-min delayed IR70 (planned 20:09, live 20:10):
+        // planned walk start is 20:04 alongside "+1", while trailing walk reaches 20:59.
         val first = ch.itineraries[0]
-        val (dep, arr) = first.displayEndpoints()
-        // Initial walk starts 20:05, trailing walk reaches destination at 20:59 (54 min = durationSeconds).
-        assertEquals(first.startTime, dep)
-        assertEquals(first.endTime, arr)
-        assertEquals(first.durationSeconds, (arr - dep).inWholeSeconds)
+        val (dep0, arr0) = first.displayEndpoints()
+        assertEquals(Instant.parse("2026-12-25T20:04:00Z"), dep0)
+        assertEquals(first.endTime, arr0)
+
+        // Itinerary 1 has no delay: endpoints equal startTime/endTime and match durationSeconds.
+        val second = ch.itineraries[1]
+        val (dep1, arr1) = second.displayEndpoints()
+        assertEquals(second.startTime, dep1)
+        assertEquals(second.endTime, arr1)
+        assertEquals(second.durationSeconds, (arr1 - dep1).inWholeSeconds)
+    }
+
+    @Test
+    fun displayEndpointsSubtractsMotisDelayAfterWalksAndSurvivesLiveRecompute() {
+        val walkIn =
+            TransitLeg(
+                mode = TransitLegMode.Walk,
+                routeShortName = null,
+                routeLongName = null,
+                routeColorHex = null,
+                routeTextColorHex = null,
+                headsign = null,
+                agencyName = null,
+                from = TransitStopPoint("Start", GeoPoint(47.05, 8.30)),
+                to = TransitStopPoint("Luzern", GeoPoint(47.0502, 8.3093)),
+                durationSeconds = 600,
+                distanceMeters = 700.0,
+                points = emptyList(),
+                intermediateStops = emptyList(),
+                realTime = false,
+                cancelled = false,
+            )
+        val train =
+            TransitLeg(
+                mode = TransitLegMode.RegionalRail,
+                routeShortName = "IR70",
+                routeLongName = null,
+                routeColorHex = null,
+                routeTextColorHex = null,
+                headsign = "Zürich HB",
+                agencyName = "SBB",
+                from =
+                    TransitStopPoint(
+                        "Luzern",
+                        GeoPoint(47.0502, 8.3093),
+                        time = Instant.parse("2026-12-25T22:10:00Z"),
+                        scheduledTime = Instant.parse("2026-12-25T22:00:00Z"),
+                    ),
+                to =
+                    TransitStopPoint(
+                        "Zürich HB",
+                        GeoPoint(47.3769, 8.5417),
+                        time = Instant.parse("2026-12-25T22:40:00Z"),
+                        scheduledTime = Instant.parse("2026-12-25T22:30:00Z"),
+                        arrivalTime = Instant.parse("2026-12-25T22:40:00Z"),
+                        scheduledArrivalTime = Instant.parse("2026-12-25T22:30:00Z"),
+                    ),
+                durationSeconds = 1800,
+                distanceMeters = null,
+                points = emptyList(),
+                intermediateStops = emptyList(),
+                realTime = true,
+                cancelled = false,
+                tripId = "trip-ir70",
+            )
+        val walkOut =
+            walkIn.copy(
+                from = TransitStopPoint("Zürich HB", GeoPoint(47.3769, 8.5417)),
+                to = TransitStopPoint("END", GeoPoint(47.38, 8.55)),
+                durationSeconds = 300,
+            )
+        val delayed =
+            TransitItinerary(
+                id = "delayed",
+                startTime = Instant.parse("2026-12-25T22:00:00Z"),
+                endTime = Instant.parse("2026-12-25T22:45:00Z"),
+                durationSeconds = 2700,
+                transfers = 0,
+                legs = listOf(walkIn, train, walkOut),
+            )
+        val (dep, arr) = delayed.displayEndpoints()
+        assertEquals(Instant.parse("2026-12-25T21:50:00Z"), dep)
+        assertEquals(Instant.parse("2026-12-25T22:35:00Z"), arr)
+
+        // Same after recomputeItineraryWindow via live trip run update (+12 dep / +15 arr)
+        val liveLeg =
+            train.copy(
+                from = train.from.copy(time = Instant.parse("2026-12-25T22:12:00Z")),
+                to =
+                    train.to.copy(
+                        time = Instant.parse("2026-12-25T22:45:00Z"),
+                        arrivalTime = Instant.parse("2026-12-25T22:45:00Z"),
+                    ),
+            )
+        val recomputed =
+            mergeLiveTripRunIntoItinerary(
+                delayed,
+                mapOf(
+                    "trip-ir70" to
+                        TransitTripRun(
+                            "trip-ir70",
+                            delayed.copy(id = "run", legs = listOf(liveLeg)),
+                            "https://api.transitous.org",
+                        ),
+                ),
+            )
+        val (depRecomputed, arrRecomputed) = recomputed.displayEndpoints()
+        assertEquals(Instant.parse("2026-12-25T21:50:00Z"), depRecomputed)
+        assertEquals(Instant.parse("2026-12-25T22:35:00Z"), arrRecomputed)
+    }
+
+    @Test
+    fun displayEndpointsKeepsOpendataOnlyDelayAndEarlyTrainsUnchanged() {
+        val walkIn =
+            TransitLeg(
+                mode = TransitLegMode.Walk,
+                routeShortName = null,
+                routeLongName = null,
+                routeColorHex = null,
+                routeTextColorHex = null,
+                headsign = null,
+                agencyName = null,
+                from = TransitStopPoint("Start", GeoPoint(47.05, 8.30)),
+                to = TransitStopPoint("Luzern", GeoPoint(47.0502, 8.3093)),
+                durationSeconds = 600,
+                distanceMeters = 700.0,
+                points = emptyList(),
+                intermediateStops = emptyList(),
+                realTime = false,
+                cancelled = false,
+            )
+        val opendataTrain =
+            TransitLeg(
+                mode = TransitLegMode.RegionalRail,
+                routeShortName = "IR70",
+                routeLongName = null,
+                routeColorHex = null,
+                routeTextColorHex = null,
+                headsign = "Zürich HB",
+                agencyName = "SBB",
+                from =
+                    TransitStopPoint(
+                        "Luzern",
+                        GeoPoint(47.0502, 8.3093),
+                        time = Instant.parse("2026-12-25T22:00:00Z"),
+                        scheduledTime = Instant.parse("2026-12-25T22:00:00Z"),
+                        delayMinutes = 5,
+                    ),
+                to =
+                    TransitStopPoint(
+                        "Zürich HB",
+                        GeoPoint(47.3769, 8.5417),
+                        time = Instant.parse("2026-12-25T22:30:00Z"),
+                        scheduledTime = Instant.parse("2026-12-25T22:30:00Z"),
+                        arrivalTime = Instant.parse("2026-12-25T22:30:00Z"),
+                        scheduledArrivalTime = Instant.parse("2026-12-25T22:30:00Z"),
+                        delayMinutes = 5,
+                    ),
+                durationSeconds = 1800,
+                distanceMeters = null,
+                points = emptyList(),
+                intermediateStops = emptyList(),
+                realTime = true,
+                cancelled = false,
+            )
+        val walkOut =
+            walkIn.copy(
+                from = TransitStopPoint("Zürich HB", GeoPoint(47.3769, 8.5417)),
+                to = TransitStopPoint("END", GeoPoint(47.38, 8.55)),
+                durationSeconds = 300,
+            )
+        val swissTrip =
+            TransitItinerary(
+                id = "swiss",
+                startTime = Instant.parse("2026-12-25T21:50:00Z"),
+                endTime = Instant.parse("2026-12-25T22:35:00Z"),
+                durationSeconds = 2700,
+                transfers = 0,
+                legs = listOf(walkIn, opendataTrain, walkOut),
+            )
+        val (swissDep, swissArr) = swissTrip.displayEndpoints()
+        assertEquals(Instant.parse("2026-12-25T21:50:00Z"), swissDep)
+        assertEquals(Instant.parse("2026-12-25T22:35:00Z"), swissArr)
+
+        val earlyTrain =
+            opendataTrain.copy(
+                from =
+                    TransitStopPoint(
+                        "Luzern",
+                        GeoPoint(47.0502, 8.3093),
+                        time = Instant.parse("2026-12-25T21:55:00Z"),
+                        scheduledTime = Instant.parse("2026-12-25T22:00:00Z"),
+                    ),
+                to =
+                    TransitStopPoint(
+                        "Zürich HB",
+                        GeoPoint(47.3769, 8.5417),
+                        time = Instant.parse("2026-12-25T22:25:00Z"),
+                        scheduledTime = Instant.parse("2026-12-25T22:30:00Z"),
+                        arrivalTime = Instant.parse("2026-12-25T22:25:00Z"),
+                        scheduledArrivalTime = Instant.parse("2026-12-25T22:30:00Z"),
+                    ),
+            )
+        val earlyTrip =
+            TransitItinerary(
+                id = "early",
+                startTime = Instant.parse("2026-12-25T21:45:00Z"),
+                endTime = Instant.parse("2026-12-25T22:30:00Z"),
+                durationSeconds = 2700,
+                transfers = 0,
+                legs = listOf(walkIn, earlyTrain, walkOut),
+            )
+        val (earlyDep, earlyArr) = earlyTrip.displayEndpoints()
+        assertEquals(Instant.parse("2026-12-25T21:45:00Z"), earlyDep)
+        assertEquals(Instant.parse("2026-12-25T22:30:00Z"), earlyArr)
     }
 }

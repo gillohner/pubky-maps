@@ -64,9 +64,11 @@ a chosen start to any place.
   when no fix is available (such as underground). With voice guidance on, key milestones
   (boarding, **"Get off at the next stop"**, transfers, disruptions, and arrival) are spoken once
   per leg.
-- While the trip page or live trip following is open (and not in Offline mode), active legs refresh
-  every 60 seconds via `/api/v5/trip` (or `/api/v5/plan` when legs have no trip ID) for live
-  delays, platform changes, and cancellations.
+- While the trip page or live trip following is open on screen (and not in Offline mode), remaining
+  transit legs refresh every 60 seconds via `/api/v5/trip` (or `/api/v5/plan` when legs have no
+  trip ID) for live delays, platform changes, and cancellations. Live refreshes and clock ticks
+  pause when the app leaves the screen and resume immediately on return (refreshing at once if the
+  last answer is over 60 seconds old).
 - When a live delay causes a missed connection, a leg is cancelled, or a departure passes while
   still at the boarding stop, the app automatically searches `/api/v5/plan` from your position for
   the next viable trip, or shows a red banner with **Re-plan** to retry on demand.

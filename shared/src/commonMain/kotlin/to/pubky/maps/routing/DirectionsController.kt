@@ -401,6 +401,10 @@ class DirectionsController(
     private var transitAutoReplannedFor: String? = null
     private var lastTransitFixAt: Instant? = null
     private var transitPlanStart: GeoPoint? = null
+    private var lastTransitAnswerMark: TimeMark? = null
+
+    /** Elapsed milliseconds since the last transit plan or live update answered, or null if none yet. */
+    internal fun transitAnswerAgeMs(): Long? = lastTransitAnswerMark?.elapsedNow()?.inWholeMilliseconds
 
     /** Every tap on a step so far, for [Directions.stepTaps]; never goes back, so a tap is never taken for one before it. */
     private var stepTaps = 0
@@ -818,12 +822,21 @@ class DirectionsController(
         if (!current.guiding && !found.tripPageOpen) return
         val trip = found.selectedTrip ?: return
         if (current.guiding && current.transitProgress?.kind == TransitStepKind.Arrived) return
+        if (trip.transitLegs.isEmpty()) return
 
         val expectedOpening = current.opening
         val expectedRequest = current.request
         val wasDisrupted = trip.isDisrupted
+        val startLeg =
+            if (current.guiding) {
+                (current.transitProgress?.legIndex ?: 0).coerceIn(0, trip.legs.lastIndex)
+            } else {
+                0
+            }
+        val remainingTransit = trip.legs.drop(startLeg).filter { it.isTransit }
+        if (remainingTransit.isEmpty()) return
         val tripIds =
-            trip.transitLegs
+            remainingTransit
                 .mapNotNull { it.tripId?.trim()?.takeIf { id -> id.isNotEmpty() } }
                 .distinct()
                 .take(MAX_LIVE_TRIP_LEGS)
@@ -845,7 +858,7 @@ class DirectionsController(
                 } else {
                     val startFrom =
                         if (current.guiding) {
-                            transitPlanStart ?: current.origin ?: return
+                            transitPlanStart ?: if (current.reversed) current.place else (current.origin ?: return)
                         } else {
                             val origin = current.origin ?: return
                             if (current.reversed) current.place else origin
@@ -860,13 +873,14 @@ class DirectionsController(
                     val fallbackTime =
                         TransitTimeChoice(
                             TransitTimeMode.DepartAt,
-                            trip.firstTransitLeg?.from?.scheduledTime ?: trip.startTime,
+                            remainingTransit.firstOrNull()?.from?.scheduledTime ?: trip.startTime,
                         )
                     when (val ans = transitClient.plan(startFrom, destTo, fallbackTime, null, bypassCache = true)) {
                         is TransitPlanAnswer.Found -> mergeLivePlanIntoItinerary(trip, ans.plan)
                         else -> trip
                     }
                 }
+            lastTransitAnswerMark = timeSource.markNow()
 
             val nowState = state.value ?: return
             if (nowState.opening != expectedOpening || nowState.request != expectedRequest) return
@@ -929,7 +943,10 @@ class DirectionsController(
         val transitClient = transit ?: return
         val current = state.value ?: return
         if (!current.guiding || current.mode != TravelMode.Transit) return
-        val startPoint = current.position ?: current.origin ?: return
+        val startPoint =
+            current.position
+                ?: transitPlanStart
+                ?: if (current.reversed) current.place else (current.origin ?: return)
         val destPoint =
             current.transitDestination
                 ?: if (current.reversed) (current.origin ?: return) else current.place
@@ -947,6 +964,7 @@ class DirectionsController(
                 if (nowState.opening != expectedOpening || nowState.request != expectedRequest) return@launch
                 when (answer) {
                     is TransitPlanAnswer.Found -> {
+                        lastTransitAnswerMark = timeSource.markNow()
                         health?.recovered(ServicePart.Routing)
                         val viableIdx =
                             answer.plan.itineraries
@@ -1205,6 +1223,7 @@ class DirectionsController(
                 if (currentRun?.tripId != tripId) return@launch
                 when (answer) {
                     is TransitTripRunAnswer.Found -> {
+                        lastTransitAnswerMark = timeSource.markNow()
                         health?.recovered(ServicePart.Routing)
                         state.value =
                             now.copy(
@@ -1328,6 +1347,7 @@ class DirectionsController(
                 val nowFound = now.status as? RouteStatus.TransitFound ?: return@launch
                 when (answer) {
                     is TransitPlanAnswer.Found -> {
+                        lastTransitAnswerMark = timeSource.markNow()
                         val merged = mergeTransitPlans(nowFound.plan, answer.plan, earlier = earlier)
                         val keptIndex =
                             selectedId?.let { id -> merged.itineraries.indexOfFirst { it.id == id }.takeIf { it >= 0 } }
@@ -1390,6 +1410,7 @@ class DirectionsController(
         transitAutoReplannedFor = null
         lastTransitFixAt = null
         transitPlanStart = null
+        lastTransitAnswerMark = null
         asking = null
         locating?.cancel()
         locating = null
@@ -1408,6 +1429,7 @@ class DirectionsController(
         transitAutoReplannedFor = null
         lastTransitFixAt = null
         transitPlanStart = null
+        lastTransitAnswerMark = null
         asking = null
         state.value = directions
     }
@@ -1425,6 +1447,7 @@ class DirectionsController(
         transitAutoReplannedFor = null
         lastTransitFixAt = null
         transitPlanStart = null
+        lastTransitAnswerMark = null
         locating?.cancel()
         locating = null
         // A step tapped on the route before is not one of the next route's.
@@ -1534,9 +1557,18 @@ class DirectionsController(
     private fun transitStatusOf(answer: TransitPlanAnswer): RouteStatus {
         val status =
             when (answer) {
-                is TransitPlanAnswer.Found -> RouteStatus.TransitFound(answer.plan)
-                TransitPlanAnswer.NoTrips -> RouteStatus.NoRoute(NoRouteReason.NoTransitTrips)
-                TransitPlanAnswer.Unreachable -> RouteStatus.Unreachable
+                is TransitPlanAnswer.Found -> {
+                    lastTransitAnswerMark = timeSource.markNow()
+                    RouteStatus.TransitFound(answer.plan)
+                }
+
+                TransitPlanAnswer.NoTrips -> {
+                    RouteStatus.NoRoute(NoRouteReason.NoTransitTrips)
+                }
+
+                TransitPlanAnswer.Unreachable -> {
+                    RouteStatus.Unreachable
+                }
             }
         if (status == RouteStatus.Unreachable) health?.failed(ServicePart.Routing) else health?.recovered(ServicePart.Routing)
         return status

@@ -1,5 +1,6 @@
 package to.pubky.maps.android
 
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -8,6 +9,7 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -17,7 +19,14 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeLeft
 import androidx.compose.ui.test.swipeRight
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleOwner
+import androidx.lifecycle.LifecycleRegistry
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.SupervisorJob
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -28,28 +37,39 @@ import to.pubky.maps.config.ServerDefaults
 import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.map.MapDataUi
 import to.pubky.maps.map.MapScreen
+import to.pubky.maps.map.rememberTransitArrivalNow
+import to.pubky.maps.map.rememberTransitLivePoll
 import to.pubky.maps.map.transitCredits
 import to.pubky.maps.routing.Directions
+import to.pubky.maps.routing.DirectionsController
 import to.pubky.maps.routing.DirectionsUi
 import to.pubky.maps.routing.GuidanceUi
 import to.pubky.maps.routing.NoRouteReason
+import to.pubky.maps.routing.RouteAnswer
 import to.pubky.maps.routing.RouteStatus
+import to.pubky.maps.routing.Routing
 import to.pubky.maps.routing.TransitItinerary
 import to.pubky.maps.routing.TransitLeg
 import to.pubky.maps.routing.TransitLegMode
 import to.pubky.maps.routing.TransitOccupancy
 import to.pubky.maps.routing.TransitPlan
+import to.pubky.maps.routing.TransitPlanAnswer
 import to.pubky.maps.routing.TransitProgress
+import to.pubky.maps.routing.TransitRouting
 import to.pubky.maps.routing.TransitRunState
 import to.pubky.maps.routing.TransitStepKind
 import to.pubky.maps.routing.TransitStopPoint
 import to.pubky.maps.routing.TransitTimeChoice
 import to.pubky.maps.routing.TransitTimeMode
 import to.pubky.maps.routing.TransitTripRun
+import to.pubky.maps.routing.TransitTripRunAnswer
 import to.pubky.maps.routing.TravelMode
 import to.pubky.maps.ui.PubkyMapsTheme
 import to.pubky.maps.ui.SheetStop
+import kotlin.time.Clock
+import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Instant
+import kotlin.time.TimeSource
 
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
@@ -159,7 +179,7 @@ class TransitDirectionsTest {
                 listOf(
                     TransitItinerary(
                         id = "trip-1",
-                        startTime = Instant.parse("2026-12-25T20:04:00Z"),
+                        startTime = Instant.parse("2026-12-25T20:05:00Z"),
                         endTime = t1Arr,
                         durationSeconds = 2820,
                         transfers = 0,
@@ -370,7 +390,7 @@ class TransitDirectionsTest {
 
     @Test
     fun cardShowsDoorToDoorSpanAndPreservesSixMinuteMotisDelay() {
-        val start = Instant.parse("2026-12-25T20:05:00Z") // 21:05 CET
+        val start = Instant.parse("2026-12-25T20:10:00Z") // live walk start = 20:15 - 5 min (planned 20:04 = 21:04 CET)
         val end = Instant.parse("2026-12-25T20:59:00Z") // 21:59 CET
         val walkIn =
             TransitLeg(
@@ -478,7 +498,7 @@ class TransitDirectionsTest {
         }
         compose.waitForIdle()
         compose.onNodeWithText("54 min · Direct").assertIsDisplayed()
-        compose.onNodeWithText("21:05\u00A0+6").assertIsDisplayed()
+        compose.onNodeWithText("21:04\u00A0+6").assertIsDisplayed()
         compose.onNodeWithText("21:59").assertIsDisplayed()
     }
 
@@ -1029,4 +1049,248 @@ class TransitDirectionsTest {
         compose.onNodeWithText("End").performClick()
         assertEquals(1, ended)
     }
+
+    @Test
+    fun walkFirstDelayedTripShowsPlannedStartWithDelayAndMatchesTripHeader() {
+        val walkIn =
+            TransitLeg(
+                mode = TransitLegMode.Walk,
+                routeShortName = null,
+                routeLongName = null,
+                routeColorHex = null,
+                routeTextColorHex = null,
+                headsign = null,
+                agencyName = null,
+                from = TransitStopPoint("Start", luzern, timeZoneId = "UTC"),
+                to = TransitStopPoint("Luzern", luzern, timeZoneId = "UTC"),
+                durationSeconds = 600,
+                distanceMeters = 700.0,
+                points = listOf(luzern, luzern),
+                intermediateStops = emptyList(),
+                realTime = false,
+                cancelled = false,
+            )
+        val delayedTrain =
+            TransitLeg(
+                mode = TransitLegMode.RegionalRail,
+                routeShortName = "IR70",
+                routeLongName = null,
+                routeColorHex = "1f6fb2",
+                routeTextColorHex = "ffffff",
+                headsign = "Zürich HB",
+                agencyName = "SBB",
+                from =
+                    TransitStopPoint(
+                        "Luzern",
+                        luzern,
+                        time = Instant.parse("2026-12-25T22:10:00Z"),
+                        scheduledTime = Instant.parse("2026-12-25T22:00:00Z"),
+                        timeZoneId = "UTC",
+                    ),
+                to =
+                    TransitStopPoint(
+                        "Zürich HB",
+                        zurich,
+                        time = Instant.parse("2026-12-25T22:45:00Z"),
+                        scheduledTime = Instant.parse("2026-12-25T22:45:00Z"),
+                        arrivalTime = Instant.parse("2026-12-25T22:45:00Z"),
+                        scheduledArrivalTime = Instant.parse("2026-12-25T22:45:00Z"),
+                        timeZoneId = "UTC",
+                    ),
+                durationSeconds = 2100,
+                distanceMeters = null,
+                points = listOf(luzern, zurich),
+                intermediateStops = emptyList(),
+                realTime = true,
+                cancelled = false,
+            )
+        val delayedTrip =
+            TransitItinerary(
+                id = "motis-delayed",
+                startTime = Instant.parse("2026-12-25T22:00:00Z"),
+                endTime = Instant.parse("2026-12-25T22:45:00Z"),
+                durationSeconds = 2700,
+                transfers = 0,
+                legs = listOf(walkIn, delayedTrain),
+            )
+        val opendataTrip =
+            delayedTrip.copy(
+                id = "opendata-only",
+                startTime = Instant.parse("2026-12-25T21:50:00Z"),
+                legs =
+                    listOf(
+                        walkIn,
+                        delayedTrain.copy(
+                            from =
+                                delayedTrain.from.copy(
+                                    time = Instant.parse("2026-12-25T22:00:00Z"),
+                                    scheduledTime = Instant.parse("2026-12-25T22:00:00Z"),
+                                    delayMinutes = 5,
+                                ),
+                        ),
+                    ),
+            )
+        val earlyTrip =
+            delayedTrip.copy(
+                id = "early",
+                startTime = Instant.parse("2026-12-25T21:45:00Z"),
+                legs =
+                    listOf(
+                        walkIn,
+                        delayedTrain.copy(
+                            from =
+                                delayedTrain.from.copy(
+                                    time = Instant.parse("2026-12-25T21:55:00Z"),
+                                    scheduledTime = Instant.parse("2026-12-25T22:00:00Z"),
+                                ),
+                        ),
+                    ),
+            )
+
+        var status by mutableStateOf(
+            RouteStatus.TransitFound(TransitPlan(listOf(delayedTrip), server = "https://api.transitous.org")),
+        )
+        compose.setContent {
+            PubkyMapsTheme {
+                RouteScreen(transitUi(status = status), stop = SheetStop.Half)
+            }
+        }
+        compose.waitForIdle()
+
+        compose.onNodeWithText("21:50\u00A0+10").assertIsDisplayed()
+        compose.onNodeWithText("22:00\u00A0+10").assertDoesNotExist()
+        compose.onNode(hasContentDescription("Depart 21:50, +10 minutes", substring = true)).assertIsDisplayed()
+
+        // Trip page header displays the exact same planned start time as the card
+        status = status.copy(tripPageOpen = true)
+        compose.waitForIdle()
+        compose.onNodeWithText("21:50 → 22:45").assertIsDisplayed()
+
+        // Opendata-only delay keeps start unchanged (21:50 +5)
+        status = RouteStatus.TransitFound(TransitPlan(listOf(opendataTrip), server = "https://api.transitous.org"))
+        compose.waitForIdle()
+        compose.onNodeWithText("21:50\u00A0+5").assertIsDisplayed()
+
+        // Early train (live before planned) keeps live walk start 21:45 with no +N
+        status = RouteStatus.TransitFound(TransitPlan(listOf(earlyTrip), server = "https://api.transitous.org"))
+        compose.waitForIdle()
+        compose.onNodeWithText("21:45").assertIsDisplayed()
+    }
+
+    @Test
+    fun livePollingAndTicksStopWhenLifecycleStoppedAndResumeOnReturn() {
+        val lifecycle = TransitTestLifecycleOwner(Lifecycle.State.STARTED)
+        var virtualMs = 0L
+        val testTimeSource =
+            object : TimeSource.WithComparableMarks {
+                override fun markNow(): kotlin.time.ComparableTimeMark =
+                    object : kotlin.time.ComparableTimeMark {
+                        private val createdAt = virtualMs
+
+                        override fun elapsedNow(): kotlin.time.Duration = (virtualMs - createdAt).milliseconds
+
+                        override fun plus(duration: kotlin.time.Duration): kotlin.time.ComparableTimeMark = this
+
+                        override fun minus(other: kotlin.time.ComparableTimeMark): kotlin.time.Duration = kotlin.time.Duration.ZERO
+
+                        override fun compareTo(other: kotlin.time.ComparableTimeMark): Int = 0
+
+                        override fun equals(other: Any?): Boolean = false
+
+                        override fun hashCode(): Int = createdAt.hashCode()
+                    }
+            }
+        var clockNow = Instant.parse("2026-12-25T20:00:00Z")
+        val testClock =
+            object : Clock {
+                override fun now(): Instant = clockNow
+            }
+        var tripCalls = 0
+        var planCalls = 0
+        val leg =
+            samplePlan()
+                .itineraries
+                .first()
+                .transitLegs
+                .first()
+                .copy(tripId = "trip-ir70")
+        val trip =
+            samplePlan().itineraries.first().copy(legs = listOf(leg))
+        val transit =
+            object : TransitRouting {
+                override suspend fun plan(
+                    from: GeoPoint,
+                    to: GeoPoint,
+                    time: TransitTimeChoice,
+                    pageCursor: String?,
+                ): TransitPlanAnswer {
+                    planCalls++
+                    return TransitPlanAnswer.Found(TransitPlan(listOf(trip), server = "https://api.transitous.org"))
+                }
+
+                override suspend fun trip(
+                    tripId: String,
+                    preferredServer: String?,
+                ): TransitTripRunAnswer {
+                    tripCalls++
+                    return TransitTripRunAnswer.NotFound
+                }
+            }
+        val controller =
+            DirectionsController(
+                Routing { _, _, _ -> RouteAnswer.Unreachable },
+                CoroutineScope(SupervisorJob() + kotlinx.coroutines.Dispatchers.Main.immediate),
+                timeSource = testTimeSource,
+                clock = testClock,
+                transit = transit,
+            )
+        controller.start("osm:node/1", zurich, luzern)
+        controller.selectMode(TravelMode.Transit)
+        compose.waitForIdle()
+        controller.openTransitTrip(0)
+        controller.startGuidance(luzern)
+        assertEquals(1, planCalls)
+        assertEquals(0, tripCalls)
+
+        var shownNow by mutableStateOf(clockNow)
+        compose.mainClock.autoAdvance = false
+        compose.setContent {
+            CompositionLocalProvider(LocalLifecycleOwner provides lifecycle) {
+                rememberTransitLivePoll(controller, active = true)
+                shownNow = rememberTransitArrivalNow(controller, guiding = true, clock = testClock)
+            }
+        }
+        compose.mainClock.advanceTimeByFrame()
+        compose.waitForIdle()
+
+        // Move lifecycle to CREATED (stopped) and advance 70 s -> zero /trip requests and zero ticks
+        compose.runOnUiThread { lifecycle.state = Lifecycle.State.CREATED }
+        compose.mainClock.advanceTimeByFrame()
+        virtualMs = 70_000L
+        clockNow = Instant.parse("2026-12-25T20:01:10Z")
+        compose.mainClock.advanceTimeBy(70_000L)
+        compose.waitForIdle()
+        assertEquals(0, tripCalls)
+        assertEquals(Instant.parse("2026-12-25T20:00:00Z"), shownNow)
+
+        // Return to STARTED -> ticks at once AND refreshes at once (> 60 s since last answer)
+        compose.runOnUiThread { lifecycle.state = Lifecycle.State.STARTED }
+        compose.mainClock.advanceTimeByFrame()
+        compose.waitForIdle()
+        assertTrue(tripCalls >= 1)
+        assertEquals(Instant.parse("2026-12-25T20:01:10Z"), shownNow)
+    }
+}
+
+private class TransitTestLifecycleOwner(
+    initial: Lifecycle.State,
+) : LifecycleOwner {
+    private val registry = LifecycleRegistry.createUnsafe(this).apply { currentState = initial }
+    override val lifecycle: Lifecycle get() = registry
+
+    var state: Lifecycle.State
+        get() = registry.currentState
+        set(value) {
+            registry.currentState = value
+        }
 }

@@ -23,6 +23,7 @@ import to.pubky.maps.ui.MapColors
 import kotlin.math.abs
 import kotlin.math.pow
 import kotlin.math.roundToInt
+import kotlin.time.Duration
 import kotlin.time.Instant
 
 /** Whether the user searches transit trips leaving at or arriving by [TransitTimeChoice.at]. */
@@ -253,24 +254,44 @@ data class TransitItinerary(
             }
 
     /**
-     * Door-to-door start and arrival times matching [durationSeconds]: keeps [startTime] / [endTime]
-     * when the itinerary begins or ends with a walk so initial and trailing walks are included in
-     * both the summary times and "Arrive by", and uses the transit endpoint's scheduled time when a
-     * transit leg is the first or last leg so a `+N` delay badge is not added on top of an
-     * already-shifted time.
+     * Door-to-door start and arrival times matching [durationSeconds]: uses the transit endpoint's
+     * scheduled time when a transit leg is first/last, and when an initial or trailing walk leg is
+     * present subtracts only the MOTIS real-time shift (`time - scheduledTime`) whenever a positive
+     * `+N` delay badge is shown, so a `+N` always stands beside a planned time without double-counting
+     * or shifting Opendata-only delays or early departures.
      */
     internal fun displayEndpoints(): Pair<Instant, Instant> {
+        val firstTransit = firstTransitLeg
+        val lastTransit = transitLegs.lastOrNull()
         val dep =
             if (legs.firstOrNull()?.isTransit == true) {
-                firstTransitLeg?.from?.plannedTime ?: startTime
+                firstTransit?.from?.plannedTime ?: startTime
             } else {
-                startTime
+                val from = firstTransit?.from
+                val depDelay = from?.computedDelayMinutes?.takeIf { it > 0 }
+                val shift =
+                    if (from != null && depDelay != null && from.time != null && from.scheduledTime != null) {
+                        (from.time - from.scheduledTime).takeIf { it.isPositive() } ?: Duration.ZERO
+                    } else {
+                        Duration.ZERO
+                    }
+                startTime - shift
             }
         val arr =
             if (legs.lastOrNull()?.isTransit == true) {
-                transitLegs.lastOrNull()?.to?.plannedArrivalTime ?: endTime
+                lastTransit?.to?.plannedArrivalTime ?: endTime
             } else {
-                endTime
+                val to = lastTransit?.to
+                val arrDelay = to?.computedDelayMinutes?.takeIf { it > 0 }
+                val actualArr = to?.arrivalTime ?: to?.time
+                val schedArr = to?.scheduledArrivalTime ?: to?.scheduledTime
+                val shift =
+                    if (to != null && arrDelay != null && actualArr != null && schedArr != null) {
+                        (actualArr - schedArr).takeIf { it.isPositive() } ?: Duration.ZERO
+                    } else {
+                        Duration.ZERO
+                    }
+                endTime - shift
             }
         return dep to arr
     }
