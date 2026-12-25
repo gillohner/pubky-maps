@@ -24,15 +24,50 @@ import to.pubky.maps.search.ServerFallback
 import to.pubky.maps.search.SourceAnswer
 import to.pubky.maps.status.ServiceHealth
 import to.pubky.maps.status.ServicePart
+import kotlin.math.abs
+import kotlin.math.roundToLong
 import kotlin.time.Duration.Companion.seconds
 
-/** A tile address of a layer's list, with `{z}`, `{x}` and `{y}` filled in. */
+/** Half the Web Mercator world width in metres (EPSG:3857). */
+private const val MERCATOR_HALF_WORLD_M = 20037508.342789244
+private const val METRE_DECIMAL_SCALE = 1_000_000L
+
+private fun formatMercatorMetres(value: Double): String {
+    val scaled = (value * METRE_DECIMAL_SCALE).roundToLong()
+    val sign = if (scaled < 0) "-" else ""
+    val absVal = abs(scaled)
+    val whole = absVal / METRE_DECIMAL_SCALE
+    val frac = (absVal % METRE_DECIMAL_SCALE).toString().padStart(6, '0')
+    return "$sign$whole.$frac"
+}
+
+/** Web Mercator `minx,miny,maxx,maxy` bounds in metres for tile ([z], [x], [y]). */
+internal fun tileBbox3857(
+    z: Int,
+    x: Int,
+    y: Int,
+): String {
+    val span = (2.0 * MERCATOR_HALF_WORLD_M) / (1 shl z).toDouble()
+    val minX = -MERCATOR_HALF_WORLD_M + x * span
+    val maxX = -MERCATOR_HALF_WORLD_M + (x + 1) * span
+    val maxY = MERCATOR_HALF_WORLD_M - y * span
+    val minY = MERCATOR_HALF_WORLD_M - (y + 1) * span
+    return listOf(minX, minY, maxX, maxY).joinToString(",") { formatMercatorMetres(it) }
+}
+
+/** Whether [url] contains either XYZ placeholders (`{z}`, `{x}`, `{y}`) or a WMS `{bbox-epsg-3857}` placeholder. */
+internal fun isValidTileTemplate(url: String): Boolean = (listOf("{z}", "{x}", "{y}").all { it in url }) || "{bbox-epsg-3857}" in url
+
+/** A tile address of a layer's list, with `{z}`, `{x}`, `{y}` and `{bbox-epsg-3857}` filled in. */
 fun tileUrl(
     template: String,
     z: Int,
     x: Int,
     y: Int,
-): String = template.replace("{z}", "$z").replace("{x}", "$x").replace("{y}", "$y")
+): String {
+    val xyz = template.replace("{z}", "$z").replace("{x}", "$x").replace("{y}", "$y")
+    return if ("{bbox-epsg-3857}" in xyz) xyz.replace("{bbox-epsg-3857}", tileBbox3857(z, x, y)) else xyz
+}
 
 /** The tile asked to find out whether a server of a layer's list answers: zoom 2 over Europe and Africa. */
 internal const val PROBE_Z = 2

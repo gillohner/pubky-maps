@@ -111,7 +111,11 @@ class MapLayerKindsTest {
             val list = ServerDefaults.lists[service]
             assertTrue(list.isNotEmpty(), "$service")
             for (entry in list) {
-                assertTrue(listOf("{z}", "{x}", "{y}").all { it in entry.url }, entry.url)
+                assertTrue(
+                    to.pubky.maps.map
+                        .isValidTileTemplate(entry.url),
+                    entry.url,
+                )
                 assertTrue(entry.attribution.isNotEmpty(), "${entry.name} has no credit")
                 assertIs<ServerUrl.Valid>(ServerUrl.parse(entry.url))
             }
@@ -124,8 +128,11 @@ class MapLayerKindsTest {
         val satelliteUrls = ServerDefaults.lists[Service.Satellite].map { it.url }
         assertEquals(ServerDefaults.IGN_FRANCE_URL, satelliteUrls.first())
         assertTrue(ServerDefaults.SWISSTOPO_URL in satelliteUrls)
+        assertTrue(ServerDefaults.BERLIN_URL in satelliteUrls)
+        assertTrue(ServerDefaults.JAPAN_GSI_URL in satelliteUrls)
+        assertTrue(ServerDefaults.NSW_URL in satelliteUrls)
         assertEquals(ServerDefaults.SENTINEL2_URL, satelliteUrls.last())
-        assertEquals(7, satelliteUrls.size)
+        assertEquals(14, satelliteUrls.size)
         // Each layer that needs a server names its list; Bitcoin and Wheelchair access name theirs but draw from the phone too.
         for (type in MapType.entries) assertEquals(type != MapType.Default, type.service != null)
         for (detail in MapDetail.entries - MapDetail.Bitcoin - MapDetail.Wheelchair - MapDetail.Vegan) {
@@ -148,11 +155,24 @@ class MapLayerKindsTest {
     @Test
     fun aTileAddressAddedToALayerListNeedsItsPlaceholders() {
         val refused = AppSettings().withServerAdded(Service.Hiking, "https://tiles.example.org/hiking.png")
-        assertEquals("A tile address has {z}, {x} and {y} in it.", assertIs<AppSettings.AddServerResult.Refused>(refused).reason)
+        assertEquals(
+            "A tile address has {z}, {x} and {y}, or {bbox-epsg-3857}, in it.",
+            assertIs<AppSettings.AddServerResult.Refused>(refused).reason,
+        )
         val added = AppSettings().withServerAdded(Service.Hiking, "https://tiles.example.org/{z}/{x}/{y}.png", "Mine")
         val list = assertIs<AppSettings.AddServerResult.Added>(added).settings.servers[Service.Hiking]
         assertEquals("https://tiles.example.org/{z}/{x}/{y}.png", list.last().url)
         assertEquals(listOf("Mine", ServerDefaults.openStreetMap.label), list.last().attribution.map { it.label })
+        // WMS {bbox-epsg-3857} addresses are accepted on Satellite and other tile lists.
+        val wmsUrl = "https://wms.example.org/wms?BBOX={bbox-epsg-3857}&WIDTH=256&HEIGHT=256"
+        val wmsAdded = AppSettings().withServerAdded(Service.Satellite, wmsUrl, "WMS")
+        assertEquals(
+            wmsUrl,
+            assertIs<AppSettings.AddServerResult.Added>(wmsAdded)
+                .settings.servers[Service.Satellite]
+                .last()
+                .url,
+        )
         // An elevation or imagery source draws no OpenStreetMap data: only its host is credited.
         val terrain = AppSettings().withServerAdded(Service.Terrain, "https://dem.example.org/{z}/{x}/{y}.png", "DEM")
         assertEquals(

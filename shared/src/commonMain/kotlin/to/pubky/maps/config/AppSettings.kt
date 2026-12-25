@@ -248,8 +248,11 @@ data class AppSettings(
         val parsed = ServerUrl.parse(url)
         if (parsed is ServerUrl.Invalid) return AddServerResult.Refused(parsed.reason)
         parsed as ServerUrl.Valid
-        if (service.isTileTemplate && listOf("{z}", "{x}", "{y}").any { it !in parsed.url }) {
-            return AddServerResult.Refused("A tile address has {z}, {x} and {y} in it.")
+        if (service.isTileTemplate &&
+            !to.pubky.maps.map
+                .isValidTileTemplate(parsed.url)
+        ) {
+            return AddServerResult.Refused("A tile address has {z}, {x} and {y}, or {bbox-epsg-3857}, in it.")
         }
         val list = servers[service]
         if (list.any { ServerUrl.parse(it.url) == parsed }) return AddServerResult.Refused("This server is already in the list.")

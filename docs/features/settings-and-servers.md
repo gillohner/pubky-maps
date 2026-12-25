@@ -134,7 +134,7 @@ empty reads none and is skipped. When no server of the list
 reads them, the page asks nothing and shows no card.
 
 Servers of the other lists are added as typed. An address added to a list of the Layers panel's
-tiles must have `{z}`, `{x}` and `{y}` in it ("A tile address has {z}, {x} and {y} in it."); it is
+tiles must have `{z}`, `{x}` and `{y}`, or `{bbox-epsg-3857}`, in it ("A tile address has {z}, {x} and {y}, or {bbox-epsg-3857}, in it."); it is
 credited by its host, and the Transit, Cycling and Hiking ones by OpenStreetMap too. Servers run by
 Synonym are marked: on Server lists a service that uses one has a Synonym badge right after its
 title (under the title when both
@@ -160,7 +160,7 @@ do not fit on one line), and on a list page the server has the badge under its a
 | A place page's street-level photos | Panoramax | The same way |
 | A stop's [departures](departures.md) | Departures | The same way |
 | The [Layers panel](map.md#layers)'s Terrain, Transit, Cycling and Hiking | Terrain map, Transit layer, Cycling layer, Hiking layer | While the layer is on: the first server that serves a tile (zoom 2 over Europe) draws it for the rest of the run, or until its list changes; none answering is said in the panel with Try again |
-| The [Layers panel](map.md#layers)'s Satellite | Satellite map | Bounded national aerial entries draw inside their country boxes from zoom 12 (IGN France and basemap.at above swisstopo, followed by PDOK, PNOA, USGS) over the first global server answering zoom 2 (Sentinel-2); no request leaves the phone for a national source outside its box, and if the global layer fails or is removed, national sources are probed inside their own boxes |
+| The [Layers panel](map.md#layers)'s Satellite | Satellite map | Bounded regional and national aerial entries draw inside their boxes from zoom 12 (IGN France, Flanders, Berlin, NRW, Bavaria, basemap.at, swisstopo, PDOK, PNOA, Poland, Japan GSI, New South Wales, USGS) over the first global server answering zoom 2 (Sentinel-2); no request leaves the phone for a regional source outside its box, and if the global layer fails or is removed, regional sources are probed inside their own boxes |
 | The Layers panel's Bitcoin | Bitcoin layer | When the map shows the layer online and the list on the phone is a day old: the first server that answers with a list of places; none answering, with no list on the phone yet, is said in the panel with Try again |
 | The [Layers panel](map.md#foraging)'s Foraging | Foraging forecast, Place details and map layers (Overpass) | Online from zoom 10 with Offline mode off: Open-Meteo is asked once per batch of uncached 0.1° cell centres in view (up to 96), kept 6 hours; from zoom 14, Overpass is asked per 1/64° cell for forest `leaf_type`, kept 1 day; none answering is said in the panel with Try again |
 

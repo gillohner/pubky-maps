@@ -507,15 +507,8 @@ fi
 grep -q "swisstopo" "$dump" || fail "Lucerne credits chip did not show swisstopo"
 grep -q "Sentinel-2 by EOX" "$dump" || fail "Lucerne credits chip did not show Sentinel-2 by EOX"
 
-# Berlin at zoom 15 has only Sentinel-2: verify the note shows without covering the map.
-open_satellite satellite-berlin-z15 52.5200 13.4050 15.0
-wait_for "No sharper imagery here" 10 > /dev/null || fail "Sentinel-2-only Berlin z15 did not show 'No sharper imagery here'"
-dump=$(dump_ui sat-berlin) || exit 1
-grep -q "Sentinel-2 by EOX" "$dump" || fail "Berlin credits chip did not show Sentinel-2 by EOX"
-check_no_refused_edits satellite-berlin-z15
-
-# Border cities use a slightly softer label-pixel bar (0.003) in case water/forest fills much of
-# the z16 frame, while still enforcing < 0.20 bright fills (no white border holes) and <= 0.001 magenta.
+# Border cities (and Berlin) use a slightly softer label-pixel bar (0.003) in case water/forest
+# fills much of the frame, while enforcing < 0.20 bright fills (no white border holes) and <= 0.001 magenta.
 expect_satellite_border() {
     local light_fill shares mag _nw_all nw_label
     light_fill=$(light_fill_share "$1") || fail "png_stats could not read $1.png"
@@ -529,6 +522,24 @@ expect_satellite_border() {
     python3 -I -c "import sys; sys.exit(0 if float(sys.argv[1]) >= 0.003 else 1)" "$nw_label" ||
         fail "Satellite near-white labels missing on Light theme ($1; near-white label share: $nw_label)"
 }
+
+# Berlin at zoom 15 draws Geoportal Berlin over Sentinel-2: no 'No sharper imagery here' note.
+open_satellite satellite-berlin-z15 52.5200 13.4050 15.0
+again satellite-berlin-z15 expect_satellite_border satellite-berlin-z15
+check_no_refused_edits satellite-berlin-z15
+dump=$(dump_ui sat-berlin) || exit 1
+if grep -q "No sharper imagery here" "$dump"; then
+    fail "Berlin (covered by Geoportal Berlin) showed 'No sharper imagery here'"
+fi
+grep -q "Berlin" "$dump" || fail "Berlin credits chip did not show © Berlin"
+grep -q "Sentinel-2 by EOX" "$dump" || fail "Berlin credits chip did not show Sentinel-2 by EOX"
+
+# Nairobi at zoom 15 has only Sentinel-2: verify the note shows without covering the map.
+open_satellite satellite-nairobi-z15 -1.2921 36.8219 15.0
+wait_for "No sharper imagery here" 10 > /dev/null || fail "Sentinel-2-only Nairobi z15 did not show 'No sharper imagery here'"
+dump=$(dump_ui sat-nairobi) || exit 1
+grep -q "Sentinel-2 by EOX" "$dump" || fail "Nairobi credits chip did not show Sentinel-2 by EOX"
+check_no_refused_edits satellite-nairobi-z15
 
 # On Basel z16, the Rhine open-water band just below the search bar (x 0.185..0.611, y 0.1075..0.129)
 # has 0 % bright (>= 200) pixels once IGN's 2 px JPEG border fringe is stripped (vs 2.5 % unfixed).

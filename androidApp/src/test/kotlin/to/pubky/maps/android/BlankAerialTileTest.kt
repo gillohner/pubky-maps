@@ -357,4 +357,41 @@ class BlankAerialTileTest {
     fun emptyPayloadReturnsKeep() {
         assertEquals(AerialTileFilter.Keep, filterAerialTileBorder(ByteArray(0), AerialBorderColor.White))
     }
+
+    @Test
+    fun solidAndPartialBlackBorderStripsEdgeBlackToTransparentPngAndKeepsInteriorShadows() {
+        val solidBlack = Bitmap.createBitmap(256, 256, Bitmap.Config.ARGB_8888).apply { eraseColor(Color.BLACK) }
+        val partialBlack =
+            Bitmap.createBitmap(256, 256, Bitmap.Config.ARGB_8888).apply {
+                eraseColor(Color.rgb(65, 95, 55))
+                for (y in 0 until 256) {
+                    for (x in 0 until 96) {
+                        setPixel(x, y, Color.BLACK)
+                    }
+                }
+                // Interior dark shadow far from the edge-connected border stays opaque.
+                for (y in 110..140) {
+                    for (x in 150..180) {
+                        setPixel(x, y, Color.BLACK)
+                    }
+                }
+            }
+        try {
+            assertEquals(AerialTileFilter.Empty, filterAerialTileBorder(encode(solidBlack), AerialBorderColor.Black))
+            val partial =
+                filterAerialTileBorder(encode(partialBlack), AerialBorderColor.Black) as AerialTileFilter.TransparentPng
+            val decoded = BitmapFactory.decodeByteArray(partial.bytes, 0, partial.bytes.size)
+            try {
+                assertEquals(0, Color.alpha(decoded.getPixel(30, 128)))
+                assertEquals(0, Color.alpha(decoded.getPixel(97, 128)))
+                assertEquals(255, Color.alpha(decoded.getPixel(165, 125)))
+                assertEquals(255, Color.alpha(decoded.getPixel(220, 128)))
+            } finally {
+                decoded.recycle()
+            }
+        } finally {
+            solidBlack.recycle()
+            partialBlack.recycle()
+        }
+    }
 }

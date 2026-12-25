@@ -223,28 +223,31 @@ sheet:
    **Terrain** shades the hills over the base map's fills, buildings, roads and bridges, under
    the labels after them (thin border lines that sit after street names in a dark style may cross
    over Terrain). **Satellite** draws national
-   aerial orthophotos where they exist (IGN France, basemap.at, PDOK Netherlands and PNOA Spain to
-   zoom 19, swisstopo SWISSIMAGE to zoom 20, USGS to zoom 16, each bounded to stepped country
-   boxes declared only where they overlap a buffered view area from zoom 10.5 and drawn from
-   zoom 12; IGN France and basemap.at sit above swisstopo so sharp French and Austrian
-   photos cover swisstopo's out-of-country mosaic while their transparent/blank border tiles let
-   swisstopo through inside Switzerland) over Sentinel-2 cloudless imagery of 2016 (zooms 0–15
-   globally, falling through on failed or blank/partly-blank border tiles whose solid opaque
-   edge-connected border colour—plus a 2 px fringe around that cleared border to strip JPEG ringing
-   dots, including USGS zoom-12 white JPEG borders, while leaving zoom-13+
-   PNGs with alpha untouched—is made transparent while interior whites such as snow and roofs
-   stay opaque; a quiet "No sharper imagery here" note shows above the credits chip past zoom 14
-   where only Sentinel-2 exists; because coverage uses stepped bounding rectangles rather than
-   exact country polygons, adjacent border strips and cross-border corner towns—such as around
-   Switzerland's single box in northern Italy and southern Germany, and along the US–Canada and
-   US–Mexico rivers and coasts—can still sit inside a national box without sharp photos, falling
-   through on blank/404 tiles without showing the note; small border places can also lie outside
-   their national box and then show Sentinel-2 with the note), with a hybrid overlay built from the style's
-   layers: fills, buildings and land cover are hidden so the imagery sits over them at full
-   brightness, with thin light see-through roads with a soft dark casing (motorways and main roads
-   stronger, small streets from zoom 15), borders, white labels with a dark halo for places,
-   streets and water, POI icons and names, and Pubky places, Bookmarks and route lines on top (the
-   same in light and dark themes; restored when switched off).
+   and regional aerial orthophotos where they exist (IGN France, basemap.at, Geoportal Berlin,
+   Geobasis NRW, Bavaria, PDOK Netherlands, PNOA Spain and Poland GUGiK to zoom 19; swisstopo
+   SWISSIMAGE, Flanders and New South Wales to zoom 20; Japan GSI to zoom 18; USGS to zoom 16;
+   each bounded to stepped region boxes declared only where they overlap a buffered view area from
+   zoom 10.5 and drawn from zoom 12; IGN France, Flanders, NRW, Bavaria and basemap.at sit above
+   neighbouring layers so transparent or filtered border tiles let adjacent sharp photos through)
+   over Sentinel-2 cloudless imagery of 2016 (zooms 0–15 globally, falling through on failed or
+   blank/partly-blank border tiles whose solid opaque edge-connected border colour—plus a 2 px
+   fringe around that cleared border to strip JPEG ringing dots, including USGS zoom-12 white JPEG
+   borders and Poland ORTO black border wedges, while leaving transparent PNGs untouched—is made
+   transparent while interior whites and shadows stay opaque; a quiet "No sharper imagery here"
+   note shows above the credits chip past zoom 14 where only Sentinel-2 exists, such as in Nairobi,
+   São Paulo, London, Bangkok, Dubai, Milan, Toronto, and German states outside Berlin, NRW and
+   Bavaria; because coverage uses bounding rectangles rather than exact borders, each source except
+   New South Wales is also asked for a strip beyond its border so every town of its region sits
+   inside; adjacent border strips and cross-border corner towns fall through on transparent,
+   stripped or 404 tiles to neighbouring or global imagery without showing the note; New South Wales's
+   server returns opaque upscaled imagery outside the state rather than transparent tiles, so its
+   six stepped boxes follow the border to leave neighbouring Victorian towns on Sentinel-2; small
+   border places outside a tighter national box can still show Sentinel-2 with the note), with a hybrid overlay
+   built from the style's layers: fills, buildings and land cover are hidden so the imagery sits
+   over them at full brightness, with thin light see-through roads with a soft dark casing
+   (motorways and main roads stronger, small streets from zoom 15), borders, white labels with a
+   dark halo for places, streets and water, POI icons and names, and Pubky places, Bookmarks and
+   route lines on top (the same in light and dark themes; restored when switched off).
 3. **Map details**: one toggle per layer, four to a row on a phone (fewer at a large font).
    **Pubky places** and **Bookmarks** are on until you turn them off; **Street view**,
    **Transit** (railways, trams, subways and stations), **Cycling** (signed cycle routes),
@@ -256,7 +259,7 @@ sheet:
 | Layer | Drawn | Source (server list) |
 | --- | --- | --- |
 | Terrain | Hillshade from elevation tiles, to zoom 12 worldwide and up to zoom 17 in some countries (Mapterhorn), or zoom 15 worldwide (AWS fallback), drawn larger beyond | Terrain map: Mapterhorn, then AWS Terrain Tiles |
-| Satellite | National aerial orthophotos from zoom 12 inside their coverage boxes (to zoom 20 in Switzerland, 19 in France, Austria, the Netherlands and Spain, 16 in the US) over Sentinel-2 globally (to zoom 15, drawn larger beyond) | Satellite map: IGN France, basemap.at, swisstopo, PDOK, PNOA, USGS, then Sentinel-2 cloudless 2016 by EOX |
+| Satellite | National and regional aerial orthophotos from zoom 12 inside their coverage boxes (to zoom 20 in Switzerland, Flanders and New South Wales; 19 in France, Berlin, NRW, Bavaria, Austria, the Netherlands, Spain and Poland; 18 in Japan; 16 in the US) over Sentinel-2 globally (to zoom 15, drawn larger beyond) | Satellite map: IGN France, Flanders, Geoportal Berlin, Geobasis NRW, Bavaria, basemap.at, swisstopo, PDOK, PNOA, Poland (GUGiK), Japan (GSI), New South Wales, USGS, then Sentinel-2 cloudless 2016 by EOX |
 | Pubky places, Bookmarks | Their pins, as before | Pinakes, and the phone |
 | Street view | [Street view](street-level-photos.md#map-layer): blue coverage, a tap opens street view | Street-level photos (Panoramax) |
 | Transit | Tiles at 90 % opacity, to zoom 19 | Transit layer: OpenRailwayMap |

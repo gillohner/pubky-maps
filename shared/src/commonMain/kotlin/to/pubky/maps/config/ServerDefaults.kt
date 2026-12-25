@@ -59,6 +59,44 @@ object ServerDefaults {
     private val basemapAt = AttributionLink("© basemap.at", "https://basemap.at")
     private val pdok = AttributionLink("© PDOK / Beeldmateriaal", "https://www.pdok.nl")
     private val pnoa = AttributionLink("© IGN España (PNOA)", "https://www.ign.es")
+    private val berlinAerial =
+        AttributionLink(
+            "© Geoportal Berlin",
+            "https://www.govdata.de/dl-de/zero-2-0",
+            chipLabel = "© Berlin",
+        )
+    private val nrwAerial = AttributionLink("© Geobasis NRW", "https://www.bezreg-koeln.nrw.de/geobasis-nrw")
+    private val bavariaAerial =
+        AttributionLink(
+            "© Bayerische Vermessungsverwaltung (CC BY 4.0)",
+            "https://geodatenonline.bayern.de",
+            chipLabel = "© Bayern",
+        )
+    private val flandersAerial =
+        AttributionLink(
+            "© Digitaal Vlaanderen",
+            "https://www.vlaanderen.be/digitaal-vlaanderen/onze-oplossingen/geografische-webdiensten/" +
+                "gebruiksrecht-en-privacyverklaring-geografische-webdiensten",
+            chipLabel = "© Vlaanderen",
+        )
+    private val polandAerial =
+        AttributionLink(
+            "© GUGiK (Geoportal.gov.pl)",
+            "https://www.geoportal.gov.pl",
+            chipLabel = "© GUGiK",
+        )
+    private val japanGsi =
+        AttributionLink(
+            "Geospatial Information Authority of Japan (GSI)",
+            "https://maps.gsi.go.jp/development/ichiran.html",
+            chipLabel = "GSI Japan",
+        )
+    private val nswAerial =
+        AttributionLink(
+            "© NSW Spatial Services (CC BY 4.0)",
+            "https://www.spatial.nsw.gov.au",
+            chipLabel = "© NSW",
+        )
     private val usgs =
         AttributionLink(
             "USGS The National Map",
@@ -92,6 +130,30 @@ object ServerDefaults {
         "https://service.pdok.nl/hwh/luchtfotorgb/wmts/v1_0/Actueel_orthoHR/EPSG:3857/{z}/{x}/{y}.jpeg"
     const val PNOA_SPAIN_URL =
         "https://www.ign.es/wmts/pnoa-ma?SERVICE=WMTS&REQUEST=GetTile&VERSION=1.0.0&LAYER=OI.OrthoimageCoverage&STYLE=default&FORMAT=image/jpeg&TILEMATRIXSET=GoogleMapsCompatible&TILEMATRIX={z}&TILEROW={y}&TILECOL={x}"
+    const val BERLIN_URL =
+        "https://gdi.berlin.de/services/wms/truedop_2024?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetMap&" +
+            "LAYERS=truedop_2024&STYLES=&CRS=EPSG:3857&BBOX={bbox-epsg-3857}&WIDTH=256&HEIGHT=256&" +
+            "FORMAT=image/png&TRANSPARENT=TRUE"
+    const val NRW_URL =
+        "https://www.wms.nrw.de/geobasis/wms_nw_dop?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetMap&" +
+            "LAYERS=nw_dop_rgb&STYLES=&CRS=EPSG:3857&BBOX={bbox-epsg-3857}&WIDTH=256&HEIGHT=256&" +
+            "FORMAT=image/png&TRANSPARENT=TRUE"
+    const val BAVARIA_URL =
+        "https://geoservices.bayern.de/od/wms/dop/v1/dop20?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetMap&" +
+            "LAYERS=by_dop20c&STYLES=&CRS=EPSG:3857&BBOX={bbox-epsg-3857}&WIDTH=256&HEIGHT=256&" +
+            "FORMAT=image/vnd.jpeg-png&TRANSPARENT=TRUE"
+    const val FLANDERS_URL =
+        "https://geo.api.vlaanderen.be/OMWRGBMRVL/wmts?SERVICE=WMTS&REQUEST=GetTile&VERSION=1.0.0&" +
+            "LAYER=omwrgbmrvl&STYLE=&FORMAT=image/png&TILEMATRIXSET=GoogleMapsVL&TILEMATRIX={z}&" +
+            "TILEROW={y}&TILECOL={x}"
+    const val POLAND_URL =
+        "https://mapy.geoportal.gov.pl/wss/service/PZGIK/ORTO/WMTS/StandardResolution?SERVICE=WMTS&" +
+            "REQUEST=GetTile&VERSION=1.0.0&LAYER=ORTOFOTOMAPA&STYLE=default&FORMAT=image/jpeg&" +
+            "TILEMATRIXSET=EPSG:3857&TILEMATRIX=EPSG:3857:{z}&TILEROW={y}&TILECOL={x}"
+    const val JAPAN_GSI_URL =
+        "https://cyberjapandata.gsi.go.jp/xyz/seamlessphoto/{z}/{x}/{y}.jpg"
+    const val NSW_URL =
+        "https://maps.six.nsw.gov.au/arcgis/rest/services/public/NSW_Imagery/MapServer/tile/{z}/{y}/{x}"
     const val USGS_URL =
         "https://basemap.nationalmap.gov/arcgis/rest/services/USGSImageryOnly/MapServer/tile/{z}/{y}/{x}"
     const val SENTINEL2_URL =
@@ -254,6 +316,81 @@ object ServerDefaults {
                                 ),
                         ),
                         ServerEntry(
+                            "Flanders (Belgium)",
+                            FLANDERS_URL,
+                            listOf(flandersAerial),
+                            tile =
+                                RasterTileSpec(
+                                    imageSizePx = 256,
+                                    minZoom = NATIONAL_AERIAL_MIN_ZOOM,
+                                    maxZoom = 20,
+                                    // Flemish Region and Brussels-Capital Region with a border strip so all regional
+                                    // border towns sit inside (transparent outside Flanders; excluding Lille,
+                                    // Eindhoven and Liege).
+                                    boxes =
+                                        listOf(
+                                            GeoBox(west = 2.52, south = 50.68, east = 5.95, north = 51.38),
+                                            GeoBox(west = 4.15, south = 51.38, east = 5.20, north = 51.52),
+                                        ),
+                                ),
+                        ),
+                        ServerEntry(
+                            "Geoportal Berlin",
+                            BERLIN_URL,
+                            listOf(berlinAerial),
+                            tile =
+                                RasterTileSpec(
+                                    imageSizePx = 256,
+                                    minZoom = NATIONAL_AERIAL_MIN_ZOOM,
+                                    maxZoom = 19,
+                                    // Berlin city bounds (including Heiligensee and Konradshoehe; transparent
+                                    // outside Berlin; excluding Potsdam and Oranienburg).
+                                    boxes =
+                                        listOf(
+                                            GeoBox(west = 13.08, south = 52.33, east = 13.77, north = 52.68),
+                                        ),
+                                ),
+                        ),
+                        ServerEntry(
+                            "Geobasis NRW",
+                            NRW_URL,
+                            listOf(nrwAerial),
+                            tile =
+                                RasterTileSpec(
+                                    imageSizePx = 256,
+                                    minZoom = NATIONAL_AERIAL_MIN_ZOOM,
+                                    maxZoom = 19,
+                                    // North Rhine-Westphalia with a border strip so every NRW town (including
+                                    // Selfkant/Gangelt/Heinsberg/Herzogenrath/Blankenheim/Lotte) stays inside
+                                    // (transparent outside NRW; excluding Frankfurt, Amsterdam and Brussels).
+                                    boxes =
+                                        listOf(
+                                            GeoBox(west = 5.85, south = 50.30, east = 9.48, north = 52.15),
+                                            GeoBox(west = 6.85, south = 52.15, east = 9.48, north = 52.55),
+                                        ),
+                                ),
+                        ),
+                        ServerEntry(
+                            "Bavaria (BVV)",
+                            BAVARIA_URL,
+                            listOf(bavariaAerial),
+                            tile =
+                                RasterTileSpec(
+                                    imageSizePx = 256,
+                                    minZoom = NATIONAL_AERIAL_MIN_ZOOM,
+                                    maxZoom = 19,
+                                    // Bavaria with a border strip so every Bavarian town (including Kahl am Main,
+                                    // Bad Brueckenau, Neu-Ulm, Memmingen, Oberstdorf, Lindau, Freilassing and
+                                    // Passau) stays inside (transparent outside Bavaria; excluding Stuttgart,
+                                    // Konstanz, Frankfurt, Zurich and Vienna).
+                                    boxes =
+                                        listOf(
+                                            GeoBox(west = 9.58, south = 47.25, east = 13.86, north = 50.58),
+                                            GeoBox(west = 8.95, south = 49.50, east = 9.65, north = 50.30),
+                                        ),
+                                ),
+                        ),
+                        ServerEntry(
                             "basemap.at",
                             BASEMAP_AT_URL,
                             listOf(basemapAt),
@@ -344,6 +481,75 @@ object ServerDefaults {
                                             GeoBox(west = -5.38, south = 35.87, east = -5.27, north = 35.92),
                                             GeoBox(west = -3.00, south = 35.25, east = -2.90, north = 35.33),
                                             GeoBox(west = -18.20, south = 27.60, east = -13.30, north = 29.50),
+                                        ),
+                                ),
+                        ),
+                        ServerEntry(
+                            "Poland (GUGiK ORTO)",
+                            POLAND_URL,
+                            listOf(polandAerial),
+                            tile =
+                                RasterTileSpec(
+                                    imageSizePx = 256,
+                                    minZoom = NATIONAL_AERIAL_MIN_ZOOM,
+                                    maxZoom = 19,
+                                    // Poland with a border strip so every Polish town (including Jelenia Gora,
+                                    // Bogatynia, Kolobrzeg, Braniewo, Bartoszyce, Terespol and Hrubieszow) stays
+                                    // inside (black borders stripped to transparent; excluding Berlin, Dresden
+                                    // and Kaliningrad).
+                                    boxes =
+                                        listOf(
+                                            GeoBox(west = 14.10, south = 49.00, east = 24.16, north = 54.45),
+                                            GeoBox(west = 16.00, south = 54.45, east = 19.20, north = 54.86),
+                                        ),
+                                ),
+                        ),
+                        ServerEntry(
+                            "Japan (GSI)",
+                            JAPAN_GSI_URL,
+                            listOf(japanGsi),
+                            tile =
+                                RasterTileSpec(
+                                    imageSizePx = 256,
+                                    minZoom = NATIONAL_AERIAL_MIN_ZOOM,
+                                    maxZoom = 18,
+                                    // Japan archipelago (Honshu + Shikoku, Tohoku + Hokkaido, Kyushu + Yakushima/
+                                    // Tanegashima, Okinawa + Sakishima, plus Amami, Goto and Tsushima boxes;
+                                    // excluding Busan, Seoul, Shanghai, Taipei, Vladivostok and Sakhalin).
+                                    boxes =
+                                        listOf(
+                                            GeoBox(west = 130.80, south = 32.68, east = 141.60, north = 38.55),
+                                            GeoBox(west = 139.35, south = 38.50, east = 145.85, north = 45.55),
+                                            GeoBox(west = 129.40, south = 30.15, east = 132.10, north = 34.05),
+                                            GeoBox(west = 122.90, south = 24.00, east = 128.50, north = 27.00),
+                                            GeoBox(west = 128.35, south = 26.95, east = 130.10, north = 28.58),
+                                            GeoBox(west = 128.60, south = 32.55, east = 129.25, north = 33.30),
+                                            GeoBox(west = 129.15, south = 34.05, east = 129.55, north = 34.75),
+                                        ),
+                                ),
+                        ),
+                        ServerEntry(
+                            "New South Wales",
+                            NSW_URL,
+                            listOf(nswAerial),
+                            tile =
+                                RasterTileSpec(
+                                    imageSizePx = 256,
+                                    minZoom = NATIONAL_AERIAL_MIN_ZOOM,
+                                    maxZoom = 20,
+                                    // New South Wales and Australian Capital Territory in stepped boxes along
+                                    // the border (NSW's server returns opaque upscaled tiles outside the state
+                                    // rather than transparent ones; includes Moama, Barooga, Barham, Gol Gol,
+                                    // Corowa, Albury, Deniliquin, Kosciuszko, Broken Hill and Tweed Heads while
+                                    // excluding Shepparton, Wangaratta, Kerang, Brisbane, Gold Coast and Melbourne).
+                                    boxes =
+                                        listOf(
+                                            GeoBox(west = 141.00, south = -34.22, east = 153.70, north = -28.15),
+                                            GeoBox(west = 142.35, south = -34.70, east = 153.70, north = -34.22),
+                                            GeoBox(west = 144.05, south = -35.90, east = 150.90, north = -34.70),
+                                            GeoBox(west = 144.65, south = -36.12, east = 145.00, north = -35.90),
+                                            GeoBox(west = 145.60, south = -36.12, east = 150.40, north = -35.90),
+                                            GeoBox(west = 148.10, south = -37.55, east = 150.20, north = -36.12),
                                         ),
                                 ),
                         ),

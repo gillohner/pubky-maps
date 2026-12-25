@@ -27,6 +27,16 @@ class TileLayersTest {
         assertEquals("https://t.test/2/2/1.png", tileUrl("https://t.test/{z}/{x}/{y}.png", 2, 2, 1))
         // EOX's address has y before x.
         assertEquals("https://eox.test/g/5/7/3.jpg", tileUrl("https://eox.test/g/{z}/{y}/{x}.jpg", 5, 3, 7))
+        // WMS {bbox-epsg-3857} fills in Web Mercator metre bounds.
+        val wms = tileUrl("https://wms.test/map?BBOX={bbox-epsg-3857}", 0, 0, 0)
+        assertEquals(
+            "https://wms.test/map?BBOX=-20037508.342789,-20037508.342789,20037508.342789,20037508.342789",
+            wms,
+        )
+        assertTrue(isValidTileTemplate("https://t.test/{z}/{x}/{y}.png"))
+        assertTrue(isValidTileTemplate("https://wms.test/map?BBOX={bbox-epsg-3857}"))
+        assertFalse(isValidTileTemplate("https://t.test/tiles.png"))
+        assertFalse(isValidTileTemplate("https://t.test/{z}/{x}.png"))
     }
 
     @Test
@@ -429,6 +439,16 @@ class TileLayersTest {
             assertEquals(1, asked.size)
             assertTrue("/3857/12/" in asked.single(), asked.single())
             assertEquals(TileLayerState.Shown(swisstopo), layers.state.value[Service.Satellite])
+
+            // A WMS {bbox-epsg-3857} entry alone probes inside its first coverage box with EPSG:3857 bounds.
+            val berlin = defaults.first { it.url == ServerDefaults.BERLIN_URL }
+            asked.clear()
+            layers.show(Service.Satellite, listOf(berlin))
+            runCurrent()
+            assertEquals(1, asked.size)
+            assertFalse("{bbox-epsg-3857}" in asked.single(), asked.single())
+            assertTrue("BBOX=" in asked.single(), asked.single())
+            assertEquals(TileLayerState.Shown(berlin), layers.state.value[Service.Satellite])
         }
 
     @Test
