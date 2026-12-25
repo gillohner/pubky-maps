@@ -1,7 +1,15 @@
 package to.pubky.maps.android
 
 import android.content.res.Configuration
+import androidx.compose.foundation.background
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import com.github.takahirom.roborazzi.ExperimentalRoborazziApi
 import com.github.takahirom.roborazzi.RoborazziComposeOptions
 import com.github.takahirom.roborazzi.captureRoboImage
@@ -12,16 +20,21 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.GraphicsMode
+import to.pubky.maps.config.ServerDefaults
 import to.pubky.maps.links.GeoPoint
+import to.pubky.maps.map.MapScreen
 import to.pubky.maps.routing.Directions
 import to.pubky.maps.routing.DirectionsUi
+import to.pubky.maps.routing.GuidanceUi
 import to.pubky.maps.routing.RouteStatus
 import to.pubky.maps.routing.TransitItinerary
 import to.pubky.maps.routing.TransitLeg
 import to.pubky.maps.routing.TransitLegMode
 import to.pubky.maps.routing.TransitOccupancy
 import to.pubky.maps.routing.TransitPlan
+import to.pubky.maps.routing.TransitProgress
 import to.pubky.maps.routing.TransitRunState
+import to.pubky.maps.routing.TransitStepKind
 import to.pubky.maps.routing.TransitStopPoint
 import to.pubky.maps.routing.TransitTripRun
 import to.pubky.maps.routing.TravelMode
@@ -324,10 +337,106 @@ class TransitScreenshotTest {
             onSwap = {},
             onRetry = {},
             onOpenSettings = {},
+            onStart = {},
             onOpenMapData = {},
             onReportMapError = {},
             transitNow = now,
         )
+    }
+
+    private fun followUi(
+        kind: TransitStepKind = TransitStepKind.Ride,
+        following: Boolean = true,
+    ): GuidanceUi {
+        val base = transitUi(tripPageOpen = true, disrupted = kind == TransitStepKind.Disrupted)
+        val found = base.directions.status as RouteStatus.TransitFound
+        val trip = found.selectedTrip!!
+        val ir70 = trip.transitLegs.first()
+        val tram4 = trip.transitLegs.last()
+        val zug = ir70.intermediateStops.first()
+        val progress =
+            when (kind) {
+                TransitStepKind.GetOffNextStop -> {
+                    TransitProgress(
+                        legIndex = 1,
+                        kind = TransitStepKind.GetOffNextStop,
+                        leg = ir70,
+                        nextTransitLeg = tram4,
+                        nextStop = ir70.to,
+                        stopsRemaining = 1,
+                        metersToTarget = 650.0,
+                        secondsLeft = 840.0,
+                        expectedArrival = trip.endTime,
+                        expectedDelayMinutes = 1,
+                        missedOrCancelled = false,
+                    )
+                }
+
+                TransitStepKind.Disrupted -> {
+                    TransitProgress(
+                        legIndex = 1,
+                        kind = TransitStepKind.Disrupted,
+                        leg = ir70,
+                        nextTransitLeg = tram4,
+                        nextStop = ir70.to,
+                        stopsRemaining = 1,
+                        metersToTarget = null,
+                        secondsLeft = 840.0,
+                        expectedArrival = trip.endTime,
+                        expectedDelayMinutes = 7,
+                        missedOrCancelled = true,
+                        disruptionReason = "IR70 arrives 21:58, Tram 4 leaves 21:56",
+                    )
+                }
+
+                else -> {
+                    TransitProgress(
+                        legIndex = 1,
+                        kind = TransitStepKind.Ride,
+                        leg = ir70,
+                        nextTransitLeg = tram4,
+                        nextStop = zug,
+                        stopsRemaining = 2,
+                        metersToTarget = 5_200.0,
+                        secondsLeft = 2_460.0,
+                        expectedArrival = trip.endTime,
+                        expectedDelayMinutes = 1,
+                        missedOrCancelled = false,
+                    )
+                }
+            }
+        return GuidanceUi(
+            directions = base.directions.copy(guiding = true, transitProgress = progress),
+            placeName = "Kunsthaus Zürich",
+            arrival = "22:03",
+            following = following,
+            onRecenter = {},
+            onRouteAgain = {},
+            onEnd = {},
+            voice = true,
+            now = now,
+        )
+    }
+
+    @Composable
+    private fun Following(ui: GuidanceUi) {
+        val dark = isSystemInDarkTheme()
+        MapScreen(
+            attribution =
+                ServerDefaults.lists
+                    .mapStyles(darkTheme = dark)
+                    .first()
+                    .attribution,
+            mapUnavailable = false,
+            onRetryMap = {},
+            onMyLocation = {},
+            onOpenSettings = {},
+            guidance = ui,
+        ) {
+            Box(Modifier.fillMaxSize().background(placeholderMapColor(dark)), contentAlignment = Alignment.Center) {
+                Text("Map", color = if (dark) Color(0xFF8A8D93) else Color(0xFF9A968E))
+            }
+        }
     }
 
     @Test
@@ -385,4 +494,40 @@ class TransitScreenshotTest {
     @Test
     fun tripRunPhoneDark() =
         capture("transit-run", Device.Phone, dark = true) { RouteScreen(transitUi(tripPageOpen = true, fullRun = true), SheetStop.Full) }
+
+    @Test
+    fun followRidePhoneLight() = capture("transit-follow", Device.Phone, dark = false) { Following(followUi()) }
+
+    @Test
+    fun followRidePhoneDark() = capture("transit-follow", Device.Phone, dark = true) { Following(followUi()) }
+
+    @Test
+    fun followRideTabletLight() = capture("transit-follow", Device.Tablet, dark = false) { Following(followUi()) }
+
+    @Test
+    fun followRideTabletDark() = capture("transit-follow", Device.Tablet, dark = true) { Following(followUi()) }
+
+    @Test
+    fun followRideLargeFontPhoneLight() =
+        capture("transit-follow", Device.Phone, dark = false, largeFont = true) { Following(followUi(following = false)) }
+
+    @Test
+    fun followRideLargeFontPhoneDark() =
+        capture("transit-follow", Device.Phone, dark = true, largeFont = true) { Following(followUi(following = false)) }
+
+    @Test
+    fun followGetOffPhoneLight() =
+        capture("transit-follow-get-off", Device.Phone, dark = false) { Following(followUi(TransitStepKind.GetOffNextStop)) }
+
+    @Test
+    fun followGetOffPhoneDark() =
+        capture("transit-follow-get-off", Device.Phone, dark = true) { Following(followUi(TransitStepKind.GetOffNextStop)) }
+
+    @Test
+    fun followMissedPhoneLight() =
+        capture("transit-follow-missed", Device.Phone, dark = false) { Following(followUi(TransitStepKind.Disrupted)) }
+
+    @Test
+    fun followMissedPhoneDark() =
+        capture("transit-follow-missed", Device.Phone, dark = true) { Following(followUi(TransitStepKind.Disrupted)) }
 }

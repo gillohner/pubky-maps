@@ -1217,17 +1217,24 @@ fun MapRoute(
             ?.value
             ?.takeIf { it.place.uri == directionsState?.placeUri }
             ?.title
+    val guidancePlaceName =
+        if (directionsState?.reversed == true) {
+            directionsState.from?.name ?: "your location"
+        } else {
+            pageTitle ?: shown?.place?.title ?: "the place"
+        }
     val guidance =
         directions?.let {
             rememberGuidance(
                 it,
                 directionsState,
-                pageTitle ?: shown?.place?.title ?: "the place",
+                guidancePlaceName,
                 locationState,
                 mapState,
                 moves,
                 voice = voiceGuidance,
                 onVoiceChange = onVoiceGuidanceChange,
+                offlineMode = regions.offlineMode,
             )
         }
     // After the place page and the map's search: its Back (close the start search) is composed last.

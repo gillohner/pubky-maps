@@ -43,10 +43,24 @@ fun interface TransitRouting {
         pageCursor: String?,
     ): TransitPlanAnswer
 
+    suspend fun plan(
+        from: GeoPoint,
+        to: GeoPoint,
+        time: TransitTimeChoice,
+        pageCursor: String?,
+        bypassCache: Boolean,
+    ): TransitPlanAnswer = plan(from, to, time, pageCursor)
+
     suspend fun trip(
         tripId: String,
         preferredServer: String? = null,
     ): TransitTripRunAnswer = TransitTripRunAnswer.Unreachable
+
+    suspend fun trip(
+        tripId: String,
+        preferredServer: String?,
+        bypassCache: Boolean,
+    ): TransitTripRunAnswer = trip(tripId, preferredServer)
 }
 
 /**
@@ -76,21 +90,31 @@ class HttpTransitRouting(
         to: GeoPoint,
         time: TransitTimeChoice,
         pageCursor: String?,
+    ): TransitPlanAnswer = plan(from, to, time, pageCursor, bypassCache = false)
+
+    override suspend fun plan(
+        from: GeoPoint,
+        to: GeoPoint,
+        time: TransitTimeChoice,
+        pageCursor: String?,
+        bypassCache: Boolean,
     ): TransitPlanAnswer {
         val serverList = servers()
         if (serverList.isEmpty()) return TransitPlanAnswer.Unreachable
         val now = clock.now()
         val key = cacheKey(from, to, time, pageCursor, serverList)
-        cacheMutex.withLock {
-            val hit = cache[key]
-            if (hit != null && now - hit.storedAt < cacheTtl) {
-                return hit.answer
+        if (!bypassCache) {
+            cacheMutex.withLock {
+                val hit = cache[key]
+                if (hit != null && now - hit.storedAt < cacheTtl) {
+                    return hit.answer
+                }
             }
         }
         val answer = fetchPlan(from, to, time, pageCursor, serverList)
         if (answer is TransitPlanAnswer.Found || answer is TransitPlanAnswer.NoTrips) {
             cacheMutex.withLock {
-                if (cache.size >= MAX_CACHED_PLANS) {
+                if (!cache.containsKey(key) && cache.size >= MAX_CACHED_PLANS) {
                     val oldest = cache.keys.firstOrNull()
                     if (oldest != null) cache.remove(oldest)
                 }
@@ -103,6 +127,12 @@ class HttpTransitRouting(
     override suspend fun trip(
         tripId: String,
         preferredServer: String?,
+    ): TransitTripRunAnswer = trip(tripId, preferredServer, bypassCache = false)
+
+    override suspend fun trip(
+        tripId: String,
+        preferredServer: String?,
+        bypassCache: Boolean,
     ): TransitTripRunAnswer {
         val cleanId = tripId.trim()
         if (cleanId.isEmpty()) return TransitTripRunAnswer.NotFound
@@ -116,10 +146,12 @@ class HttpTransitRouting(
             }
         val now = clock.now()
         val key = TripCacheKey(cleanId, serverList)
-        cacheMutex.withLock {
-            val hit = tripCache[key]
-            if (hit != null && now - hit.storedAt < cacheTtl) {
-                return hit.answer
+        if (!bypassCache) {
+            cacheMutex.withLock {
+                val hit = tripCache[key]
+                if (hit != null && now - hit.storedAt < cacheTtl) {
+                    return hit.answer
+                }
             }
         }
         val answer =

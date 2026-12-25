@@ -88,6 +88,12 @@ data class TransitStopPoint(
     /** Scheduled arrival time when present, else expected [arrivalTime] or [plannedTime]. */
     val plannedArrivalTime: Instant? get() = scheduledArrivalTime ?: arrivalTime ?: plannedTime
 
+    /** Live departure time when available, else scheduled departure or arrival time. */
+    val expectedTime: Instant? get() = time ?: scheduledTime
+
+    /** Live arrival time when available, else expected departure or scheduled arrival time. */
+    val expectedArrivalTime: Instant? get() = arrivalTime ?: time ?: scheduledArrivalTime ?: scheduledTime
+
     /** Whole minutes late (positive) or early (negative) when real-time data gives one; null otherwise. */
     val computedDelayMinutes: Int?
         get() =
@@ -299,12 +305,8 @@ fun itineraryTransfers(itinerary: TransitItinerary): List<TransitTransferInfo> {
             val prev = legs[fromIdx]
             val next = legs[toIdx]
             val walk = legs.subList(fromIdx + 1, toIdx).firstOrNull { !it.isTransit }
-            val prevArr =
-                prev.to.arrivalTime
-                    ?: prev.to.time
-                    ?: prev.to.scheduledArrivalTime
-                    ?: prev.to.scheduledTime
-            val nextDep = next.from.time ?: next.from.scheduledTime
+            val prevArr = prev.to.expectedArrivalTime
+            val nextDep = next.from.expectedTime
             val diffSec = if (prevArr != null && nextDep != null) (nextDep - prevArr).inWholeSeconds else null
             val changeMinutes = diffSec?.let { (it / 60.0).roundToInt() }
             val anyCancelled = prev.cancelled || prev.to.cancelled || next.cancelled || next.from.cancelled

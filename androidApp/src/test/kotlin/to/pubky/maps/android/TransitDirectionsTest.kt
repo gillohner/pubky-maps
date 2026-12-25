@@ -24,9 +24,14 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import to.pubky.maps.config.ServerDefaults
 import to.pubky.maps.links.GeoPoint
+import to.pubky.maps.map.MapDataUi
+import to.pubky.maps.map.MapScreen
+import to.pubky.maps.map.transitCredits
 import to.pubky.maps.routing.Directions
 import to.pubky.maps.routing.DirectionsUi
+import to.pubky.maps.routing.GuidanceUi
 import to.pubky.maps.routing.NoRouteReason
 import to.pubky.maps.routing.RouteStatus
 import to.pubky.maps.routing.TransitItinerary
@@ -34,7 +39,9 @@ import to.pubky.maps.routing.TransitLeg
 import to.pubky.maps.routing.TransitLegMode
 import to.pubky.maps.routing.TransitOccupancy
 import to.pubky.maps.routing.TransitPlan
+import to.pubky.maps.routing.TransitProgress
 import to.pubky.maps.routing.TransitRunState
+import to.pubky.maps.routing.TransitStepKind
 import to.pubky.maps.routing.TransitStopPoint
 import to.pubky.maps.routing.TransitTimeChoice
 import to.pubky.maps.routing.TransitTimeMode
@@ -717,5 +724,138 @@ class TransitDirectionsTest {
         compose.onNodeWithText("Transit needs a connection").assertIsDisplayed()
         compose.onNodeWithText("Turn off Offline mode").performClick()
         assertEquals(1, turnOffOfflineClicks)
+    }
+
+    @Test
+    fun tripPageStartsFollowingAndFollowOverlayShowsNextStepGetOffNoticeMissedReplanAndEnd() {
+        val plan = samplePlan()
+        val trip = plan.itineraries.first()
+        val ir70 = trip.transitLegs.first()
+        var started = 0
+        var replans = 0
+        var ended = 0
+        var progress by mutableStateOf(
+            TransitProgress(
+                legIndex = 1,
+                kind = TransitStepKind.Ride,
+                leg = ir70,
+                nextTransitLeg = null,
+                nextStop = TransitStopPoint("Zug", GeoPoint(47.1744, 8.5155)),
+                stopsRemaining = 2,
+                metersToTarget = 5_000.0,
+                secondsLeft = 2460.0,
+                expectedArrival = Instant.parse("2026-12-25T20:51:00Z"),
+                expectedDelayMinutes = 1,
+                missedOrCancelled = false,
+            ),
+        )
+        var guiding by mutableStateOf(false)
+
+        compose.setContent {
+            PubkyMapsTheme {
+                val directions =
+                    Directions(
+                        RouteFixtures.place.uri,
+                        RouteFixtures.kunsthaus,
+                        TravelMode.Transit,
+                        RouteFixtures.hb,
+                        RouteStatus.TransitFound(plan, tripPageOpen = true),
+                        guiding = guiding,
+                        transitProgress = if (guiding) progress else null,
+                    )
+                val credits =
+                    ServerDefaults.lists
+                        .mapStyles(darkTheme = false)
+                        .first()
+                        .attribution
+                val guidanceUi =
+                    if (guiding) {
+                        GuidanceUi(
+                            directions = directions,
+                            placeName = "Kunsthaus Zürich",
+                            arrival = "21:51",
+                            following = true,
+                            onRecenter = {},
+                            onRouteAgain = { replans++ },
+                            onEnd = { ended++ },
+                            voice = true,
+                            now = now,
+                        )
+                    } else {
+                        null
+                    }
+                if (guiding) {
+                    MapScreen(
+                        attribution = credits,
+                        mapUnavailable = false,
+                        onRetryMap = {},
+                        onMyLocation = {},
+                        onOpenSettings = {},
+                        mapData =
+                            MapDataUi(
+                                credits,
+                                routing = transitCredits(ServerDefaults.lists, plan.server, plan.enrichedBySwiss),
+                            ),
+                        guidance = guidanceUi,
+                    ) {}
+                } else {
+                    RouteScreen(
+                        DirectionsUi(
+                            directions = directions,
+                            onMode = {},
+                            onStep = {},
+                            onClose = {},
+                            onSwap = {},
+                            onRetry = {},
+                            onOpenSettings = {},
+                            onStart = {
+                                started++
+                                guiding = true
+                            },
+                            transitNow = now,
+                        ),
+                        stop = SheetStop.Full,
+                    )
+                }
+            }
+        }
+        compose.waitForIdle()
+
+        // Trip page Start button begins live trip following
+        compose.onNodeWithText("Start").assertIsDisplayed().performClick()
+        assertEquals(1, started)
+        compose.waitForIdle()
+
+        // Ride step shows next stop and remaining time with live delay
+        compose.onNodeWithText("Next stop: Zug").assertIsDisplayed()
+        compose.onNodeWithText("41 min left").assertIsDisplayed()
+        compose.onNodeWithText("Arrive at 21:51 (+1 min)").assertIsDisplayed()
+
+        // Get off at the next stop notice
+        progress =
+            progress.copy(
+                kind = TransitStepKind.GetOffNextStop,
+                nextStop = ir70.to,
+                stopsRemaining = 1,
+                expectedDelayMinutes = null,
+            )
+        compose.waitForIdle()
+        compose.onNodeWithText("Get off at the next stop").assertIsDisplayed()
+
+        // Missed departure offers one-tap Re-plan
+        progress =
+            progress.copy(
+                kind = TransitStepKind.Disrupted,
+                missedOrCancelled = true,
+                disruptionReason = "Missed IR70 (21:09)",
+            )
+        compose.waitForIdle()
+        compose.onNodeWithText("Missed departure").assertIsDisplayed()
+        compose.onNodeWithText("Re-plan").assertIsDisplayed().performClick()
+        assertEquals(1, replans)
+
+        // End returns out of guidance
+        compose.onNodeWithText("End").performClick()
+        assertEquals(1, ended)
     }
 }

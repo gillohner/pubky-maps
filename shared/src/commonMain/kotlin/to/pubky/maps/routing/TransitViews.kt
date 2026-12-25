@@ -82,6 +82,7 @@ import to.pubky.maps.search.formatDistance
 import to.pubky.maps.ui.AppDropdownMenu
 import to.pubky.maps.ui.AppIcons
 import to.pubky.maps.ui.LabelIcon
+import to.pubky.maps.ui.NoteWithAction
 import to.pubky.maps.ui.SkeletonBar
 import to.pubky.maps.ui.Space
 import to.pubky.maps.ui.TouchTarget
@@ -812,6 +813,7 @@ internal fun TransitTripPageHeader(
             transitChangesText(itinerary.transfers),
             occ,
         ).joinToString(" · ")
+    val start = ui.onStart?.takeIf { ui.directions.canFollowTransit }
 
     Row(
         modifier.fillMaxWidth().padding(start = Space.xs, end = Space.xs),
@@ -820,19 +822,35 @@ internal fun TransitTripPageHeader(
         IconButton(onClick = ui.onCloseTransitTrip) {
             Icon(AppIcons.ArrowBack, contentDescription = "Back to trips")
         }
-        Column(Modifier.weight(1f).padding(vertical = Space.xs)) {
-            Text(
-                "$depText → $arrText",
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.Bold,
-            )
-            Text(
-                summary,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
-        TransitMoreMenu(ui)
+        NoteWithAction(
+            note = {
+                Column(Modifier.padding(vertical = Space.xs, horizontal = Space.xs)) {
+                    Text(
+                        "$depText → $arrText",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                    )
+                    Text(
+                        summary,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            },
+            action = {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (start != null) {
+                        Button(onClick = start) {
+                            LabelIcon(AppIcons.Navigation)
+                            Spacer(Modifier.width(Space.sm))
+                            Text("Start")
+                        }
+                    }
+                    TransitMoreMenu(ui)
+                }
+            },
+            modifier = Modifier.weight(1f),
+        )
     }
 }
 
@@ -1099,14 +1117,8 @@ private fun TransitTransferRow(
     val text =
         if (transfer.missedConnection) {
             val zone = resolveTransitZone(prevLeg.to.timeZoneId ?: nextLeg.from.timeZoneId)
-            val arrTime =
-                (
-                    prevLeg.to.arrivalTime
-                        ?: prevLeg.to.time
-                        ?: prevLeg.to.scheduledArrivalTime
-                        ?: prevLeg.to.scheduledTime
-                )?.let { formatTransitClock(it, zone, now) }
-            val depTime = (nextLeg.from.time ?: nextLeg.from.scheduledTime)?.let { formatTransitClock(it, zone, now) }
+            val arrTime = prevLeg.to.expectedArrivalTime?.let { formatTransitClock(it, zone, now) }
+            val depTime = nextLeg.from.expectedTime?.let { formatTransitClock(it, zone, now) }
             val detail =
                 if (arrTime != null && depTime != null) {
                     "Missed connection · arrives $arrTime, next leaves $depTime"

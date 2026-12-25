@@ -354,4 +354,310 @@ class TransitControllerTest {
         assertTrue(swiss.contains(ServerDefaults.opendataChTimetable))
         assertEquals(ServerDefaults.fixTheMap, swiss.last())
     }
+
+    @Test
+    fun followTransitTripTracksProgressRefreshesLiveDelaysAndReplansOnMissedChange() =
+        runTest {
+            var now = Instant.parse("2026-12-25T20:00:00Z")
+            val testClock =
+                object : kotlin.time.Clock {
+                    override fun now(): Instant = now
+                }
+            val zug = GeoPoint(47.1744, 8.5155)
+            val tramStop = GeoPoint(47.3772, 8.5420)
+            val kunsthaus = GeoPoint(47.3702, 8.5486)
+
+            val leg1Dep = Instant.parse("2026-12-25T20:05:00Z")
+            val leg1Arr = Instant.parse("2026-12-25T20:45:00Z")
+            val leg2Dep = Instant.parse("2026-12-25T20:50:00Z")
+            val leg2Arr = Instant.parse("2026-12-25T20:58:00Z")
+
+            val ir70 =
+                TransitLeg(
+                    mode = TransitLegMode.RegionalRail,
+                    routeShortName = "IR70",
+                    routeLongName = null,
+                    routeColorHex = "1f6fb2",
+                    routeTextColorHex = "ffffff",
+                    headsign = "Zürich HB",
+                    agencyName = "SBB",
+                    from = TransitStopPoint("Luzern", luzern, track = "3", time = leg1Dep, scheduledTime = leg1Dep),
+                    to =
+                        TransitStopPoint(
+                            "Zürich HB",
+                            zurich,
+                            track = "4",
+                            time = leg1Arr,
+                            scheduledTime = leg1Arr,
+                            arrivalTime = leg1Arr,
+                            scheduledArrivalTime = leg1Arr,
+                        ),
+                    durationSeconds = 2400,
+                    distanceMeters = null,
+                    points = listOf(luzern, zug, zurich),
+                    intermediateStops =
+                        listOf(
+                            TransitStopPoint(
+                                "Zug",
+                                zug,
+                                time = Instant.parse("2026-12-25T20:25:00Z"),
+                                scheduledTime = Instant.parse("2026-12-25T20:25:00Z"),
+                            ),
+                        ),
+                    realTime = true,
+                    cancelled = false,
+                    tripId = "trip-ir70",
+                )
+            val tram4 =
+                TransitLeg(
+                    mode = TransitLegMode.Tram,
+                    routeShortName = "4",
+                    routeLongName = null,
+                    routeColorHex = "c62828",
+                    routeTextColorHex = "ffffff",
+                    headsign = "Tiefenbrunnen",
+                    agencyName = "VBZ",
+                    from = TransitStopPoint("Bahnhofquai", tramStop, time = leg2Dep, scheduledTime = leg2Dep),
+                    to =
+                        TransitStopPoint(
+                            "Kunsthaus",
+                            kunsthaus,
+                            time = leg2Arr,
+                            scheduledTime = leg2Arr,
+                            arrivalTime = leg2Arr,
+                            scheduledArrivalTime = leg2Arr,
+                        ),
+                    durationSeconds = 480,
+                    distanceMeters = null,
+                    points = listOf(tramStop, kunsthaus),
+                    intermediateStops = emptyList(),
+                    realTime = true,
+                    cancelled = false,
+                    tripId = "trip-tram4",
+                )
+            val initialTrip =
+                TransitItinerary(
+                    id = "initial",
+                    startTime = leg1Dep,
+                    endTime = leg2Arr,
+                    durationSeconds = 3180,
+                    transfers = 1,
+                    legs = listOf(ir70, tram4),
+                )
+            val replannedTrip =
+                trip("replanned", 1798232100, 1798232700, "Tram 6")
+                    .let { base ->
+                        val l =
+                            base.legs.first().copy(
+                                from =
+                                    base.legs
+                                        .first()
+                                        .from
+                                        .copy(point = zug),
+                                to =
+                                    base.legs
+                                        .first()
+                                        .to
+                                        .copy(point = kunsthaus),
+                            )
+                        base.copy(
+                            legs = listOf(l),
+                            startTime = Instant.parse("2026-12-25T20:55:00Z"),
+                            endTime = Instant.parse("2026-12-25T21:05:00Z"),
+                        )
+                    }
+
+            var delayIr70 = false
+            var planCalls = 0
+            var replanShouldFail = false
+            val transit =
+                object : TransitRouting {
+                    override suspend fun plan(
+                        from: GeoPoint,
+                        to: GeoPoint,
+                        time: TransitTimeChoice,
+                        pageCursor: String?,
+                    ): TransitPlanAnswer {
+                        planCalls++
+                        return when {
+                            planCalls == 1 -> {
+                                TransitPlanAnswer.Found(
+                                    TransitPlan(listOf(initialTrip), server = "https://api.transitous.org"),
+                                )
+                            }
+
+                            replanShouldFail -> {
+                                TransitPlanAnswer.Unreachable
+                            }
+
+                            else -> {
+                                TransitPlanAnswer.Found(TransitPlan(listOf(replannedTrip), server = "https://api.transitous.org"))
+                            }
+                        }
+                    }
+
+                    override suspend fun trip(
+                        tripId: String,
+                        preferredServer: String?,
+                    ): TransitTripRunAnswer =
+                        when (tripId) {
+                            "trip-ir70" -> {
+                                val delayedArr = if (delayIr70) Instant.parse("2026-12-25T20:53:00Z") else leg1Arr
+                                val updatedLeg = ir70.copy(to = ir70.to.copy(time = delayedArr, arrivalTime = delayedArr))
+                                TransitTripRunAnswer.Found(
+                                    TransitTripRun(
+                                        tripId,
+                                        initialTrip.copy(id = "run-ir70", legs = listOf(updatedLeg)),
+                                        "https://api.transitous.org",
+                                    ),
+                                )
+                            }
+
+                            else -> {
+                                TransitTripRunAnswer.NotFound
+                            }
+                        }
+                }
+            val carRouting =
+                Routing {
+                    _,
+                    _,
+                    _,
+                    ->
+                    RouteAnswer.Found(Route(listOf(luzern, kunsthaus), 300.0, 4000.0), "https://valhalla.test")
+                }
+            val controller = DirectionsController(carRouting, backgroundScope, clock = testClock, transit = transit)
+
+            controller.start("osm:node/1", kunsthaus, luzern)
+            controller.selectMode(TravelMode.Transit)
+            runCurrent()
+
+            assertTrue(controller.directions.value?.canFollowTransit == true)
+            controller.openTransitTrip(0)
+            controller.startGuidance(luzern)
+            var d = controller.directions.value!!
+            assertTrue(d.guiding)
+            assertEquals(TransitStepKind.Board, d.transitProgress?.kind)
+            assertEquals(luzern, d.focusedTransitStop)
+
+            // Move halfway past Zug -> Get off at the next stop (Zürich HB)
+            now = Instant.parse("2026-12-25T20:35:00Z")
+            val pastZug = GeoPoint(47.2700, 8.5280)
+            controller.guide(pastZug)
+            d = controller.directions.value!!
+            assertEquals(TransitStepKind.GetOffNextStop, d.transitProgress?.kind)
+            assertEquals(zurich, d.focusedTransitStop)
+
+            // Live delay pushes IR70 arrival to 20:53 (misses 20:50 Tram 4) -> auto-replan fails first -> shows No new trip + Re-plan
+            delayIr70 = true
+            replanShouldFail = true
+            controller.refreshTransitLive()
+            runCurrent()
+            d = controller.directions.value!!
+            assertTrue(d.guiding)
+            assertEquals(RouteStatus.Unreachable, d.noNewRoute)
+            assertEquals(
+                8,
+                (d.status as RouteStatus.TransitFound)
+                    .selectedTrip
+                    ?.firstTransitLeg
+                    ?.to
+                    ?.computedDelayMinutes,
+            )
+
+            // User taps Re-plan -> switches seamlessly to viable replanned trip
+            replanShouldFail = false
+            controller.replanTransit()
+            runCurrent()
+            d = controller.directions.value!!
+            assertNull(d.noNewRoute)
+            assertFalse(d.rerouting)
+            assertEquals("replanned", (d.status as RouteStatus.TransitFound).selectedTrip?.id)
+
+            // End guidance returns to trip page cleanly without clearing TransitFound
+            controller.endGuidance()
+            d = controller.directions.value!!
+            assertFalse(d.guiding)
+            assertNull(d.transitProgress)
+            assertTrue((d.status as RouteStatus.TransitFound).tripPageOpen)
+        }
+
+    @Test
+    fun staleGpsInTunnelFallsBackToScheduleAndReversedTripReplansForward() =
+        runTest {
+            var now = Instant.parse("2026-12-25T20:00:00Z")
+            val testClock =
+                object : kotlin.time.Clock {
+                    override fun now(): Instant = now
+                }
+            val zug = GeoPoint(47.1744, 8.5155)
+            val kunsthaus = GeoPoint(47.3702, 8.5486)
+            val dep = Instant.parse("2026-12-25T20:02:00Z")
+            val midTime = Instant.parse("2026-12-25T20:04:00Z")
+            val arr = Instant.parse("2026-12-25T20:08:00Z")
+            val leg =
+                TransitLeg(
+                    mode = TransitLegMode.Subway,
+                    routeShortName = "U2",
+                    routeLongName = null,
+                    routeColorHex = null,
+                    routeTextColorHex = null,
+                    headsign = "Luzern",
+                    agencyName = "MVG",
+                    from = TransitStopPoint("Kunsthaus", kunsthaus, time = dep, scheduledTime = dep),
+                    to = TransitStopPoint("Luzern", luzern, time = arr, scheduledTime = arr, arrivalTime = arr, scheduledArrivalTime = arr),
+                    durationSeconds = 360,
+                    distanceMeters = null,
+                    points = listOf(kunsthaus, zug, luzern),
+                    intermediateStops = listOf(TransitStopPoint("Zug", zug, time = midTime, scheduledTime = midTime)),
+                    realTime = false,
+                    cancelled = false,
+                )
+            val reversedTrip =
+                TransitItinerary(
+                    id = "rev-trip",
+                    startTime = dep,
+                    endTime = arr,
+                    durationSeconds = 360,
+                    transfers = 0,
+                    legs = listOf(leg),
+                )
+            val askedPlanEnds = mutableListOf<Pair<GeoPoint, GeoPoint>>()
+            val transit =
+                TransitRouting { from, to, _, _ ->
+                    askedPlanEnds += from to to
+                    TransitPlanAnswer.Found(TransitPlan(listOf(reversedTrip), server = "https://api.transitous.org"))
+                }
+            val carRouting =
+                Routing {
+                    _,
+                    _,
+                    _,
+                    ->
+                    RouteAnswer.Found(Route(listOf(luzern, kunsthaus), 300.0, 4000.0), "https://valhalla.test")
+                }
+            val controller = DirectionsController(carRouting, backgroundScope, clock = testClock, transit = transit)
+
+            // Reversed route: from kunsthaus -> luzern (user starts at kunsthaus / swaps from luzern)
+            controller.start("osm:node/1", kunsthaus, luzern, reversed = true)
+            controller.selectMode(TravelMode.Transit)
+            runCurrent()
+            controller.openTransitTrip(0)
+            controller.startGuidance(kunsthaus, measuredAt = now)
+
+            // Advance 5 minutes with NO new GPS fixes (underground subway tunnel):
+            // stale fix > 45 s must fall back to clock, NOT report Missed departure at kunsthaus!
+            now = Instant.parse("2026-12-25T20:05:00Z")
+            controller.tickTransit(now)
+            val d = controller.directions.value!!
+            assertEquals(TransitStepKind.GetOffNextStop, d.transitProgress?.kind)
+            assertFalse(d.transitProgress?.missedOrCancelled == true)
+            assertEquals(luzern, d.transitDestination)
+
+            // Manual replan from current mid-trip position zug must route forward (zug -> luzern), NOT kunsthaus -> zug
+            controller.guide(zug, measuredAt = now)
+            controller.replanTransit()
+            runCurrent()
+            assertEquals(zug to luzern, askedPlanEnds.last())
+        }
 }

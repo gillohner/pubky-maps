@@ -30,7 +30,11 @@ import to.pubky.maps.routing.Directions
 import to.pubky.maps.routing.DirectionsController
 import to.pubky.maps.routing.GuidanceUi
 import to.pubky.maps.routing.KeepScreenOn
+import to.pubky.maps.routing.RouteStatus
+import to.pubky.maps.routing.TransitStepKind
+import to.pubky.maps.routing.TravelMode
 import to.pubky.maps.routing.rememberSpeaker
+import to.pubky.maps.routing.resolveTransitZone
 import to.pubky.maps.routing.speakGuidance
 import to.pubky.maps.ui.Motion
 import to.pubky.maps.ui.SystemBack
@@ -41,8 +45,15 @@ import kotlin.time.Instant
 /** How often the arrival time is worked out again when no new position came. */
 private const val ARRIVAL_TICK_MS = 15_000L
 
+/** How often live transit delays and platform updates are fetched while a trip is open or followed. */
+private const val LIVE_TRANSIT_POLL_MS = 60_000L
+
 /** The zoom the map follows the user at while a route guides them: a few streets ahead, as Google Maps' navigation. */
 internal const val GUIDANCE_ZOOM = 17.0
+
+private const val TRANSIT_WALK_ZOOM = 16.0
+private const val TRANSIT_RIDE_ZOOM = 14.5
+private const val TRANSIT_FOLLOW_PADDING = 0.14f
 
 /**
  * Where the user is put on the map while it follows them, as a share of its height kept above them:
@@ -68,8 +79,18 @@ internal fun rememberGuidance(
     moves: CameraMoves,
     voice: Boolean = true,
     onVoiceChange: (Boolean) -> Unit = {},
+    offlineMode: Boolean = false,
 ): GuidanceUi? {
     val guiding = open?.guiding == true
+    val tripPageOpen = (open?.status as? RouteStatus.TransitFound)?.tripPageOpen == true
+    val pollLiveTransit = open?.mode == TravelMode.Transit && (guiding || tripPageOpen) && !offlineMode
+    LaunchedEffect(directions, pollLiveTransit) {
+        if (!pollLiveTransit) return@LaunchedEffect
+        while (true) {
+            delay(LIVE_TRANSIT_POLL_MS)
+            directions.refreshTransitLive()
+        }
+    }
     // The speech engine only while guiding: it starts with Start and stops with End.
     val speaker = if (guiding) rememberSpeaker() else null
     val currentSpeaker by rememberUpdatedState(speaker)
@@ -111,46 +132,95 @@ internal fun rememberGuidance(
     LaunchedEffect(directions, guiding, following) {
         if (!guiding || !following) return@LaunchedEffect
         directions.directions
-            .map { d -> d?.position?.let { it to (d.progress?.ahead ?: mapState.cameraPosition.bearing) } }
-            .filterNotNull()
+            .map { d ->
+                d?.position?.let { pos ->
+                    val isTransit = d.mode == TravelMode.Transit
+                    val zoom =
+                        if (!isTransit) {
+                            GUIDANCE_ZOOM
+                        } else if (d.transitProgress?.kind == TransitStepKind.Walk) {
+                            TRANSIT_WALK_ZOOM
+                        } else {
+                            TRANSIT_RIDE_ZOOM
+                        }
+                    val bearing = if (isTransit) 0.0 else (d.progress?.ahead ?: mapState.cameraPosition.bearing)
+                    Triple(pos, zoom, bearing to isTransit)
+                }
+            }.filterNotNull()
             .distinctUntilChanged()
-            .collectLatest { (at, ahead) ->
+            .collectLatest { (at, zoom, bearingAndTransit) ->
+                val (bearing, isTransit) = bearingAndTransit
                 val height = mapState.viewport?.size?.height
+                val padding =
+                    if (isTransit) {
+                        height?.let { DpPadding(top = it * TRANSIT_FOLLOW_PADDING, bottom = it * TRANSIT_FOLLOW_PADDING) }
+                            ?: mapState.cameraPosition.padding
+                    } else {
+                        DpPadding(
+                            top = height?.times(GUIDANCE_ROOM_AHEAD) ?: mapState.cameraPosition.padding.calculateTopPadding(),
+                        )
+                    }
                 // Each fix eases the map along, as a move to a place in view.
                 mapState.animateCamera(
                     CameraUpdate(
                         center = Position(longitude = at.lon, latitude = at.lat),
-                        zoom = GUIDANCE_ZOOM,
-                        bearing = ahead,
-                        padding =
-                            DpPadding(
-                                top =
-                                    height?.times(GUIDANCE_ROOM_AHEAD) ?: mapState.cameraPosition.padding.calculateTopPadding(),
-                            ),
+                        zoom = zoom,
+                        bearing = bearing,
+                        padding = padding,
                     ),
                     Motion.cameraToPlace,
                 )
             }
     }
-    // Also while the user stands still (at a light): the arrival moves on with the clock.
+    // Also while the user stands still (at a light or on a train): the arrival and transit progress tick with the clock.
     val now by produceState(Clock.System.now(), guiding) {
         while (guiding) {
             delay(ARRIVAL_TICK_MS)
-            value = Clock.System.now()
+            val tick = Clock.System.now()
+            value = tick
+            directions.tickTransit(tick)
         }
     }
     if (open == null || !open.guiding) return null
-    val arrival = guidanceArrival(open, now)?.let { arrivalText(it, TimeZone.currentSystemDefault()) }
+    val transitFound = open.status as? RouteStatus.TransitFound
+    val arrival =
+        if (transitFound != null) {
+            val trip = transitFound.selectedTrip
+            val zone =
+                resolveTransitZone(
+                    trip
+                        ?.legs
+                        ?.lastOrNull()
+                        ?.to
+                        ?.timeZoneId ?: trip?.timeZoneId,
+                )
+            val at =
+                if (open.transitProgress?.kind == TransitStepKind.Arrived) {
+                    open.arrivedAt ?: open.transitProgress.expectedArrival
+                } else {
+                    open.transitProgress?.expectedArrival ?: trip?.endTime
+                }
+            at?.let { arrivalText(it, zone) }
+        } else {
+            guidanceArrival(open, now)?.let { arrivalText(it, TimeZone.currentSystemDefault()) }
+        }
     return GuidanceUi(
         directions = open,
         placeName = placeName,
         arrival = arrival,
         following = following,
         onRecenter = { following = true },
-        onRouteAgain = { locationState.lastLocation?.let { directions.routeAgainFrom(it.point) } },
+        onRouteAgain = {
+            if (open.mode == TravelMode.Transit) {
+                directions.replanTransit()
+            } else {
+                locationState.lastLocation?.let { directions.routeAgainFrom(it.point) }
+            }
+        },
         onEnd = directions::endGuidance,
         voice = voice.takeIf { speaker != null },
         onVoiceChange = onVoiceChange,
+        now = now,
     )
 }
 

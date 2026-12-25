@@ -548,4 +548,49 @@ class TransitTest {
         val lb = lum(b)
         return (maxOf(la, lb) + 0.05) / (minOf(la, lb) + 0.05)
     }
+
+    @Test
+    fun bypassCacheFetchesFreshPlanAndTripAndUpdatesCache() =
+        runTest {
+            var planHits = 0
+            var tripHits = 0
+            val engine =
+                MockEngine { request ->
+                    if (request.url.encodedPath.endsWith("/trip")) {
+                        tripHits++
+                        respond(tokyoTrip, HttpStatusCode.OK, jsonHeaders)
+                    } else {
+                        planHits++
+                        respond(luzernZurich, HttpStatusCode.OK, jsonHeaders)
+                    }
+                }
+            val now = Instant.parse("2026-12-25T20:00:00Z")
+            val routing =
+                HttpTransitRouting(
+                    client = HttpClient(engine) { expectSuccess = false },
+                    servers = { listOf("https://motis.test") },
+                    clock =
+                        object : Clock {
+                            override fun now(): Instant = now
+                        },
+                    cacheTtl = 120.seconds,
+                )
+
+            val from = GeoPoint(47.0502, 8.3093)
+            val to = GeoPoint(47.3769, 8.5417)
+            assertIs<TransitPlanAnswer.Found>(routing.plan(from, to, TransitTimeChoice(), null))
+            assertIs<TransitPlanAnswer.Found>(routing.plan(from, to, TransitTimeChoice(), null))
+            assertEquals(1, planHits)
+
+            // bypassCache = true hits server again even within TTL
+            assertIs<TransitPlanAnswer.Found>(routing.plan(from, to, TransitTimeChoice(), null, bypassCache = true))
+            assertEquals(2, planHits)
+
+            assertIs<TransitTripRunAnswer.Found>(routing.trip("hanzomon-1"))
+            assertIs<TransitTripRunAnswer.Found>(routing.trip("hanzomon-1"))
+            assertEquals(1, tripHits)
+
+            assertIs<TransitTripRunAnswer.Found>(routing.trip("hanzomon-1", preferredServer = null, bypassCache = true))
+            assertEquals(2, tripHits)
+        }
 }

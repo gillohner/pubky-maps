@@ -46,6 +46,8 @@ import to.pubky.maps.ui.MapSurfaces
 import to.pubky.maps.ui.Motion
 import to.pubky.maps.ui.NoteWithAction
 import to.pubky.maps.ui.Space
+import kotlin.time.Clock
+import kotlin.time.Instant
 
 /** A route guiding the user ([Directions.guiding]), and what they can do while it does. */
 data class GuidanceUi(
@@ -68,6 +70,8 @@ data class GuidanceUi(
     val voice: Boolean? = null,
     /** Switches the voice on or off. */
     val onVoiceChange: (Boolean) -> Unit = {},
+    /** Current wall clock for formatting transit step dates; defaults to `Clock.System.now()`. */
+    val now: Instant? = null,
 )
 
 /**
@@ -81,12 +85,18 @@ data class GuidanceText(
     val icon: GuidanceIcon,
     val routeAgain: Boolean = false,
     val titleIsDistance: Boolean = false,
+    val actionLabel: String = "Find a new route",
+    val alert: Boolean = false,
 )
 
-/** The banner's icon: the next step's turn, the place's pin on arrival, or the arrow for anything else. */
+/** The banner's icon: the next step's turn, a public transport vehicle/walk mode, the place's pin on arrival, or the arrow for anything else. */
 sealed interface GuidanceIcon {
     data class Step(
         val turn: Turn,
+    ) : GuidanceIcon
+
+    data class Transit(
+        val mode: TransitLegMode,
     ) : GuidanceIcon
 
     data object Arrived : GuidanceIcon
@@ -99,15 +109,18 @@ sealed interface GuidanceIcon {
 }
 
 /**
- * What the banner says while [directions] guide the user to [placeName]: the next step ("150 m",
- * "Turn right onto Museumstrasse."), "Now" for it under 10 m, that they arrived, or that they are off
- * the route: a new route asked for, why none came (with a new route to ask for again), or, before
- * one is asked, a new route to ask for. Before their place on the route is known, that it is looked for.
+ * What the banner says while [directions] guide the user to [placeName]: for road routes, the next
+ * turn or off-route notice; for public transport, the current walk, board, ride, "Get off at the
+ * next stop" notice, transfer, missed connection ("Re-plan") or arrival.
  */
 fun guidanceText(
     directions: Directions,
     placeName: String,
+    now: Instant = Clock.System.now(),
 ): GuidanceText {
+    if (directions.status is RouteStatus.TransitFound) {
+        return transitGuidanceText(directions, placeName, now)
+    }
     val found = directions.status as? RouteStatus.Found
     val progress = directions.progress
     if (found == null || progress == null) return GuidanceText("Finding your location…", null, GuidanceIcon.Other)
@@ -153,6 +166,232 @@ fun guidanceText(
     }
 }
 
+private fun transitGuidanceText(
+    directions: Directions,
+    placeName: String,
+    now: Instant,
+): GuidanceText {
+    val found = directions.status as? RouteStatus.TransitFound
+    val trip = found?.selectedTrip
+    val progress = directions.transitProgress
+    val noNewRoute = directions.noNewRoute
+    return when {
+        directions.rerouting -> {
+            GuidanceText(
+                title = "Finding a new trip…",
+                detail = progress?.disruptionReason ?: "Checking connections",
+                icon = GuidanceIcon.OffRoute,
+                alert = true,
+            )
+        }
+
+        noNewRoute != null -> {
+            GuidanceText(
+                title = "No new trip",
+                detail = routeNotice(directions.copy(status = noNewRoute))?.text ?: "No later trip available",
+                icon = GuidanceIcon.OffRoute,
+                routeAgain = true,
+                actionLabel = "Re-plan",
+                alert = true,
+            )
+        }
+
+        progress == null -> {
+            GuidanceText("Starting trip…", null, GuidanceIcon.Other)
+        }
+
+        progress.kind == TransitStepKind.Disrupted -> {
+            val title =
+                when {
+                    trip?.hasCancelledLeg == true -> "Trip cancelled"
+                    trip?.hasMissedConnection == true -> "Missed connection"
+                    else -> "Missed departure"
+                }
+            GuidanceText(
+                title = title,
+                detail = progress.disruptionReason,
+                icon = GuidanceIcon.OffRoute,
+                routeAgain = true,
+                actionLabel = "Re-plan",
+                alert = true,
+            )
+        }
+
+        progress.kind == TransitStepKind.Arrived -> {
+            GuidanceText("You have arrived", placeName, GuidanceIcon.Arrived)
+        }
+
+        progress.kind == TransitStepKind.GetOffNextStop -> {
+            val leg = progress.leg
+            val detail = leg?.let { transitAlightDetail(it, progress.nextTransitLeg, now) }
+            GuidanceText(
+                title = "Get off at the next stop",
+                detail = detail,
+                icon = GuidanceIcon.Transit(leg?.mode ?: TransitLegMode.Rail),
+            )
+        }
+
+        progress.kind == TransitStepKind.GetOffNow -> {
+            val leg = progress.leg
+            val stopName = leg?.to?.name ?: "this stop"
+            val nextDetail =
+                progress.nextTransitLeg?.let { "Change to ${transitBoardHint(it, now)}" }
+                    ?: "Walk to $placeName"
+            GuidanceText(
+                title = "Get off at $stopName",
+                detail = nextDetail,
+                icon = GuidanceIcon.Transit(leg?.mode ?: TransitLegMode.Rail),
+            )
+        }
+
+        progress.kind == TransitStepKind.Board -> {
+            val leg = progress.leg
+            GuidanceText(
+                title = "Board ${leg?.badgeLabel ?: "transit"}",
+                detail = leg?.let { transitBoardDetail(it, now) },
+                icon = GuidanceIcon.Transit(leg?.mode ?: TransitLegMode.Rail),
+            )
+        }
+
+        progress.kind == TransitStepKind.Transfer -> {
+            val leg = progress.leg
+            GuidanceText(
+                title = "Change to ${leg?.badgeLabel ?: "transit"}",
+                detail = leg?.let { transitBoardDetail(it, now) },
+                icon = GuidanceIcon.Transit(leg?.mode ?: TransitLegMode.Rail),
+            )
+        }
+
+        progress.kind == TransitStepKind.Ride -> {
+            val leg = progress.leg
+            val nextName = progress.nextStop?.name
+            val title =
+                if (nextName != null) {
+                    "Next stop: $nextName"
+                } else {
+                    "${leg?.badgeLabel ?: "Transit"} → ${leg?.headsign ?: leg?.to?.name ?: placeName}"
+                }
+            val detail = leg?.let { transitRideDetail(it, progress.stopsRemaining, now) }
+            GuidanceText(
+                title = title,
+                detail = detail,
+                icon = GuidanceIcon.Transit(leg?.mode ?: TransitLegMode.Rail),
+            )
+        }
+
+        else -> {
+            val leg = progress.leg
+            val dist = progress.metersToTarget
+            val targetName =
+                leg
+                    ?.to
+                    ?.name
+                    ?.takeIf { it.isNotBlank() && it != "END" }
+                    ?: placeName
+            val nextHint =
+                progress.nextTransitLeg
+                    ?.let { " · ${it.badgeLabel} at ${transitDepartureClock(it, now)}" }
+                    .orEmpty()
+            val title =
+                if (dist != null) {
+                    formatDistance(dist)
+                } else {
+                    durationText((leg?.durationSeconds ?: 0L).toDouble())
+                }
+            GuidanceText(
+                title = title,
+                detail = "Walk to $targetName$nextHint",
+                icon = GuidanceIcon.Transit(TransitLegMode.Walk),
+                titleIsDistance = dist != null,
+            )
+        }
+    }
+}
+
+private fun transitDepartureClock(
+    leg: TransitLeg,
+    now: Instant,
+): String {
+    val zone = resolveTransitZone(leg.from.timeZoneId ?: leg.to.timeZoneId)
+    val planned = leg.from.plannedTime ?: return ""
+    val clock = formatTransitClock(planned, zone, now)
+    val delay =
+        leg.from.computedDelayMinutes
+            ?.takeIf { it > 0 }
+            ?.let { " (+$it)" }
+            .orEmpty()
+    return "$clock$delay"
+}
+
+private fun transitBoardHint(
+    leg: TransitLeg,
+    now: Instant,
+): String {
+    val clock = transitDepartureClock(leg, now)
+    val plat =
+        leg.from.shownTrack
+            ?.let { " · Pl.\u00A0$it" }
+            .orEmpty()
+    return if (clock.isNotEmpty()) "${leg.badgeLabel} at $clock$plat" else "${leg.badgeLabel}$plat"
+}
+
+private fun transitBoardDetail(
+    leg: TransitLeg,
+    now: Instant,
+): String {
+    val clock = transitDepartureClock(leg, now)
+    val plat = leg.from.shownTrack?.let { "Pl.\u00A0$it" }
+    val dir = leg.headsign?.let { "→ $it" }
+    return listOfNotNull(
+        leg.from.name.takeIf { it.isNotBlank() },
+        clock.takeIf { it.isNotEmpty() },
+        plat,
+        dir,
+    ).joinToString(" · ")
+}
+
+private fun transitAlightDetail(
+    leg: TransitLeg,
+    nextTransitLeg: TransitLeg?,
+    now: Instant,
+): String {
+    val zone = resolveTransitZone(leg.to.timeZoneId ?: leg.from.timeZoneId)
+    val arr =
+        leg.to.plannedArrivalTime?.let {
+            val clock = formatTransitClock(it, zone, now)
+            val delay =
+                leg.to.computedDelayMinutes
+                    ?.takeIf { d -> d > 0 }
+                    ?.let { d -> " (+$d)" }
+                    .orEmpty()
+            "$clock$delay"
+        }
+    val plat = leg.to.shownTrack?.let { "Pl.\u00A0$it" }
+    val thenNext = nextTransitLeg?.let { "Then ${it.badgeLabel}" }
+    return listOfNotNull(leg.to.name, arr, plat, thenNext).joinToString(" · ")
+}
+
+private fun transitRideDetail(
+    leg: TransitLeg,
+    stopsRemaining: Int,
+    now: Instant,
+): String {
+    val zone = resolveTransitZone(leg.to.timeZoneId ?: leg.from.timeZoneId)
+    val arr =
+        leg.to.plannedArrivalTime?.let {
+            val clock = formatTransitClock(it, zone, now)
+            val delay =
+                leg.to.computedDelayMinutes
+                    ?.takeIf { d -> d > 0 }
+                    ?.let { d -> " (+$d)" }
+                    .orEmpty()
+            "$clock$delay"
+        }
+    val count = if (stopsRemaining > 1) "$stopsRemaining stops" else null
+    val alight = listOfNotNull("Get off at ${leg.to.name}", arr).joinToString(" · ")
+    return listOfNotNull(count, alight).joinToString(" · ")
+}
+
 /** "12 min · 3.4 km": the time and the way left; null before the user's place on the route is known. */
 fun guidanceLeftText(directions: Directions): String? {
     val progress = directions.progress ?: return null
@@ -170,6 +409,22 @@ fun guidanceBarText(
     directions: Directions,
     arrival: String?,
 ): Pair<String, String?> {
+    if (directions.status is RouteStatus.TransitFound) {
+        val tProg = directions.transitProgress
+        if (tProg?.kind == TransitStepKind.Arrived) {
+            return (arrival?.let(::arrivedLine) ?: "Transit") to null
+        }
+        if (tProg != null) {
+            val left = "${durationText(tProg.secondsLeft)} left"
+            val delay =
+                tProg.expectedDelayMinutes
+                    ?.takeIf { it > 0 }
+                    ?.let { " (+$it min)" }
+                    .orEmpty()
+            return left to arrival?.let { "${arrivalLine(it)}$delay" }
+        }
+        return "Transit" to arrival?.let(::arrivalLine)
+    }
     val mode = directions.mode.phrase.replaceFirstChar { it.uppercase() }
     if (directions.progress?.arrived == true && directions.status is RouteStatus.Found) {
         return (arrival?.let(::arrivedLine) ?: mode) to null
@@ -184,20 +439,21 @@ fun guidanceBarText(
  * place as the old one fades; the distance to the same turn changes in place. What it says is read
  * out when the step or the state changes, not each time a distance does ([GuidanceText.titleIsDistance]).
  * The turn's icon grows with the distance beside it at a larger font size ([grownLike]), so it stays
- * as easy to make out at a glance as the words. Off the route, **Find a new route** opens under them.
+ * as easy to make out at a glance as the words. Off the route, **Find a new route** (or **Re-plan**
+ * for transit) opens under them.
  */
 @Composable
 fun GuidanceBanner(
     ui: GuidanceUi,
     modifier: Modifier = Modifier,
 ) {
-    val text = guidanceText(ui.directions, ui.placeName)
+    val text = guidanceText(ui.directions, ui.placeName, ui.now ?: Clock.System.now())
     val colors = MaterialTheme.colorScheme
     Surface(
         modifier = modifier.fillMaxWidth(),
         shape = MaterialTheme.shapes.large,
-        color = colors.primary,
-        contentColor = colors.onPrimary,
+        color = if (text.alert) colors.errorContainer else colors.primary,
+        contentColor = if (text.alert) colors.onErrorContainer else colors.onPrimary,
         shadowElevation = Elevation.raised,
     ) {
         Column(Modifier.padding(Space.lg)) {
@@ -244,8 +500,13 @@ fun GuidanceBanner(
                 Button(
                     onClick = ui.onRouteAgain,
                     modifier = Modifier.padding(top = Space.md),
-                    colors = ButtonDefaults.buttonColors(containerColor = colors.onPrimary, contentColor = colors.primary),
-                ) { Text("Find a new route") }
+                    colors =
+                        if (text.alert) {
+                            ButtonDefaults.buttonColors(containerColor = colors.error, contentColor = colors.onError)
+                        } else {
+                            ButtonDefaults.buttonColors(containerColor = colors.onPrimary, contentColor = colors.primary)
+                        },
+                ) { Text(text.actionLabel) }
             }
         }
     }
@@ -343,6 +604,7 @@ private fun Dp.grownLike(fontSize: TextUnit): Dp = this * (with(LocalDensity.cur
 private fun GuidanceIcon.vector(directions: Directions): ImageVector =
     when (this) {
         is GuidanceIcon.Step -> directions.stepIcon(turn)
+        is GuidanceIcon.Transit -> mode.icon
         GuidanceIcon.Arrived -> AppIcons.Place
         GuidanceIcon.OffRoute -> AppIcons.WrongLocation
         GuidanceIcon.Other -> AppIcons.Navigation

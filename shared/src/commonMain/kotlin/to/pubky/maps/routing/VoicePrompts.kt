@@ -23,12 +23,18 @@ class VoicePrompts {
     private var off = false
     private var arrived = false
 
+    private var transitItineraryId: String? = null
+    private val saidTransit = HashSet<String>()
+
     private enum class Prompt { Warning, Before }
 
     fun next(directions: Directions): String? {
         if (!directions.guiding) {
             reset(null)
             return null
+        }
+        if (directions.status is RouteStatus.TransitFound) {
+            return nextTransit(directions.status, directions.transitProgress)
         }
         val found = directions.status as? RouteStatus.Found ?: return null
         val progress = directions.progress ?: return null
@@ -85,6 +91,61 @@ class VoicePrompts {
     /** Guidance ended: the next one starts over. */
     fun forget() = reset(null)
 
+    private fun nextTransit(
+        found: RouteStatus.TransitFound,
+        progress: TransitProgress?,
+    ): String? {
+        val trip = found.selectedTrip ?: return null
+        if (trip.id != transitItineraryId) {
+            transitItineraryId = trip.id
+            saidTransit.clear()
+        }
+        val prog = progress ?: return null
+        val leg = prog.leg
+        val (key, sentence) =
+            when (prog.kind) {
+                TransitStepKind.GetOffNextStop -> {
+                    val stopName = leg?.to?.name ?: return null
+                    "getOffNext:${prog.legIndex}" to "Get off at the next stop, $stopName."
+                }
+
+                TransitStepKind.GetOffNow -> {
+                    val stopName = leg?.to?.name ?: return null
+                    "getOffNow:${prog.legIndex}" to "Get off at $stopName."
+                }
+
+                TransitStepKind.Board -> {
+                    if (leg == null) return null
+                    "board:${prog.legIndex}" to "Board ${leg.badgeLabel} at ${leg.from.name}."
+                }
+
+                TransitStepKind.Transfer -> {
+                    if (leg == null) return null
+                    "transfer:${prog.legIndex}" to "Change to ${leg.badgeLabel} at ${leg.from.name}."
+                }
+
+                TransitStepKind.Disrupted -> {
+                    val msg =
+                        when {
+                            trip.hasCancelledLeg -> "Trip cancelled."
+                            trip.hasMissedConnection -> "Missed connection."
+                            else -> "Missed departure."
+                        }
+                    "disrupted:${prog.legIndex}" to msg
+                }
+
+                TransitStepKind.Arrived -> {
+                    "arrived" to "You have arrived."
+                }
+
+                TransitStepKind.Walk, TransitStepKind.Ride -> {
+                    return null
+                }
+            }
+        if (!saidTransit.add(key)) return null
+        return sentence
+    }
+
     private fun reset(route: Route?) {
         this.route = route
         said.clear()
@@ -92,6 +153,8 @@ class VoicePrompts {
         started = false
         off = false
         arrived = false
+        transitItineraryId = null
+        saidTransit.clear()
     }
 }
 
