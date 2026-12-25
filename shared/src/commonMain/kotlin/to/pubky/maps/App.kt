@@ -1041,6 +1041,9 @@ private fun AppNavigation(
                     messages = savedMessages,
                     initialBookmarks = route.bookmarks,
                     initialCollection = route.collection,
+                    onMissingCollection = {
+                        if (navController.currentBackStackEntry == entry) navController.popBackStack()
+                    },
                 )
             }
         }

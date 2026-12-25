@@ -116,6 +116,7 @@ fun SavedScreen(
     messages: Flow<String> = emptyFlow(),
     initialBookmarks: Boolean = false,
     initialCollection: String? = null,
+    onMissingCollection: () -> Unit = onBack,
 ) {
     val openedDirectly = rememberSaveable { initialBookmarks || initialCollection != null }
     var openList by rememberSaveable { mutableStateOf(initialCollection) }
@@ -136,7 +137,7 @@ fun SavedScreen(
             ?.takeUnless { retaken && it.kept != Kept.Phone }
     LaunchedEffect(open, state.listsKnown, state.take) {
         when {
-            open == null && (state.listsKnown || retaken) && openedDirectly && initialCollection != null -> onBack()
+            open == null && (state.listsKnown || retaken) && openedDirectly && initialCollection != null -> onMissingCollection()
             open == null && (state.listsKnown || retaken) -> openList = null
             state.take != null -> openFor = state.take
         }
@@ -248,10 +249,25 @@ fun SavedScreen(
     ) { barsPadding ->
         PageColumnBox(barsPadding) { padding ->
             when {
-                open != null -> CollectionPage(open, state, padding, onOpen)
-                openedDirectly && initialCollection != null -> Unit
-                bookmarksOpen -> BookmarkedPlacesPage(state, padding, onOpen)
-                else -> BookmarksOverview(state, padding, overviewScroll, openBookmarks, openCollection)
+                open != null -> {
+                    CollectionPage(open, state, padding, onOpen)
+                }
+
+                openedDirectly && initialCollection != null -> {
+                    if (state.refreshing) {
+                        LazyColumn(contentPadding = padding, modifier = Modifier.widthIn(max = PageWidth).fillMaxWidth()) {
+                            item(key = "refreshing") { LinearProgressIndicator(Modifier.fillMaxWidth()) }
+                        }
+                    }
+                }
+
+                bookmarksOpen -> {
+                    BookmarkedPlacesPage(state, padding, onOpen)
+                }
+
+                else -> {
+                    BookmarksOverview(state, padding, overviewScroll, openBookmarks, openCollection)
+                }
             }
         }
     }

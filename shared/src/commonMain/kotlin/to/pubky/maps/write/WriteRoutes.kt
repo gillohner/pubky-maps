@@ -150,6 +150,7 @@ fun SavedRoute(
     messages: Flow<String> = emptyFlow(),
     initialBookmarks: Boolean = false,
     initialCollection: String? = null,
+    onMissingCollection: () -> Unit = onBack,
 ) {
     val own by writes.own.collectAsStateWithLifecycle()
     LaunchedEffect(Unit) {
@@ -185,6 +186,7 @@ fun SavedRoute(
         messages = messages,
         initialBookmarks = initialBookmarks,
         initialCollection = initialCollection,
+        onMissingCollection = onMissingCollection,
     )
 }
 
