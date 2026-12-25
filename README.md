@@ -82,6 +82,8 @@ Read [AGENTS.md](AGENTS.md) before you change anything: it has the gates every c
   [Settings and servers](docs/features/settings-and-servers.md),
   [Privacy](docs/features/privacy.md), [Updates](docs/features/updates.md),
   [Look and motion](docs/features/theme.md)
+- [Product](docs/PRODUCT.md), [Design](docs/DESIGN.md) and [Security](docs/SECURITY.md): the rules a
+  change must respect.
 - [Architecture](docs/architecture.md): modules, the Rust core, data on the phone, servers.
 - [Development](docs/development.md): build, run, tests, CI and releases.
 - [Decisions](docs/decisions/README.md): what was decided and why, by topic.
