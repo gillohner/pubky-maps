@@ -127,8 +127,8 @@ from the map. Values come from the user's own knowledge, never copied from anoth
 { "tags": { "wheelchair": "yes", "toilets:wheelchair": "no", "opening_hours": "Mo-Fr 09:00-18:00" } }
 ```
 
-The post does not change OpenStreetMap. Sending the same tags there is a separate step with the user's
-OpenStreetMap account.
+The post does not change OpenStreetMap by itself. See
+[Updating OpenStreetMap](#updating-openstreetmap).
 
 ### `found`
 
@@ -186,6 +186,23 @@ many people said each and puts people the user follows first.
 
 A public post about a place says that its author was there, and when. The app says so before the first
 one, never posts by itself, and asks before each `hazard` while driving. A user can delete any post.
+
+## Updating OpenStreetMap
+
+Users can sign in with their OpenStreetMap account to change the map itself. The app asks for it only when
+they first do something that needs it.
+
+| What the user does | Homeserver | OpenStreetMap |
+| --- | --- | --- |
+| Corrects a detail or adds a missing place | No | An edit under their name |
+| Checks a place (`facts`) | Yes | Only when they choose **Also update OpenStreetMap** |
+| Reports a map problem | No | A note, under their name or anonymous |
+| Rates, tags, posts, pays, or reports a condition, hazard or species | Yes | Never |
+
+- The app shows the old and new values before it sends an edit, and never sends one by itself.
+- When someone else changed the place in the meantime, the app shows both values and asks.
+- Neither account names the other. The app warns that sending the same facts to both at once can still
+  link them.
 
 ## Changes from the experiment
 
