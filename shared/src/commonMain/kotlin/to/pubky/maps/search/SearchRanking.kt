@@ -218,8 +218,16 @@ object SearchRanking {
                                     (p.osmKey to p.osmValue) in categoryTagPairs
                             }.map { it.point }
                             .toSet()
-                    val offlineCategoryOsm = combinedOffline.filter { it.overtureId == null }.mapNotNull { it.osm }.toSet()
-                    val offlineCategoryPoints = combinedOffline.filter { it.overtureId == null && it.osm == null }.map { it.point }.toSet()
+                    val offlineCategoryOsm =
+                        combinedOffline
+                            .filter { it.overtureId == null && (it.key to it.value) in categoryTagPairs }
+                            .mapNotNull { it.osm }
+                            .toSet()
+                    val offlineCategoryPoints =
+                        combinedOffline
+                            .filter { it.overtureId == null && it.osm == null && (it.key to it.value) in categoryTagPairs }
+                            .map { it.point }
+                            .toSet()
                     val exactSettlementOsm =
                         photon
                             .filter { p -> p.osm != null && p.isSettlement() && p.name != null && normalizeForMatch(p.name) == q }
@@ -235,7 +243,6 @@ object SearchRanking {
                         if (r.onPubky) return true
                         val osm = r.place.osm
                         if (osm != null && (osm in photonCategoryOsm || osm in offlineCategoryOsm)) return true
-                        if (r.place.source == PlaceSource.Map) return true
                         val pt = r.place.point
                         return pt != null && (pt in photonCategoryPoints || pt in offlineCategoryPoints)
                     }

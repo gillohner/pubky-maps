@@ -117,6 +117,19 @@ class OverpassCategoryTest {
                 parseOverpassCategory("probe\t\t\t\t0\t\t\t\t\t\t\t\t\nend\t\t\t\t\t\t\t\t\t\t\t\t", pharmacy, berlin),
             )
         assertEquals(OverpassCellAnswer(emptyList(), mapped = false), unmapped)
+
+        // Secondary preset tag (shop=chemist on "chemist" = [amenity=pharmacy, shop=chemist]) keeps its matched key/value.
+        val chemist = assertNotNull(searchCategoryOf("chemist", listOf("en-GB", "en")))
+        val chemistBody =
+            listOf(
+                "node\t301\t51.5080\t-0.1280\tBoots\t\t\t\t\t\t\t\t\tchemist",
+                "probe\t\t\t\t10\t\t\t\t\t\t\t\t\t",
+                "end\t\t\t\t\t\t\t\t\t\t\t\t\t",
+            ).joinToString("\n")
+        val chemistParsed = assertNotNull(parseOverpassCategory(chemistBody, chemist, GeoPoint(51.5072, -0.1276)))
+        val boots = chemistParsed.places.single()
+        assertEquals("shop", boots.key)
+        assertEquals("chemist", boots.value)
     }
 
     @Test

@@ -1286,7 +1286,7 @@ class SearchController(
                             publish(
                                 answers.updateAndGet {
                                     it.copy(
-                                        offline = places,
+                                        offline = mergeOfflinePlaces(it.offline, places),
                                         offlineState = SourceState.Answered,
                                         hours = it.hours + kept,
                                     )
@@ -1301,14 +1301,11 @@ class SearchController(
                 launch {
                     val answer = search.photon(text, area)
                     // Asked before Photon's failure shows, so the list goes straight to the offline places.
+                    // Even for a category word, text search still runs so places named after the word are listed too.
                     val places =
                         if (answer is SourceAnswer.Unreachable) {
                             offlineCategoryJob?.join()
-                            if (category != null && answers.value.offline.isNotEmpty()) {
-                                null
-                            } else {
-                                searchOffline(text, area)
-                            }
+                            searchOffline(text, area)
                         } else {
                             null
                         }
@@ -1316,9 +1313,15 @@ class SearchController(
                     val kept = keptHours(answer.valueOrEmpty().map { it.osm } + places.orEmpty().map { it.osm })
                     publish(
                         answers.updateAndGet {
+                            val mergedOffline =
+                                if (places != null) {
+                                    mergeOfflinePlaces(it.offline, places)
+                                } else {
+                                    it.offline
+                                }
                             it.copy(
                                 photon = it.photon.copy(near = answer.valueOrEmpty(), nearState = answer.state()),
-                                offline = if (places != null) places else it.offline,
+                                offline = mergedOffline,
                                 offlineState = if (places != null) SourceState.Answered else it.offlineState,
                                 hours = it.hours + kept,
                             )
@@ -1517,6 +1520,43 @@ class SearchController(
         /** The zoom a typed point is shown at. */
         const val COORDINATE_ZOOM = 16.0
     }
+}
+
+private fun mergeOfflinePlaces(
+    first: List<OfflinePlace>,
+    second: List<OfflinePlace>,
+): List<OfflinePlace> {
+    if (first.isEmpty()) return second
+    if (second.isEmpty()) return first
+    val merged = ArrayList<OfflinePlace>(first.size + second.size)
+    val osmIndex = HashMap<OsmId, Int>(first.size + second.size)
+    val nonOsm = HashSet<OfflinePlace>()
+
+    fun add(place: OfflinePlace) {
+        val osm = place.osm
+        if (osm != null) {
+            val existing = osmIndex[osm]
+            if (existing == null) {
+                osmIndex[osm] = merged.size
+                merged += place
+            } else {
+                val prev = merged[existing]
+                merged[existing] =
+                    prev.copy(
+                        address = prev.address ?: place.address,
+                        locality = prev.locality ?: place.locality,
+                        category = prev.category ?: place.category,
+                        otherWords = prev.otherWords ?: place.otherWords,
+                        openingHours = prev.openingHours ?: place.openingHours,
+                    )
+            }
+        } else if (nonOsm.add(place)) {
+            merged += place
+        }
+    }
+    first.forEach(::add)
+    second.forEach(::add)
+    return merged
 }
 
 private fun <T> MutableStateFlow<T>.updateAndGet(transform: (T) -> T): T {

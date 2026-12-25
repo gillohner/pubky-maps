@@ -141,7 +141,9 @@ class SearchControllerTest {
 
     /** The offline maps' places: [offlinePlaces] for every query, null as when no area can be searched. */
     private var offlinePlaces: List<OfflinePlace>? = null
+    private var offlineCategoryPlaces: List<OfflinePlace>? = null
     private val offlineQueries = ArrayList<String>()
+    private val offlineCategoryQueries = ArrayList<List<OsmTag>>()
 
     /** Whether the offline maps that answer hold street addresses (a downloaded region's search file does). */
     private val offline =
@@ -152,6 +154,14 @@ class SearchControllerTest {
             ): List<OfflinePlace>? {
                 offlineQueries += query
                 return offlinePlaces
+            }
+
+            override suspend fun searchCategory(
+                tags: List<OsmTag>,
+                area: SearchArea,
+            ): List<OfflinePlace>? {
+                offlineCategoryQueries += tags
+                return offlineCategoryPlaces
             }
         }
 
@@ -3481,5 +3491,94 @@ class SearchControllerTest {
             advanceUntilIdle()
             assertEquals(emptyList(), search.overpassQueries)
             assertNull(c.state.value.categoryOnMap)
+        }
+
+    @Test
+    fun offlineCategoryWordAlsoAsksTextSearchListsKindFirstAndSkipsTextSearchOnline() =
+        runTest {
+            val berlin =
+                SearchArea(
+                    GeoPoint(52.5200, 13.4050),
+                    zoom = 15.0,
+                    halfDiagonalMeters = 1_200.0,
+                    view = GeoBox(13.385, 52.510, 13.425, 52.530),
+                )
+            val postOffice =
+                OfflinePlace(
+                    name = "Postfiliale Mitte",
+                    osm = OsmId(OsmType.Node, 701),
+                    key = "amenity",
+                    value = "post_office",
+                    category = "Post office",
+                    point = GeoPoint(52.5210, 13.4060),
+                )
+            val closerHotelPost =
+                OfflinePlace(
+                    name = "Hotel Post",
+                    osm = OsmId(OsmType.Node, 702),
+                    key = "tourism",
+                    value = "hotel",
+                    category = "Hotel",
+                    point = GeoPoint(52.5201, 13.4051),
+                )
+            val postStrasse =
+                OfflinePlace(
+                    name = "Poststraße",
+                    osm = null,
+                    key = "highway",
+                    value = "residential",
+                    category = "Street",
+                    point = GeoPoint(52.5202, 13.4052),
+                )
+
+            // Offline: category + text search both run; kind comes first even when a name match is closer, one row per element.
+            search.photonDown = true
+            search.pinakesDown = true
+            offlineCategoryPlaces = listOf(postOffice)
+            offlinePlaces = listOf(postOffice, closerHotelPost, postStrasse)
+            val c = controller()
+            c.onQueryChange("post", berlin)
+            c.submit(berlin)
+            advanceUntilIdle()
+
+            assertEquals(listOf("post"), offlineQueries)
+            assertEquals(listOf(listOf(OsmTag("amenity", "post_office"))), offlineCategoryQueries)
+            assertEquals(SourceState.Answered, c.state.value.offlineMaps)
+            assertEquals(
+                listOf("Postfiliale Mitte", "Hotel Post", "Poststraße"),
+                c.state.value.listed
+                    .map { it.place.title },
+            )
+            assertEquals(
+                1,
+                c.state.value.listed
+                    .count { it.place.osm == postOffice.osm },
+            )
+
+            // Offline with no place of the kind: text-search name matches still show.
+            offlineQueries.clear()
+            offlineCategoryPlaces = emptyList()
+            offlinePlaces = listOf(closerHotelPost, postStrasse)
+            c.onQueryChange("post", berlin)
+            c.submit(berlin)
+            advanceUntilIdle()
+
+            assertEquals(listOf("post"), offlineQueries)
+            assertEquals(
+                listOf("Hotel Post", "Poststraße"),
+                c.state.value.listed
+                    .map { it.place.title },
+            )
+
+            // Online (Photon answers): text search of the offline maps is not asked.
+            offlineQueries.clear()
+            search.photonDown = false
+            search.pinakesDown = false
+            offlineCategoryPlaces = listOf(postOffice)
+            c.onQueryChange("post", berlin)
+            c.submit(berlin)
+            advanceUntilIdle()
+
+            assertEquals(emptyList(), offlineQueries)
         }
 }

@@ -366,8 +366,10 @@ read-only at the first search or place page that needs it.
 
 - **Places:** every named place of the region with what it is ("Café", "Peak", "Street"), its
   point, the district and town it lies in, and its street address where OpenStreetMap has one.
-- **Kinds:** "cafe", "pharmacy" or "bus stop" find the places of that kind, by the app's own words
-  for the kinds; the file holds the OpenStreetMap tag.
+- **Kinds:** "cafe", "pharmacy", "apotheke", "post" or "bus stop" find the places of that
+  kind by the OpenStreetMap tag in the phone's language, English or the country's languages,
+  alongside places whose name has the word (places of the kind first); the file holds the
+  OpenStreetMap tag.
 - **Other names:** a place is also found by its short, official, alternative and English names, and
   a town or district by its name in every language. A place found so ranks as one whose name has
   the words: "geneva" lists Genève before a street that only starts with the word.
@@ -441,6 +443,9 @@ These rules hold for regions and custom areas alike.
 
 - Every typed word starts a word of the name, the category or the district and town
   ("bahnhofstrasse winterthur"); in a region also a word of the place's other names.
+- When Photon cannot be reached, a word that names a kind of place asks the offline maps both by
+  its OpenStreetMap tag and by text, listing each element once with places of that kind first and
+  matching names after them (ranked and bounded by distance like online name matches).
 - At least one word must match the name or category, so a town's name finds the town and its
   streets, not every shop in it.
 - The rarest word, and every other word that is not in thousands of places, looks them up nearest
