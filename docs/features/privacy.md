@@ -42,6 +42,10 @@ Typed coordinates, dropped pins and a GPX file's waypoints open a page without a
 waypoint linked to an OpenStreetMap place opens as that place ([Tracks](tracks.md)). See
 [Place pages](places.md#dropped-pins).
 
+Quick-action link buttons on a place page (**Book**, **Reserve**, **Menu**, **Call**, **Website**,
+**Instagram**, **Facebook**) are built from tags already on the card or kept offline details and send
+nothing until you tap one to open it in another app.
+
 For every file, see [Architecture](../architecture.md#data-on-the-phone).
 
 ## What servers learn

@@ -118,12 +118,17 @@ With Android's animations removed the sheet stands at each stop on the frame aft
    the address), the offline note, and "Directions to other places start here." while the place is
    the chosen start.
 4. At a public transport stop, its next [departures](departures.md).
-5. The photo strip: the Pinakes card's photo first (and its credit), followed by public Nexus
+5. A horizontally scrollable row of quick action buttons for what the place offers (**Book** from
+   `website:booking` or **Reserve** from `reservation:website`, **Menu** from `website:menu`,
+   **Call**, **Website**, **Instagram** from `contact:instagram` / `instagram`, and **Facebook**
+   from `contact:facebook` / `facebook`), showing only the links the place has and sending nothing
+   before you tap.
+6. The photo strip: the Pinakes card's photo first (and its credit), followed by public Nexus
    photos for the place when present (when only the card's photo is present it sits in the wide
    16:9 card frame; multiple photos sit in a horizontal strip). When the place has neither a card
    photo nor Pubky photos, a non-generic photo from the place's own website preview fills the photo
    strip, credited to the site.
-6. **About** introduction and **Travel guide**, with their credits:
+7. **About** introduction and **Travel guide**, with their credits:
    - Where the place has an explicit Wikipedia or Wikidata link (from the Pinakes card's "Also on",
      its card's OpenStreetMap `wikipedia` or `wikidata` tag, or kept OpenStreetMap details),
      **About** fetches the full introduction from Wikipedia's `w/api.php` extracts API in
@@ -151,7 +156,7 @@ With Android's animations removed the sheet stands at each stop on the frame aft
      map link), has no card, and the page shows no offline note: Pinakes did answer. Such a place is
      read again the next time its page opens; a card kept from an earlier visit stays on the page
      while it is.
-7. OpenStreetMap details: opening hours with open or closed now, phone, website, wheelchair access,
+8. OpenStreetMap details: opening hours with open or closed now, phone, website, wheelchair access,
    cuisine, vegan options, and trail difficulty (`sac_scale`), trail visibility and surface when the
    place is a trail. When the website row comes into view online (from OpenStreetMap `website`/
    `contact:website` or from Overture, unless the page's own card is already that website), Pinakes
@@ -171,13 +176,13 @@ With Android's animations removed the sheet stands at each stop on the frame aft
    European Time: Switzerland, Germany, Austria, Italy, France, most of Spain, the Benelux, Czechia,
    western Poland and Hungary, Slovenia and Croatia. Elsewhere, including Denmark, Sweden, Galicia,
    eastern Poland and Belgrade, it uses the phone's zone.
-8. **Posts**: a single section holding a **Share your experience** prompt row at the top (opening
+9. **Posts**: a single section holding a **Share your experience** prompt row at the top (opening
    the composer bottom sheet when signed in, or sign-in when signed out) followed by the posts
    about the place from Nexus and your own posts written here, newest first. Each post card shows its author's picture and name,
    date (or a small clock when waiting to be sent), text, and attached photos in one card.
    Collections stay under **Bookmark** / **Bookmarks** and **More → Add to collection**.
-9. The same place on other services ("Also on").
-10. **Reviews from Mangrove**, read-only when open reviews exist for the place on
+10. The same place on other services ("Also on").
+11. **Reviews from Mangrove**, read-only when open reviews exist for the place on
     [Mangrove](https://mangrove.reviews): average 5-star rating and review count, up to three cards
     at first (**Show all N reviews** opens the rest in place), each showing reviewer name (or
     "Anonymous"), date, 5-star rating, review text and attached photos, **Read on Mangrove** and
@@ -187,8 +192,8 @@ With Android's animations removed the sheet stands at each stop on the frame aft
     foraging grid cells, uncarded `geo:` links, uncarded web links and Overture places without a
     stored `place.uri` never ask. Reviews are cached in `place-cache.db` for offline reopening
     and off in Offline mode.
-11. [Street-level photos](street-level-photos.md), after "Also on" and any Mangrove reviews.
-12. **Report a map problem**, at the end.
+12. [Street-level photos](street-level-photos.md), after "Also on" and any Mangrove reviews.
+13. **Report a map problem**, at the end.
 
 Each part loads on its own. While it loads, static grey bars of its shape stand in its place (the
 card's photo, text and details; the Tags row; **Posts**), and they cross-fade to it when it comes;
@@ -311,6 +316,7 @@ Paths are under `shared/src/commonMain/kotlin/to/pubky/maps/`.
 - `ui/MapSheet.kt`, `ui/SheetStops.kt`: the sheet, its stops and its rules; `ui/SidePanel.kt`: the
   panel beside the map; `ui/Skeleton.kt`: the grey bars.
 - `place/PlaceActionRow.kt`: the actions.
+- `place/PlaceQuickLinks.kt`: the Book/Reserve, Menu, Call, Website, Instagram and Facebook quick-action buttons.
 - `place/PlaceCache.kt`: the kept copy.
 - `place/OpeningHours.kt`, `place/OsmDetails.kt`: details and opening hours.
 - `place/PlaceClock.kt`: the time at a place, for its opening hours.

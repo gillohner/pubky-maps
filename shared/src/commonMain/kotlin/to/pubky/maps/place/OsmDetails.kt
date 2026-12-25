@@ -73,12 +73,28 @@ data class OsmDetails(
     val sacScale: SacScale? = null,
     val trailVisibility: String? = null,
     val surface: String? = null,
+    /** An https or http link for booking or reservations (`website:booking` or `reservation:website`). */
+    val bookingUrl: String? = null,
+    /** True when [bookingUrl] came from `reservation:website` instead of `website:booking`. */
+    val bookingIsReservation: Boolean = false,
+    /** An https or http link to the menu (`website:menu`). */
+    val menuUrl: String? = null,
+    /** An https or http link to the place's Instagram (`contact:instagram` / `instagram`). */
+    val instagramUrl: String? = null,
+    /** An https or http link to the place's Facebook (`contact:facebook` / `facebook`). */
+    val facebookUrl: String? = null,
 ) {
     val isEmpty: Boolean
         get() =
-            openingHours == null && phone == null && website == null && email == null && wheelchair == null &&
-                cuisine.isEmpty() && operator == null && level == null && bitcoin.isEmpty() && vegan == null &&
-                sacScale == null && trailVisibility == null && surface == null
+            !hasDetailRows && bookingUrl == null && menuUrl == null && instagramUrl == null && facebookUrl == null
+
+    /** Whether [OsmDetails] has any field shown in the Details section (booking, menu and social links live in [PlaceQuickLinksRow]). */
+    val hasDetailRows: Boolean
+        get() =
+            openingHours != null || phone != null || website != null || email != null ||
+                wheelchair != null || cuisine.isNotEmpty() || operator != null || level != null ||
+                bitcoin.isNotEmpty() || vegan != null || sacScale != null || trailVisibility != null ||
+                surface != null
 
     companion object {
         /** Every OSM tag [from] reads: the offline areas keep these of their places. */
@@ -100,6 +116,13 @@ data class OsmDetails(
                 "payment:onchain",
                 "currency:XBT",
                 "diet:vegan",
+                "website:booking",
+                "reservation:website",
+                "website:menu",
+                "contact:instagram",
+                "instagram",
+                "contact:facebook",
+                "facebook",
             )
 
         /** The details in [facts] (OSM tag names as keys); null when there are none. */
@@ -114,6 +137,8 @@ data class OsmDetails(
             val sacScale = sacScaleOf(facts["sac_scale"])
             val trailVisibility = trailVisibilityOf(facts["trail_visibility"])
             val surface = if (sacScale != null || trailVisibility != null) trailSurfaceOf(facts["surface"]) else null
+            val booking = first("website:booking")?.let(::webLink)
+            val reservation = if (booking == null) first("reservation:website")?.let(::webLink) else null
             val details =
                 OsmDetails(
                     openingHours = facts["opening_hours"]?.trim()?.ifEmpty { null },
@@ -135,6 +160,11 @@ data class OsmDetails(
                     sacScale = sacScale,
                     trailVisibility = trailVisibility,
                     surface = surface,
+                    bookingUrl = booking ?: reservation,
+                    bookingIsReservation = booking == null && reservation != null,
+                    menuUrl = first("website:menu")?.let(::webLink),
+                    instagramUrl = first("contact:instagram", "instagram")?.let(::instagramLink),
+                    facebookUrl = first("contact:facebook", "facebook")?.let(::facebookLink),
                 )
             return details.takeUnless { it.isEmpty }
         }
@@ -151,12 +181,105 @@ data class OsmDetails(
         /** A website as OSM has it ("www.example.ch" or "https://..."), as a link the app may open. */
         internal fun webLink(value: String): String? {
             val trimmed = value.trim()
-            if (trimmed.isEmpty() || trimmed.any { it.isWhitespace() }) return null
-            return when {
-                trimmed.startsWith("https://", ignoreCase = true) || trimmed.startsWith("http://", ignoreCase = true) -> trimmed
-                "://" in trimmed -> null
-                else -> "https://$trimmed"
+            if (trimmed.isEmpty() || trimmed.any { it.isWhitespace() } || trimmed.lowercase() in NON_LINK_VALUES) return null
+            if (trimmed.startsWith("https://", ignoreCase = true) || trimmed.startsWith("http://", ignoreCase = true)) {
+                val authority =
+                    trimmed
+                        .substringAfter("://")
+                        .substringBefore('/')
+                        .substringBefore('?')
+                        .substringBefore('#')
+                if (authority.isEmpty() || '@' in authority || '\\' in authority) return null
+                val host = authority.substringBefore(':')
+                return trimmed.takeIf { host.isNotEmpty() }
             }
+            if ("://" in trimmed) return null
+            val bareAuthority = trimmed.substringBefore('/').substringBefore('?').substringBefore('#')
+            if (bareAuthority.isEmpty() || '@' in bareAuthority || '\\' in bareAuthority) return null
+            if (':' in bareAuthority) {
+                val port = bareAuthority.substringAfter(':')
+                if (port.isEmpty() || !port.all(Char::isDigit)) return null
+            }
+            return "https://$trimmed"
+        }
+
+        /** A `tel:` URI when [phone] contains at least one digit; null otherwise. */
+        internal fun telUri(phone: String): String? {
+            val dialable = phone.filter { it.isDigit() || it == '+' }
+            return dialable.takeIf { it.any(Char::isDigit) }?.let { "tel:$it" }
+        }
+
+        /** Normalizes an OSM `contact:instagram` / `instagram` URL or handle to an http(s) URL; null when invalid. */
+        internal fun instagramLink(value: String): String? =
+            socialLink(
+                value = value,
+                canonicalBase = "https://www.instagram.com/",
+                allowedHosts = INSTAGRAM_HOSTS,
+                trailingSlashForHandle = true,
+            )
+
+        /** Normalizes an OSM `contact:facebook` / `facebook` URL, path or handle to an http(s) URL; null when invalid. */
+        internal fun facebookLink(value: String): String? =
+            socialLink(
+                value = value,
+                canonicalBase = "https://www.facebook.com/",
+                allowedHosts = FACEBOOK_HOSTS,
+                extraPaths = FACEBOOK_PATH_PREFIXES,
+                trailingSlashForHandle = false,
+            )
+
+        private fun socialLink(
+            value: String,
+            canonicalBase: String,
+            allowedHosts: Set<String>,
+            extraPaths: List<String> = emptyList(),
+            trailingSlashForHandle: Boolean,
+        ): String? {
+            val trimmed = value.trim()
+            if (trimmed.isEmpty() || trimmed.any { it.isWhitespace() }) return null
+            if (trimmed.lowercase() in NON_LINK_VALUES) return null
+            val hasHttpScheme =
+                trimmed.startsWith("https://", ignoreCase = true) || trimmed.startsWith("http://", ignoreCase = true)
+            if (hasHttpScheme) {
+                val afterScheme = trimmed.substringAfter("://")
+                val authority = afterScheme.substringBefore('/').substringBefore('?').substringBefore('#')
+                if (authority.isEmpty() || '@' in authority || '\\' in authority) return null
+                val host = authority.substringBefore(':').lowercase()
+                val path =
+                    afterScheme
+                        .substringAfter('/', "")
+                        .substringBefore('?')
+                        .substringBefore('#')
+                        .trim('/')
+                return trimmed.takeIf { host in allowedHosts && path.isNotEmpty() }
+            }
+            if ("://" in trimmed) return null
+            val bareAuthority = trimmed.substringBefore('/').substringBefore('?').substringBefore('#')
+            if ('@' in bareAuthority || '\\' in bareAuthority) {
+                if (!trimmed.startsWith("@") || '/' in trimmed || '\\' in trimmed || '?' in trimmed || '#' in trimmed) return null
+            }
+            val bareHost = bareAuthority.substringBefore(':').lowercase()
+            if (bareHost in allowedHosts) {
+                val path =
+                    trimmed
+                        .substringAfter('/', "")
+                        .substringBefore('?')
+                        .substringBefore('#')
+                        .trim('/')
+                return if (path.isNotEmpty()) "https://$trimmed" else null
+            }
+            if (":" in trimmed) return null
+            val handle = trimmed.removePrefix("@")
+            if (handle.isNotEmpty() && handle.lowercase() !in NON_LINK_VALUES && HANDLE_CHARS.matches(handle) &&
+                handle.any { it.isLetterOrDigit() }
+            ) {
+                return if (trailingSlashForHandle) "$canonicalBase$handle/" else "$canonicalBase$handle"
+            }
+            val matchedPrefix = extraPaths.firstOrNull { trimmed.startsWith(it, ignoreCase = true) }
+            if (matchedPrefix != null && trimmed.length > matchedPrefix.length) {
+                return canonicalBase + trimmed.trimStart('/')
+            }
+            return null
         }
 
         private fun humanize(tag: String): String = tag.replace('_', ' ').replaceFirstChar { it.uppercaseChar() }
@@ -203,6 +326,12 @@ data class OsmDetails(
                 ?.let(::humanize)
     }
 }
+
+private val NON_LINK_VALUES = setOf("no", "none", "yes", "true", "false", "na", "n/a", "-")
+private val INSTAGRAM_HOSTS = setOf("instagram.com", "www.instagram.com", "m.instagram.com", "instagr.am")
+private val FACEBOOK_HOSTS = setOf("facebook.com", "www.facebook.com", "m.facebook.com", "fb.com", "www.fb.com", "fb.me")
+private val HANDLE_CHARS = Regex("^[A-Za-z0-9._-]+$")
+private val FACEBOOK_PATH_PREFIXES = listOf("pages/", "people/", "groups/", "events/", "p/", "profile.php?id=")
 
 private val factsMapSerializer = MapSerializer(String.serializer(), String.serializer())
 

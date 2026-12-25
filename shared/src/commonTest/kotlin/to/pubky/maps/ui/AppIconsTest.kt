@@ -34,6 +34,7 @@ class AppIconsTest {
             AppIcons.Navigation,
             AppIcons.SwapHoriz,
             AppIcons.Schedule,
+            AppIcons.Event,
             AppIcons.Place,
             AppIcons.Search,
             AppIcons.Close,

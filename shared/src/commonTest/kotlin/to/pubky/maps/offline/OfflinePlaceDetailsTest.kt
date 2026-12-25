@@ -127,6 +127,13 @@ class OverpassDetailsTest {
                 "contact:email" to "a@example.ch",
                 "website" to "example.ch",
                 "contact:website" to "example.ch",
+                "website:booking" to "book.example.ch",
+                "reservation:website" to "reserve.example.ch",
+                "website:menu" to "menu.example.ch",
+                "contact:instagram" to "cafe.example",
+                "instagram" to "cafe.example",
+                "contact:facebook" to "cafe.example",
+                "facebook" to "cafe.example",
             )
         for (key in OsmDetails.KEYS) {
             assertNotNull(OsmDetails.from(mapOf(key to (values[key] ?: "yes"))), key)
