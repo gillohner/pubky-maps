@@ -171,6 +171,13 @@ class SatelliteImageryTest {
     private val brokenHill = GeoPoint(-31.9539, 141.4539)
     private val tweedHeads = GeoPoint(-28.1800, 153.5400)
     private val albury = GeoPoint(-36.0737, 146.9135)
+    private val moama = GeoPoint(-36.10, 144.76)
+    private val barooga = GeoPoint(-35.91, 145.69)
+    private val barham = GeoPoint(-35.63, 144.13)
+    private val golGol = GeoPoint(-34.18, 142.22)
+    private val shepparton = GeoPoint(-36.38, 145.40)
+    private val wangaratta = GeoPoint(-36.36, 146.31)
+    private val kerang = GeoPoint(-35.73, 143.92)
     private val brisbane = GeoPoint(-27.4698, 153.0251)
     private val goldCoast = GeoPoint(-28.0167, 153.4000)
     private val melbourne = GeoPoint(-37.8136, 144.9631)
@@ -429,6 +436,13 @@ class SatelliteImageryTest {
         assertTrue(nswSpec.covers(brokenHill))
         assertTrue(nswSpec.covers(tweedHeads))
         assertTrue(nswSpec.covers(albury))
+        assertTrue(nswSpec.covers(moama))
+        assertTrue(nswSpec.covers(barooga))
+        assertTrue(nswSpec.covers(barham))
+        assertTrue(nswSpec.covers(golGol))
+        assertFalse(nswSpec.covers(shepparton))
+        assertFalse(nswSpec.covers(wangaratta))
+        assertFalse(nswSpec.covers(kerang))
         assertFalse(nswSpec.covers(brisbane))
         assertFalse(nswSpec.covers(goldCoast))
         assertFalse(nswSpec.covers(melbourne))
@@ -450,7 +464,7 @@ class SatelliteImageryTest {
         val urls = drawn.map { it.url }
         assertTrue(urls.indexOfLast { it == ServerDefaults.IGN_FRANCE_URL } > urls.indexOfLast { it == ServerDefaults.SWISSTOPO_URL })
         assertTrue(urls.indexOfLast { it == ServerDefaults.BASEMAP_AT_URL } > urls.indexOfLast { it == ServerDefaults.SWISSTOPO_URL })
-        assertEquals(1 + 20 + 2 + 1 + 2 + 2 + 4 + 1 + 6 + 20 + 2 + 7 + 2 + 19, drawn.size)
+        assertEquals(1 + 20 + 2 + 1 + 2 + 2 + 4 + 1 + 6 + 20 + 2 + 7 + 6 + 19, drawn.size)
         assertTrue(drawn.all { it.idSuffix.startsWith("satellite") })
     }
 
@@ -1179,7 +1193,10 @@ class SatelliteImageryTest {
                     listOf(
                         "Kosciuszko National Park" to GeoPoint(-36.26, 148.48),
                         "Deniliquin" to GeoPoint(-35.53, 144.95),
-                        "Moama" to GeoPoint(-36.10, 144.76),
+                        "Moama" to moama,
+                        "Barooga" to barooga,
+                        "Barham" to barham,
+                        "Gol Gol" to golGol,
                         "East Albury" to GeoPoint(-36.08, 146.93),
                         "Corowa" to GeoPoint(-36.00, 146.39),
                     ),

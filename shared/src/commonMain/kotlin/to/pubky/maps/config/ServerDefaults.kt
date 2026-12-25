@@ -537,14 +537,19 @@ object ServerDefaults {
                                     imageSizePx = 256,
                                     minZoom = NATIONAL_AERIAL_MIN_ZOOM,
                                     maxZoom = 20,
-                                    // New South Wales and Australian Capital Territory with a border strip so
-                                    // every NSW town (including Kosciuszko, Deniliquin, Moama, Albury, Corowa,
-                                    // Tweed Heads and Eden) stays inside (excluding Brisbane, Gold Coast,
-                                    // Melbourne and Adelaide).
+                                    // New South Wales and Australian Capital Territory in stepped boxes along
+                                    // the border (NSW's server returns opaque upscaled tiles outside the state
+                                    // rather than transparent ones; includes Moama, Barooga, Barham, Gol Gol,
+                                    // Corowa, Albury, Deniliquin, Kosciuszko, Broken Hill and Tweed Heads while
+                                    // excluding Shepparton, Wangaratta, Kerang, Brisbane, Gold Coast and Melbourne).
                                     boxes =
                                         listOf(
-                                            GeoBox(west = 140.95, south = -36.55, east = 153.70, north = -28.15),
-                                            GeoBox(west = 148.40, south = -37.55, east = 150.15, north = -36.55),
+                                            GeoBox(west = 141.00, south = -34.22, east = 153.70, north = -28.15),
+                                            GeoBox(west = 142.35, south = -34.70, east = 153.70, north = -34.22),
+                                            GeoBox(west = 144.05, south = -35.90, east = 150.90, north = -34.70),
+                                            GeoBox(west = 144.65, south = -36.12, east = 145.00, north = -35.90),
+                                            GeoBox(west = 145.60, south = -36.12, east = 150.40, north = -35.90),
+                                            GeoBox(west = 148.10, south = -37.55, east = 150.20, north = -36.12),
                                         ),
                                 ),
                         ),
