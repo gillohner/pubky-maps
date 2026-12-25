@@ -274,6 +274,8 @@ fun MapScreen(
     foragingNow: kotlin.time.Instant? = null,
     foragingCredits: List<AttributionLink> = emptyList(),
     onCloseForagingCell: () -> Unit = {},
+    /** A small passive note shown above the credits chip (e.g. "No sharper imagery here" past zoom 14 on Sentinel-2). */
+    imageryNote: String? = null,
     map: @Composable () -> Unit,
 ) {
     // Kept on rotation, as Google Maps keeps its Layers sheet open; closed when guidance, the area
@@ -717,6 +719,7 @@ fun MapScreen(
                                             // The open layers or composer panel shows them over itself, where they are seen and TalkBack reaches them.
                                             snackbars =
                                                 !layersShown && !mapDataOpen && !missingOpen && foragingCell == null && !composerShown,
+                                            imageryNote = imageryNote,
                                         )
                                     }
                                 }
@@ -750,6 +753,7 @@ fun MapScreen(
                                                 snackbarHostState,
                                                 snackbars = snackbars,
                                                 ride = ride,
+                                                imageryNote = imageryNote,
                                             )
                                         }
                                     }
@@ -1040,6 +1044,7 @@ private fun BottomControls(
     /** False where the screen shows its snackbars elsewhere (the place sheet and the panels have their own host). */
     snackbars: Boolean = true,
     ride: RideFade? = null,
+    imageryNote: String? = null,
 ) {
     val riding by remember(ride) { derivedStateOf { ride == null || ride.alpha >= 0.5f } }
     Column(Modifier.fillMaxWidth().then(if (riding) Modifier else Modifier.clearAndSetSemantics {})) {
@@ -1052,6 +1057,17 @@ private fun BottomControls(
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Bottom) {
             Column(Modifier.weight(1f).padding(start = creditsStart)) {
                 buttons.controls.scaleBar?.let { scaleBar -> Box(Modifier.padding(bottom = Space.sm)) { scaleBar() } }
+                var shownNote by remember { mutableStateOf(imageryNote) }
+                if (imageryNote != null) shownNote = imageryNote
+                AnimatedVisibility(
+                    visible = imageryNote != null,
+                    enter = fadeIn(Motion.effects()),
+                    exit = fadeOut(Motion.effectsFast()),
+                ) {
+                    shownNote?.let { note ->
+                        ImageryNotePill(note, Modifier.padding(bottom = Space.xs))
+                    }
+                }
                 CreditsChip(credits, onClick = onOpenMapData, enabled = riding)
             }
             Spacer(Modifier.width(MapButtonGap))

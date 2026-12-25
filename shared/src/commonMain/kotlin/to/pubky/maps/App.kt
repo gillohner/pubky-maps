@@ -52,7 +52,14 @@ import to.pubky.maps.links.LinkTarget
 import to.pubky.maps.links.LinkedPlaceState
 import to.pubky.maps.links.OpenIn
 import to.pubky.maps.map.LastMapViewStore
+import to.pubky.maps.map.MapLayerConfig
+import to.pubky.maps.map.MapLinkConfig
+import to.pubky.maps.map.MapMissingServices
+import to.pubky.maps.map.MapRegionConfig
 import to.pubky.maps.map.MapRoute
+import to.pubky.maps.map.MapTrackConfig
+import to.pubky.maps.map.MapUpdateConfig
+import to.pubky.maps.map.MapWriteConfig
 import to.pubky.maps.map.StartView
 import to.pubky.maps.map.StreetMinimap
 import to.pubky.maps.offline.OfflineMaps
@@ -547,21 +554,90 @@ private fun AppNavigation(
                     ?.state
                     ?.collectAsStateWithLifecycle()
                     ?.value ?: LinkedPlaceState()
+            val updateConfig =
+                remember(updatesState?.readyToInstall, updatesState?.prompt, updates) {
+                    MapUpdateConfig(
+                        ready = updatesState?.readyToInstall != null,
+                        prompt = updatesState?.prompt,
+                        onInstall = { updates?.install() },
+                        onPromptShown = { updates?.promptShown() },
+                    )
+                }
+            val missingServices =
+                remember(missing, retrying, account) {
+                    MapMissingServices(
+                        missing = missing,
+                        onTryAgain = { account?.health?.tryAgain() },
+                        retrying = retrying,
+                    )
+                }
+            val mapLinks =
+                remember(linkedPlace, links) {
+                    MapLinkConfig(
+                        linkedPlace = linkedPlace,
+                        onSharePlace = links?.let { l -> { place -> l.share(OpenIn.shareText(place, l.mapLinks)) } },
+                        onShareFile = links?.shareFile,
+                        onClosePlace = { links?.linkedPlaces?.close() },
+                        messages = links?.linkedPlaces?.messages ?: emptyFlow(),
+                    )
+                }
+            val photoLocationsPublic = settings.storage(DataKind.PhotoLocations) == StorageChoice.Public
+            val grant = typedPostsGrant(accountState)
+            val mapWrites =
+                remember(writes, photoLocationsPublic, settings.typedPosts, grant, navController) {
+                    MapWriteConfig(
+                        controller = writes?.controller,
+                        photos = writes?.photos,
+                        photoLocationsPublic = photoLocationsPublic,
+                        onWrite = { target, intent ->
+                            navController.open(WriteDestination(intent, target))
+                        },
+                        onSignInAgainForTypedPosts = {
+                            navController.open(SettingsDestination)
+                            navController.open(ExperimentalDestination)
+                        },
+                        onOpenSaved = writes?.let { { navController.open(SavedDestination) } },
+                        typedPosts = settings.typedPosts,
+                        typedPostsGrant = grant,
+                    )
+                }
+            val mapLayers =
+                remember(settings.mapType, settings.detailsOn, update) {
+                    MapLayerConfig(
+                        mapType = settings.mapType,
+                        mapDetails = settings.detailsOn,
+                        onMapTypeChange = { type -> update { it.copy(mapType = type) } },
+                        onMapDetailChange = { detail, on -> update { it.withDetail(detail, on) } },
+                    )
+                }
+            val mapTracks =
+                remember(openTrack, tracks, links) {
+                    MapTrackConfig(
+                        track = openTrack,
+                        onClose = { tracks?.files?.close() },
+                        onShare =
+                            tracks?.files?.takeIf { it.canShare }?.let { files ->
+                                links?.shareFile?.let { share -> { files.share(share) } }
+                            },
+                        messages = tracks?.files?.messages ?: emptyFlow(),
+                    )
+                }
+            val mapRegions =
+                remember(regions, settings.offlineMode, settings.regionsWifiOnly, update, navController) {
+                    MapRegionConfig(
+                        regions = regions,
+                        offlineMode = settings.offlineMode,
+                        onOfflineModeChange = { on -> update { it.copy(offlineMode = on) } },
+                        onOpenOfflineMaps = { navController.open(OfflineMapsDestination) },
+                        wifiOnly = settings.regionsWifiOnly,
+                    )
+                }
             MapRoute(
                 servers = settings.servers,
                 onOpenSettings = { navController.open(SettingsDestination) },
-                updateReady = updatesState?.readyToInstall != null,
-                updatePrompt = updatesState?.prompt,
-                onInstallUpdate = { updates?.install() },
-                onUpdatePromptShown = { updates?.promptShown() },
-                linkedPlace = linkedPlace,
-                onSharePlace = links?.let { l -> { place -> l.share(OpenIn.shareText(place, l.mapLinks)) } },
-                onShareFile = links?.shareFile,
-                onClosePlace = { links?.linkedPlaces?.close() },
-                linkMessages = links?.linkedPlaces?.messages ?: emptyFlow(),
-                missing = missing,
-                onTryAgain = { account?.health?.tryAgain() },
-                retrying = retrying,
+                updates = updateConfig,
+                health = missingServices,
+                links = mapLinks,
                 search = search,
                 places = places,
                 openIn =
@@ -581,19 +657,7 @@ private fun AppNavigation(
                             open = l.openApp,
                         )
                     },
-                writes = writes?.controller,
-                photos = writes?.photos,
-                photoLocationsPublic = settings.storage(DataKind.PhotoLocations) == StorageChoice.Public,
-                onWrite = { target, intent ->
-                    navController.open(WriteDestination(intent, target))
-                },
-                onSignInAgainForTypedPosts = {
-                    navController.open(SettingsDestination)
-                    navController.open(ExperimentalDestination)
-                },
-                onOpenSaved = writes?.let { { navController.open(SavedDestination) } },
-                typedPosts = settings.typedPosts,
-                typedPostsGrant = typedPostsGrant(accountState),
+                writes = mapWrites,
                 onReportProblem = places?.notes?.let { { target -> navController.open(NoteDestination(target)) } },
                 onOpenStreetView = { start ->
                     places?.streetWalk?.let { walk ->
@@ -608,23 +672,10 @@ private fun AppNavigation(
                 onViewRested = { lastMapView?.save(it) },
                 voiceGuidance = settings.voiceGuidance,
                 onVoiceGuidanceChange = { on -> update { it.copy(voiceGuidance = on) } },
-                mapType = settings.mapType,
-                mapDetails = settings.detailsOn,
-                onMapTypeChange = { type -> update { it.copy(mapType = type) } },
-                onMapDetailChange = { detail, on -> update { it.withDetail(detail, on) } },
-                track = openTrack,
-                onCloseTrack = { tracks?.files?.close() },
-                onShareTrack =
-                    tracks?.files?.takeIf { it.canShare }?.let { files ->
-                        links?.shareFile?.let { share -> { files.share(share) } }
-                    },
-                trackMessages = tracks?.files?.messages ?: emptyFlow(),
+                layers = mapLayers,
+                tracks = mapTracks,
                 zoomButtons = settings.zoomButtons,
-                regions = regions,
-                offlineMode = settings.offlineMode,
-                onOfflineModeChange = { on -> update { it.copy(offlineMode = on) } },
-                onOpenOfflineMaps = { navController.open(OfflineMapsDestination) },
-                regionsWifiOnly = settings.regionsWifiOnly,
+                regions = mapRegions,
                 followLocalRules = settings.followLocalRules,
             )
         }

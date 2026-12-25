@@ -16,14 +16,19 @@ import io.ktor.http.fromHttpToGmtDate
 import io.ktor.http.toHttpDate
 import io.ktor.util.date.GMTDate
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
+import kotlinx.coroutines.withContext
 import org.maplibre.compose.resource.MapResourceError
 import org.maplibre.compose.resource.MapResourceKind
 import org.maplibre.compose.resource.MapResourceLoad
 import org.maplibre.compose.resource.MapResourceLoadRequest
 import org.maplibre.compose.resource.MapResourceProvider
 import org.maplibre.compose.resource.MapResourceRequest
+import to.pubky.maps.config.AerialBorderColor
+import to.pubky.maps.config.aerialBorderColorOf
+import to.pubky.maps.config.isBlankAerialTileCandidate
 import to.pubky.maps.net.OfflineMode
 import to.pubky.maps.search.searchHttpEngine
 import to.pubky.maps.search.searchUserAgent
@@ -37,8 +42,10 @@ import kotlin.time.Instant
  * the app's User-Agent. MapLibre's own client sends up to 20 at once and cannot be told which
  * requests are a download's before it loads them, so while a download runs this provider loads
  * every http(s) resource, the map's own without a limit. Otherwise it loads only the map's styles
- * (so an offline area's style can keep its cached copy, below), and MapLibre loads the rest itself. A download's request that gets new data from the map server
- * is told to [fetchedNewData].
+ * (so an offline area's style can keep its cached copy, below) and tiles from regional aerial WMTS
+ * sources ([isBlankAerialTileCandidate]) so solid edge-connected border areas are turned into
+ * transparent PNGs or `NoContent` off the main thread; MapLibre loads the rest itself. A download's
+ * request that gets new data from the map server is told to [fetchedNewData].
  *
  * The style of an offline area ([keepsCopy]) whose server cannot be reached (no connection to it, a
  * timeout, a 5xx or 429 answer) keeps the copy MapLibre has cached: an expired copy MapLibre gave the
@@ -91,6 +98,8 @@ class OfflineMapResources(
     private val local: LocalMapFiles? = null,
     /** Whether Offline mode is on ([to.pubky.maps.net.OfflineMode]): then no map request leaves the phone. */
     private val offlineMode: () -> Boolean = { OfflineMode.on },
+    /** Strips solid edge-connected border areas on regional WMTS tiles off the main thread. */
+    private val aerialTileFilter: (url: String, bytes: ByteArray) -> AerialTileFilter = ::defaultAerialTileFilter,
 ) : MapResourceProvider {
     private val client by lazy(createClient)
     private val downloads = Semaphore(OfflineLimits.PARALLEL_REQUESTS)
@@ -102,7 +111,15 @@ class OfflineMapResources(
         kind: MapResourceKind,
     ): Boolean =
         local?.holds(url) == true ||
-            ((url.startsWith("https://") || url.startsWith("http://")) && (kind == MapResourceKind.Style || downloading() || offlineMode()))
+            (
+                (url.startsWith("https://") || url.startsWith("http://")) &&
+                    (
+                        kind == MapResourceKind.Style ||
+                            downloading() ||
+                            offlineMode() ||
+                            (kind == MapResourceKind.Tile && isBlankAerialTileCandidate(url))
+                    )
+            )
 
     override suspend fun load(request: MapResourceLoadRequest): MapResourceLoad =
         load(
@@ -235,13 +252,38 @@ class OfflineMapResources(
         val load =
             when (val status = response.status.value) {
                 200, 206 -> {
-                    MapResourceLoad.Bytes(
-                        bytes = response.readRawBytes(),
-                        etag = response.headers[HttpHeaders.ETag],
-                        mustRevalidate = mustRevalidate,
-                        modified = modified,
-                        expires = expires,
-                    )
+                    val bytes = response.readRawBytes()
+                    val filtered =
+                        if (isBlankAerialTileCandidate(url)) {
+                            withContext(Dispatchers.Default) { aerialTileFilter(url, bytes) }
+                        } else {
+                            AerialTileFilter.Keep
+                        }
+                    when (filtered) {
+                        AerialTileFilter.Empty -> {
+                            MapResourceLoad.NoContent(modified, expires)
+                        }
+
+                        is AerialTileFilter.TransparentPng -> {
+                            MapResourceLoad.Bytes(
+                                bytes = filtered.bytes,
+                                etag = response.headers[HttpHeaders.ETag],
+                                mustRevalidate = mustRevalidate,
+                                modified = modified,
+                                expires = expires,
+                            )
+                        }
+
+                        AerialTileFilter.Keep -> {
+                            MapResourceLoad.Bytes(
+                                bytes = bytes,
+                                etag = response.headers[HttpHeaders.ETag],
+                                mustRevalidate = mustRevalidate,
+                                modified = modified,
+                                expires = expires,
+                            )
+                        }
+                    }
                 }
 
                 // The map has no copy yet (it was held back to revalidate): unchanged, it is the data,
@@ -337,6 +379,30 @@ class OfflineMapResources(
 }
 
 internal expect fun isPlatformTimeout(e: Throwable): Boolean
+
+/** Outcome of checking a regional WMTS aerial tile for solid edge-connected border areas. */
+sealed interface AerialTileFilter {
+    /** Tile has no solid edge-connected border (keep the original JPEG bytes unchanged). */
+    data object Keep : AerialTileFilter
+
+    /** Whole tile is solid border colour (return `NoContent` so layers underneath show). */
+    data object Empty : AerialTileFilter
+
+    /** Partly blank border stripped to transparent alpha in PNG [bytes], keeping interior whites intact. */
+    class TransparentPng(
+        val bytes: ByteArray,
+    ) : AerialTileFilter
+}
+
+private fun defaultAerialTileFilter(
+    url: String,
+    bytes: ByteArray,
+): AerialTileFilter = aerialBorderColorOf(url)?.let { filterAerialTileBorder(bytes, it) } ?: AerialTileFilter.Keep
+
+expect fun filterAerialTileBorder(
+    bytes: ByteArray,
+    borderColor: AerialBorderColor,
+): AerialTileFilter
 
 /** The client of offline downloads: the app's User-Agent, timeouts for a tile on a slow connection. */
 fun offlineHttpClient(appVersion: String): HttpClient =

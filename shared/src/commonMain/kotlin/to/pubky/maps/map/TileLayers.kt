@@ -17,6 +17,8 @@ import to.pubky.maps.config.MapLayerChoice
 import to.pubky.maps.config.MapType
 import to.pubky.maps.config.ServerEntry
 import to.pubky.maps.config.Service
+import to.pubky.maps.config.isRegionalSatellite
+import to.pubky.maps.config.regionalProbeTile
 import to.pubky.maps.search.SearchHttpException
 import to.pubky.maps.search.ServerFallback
 import to.pubky.maps.search.SourceAnswer
@@ -156,15 +158,19 @@ class TileLayers(
         set(service, TileLayerState.Finding)
         jobs[service] =
             scope.launch {
+                val targets = satelliteProbeTargets(service, servers)
                 val answer =
                     try {
-                        fallback.first(servers.map { it.url }) { template -> probe.probe(template) }
+                        fallback.first(targets.map { it.first }) { probeTarget -> probe.probe(probeTarget) }
                     } catch (e: CancellationException) {
                         throw e
                     } catch (e: Exception) {
                         SourceAnswer.Unreachable
                     }
-                val server = (answer as? SourceAnswer.Answered)?.let { a -> servers.firstOrNull { it.url == a.server } }
+                val server =
+                    (answer as? SourceAnswer.Answered)?.let { a ->
+                        targets.firstOrNull { it.first == a.server }?.second
+                    }
                 askedAgain -= service
                 if (server != null) {
                     found[service] = servers to server
@@ -202,6 +208,25 @@ class TileLayers(
             health?.recovered(ServicePart.MapLayers)
         }
     }
+}
+
+/**
+ * Probe targets for [service]: for [Service.Satellite], global servers are tried first on `(2, 2, 1)`
+ * so bounded national aerial servers receive zero requests while a global layer answers; if every
+ * global server is unreachable or removed, regional servers are probed inside their own boxes so
+ * national aerial layers keep working inside their countries.
+ */
+internal fun satelliteProbeTargets(
+    service: Service,
+    servers: List<ServerEntry>,
+): List<Pair<String, ServerEntry>> {
+    if (service != Service.Satellite) return servers.map { it.url to it }
+    val global = servers.filterNot(::isRegionalSatellite).map { it.url to it }
+    val regional =
+        servers.filter(::isRegionalSatellite).mapNotNull { entry ->
+            regionalProbeTile(entry)?.let { (z, x, y) -> tileUrl(entry.url, z, x, y) to entry }
+        }
+    return global + regional
 }
 
 /**

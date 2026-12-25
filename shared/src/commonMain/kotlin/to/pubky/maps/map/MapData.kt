@@ -127,6 +127,29 @@ internal fun CreditsChip(
 }
 
 /**
+ * Quiet single-line pill shown above [CreditsChip] past zoom 14 where only Sentinel-2 exists
+ * ("No sharper imagery here"), matching the credits chip's translucent pill surface without taking taps.
+ */
+@Composable
+internal fun ImageryNotePill(
+    text: String,
+    modifier: Modifier = Modifier,
+) {
+    Surface(
+        modifier = modifier,
+        shape = pillShape(TouchTarget),
+        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.75f),
+        contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+    ) {
+        Text(
+            text = text,
+            style = MaterialTheme.typography.labelSmall,
+            modifier = Modifier.padding(horizontal = Space.sm, vertical = Space.xs),
+        )
+    }
+}
+
+/**
  * **Map data**: every credit of what is on screen in full, each a link (the map's provider, search,
  * routing), and Report a map error. Opened from the credits chip; a panel as the Layers one.
  */

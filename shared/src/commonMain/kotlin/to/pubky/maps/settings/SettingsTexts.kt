@@ -101,7 +101,8 @@ internal val Service.description: String
             }
 
             Service.Satellite -> {
-                "Imagery tiles of the Satellite map, while you show it. " +
+                "Imagery tiles of the Satellite map, while you show it. National aerial layers cover their countries " +
+                    "only inside their bounds and zoom range; Sentinel-2 covers the rest. " +
                     "Each address has {z}, {x} and {y} in it. They learn which part of the map you look at."
             }
 

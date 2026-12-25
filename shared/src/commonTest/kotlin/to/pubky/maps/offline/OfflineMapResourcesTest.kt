@@ -24,6 +24,7 @@ import org.maplibre.compose.resource.MapResourceError
 import org.maplibre.compose.resource.MapResourceKind
 import org.maplibre.compose.resource.MapResourceLoad
 import to.pubky.maps.TestClock
+import to.pubky.maps.config.ServerDefaults
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
@@ -659,4 +660,82 @@ class OfflineMapResourcesTest {
         clock = clock,
         keepsCopy = keepsCopy,
     )
+
+    @Test
+    fun blankAndPartlyBlankAerialTilesAreFilteredToNoContentOrTransparentPng() =
+        runTest {
+            val ignBlank =
+                "https://data.geopf.fr/wmts?SERVICE=WMTS&REQUEST=GetTile&VERSION=1.0.0&LAYER=ORTHOIMAGERY.ORTHOPHOTOS" +
+                    "&STYLE=normal&FORMAT=image/jpeg&TILEMATRIXSET=PM&TILEMATRIX=16&TILEROW=22900&TILECOL=34149"
+            val ignPartlyBlank =
+                "https://data.geopf.fr/wmts?SERVICE=WMTS&REQUEST=GetTile&VERSION=1.0.0&LAYER=ORTHOIMAGERY.ORTHOPHOTOS" +
+                    "&STYLE=normal&FORMAT=image/jpeg&TILEMATRIXSET=PM&TILEMATRIX=13&TILEROW=2862&TILECOL=4268"
+            val sentinelTile = "https://tiles.maps.eox.at/wmts/1.0.0/s2cloudless_3857/default/g/14/5738/8580.jpg"
+            val blankBytes = byteArrayOf(1, 2, 3)
+            val partialBytes = byteArrayOf(4, 5, 6)
+            val pngBytes = byteArrayOf(-119, 80, 78, 71)
+            val realBytes = byteArrayOf(7, 8, 9)
+            val engine =
+                MockEngine { request ->
+                    when (request.url.toString()) {
+                        ignBlank -> respond(blankBytes, HttpStatusCode.OK, headersOf(HttpHeaders.CacheControl, "max-age=60"))
+                        ignPartlyBlank -> respond(partialBytes, HttpStatusCode.OK, headersOf(HttpHeaders.CacheControl, "max-age=60"))
+                        else -> respond(realBytes, HttpStatusCode.OK)
+                    }
+                }
+            val provider =
+                OfflineMapResources(
+                    { HttpClient(engine) { expectSuccess = false } },
+                    downloading = { false },
+                    clock = clock,
+                    offlineMode = { false },
+                    aerialTileFilter = { _, bytes ->
+                        when {
+                            bytes.contentEquals(blankBytes) -> AerialTileFilter.Empty
+                            bytes.contentEquals(partialBytes) -> AerialTileFilter.TransparentPng(pngBytes)
+                            else -> AerialTileFilter.Keep
+                        }
+                    },
+                )
+            assertTrue(provider.accepts(ignBlank, MapResourceKind.Tile))
+            assertTrue(provider.accepts(ServerDefaults.SWISSTOPO_URL, MapResourceKind.Tile))
+            assertTrue(provider.accepts(ServerDefaults.BASEMAP_AT_URL, MapResourceKind.Tile))
+            assertTrue(provider.accepts(ServerDefaults.PDOK_NL_URL, MapResourceKind.Tile))
+            assertTrue(provider.accepts(ServerDefaults.PNOA_SPAIN_URL, MapResourceKind.Tile))
+            assertTrue(provider.accepts(ServerDefaults.USGS_URL, MapResourceKind.Tile))
+            assertFalse(provider.accepts("https://data.geopf.fr/wmts?LAYER=GEOGRAPHICALGRIDSYSTEMS", MapResourceKind.Tile))
+            assertFalse(provider.accepts(sentinelTile, MapResourceKind.Tile))
+
+            assertIs<MapResourceLoad.NoContent>(provider.load(offline = false, url = ignBlank, style = false))
+            val partialLoad = assertIs<MapResourceLoad.Bytes>(provider.load(offline = false, url = ignPartlyBlank, style = false))
+            assertContentEquals(pngBytes, partialLoad.bytes)
+        }
+
+    @Test
+    fun nonBlankAerialTileKeepsBytesAnd404FailsToSentinel2() =
+        runTest {
+            val pdokReal = "https://service.pdok.nl/hwh/luchtfotorgb/wmts/v1_0/Actueel_orthoHR/EPSG:3857/16/33660/21538.jpeg"
+            val ignMissing = "https://data.geopf.fr/wmts?TILEMATRIX=14&TILEROW=1&TILECOL=1"
+            val realBytes = byteArrayOf(10, 20, 30)
+            val engine =
+                MockEngine { request ->
+                    if (request.url.toString() == pdokReal) {
+                        respond(realBytes, HttpStatusCode.OK)
+                    } else {
+                        respond("Not found", HttpStatusCode.NotFound)
+                    }
+                }
+            val provider =
+                OfflineMapResources(
+                    { HttpClient(engine) { expectSuccess = false } },
+                    downloading = { false },
+                    clock = clock,
+                    offlineMode = { false },
+                    aerialTileFilter = { _, _ -> AerialTileFilter.Keep },
+                )
+            val ok = assertIs<MapResourceLoad.Bytes>(provider.load(offline = false, url = pdokReal, style = false))
+            assertContentEquals(realBytes, ok.bytes)
+            val notFound = assertIs<MapResourceLoad.Failed>(provider.load(offline = false, url = ignMissing, style = false))
+            assertEquals(MapResourceError.NotFound, notFound.reason)
+        }
 }

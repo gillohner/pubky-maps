@@ -9,9 +9,11 @@ import org.maplibre.compose.layers.RasterLayer
 import org.maplibre.compose.sources.RasterDemEncoding
 import org.maplibre.compose.sources.rememberRasterDemTileSource
 import org.maplibre.compose.sources.rememberRasterTileSource
+import org.maplibre.spatialk.geojson.BoundingBox
 import to.pubky.maps.config.MapDetail
 import to.pubky.maps.config.MapType
 import to.pubky.maps.config.ServerEntry
+import to.pubky.maps.config.satelliteLayersToDraw
 import to.pubky.maps.ui.MapColors
 import kotlin.time.Duration.Companion.milliseconds
 
@@ -20,9 +22,6 @@ private const val TILE_SIZE = 256
 
 /** AWS' Terrarium tiles end at zoom 15; MapLibre shades their hills larger beyond it. */
 private const val TERRAIN_MAX_ZOOM = 15
-
-/** Sentinel-2's 10 m pixels have nothing more to show past zoom 15. */
-private const val SATELLITE_MAX_ZOOM = 15
 
 /** Prefix of the raster and hillshade layers [MapTypeTiles] and [DetailTiles] add to the map. */
 internal const val TILE_LAYER_PREFIX = "layers-"
@@ -35,8 +34,9 @@ private val TILE_FADE = 300.milliseconds
 
 /**
  * The tiles of the map type [type] from [server]: Terrain draws under the base map's [labels]
- * layer, while Satellite draws under [satelliteAnchor] (the lowest kept overlay layer of the
- * hybrid style, above all hidden fills, buildings and land cover).
+ * layer, while Satellite draws the global base layer ([server]) plus any national aerial layers in
+ * [satelliteServers] under [satelliteAnchor] (the lowest kept overlay layer of the hybrid style,
+ * above all hidden fills, buildings and land cover).
  */
 @Composable
 internal fun MapTypeTiles(
@@ -44,16 +44,17 @@ internal fun MapTypeTiles(
     server: ServerEntry,
     labels: String?,
     satelliteAnchor: String? = null,
+    satelliteServers: List<ServerEntry> = listOf(server),
     reducedMotion: Boolean,
 ) {
     val anchor = if (type == MapType.Satellite) satelliteAnchor else labels
     UnderLabels(anchor) {
-        key(type, server.url) {
-            when (type) {
-                // The base map alone: nothing to add.
-                MapType.Default -> {}
+        when (type) {
+            // The base map alone: nothing to add.
+            MapType.Default -> {}
 
-                MapType.Terrain -> {
+            MapType.Terrain -> {
+                key(type, server.url) {
                     val dem =
                         rememberRasterDemTileSource(
                             tiles = listOf(server.url),
@@ -69,14 +70,25 @@ internal fun MapTypeTiles(
                         exaggeration = const(0.5f),
                     )
                 }
+            }
 
-                MapType.Satellite -> {
-                    val imagery = rememberRasterTileSource(listOf(server.url), TILE_SIZE) { maxZoom = SATELLITE_MAX_ZOOM }
-                    RasterLayer(
-                        id = "${TILE_LAYER_PREFIX}satellite",
-                        source = imagery,
-                        fadeDuration = const(if (reducedMotion) 0.milliseconds else TILE_FADE),
-                    )
+            MapType.Satellite -> {
+                for (layer in satelliteLayersToDraw(satelliteServers, server)) {
+                    key(layer.idSuffix, layer.url, layer.minZoom, layer.maxZoom, layer.boundingBox) {
+                        val imagery =
+                            rememberRasterTileSource(listOf(layer.url), TILE_SIZE) {
+                                minZoom = layer.minZoom
+                                maxZoom = layer.maxZoom
+                                layer.boundingBox?.let { box ->
+                                    boundingBox = BoundingBox(box.west, box.south, box.east, box.north)
+                                }
+                            }
+                        RasterLayer(
+                            id = "$TILE_LAYER_PREFIX${layer.idSuffix}",
+                            source = imagery,
+                            fadeDuration = const(if (reducedMotion) 0.milliseconds else TILE_FADE),
+                        )
+                    }
                 }
             }
         }
