@@ -3,6 +3,7 @@ package to.pubky.maps.search
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.currentTime
@@ -59,6 +60,17 @@ class SearchControllerTest {
         /** Tag facets Pinakes returns on the near / view answers. */
         var pinakesFacets: List<PinakesTagFacet> = emptyList()
         var pinakesViewFacets: List<PinakesTagFacet>? = null
+
+        var overpassResult: SourceAnswer<List<OfflinePlace>> = SourceAnswer.Unreachable
+        val overpassQueries = ArrayList<SearchCategory>()
+
+        override suspend fun overpassCategory(
+            category: SearchCategory,
+            area: SearchArea,
+        ): SourceAnswer<List<OfflinePlace>> {
+            overpassQueries += category
+            return overpassResult
+        }
 
         /** Dynamic Pinakes responder when a test exercises filter transitions. */
         var pinakesResponder: ((query: String, within: GeoBox?, filters: SearchFilters) -> PinakesAnswer)? = null
@@ -149,7 +161,16 @@ class SearchControllerTest {
         }
 
     private fun TestScope.controller(viewer: String? = null) =
-        SearchController(search, recents, this, viewer = { viewer }, health = health, offline = offline, hours = hours)
+        SearchController(
+            search,
+            recents,
+            this,
+            viewer = { viewer },
+            health = health,
+            offline = offline,
+            hours = hours,
+            io = UnconfinedTestDispatcher(testScheduler),
+        )
 
     private fun SearchController.type(text: String) {
         for (i in 1..text.length) onQueryChange(text.take(i), area)
@@ -3382,5 +3403,77 @@ class SearchControllerTest {
                 c.state.value.listed
                     .map { it.place.title },
             )
+        }
+
+    @Test
+    fun multilingualCategorySearchQueriesOverpassAndRanksLocalResultsBeforeFarNameMatches() =
+        runTest {
+            val berlin =
+                SearchArea(
+                    GeoPoint(52.5200, 13.4050),
+                    zoom = 15.0,
+                    halfDiagonalMeters = 1_200.0,
+                    view = GeoBox(13.385, 52.510, 13.425, 52.530),
+                )
+            search.photonEmpty = true
+            search.pinakesEmpty = true
+            search.overpassResult =
+                SourceAnswer.Answered(
+                    listOf(
+                        OfflinePlace(
+                            name = "Bären-Apotheke",
+                            osm = OsmId(OsmType.Node, 501),
+                            key = "amenity",
+                            value = "pharmacy",
+                            category = "Pharmacy",
+                            point = GeoPoint(52.5204, 13.4055),
+                        ),
+                    ),
+                    "overpass",
+                )
+            val c =
+                SearchController(
+                    search,
+                    recents,
+                    this,
+                    health = health,
+                    languagesFor = { a -> CountryLanguages.languagesFor(a.centre, "en") },
+                    io = UnconfinedTestDispatcher(testScheduler),
+                )
+            c.onQueryChange("apotheke", berlin)
+            c.submit(berlin)
+            advanceUntilIdle()
+
+            assertEquals(listOf(listOf(OsmTag("amenity", "pharmacy"))), search.overpassQueries.map { it.tags })
+            val state = c.state.value
+            assertEquals(
+                "amenity",
+                state.categoryOnMap
+                    ?.tags
+                    ?.first()
+                    ?.key,
+            )
+            assertEquals(
+                "pharmacy",
+                state.categoryOnMap
+                    ?.tags
+                    ?.first()
+                    ?.value,
+            )
+            assertEquals(listOf("Bären-Apotheke"), state.listed.map { it.place.title })
+
+            // Closing a single category result card returns to the list instead of leaving search.
+            c.select(state.listed.single())
+            c.closeCard()
+            assertEquals(SearchMode.Results, c.state.value.mode)
+
+            // Famous address does not trigger category Overpass query.
+            search.overpassQueries.clear()
+            c.startEditing()
+            c.onQueryChange("Torstrasse 100", berlin)
+            c.submit(berlin)
+            advanceUntilIdle()
+            assertEquals(emptyList(), search.overpassQueries)
+            assertNull(c.state.value.categoryOnMap)
         }
 }

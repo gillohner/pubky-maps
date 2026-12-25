@@ -36,6 +36,7 @@ import to.pubky.maps.search.SearchMode
 import to.pubky.maps.search.SearchResult
 import to.pubky.maps.search.SearchState
 import to.pubky.maps.search.badgeIcon
+import to.pubky.maps.search.categoryOf
 import to.pubky.maps.search.categoryOnMap
 import to.pubky.maps.search.osmIdFromUrl
 import to.pubky.maps.ui.MapColors
@@ -80,10 +81,14 @@ internal fun categoryFilterOf(
                 return null
             }
         }
-    val named = expr("has", "name")
-    if (without.isEmpty()) return expr("all", named, ofCategory)
+    val base = if (category.allowsUnnamed) ofCategory else expr("all", expr("has", "name"), ofCategory)
+    if (without.isEmpty()) return base
     val pinned = expr("match", expr("id"), JsonArray(without.distinct().map(::JsonPrimitive)), true, false)
-    return expr("all", named, ofCategory, expr("!", pinned))
+    return if (category.allowsUnnamed) {
+        expr("all", ofCategory, expr("!", pinned))
+    } else {
+        expr("all", expr("has", "name"), ofCategory, expr("!", pinned))
+    }
 }
 
 /** The tile ids of the places search pins already ([results], and [selected] when not one of them). */
@@ -131,9 +136,25 @@ internal fun categoryPinResult(
     properties: Map<String, String>,
     lat: Double,
     lon: Double,
+    category: SearchCategory? = null,
 ): SearchResult? {
-    val place = tappedPlace(id, properties, mapPoint(lat, lon)) ?: return null
-    return SearchResult(place = place, kind = kindOfTileFeature(properties), inView = true)
+    val named = (properties["name"] ?: properties["name_int"])?.isNotBlank() == true
+    val props =
+        if (named || category?.allowsUnnamed != true) {
+            properties
+        } else {
+            val tag = category.tags.firstOrNull()
+            val fallback =
+                properties["subclass"]?.let { categoryOf(tag?.key ?: "amenity", it, photonType = null) }
+                    ?: tag?.let { t ->
+                        val valProp = properties[t.key] ?: t.value
+                        categoryOf(t.key, valProp, photonType = null)
+                    }
+                    ?: return null
+            properties + ("name" to fallback)
+        }
+    val place = tappedPlace(id, props, mapPoint(lat, lon)) ?: return null
+    return SearchResult(place = place, kind = kindOfTileFeature(props), inView = true)
 }
 
 /**
@@ -178,7 +199,7 @@ internal fun CategoryPins(
                     // out of the collision index every symbol is checked against.
                     iconAllowOverlap = const(false),
                     iconIgnorePlacement = const(false),
-                    onClick = { clicked -> clickedCategoryPin(clicked.firstOrNull(), onSelect) },
+                    onClick = { clicked -> clickedCategoryPin(clicked.firstOrNull(), category, onSelect) },
                 )
             }
         }
@@ -188,11 +209,12 @@ internal fun CategoryPins(
 /** Picks the point of interest a tap on a category mark hit. */
 private fun clickedCategoryPin(
     clicked: Feature<*, JsonObject?>?,
+    category: SearchCategory,
     onSelect: (SearchResult) -> Unit,
 ): ClickResult {
     val at = (clicked?.geometry as? Point)?.coordinates ?: return ClickResult.Pass
     val result =
-        categoryPinResult(tileIdOf(clicked.id), clicked.properties.strings(), at.latitude, at.longitude)
+        categoryPinResult(tileIdOf(clicked.id), clicked.properties.strings(), at.latitude, at.longitude, category)
             ?: return ClickResult.Pass
     onSelect(result)
     return ClickResult.Consume
@@ -215,10 +237,11 @@ internal fun ListCategoryMarks(
         state
             .takeIf { it.categoryOnMap != null && it.mode == SearchMode.Results && it.resultsAreCurrent }
             ?.markedArea
-            ?.let { Triple(state.resultsQuery, state.results, it) }
+            ?.let { Triple(state.resultsQuery, state.results, Pair(it, state.categoryOnMap)) }
     LaunchedEffect(controller, mapState, reading) {
         val query = reading?.first ?: return@LaunchedEffect
-        categoryMarkReads(mapState.events.filter { it == MapEvent.Idle }.map { }) { mapState.categoryMarks() }
+        val category = reading.third.second
+        categoryMarkReads(mapState.events.filter { it == MapEvent.Idle }.map { }) { mapState.categoryMarks(category) }
             .collect { controller.mapMarked(query, it) }
     }
 }
@@ -237,7 +260,7 @@ internal fun categoryMarkReads(
  * The places the marks of a category search drawn in view stand for ([categoryPinResult]); null while
  * the map draws none of its layers (not yet, or its style changing), so a read then changes no list.
  */
-private suspend fun MapState.categoryMarks(): List<SearchResult>? {
+private suspend fun MapState.categoryMarks(category: SearchCategory?): List<SearchResult>? {
     val size = viewport?.size ?: return null
     return try {
         val layers =
@@ -248,7 +271,7 @@ private suspend fun MapState.categoryMarks(): List<SearchResult>? {
         if (layers.isEmpty()) return null
         queryRenderedFeatures(DpRect(DpOffset.Zero, size), layers).mapNotNull { feature ->
             val at = (feature.geometry as? Point)?.coordinates ?: return@mapNotNull null
-            categoryPinResult(tileIdOf(feature.id), feature.properties.strings(), at.latitude, at.longitude)
+            categoryPinResult(tileIdOf(feature.id), feature.properties.strings(), at.latitude, at.longitude, category)
         }
     } catch (e: CancellationException) {
         throw e

@@ -109,9 +109,11 @@ class SearchCategoriesTest {
         assertNull(searchCategoryOf("kunsthaus"))
         assertNull(searchCategoryOf("caf"))
         assertNull(searchCategoryOf(""))
-        // Mostly unnamed on the map: their points open no place page.
-        assertNull(searchCategoryOf("toilets"))
-        assertNull(searchCategoryOf("parking"))
+        // Unnamed-friendly category queries now resolve so ATMs and toilets work like other categories.
+        assertEquals(listOf("amenity=toilets"), tagsOf("toilets"))
+        assertEquals(true, searchCategoryOf("toilets")?.allowsUnnamed)
+        assertEquals(listOf("amenity=parking"), tagsOf("parking"))
+        assertEquals(true, searchCategoryOf("parking")?.allowsUnnamed)
     }
 
     @Test

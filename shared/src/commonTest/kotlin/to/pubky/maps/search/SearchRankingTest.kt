@@ -5,6 +5,7 @@ import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.links.OsmId
 import to.pubky.maps.links.OsmType
 import to.pubky.maps.offline.OfflinePlace
+import to.pubky.maps.place.GeoBox
 import to.pubky.maps.place.PlaceSource
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -255,6 +256,110 @@ class SearchRankingTest {
         assertEquals("10 km", formatDistance(9_960.0))
         assertEquals("156 km", formatDistance(155_800.0))
         assertEquals(155.8, distanceMeters(Fixtures.zurich.centre, GeoPoint(46.0038007, 8.9512275)) / 1000, 0.1)
+    }
+
+    @Test
+    fun categorySearchRanksNearbyPlacesFirstAndHidesFarNameMatchesUntilEverywhere() {
+        val berlin =
+            SearchArea(
+                GeoPoint(52.5200, 13.4050),
+                zoom = 15.0,
+                halfDiagonalMeters = 1_200.0,
+                view = GeoBox(13.385, 52.510, 13.425, 52.530),
+            )
+        val apotheke = searchCategoryOf("apotheke", listOf("de", "en"))!!
+        // Photon only returns a literal "Pharmacy" in Toronto (6,465 km) and a nearby shop named Apotheke.
+        val torontoPharmacy =
+            photonPlace(999, "Pharmacy", 43.6532, -79.3832, rank = 0, key = "shop", value = "gift")
+        val nearNameOnly =
+            photonPlace(998, "Apotheke Museum", 52.5210, 13.4060, rank = 1, key = "tourism", value = "museum")
+        // Overpass returns local German-named pharmacies with opening hours (none containing "apotheke" in name).
+        val overpass =
+            listOf(
+                OfflinePlace(
+                    name = "Bären-Apotheke",
+                    osm = OsmId(OsmType.Node, 1),
+                    key = "amenity",
+                    value = "pharmacy",
+                    category = "Pharmacy",
+                    point = GeoPoint(52.5202, 13.4052),
+                    address = "Torstraße 10, Berlin",
+                    openingHours = "Mo-Fr 08:00-19:00",
+                ),
+                OfflinePlace(
+                    name = "Grüne Gesundbrunnen",
+                    osm = OsmId(OsmType.Node, 2),
+                    key = "amenity",
+                    value = "pharmacy",
+                    category = "Pharmacy",
+                    point = GeoPoint(52.5208, 13.4058),
+                ),
+            )
+        val local =
+            SearchRanking.rankWithMeta(
+                query = "apotheke",
+                area = berlin,
+                photon = listOf(torontoPharmacy, nearNameOnly),
+                pinakes = emptyList(),
+                scope = SearchScope.AreaFirst,
+                category = apotheke,
+                overpass = overpass,
+            )
+        assertTrue(local.farLeftOut)
+        assertEquals(listOf("Bären-Apotheke", "Grüne Gesundbrunnen", "Apotheke Museum"), local.results.map { it.place.title })
+        assertEquals("Mo-Fr 08:00-19:00", local.results.first().openingHours)
+
+        val everywhere =
+            SearchRanking.rankWithMeta(
+                query = "apotheke",
+                area = berlin,
+                photon = listOf(torontoPharmacy, nearNameOnly),
+                pinakes = emptyList(),
+                scope = SearchScope.Everywhere,
+                category = apotheke,
+                overpass = overpass,
+            )
+        assertTrue(everywhere.results.any { it.place.title == "Pharmacy" })
+    }
+
+    @Test
+    fun unnamedCategoryResultsAndFamousAddressesRankCorrectly() {
+        val tokyo =
+            SearchArea(
+                GeoPoint(35.6762, 139.6503),
+                zoom = 14.0,
+                halfDiagonalMeters = 6_000.0,
+                view = GeoBox(139.635, 35.650, 139.760, 35.690),
+            )
+        val atm = searchCategoryOf("ATM")!!
+        val rows =
+            SearchRanking.rank(
+                query = "ATM",
+                area = tokyo,
+                photon = listOf(photonPlace(50, "Atrium Mall", 35.6763, 139.6504, rank = 0, key = "shop", value = "mall")),
+                pinakes = emptyList(),
+                category = atm,
+                overpass =
+                    listOf(
+                        OfflinePlace("Seven Bank", OsmId(OsmType.Node, 10), "amenity", "atm", "ATM", GeoPoint(35.6764, 139.6505)),
+                        OfflinePlace("ATM", OsmId(OsmType.Node, 11), "amenity", "atm", "ATM", GeoPoint(35.6768, 139.6508)),
+                    ),
+            )
+        assertEquals(listOf("Seven Bank", "ATM", "Atrium Mall"), rows.map { it.place.title })
+
+        val tokyoTower =
+            SearchRanking.rank(
+                query = "Tokyo Tower",
+                area = tokyo,
+                photon =
+                    listOf(
+                        photonPlace(60, "Tokyo Tower", 35.6586, 139.7454, rank = 0, key = "tourism", value = "attraction"),
+                        photonPlace(61, "Tower Cafe", 35.6762, 139.6503, rank = 1, key = "amenity", value = "cafe"),
+                    ),
+                pinakes = emptyList(),
+                category = searchCategoryOf("Tokyo Tower", listOf("en", "ja")),
+            )
+        assertEquals("Tokyo Tower", tokyoTower.first().place.title)
     }
 
     /**

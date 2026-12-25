@@ -19,6 +19,7 @@ import to.pubky.maps.links.OsmType
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
+import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.seconds
@@ -457,5 +458,45 @@ class HttpPlaceSearchTest {
                 catAnswer.value.tagFacets,
             )
             assertTrue(requests.all { Url(it).parameters["tags"] == "patio" && Url(it).parameters["facet"] == "tags" })
+        }
+
+    @Test
+    fun pinakesUsesLocalizedCategoryTagsAndOverpassCategoryQueriesServers() =
+        runTest {
+            val engine =
+                MockEngine { request ->
+                    requests += request.url.toString()
+                    if (request.url.host == "overpass.test") {
+                        respond(
+                            content =
+                                "node\t91\t52.5205\t13.4060\tBären-Apotheke\t\t\t\t\t\t\t\tpharmacy\n" +
+                                    "probe\t\t\t\t25\t\t\t\t\t\t\t\t\n" +
+                                    "end\t\t\t\t\t\t\t\t\t\t\t\t",
+                            status = HttpStatusCode.OK,
+                            headers = headersOf(HttpHeaders.ContentType, "text/csv; charset=utf-8"),
+                        )
+                    } else {
+                        respond("""{"items":[]}""", HttpStatusCode.OK, json)
+                    }
+                }
+            val client = HttpClient(engine)
+            val s =
+                HttpPlaceSearch(
+                    client = client,
+                    photonServers = { listOf("https://photon.test") },
+                    pinakesServers = { listOf("https://pinakes.test") },
+                    language = { "en" },
+                    clock = TestClock(),
+                    overpassServers = { listOf("https://overpass.test/api/interpreter") },
+                    languagesFor = { area -> CountryLanguages.languagesFor(area.centre, "en") },
+                    io = kotlinx.coroutines.Dispatchers.Unconfined,
+                )
+            val berlin = SearchArea(GeoPoint(52.52, 13.405), zoom = 14.0, halfDiagonalMeters = 1_500.0)
+            s.pinakes("apotheke", berlin, viewer = null)
+            assertEquals("amenity/pharmacy", Url(requests.last()).parameters["category"])
+
+            val pharmacy = assertNotNull(searchCategoryOf("apotheke", listOf("de", "en")))
+            val over = assertIs<SourceAnswer.Answered<List<to.pubky.maps.offline.OfflinePlace>>>(s.overpassCategory(pharmacy, berlin))
+            assertEquals(listOf("Bären-Apotheke"), over.value.map { it.name })
         }
 }

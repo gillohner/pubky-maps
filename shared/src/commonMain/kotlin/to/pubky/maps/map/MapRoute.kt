@@ -241,14 +241,19 @@ private val SCALE_BAR_SHOWN = 1.5.seconds
 /** What a tap on the offline icon says. */
 internal const val NO_CONNECTION_TEXT = "No connection. The map shows what this phone has kept."
 
-/** The sources of [state]'s results, for Map data: the offline maps' map credits when they answered, else search's. */
+/** The sources of [state]'s results, for Map data: Photon/Pinakes when online, offline map credits when Photon is unreachable, plus Overture when listed. */
 private fun searchCredits(
     servers: ServerLists,
     state: SearchState,
 ): List<AttributionLink> {
-    if (state.offlineMaps != SourceState.Answered) return servers.searchAttribution()
     val hasOverture = state.listed.any { it.place.source == PlaceSource.Overture }
-    return if (hasOverture) (servers.mapAttribution() + ServerDefaults.overtureAttribution).distinct() else servers.mapAttribution()
+    val hasOfflineOnly = state.offlineMaps == SourceState.Answered && state.photon != SourceState.Answered
+    if (!hasOfflineOnly && !hasOverture) return servers.searchAttribution()
+    return buildList {
+        if (state.photon == SourceState.Answered) addAll(servers.searchAttribution())
+        if (hasOfflineOnly) addAll(servers.mapAttribution())
+        if (hasOverture) addAll(ServerDefaults.overtureAttribution)
+    }.distinct()
 }
 
 /** The map layer id of the user's own blue location dot. */

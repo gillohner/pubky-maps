@@ -180,20 +180,31 @@ is under it, and TalkBack skips it there.
 
 ### A kind of place
 
-A search for a kind of place ("cafe", "restaurants", "bakery", "hotels") also marks every named
-place of that kind the map's tiles hold in view, beyond the list's pins.
+A search for a kind of place ("cafe", "restaurants", "apotheke", "farmacia", "薬局", "ATM", "toilet")
+matches words and phrases naming a kind in the phone's language, English, or the official
+language(s) of the country in view (using OpenStreetMap iD preset translations and bundled country
+language boundaries), beside English extra words such as "ATM" and "toilet". It queries Overpass
+and downloaded offline areas/regions by OpenStreetMap tag in addition to Pinakes (`category=<key>/<value>`),
+Photon, and the base map's tiles, and marks every place of that kind in view beyond the list's pins.
 
+- Places of that kind in view come first, then the nearest nearby places (`85%` distance + `15%`
+  Pubky collections); name-only matches follow, while far matches (beyond the local radius) appear
+  only under **Everywhere**.
+- Kinds that are often unnamed on OpenStreetMap (`atm`, `toilets`, `drinking_water`, `bench`,
+  `post_box`, `recycling`, `parking`, `bicycle_parking`, `charging_station`, `shelter`) include
+  unnamed nodes/ways, naming them from their `brand`, `operator`, or category label.
 - The marks are smaller red badges with the kind's icon. They need no request, so they also show
   offline in a [downloaded area](offline.md).
 - Where they crowd, the better-known places stay and the others show on zooming in.
 - Bookmarked places and highlighted Pubky places keep their own marks, and are in the list only
-  when Photon or Pinakes lists them.
+  when Pinakes, Overpass, Photon, or offline search lists them.
 - Tapping a badge opens that place as a result; closing its card goes back to the list and its
   badges.
 - The list has only the places in the area searched, as if **This area** were picked, once it has
-  one there: a result in view or a badge. The chips show only when that leaves places elsewhere
-  out. With nothing in the area, the list has the places elsewhere and the map goes to them; they
-  stay listed when a slower answer or a badge then finds one in the area.
+  one there: a result in view or a badge. The chips show when that leaves places elsewhere out, or
+  when far matches were omitted for **Everywhere**. With nothing in the area, the list has the
+  nearby places elsewhere and the map goes to them; they stay listed when a slower answer or a
+  badge then finds one in the area.
 - Unpicking **This area** lists those elsewhere too until the text is searched again (also with
   **Search this area**). **Everywhere**, or **This area** tapped, holds as any pick does.
 - The badges in the area searched are also in the list, after the results there (before
@@ -201,8 +212,8 @@ place of that kind the map's tiles hold in view, beyond the list's pins.
   They have no address, as the tiles give none. **Everywhere** lists only the results.
 - The list gains the badges the map draws as it fits the results, until it lists 30, and keeps
   them when you move the map or pick a place; **Search this area** lists the new view's.
-- The text is a kind of place only when it is the whole text: "cafe odeon" searches for one
-  place. Kinds that are mostly unnamed (toilets, parking, ATMs) are left out.
+- The text is a kind of place only when it is the whole text: "cafe odeon", "Tokyo Tower",
+  "10 Downing Street", and "Torstrasse 100" search for one place or address.
 - A search for a kind of place does not open a lone result at once, unlike a search for a name.
 - With nothing to list, not even a badge, the list's line says the map marks any in view.
 
@@ -491,7 +502,9 @@ Paths are under `shared/src/commonMain/kotlin/to/pubky/maps/`.
 - `search/KeptHours.kt`: opening hours from offline areas.
 - `search/SearchViews.kt`: the bar, the list (grid, rows, grey rows, the line on what is missing).
 - `map/MapScreen.kt`: the search page and panel; `map/ResultsSheet.kt`: the results' sheet.
-- `search/SearchCategories.kt`, `map/CategoryPins.kt`: kinds of place, the grid's eight, their badges.
+- `search/SearchCategories.kt`, `search/CategoryPresets.kt`, `search/CountryLanguages.kt`,
+  `search/OverpassCategory.kt`, `map/CategoryPins.kt`: kinds of place, multilingual presets, Overpass
+  category search, the grid's eight, and their badges.
 - `search/SearchEvents.kt`: a search for events, its Pinakes ask and the row's time.
 - `search/SearchTags.kt`: `#tag` query parsing and Pinakes `tags=` / `type=` filters.
 - `search/PlaceKind.kt`, `search/KindIcons.kt`: a place's kind and its icon, pin and badge.

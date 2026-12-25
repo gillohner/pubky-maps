@@ -1,0 +1,3 @@
+-- Version 5: index place by OpenStreetMap tag for category searches across offline areas.
+
+CREATE INDEX IF NOT EXISTS place_tag ON place(tag_key, tag_value);

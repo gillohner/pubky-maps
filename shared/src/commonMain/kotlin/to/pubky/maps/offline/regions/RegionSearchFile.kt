@@ -9,6 +9,7 @@ import to.pubky.maps.links.OsmType
 import to.pubky.maps.offline.Localities
 import to.pubky.maps.offline.OfflinePlace
 import to.pubky.maps.offline.PlaceWords
+import to.pubky.maps.offline.WordSearch
 import to.pubky.maps.offline.until
 import to.pubky.maps.place.BitcoinPlace
 import to.pubky.maps.place.GeoBox
@@ -20,6 +21,8 @@ import to.pubky.maps.place.isWheelchairPlaceKind
 import to.pubky.maps.place.osmBitcoinPlace
 import to.pubky.maps.place.veganFromFacts
 import to.pubky.maps.place.wheelchairFromFacts
+import to.pubky.maps.search.OsmTag
+import to.pubky.maps.search.SearchArea
 import to.pubky.maps.search.SearchJson
 import to.pubky.maps.search.categoryOf
 import to.pubky.maps.search.distanceMeters
@@ -212,6 +215,59 @@ internal class RegionSearchFile private constructor(
             val named = db.query("SELECT places FROM term WHERE word = ?", listOf(word)) { it.long(0) }.firstOrNull() ?: 0
             named + kindsFor(word, whole = true).sumOf { kinds.getValue(it).places }
         }
+
+    /**
+     * Places matching any OSM tag in [tags] (in view first, then nearest [SearchArea.centre]), used
+     * by multilingual category search regardless of the language the user typed.
+     */
+    fun placesByTags(
+        tags: List<OsmTag>,
+        area: SearchArea,
+    ): List<OfflinePlace> {
+        if (tags.isEmpty()) return emptyList()
+        val wanted = tags.map { it.key to it.value }.toSet()
+        val ofKinds = kinds.filterValues { (it.key to it.value) in wanted }.keys.sorted()
+        if (ofKinds.isEmpty()) return emptyList()
+        val limit = WordSearch.RESULTS.toLong()
+        val at = area.centre
+        val near = Near(at)
+        val count = ofKinds.sumOf { kinds.getValue(it).places }
+        val view = area.viewToAsk
+        val inView =
+            if (view != null) {
+                if (count > THROUGH_WORDS && countIn(view) < count) {
+                    inBox(view, terms = null, ofKinds = ofKinds, at = at, limit = limit, labels = true)
+                } else {
+                    places(ofKinds(ofKinds, view, near, limit, labelsFirst = false))
+                }
+            } else {
+                emptyList()
+            }
+        val nearest =
+            if (count <= THROUGH_WORDS) {
+                places(ofKinds(ofKinds, view = null, near = near, limit = limit, labelsFirst = false))
+            } else {
+                var found: List<OfflinePlace> = emptyList()
+                for (half in listOf(0.05, 0.2, 1.0)) {
+                    val box =
+                        GeoBox(
+                            west = (at.lon - half).coerceAtLeast(-180.0),
+                            south = (at.lat - half).coerceAtLeast(-90.0),
+                            east = (at.lon + half).coerceAtMost(180.0),
+                            north = (at.lat + half).coerceAtMost(90.0),
+                        )
+                    if (countIn(box) >= count) break
+                    found = inBox(box, terms = null, ofKinds = ofKinds, at = at, limit = limit, labels = true)
+                    if (found.size >= WordSearch.RESULTS) break
+                }
+                if (found.size >= WordSearch.RESULTS) {
+                    found
+                } else {
+                    places(ofKinds(ofKinds, view = null, near = near, limit = limit, labelsFirst = false))
+                }
+            }
+        return (inView + nearest).distinctBy { it.osm ?: it }
+    }
 
     override fun from(
         word: String,

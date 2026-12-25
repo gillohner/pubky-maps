@@ -10,7 +10,9 @@ import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.isSuccess
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.IO
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
@@ -18,6 +20,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import to.pubky.maps.net.OfflineModeGate
+import to.pubky.maps.offline.OfflinePlace
 import to.pubky.maps.place.GeoBox
 import kotlin.time.Clock
 import kotlin.time.Duration
@@ -54,6 +57,12 @@ interface PlaceSearch {
         within: GeoBox? = null,
         filters: SearchFilters = SearchFilters(),
     ): SourceAnswer<PinakesAnswer>
+
+    /** Queries Overpass for a typed or grid-selected category around [area]. */
+    suspend fun overpassCategory(
+        category: SearchCategory,
+        area: SearchArea,
+    ): SourceAnswer<List<OfflinePlace>> = SourceAnswer.Unreachable
 }
 
 /** A server answered, but not with a usable answer. */
@@ -77,9 +86,19 @@ class HttpPlaceSearch(
     /** The device language (ISO 639-1), for Photon's result language. */
     private val language: () -> String,
     private val clock: Clock = Clock.System,
+    private val overpassServers: () -> List<String> = { emptyList() },
+    private val overpassFallback: ServerFallback = ServerFallback(clock),
+    private val languagesFor: (SearchArea) -> List<String> = { area -> CountryLanguages.languagesFor(area.centre, language()) },
+    private val io: CoroutineDispatcher = Dispatchers.IO,
 ) : PlaceSearch {
     private val photonFallback = ServerFallback(clock)
     private val pinakesFallback = ServerFallback(clock)
+    private val overpassCategorySearch = OverpassCategorySearch(client, overpassFallback, overpassServers, clock)
+
+    override suspend fun overpassCategory(
+        category: SearchCategory,
+        area: SearchArea,
+    ): SourceAnswer<List<OfflinePlace>> = overpassCategorySearch.search(category, area)
 
     override suspend fun photon(
         query: String,
@@ -112,7 +131,9 @@ class HttpPlaceSearch(
                 }
             }
         }
-        val category = text?.let(::searchCategoryOf)
+        CategoryPresets.ensureLoaded(io)
+        CountryLanguages.ensureLoaded(io)
+        val category = text?.let { searchCategoryOf(it, languagesFor(area)) }
         val hasTags = allTags.isNotEmpty()
         val type = if (filters.type == SearchTypeFilter.Places || !hasTags) "Place" else "Place,Event"
         val limit = if (hasTags) TAG_SEARCH_PER_ASK else RESULTS_PER_SOURCE

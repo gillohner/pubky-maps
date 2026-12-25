@@ -28,6 +28,7 @@ import to.pubky.maps.place.TimedVegan
 import to.pubky.maps.place.TimedVeganPlaces
 import to.pubky.maps.place.TimedWheelchair
 import to.pubky.maps.place.TimedWheelchairPlaces
+import to.pubky.maps.search.OsmTag
 import to.pubky.maps.search.SearchArea
 import to.pubky.maps.search.distanceMeters
 import to.pubky.maps.search.normalizeForMatch
@@ -178,6 +179,35 @@ class RegionSearch(
                         .flatten()
                 }
             ordered(found, typed, area).also { searched?.invoke(started.elapsedNow().inWholeMilliseconds, it.size) }
+        }
+
+    /** Places matching any OSM tag in [tags] across the downloaded regions, nearest first. */
+    override suspend fun searchCategory(
+        tags: List<OsmTag>,
+        area: SearchArea,
+    ): List<OfflinePlace>? =
+        withContext(io) {
+            val files = files()
+            if (files.isEmpty()) return@withContext null
+            if (tags.isEmpty()) return@withContext emptyList()
+            val found =
+                coroutineScope {
+                    files
+                        .map { open ->
+                            async {
+                                val file = open.file ?: return@async emptyList()
+                                try {
+                                    file.placesByTags(tags, area)
+                                } catch (e: CancellationException) {
+                                    throw e
+                                } catch (e: Exception) {
+                                    emptyList()
+                                }
+                            }
+                        }.awaitAll()
+                        .flatten()
+                }
+            ordered(found, typed = "", area = area)
         }
 
     /** The details of [osm] from the region with the newest data that has any. */
@@ -334,6 +364,24 @@ class OfflineSources(
             }
         if (fromOverture.isNullOrEmpty()) return osmPlaces
         return osmPlaces + fromOverture
+    }
+
+    override suspend fun searchCategory(
+        tags: List<OsmTag>,
+        area: SearchArea,
+    ): List<OfflinePlace>? {
+        val fromRegions = regions.searchCategory(tags, area)
+        val fromAreas =
+            try {
+                areas.searchCategory(tags, area)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                if (fromRegions == null) throw e
+                null
+            }
+        if (fromRegions == null && fromAreas == null) return null
+        return ordered((fromRegions.orEmpty() + fromAreas.orEmpty()), typed = "", area = area)
     }
 
     override fun detailsOf(osm: OsmId): KeptDetails? {

@@ -46,12 +46,20 @@ fun androidSearchServices(
 
     fun servers(service: Service): List<String> = (settings.value ?: AppSettings()).servers[service].map { it.url }
     val client = searchHttpClient(appVersion)
+    registerSearchAssets { path -> context.assets.open(path) }
     // At start and when the list changes, off the main thread; nothing waits for it.
+    scope.launch {
+        CategoryPresets.ensureLoaded()
+        CountryLanguages.ensureLoaded()
+    }
     scope.launch {
         // The list search uses: the built-in one while the settings file cannot be read.
         pinakesShapes.follow(settings.map { (it ?: AppSettings()).servers[Service.Pinakes].map { entry -> entry.url } }) { server ->
             readPinakesInfo(client, server)
         }
+    }
+    val phoneLanguages: (SearchArea) -> List<String> = { area ->
+        CountryLanguages.languagesFor(area.centre, Locale.getDefault().toLanguageTag())
     }
     val search =
         HttpPlaceSearch(
@@ -59,12 +67,23 @@ fun androidSearchServices(
             photonServers = { servers(Service.Photon) },
             pinakesServers = { pinakesShapes.readable(servers(Service.Pinakes)) },
             language = { Locale.getDefault().language },
+            overpassServers = { servers(Service.Overpass) },
+            languagesFor = phoneLanguages,
         )
     // The controller's state lives on the main thread; requests run on Ktor's own IO threads.
     val controllerScope = CoroutineScope(scope.coroutineContext + Dispatchers.Main.immediate)
 
     fun controller(health: ServiceHealth?) =
-        SearchController(search, recents, controllerScope, viewer = viewer, health = health, offline = offline, hours = hours)
+        SearchController(
+            search,
+            recents,
+            controllerScope,
+            viewer = viewer,
+            health = health,
+            offline = offline,
+            hours = hours,
+            languagesFor = phoneLanguages,
+        )
     // The start search's page covers the map and says itself when search is offline; closing it would
     // also mark search recovered in [health] while the map's own search still fails.
     return SearchServices(

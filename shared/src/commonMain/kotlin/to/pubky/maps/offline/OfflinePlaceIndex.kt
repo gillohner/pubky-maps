@@ -11,6 +11,7 @@ import to.pubky.maps.links.OsmType
 import to.pubky.maps.offline.db.OfflinePlacesDatabase
 import to.pubky.maps.place.GeoBox
 import to.pubky.maps.place.OfflineLocality
+import to.pubky.maps.search.OsmTag
 import to.pubky.maps.search.SearchArea
 import to.pubky.maps.search.distanceMeters
 import to.pubky.maps.search.normalizeForMatch
@@ -29,6 +30,15 @@ fun interface OfflinePlaceSearch {
         query: String,
         area: SearchArea,
     ): List<OfflinePlace>?
+
+    /**
+     * Places matching any OSM tag in [tags], nearest [SearchArea.centre] first (in view first when
+     * known); null when no offline area or region can be searched for tags.
+     */
+    suspend fun searchCategory(
+        tags: List<OsmTag>,
+        area: SearchArea,
+    ): List<OfflinePlace>? = null
 }
 
 /**
@@ -138,6 +148,41 @@ class SqlOfflinePlaceIndex internal constructor(
         withContext(io) {
             if (queries.areas().executeAsList().isEmpty()) return@withContext null
             words.search(query, area)
+        }
+
+    override suspend fun searchCategory(
+        tags: List<OsmTag>,
+        area: SearchArea,
+    ): List<OfflinePlace>? =
+        withContext(io) {
+            if (queries.areas().executeAsList().isEmpty()) return@withContext null
+            if (tags.isEmpty()) return@withContext emptyList()
+            val limit = WordSearch.RESULTS.toLong()
+            val view = area.viewToAsk
+            val found = ArrayList<OfflinePlace>()
+            for (tag in tags) {
+                if (view != null) {
+                    found +=
+                        queries
+                            .placesByTagIn(
+                                tag.key,
+                                tag.value,
+                                view.south,
+                                view.north,
+                                view.west,
+                                view.east,
+                                area.centre.lat,
+                                area.centre.lon,
+                                limit,
+                                placeOfRow,
+                            ).executeAsList()
+                }
+                found += queries.placesByTag(tag.key, tag.value, area.centre.lat, area.centre.lon, limit, placeOfRow).executeAsList()
+            }
+            val unique = found.distinctBy { it.osm ?: it }.sortedBy { distanceMeters(it.point, area.centre) }
+            if (view == null) return@withContext unique.take(WordSearch.RESULTS)
+            val (inside, outside) = unique.partition { view.contains(it.point) }
+            inside.take(WordSearch.RESULTS) + outside.take(WordSearch.RESULTS)
         }
 
     /** [WordSearch.named] in the areas' places, for the tests of how a common word is read. */

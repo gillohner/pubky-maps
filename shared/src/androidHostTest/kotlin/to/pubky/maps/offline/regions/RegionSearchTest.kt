@@ -25,6 +25,7 @@ import to.pubky.maps.place.VeganPlace
 import to.pubky.maps.place.Wheelchair
 import to.pubky.maps.place.WheelchairPlace
 import to.pubky.maps.place.osmBitcoinPlace
+import to.pubky.maps.search.OsmTag
 import to.pubky.maps.search.SearchArea
 import java.io.File
 import java.io.IOException
@@ -370,7 +371,18 @@ class RegionSearchTest {
     private val sources =
         OfflineSources(
             regions = regions,
-            areas = OfflinePlaceSearch { _, _ -> areaPlaces },
+            areas =
+                object : OfflinePlaceSearch {
+                    override suspend fun search(
+                        query: String,
+                        area: SearchArea,
+                    ) = areaPlaces
+
+                    override suspend fun searchCategory(
+                        tags: List<OsmTag>,
+                        area: SearchArea,
+                    ) = areaPlaces?.filter { p -> tags.any { it.key == p.key && it.value == p.value } }
+                },
             areaDetails = KeptPlaceDetails { areaDetails },
             areaLocalities = OfflineLocality { _, _, _ -> areaLocality },
             areaWheelchair =
@@ -562,5 +574,21 @@ class RegionSearchTest {
         val merged = sources.veganIn(box).associateBy { it.osm }
         assertNull(merged[node(999)], "newer fetch without diet:vegan suppresses older one")
         assertEquals(Vegan.Yes, merged[node(1000)]?.vegan)
+    }
+
+    @Test
+    fun searchCategoryMergesRegionsAndCustomAreas() {
+        phone.value = RegionsState(loaded = true, installed = listOf(region("seldwyla")))
+        areaPlaces =
+            listOf(
+                OfflinePlace("Café Zürcher Stübli", node(10), "amenity", "cafe", "Café", GeoPoint(47.0012, 8.0012), "Seldwyla"),
+                OfflinePlace("Area Only Cafe", node(705), "amenity", "cafe", "Café", GeoPoint(47.0008, 8.0008)),
+            )
+        val found = runBlocking { sources.searchCategory(listOf(OsmTag("amenity", "cafe")), seldwyla) }.orEmpty()
+        assertEquals(listOf(node(705), node(10), node(19)), found.map { it.osm })
+        assertEquals(
+            "Bahnhofstrasse 12, 8999 Seldwyla",
+            found.first { it.osm == node(10) }.address,
+        )
     }
 }
