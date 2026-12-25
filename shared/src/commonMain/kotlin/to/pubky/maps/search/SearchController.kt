@@ -147,7 +147,7 @@ data class SearchState(
      */
     val listedScope: SearchScope
         get() =
-            if (!filters.pinakesOnly && scope == SearchScope.AreaFirst && !fittedElsewhere &&
+            if (resultsViewKnown && !filters.pinakesOnly && scope == SearchScope.AreaFirst && !fittedElsewhere &&
                 listsAreaByDefault(
                     resultsQuery,
                     resultsViewKnown,

@@ -188,11 +188,14 @@ and downloaded offline areas/regions by OpenStreetMap tag in addition to Pinakes
 Photon, and the base map's tiles, and marks every place of that kind in view beyond the list's pins.
 
 - Places of that kind in view come first, then the nearest nearby places (`85%` distance + `15%`
-  Pubky collections); name-only matches follow, while far matches (beyond the local radius) appear
-  only under **Everywhere**.
+  Pubky collections); Overpass queries from the map's centre outward (300 m, 1 km, then the box)
+  and keeps the nearest 200 places; name-only matches follow, while far matches (beyond the local
+  radius) appear only under **Everywhere** (except a Photon settlement such as a city or town whose
+  whole name equals the typed word, which stays in the list).
 - Kinds that are often unnamed on OpenStreetMap (`atm`, `toilets`, `drinking_water`, `bench`,
-  `post_box`, `recycling`, `parking`, `bicycle_parking`, `charging_station`, `shelter`) include
-  unnamed nodes/ways, naming them from their `brand`, `operator`, or category label.
+  `post_box`, `recycling`, `parking`, `bicycle_parking`, `charging_station`, `shelter`,
+  `picnic_site`, `information`, `viewpoint`) include unnamed nodes, ways and relations, naming them
+  from their `brand`, `operator`, or category label.
 - The marks are smaller red badges with the kind's icon. They need no request, so they also show
   offline in a [downloaded area](offline.md).
 - Where they crowd, the better-known places stay and the others show on zooming in.

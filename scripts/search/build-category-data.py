@@ -152,7 +152,7 @@ FOLDS = {
 
 
 def normalize_for_match(text: str) -> str:
-    """Matches SearchRanking.normalizeForMatch, keeping non-Latin combining vowel/tone marks."""
+    """Matches SearchRanking.normalizeForMatch."""
     out: list[str] = []
     need_space = False
     has_word = False
@@ -163,7 +163,7 @@ def normalize_for_match(text: str) -> str:
             need_space = False
             has_word = True
             out.append(FOLDS[ch])
-        elif ch.isalnum() or unicodedata.category(ch) in ("Mn", "Mc"):
+        elif ch.isalnum():
             if need_space and has_word:
                 out.append(" ")
             need_space = False

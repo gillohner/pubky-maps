@@ -2,6 +2,7 @@ package to.pubky.maps.search
 
 import to.pubky.maps.place.PlaceRef
 import to.pubky.maps.place.PlaceSource
+import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
@@ -9,6 +10,11 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class SearchCategoriesTest {
+    @BeforeTest
+    fun setUp() {
+        registerTestSearchAssets()
+    }
+
     private fun tagsOf(text: String) = searchCategoryOf(text)?.tags?.map { "${it.key}=${it.value}" }
 
     @Test

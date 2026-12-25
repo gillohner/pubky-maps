@@ -5,3 +5,5 @@ package to.pubky.maps.search
  * unavailable on the current platform or test environment.
  */
 internal expect fun readSearchAssetText(name: String): String?
+
+internal expect fun registerSearchAssets(opener: (String) -> ByteArray?)

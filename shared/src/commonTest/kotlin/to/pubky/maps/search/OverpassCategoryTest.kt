@@ -12,6 +12,7 @@ import to.pubky.maps.links.OsmId
 import to.pubky.maps.links.OsmType
 import to.pubky.maps.place.GeoBox
 import to.pubky.maps.place.OverpassCellAnswer
+import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
@@ -22,6 +23,11 @@ import kotlin.time.Clock
 import kotlin.time.Instant
 
 class OverpassCategoryTest {
+    @BeforeTest
+    fun setUp() {
+        registerTestSearchAssets()
+    }
+
     private val defaultServers =
         listOf(
             "https://ovp.dresel.systems/api/interpreter",
@@ -55,16 +61,25 @@ class OverpassCategoryTest {
         val box = GeoBox(13.38, 52.50, 13.43, 52.54)
         val pharmacy = assertNotNull(searchCategoryOf("pharmacy"))
         val pharmacyQuery = overpassCategoryQuery(pharmacy, box, berlin)
-        assertTrue("""nwr["amenity"="pharmacy"][name];""" in pharmacyQuery, pharmacyQuery)
+        assertTrue("""nwr["amenity"="pharmacy"][name](around:300,52.52,13.405);out center qt 200;""" in pharmacyQuery, pharmacyQuery)
+        assertTrue("""nwr["amenity"="pharmacy"][name](around:1000,52.52,13.405);out center qt 200;""" in pharmacyQuery, pharmacyQuery)
+        assertTrue("""nwr["amenity"="pharmacy"][name];out center qt 200;""" in pharmacyQuery, pharmacyQuery)
+
+        val bars = assertNotNull(searchCategoryOf("bars"))
+        val barsQuery = overpassCategoryQuery(bars, box, berlin)
+        assertTrue("""nwr["amenity"="bar"][name](around:300,52.52,13.405);out center qt 200;""" in barsQuery, barsQuery)
+        assertTrue("""nwr["amenity"="pub"][name](around:300,52.52,13.405);out center qt 200;""" in barsQuery, barsQuery)
+        assertTrue("""nwr["amenity"="pub"][name](around:1000,52.52,13.405);out center qt 200;""" in barsQuery, barsQuery)
 
         val atm = assertNotNull(searchCategoryOf("ATM"))
         val atmQuery = overpassCategoryQuery(atm, box, berlin)
-        assertTrue("""nwr["amenity"="atm"];""" in atmQuery, atmQuery)
+        assertTrue("""nwr["amenity"="atm"](around:300,52.52,13.405);out center qt 200;""" in atmQuery, atmQuery)
         assertTrue("[name]" !in atmQuery, atmQuery)
     }
 
     @Test
     fun parsesPharmaciesAndUnnamedAtmsWithBrandAddressAndHours() {
+        val berlin = GeoPoint(52.5200, 13.4050)
         val pharmacy = assertNotNull(searchCategoryOf("pharmacy"))
         val pharmacyBody =
             listOf(
@@ -72,7 +87,7 @@ class OverpassCategoryTest {
                 "probe\t\t\t\t42\t\t\t\t\t\t\t\t",
                 "end\t\t\t\t\t\t\t\t\t\t\t\t",
             ).joinToString("\n")
-        val pharmacyAnswer = assertNotNull(parseOverpassCategory(pharmacyBody, pharmacy))
+        val pharmacyAnswer = assertNotNull(parseOverpassCategory(pharmacyBody, pharmacy, berlin))
         assertTrue(pharmacyAnswer.mapped)
         val p = pharmacyAnswer.places.single()
         assertEquals("Löwen Apotheke", p.name)
@@ -81,6 +96,7 @@ class OverpassCategoryTest {
         assertEquals("Mo-Fr 08:00-19:00", p.openingHours)
         assertEquals("Pharmacy", p.category)
 
+        val tokyo = GeoPoint(35.6762, 139.6503)
         val atm = assertNotNull(searchCategoryOf("ATM"))
         val atmBody =
             listOf(
@@ -89,15 +105,45 @@ class OverpassCategoryTest {
                 "probe\t\t\t\t12\t\t\t\t\t\t\t\t",
                 "end\t\t\t\t\t\t\t\t\t\t\t\t",
             ).joinToString("\n")
-        val atmAnswer = assertNotNull(parseOverpassCategory(atmBody, atm))
+        val atmAnswer = assertNotNull(parseOverpassCategory(atmBody, atm, tokyo))
         assertEquals(listOf("Seven Bank", "ATM"), atmAnswer.places.map { it.name })
         assertEquals("24/7", atmAnswer.places[1].openingHours)
 
         // Incomplete response (truncated before "end") is rejected.
-        assertNull(parseOverpassCategory("node\t101\t52.5205\t13.4060\tX\t\t\t\t\t\t\t\tpharmacy", pharmacy))
+        assertNull(parseOverpassCategory("node\t101\t52.5205\t13.4060\tX\t\t\t\t\t\t\t\tpharmacy", pharmacy, berlin))
         // Empty response in an unmapped Europe area lets fetchOverpassCell hand over to the next server.
-        val unmapped = assertNotNull(parseOverpassCategory("probe\t\t\t\t0\t\t\t\t\t\t\t\t\nend\t\t\t\t\t\t\t\t\t\t\t\t", pharmacy))
+        val unmapped =
+            assertNotNull(
+                parseOverpassCategory("probe\t\t\t\t0\t\t\t\t\t\t\t\t\nend\t\t\t\t\t\t\t\t\t\t\t\t", pharmacy, berlin),
+            )
         assertEquals(OverpassCellAnswer(emptyList(), mapped = false), unmapped)
+    }
+
+    @Test
+    fun deduplicatesRepeatedElementsSortsNearestFirstAndCapsAt200() {
+        val paris = GeoPoint(48.8566, 2.3522)
+        val restaurant = assertNotNull(searchCategoryOf("restaurant"))
+        val rows = ArrayList<String>()
+        // Put 210 far rows first (1.5 km .. 3 km away), then duplicate IDs, then 2 close rows last.
+        for (i in 1..210) {
+            val lat = paris.lat + 0.015 + i * 0.0001
+            rows += "node\t$i\t$lat\t${paris.lon}\tFar $i\t\t\t\t\t\t\t\trestaurant"
+        }
+        rows += "node\t900\t${paris.lat + 0.0040}\t${paris.lon}\tMid Bistro\t\t\t\t\t\t\t\trestaurant"
+        rows += "node\t901\t${paris.lat + 0.0005}\t${paris.lon}\tNearest Café\t\t\t\t\t\t\t\trestaurant"
+        // Repeated element across rings must not duplicate or overtake nearer ones.
+        rows += "node\t901\t${paris.lat + 0.0005}\t${paris.lon}\tNearest Café\t\t\t\t\t\t\t\trestaurant"
+        rows += "node\t1\t${paris.lat + 0.0151}\t${paris.lon}\tFar 1\t\t\t\t\t\t\t\trestaurant"
+        rows += "probe\t\t\t\t50\t\t\t\t\t\t\t\t"
+        rows += "end\t\t\t\t\t\t\t\t\t\t\t\t"
+
+        val parsed = assertNotNull(parseOverpassCategory(rows.joinToString("\n"), restaurant, paris))
+        assertEquals(OverpassCategorySearch.MAX_PLACES, parsed.places.size)
+        assertEquals("Nearest Café", parsed.places[0].name)
+        assertEquals("Mid Bistro", parsed.places[1].name)
+        assertEquals("Far 1", parsed.places[2].name)
+        assertEquals(1, parsed.places.count { it.osm == OsmId(OsmType.Node, 901) })
+        assertEquals(1, parsed.places.count { it.osm == OsmId(OsmType.Node, 1) })
     }
 
     @Test

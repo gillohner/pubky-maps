@@ -7,13 +7,20 @@ import to.pubky.maps.links.OsmType
 import to.pubky.maps.offline.OfflinePlace
 import to.pubky.maps.place.GeoBox
 import to.pubky.maps.place.PlaceSource
+import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.test.fail
 
 class SearchRankingTest {
+    @BeforeTest
+    fun setUp() {
+        registerTestSearchAssets()
+    }
+
     private fun rank(
         slug: String,
         query: String,
@@ -360,6 +367,71 @@ class SearchRankingTest {
                 category = searchCategoryOf("Tokyo Tower", listOf("en", "ja")),
             )
         assertEquals("Tokyo Tower", tokyoTower.first().place.title)
+    }
+
+    @Test
+    fun farPhotonSettlementWhoseWholeNameMatchesCategoryStaysListed() {
+        val berlin =
+            SearchArea(
+                GeoPoint(52.5200, 13.4050),
+                zoom = 15.0,
+                halfDiagonalMeters = 1_200.0,
+                view = GeoBox(13.385, 52.510, 13.425, 52.530),
+            )
+        val liegeCategory = assertNotNull(searchCategoryOf("Liege", listOf("de", "en")))
+        val liegeCity =
+            PhotonPlace(
+                osm = OsmId(OsmType.Relation, 1_407_192),
+                name = "Liège",
+                point = GeoPoint(50.6326, 5.5797),
+                osmKey = "place",
+                osmValue = "city",
+                type = "city",
+                street = null,
+                houseNumber = null,
+                postcode = null,
+                city = "Liège",
+                state = "Wallonia",
+                country = "Belgium",
+                rank = 0,
+            )
+        val farNamedCafe =
+            photonPlace(777, "Liege", 48.1351, 11.5820, rank = 1, key = "amenity", value = "cafe")
+        val localLounger =
+            OfflinePlace(
+                name = "Parkliege",
+                osm = OsmId(OsmType.Node, 888),
+                key = "amenity",
+                value = "lounger",
+                category = "Lounger",
+                point = GeoPoint(52.5205, 13.4055),
+            )
+
+        val withoutLocal =
+            SearchRanking.rankWithMeta(
+                query = "Liege",
+                area = berlin,
+                photon = listOf(liegeCity, farNamedCafe),
+                pinakes = emptyList(),
+                scope = SearchScope.AreaFirst,
+                category = liegeCategory,
+            )
+        assertTrue(withoutLocal.results.any { it.place.title == "Liège" })
+        assertTrue(withoutLocal.results.none { it.place.title == "Liege" })
+        assertTrue(withoutLocal.farLeftOut)
+
+        val withLocal =
+            SearchRanking.rankWithMeta(
+                query = "Liege",
+                area = berlin,
+                photon = listOf(liegeCity, farNamedCafe),
+                pinakes = emptyList(),
+                scope = SearchScope.AreaFirst,
+                category = liegeCategory,
+                overpass = listOf(localLounger),
+            )
+        assertEquals(listOf("Parkliege", "Liège"), withLocal.results.map { it.place.title })
+        assertTrue(withLocal.farLeftOut)
     }
 
     /**

@@ -46,7 +46,7 @@ fun androidSearchServices(
 
     fun servers(service: Service): List<String> = (settings.value ?: AppSettings()).servers[service].map { it.url }
     val client = searchHttpClient(appVersion)
-    registerSearchAssets { path -> context.assets.open(path) }
+    registerSearchAssets { path -> context.assets.open(path).use { it.readBytes() } }
     // At start and when the list changes, off the main thread; nothing waits for it.
     scope.launch {
         CategoryPresets.ensureLoaded()

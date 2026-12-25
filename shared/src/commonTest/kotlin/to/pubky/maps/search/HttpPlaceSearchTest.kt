@@ -16,6 +16,7 @@ import to.pubky.maps.TestClock
 import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.links.OsmId
 import to.pubky.maps.links.OsmType
+import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
@@ -26,6 +27,11 @@ import kotlin.time.Duration.Companion.seconds
 import kotlin.time.Instant
 
 class HttpPlaceSearchTest {
+    @BeforeTest
+    fun setUp() {
+        registerTestSearchAssets()
+    }
+
     private val json = headersOf(HttpHeaders.ContentType, "application/json")
     private val requests = ArrayList<String>()
     private val userAgents = ArrayList<String?>()

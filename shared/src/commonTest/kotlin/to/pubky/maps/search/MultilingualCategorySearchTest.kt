@@ -1,6 +1,7 @@
 package to.pubky.maps.search
 
 import to.pubky.maps.links.GeoPoint
+import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
@@ -12,6 +13,11 @@ import kotlin.test.assertTrue
  * Natural Earth + CLDR country languages across all loop test cities.
  */
 class MultilingualCategorySearchTest {
+    @BeforeTest
+    fun setUp() {
+        registerTestSearchAssets()
+    }
+
     private data class CityCase(
         val name: String,
         val centre: GeoPoint,

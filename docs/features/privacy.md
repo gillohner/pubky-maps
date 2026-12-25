@@ -55,7 +55,7 @@ For every file, see [Architecture](../architecture.md#data-on-the-phone).
 | Wikipedia and Wikivoyage (and Wikidata when resolving a place's Wikidata link) | Which Wikipedia article, Wikivoyage guide or Wikidata item a place you open has, when fetched (off in Offline mode; cached texts stay on the phone) |
 | Mangrove | Which publicly known named place (OpenStreetMap, Photon, Pinakes, Overture with a stored `place.uri`, or a web link with a Pinakes card) you open, when fetched (off in Offline mode; cached reviews stay on the phone; dropped pins, typed coordinates, foraging grid cells, uncarded `geo:` links, uncarded web links and Overture places without a stored `place.uri` never ask) |
 | Nexus | The places you open; which places are in your downloaded areas |
-| Overpass | Which areas you keep; online with the Wheelchair access or Vegan layer on (from zoom 16), or Trail conditions or Foraging forest leaf types on (from zoom 14), the map's view (widened to a 1/64° grid) |
+| Overpass | Which areas you keep; the kind of place you search for and the part of the map around it; online with the Wheelchair access or Vegan layer on (from zoom 16), or Trail conditions or Foraging forest leaf types on (from zoom 14), the map's view (widened to a 1/64° grid) |
 | Offline regions (and the servers its list names) | That you opened Offline maps, at most once a day, and which regions you download and update |
 | Valhalla | The start and end of each route |
 | OpenStreetMap API | The notes you send (public, anonymous) |

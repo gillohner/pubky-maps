@@ -13,9 +13,11 @@ import to.pubky.maps.place.PlaceSource
 import to.pubky.maps.search.OsmTag
 import to.pubky.maps.search.PlaceKind
 import to.pubky.maps.search.SearchResult
+import to.pubky.maps.search.registerTestSearchAssets
 import to.pubky.maps.search.searchCategoryOf
 import to.pubky.maps.write.Kept
 import to.pubky.maps.write.SavedEntry
+import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -24,6 +26,11 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class CategoryPinsTest {
+    @BeforeTest
+    fun setUp() {
+        registerTestSearchAssets()
+    }
+
     private val cafes = assertNotNull(searchCategoryOf("cafe"))
     private val bars = assertNotNull(searchCategoryOf("bars"))
 

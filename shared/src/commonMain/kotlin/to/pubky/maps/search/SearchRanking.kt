@@ -220,6 +220,16 @@ object SearchRanking {
                             .toSet()
                     val offlineCategoryOsm = combinedOffline.filter { it.overtureId == null }.mapNotNull { it.osm }.toSet()
                     val offlineCategoryPoints = combinedOffline.filter { it.overtureId == null && it.osm == null }.map { it.point }.toSet()
+                    val exactSettlementOsm =
+                        photon
+                            .filter { p -> p.osm != null && p.isSettlement() && p.name != null && normalizeForMatch(p.name) == q }
+                            .mapNotNull { it.osm }
+                            .toSet()
+                    val exactSettlementPoints =
+                        photon
+                            .filter { p -> p.osm == null && p.isSettlement() && p.name != null && normalizeForMatch(p.name) == q }
+                            .map { it.point }
+                            .toSet()
 
                     fun isMatch(r: SearchResult): Boolean {
                         if (r.onPubky) return true
@@ -228,6 +238,13 @@ object SearchRanking {
                         if (r.place.source == PlaceSource.Map) return true
                         val pt = r.place.point
                         return pt != null && (pt in photonCategoryPoints || pt in offlineCategoryPoints)
+                    }
+
+                    fun isExactSettlement(r: SearchResult): Boolean {
+                        val osm = r.place.osm
+                        if (osm != null && osm in exactSettlementOsm) return true
+                        val pt = r.place.point
+                        return osm == null && pt != null && pt in exactSettlementPoints
                     }
                     merge(photon, byType, combinedOffline)
                         .map { row ->
@@ -263,7 +280,7 @@ object SearchRanking {
                             var farLeftOut = false
                             val kept =
                                 withView.filter { row ->
-                                    if (row.inView == true) return@filter true
+                                    if (row.inView == true || isExactSettlement(row)) return@filter true
                                     val dist = row.place.point?.let { distanceMeters(area.centre, it) } ?: Double.POSITIVE_INFINITY
                                     val isCat = matchesByUri[row.place.uri] == true
                                     val limit =
@@ -827,19 +844,6 @@ fun normalizeForMatch(text: String): String {
                     out.append(c)
                 }
 
-                c.category == CharCategory.NON_SPACING_MARK ||
-                    c.category == CharCategory.COMBINING_SPACING_MARK ||
-                    c.category == CharCategory.ENCLOSING_MARK -> {
-                    // Keep non-Latin vowel/tone combining marks (Thai, Devanagari, Arabic) inside the word;
-                    // Latin combining diacritics (U+0300..U+036F) split as before to match the region builder.
-                    if (c !in '\u0300'..'\u036F') {
-                        beforeWordChar()
-                        out.append(c)
-                    } else {
-                        needSpace = true
-                    }
-                }
-
                 else -> {
                     needSpace = true
                 }
@@ -868,6 +872,13 @@ internal fun hasNormalizedWordStartingWith(
         i = start
     }
 }
+
+private val SETTLEMENT_PHOTON_TYPES = setOf("city", "locality", "district")
+private val SETTLEMENT_OSM_VALUES =
+    setOf("city", "town", "village", "hamlet", "suburb", "quarter", "borough", "municipality", "locality")
+
+private fun PhotonPlace.isSettlement(): Boolean =
+    type in SETTLEMENT_PHOTON_TYPES || (osmKey == "place" && osmValue in SETTLEMENT_OSM_VALUES)
 
 private val FOLDS: Map<Char, String> =
     buildMap {

@@ -34,6 +34,8 @@ internal class OverpassCategorySearch(
 ) {
     private data class CacheKey(
         val tags: List<OsmTag>,
+        val centreLatE3: Long,
+        val centreLonE3: Long,
         val westE2: Long,
         val southE2: Long,
         val eastE2: Long,
@@ -59,6 +61,8 @@ internal class OverpassCategorySearch(
         val key =
             CacheKey(
                 tags = category.tags,
+                centreLatE3 = floor(area.centre.lat * 1000.0).roundToLong(),
+                centreLonE3 = floor(area.centre.lon * 1000.0).roundToLong(),
                 westE2 = floor(box.west * 100.0).roundToLong(),
                 southE2 = floor(box.south * 100.0).roundToLong(),
                 eastE2 = floor(box.east * 100.0).roundToLong(),
@@ -79,7 +83,7 @@ internal class OverpassCategorySearch(
                 servers = orderedServers,
                 query = query,
                 timeoutSeconds = QUERY_TIMEOUT_S,
-            ) { text -> parseOverpassCategory(text, category) }
+            ) { text -> parseOverpassCategory(text, category, area.centre) }
         if (answer is SourceAnswer.Answered) {
             cacheMutex.withLock {
                 if (cache.size >= MAX_CACHE_ENTRIES) {
@@ -170,8 +174,16 @@ internal fun overpassCategoryQuery(
             "\"opening_hours\"",
         ) + tagKeys.map { "\"$it\"" }
     val bbox = listOf(box.south, box.west, box.north, box.east).joinToString(",") { formatCoord(it) }
+    val cLat = formatCoord(centre.lat)
+    val cLon = formatCoord(centre.lon)
     val filter = if (category.allowsUnnamed) "" else "[name]"
-    val filters = category.tags.joinToString("") { tag -> "nwr[\"${tag.key}\"=\"${tag.value}\"]$filter;" }
+    val filters =
+        category.tags.joinToString("") { tag ->
+            val selector = "nwr[\"${tag.key}\"=\"${tag.value}\"]$filter"
+            "$selector(around:$INNER_RING_METERS,$cLat,$cLon);out center qt ${OverpassCategorySearch.MAX_PLACES};" +
+                "$selector(around:$MIDDLE_RING_METERS,$cLat,$cLon);out center qt ${OverpassCategorySearch.MAX_PLACES};" +
+                "$selector;out center qt ${OverpassCategorySearch.MAX_PLACES};"
+        }
     val probeHalf = 0.015
     val probeBox =
         listOf(
@@ -181,17 +193,19 @@ internal fun overpassCategoryQuery(
             (centre.lon + probeHalf).coerceAtMost(180.0),
         ).joinToString(",") { formatCoord(it) }
     return "[out:csv(${cols.joinToString(",")};false)][timeout:${OverpassCategorySearch.QUERY_TIMEOUT_S}][bbox:$bbox];" +
-        "($filters);out center qt ${OverpassCategorySearch.MAX_PLACES};" +
+        filters +
         "way[highway]($probeBox);make $PROBE_LINE name=count(ways);out;make $END_LINE;out;"
 }
 
 internal fun parseOverpassCategory(
     text: String,
     category: SearchCategory,
+    centre: GeoPoint,
 ): OverpassCellAnswer<OfflinePlace>? {
     val tagKeys = category.tags.map { it.key }.distinct()
     val expectedCols = BASE_COLS + tagKeys.size
     val places = ArrayList<OfflinePlace>()
+    val seen = HashSet<OsmId>()
     var roads: Long? = null
     var complete = false
     for (cells in overpassRecords(text)) {
@@ -210,6 +224,8 @@ internal fun parseOverpassCategory(
                 else -> continue
             }
         val id = cells[1].toLongOrNull()?.takeIf { it > 0 } ?: continue
+        val osm = OsmId(type, id)
+        if (osm in seen) continue
         val lat = cells[2].toDoubleOrNull() ?: continue
         val lon = cells[3].toDoubleOrNull() ?: continue
         val point = geoPointOrNull(lat, lon) ?: continue
@@ -244,10 +260,11 @@ internal fun parseOverpassCategory(
                 .joinToString(", ")
                 .ifEmpty { null }
 
+        seen.add(osm)
         places +=
             OfflinePlace(
                 name = title,
-                osm = OsmId(type, id),
+                osm = osm,
                 key = matchedTag.key,
                 value = matchedTag.value,
                 category = categoryLabel,
@@ -257,9 +274,16 @@ internal fun parseOverpassCategory(
             )
     }
     val probed = roads ?: return null
-    return OverpassCellAnswer(places, mapped = probed > 0).takeIf { complete }
+    if (!complete) return null
+    val nearest =
+        places
+            .sortedBy { distanceMeters(centre, it.point) }
+            .take(OverpassCategorySearch.MAX_PLACES)
+    return OverpassCellAnswer(nearest, mapped = probed > 0)
 }
 
+private const val INNER_RING_METERS = 300
+private const val MIDDLE_RING_METERS = 1_000
 private const val BASE_COLS = 12
 private const val PROBE_LINE = "probe"
 private const val END_LINE = "end"
