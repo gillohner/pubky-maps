@@ -17,6 +17,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import to.pubky.maps.links.OsmId
 import to.pubky.maps.search.SearchHttpException
@@ -200,7 +202,8 @@ internal class OverpassCellLayer<P : Any>(
     private val osmOf: (P) -> OsmId,
     private val latOf: (P) -> Double,
     private val lonOf: (P) -> Double,
-    private val detailFactOf: (P) -> Pair<String, String>,
+    private val detailFactsOf: (P) -> Map<String, String>,
+    private val requestMutex: Mutex? = null,
 ) : KeptPlaceDetails {
     private val mutableState = MutableStateFlow(CellLayerState<P>())
     val state: StateFlow<CellLayerState<P>> = mutableState.asStateFlow()
@@ -301,7 +304,7 @@ internal class OverpassCellLayer<P : Any>(
 
     override fun detailsOf(osm: OsmId): KeptDetails? =
         kept.value.values.firstNotNullOfOrNull { cell ->
-            cell.byElement[osm]?.let { place -> KeptDetails(mapOf(detailFactOf(place)), cell.at.toEpochMilliseconds()) }
+            cell.byElement[osm]?.let { place -> KeptDetails(detailFactsOf(place), cell.at.toEpochMilliseconds()) }
         }
 
     /** Freshly cached places from any loaded cells matching [predicate]. */
@@ -368,7 +371,7 @@ internal class OverpassCellLayer<P : Any>(
                     SourceAnswer.Unreachable
                 } else {
                     try {
-                        fetch(servers, cell.box)
+                        requestMutex?.withLock { fetch(servers, cell.box) } ?: fetch(servers, cell.box)
                     } catch (e: CancellationException) {
                         throw e
                     } catch (e: Exception) {

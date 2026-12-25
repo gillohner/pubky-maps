@@ -385,6 +385,7 @@ internal val MapDetail.look: DetailLook
             MapDetail.Transit -> DetailLook(AppIcons.Train, MapColors.TransitLayer)
             MapDetail.Cycling -> DetailLook(AppIcons.Bike, MapColors.CyclingLayer)
             MapDetail.Hiking -> DetailLook(AppIcons.Hiking, MapColors.HikingLayer)
+            MapDetail.TrailConditions -> DetailLook(AppIcons.Landscape, MapColors.TrailConditionsLayer)
             MapDetail.Bitcoin -> DetailLook(AppIcons.Bitcoin, MapColors.Bitcoin)
             MapDetail.Outdoor -> DetailLook(AppIcons.WaterDrop, MapColors.OutdoorLayer)
             MapDetail.Wheelchair -> DetailLook(AppIcons.Accessible, MapColors.WheelchairLayer)

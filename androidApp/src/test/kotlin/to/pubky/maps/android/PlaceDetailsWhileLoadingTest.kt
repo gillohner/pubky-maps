@@ -149,6 +149,28 @@ class PlaceDetailsWhileLoadingTest {
         compose.onNodeWithText("Vegan only").assertExists()
     }
 
+    @Test
+    fun trailConditionsDetailsShowOnThePlacePage() {
+        show(
+            PlacePageState(
+                place = place,
+                card =
+                    card.copy(
+                        facts =
+                            mapOf(
+                                "sac_scale" to "mountain_hiking",
+                                "trail_visibility" to "good",
+                                "surface" to "ground",
+                            ),
+                    ),
+                loading = emptySet(),
+            ),
+        )
+        compose.onNodeWithText("Mountain trail (T2)").assertExists()
+        compose.onNodeWithText("Trail visibility: Good").assertExists()
+        compose.onNodeWithText("Surface: Ground").assertExists()
+    }
+
     private companion object {
         const val COORDINATES = "47.3701, 8.5481"
     }

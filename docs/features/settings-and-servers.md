@@ -152,7 +152,7 @@ do not fit on one line), and on a list page the server has the badge under its a
 | Place pages, the map's Pubky places | Pinakes, Nexus, Wikipedia, Wikivoyage, Mangrove reviews | Pinakes and Nexus in order; Wikipedia fetches place introductions, Wikivoyage travel guides for towns, districts, sights and airports, and Mangrove read-only open reviews on page open, all off in Offline mode |
 | Foraging local rules | Photon | When a foraging cell is tapped online, `/reverse` is asked once per session for that 0.1° cell centre's country and state/canton |
 | Offline areas' place details | Place details and map layers (Overpass) | The same way |
-| The Layers panel's [Wheelchair access](map.md#wheelchair-access) and [Vegan](map.md#vegan) | Place details and map layers (Overpass) | Online, the same way for each cell in view; a server with no map of the cell hands over too; none answering is said in the panel with Try again, and kept regions and areas draw as fallback and in Offline mode without asking |
+| The Layers panel's [Wheelchair access](map.md#wheelchair-access), [Vegan](map.md#vegan) and [Trail conditions](map.md#trail-conditions) | Place details and map layers (Overpass) | Online, the same way for each cell in view (Trail conditions from zoom 14, serialized across layers); a server with no map of the cell hands over too; none answering is said in the panel with Try again, and Wheelchair access and Vegan fall back to kept regions and areas offline without asking |
 | Offline regions | Offline regions | Every server is asked; the newest signed list wins. A region's files are asked for beside each address first (a mirror), then where the list names them |
 | Directions | Valhalla | The same way |
 | Map notes | OpenStreetMap API | The same way |

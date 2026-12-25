@@ -305,7 +305,7 @@ class MapLayersTest {
         mapType("Satellite").assertIsNotEnabled().assert(stateIs("Not selected, needs a connection"))
         mapType("Default").assertIsEnabled()
         detail("Hiking").assertIsNotEnabled().assert(stateIs("On, needs a connection"))
-        for (name in listOf("Street view", "Transit", "Cycling", "Foraging")) {
+        for (name in listOf("Street view", "Transit", "Cycling", "Trail conditions", "Foraging")) {
             detail(name).assertIsNotEnabled().assert(stateIs("Off, needs a connection"))
         }
         // What the phone holds stays: the Pubky places of the regions, the bookmarks.

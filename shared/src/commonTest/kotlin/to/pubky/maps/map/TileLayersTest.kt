@@ -359,6 +359,27 @@ class TileLayersTest {
     }
 
     @Test
+    fun trailConditionsIsAskedOnlineOnlyAndNamedWhenUnreachable() {
+        val online = MapLayerChoice(MapType.Default, setOf(MapDetail.TrailConditions), usable = true)
+        assertEquals(listOf(MapDetail.TrailConditions), online.shownDetails)
+        assertEquals("Trail conditions on", online.changedFromDefault)
+        assertEquals(emptySet(), notDrawnLists(online, emptyMap(), streetPhotosDrawn = false))
+        val failed = notDrawnLists(online, emptyMap(), streetPhotosDrawn = false, trailConditionsUnreachable = true)
+        assertEquals(setOf(Service.Overpass), failed)
+        assertEquals(null, online.copy(notDrawn = failed).changedFromDefault)
+        assertEquals(
+            "Can't reach trail conditions",
+            cantReachLine(
+                unreachableLayers(online, streetPhotosUnreachable = false, tileStates = emptyMap(), trailConditionsUnreachable = true),
+            ),
+        )
+        val offline = online.copy(usable = false)
+        assertEquals(emptyList(), offline.shownDetails)
+        assertEquals(null, offline.changedFromDefault)
+        assertEquals(emptyList(), unreachableLayers(offline, false, emptyMap(), trailConditionsUnreachable = true))
+    }
+
+    @Test
     fun satelliteProbesOnlyGlobalFallbackAndNeverSendsOutOfCountryProbes() =
         runTest {
             val asked = mutableListOf<String>()

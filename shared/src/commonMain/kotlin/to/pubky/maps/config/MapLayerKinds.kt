@@ -66,6 +66,9 @@ enum class MapDetail(
     /** Signed hiking trails (Waymarked Trails). */
     Hiking("hiking", "Hiking", onByDefault = false, service = Service.Hiking, needsConnection = true),
 
+    /** Trail difficulty and surface conditions (`sac_scale`, `trail_visibility`, `surface`) from Overpass online. */
+    TrailConditions("trail_conditions", "Trail conditions", onByDefault = false, service = Service.Overpass, needsConnection = true),
+
     /** Places that take bitcoin (BTC Map, plus OpenStreetMap places in kept regions and areas): drawn in Offline mode too. */
     Bitcoin("bitcoin", "Bitcoin", onByDefault = false, service = Service.BtcMap, needsConnection = false),
 

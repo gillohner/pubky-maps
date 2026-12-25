@@ -6,6 +6,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.sync.Mutex
 import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.links.OsmId
 import to.pubky.maps.links.OsmType
@@ -145,9 +146,8 @@ fun interface VeganSource {
 class OverpassVegan(
     private val client: HttpClient,
     clock: Clock = Clock.System,
+    private val fallback: ServerFallback = ServerFallback(clock),
 ) : VeganSource {
-    private val fallback = ServerFallback(clock)
-
     override suspend fun placesIn(
         servers: List<String>,
         box: GeoBox,
@@ -176,6 +176,7 @@ class VeganLayer(
     maxCells: Int = MAX_CELLS,
     private val offline: KeptVeganPlaces? = null,
     io: CoroutineDispatcher = Dispatchers.IO,
+    requestMutex: Mutex? = null,
 ) : KeptPlaceDetails {
     private val runner =
         OverpassCellLayer(
@@ -194,7 +195,8 @@ class VeganLayer(
             osmOf = VeganPlace::osm,
             latOf = VeganPlace::lat,
             lonOf = VeganPlace::lon,
-            detailFactOf = { "diet:vegan" to it.vegan.tag },
+            detailFactsOf = { mapOf("diet:vegan" to it.vegan.tag) },
+            requestMutex = requestMutex,
         )
 
     val state: StateFlow<VeganLayerState> get() = runner.state

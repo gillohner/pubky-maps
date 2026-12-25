@@ -78,6 +78,7 @@ class MapLayerKindsTest {
             offline.shownDetails,
         )
         assertTrue(offline.available(MapDetail.Vegan))
+        assertFalse(offline.available(MapDetail.TrailConditions))
         assertFalse(offline.available(MapDetail.Foraging))
         assertTrue(offline.available(MapType.Default))
         assertFalse(offline.available(MapType.Terrain))
@@ -137,6 +138,8 @@ class MapLayerKindsTest {
         assertFalse(MapDetail.Wheelchair.needsConnection)
         assertEquals(Service.Overpass, MapDetail.Vegan.service)
         assertFalse(MapDetail.Vegan.needsConnection)
+        assertEquals(Service.Overpass, MapDetail.TrailConditions.service)
+        assertTrue(MapDetail.TrailConditions.needsConnection)
         assertEquals(Service.OpenMeteo, MapDetail.Foraging.service)
         assertTrue(MapDetail.Foraging.needsConnection)
         assertFalse(Service.OpenMeteo.isTileTemplate)
