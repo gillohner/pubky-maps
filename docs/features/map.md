@@ -125,7 +125,9 @@ So a tap on a name opens that place, not the neighbour whose icon is next to the
 
 A highlighted place's point within 12 dp of the tap (either way) counts too when the place is an
 OSM node. So a highlighted place whose ring is not drawn yet opens itself, not a neighbour's icon or
-name beside it. (The map lays out its labels a moment after the place stops being a dot.)
+name beside it. (The map lays out its labels a moment after the place stops being a dot.) Only
+highlights whose base style source is currently drawn count on a tap, so a highlight left out while
+switching styles cannot open unseen.
 
 A tap on a Pubky place's dot, a bookmark's badge or a search result's pin opens that place, also
 when its list changed just before the map drew it again: the area's places read again after a pan,

@@ -81,6 +81,7 @@ import org.maplibre.compose.map.MaplibreMap
 import org.maplibre.compose.map.StyleLoadState
 import org.maplibre.compose.map.rememberMapState
 import org.maplibre.compose.overlay.DisappearingScaleBar
+import org.maplibre.compose.sources.VectorTileSourceHandle
 import org.maplibre.compose.style.BaseStyle
 import org.maplibre.compose.util.DpPadding
 import org.maplibre.spatialk.geojson.BoundingBox
@@ -656,6 +657,7 @@ fun MapRoute(
                     dark = dark,
                     satellite = detailLayers.satelliteActive,
                     onSelect = { place -> openTapped(place.toPlaceRef()) },
+                    onDrawnSources = { poiTiles.drawnSources = it },
                 )
             }
             if (pubkyPois.dots.isNotEmpty()) {
@@ -1489,8 +1491,8 @@ fun MapRoute(
                             click {
                                 onUnhandled { event ->
                                     if (places != null && !guiding && !pickingArea) {
-                                        // Read now: the highlights the map is about to draw count as drawn.
-                                        val highlighted = poiTiles.split(pubkyPlaces).highlights
+                                        // Only highlights whose base style source is drawn count on a tap.
+                                        val highlighted = poiTiles.drawnHighlights(pubkyPlaces)
                                         val coverage = detailLayers.photoTiles.value != null && onMapRoutePick == null
                                         scope.launch {
                                             // A place at the tap opens; else street view's coverage opens street view there;
@@ -1796,7 +1798,27 @@ private suspend fun MapState.tappedAt(
     offset: DpOffset,
     highlighted: List<PoiHighlight>,
 ): PlaceRef? {
-    val nodes = highlightsByPoint(highlighted) { lat, lon -> screenLocationFromPosition(Position(longitude = lon, latitude = lat)) }
+    val active =
+        if (highlighted.isEmpty()) {
+            emptyList()
+        } else {
+            val liveSources =
+                highlighted
+                    .asSequence()
+                    .flatMap { it.sources }
+                    .distinct()
+                    .filter { source ->
+                        try {
+                            style.sources[source] as? VectorTileSourceHandle != null
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (_: Exception) {
+                            false
+                        }
+                    }.toSet()
+            drawnHighlights(highlighted, liveSources)
+        }
+    val nodes = highlightsByPoint(active) { lat, lon -> screenLocationFromPosition(Position(longitude = lon, latitude = lat)) }
     val layers =
         style.layers
             .filter { isTappablePoiLayer(it.id, it.sourceLayer) }
@@ -1814,7 +1836,7 @@ private suspend fun MapState.tappedAt(
                 val point = (feature.geometry as? Point)?.coordinates
                 val screen = point?.let { screenLocationFromPosition(it) }
                 val hit = (feature.id to feature.properties) in hits
-                highlightOf(tileIdOf(feature.id), highlighted)?.let { return@mapNotNull TapCandidate(screen, it, hit) }
+                highlightOf(tileIdOf(feature.id), active)?.let { return@mapNotNull TapCandidate(screen, it, hit) }
                 val at = point ?: positionFromScreenLocation(offset) ?: return@mapNotNull null
                 tappedPlace(
                     id = feature.id?.contentOrNull?.toLongOrNull(),

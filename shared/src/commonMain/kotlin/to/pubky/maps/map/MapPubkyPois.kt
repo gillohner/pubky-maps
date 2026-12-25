@@ -1,7 +1,9 @@
 package to.pubky.maps.map
 
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -62,7 +64,6 @@ import org.maplibre.compose.layers.SymbolLayer
 import org.maplibre.compose.map.MapEvent
 import org.maplibre.compose.map.MapState
 import org.maplibre.compose.map.StyleLoadState
-import org.maplibre.compose.sources.Source
 import org.maplibre.compose.sources.VectorSource
 import org.maplibre.compose.sources.VectorTileSourceHandle
 import org.maplibre.compose.sources.getBaseSource
@@ -97,21 +98,33 @@ internal data class PoiBase(
     val satelliteAnchor: String? = null,
 )
 
+/** Tile features matching Pubky places: their [properties] and the base style [sources] that held each tile id. */
+internal data class FoundTiles(
+    val properties: Map<Long, Map<String, String>> = emptyMap(),
+    val sources: Map<Long, Set<String>> = emptyMap(),
+)
+
 /**
  * What the base map's tiles say of the Pubky places: the style's sources of points of interest
- * ([base]) and which places they hold as one ([found], by tile id). Made before the map, read by its
- * layers ([split]), filled by [TrackPubkyPois] once the map is there.
+ * ([base]), which places they hold as one ([found], by tile id), and which base style sources are
+ * currently drawn by [PubkyPoiHighlights] ([drawnSources]). Made before the map, read by its
+ * layers ([split]) and tap handler ([drawnHighlights]), filled by [TrackPubkyPois] once the map is there.
  */
 @Stable
 internal class PoiTiles {
     var base by mutableStateOf<PoiBase?>(null)
-    var found by mutableStateOf<Map<Long, Map<String, String>>>(emptyMap())
+    var found by mutableStateOf(FoundTiles())
+    var drawnSources by mutableStateOf<Set<String>>(emptySet())
 
     /** The base style's own icons of its points of interest, by source ([StyleIcons]); empty until read, or when it has none. */
     var icons by mutableStateOf<Map<PoiSource, PoiIcon>>(emptyMap())
 
     /** [places] split into highlighted points of interest and dots ([pubkyPois]). */
-    fun split(places: List<MapPlace>): PubkyPois = if (base == null) PubkyPois(dots = places) else pubkyPois(places, found)
+    fun split(places: List<MapPlace>): PubkyPois =
+        if (base == null) PubkyPois(dots = places) else pubkyPois(places, found.properties, found.sources)
+
+    /** The highlights of [places] whose base style source is currently drawn by [PubkyPoiHighlights]. */
+    fun drawnHighlights(places: List<MapPlace>): List<PoiHighlight> = drawnHighlights(split(places).highlights, drawnSources)
 }
 
 /**
@@ -154,18 +167,19 @@ internal fun TrackPubkyPois(
                     base.styleUrl?.takeIf { base.sources.isNotEmpty() }?.let { IconsAsk(it, base.sources) }
                 }
             }
-        styleIconsOf(asks, snapshotFlow { tiles.found.isNotEmpty() }) { styleIcons.of(it.styleUrl, it.sources) }
+        styleIconsOf(asks, snapshotFlow { tiles.found.properties.isNotEmpty() }) { styleIcons.of(it.styleUrl, it.sources) }
             .collect { tiles.icons = it }
     }
     LaunchedEffect(tiles, mapState, base) {
         if (base == null || base.sources.isEmpty()) {
-            tiles.found = emptyMap()
+            tiles.found = FoundTiles()
             return@LaunchedEffect
         }
         poisFoundOf(
             zooms = snapshotFlow { poiZoomOf(mapState.cameraPosition.zoom) },
             places = snapshotFlow { shown },
             idle = mapState.events.filter { it == MapEvent.Idle }.map { },
+            empty = FoundTiles(),
         ) { mapState.poisAmong(base.sources, it) }
             .collect { tiles.found = it }
     }
@@ -181,12 +195,13 @@ internal fun TrackPubkyPois(
  * the stations highlighted again once the map rests.
  */
 @OptIn(ExperimentalCoroutinesApi::class)
-internal fun poisFoundOf(
+internal fun <T> poisFoundOf(
     zooms: Flow<PoiZoom>,
     places: Flow<List<MapPlace>>,
     idle: Flow<Unit>,
-    read: suspend (List<MapPlace>) -> Map<Long, Map<String, String>>,
-): Flow<Map<Long, Map<String, String>>> =
+    empty: T,
+    read: suspend (List<MapPlace>) -> T,
+): Flow<T> =
     flow {
         var last: PoiZoom? = null
         // Zoomed out under 14 and the map not idle since.
@@ -196,7 +211,7 @@ internal fun poisFoundOf(
                 if (last == PoiZoom.OverPlaceNames && zoom == PoiZoom.UnderPlaceNames) settling = true
                 if (zoom != PoiZoom.UnderPlaceNames) settling = false
                 last = zoom
-                if (zoom == PoiZoom.None || settling) emit(emptyMap())
+                if (zoom == PoiZoom.None || settling) emit(empty)
                 if (zoom == PoiZoom.None) return@transformLatest
                 (if (settling) idle else idle.nowAndOnEach()).collect {
                     settling = false
@@ -302,14 +317,15 @@ private suspend fun MapState.poiBase(styleUrl: String?): PoiBase? =
         null
     }
 
-/** The base map's points of interest among [places], by tile id with their properties; empty when the map cannot tell. */
+/** The base map's points of interest among [places], by tile id with their properties and sources; empty when the map cannot tell. */
 private suspend fun MapState.poisAmong(
     sources: List<PoiSource>,
     places: List<MapPlace>,
-): Map<Long, Map<String, String>> {
+): FoundTiles {
     val ids = tileIdsOf(places)
-    if (ids.isEmpty()) return emptyMap()
+    if (ids.isEmpty()) return FoundTiles()
     val found = HashMap<Long, Map<String, String>>()
+    val foundSources = HashMap<Long, MutableSet<String>>()
     for (poiSource in sources) {
         val handle =
             try {
@@ -329,11 +345,12 @@ private suspend fun MapState.poisAmong(
             }
         for (feature in features) {
             val id = tileIdOf(feature.id) ?: continue
+            foundSources.getOrPut(id) { LinkedHashSet() } += poiSource.source
             if (id in found) continue
             found[id] = feature.properties.strings()
         }
     }
-    return found
+    return FoundTiles(found, foundSources)
 }
 
 /** Whether a tile feature's id is one of [ids]. */
@@ -360,17 +377,23 @@ internal fun PubkyPoiHighlights(
     dark: Boolean,
     satellite: Boolean = false,
     onSelect: (MapPlace) -> Unit,
+    onDrawnSources: (Set<String>) -> Unit = {},
 ) {
+    // Null when the style has no such source (it changed under the read).
+    val sources = resolveVectorSources(base.sources) { getBaseSource(it) as? VectorSource }
+    val currentOnDrawnSources by rememberUpdatedState(onDrawnSources)
+    SideEffect { currentOnDrawnSources(sources.keys.toSet()) }
+    DisposableEffect(Unit) { onDispose { currentOnDrawnSources(emptySet()) } }
     val zoomedOut = HighlightBand("out", POI_HIGHLIGHT_MIN_ZOOM, POI_HIGHLIGHT_OVER_PLACE_NAMES_ZOOM)
     val near = HighlightBand("near", POI_HIGHLIGHT_OVER_PLACE_NAMES_ZOOM, MAX_ZOOM)
     val under = base.placeNames
     if (under != null) {
         // Keyed: another style has its place names in another layer.
-        key(under) { Anchor.Below(under) { HighlightLayers(base, pois, icons, dark, satellite, onSelect, zoomedOut) } }
+        key(under) { Anchor.Below(under) { HighlightLayers(base, sources, pois, icons, dark, satellite, onSelect, zoomedOut) } }
     } else {
-        HighlightLayers(base, pois, icons, dark, satellite, onSelect, zoomedOut)
+        HighlightLayers(base, sources, pois, icons, dark, satellite, onSelect, zoomedOut)
     }
-    HighlightLayers(base, pois, icons, dark, satellite, onSelect, near)
+    HighlightLayers(base, sources, pois, icons, dark, satellite, onSelect, near)
 }
 
 /** The style spec's default maxzoom of a layer (maplibre-compose's too). */
@@ -387,6 +410,7 @@ private data class HighlightBand(
 @Composable
 private fun HighlightLayers(
     base: PoiBase,
+    sources: Map<String, VectorSource>,
     pois: PubkyPois,
     icons: Map<PoiSource, PoiIcon>,
     dark: Boolean,
@@ -399,9 +423,7 @@ private fun HighlightLayers(
     val select = { tileId: Long -> pois.placeOf(tileId)?.let(onSelect) ?: Unit }
     for ((index, poiSource) in base.sources.withIndex()) {
         key(poiSource) {
-            // Null when the style has no such source (it changed under the read).
-            val styleSource: Source? = getBaseSource(poiSource.source)
-            val source = styleSource as? VectorSource
+            val source = sources[poiSource.source]
             val icon = icons[poiSource]
             val prefix = "${APP_LAYER_PREFIX}pois-${band.name}-$index"
             if (source != null) {
