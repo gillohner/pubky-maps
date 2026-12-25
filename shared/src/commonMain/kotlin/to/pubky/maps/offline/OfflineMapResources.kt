@@ -100,6 +100,8 @@ class OfflineMapResources(
     private val offlineMode: () -> Boolean = { OfflineMode.on },
     /** Strips solid edge-connected border areas on regional WMTS tiles off the main thread. */
     private val aerialTileFilter: (url: String, bytes: ByteArray) -> AerialTileFilter = ::defaultAerialTileFilter,
+    /** Optional URL rewrite used only by benchmark builds to serve fixture tiles behind built-in entries. */
+    private val rewriteUrl: ((String) -> String?)? = null,
 ) : MapResourceProvider {
     private val client by lazy(createClient)
     private val downloads = Semaphore(OfflineLimits.PARALLEL_REQUESTS)
@@ -117,7 +119,7 @@ class OfflineMapResources(
                         kind == MapResourceKind.Style ||
                             downloading() ||
                             offlineMode() ||
-                            (kind == MapResourceKind.Tile && isBlankAerialTileCandidate(url))
+                            (kind == MapResourceKind.Tile && (isBlankAerialTileCandidate(url) || rewriteUrl?.invoke(url) != null))
                     )
             )
 
@@ -223,9 +225,10 @@ class OfflineMapResources(
         range: LongRange?,
         shortTimeout: Boolean,
     ): FetchResult {
+        val targetUrl = rewriteUrl?.invoke(url) ?: url
         val response =
             try {
-                client.get(url) {
+                client.get(targetUrl) {
                     priorEtag?.let { header(HttpHeaders.IfNoneMatch, it) }
                     priorModified?.let { header(HttpHeaders.IfModifiedSince, GMTDate(it.toEpochMilliseconds()).toHttpDate()) }
                     range?.let { header(HttpHeaders.Range, "bytes=${it.first}-${it.last}") }

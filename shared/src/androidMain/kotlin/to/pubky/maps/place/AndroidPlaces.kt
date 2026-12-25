@@ -89,6 +89,8 @@ fun androidPlaceServices(
     core: (suspend () -> to.pubky.maps.core.PubkyMapsCore)? = typed?.core,
     /** Looks up a bookmarked or collected Overture place in downloaded regions by target URI. */
     findOverturePlace: (suspend (uri: String) -> PlaceRef?)? = null,
+    /** Optional URL rewrite used only by benchmark builds to probe fixture tiles behind built-in entries. */
+    tileUrlRewrite: ((String) -> String?)? = null,
 ): PlaceServices {
     fun servers(service: Service): List<String> = (settings.settings.value ?: AppSettings()).servers[service].map { it.url }
     val client = searchHttpClient(appVersion)
@@ -212,7 +214,7 @@ fun androidPlaceServices(
         streetPhotos = StreetPhotosController(HttpPanoramax(client, servers = { servers(Service.Panoramax) }), main, health),
         streetPhotoLayer = StreetPhotoLayer(HttpStreetPhotoTiles(client), main, health),
         streetWalk = StreetWalk(HttpStreetWalk(client, servers = { servers(Service.Panoramax) }), main),
-        tileLayers = TileLayers(HttpTileProbe(client), main, health),
+        tileLayers = TileLayers(HttpTileProbe(client, tileUrlRewrite), main, health),
         departures = DeparturesController(HttpTransportApi(client, servers = { servers(Service.Departures) }), main, health),
         bitcoin =
             BitcoinLayer(

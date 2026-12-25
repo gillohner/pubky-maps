@@ -7,8 +7,9 @@ nothing; `dev` never compares commits; uploads, the release edits that publish i
 tag move and name its commit, and a v* draft's publish (found in GitHub's release list) are tried
 again when GitHub fails them, and a run whose edit keeps failing fails without deleting the files of
 the build before; the file of the build before is deleted, a delete that GitHub fails is tried again
-while the release still lists the file, and one that keeps failing, or a listing of the release's
-files that GitHub fails, only warns. CI: android.yml, build job.
+while the release still lists the file, one whose re-list fails warns that it could not be checked,
+and one that keeps failing, or a listing of the release's files that GitHub fails, only warns.
+CI: android.yml, build job.
 
 Usage: publish-check.py
 """
@@ -30,9 +31,10 @@ failures = []
 # (the first n `release edit` calls that publish the release again, or that name its commit, the
 # `api` calls that publish a v* draft, the uploads, the file deletes, the listings of the release's
 # file names, or the listings of its files with their sizes at the end, fail), DELETE_LOST (the first
-# n deletes delete the file, but GitHub's answer is lost). The release lists the files of this build
-# and the old pubky-maps-old.apk until it is deleted. The v* release is a draft, which GitHub's
-# releases/tags/<tag> does not find.
+# n deletes delete the file, but GitHub's answer is lost), LIST_SKIP (the first n file-name
+# listings pass before LIST_FAILS applies), OLD_FILES (comma-separated old files). The release
+# lists the files of this build and OLD_FILES (default pubky-maps-old.apk) until deleted. The v*
+# release is a draft, which GitHub's releases/tags/<tag> does not find.
 FAKE_GH = f"""#!/usr/bin/env python3
 import json, os, sys
 args = sys.argv[1:]
@@ -54,10 +56,18 @@ elif args[:2] == ["release", "view"]:
     if "targetCommitish" in args:
         print("{live_sha}")
     elif "--json" in args:
-        if fails("SIZES_FAILS" if "size" in args[-1] else "LIST_FAILS"):
-            sys.exit("gh: Bad Gateway (HTTP 502)")
+        if "size" in args[-1]:
+            if fails("SIZES_FAILS"):
+                sys.exit("gh: Bad Gateway (HTTP 502)")
+        else:
+            seen_file = os.environ["CALLS"] + ".list_seen"
+            seen = int(open(seen_file).read()) if os.path.exists(seen_file) else 0
+            open(seen_file, "w").write(str(seen + 1))
+            if seen >= int(os.environ.get("LIST_SKIP", "0")) and fails("LIST_FAILS"):
+                sys.exit("gh: Bad Gateway (HTTP 502)")
         gone = os.environ["CALLS"] + ".deleted"
-        names = [n for n in ("pubky-maps-new.apk", "pubky-maps-old.apk", "SHA256SUMS")
+        old = [n for n in os.environ.get("OLD_FILES", "pubky-maps-old.apk").split(",") if n]
+        names = [n for n in ("pubky-maps-new.apk", *old, "SHA256SUMS")
                  if not (os.path.exists(gone) and n in open(gone).read().split())]
         print("\\n".join(n + " 1" if "size" in args[-1] else n for n in names))
     elif "EXISTS" not in os.environ:
@@ -108,7 +118,8 @@ print(json.dumps({"feed": json.dumps({"versionCode": int(os.environ["LIVE_VC"])}
 
 
 def publish(tag, *, status="ahead", live_vc=5, exists=True, draft_fails=0, target_fails=0, publish_fails=0,
-            upload_fails=0, listed=True, delete_fails=0, delete_lost=0, list_fails=0, sizes_fails=0):
+            upload_fails=0, listed=True, delete_fails=0, delete_lost=0, list_fails=0, list_skip=0,
+            sizes_fails=0, old_files=("pubky-maps-old.apk",)):
     """Runs publish.sh for a build with versionCode 7; returns (exit code, `published` output, gh calls, stderr)."""
     with tempfile.TemporaryDirectory() as tmp:
         bin_dir, dist = Path(tmp, "bin"), Path(tmp, "dist")
@@ -131,7 +142,8 @@ def publish(tag, *, status="ahead", live_vc=5, exists=True, draft_fails=0, targe
                "TARGET_FAILS": str(target_fails), "PUBLISH_FAILS": str(publish_fails),
                "UPLOAD_FAILS": str(upload_fails), "DELETE_FAILS": str(delete_fails),
                "DELETE_LOST": str(delete_lost), "LIST_FAILS": str(list_fails),
-               "SIZES_FAILS": str(sizes_fails)}
+               "LIST_SKIP": str(list_skip), "SIZES_FAILS": str(sizes_fails),
+               "OLD_FILES": ",".join(old_files)}
         if listed:
             env["LISTED"] = "1"
         if exists:
@@ -254,13 +266,28 @@ deletes = [c for c in log if c[:2] == ["release", "delete-asset"]]
 expect(code == 0 and published == ["published=true"] and len(deletes) == 1 and "could not be deleted" not in out,
        f"dev, lost delete answer: {code} {published} {len(deletes)} deletes {log} {out}")
 
-# GitHub keeps failing a delete, or does not list the release's files: the publish is complete, so
-# the run is green and warns that the old file stays until the next publish.
+# Two old files where the first delete is flaky: both are deleted and the run is green.
+code, published, log, out = publish("edge", old_files=("pubky-maps-old-1.apk", "pubky-maps-old-2.apk"), delete_fails=2)
+deletes = [c for c in log if c[:2] == ["release", "delete-asset"]]
+expect(code == 0 and published == ["published=true"]
+       and [c[3] for c in deletes] == ["pubky-maps-old-1.apk"] * 3 + ["pubky-maps-old-2.apk"]
+       and out.count("::warning::gh release delete-asset") == 2
+       and "could not be deleted" not in out and "could not check" not in out,
+       f"edge, two old files with flaky first delete: {code} {published} {deletes} {out}")
+
+# GitHub keeps failing a delete, fails the re-list after a lost delete, or does not list the
+# release's files: the publish is complete, so the run is green and warns accurately.
 code, published, log, out = publish("edge", delete_fails=99)
 deletes = [c for c in log if c[:2] == ["release", "delete-asset"]]
 expect(code == 0 and published == ["published=true"] and len(deletes) == 3
        and "::warning::the old file pubky-maps-old.apk of the edge release could not be deleted" in out,
        f"edge, failing delete: {code} {published} {len(deletes)} deletes {log} {out}")
+code, published, log, out = publish("edge", delete_lost=1, list_skip=1, list_fails=99)
+deletes = [c for c in log if c[:2] == ["release", "delete-asset"]]
+expect(code == 0 and published == ["published=true"] and len(deletes) == 1
+       and "::warning::could not check whether the old file pubky-maps-old.apk of the edge release was deleted" in out
+       and "could not be deleted" not in out,
+       f"edge, failing relist after lost delete: {code} {published} {len(deletes)} deletes {log} {out}")
 code, published, log, out = publish("edge", list_fails=99)
 expect(code == 0 and published == ["published=true"] and not any(c[:2] == ["release", "delete-asset"] for c in log)
        and "::warning::GitHub did not list the edge release's files" in out,

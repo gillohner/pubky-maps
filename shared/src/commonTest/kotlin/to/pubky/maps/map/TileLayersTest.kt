@@ -1,5 +1,11 @@
 package to.pubky.maps.map
 
+import io.ktor.client.HttpClient
+import io.ktor.client.engine.mock.MockEngine
+import io.ktor.client.engine.mock.respond
+import io.ktor.http.HttpHeaders
+import io.ktor.http.HttpStatusCode
+import io.ktor.http.headersOf
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
@@ -466,5 +472,30 @@ class TileLayersTest {
             assertEquals(ServerDefaults.SENTINEL2_URL, asked.first())
             assertTrue("TILEMATRIX=12" in asked[1], asked[1])
             assertEquals(TileLayerState.Shown(defaults.first()), layers.state.value[Service.Satellite])
+        }
+
+    @Test
+    fun httpTileProbeRewritesTargetUrlWhenConfigured() =
+        runTest {
+            val requested = mutableListOf<String>()
+            val client =
+                HttpClient(MockEngine) {
+                    engine {
+                        addHandler { request ->
+                            requested += request.url.toString()
+                            respond(
+                                content = byteArrayOf(1, 2, 3),
+                                status = HttpStatusCode.OK,
+                                headers = headersOf(HttpHeaders.ContentType, "image/png"),
+                            )
+                        }
+                    }
+                }
+            val probe =
+                HttpTileProbe(client) { url ->
+                    if (url.startsWith("https://tiles.maps.eox.at/")) "http://127.0.0.1:18493/sat/probe.png" else null
+                }
+            probe.probe(ServerDefaults.SENTINEL2_URL)
+            assertEquals(listOf("http://127.0.0.1:18493/sat/probe.png"), requested)
         }
 }

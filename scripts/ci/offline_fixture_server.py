@@ -21,10 +21,12 @@ Usage: offline_fixture_server.py <port> <request log>
 import json
 import math
 import re
+import struct
 import sys
 import threading
 import time
 import urllib.parse
+import zlib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 port = int(sys.argv[1])
@@ -129,7 +131,19 @@ def bakery_layer(x: int, y: int) -> bytes:
     return field(3, layer + varint(5 << 3) + varint(4096))
 
 
+def solid_png(width: int, height: int, rgb: tuple[int, int, int]) -> bytes:
+    """A minimal RGB PNG tile for the Satellite fixture in frame-timing runs."""
+    def chunk(kind: bytes, data: bytes) -> bytes:
+        return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data) & 0xFFFFFFFF)
+
+    row = b"\x00" + bytes(rgb) * width
+    raw = zlib.compress(row * height)
+    ihdr = struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0)
+    return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", ihdr) + chunk(b"IDAT", raw) + chunk(b"IEND", b"")
+
+
 TILE = water_tile() + place_layer()
+SAT_TILE = solid_png(256, 256, (54, 78, 52))
 
 BAKERY_HOURS = "24/7"
 BAKERY_PHONE = "+41 44 000 00 00"
@@ -219,6 +233,9 @@ class Handler(BaseHTTPRequestHandler):
             if len(parts) == 6 and parts[3] == "14":
                 body = TILE + bakery_layer(int(parts[4]), int(parts[5]))
             self.send(200, body, "application/x-protobuf")
+        elif self.path.startswith("/sat/"):
+            self.log_line({})
+            self.send(200, SAT_TILE, "image/png")
         else:
             self.log_line({})
             self.send(404, b"", "text/plain")

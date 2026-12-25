@@ -74,6 +74,7 @@ class MainActivity : ComponentActivity() {
                 lastMapView = app.lastMapView,
                 onDarkChange = ::setSystemBars,
                 tracks = AppTracks(app.tracks, incomingTracks.receiveAsFlow()),
+                onMapRenderStats = benchmarkMapRenderStats(this),
             )
         }
     }

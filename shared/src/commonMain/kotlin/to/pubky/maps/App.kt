@@ -62,6 +62,7 @@ import to.pubky.maps.map.MapLayerConfig
 import to.pubky.maps.map.MapLinkConfig
 import to.pubky.maps.map.MapMissingServices
 import to.pubky.maps.map.MapRegionConfig
+import to.pubky.maps.map.MapRenderStats
 import to.pubky.maps.map.MapRoute
 import to.pubky.maps.map.MapTrackConfig
 import to.pubky.maps.map.MapUpdateConfig
@@ -285,6 +286,7 @@ fun App(
      * default) at the start and on each change; Android sets the system bars' icons by it.
      */
     onDarkChange: (Boolean) -> Unit = {},
+    onMapRenderStats: ((MapRenderStats) -> Unit)? = null,
 ) {
     val loaded by settingsRepository.settings.collectAsStateWithLifecycle()
     // Place photos and profile pictures, with the app's User-Agent like every other request. Coil
@@ -318,6 +320,7 @@ fun App(
                 onMapDrawn,
                 lastMapView,
                 tracks,
+                onMapRenderStats,
             )
         }
         val dialog = updatesState?.dialog
@@ -395,6 +398,7 @@ private fun AppNavigation(
     onMapDrawn: () -> Unit,
     lastMapView: LastMapViewStore?,
     tracks: AppTracks?,
+    onMapRenderStats: ((MapRenderStats) -> Unit)?,
 ) {
     val update: ((AppSettings) -> AppSettings) -> Unit = remember(settingsRepository) { { settingsRepository.update(it) } }
     // Outlives SettingsDestination so an in-flight reset finishes its post-write update even if the user leaves.
@@ -622,12 +626,13 @@ private fun AppNavigation(
                     )
                 }
             val mapLayers =
-                remember(settings.mapType, settings.detailsOn, update) {
+                remember(settings.mapType, settings.detailsOn, update, onMapRenderStats) {
                     MapLayerConfig(
                         mapType = settings.mapType,
                         mapDetails = settings.detailsOn,
                         onMapTypeChange = { type -> update { it.copy(mapType = type) } },
                         onMapDetailChange = { detail, on -> update { it.withDetail(detail, on) } },
+                        onMapRenderStats = onMapRenderStats,
                     )
                 }
             val mapTracks =

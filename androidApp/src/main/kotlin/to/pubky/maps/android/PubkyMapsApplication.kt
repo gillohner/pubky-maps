@@ -175,6 +175,7 @@ class PubkyMapsApplication : Application() {
             veganOffline = offlineSources,
             core = core::get,
             findOverturePlace = offlineSources::overturePlace,
+            tileUrlRewrite = benchmarkSatelliteRewrite(this),
         )
     }
 
@@ -290,6 +291,7 @@ class PubkyMapsApplication : Application() {
             keepsCopy = { offlineStarted?.hasStyle(it) == true },
             // The regions' style and tiles, and in debug builds the region-pack test's folder.
             local = AllLocalMapFiles(listOfNotNull(regionPackProbe(this), regions.mapFiles)),
+            rewriteUrl = benchmarkSatelliteRewrite(this),
         )
         // Offline mode follows the user's setting for the whole process, from the moment it is read.
         scope.launch { settingsRepository.stored.collect { OfflineMode.set(it.offlineMode) } }

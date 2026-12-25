@@ -67,7 +67,7 @@ if [ -z "$result" ]; then
     exit 1
 fi
 status=0
-python3 -I "$here/frame_timing.py" "$out/benchmarkData.json" "$here/frame-timing-baseline.json" > "$out/frame-timing.md" || status=$?
+python3 -I "$here/frame_timing.py" "$out/benchmarkData.json" "$here/frame-timing-baseline.json" --map-stats "$out/logcat.txt" > "$out/frame-timing.md" || status=$?
 cat "$out/frame-timing.md"
 grep -v '^::' "$out/frame-timing.md" >> "${GITHUB_STEP_SUMMARY:-/dev/null}" || true
 exit "$status"

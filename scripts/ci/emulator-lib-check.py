@@ -5,11 +5,14 @@ it reads the screen when such a dialog covers it anyway, against a fake adb that
 dumps in turn (excerpts of real ones from the CI emulator, API 35). Another app's dialog is
 dismissed with "Wait" and the screen read again, so checked_of on a dump_ui read sees the app's
 switch, not the dialog; a failed read right after a dismissal is read again; at most 3 reads, 1 s
-apart; this app's own dialog fails the read, and a wait there. Every dump_ui read in scripts/ci/*.sh
-is a whole `name=$(dump_ui ...) || exit 1` line, as a read inside another command's arguments only
-ends that command substitution on this app's own dialog: a check that a node does not show would
-then pass. A fail inside `$(wait_for ...)` and the caller's `|| fail` both print their error line,
-the app's last log lines once. tap_to taps a row again on the first read that shows it after a read
+apart; this app's own dialog fails the read, and a wait there. Every `$(dump_ui ...)` read in
+`scripts/ci/*.sh` is a whole `name=$(dump_ui ...) || exit 1` line, and every `$(...)` call to
+a wrapper that reads `dump_ui` (`wait_for`, `scroll_to`, `wait_ready`, `wait_for_start`,
+`tap_to`, ...) is a whole `name=$(...) || fail|exit 1` line without `local` (optional waits run in
+the main shell as `if wait_for ... > "$out/xy"; then ...`), as a read inside another command's
+arguments only ends that command substitution on this app's own dialog: a check that a node does
+not show would then pass. A fail inside `$(wait_for ...)` and the caller's `|| fail` both print
+their error line, the app's last log lines once. tap_to taps a row again on the first read that shows it after a read
 dismissed such a dialog and the page did not open, once per dismissal, where the row is then, and
 never when no dialog came or the page opened behind it; every other tap in scripts/ci/*.sh says why
 it is not one. The first check of each screenshot emulator-pubky-pois.sh's open_at takes goes
@@ -284,16 +287,285 @@ status, stdout, stderr, dumps, taps, sleeps = run(
     [anr("Pubky Maps"), SETTINGS], 'if centre_of "$(dump_ui map)" "Retry" > /dev/null; then echo shown; fi; echo "went on"')
 expect((status, stdout) == (0, "went on"), f"an inline read on our own ANR: {(status, stdout)}, not the pass the scan below rules out")
 
-# So every read in the emulator scripts has that form, the assignment alone (`local dump=$(...)`
-# returns local's status, 0) and nothing but dump_ui and its words inside (`$(dump_ui x | cat)`
-# returns cat's). A bare `dump_ui name > /dev/null` is not scanned: in the script's own shell it
-# stops the script (emulator-smoke.sh's map wait).
+# An optional `if wait_for ... > "$out/xy"` runs in the main shell so our own ANR stops the script
+# at once (where `if xy=$(wait_for ...)` would swallow the subshell's exit 1 and keep going), while
+# a missing node still skips the body cleanly.
+status, stdout, stderr, dumps, taps, sleeps = run(
+    [anr("Pubky Maps"), SETTINGS],
+    'if wait_for "Download now" 3 > "$out/xy"; then read -r xy < "$out/xy"; echo "tapped:$xy"; fi; echo "went on"')
+expect((status, stdout, dumps, taps) == (1, "", 1, []),
+       f"our own ANR in main-shell optional wait_for: {(status, stdout, dumps, taps)}, not a stop after one read")
+expect("::error::Pubky Maps is not responding (ANR)" in stderr,
+       f"our own ANR in main-shell optional wait_for not named: {stderr!r}")
+
+status, stdout, stderr, dumps, taps, sleeps = run(
+    [SETTINGS],
+    'if wait_for "Follow local rules" 10 > "$out/xy"; then read -r xy < "$out/xy"; echo "tapped:$xy"; fi; echo "went on"')
+expect((status, stdout, dumps, taps) == (0, "tapped:215 2385\nwent on", 1, []),
+       f"main-shell optional wait_for when found: {(status, stdout, dumps, taps)}; {stderr}")
+
+status, stdout, stderr, dumps, taps, sleeps = run(
+    [SETTINGS],
+    'if wait_for "Download now" 0 > "$out/xy"; then read -r xy < "$out/xy"; echo "tapped:$xy"; fi; echo "went on"')
+expect((status, stdout, dumps, taps) == (0, "went on", 0, []),
+       f"main-shell optional wait_for when absent: {(status, stdout, dumps, taps)}; {stderr}")
+
+# An unguarded `if xy=$(wait_for ...)` swallows our own ANR and keeps going, which the scan below rules out.
+status, stdout, stderr, dumps, taps, sleeps = run(
+    [anr("Pubky Maps"), SETTINGS],
+    'if xy=$(wait_for "Download now" 3); then echo "tapped:$xy"; fi; echo "went on"')
+expect((status, stdout) == (0, "went on"),
+       f"an unguarded subshell wait_for on our own ANR: {(status, stdout)}, not the silent pass the scan rules out")
+
+# A helper redirected to a file (`street_photos_shown > "$out/..." || rc=$?`) stops on our own ANR
+# on the first try instead of returning rc=1 to a retry loop.
+status, stdout, stderr, dumps, taps, sleeps = run(
+    [anr("Pubky Maps"), SETTINGS],
+    'probe() { local dump; dump=$(dump_ui p) || exit 1; echo ok; }; '
+    'rc=0; probe > "$out/p" || rc=$?; echo "went on"')
+expect((status, stdout, dumps) == (1, "", 1),
+       f"our own ANR in main-shell helper with || rc=$?: {(status, stdout, dumps)}")
+
+# So every dump_ui read and every subshell call to a wrapper that reads dump_ui has that form:
+# no `local name=$(...)`, no `if xy=$(wait_for ...)`, no bare `echo "$(wait_for ...)"`, no trailing
+# pipe/background after `|| fail`, and ending with `|| exit 1` (dump_ui) or `|| fail` / `|| exit 1`
+# (wrappers). Bare calls without `$(...)` run in the main shell and fail directly.
+HEREDOC_START = re.compile(r"""(?<!<)<<(?!<)(-?)\s*(?:'([^']+)'|"([^"]+)"|\\?([A-Za-z0-9_]+))""")
+FUNC_DEF = re.compile(r"^\s*(?:function\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*(?:\(\))?\s*(\{.*)?$")
+LIB_SCRIPTS = ("anr-lib.sh", "emulator-lib.sh")
+
+
+def strip_shell_comment(line):
+    """Code portion of a bash line before an unquoted `#` comment."""
+    quote, escaped = None, False
+    for i, ch in enumerate(line):
+        if escaped:
+            escaped = False
+        elif ch == "\\" and quote != "'":
+            escaped = True
+        elif quote is not None:
+            if ch == quote:
+                quote = None
+        elif ch in ("'", '"'):
+            quote = ch
+        elif ch == "#" and (i == 0 or line[i - 1].isspace()):
+            return line[:i]
+    return line
+
+
+def count_unquoted_braces(code):
+    """Net `{` minus `}` outside single/double quotes in a bash code fragment."""
+    quote, escaped, depth = None, False, 0
+    for ch in code:
+        if escaped:
+            escaped = False
+        elif ch == "\\" and quote != "'":
+            escaped = True
+        elif quote is not None:
+            if ch == quote:
+                quote = None
+        elif ch in ("'", '"'):
+            quote = ch
+        elif ch == "{":
+            depth += 1
+        elif ch == "}":
+            depth -= 1
+    return depth
+
+
+def heredoc_delimiter(code):
+    """Returns (delimiter, strip_tabs) if code starts a heredoc, else None."""
+    m = HEREDOC_START.search(code)
+    if not m:
+        return None
+    delim = next(g for g in m.groups()[1:] if g is not None)
+    return delim, m.group(1) == "-"
+
+
+def parse_functions(text):
+    """Maps function name -> body lines for one bash file, skipping heredocs and comments."""
+    funcs = {}
+    stack = []  # list of [name, body_lines, brace_depth]
+    pending_name = None
+    heredoc = None
+    for line in text.splitlines():
+        if heredoc is not None:
+            delim, strip_tabs = heredoc
+            if (line.lstrip("\t") if strip_tabs else line) == delim:
+                heredoc = None
+            continue
+        code = strip_shell_comment(line)
+        hd = heredoc_delimiter(code)
+        if pending_name is not None:
+            if code.strip().startswith("{"):
+                depth = count_unquoted_braces(code)
+                stack.append([pending_name, [code], depth])
+                pending_name = None
+                if stack[-1][2] <= 0:
+                    name, body, _ = stack.pop()
+                    funcs[name] = body
+                if hd:
+                    heredoc = hd
+                continue
+            pending_name = None
+        m = FUNC_DEF.match(code)
+        if m and (m.group(2) is not None or code.rstrip().endswith("()")):
+            fname, rest = m.group(1), m.group(2)
+            if rest is None:
+                pending_name = fname
+            else:
+                depth = count_unquoted_braces(rest)
+                stack.append([fname, [rest], depth])
+                if depth <= 0:
+                    name, body, _ = stack.pop()
+                    funcs[name] = body
+        elif stack:
+            if code.strip():
+                stack[-1][1].append(code)
+            stack[-1][2] += count_unquoted_braces(code)
+            if stack[-1][2] <= 0:
+                name, body, _ = stack.pop()
+                funcs[name] = body
+        if hd:
+            heredoc = hd
+    return funcs
+
+
+def find_dump_wrappers(named_texts):
+    """Maps each script name -> sorted dump-reading wrapper names visible in that script."""
+    by_script = {name: parse_functions(text) for name, text in named_texts}
+    lib_funcs = {}
+    for lib in LIB_SCRIPTS:
+        lib_funcs.update(by_script.get(lib, {}))
+    wrappers_by_script = {}
+    for name, _ in named_texts:
+        # Script's own definitions shadow shared library helpers (as bash sourcing does).
+        funcs = {**lib_funcs, **by_script[name]} if name not in LIB_SCRIPTS else by_script[name]
+        dumpers = {"dump_ui"}
+        changed = True
+        while changed:
+            changed = False
+            pat = re.compile(r"\b(?:" + "|".join(re.escape(d) for d in sorted(dumpers)) + r")\b")
+            for fname, body in funcs.items():
+                if fname not in dumpers and pat.search("\n".join(body)):
+                    dumpers.add(fname)
+                    changed = True
+        wrappers_by_script[name] = sorted(dumpers - {"dump_ui"}, key=len, reverse=True)
+    return wrappers_by_script
+
+
 READ = re.compile(r"(\$\(|`)\s*dump_ui\b")
-WHOLE_READ = re.compile(r"^\s*[A-Za-z_][A-Za-z0-9_]*=\$\(dump_ui [^()$;|&`]*(\$\{?[A-Za-z0-9_]+\}?[^()$;|&`]*)*\) \|\| exit 1$")
-for script in sorted(LIB.parent.glob("*.sh")):
-    for number, line in enumerate(script.read_text().splitlines(), 1):
-        if READ.search(line) and not WHOLE_READ.match(line) and not line.lstrip().startswith("#"):
-            failures.append(f"{script.name}:{number}: read the dump as `name=$(dump_ui ...) || exit 1` on a line of its own: {line.strip()}")
+WHOLE_READ = re.compile(
+    r"^\s*[A-Za-z_][A-Za-z0-9_]*=\$\(dump_ui [^()$;|&`]*(\$\{?[A-Za-z0-9_]+\}?[^()$;|&`]*)*\) \|\| exit 1\s*(?:#.*)?$"
+)
+TAIL_GUARD = r"(?:exit 1\s*(?:#.*)?|fail\b(?:[^\"';|&\n]|\"[^\"]*\"|'[^']*')*(?:#.*)?)$"
+
+
+def join_or_continuation(lines, index):
+    """Joins a trailing `||` or `|| \\` continuation onto the current line."""
+    joined = lines[index].rstrip()
+    if joined.endswith("|| \\") and index + 1 < len(lines):
+        return f"{joined[:-1].rstrip()} {lines[index + 1].lstrip()}"
+    if joined.endswith("||") and index + 1 < len(lines):
+        return f"{joined} {lines[index + 1].lstrip()}"
+    return joined
+
+
+def scan_dump_reads(named_texts, wrappers_by_script=None):
+    """Fails any unsafe `$(dump_ui ...)` or `$(<wrapper> ...)` read in named_texts."""
+    if wrappers_by_script is None:
+        wrappers_by_script = find_dump_wrappers(named_texts)
+    found = []
+    for name, text in named_texts:
+        wrappers = wrappers_by_script[name] if isinstance(wrappers_by_script, dict) else wrappers_by_script
+        wrapper_alt = "|".join(re.escape(w) for w in wrappers)
+        wrapper_read = re.compile(rf"(\$\(|`)\s*(?:{wrapper_alt})\b") if wrappers else None
+        whole_wrapper = (
+            re.compile(
+                rf"^\s*[A-Za-z_][A-Za-z0-9_]*=\$\((?:{wrapper_alt})\b"
+                rf"[^()$;|&`]*(\$\{{?[A-Za-z0-9_]+\}}?[^()$;|&`]*)*\) \|\| {TAIL_GUARD}"
+            )
+            if wrappers
+            else None
+        )
+        lines = text.splitlines()
+        heredoc = None
+        for idx, line in enumerate(lines):
+            number = idx + 1
+            if heredoc is not None:
+                delim, strip_tabs = heredoc
+                if (line.lstrip("\t") if strip_tabs else line) == delim:
+                    heredoc = None
+                continue
+            code = strip_shell_comment(line)
+            hd = heredoc_delimiter(code)
+            if READ.search(code):
+                joined = join_or_continuation(lines, idx)
+                if not WHOLE_READ.match(joined):
+                    found.append(f"{name}:{number}: read the dump as `name=$(dump_ui ...) || exit 1` on a line of its own: {line.strip()}")
+            if wrapper_read and wrapper_read.search(code):
+                joined = join_or_continuation(lines, idx)
+                if not whole_wrapper.match(joined):
+                    found.append(
+                        f"{name}:{number}: call dump wrappers in `$(...)` as `name=$(...) || fail ...` "
+                        f"on a line of its own (without `local`), or run in the main shell: {line.strip()}"
+                    )
+            if hd:
+                heredoc = hd
+    return found
+
+
+script_texts = [(script.name, script.read_text()) for script in sorted(LIB.parent.glob("*.sh"))]
+wrappers_by_script = find_dump_wrappers(script_texts)
+wrappers = sorted({w for ws in wrappers_by_script.values() for w in ws}, key=len, reverse=True)
+for required in ("wait_for", "wait_gone", "scroll_to", "wait_ready", "wait_for_start", "tap_to"):
+    expect(required in wrappers_by_script["emulator-lib.sh"] or any(required in ws for ws in wrappers_by_script.values()),
+           f"find_dump_wrappers missed {required}: {wrappers_by_script}")
+failures.extend(scan_dump_reads(script_texts, wrappers_by_script))
+
+# Cross-script collision & bash parser checks: a non-wrapper in another script with a colliding
+# name neither hides the library wrapper nor taints other scripts, indented functions and `<<`
+# heredocs are parsed accurately.
+shadow_check = find_dump_wrappers([
+    ("emulator-lib.sh", 'wait_for() {\n    dump=$(dump_ui wait) || exit 1\n}\n'),
+    ("a.sh", 'wait_for() { echo plain; }\nother() {\n    if true; then echo ok; fi\n    helper() {\n        dump=$(dump_ui h) || exit 1\n    }\n}\n'),
+    ("b.sh", 'uses_heredoc() {\n    cat <<\'EOF\'\ndump_ui fake\nEOF\n}\n'),
+])
+expect("wait_for" not in shadow_check["a.sh"] and "helper" in shadow_check["a.sh"],
+       f"shadow/nested function check failed: {shadow_check['a.sh']}")
+expect("wait_for" in shadow_check["b.sh"] and "uses_heredoc" not in shadow_check["b.sh"],
+       f"heredoc/cross-script check failed: {shadow_check['b.sh']}")
+
+# Self-tests of scan_dump_reads: catches unguarded wrapper subshells, `local`, inline calls, and
+# piped/backgrounded tails, while accepting guarded assignments, continuations, heredocs, and
+# main-shell optional waits.
+for bad_line in (
+    'if xy=$(wait_for "Download now" 3); then adb shell input tap $xy; fi',
+    'xy=$(scroll_to "Theme")',
+    'local xy=$(wait_for "Settings" 10) || fail "no Settings"',
+    'echo "$(wait_ready done 5)"',
+    'xy=$(wait_for_start "Café" 5) || return 1',
+    'xy=`wait_for "Settings" 10` || fail "no Settings"',
+    'xy=$(wait_for "Settings" 10) || fail "no Settings" &',
+    'xy=$(wait_for "Settings" 10) || fail "no Settings" | true',
+    'xy=$(wait_for "Settings" 10) || exit 1; echo ok',
+):
+    expect(len(scan_dump_reads([("fake.sh", bad_line)], wrappers)) == 1,
+           f"scan_dump_reads did not reject unsafe line: {bad_line!r}")
+
+for good_line in (
+    'xy=$(wait_for "Settings" 10) || fail "no Settings"',
+    'xy=$(scroll_to "Theme") || exit 1',
+    'xy=$(wait_for "Settings" 10) ||\n    fail "no Settings"',
+    'xy=$(wait_for "Settings" 10) || \\\n    fail "no Settings"',
+    'dump=$(dump_ui map) || \\\n    exit 1',
+    'if wait_for "Download now" 3 > "$out/xy"; then read -r xy < "$out/xy"; fi',
+    'tap_to "$xy" "a" "b" 10 > /dev/null ||\n    fail "no b"',
+    'cat <<"EOF"\n$(wait_for "x" 3)\nEOF',
+    '# if xy=$(wait_for "Download now" 3); then echo ok; fi',
+):
+    expect(scan_dump_reads([("fake.sh", good_line)], wrappers) == [],
+           f"scan_dump_reads rejected valid line: {good_line!r}")
 
 # The first check of each screenshot open_at takes in emulator-pubky-pois.sh goes through again: the
 # map draws its highlights once idle, which can come later than open_at's fixed 8 s (a slow software

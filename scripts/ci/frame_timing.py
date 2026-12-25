@@ -35,10 +35,11 @@ whose P99 is at most 32 ms keeps its plain spread: the 32 ms rule is not scaled.
 Exit 0: every gated path is within its gate. 1: a path is over its gate. 2: the result file lacks a
 path of the baseline, or a path has no frames. Checked by scripts/ci/frame-timing-check.py.
 
-Usage: frame_timing.py <benchmarkData.json> [<baseline.json>]
+Usage: frame_timing.py <benchmarkData.json> [<baseline.json>] [--map-stats <logcat.txt>]
        frame_timing.py --baseline <benchmarkData.json> <benchmarkData.json> <benchmarkData.json>...
 """
 import json
+import re
 import statistics
 import sys
 
@@ -186,7 +187,53 @@ def runner_factor(name, measured, baseline):
     return min(max(speed, 1.0), MAX_RUNNER_FACTOR)
 
 
-def report(result, baseline):
+def parse_map_stats(path):
+    """Reads PubkyMapsMapStats JSON lines from logcat [path] into {path_name: stats}."""
+    found = {}
+    try:
+        with open(path, encoding="utf-8", errors="replace") as f:
+            text = f.read()
+    except OSError as e:
+        raise BadResult(f"{path}: {e}") from e
+    for line in text.splitlines():
+        match = re.search(r"PubkyMapsMapStats:\s*(\{.*\})\s*$", line)
+        if not match:
+            continue
+        try:
+            entry = json.loads(match.group(1))
+        except ValueError as e:
+            raise BadResult(f"{path}: invalid PubkyMapsMapStats JSON: {e}") from e
+        name = entry.get("path")
+        if name:
+            found[name] = entry
+    return found
+
+
+def map_stats_lines(map_stats):
+    """Markdown table summarizing MapLibre's own frame stats and raster layer counts per path."""
+    if not map_stats:
+        return []
+    lines = [
+        "",
+        "### MapLibre render timing (MapEvent.FrameRendered; first iteration left out)",
+        "",
+        "| Path | Raster layers | Map frames | Render P50 / P90 / P99 / Max (ms) | Encode P50 / P90 / P99 (ms) | Draw calls P50 / Max |",
+        "| --- | ---: | ---: | --- | --- | --- |",
+    ]
+    for name in sorted(map_stats):
+        entry = map_stats[name]
+        lines.append(
+            f"| `{name}` | {entry.get('rasterLayers', 0)} | {entry.get('frames', 0)} | "
+            f"{entry.get('renderP50', 0.0):.1f} / {entry.get('renderP90', 0.0):.1f} / "
+            f"{entry.get('renderP99', 0.0):.1f} / {entry.get('renderMax', 0.0):.1f} | "
+            f"{entry.get('encodeP50', 0.0):.1f} / {entry.get('encodeP90', 0.0):.1f} / "
+            f"{entry.get('encodeP99', 0.0):.1f} | "
+            f"{entry.get('drawCallsP50', 0.0):.1f} / {entry.get('drawCallsMax', 0.0):.1f} |"
+        )
+    return lines
+
+
+def report(result, baseline, map_stats=None):
     """(Markdown lines, failures, missing paths)."""
     measured = {name: numbers(frames) for name, frames in paths(result).items()}
     lines = [
@@ -219,6 +266,7 @@ def report(result, baseline):
             f"| `{name}` | {now['p50']:.1f} | {now['p90']:.1f} | {now['p99']:.1f} | {now['longest']:.1f} |"
             f" {now['frames']} | {was} | {speed} | {verdict} |"
         )
+    lines.extend(map_stats_lines(map_stats or {}))
     missing = sorted(set(baseline) - set(measured))
     return lines, failures, missing
 
@@ -232,18 +280,28 @@ def load(path):
 
 
 def main(argv):
-    try:
-        if len(argv) >= 2 and argv[1] == "--baseline":
-            if len(argv) < 5:
-                print(__doc__, file=sys.stderr)
-                return 2
-            print(json.dumps({"paths": baseline_of([load(path) for path in argv[2:]])}, indent=2))
-            return 0
-        if len(argv) not in (2, 3):
+    args = list(argv[1:])
+    map_stats_path = None
+    if "--map-stats" in args:
+        idx = args.index("--map-stats")
+        if idx + 1 >= len(args):
             print(__doc__, file=sys.stderr)
             return 2
-        baseline = load(argv[2]).get("paths", {}) if len(argv) == 3 else {}
-        lines, failures, missing = report(load(argv[1]), baseline)
+        map_stats_path = args[idx + 1]
+        del args[idx : idx + 2]
+    try:
+        if len(args) >= 1 and args[0] == "--baseline":
+            if len(args) < 4:
+                print(__doc__, file=sys.stderr)
+                return 2
+            print(json.dumps({"paths": baseline_of([load(path) for path in args[1:]])}, indent=2))
+            return 0
+        if len(args) not in (1, 2):
+            print(__doc__, file=sys.stderr)
+            return 2
+        baseline = load(args[1]).get("paths", {}) if len(args) == 2 else {}
+        map_stats = parse_map_stats(map_stats_path) if map_stats_path else {}
+        lines, failures, missing = report(load(args[0]), baseline, map_stats=map_stats)
     except BadResult as e:
         print(f"::error::frame timing: {e}")
         return 2

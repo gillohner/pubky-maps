@@ -314,6 +314,28 @@ def update_offered(button, reads):
     return False if seen else None
 
 
+def no_offer_failure(offered, unreadable, still_offered):
+    """Failure text when `update_offered` did not confirm the map without an offer, or None."""
+    if offered is None:
+        return unreadable
+    if offered:
+        return still_offered
+    return None
+
+
+def open_installed_app(start_line, wait_log):
+    """Opens N+1 from Android's "App installed" dialog, or directly with am start when missing."""
+    try:
+        node = find(lambda n: "packageinstaller" in n and re.search(r'text="(Open|OPEN)"', n), 60,
+                    "Android's Open button")
+        shot("3-android-installed")
+        tap(node, "Open")
+    except Missing:
+        log("no Open button after the install; starting the app directly")
+    if not wait_log(start_line, 60):
+        adb("shell", "am", "start", "-W", "-n", f"{PKG}/.android.MainActivity", timeout=120)
+
+
 def tap(node, what):
     x, y = center(node)
     adb("shell", "input", "tap", str(x), str(y))
@@ -337,6 +359,7 @@ def launch():
 
 
 def main():
+    # Setup runs before the app starts, so failures here raise directly without an app log.
     work = Path(tempfile.mkdtemp())
     good, tampered = build_feeds(work)
     Fixture.feeds = {"good": good, "tampered": tampered}
@@ -397,11 +420,13 @@ def main():
         if not refused:
             failures.append("tampered feed: the start-up check did not refuse it")
         find(is_("Settings"), 120, "the map screen")
-        offered = update_offered("Settings", 1)
-        if offered is None:
-            failures.append("tampered feed: the screen could not be read to check that nothing was offered")
-        elif offered:
-            failures.append("tampered feed: an update was offered")
+        err = no_offer_failure(
+            update_offered("Settings", 1),
+            "tampered feed: the screen could not be read to check that nothing was offered",
+            "tampered feed: an update was offered",
+        )
+        if err:
+            failures.append(err)
         tap(find(is_("Settings"), 120, "the Settings button"), "Settings")
         scroll_to(has("not signed with the Pubky Maps key"), "the refused feed's reason in Settings")
         shot("1-tampered-feed")
@@ -441,11 +466,13 @@ def main():
         if not wait_log(r"updates: automatic check: \S+ \(\d+\) is available", 120):
             failures.append("restart: no start-up check confirmed the kept update")
         find(is_("Settings, update ready"), 120, "the Settings button with its update dot after a restart")
-        offered = update_offered("Settings, update ready", 2)
-        if offered is None:
-            failures.append("restart: the screen could not be read to check that the update was not offered again")
-        elif offered:
-            failures.append("restart: the update was offered again over the map after the dialog had offered it")
+        err = no_offer_failure(
+            update_offered("Settings, update ready", 2),
+            "restart: the screen could not be read to check that the update was not offered again",
+            "restart: the update was offered again over the map after the dialog had offered it",
+        )
+        if err:
+            failures.append(err)
         tap(find(is_("Settings, update ready"), 30, "the Settings button with its dot"), "Settings")
         card = f"Pubky Maps {NEW_NAME} is ready"
         find(lambda n: has(card)(n) and not has(card + " to install")(n), 60,
@@ -484,15 +511,7 @@ def main():
                 failures.append("update: no hand-over to the installer in the log")
             # Android's "App installed" dialog: Open, as a user would; else start the app directly.
             start_line = rf"updates: {re.escape(NEW_NAME)} \({NEW_CODE}\) on edge; automatic checks (on|off)"
-            try:
-                node = find(lambda n: "packageinstaller" in n and re.search(r'text="(Open|OPEN)"', n), 60,
-                            "Android's Open button")
-                shot("3-android-installed")
-                tap(node, "Open")
-            except Missing:
-                log("no Open button after the install; starting the app directly")
-            if not wait_log(start_line, 60):
-                adb("shell", "am", "start", "-W", "-n", f"{PKG}/.android.MainActivity", timeout=120)
+            open_installed_app(start_line, wait_log)
             started = wait_log(start_line, 180)
             report["steps"]["new_build_started"] = started.group(0) if started else None
             if not started:

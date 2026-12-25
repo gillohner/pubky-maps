@@ -42,7 +42,10 @@ screenshot() { adb exec-out screencap -p > "$out/$1.png"; }
 # `name=$(dump_ui ...) || exit 1` on a line of its own (not `local name=$(...)`, which returns
 # local's status), so the script stops there: inside another command's arguments the failure ends
 # only that command substitution, and a check that a node does not show would pass
-# (emulator-lib-check.py holds scripts/ci/*.sh to this). As scripts/ci/emulator.py's dump().
+# (emulator-lib-check.py holds scripts/ci/*.sh to this). Functions that call `dump_ui`
+# (`wait_for`, `scroll_to`, `tap_to`, ...) have the same rule inside `$(...)`: only
+# `name=$(...) || fail ...` (or `|| exit 1`, never `local name=$(...)`); an optional `wait_for`
+# runs in the main shell (`if wait_for ... > "$out/xy"; then ...`). As scripts/ci/emulator.py's dump().
 dump_ui() {
     local file="$out/$1.xml" dismissed=false read
     for read in 1 2 3; do

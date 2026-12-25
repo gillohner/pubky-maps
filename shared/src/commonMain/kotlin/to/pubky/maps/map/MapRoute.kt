@@ -75,6 +75,7 @@ import org.maplibre.compose.location.LocationTrackingStatus
 import org.maplibre.compose.location.rememberDefaultLocationProvider
 import org.maplibre.compose.location.rememberLocationState
 import org.maplibre.compose.location.rememberSystemSettingsLauncher
+import org.maplibre.compose.map.MapEvent
 import org.maplibre.compose.map.MapState
 import org.maplibre.compose.map.MaplibreMap
 import org.maplibre.compose.map.StyleLoadState
@@ -305,6 +306,15 @@ data class MapWriteConfig(
     val typedPostsGrant: TypedPostsGrant = TypedPostsGrant.Unknown,
 )
 
+/** One MapLibre render frame measurement and the number of raster layers in the live style. */
+data class MapRenderStats(
+    val encodingMicros: Long = -1L,
+    val renderingMicros: Long = -1L,
+    val drawCalls: Long = -1L,
+    val totalDrawCalls: Long = -1L,
+    val rasterLayers: Int = 0,
+)
+
 /** Map type and overlay layer selection for [MapRoute]. */
 @Immutable
 data class MapLayerConfig(
@@ -312,6 +322,7 @@ data class MapLayerConfig(
     val mapDetails: Set<MapDetail> = MapLayerChoice.DEFAULT_DETAILS,
     val onMapTypeChange: (MapType) -> Unit = {},
     val onMapDetailChange: (MapDetail, Boolean) -> Unit = { _, _ -> },
+    val onMapRenderStats: ((MapRenderStats) -> Unit)? = null,
 )
 
 /** Opened GPX track state and actions for [MapRoute]. */
@@ -762,6 +773,32 @@ fun MapRoute(
         val styleReady =
             snapshotFlow { mapState.style.loadState is StyleLoadState.Ready && mapState.style.baseStyle is BaseStyle.Uri }
         if (awaitMapDrawn(mapState.events, styleReady)) mapDrawn()
+    }
+
+    val mapRenderStatsCallback by rememberUpdatedState(layers.onMapRenderStats)
+    LaunchedEffect(mapState, mapRenderStatsCallback != null) {
+        val callback = mapRenderStatsCallback ?: return@LaunchedEffect
+        var rasterLayers = runCatching { mapState.style.layers.count { it.type == "raster" } }.getOrDefault(0)
+        launch {
+            snapshotFlow {
+                runCatching { mapState.style.layers.count { it.type == "raster" } }.getOrDefault(rasterLayers)
+            }.collect { count ->
+                rasterLayers = count
+                callback(MapRenderStats(rasterLayers = count))
+            }
+        }
+        mapState.events.collect { event ->
+            val stats = (event as? MapEvent.FrameRendered)?.stats ?: return@collect
+            callback(
+                MapRenderStats(
+                    encodingMicros = stats.encodingTime.inWholeMicroseconds,
+                    renderingMicros = stats.renderingTime.inWholeMicroseconds,
+                    drawCalls = stats.drawCallCount,
+                    totalDrawCalls = stats.totalDrawCallCount,
+                    rasterLayers = rasterLayers,
+                ),
+            )
+        }
     }
 
     // The next start opens where the camera last rested, or where the user had moved it when the map

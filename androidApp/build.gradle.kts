@@ -342,6 +342,8 @@ androidComponents {
         // manifest that declares the receiver is added here.
         if (variant.buildType == "benchmarkRelease") {
             variant.sources.manifests.addStaticManifestFile("src/benchmarkRelease/AndroidManifest.xml")
+        } else {
+            variant.sources.kotlin?.addStaticSourceDirectory("src/standard/kotlin")
         }
     }
     beforeVariants { variant ->

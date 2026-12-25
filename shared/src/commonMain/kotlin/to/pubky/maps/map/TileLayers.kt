@@ -99,9 +99,11 @@ fun interface TileProbe {
  */
 class HttpTileProbe(
     private val client: HttpClient,
+    private val rewriteUrl: ((String) -> String?)? = null,
 ) : TileProbe {
     override suspend fun probe(template: String) {
-        val response = client.get(tileUrl(template, PROBE_Z, PROBE_X, PROBE_Y))
+        val url = tileUrl(template, PROBE_Z, PROBE_X, PROBE_Y)
+        val response = client.get(rewriteUrl?.invoke(url) ?: url)
         if (!response.status.isSuccess()) {
             val retryAfter = response.headers[HttpHeaders.RetryAfter]?.trim()?.toLongOrNull()
             throw SearchHttpException(response.status.value, retryAfter?.seconds)

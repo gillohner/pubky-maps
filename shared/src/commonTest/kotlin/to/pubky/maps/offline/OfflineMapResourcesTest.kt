@@ -742,4 +742,39 @@ class OfflineMapResourcesTest {
             val notFound = assertIs<MapResourceLoad.Failed>(provider.load(offline = false, url = ignMissing, style = false))
             assertEquals(MapResourceError.NotFound, notFound.reason)
         }
+
+    @Test
+    fun rewriteUrlAcceptsAndFetchesFixtureWithoutTouchingRealServer() =
+        runTest {
+            val requested = ArrayList<String>()
+            val sentinelUrl = "https://tiles.maps.eox.at/wmts/1.0.0/s2cloudless-2016_3857/default/g/15/11507/17142.jpg"
+            val fixtureUrl = "http://127.0.0.1:18493/sat/sentinel/15/11507/17142"
+            val engine =
+                MockEngine { request ->
+                    requested += request.url.toString()
+                    respond(byteArrayOf(7, 8, 9), HttpStatusCode.OK)
+                }
+            val withoutRewrite =
+                OfflineMapResources(
+                    { HttpClient(engine) { expectSuccess = false } },
+                    downloading = { false },
+                    clock = clock,
+                    offlineMode = { false },
+                )
+            assertFalse(withoutRewrite.accepts(sentinelUrl, MapResourceKind.Tile))
+
+            val withRewrite =
+                OfflineMapResources(
+                    { HttpClient(engine) { expectSuccess = false } },
+                    downloading = { false },
+                    clock = clock,
+                    offlineMode = { false },
+                    rewriteUrl = { url -> if (url == sentinelUrl) fixtureUrl else null },
+                )
+            assertTrue(withRewrite.accepts(sentinelUrl, MapResourceKind.Tile))
+            assertFalse(withRewrite.accepts("http://127.0.0.1:18493/tiles/1/14/0/0.pbf", MapResourceKind.Tile))
+            val loaded = assertIs<MapResourceLoad.Bytes>(withRewrite.load(offline = false, url = sentinelUrl, style = false))
+            assertContentEquals(byteArrayOf(7, 8, 9), loaded.bytes)
+            assertEquals(listOf(fixtureUrl), requested)
+        }
 }

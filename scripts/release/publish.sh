@@ -23,8 +23,9 @@
 # the same release when made twice); one that still fails after five tries fails the run. Making the
 # release is a single call: a second try after a lost answer would fail on the release the first one
 # made. A file of an older build whose delete fails is tried again while the release still lists it
-# (a lost answer may have deleted it); one that stays only warns: the publish is complete without it
-# (the feed and SHA256SUMS name this build's files), and the next publish deletes it.
+# (a lost answer may have deleted it); one that stays, or whose re-list fails, only warns: the
+# publish is complete without it (the feed and SHA256SUMS name this build's files), and the next
+# publish deletes any leftover.
 #
 # In GitHub Actions it writes `published=true` (or `false` when it published nothing) to the step's
 # outputs, so the job that installs the published APK runs only when there is one.
@@ -55,9 +56,9 @@ upload() {
   change_gh release upload "$tag" "$@" --clobber -R "$repo"
 }
 
-# A read from GitHub (`gh <args>`), tried three times; it fails the run when GitHub does not answer.
-# Only the answer of the attempt that worked is printed: a failed `gh api` prints GitHub's error
-# body on stdout.
+# A read from GitHub (`gh <args>`), tried three times; returns 1 when GitHub does not answer
+# (callers decide whether to fail or warn). Only the answer of the attempt that worked is printed:
+# a failed `gh api` prints GitHub's error body on stdout.
 read_gh() {
   local out i
   for i in 1 2 3; do
@@ -78,7 +79,7 @@ asset_names() {
 
 # Deletes the release's files that are not in dist/ (those of older builds); see the top.
 delete_old_files() {
-  local keep listed a i
+  local keep listed a i checked
   keep=$(cd "$dist" && ls)
   if ! listed=$(asset_names); then
     echo "::warning::GitHub did not list the $tag release's files; the files of older builds stay until the next publish" >&2
@@ -86,14 +87,22 @@ delete_old_files() {
   fi
   for a in $listed; do
     grep -qxF "$a" <<< "$keep" && continue
+    checked=1
     for i in 1 2 3; do
       gh release delete-asset "$tag" "$a" -R "$repo" --yes && continue 2
       echo "::warning::gh release delete-asset $tag $a failed (attempt $i)" >&2
       sleep $((i * 10))
-      listed=$(asset_names) || break
+      if ! listed=$(asset_names); then
+        checked=0
+        break
+      fi
       grep -qxF "$a" <<< "$listed" || continue 2
     done
-    echo "::warning::the old file $a of the $tag release could not be deleted; the next publish deletes it" >&2
+    if [ "$checked" -eq 0 ]; then
+      echo "::warning::could not check whether the old file $a of the $tag release was deleted; the next publish deletes any leftover" >&2
+    else
+      echo "::warning::the old file $a of the $tag release could not be deleted; the next publish deletes it" >&2
+    fi
   done
 }
 
