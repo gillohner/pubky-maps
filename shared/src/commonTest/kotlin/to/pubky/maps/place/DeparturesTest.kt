@@ -1328,6 +1328,7 @@ class DeparturesTest {
                   {"stopId":"gen-pl","name":"Place","lat":52.5210,"lon":13.41,"modes":["BUS"]},
                   {"stopId":"gen-st","name":"Saint","lat":52.5210,"lon":13.41,"modes":["BUS"]},
                   {"stopId":"gen-east","name":"East","lat":52.5210,"lon":13.41,"modes":["BUS"]},
+                  {"stopId":"gen-park","name":"Park","lat":52.5210,"lon":13.41,"modes":["BUS"]},
                   {"stopId":"gen-bhf","name":"S+U Bhf (Berlin)","lat":52.5210,"lon":13.41,"modes":["BUS"]},
                   {"stopId":"real-station","name":"Central Station","lat":52.5212,"lon":13.41,"modes":["REGIONAL_RAIL"]}
                 ]""",
@@ -1341,6 +1342,66 @@ class DeparturesTest {
         assertTrue(motisCandidates(guardStops, "Abbey Road", StopKind.Rail).isEmpty())
         assertTrue(motisCandidates(guardStops, "Queens Boulevard", StopKind.Rail).isEmpty())
         assertTrue(motisCandidates(guardStops, "Saint Marks Place", StopKind.Rail).isEmpty())
+        assertTrue(motisCandidates(guardStops, "Bryant Park", StopKind.Rail).isEmpty())
+
+        // 5. NYC "42nd Street–Bryant Park" folds park/pk to match "42 St-Bryant Pk".
+        assertEquals(stopNameVariants("42nd Street–Bryant Park"), stopNameVariants("42 St-Bryant Pk"))
+        val bryantPoint = GeoPoint(40.754222, -73.984569)
+        val bryantStops =
+            parseMotisStops(
+                """[
+                  {"stopId":"bus-bryant-130m","name":"W 42 St/6 Av","lat":40.75525,"lon":-73.98400,"modes":["BUS"]},
+                  {"stopId":"sub-bryant","name":"42 St-Bryant Pk","parentId":"D16","lat":40.75450,"lon":-73.98450,"modes":["SUBWAY"]}
+                ]""",
+                bryantPoint,
+            )
+        assertEquals("sub-bryant", motisCandidates(bryantStops, "42nd Street–Bryant Park", StopKind.Rail).first().id)
+    }
+
+    @Test
+    fun motisNamedMatchPrefersFittingModesBeforeMismatchedExactName() {
+        val leicesterPoint = GeoPoint(51.5113, -0.1281)
+        val leicesterStops =
+            parseMotisStops(
+                """[
+                  {"stopId":"bus-leicester","name":"Leicester Square","lat":51.51146,"lon":-0.12810,"modes":["BUS"]},
+                  {"stopId":"sub-leicester","name":"Leicester Square Underground Station","lat":51.51170,"lon":-0.12810,"modes":["SUBWAY"]}
+                ]""",
+                leicesterPoint,
+            )
+        // London "Leicester Square" (railway=station): boundary-matched SUBWAY at 44 m beats exact-name BUS at 18 m.
+        assertEquals(
+            listOf("sub-leicester", "bus-leicester"),
+            motisCandidates(leicesterStops, "Leicester Square", StopKind.Rail).map { it.id },
+        )
+        // Same two stops for a bus stop place: exact-name BUS comes first.
+        assertEquals(
+            listOf("bus-leicester", "sub-leicester"),
+            motisCandidates(leicesterStops, "Leicester Square", StopKind.Bus).map { it.id },
+        )
+        // A rail place with only a fitting name in BUS (and an unrelated TRAM within 50 m) still gets the named BUS stop first.
+        val busOnlyStops =
+            parseMotisStops(
+                """[
+                  {"stopId":"tram-beside","name":"Charing Cross","lat":51.51145,"lon":-0.12810,"modes":["TRAM"]},
+                  {"stopId":"bus-leicester","name":"Leicester Square","lat":51.51220,"lon":-0.12810,"modes":["BUS"]}
+                ]""",
+                leicesterPoint,
+            )
+        assertEquals(
+            listOf("bus-leicester", "tram-beside"),
+            motisCandidates(busOnlyStops, "Leicester Square", StopKind.Rail).map { it.id },
+        )
+        // Same comparator chooses inside a parentId group: fitting boundary-matched platform beats mismatched exact-name platform.
+        val grouped =
+            parseMotisStops(
+                """[
+                  {"stopId":"p-bus-exact","name":"Leicester Square","parentId":"leicester","lat":51.51146,"lon":-0.12810,"modes":["BUS"]},
+                  {"stopId":"p-sub-boundary","name":"Leicester Square Underground Station","parentId":"leicester","lat":51.51170,"lon":-0.12810,"modes":["SUBWAY"]}
+                ]""",
+                leicesterPoint,
+            )
+        assertEquals("p-sub-boundary", motisCandidates(grouped, "Leicester Square", StopKind.Rail).single().id)
     }
 
     @Test

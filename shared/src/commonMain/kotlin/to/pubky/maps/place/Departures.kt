@@ -594,9 +594,10 @@ fun parseMotisStops(
 /**
  * Ranks MOTIS stops that match [name] within [NAMED_STOP_M] or lie within [NEAREST_STOP_M],
  * merging platforms sharing a non-null [MotisStop.parentId] into the best-matching platform while
- * keeping standalone stops (`parentId == null`) distinct. Exact matches come before boundary matches,
- * then nearest stops beside the place, preferring stops whose [MotisStop.modes] fit [kind] and then
- * nearest distance within each tier.
+ * keeping standalone stops (`parentId == null`) distinct. Named matches (exact or boundary) come
+ * before stops within [NEAREST_STOP_M]; within named matches and within [NEAREST_STOP_M], stops
+ * whose [MotisStop.modes] fit [kind] or are unknown come before mismatched modes, then exact before
+ * boundary matches, fitting before unknown modes, and nearest distance.
  */
 fun motisCandidates(
     stops: List<MotisStop>,
@@ -610,6 +611,12 @@ fun motisCandidates(
         val tier: Int,
         val modeRank: Int,
     )
+    val candidateOrder =
+        compareBy<Scored> { if (it.tier == 2) 1 else 0 }
+            .thenBy { if (it.modeRank == 2) 1 else 0 }
+            .thenBy { it.tier }
+            .thenBy { it.modeRank }
+            .thenBy { it.stop.distance }
     val scored =
         stops.mapNotNull { stop ->
             if (stop.distance > NAMED_STOP_M) return@mapNotNull null
@@ -635,17 +642,13 @@ fun motisCandidates(
             ungrouped += item
         } else {
             val prev = mergedByParent[parent]
-            if (prev == null ||
-                item.tier < prev.tier ||
-                (item.tier == prev.tier && item.modeRank < prev.modeRank) ||
-                (item.tier == prev.tier && item.modeRank == prev.modeRank && item.stop.distance < prev.stop.distance)
-            ) {
+            if (prev == null || candidateOrder.compare(item, prev) < 0) {
                 mergedByParent[parent] = item
             }
         }
     }
     return (mergedByParent.values + ungrouped)
-        .sortedWith(compareBy<Scored> { it.tier }.thenBy { it.modeRank }.thenBy { it.stop.distance })
+        .sortedWith(candidateOrder)
         .map { it.stop }
 }
 
@@ -696,6 +699,7 @@ private val GENERIC_STOP_NAMES =
         "rd",
         "blvd",
         "pl",
+        "pk",
         "e",
         "w",
         "n",
@@ -720,7 +724,7 @@ private val BERLIN_LEADING_U = Regex("^u\\s+", RegexOption.IGNORE_CASE)
 private val BERLIN_LEADING_S = Regex("^s\\s+", RegexOption.IGNORE_CASE)
 private val BHF_TOKEN = Regex("\\bbhf\\b", RegexOption.IGNORE_CASE)
 private val ENGLISH_STREET_TAILS =
-    setOf("st", "street", "av", "ave", "avenue", "rd", "road", "blvd", "boulevard", "pl", "place", "sq", "square")
+    setOf("st", "street", "av", "ave", "avenue", "rd", "road", "blvd", "boulevard", "pl", "place", "sq", "square", "pk", "park")
 
 private fun stripBerlinAdditions(segment: String): String {
     val withoutTrailing = segment.replace(BERLIN_TRAILING, "").trim()
@@ -832,6 +836,10 @@ private fun foldStopTokens(normalized: String): String {
 
             token == "place" || token == "pl" -> {
                 tokens += "pl"
+            }
+
+            token == "park" || token == "pk" -> {
+                tokens += "pk"
             }
 
             token == "east" -> {

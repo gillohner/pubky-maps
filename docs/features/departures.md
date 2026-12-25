@@ -19,15 +19,16 @@ with its next departures, as Google Maps lists them on a stop's page.
 - Elsewhere in the world, the app skips Transport API servers without a request and asks Transitous
   (or any custom MOTIS 2 server on the list). A place where the timetable has no stops or no
   departures has no section.
-- Candidate matching within 300 m prefers exact name matches (handling town prefixes such as
-  `"Zürich, Central"`, semicolon bilingual names such as `"BTS สยาม;BTS Siam"`, non-Latin + Latin
-  pairs such as `"東京 Tōkyō"`, standard station, street, avenue and compass abbreviations, German
-  `-straße`/`-str.` compounds, and Berlin feed prefixes/suffixes `(Berlin)`, `[Tram]`, `S+U`/`S`/`U`
-  and `Bhf`), then boundary name matches, then stops within 50 m; within each tier (including the
-  50 m fallback) it prefers stops whose modes fit the place, such as rail, subway or tram before
-  bus for `railway=*` stops. MOTIS platforms sharing a `parentId` merge into one candidate, and a
-  stop whose departures list is empty (including rows with `pickupType: NOT_ALLOWED` that only set
-  down) is skipped for the next candidate.
+- Candidate matching within 300 m prefers named matches over stops within 50 m (handling town
+  prefixes such as `"Zürich, Central"`, semicolon bilingual names such as `"BTS สยาม;BTS Siam"`,
+  non-Latin + Latin pairs such as `"東京 Tōkyō"`, standard station, street, avenue, park and
+  compass abbreviations, German `-straße`/`-str.` compounds, and Berlin feed prefixes/suffixes
+  `(Berlin)`, `[Tram]`, `S+U`/`S`/`U` and `Bhf`); both among named stops and within 50 m, stops
+  whose modes do not fit the place (such as a bus stop for a `railway=*` station) sort after
+  fitting or mode-less stops, followed by exact name before boundary name, fitting modes before
+  mode-less stops, and nearest distance. MOTIS platforms sharing a `parentId` merge into one
+  candidate using the same order, and a stop whose departures list is empty (including rows with
+  `pickupType: NOT_ALLOWED` that only set down) is skipped for the next candidate.
 - When the page calls the stop by another name, the timetable's name shows under the section's
   title ("From Zürich, Bahnhofplatz/HB").
 - A point of your own (typed coordinates, a dropped pin) asks nothing.
