@@ -236,10 +236,11 @@ sheet:
    transparent while interior whites and shadows stay opaque; a quiet "No sharper imagery here"
    note shows above the credits chip past zoom 14 where only Sentinel-2 exists, such as in Nairobi,
    São Paulo, London, Bangkok, Dubai, Milan, Toronto, and German states outside Berlin, NRW and
-   Bavaria; because coverage uses stepped bounding rectangles rather than exact borders, adjacent
-   border strips and cross-border corner towns can still sit inside a national box without sharp
-   photos, falling through on blank/404 tiles without showing the note; small border places can also
-   lie outside their regional box and then show Sentinel-2 with the note), with a hybrid overlay
+   Bavaria; because coverage uses bounding rectangles rather than exact borders, each source is
+   also asked for a strip beyond its border so every town of its region sits inside; adjacent
+   border strips and cross-border corner towns fall through on transparent, stripped or 404 tiles
+   to neighbouring or global imagery without showing the note; small border places outside a
+   tighter national box can still show Sentinel-2 with the note), with a hybrid overlay
    built from the style's layers: fills, buildings and land cover are hidden so the imagery sits
    over them at full brightness, with thin light see-through roads with a soft dark casing
    (motorways and main roads stronger, small streets from zoom 15), borders, white labels with a

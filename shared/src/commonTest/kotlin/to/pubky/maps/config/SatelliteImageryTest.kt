@@ -133,22 +133,13 @@ class SatelliteImageryTest {
     private val cologne = GeoPoint(50.9375, 6.9603)
     private val dortmund = GeoPoint(51.5136, 7.4653)
     private val muenster = GeoPoint(51.9607, 7.6261)
-    private val venloNL = GeoPoint(51.3704, 6.1724)
-    private val enschede = GeoPoint(52.2215, 6.8937)
-    private val osnabrueck = GeoPoint(52.2799, 8.0472)
-    private val koblenz = GeoPoint(50.3569, 7.5890)
-    private val kassel = GeoPoint(51.3127, 9.4797)
     private val nuremberg = GeoPoint(49.4521, 11.0767)
     private val passau = GeoPoint(48.5667, 13.4319)
     private val lindau = GeoPoint(47.5461, 9.6844)
     private val garmisch = GeoPoint(47.4917, 11.0955)
     private val berchtesgaden = GeoPoint(47.6305, 13.0017)
-    private val salzburg = GeoPoint(47.8095, 13.0550)
-    private val innsbruck = GeoPoint(47.2692, 11.4041)
-    private val ulm = GeoPoint(48.4011, 9.9876)
     private val stuttgart = GeoPoint(48.7758, 9.1829)
     private val frankfurt = GeoPoint(50.1109, 8.6821)
-    private val plzen = GeoPoint(49.7384, 13.3736)
     private val antwerp = GeoPoint(51.2194, 4.4025)
     private val ghent = GeoPoint(51.0543, 3.7174)
     private val bruges = GeoPoint(51.2093, 3.2247)
@@ -157,20 +148,14 @@ class SatelliteImageryTest {
     private val lille = GeoPoint(50.6292, 3.0573)
     private val eindhoven = GeoPoint(51.4416, 5.4697)
     private val liege = GeoPoint(50.6326, 5.5797)
-    private val waterloo = GeoPoint(50.7147, 4.3991)
     private val warsaw = GeoPoint(52.2297, 21.0122)
     private val krakow = GeoPoint(50.0647, 19.9450)
     private val gdansk = GeoPoint(54.3520, 18.6466)
     private val wroclaw = GeoPoint(51.1079, 17.0385)
     private val szczecin = GeoPoint(53.4285, 14.5528)
     private val slubice = GeoPoint(52.3480, 14.5550)
-    private val frankfurtOder = GeoPoint(52.3471, 14.5506)
     private val dresden = GeoPoint(51.0504, 13.7373)
-    private val prague = GeoPoint(50.0755, 14.4378)
-    private val ostrava = GeoPoint(49.8209, 18.2625)
     private val kaliningrad = GeoPoint(54.7104, 20.4522)
-    private val lviv = GeoPoint(49.8397, 24.0297)
-    private val brestBY = GeoPoint(52.0976, 23.7340)
     private val tokyo = GeoPoint(35.6762, 139.6503)
     private val osaka = GeoPoint(34.6937, 135.5023)
     private val sapporo = GeoPoint(43.0618, 141.3545)
@@ -189,8 +174,6 @@ class SatelliteImageryTest {
     private val brisbane = GeoPoint(-27.4698, 153.0251)
     private val goldCoast = GeoPoint(-28.0167, 153.4000)
     private val melbourne = GeoPoint(-37.8136, 144.9631)
-    private val wodonga = GeoPoint(-36.1214, 146.8881)
-    private val mildura = GeoPoint(-34.1889, 142.1583)
     private val nairobi = GeoPoint(-1.2921, 36.8219)
     private val saoPaulo = GeoPoint(-23.5505, -46.6333)
     private val london = GeoPoint(51.5072, -0.1276)
@@ -370,6 +353,7 @@ class SatelliteImageryTest {
         assertTrue(berlinSpec.covers(berlin))
         assertFalse(berlinSpec.covers(potsdam))
         assertFalse(berlinSpec.covers(oranienburg))
+        assertFalse(berlinSpec.covers(munich))
         assertEquals(19, berlinSpec.maxZoom)
 
         val nrwSpec = satelliteSpecOf(ServerDefaults.NRW_URL)
@@ -378,11 +362,11 @@ class SatelliteImageryTest {
         assertTrue(nrwSpec.covers(muenster))
         assertTrue(nrwSpec.covers(aachen))
         assertTrue(nrwSpec.covers(kleve))
-        assertFalse(nrwSpec.covers(venloNL))
-        assertFalse(nrwSpec.covers(enschede))
-        assertFalse(nrwSpec.covers(osnabrueck))
-        assertFalse(nrwSpec.covers(koblenz))
-        assertFalse(nrwSpec.covers(kassel))
+        assertFalse(nrwSpec.covers(berlin))
+        assertFalse(nrwSpec.covers(munich))
+        assertFalse(nrwSpec.covers(frankfurt))
+        assertFalse(nrwSpec.covers(amsterdam))
+        assertFalse(nrwSpec.covers(brussels))
         assertEquals(19, nrwSpec.maxZoom)
 
         val bavariaSpec = satelliteSpecOf(ServerDefaults.BAVARIA_URL)
@@ -392,14 +376,11 @@ class SatelliteImageryTest {
         assertTrue(bavariaSpec.covers(lindau))
         assertTrue(bavariaSpec.covers(garmisch))
         assertTrue(bavariaSpec.covers(berchtesgaden))
-        assertFalse(bavariaSpec.covers(salzburg))
-        assertFalse(bavariaSpec.covers(innsbruck))
-        assertFalse(bavariaSpec.covers(bregenz))
-        assertFalse(bavariaSpec.covers(ulm))
         assertFalse(bavariaSpec.covers(stuttgart))
         assertFalse(bavariaSpec.covers(frankfurt))
-        assertFalse(bavariaSpec.covers(plzen))
         assertFalse(bavariaSpec.covers(konstanz))
+        assertFalse(bavariaSpec.covers(zurich))
+        assertFalse(bavariaSpec.covers(vienna))
         assertEquals(19, bavariaSpec.maxZoom)
 
         val flandersSpec = satelliteSpecOf(ServerDefaults.FLANDERS_URL)
@@ -410,11 +391,10 @@ class SatelliteImageryTest {
         assertTrue(flandersSpec.covers(leuven))
         assertTrue(flandersSpec.covers(voeren))
         assertFalse(flandersSpec.covers(lille))
-        assertFalse(flandersSpec.covers(sasVanGent))
-        assertFalse(flandersSpec.covers(maastricht))
         assertFalse(flandersSpec.covers(eindhoven))
         assertFalse(flandersSpec.covers(liege))
-        assertFalse(flandersSpec.covers(waterloo))
+        assertFalse(flandersSpec.covers(paris))
+        assertFalse(flandersSpec.covers(amsterdam))
         assertEquals(20, flandersSpec.maxZoom)
 
         val polandSpec = satelliteSpecOf(ServerDefaults.POLAND_URL)
@@ -425,13 +405,9 @@ class SatelliteImageryTest {
         assertTrue(polandSpec.covers(szczecin))
         assertTrue(polandSpec.covers(slubice))
         assertFalse(polandSpec.covers(berlin))
-        assertFalse(polandSpec.covers(frankfurtOder))
         assertFalse(polandSpec.covers(dresden))
-        assertFalse(polandSpec.covers(prague))
-        assertFalse(polandSpec.covers(ostrava))
         assertFalse(polandSpec.covers(kaliningrad))
-        assertFalse(polandSpec.covers(lviv))
-        assertFalse(polandSpec.covers(brestBY))
+        assertFalse(polandSpec.covers(vienna))
         assertEquals(19, polandSpec.maxZoom)
 
         val japanSpec = satelliteSpecOf(ServerDefaults.JAPAN_GSI_URL)
@@ -456,8 +432,6 @@ class SatelliteImageryTest {
         assertFalse(nswSpec.covers(brisbane))
         assertFalse(nswSpec.covers(goldCoast))
         assertFalse(nswSpec.covers(melbourne))
-        assertFalse(nswSpec.covers(wodonga))
-        assertFalse(nswSpec.covers(mildura))
         assertEquals(20, nswSpec.maxZoom)
 
         val s2 = satelliteSpecOf(ServerDefaults.SENTINEL2_URL)
@@ -476,7 +450,7 @@ class SatelliteImageryTest {
         val urls = drawn.map { it.url }
         assertTrue(urls.indexOfLast { it == ServerDefaults.IGN_FRANCE_URL } > urls.indexOfLast { it == ServerDefaults.SWISSTOPO_URL })
         assertTrue(urls.indexOfLast { it == ServerDefaults.BASEMAP_AT_URL } > urls.indexOfLast { it == ServerDefaults.SWISSTOPO_URL })
-        assertEquals(1 + 20 + 6 + 4 + 9 + 7 + 4 + 1 + 6 + 20 + 8 + 4 + 5 + 19, drawn.size)
+        assertEquals(1 + 20 + 2 + 1 + 2 + 2 + 4 + 1 + 6 + 20 + 2 + 7 + 2 + 19, drawn.size)
         assertTrue(drawn.all { it.idSuffix.startsWith("satellite") })
     }
 
@@ -841,7 +815,7 @@ class SatelliteImageryTest {
                 bratislava,
                 maribor,
                 potsdam,
-                frankfurtOder,
+                dresden,
                 seoul,
                 shanghai,
                 melbourne,
@@ -1056,5 +1030,169 @@ class SatelliteImageryTest {
         assertTrue(isRegionalSatellite(customRegional))
         assertEquals(11, satelliteSpecOf(customRegional).minZoom)
         assertEquals(256, satelliteSpecOf(customRegional).declaredTileSize(3f))
+    }
+
+    @Test
+    fun regionalBoxesCoverEveryRegionalTownFromFiveThousandPeople() {
+        val tables =
+            listOf(
+                ServerDefaults.FLANDERS_URL to
+                    listOf(
+                        "Maasmechelen" to GeoPoint(50.97, 5.69),
+                        "Halle" to GeoPoint(50.73, 4.23),
+                        "Lommel" to GeoPoint(51.23, 5.31),
+                        "Maaseik" to GeoPoint(51.10, 5.78),
+                        "Lanaken" to GeoPoint(50.89, 5.65),
+                        "Sint-Genesius-Rode" to GeoPoint(50.75, 4.36),
+                        "Sint-Gillis-Waas" to GeoPoint(51.22, 4.12),
+                        "Neerpelt" to GeoPoint(51.23, 5.44),
+                        "Mechelen-aan-de-Maas" to GeoPoint(50.97, 5.69),
+                        "Landen" to GeoPoint(50.75, 5.08),
+                        "Assenede" to GeoPoint(51.23, 3.75),
+                        "Kinrooi" to GeoPoint(51.15, 5.74),
+                        "Eisden" to GeoPoint(50.98, 5.71),
+                        "Neeroeteren" to GeoPoint(51.09, 5.70),
+                        "Hamont" to GeoPoint(51.25, 5.55),
+                        "Galmaarden" to GeoPoint(50.75, 3.97),
+                        "Gingelom" to GeoPoint(50.75, 5.13),
+                        "Lembeek" to GeoPoint(50.72, 4.22),
+                        "Heers" to GeoPoint(50.75, 5.30),
+                        "Sint-Laureins" to GeoPoint(51.24, 3.52),
+                        "Herne" to GeoPoint(50.72, 4.03),
+                        "Buizingen" to GeoPoint(50.74, 4.25),
+                        "Kaprijke" to GeoPoint(51.22, 3.62),
+                        "Dilsen" to GeoPoint(51.04, 5.72),
+                        "Alsemberg" to GeoPoint(50.74, 4.34),
+                        "Dworp" to GeoPoint(50.73, 4.30),
+                        "Achel" to GeoPoint(51.25, 5.48),
+                    ),
+                ServerDefaults.BERLIN_URL to
+                    listOf(
+                        "Heiligensee" to GeoPoint(52.61, 13.25),
+                        "Konradshöhe" to GeoPoint(52.59, 13.23),
+                    ),
+                ServerDefaults.NRW_URL to
+                    listOf(
+                        "Herzogenrath" to GeoPoint(50.87, 6.09),
+                        "Heinsberg" to GeoPoint(51.06, 6.10),
+                        "Goch" to GeoPoint(51.68, 6.16),
+                        "Geilenkirchen" to GeoPoint(50.97, 6.12),
+                        "Übach-Palenberg" to GeoPoint(50.92, 6.12),
+                        "Lotte" to GeoPoint(52.28, 7.92),
+                        "Monschau" to GeoPoint(50.55, 6.24),
+                        "Gangelt" to GeoPoint(50.99, 6.00),
+                        "Weeze" to GeoPoint(51.63, 6.20),
+                        "Kaldenkirchen" to GeoPoint(51.32, 6.20),
+                        "Waldfeucht" to GeoPoint(51.07, 5.99),
+                        "Lienen" to GeoPoint(52.15, 7.98),
+                        "Blankenheim" to GeoPoint(50.43, 6.65),
+                        "Borgholzhausen" to GeoPoint(52.10, 8.30),
+                        "Hellenthal" to GeoPoint(50.48, 6.43),
+                        "Nettersheim" to GeoPoint(50.49, 6.63),
+                        "Simmerath" to GeoPoint(50.60, 6.30),
+                        "Pfalzdorf" to GeoPoint(51.71, 6.16),
+                        "Kranenburg" to GeoPoint(51.78, 6.02),
+                    ),
+                ServerDefaults.BAVARIA_URL to
+                    listOf(
+                        "Neu-Ulm" to GeoPoint(48.39, 10.01),
+                        "Memmingen" to GeoPoint(47.98, 10.19),
+                        "Senden" to GeoPoint(48.32, 10.04),
+                        "Illertissen" to GeoPoint(48.22, 10.10),
+                        "Freilassing" to GeoPoint(47.84, 12.98),
+                        "Weißenhorn" to GeoPoint(48.31, 10.16),
+                        "Vöhringen" to GeoPoint(48.28, 10.08),
+                        "Rothenburg ob der Tauber" to GeoPoint(49.38, 10.19),
+                        "Ainring" to GeoPoint(47.81, 12.94),
+                        "Oberstdorf" to GeoPoint(47.41, 10.28),
+                        "Nersingen" to GeoPoint(48.43, 10.12),
+                        "Burkardroth" to GeoPoint(50.27, 9.99),
+                        "Bad Brückenau" to GeoPoint(50.31, 9.79),
+                        "Kahl am Main" to GeoPoint(50.07, 9.01),
+                        "Pfaffenhofen an der Roth" to GeoPoint(48.35, 10.16),
+                        "Piding" to GeoPoint(47.77, 12.92),
+                        "Bischofsheim in der Rhön" to GeoPoint(50.40, 10.01),
+                    ),
+                ServerDefaults.POLAND_URL to
+                    listOf(
+                        "Jelenia Góra" to GeoPoint(50.90, 15.73),
+                        "Kołobrzeg" to GeoPoint(54.18, 15.58),
+                        "Bartoszyce" to GeoPoint(54.25, 20.81),
+                        "Hrubieszów" to GeoPoint(50.81, 23.89),
+                        "Braniewo" to GeoPoint(54.38, 19.82),
+                        "Lidzbark Warmiński" to GeoPoint(54.13, 20.58),
+                        "Bogatynia" to GeoPoint(50.91, 14.96),
+                        "Cieplice Śląskie Zdrój" to GeoPoint(50.87, 15.68),
+                        "Morąg" to GeoPoint(53.92, 19.93),
+                        "Pasłęk" to GeoPoint(54.06, 19.66),
+                        "Kowary" to GeoPoint(50.79, 15.84),
+                        "Dobre Miasto" to GeoPoint(53.99, 20.40),
+                        "Trzebiatów" to GeoPoint(54.06, 15.26),
+                        "Orneta" to GeoPoint(54.11, 20.13),
+                        "Barczewo" to GeoPoint(53.83, 20.69),
+                        "Szklarska Poręba" to GeoPoint(50.83, 15.52),
+                        "Gryfów Śląski" to GeoPoint(51.03, 15.42),
+                        "Piechowice" to GeoPoint(50.85, 15.60),
+                        "Terespol" to GeoPoint(52.08, 23.62),
+                        "Mysłakowice" to GeoPoint(50.84, 15.78),
+                    ),
+                ServerDefaults.JAPAN_GSI_URL to
+                    listOf(
+                        "Ishinomaki" to GeoPoint(38.42, 141.30),
+                        "Shiogama" to GeoPoint(38.32, 141.03),
+                        "Masuda" to GeoPoint(34.67, 131.85),
+                        "Amami" to GeoPoint(28.38, 129.49),
+                        "Naze" to GeoPoint(28.37, 129.48),
+                        "Higashimatsushima" to GeoPoint(38.41, 141.18),
+                        "Nakamura" to GeoPoint(32.98, 132.93),
+                        "Gotō" to GeoPoint(32.68, 128.81),
+                        "Shimoda" to GeoPoint(32.95, 132.99),
+                        "Yamoto" to GeoPoint(38.43, 141.21),
+                        "Tsushima" to GeoPoint(34.21, 129.29),
+                        "Fukuechō" to GeoPoint(32.70, 128.85),
+                        "Mishōhirajō" to GeoPoint(32.96, 132.57),
+                        "Sukumo" to GeoPoint(32.93, 132.73),
+                        "Shōbudahama" to GeoPoint(38.28, 141.06),
+                        "Nishinoomote" to GeoPoint(30.73, 131.00),
+                        "Kamigotō" to GeoPoint(32.98, 129.08),
+                        "Matsushima" to GeoPoint(38.37, 141.06),
+                        "Tosashimizu" to GeoPoint(32.78, 132.96),
+                        "Koseda" to GeoPoint(30.39, 130.65),
+                        "Tokuwase" to GeoPoint(27.76, 129.03),
+                        "Seisui" to GeoPoint(28.14, 129.33),
+                        "Satohata" to GeoPoint(38.43, 141.02),
+                        "Nōkan" to GeoPoint(30.57, 130.96),
+                        "Wadomari" to GeoPoint(27.38, 128.65),
+                        "Tsuwano" to GeoPoint(34.47, 131.77),
+                        "Akaren" to GeoPoint(28.32, 129.93),
+                        "Isen" to GeoPoint(27.68, 128.94),
+                        "Miyanoura" to GeoPoint(30.43, 130.57),
+                        "Onagawa Chō" to GeoPoint(38.45, 141.45),
+                        "Amagi" to GeoPoint(27.82, 128.90),
+                        "Okugano" to GeoPoint(34.42, 131.83),
+                        "Tatsugō" to GeoPoint(28.45, 129.60),
+                        "China" to GeoPoint(27.33, 128.57),
+                        "Nakanokami" to GeoPoint(30.41, 130.91),
+                        "Chabana" to GeoPoint(27.05, 128.42),
+                    ),
+                ServerDefaults.NSW_URL to
+                    listOf(
+                        "Kosciuszko National Park" to GeoPoint(-36.26, 148.48),
+                        "Deniliquin" to GeoPoint(-35.53, 144.95),
+                        "Moama" to GeoPoint(-36.10, 144.76),
+                        "East Albury" to GeoPoint(-36.08, 146.93),
+                        "Corowa" to GeoPoint(-36.00, 146.39),
+                    ),
+            )
+        for ((url, towns) in tables) {
+            val spec = satelliteSpecOf(url)
+            for ((name, point) in towns) {
+                assertTrue(spec.covers(point), "$url must cover $name ($point)")
+                assertFalse(
+                    showNoSharperImageryNote(true, defaultList, sentinel2, point, 16.0),
+                    "Did not expect 'No sharper imagery here' at $name ($point)",
+                )
+            }
+        }
     }
 }

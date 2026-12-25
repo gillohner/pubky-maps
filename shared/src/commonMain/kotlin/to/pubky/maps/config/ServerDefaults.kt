@@ -324,16 +324,13 @@ object ServerDefaults {
                                     imageSizePx = 256,
                                     minZoom = NATIONAL_AERIAL_MIN_ZOOM,
                                     maxZoom = 20,
-                                    // Flemish Region and Brussels-Capital Region (excluding Lille, Dunkirk,
-                                    // Sas van Gent, Maastricht, Eindhoven, Breda, Liege, Namur, Charleroi, Mons).
+                                    // Flemish Region and Brussels-Capital Region with a border strip so all regional
+                                    // border towns sit inside (transparent outside Flanders; excluding Lille,
+                                    // Eindhoven and Liege).
                                     boxes =
                                         listOf(
-                                            GeoBox(west = 3.30, south = 50.76, east = 5.55, north = 51.21),
-                                            GeoBox(west = 4.15, south = 51.21, east = 5.15, north = 51.48),
-                                            GeoBox(west = 2.55, south = 50.78, east = 3.30, north = 51.36),
-                                            GeoBox(west = 3.45, south = 50.72, east = 3.70, north = 50.76),
-                                            GeoBox(west = 5.55, south = 50.74, east = 5.82, north = 50.79),
-                                            GeoBox(west = 5.15, south = 50.78, east = 5.62, north = 51.22),
+                                            GeoBox(west = 2.52, south = 50.68, east = 5.95, north = 51.38),
+                                            GeoBox(west = 4.15, south = 51.38, east = 5.20, north = 51.52),
                                         ),
                                 ),
                         ),
@@ -346,13 +343,11 @@ object ServerDefaults {
                                     imageSizePx = 256,
                                     minZoom = NATIONAL_AERIAL_MIN_ZOOM,
                                     maxZoom = 19,
-                                    // Berlin city bounds (excluding Potsdam, Oranienburg, Bernau, Teltow, Falkensee).
+                                    // Berlin city bounds (including Heiligensee and Konradshoehe; transparent
+                                    // outside Berlin; excluding Potsdam and Oranienburg).
                                     boxes =
                                         listOf(
-                                            GeoBox(west = 13.28, south = 52.415, east = 13.62, north = 52.655),
-                                            GeoBox(west = 13.095, south = 52.405, east = 13.28, north = 52.57),
-                                            GeoBox(west = 13.28, south = 52.37, east = 13.755, north = 52.48),
-                                            GeoBox(west = 13.42, south = 52.48, east = 13.65, north = 52.665),
+                                            GeoBox(west = 13.08, south = 52.33, east = 13.77, north = 52.68),
                                         ),
                                 ),
                         ),
@@ -365,20 +360,13 @@ object ServerDefaults {
                                     imageSizePx = 256,
                                     minZoom = NATIONAL_AERIAL_MIN_ZOOM,
                                     maxZoom = 19,
-                                    // North Rhine-Westphalia stepped along Dutch, Belgian and German state borders
-                                    // (including Aachen and Kleve; excluding Venlo, Nijmegen, Enschede, Kerkrade,
-                                    // Vaals, Maastricht, Liege, Koblenz, Kassel and Osnabrueck).
+                                    // North Rhine-Westphalia with a border strip so every NRW town (including
+                                    // Selfkant/Gangelt/Heinsberg/Herzogenrath/Blankenheim/Lotte) stays inside
+                                    // (transparent outside NRW; excluding Frankfurt, Amsterdam and Brussels).
                                     boxes =
                                         listOf(
-                                            GeoBox(west = 6.40, south = 50.85, east = 8.60, north = 52.10),
-                                            GeoBox(west = 6.07, south = 50.65, east = 6.40, north = 50.84),
-                                            GeoBox(west = 6.14, south = 50.84, east = 6.40, north = 51.30),
-                                            GeoBox(west = 6.20, south = 51.30, east = 6.40, north = 51.72),
-                                            GeoBox(west = 6.04, south = 51.72, east = 6.40, north = 51.90),
-                                            GeoBox(west = 6.95, south = 52.10, east = 7.90, north = 52.38),
-                                            GeoBox(west = 8.40, south = 52.10, east = 9.10, north = 52.52),
-                                            GeoBox(west = 6.40, south = 50.52, east = 8.45, north = 50.85),
-                                            GeoBox(west = 8.60, south = 51.10, east = 9.45, north = 52.10),
+                                            GeoBox(west = 5.85, south = 50.30, east = 9.48, north = 52.15),
+                                            GeoBox(west = 6.85, south = 52.15, east = 9.48, north = 52.55),
                                         ),
                                 ),
                         ),
@@ -391,19 +379,14 @@ object ServerDefaults {
                                     imageSizePx = 256,
                                     minZoom = NATIONAL_AERIAL_MIN_ZOOM,
                                     maxZoom = 19,
-                                    // Bavaria stepped along Austrian, Swiss, Czech and German state borders
-                                    // (including Lindau, Garmisch, Berchtesgaden and Passau; excluding Salzburg,
-                                    // Innsbruck, Bregenz, Konstanz, Ulm, Stuttgart, Frankfurt, Fulda, Erfurt,
-                                    // Plzen and Linz).
+                                    // Bavaria with a border strip so every Bavarian town (including Kahl am Main,
+                                    // Bad Brueckenau, Neu-Ulm, Memmingen, Oberstdorf, Lindau, Freilassing and
+                                    // Passau) stays inside (transparent outside Bavaria; excluding Stuttgart,
+                                    // Konstanz, Frankfurt, Zurich and Vienna).
                                     boxes =
                                         listOf(
-                                            GeoBox(west = 10.20, south = 47.85, east = 12.90, north = 50.10),
-                                            GeoBox(west = 9.05, south = 49.55, east = 10.20, north = 50.25),
-                                            GeoBox(west = 10.20, south = 50.10, east = 12.30, north = 50.55),
-                                            GeoBox(west = 10.10, south = 47.42, east = 12.90, north = 47.85),
-                                            GeoBox(west = 9.64, south = 47.52, east = 10.10, north = 47.78),
-                                            GeoBox(west = 12.90, south = 47.85, east = 13.80, north = 49.25),
-                                            GeoBox(west = 12.90, south = 47.55, east = 13.08, north = 47.75),
+                                            GeoBox(west = 9.58, south = 47.25, east = 13.86, north = 50.58),
+                                            GeoBox(west = 8.95, south = 49.50, east = 9.65, north = 50.30),
                                         ),
                                 ),
                         ),
@@ -510,21 +493,14 @@ object ServerDefaults {
                                     imageSizePx = 256,
                                     minZoom = NATIONAL_AERIAL_MIN_ZOOM,
                                     maxZoom = 19,
-                                    // Poland stepped along German, Czech, Slovak, Ukrainian, Belarusian,
-                                    // Lithuanian and Russian borders (including Szczecin, Swinoujscie, Slubice,
-                                    // Zgorzelec, Cieszyn, Zakopane, Suwalki and Bialystok; excluding Frankfurt
-                                    // (Oder), Berlin, Dresden, Prague, Ostrava, Kosice, Lviv, Brest, Vilnius
+                                    // Poland with a border strip so every Polish town (including Jelenia Gora,
+                                    // Bogatynia, Kolobrzeg, Braniewo, Bartoszyce, Terespol and Hrubieszow) stays
+                                    // inside (black borders stripped to transparent; excluding Berlin, Dresden
                                     // and Kaliningrad).
                                     boxes =
                                         listOf(
-                                            GeoBox(west = 16.00, south = 50.00, east = 22.80, north = 53.80),
-                                            GeoBox(west = 14.15, south = 52.60, east = 16.00, north = 54.05),
-                                            GeoBox(west = 14.553, south = 51.05, east = 16.00, north = 52.60),
-                                            GeoBox(west = 16.00, south = 53.80, east = 19.60, north = 54.85),
-                                            GeoBox(west = 20.90, south = 53.80, east = 23.45, north = 54.40),
-                                            GeoBox(west = 22.80, south = 52.55, east = 23.95, north = 53.80),
-                                            GeoBox(west = 22.80, south = 49.60, east = 23.60, north = 52.55),
-                                            GeoBox(west = 18.50, south = 49.25, east = 22.80, north = 50.00),
+                                            GeoBox(west = 14.10, south = 49.00, east = 24.16, north = 54.45),
+                                            GeoBox(west = 16.00, south = 54.45, east = 19.20, north = 54.86),
                                         ),
                                 ),
                         ),
@@ -537,14 +513,18 @@ object ServerDefaults {
                                     imageSizePx = 256,
                                     minZoom = NATIONAL_AERIAL_MIN_ZOOM,
                                     maxZoom = 18,
-                                    // Japan archipelago (Honshu, Kyushu, Shikoku, Hokkaido and Okinawa/Sakishima;
+                                    // Japan archipelago (Honshu + Shikoku, Tohoku + Hokkaido, Kyushu + Yakushima/
+                                    // Tanegashima, Okinawa + Sakishima, plus Amami, Goto and Tsushima boxes;
                                     // excluding Busan, Seoul, Shanghai, Taipei, Vladivostok and Sakhalin).
                                     boxes =
                                         listOf(
-                                            GeoBox(west = 132.00, south = 33.00, east = 141.00, north = 38.50),
-                                            GeoBox(west = 129.50, south = 31.20, east = 132.00, north = 34.40),
-                                            GeoBox(west = 139.50, south = 38.50, east = 145.80, north = 45.55),
-                                            GeoBox(west = 123.80, south = 24.00, east = 128.50, north = 27.00),
+                                            GeoBox(west = 130.80, south = 32.68, east = 141.60, north = 38.55),
+                                            GeoBox(west = 139.35, south = 38.50, east = 145.85, north = 45.55),
+                                            GeoBox(west = 129.40, south = 30.15, east = 132.10, north = 34.05),
+                                            GeoBox(west = 122.90, south = 24.00, east = 128.50, north = 27.00),
+                                            GeoBox(west = 128.35, south = 26.95, east = 130.10, north = 28.58),
+                                            GeoBox(west = 128.60, south = 32.55, east = 129.25, north = 33.30),
+                                            GeoBox(west = 129.15, south = 34.05, east = 129.55, north = 34.75),
                                         ),
                                 ),
                         ),
@@ -557,16 +537,14 @@ object ServerDefaults {
                                     imageSizePx = 256,
                                     minZoom = NATIONAL_AERIAL_MIN_ZOOM,
                                     maxZoom = 20,
-                                    // New South Wales and Australian Capital Territory (including Sydney, Canberra,
-                                    // Wollongong, Newcastle, Broken Hill, Tweed Heads, Albury and Eden; excluding
-                                    // Brisbane, Gold Coast, Melbourne, Wodonga, Mildura and Adelaide).
+                                    // New South Wales and Australian Capital Territory with a border strip so
+                                    // every NSW town (including Kosciuszko, Deniliquin, Moama, Albury, Corowa,
+                                    // Tweed Heads and Eden) stays inside (excluding Brisbane, Gold Coast,
+                                    // Melbourne and Adelaide).
                                     boxes =
                                         listOf(
-                                            GeoBox(west = 145.00, south = -35.80, east = 152.50, north = -29.00),
-                                            GeoBox(west = 141.00, south = -34.00, east = 145.00, north = -29.00),
-                                            GeoBox(west = 152.50, south = -33.00, east = 153.70, north = -28.17),
-                                            GeoBox(west = 146.85, south = -36.08, east = 150.20, north = -35.80),
-                                            GeoBox(west = 148.50, south = -37.20, east = 150.10, north = -36.08),
+                                            GeoBox(west = 140.95, south = -36.55, east = 153.70, north = -28.15),
+                                            GeoBox(west = 148.40, south = -37.55, east = 150.15, north = -36.55),
                                         ),
                                 ),
                         ),
