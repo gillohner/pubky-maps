@@ -166,8 +166,18 @@ With Android's animations removed the sheet stands at each stop on the frame aft
    date (or a small clock when waiting to be sent), text, and attached photos in one card.
    Collections stay under **Bookmark** / **Bookmarks** and **More → Add to collection**.
 9. The same place on other services ("Also on").
-10. [Street-level photos](street-level-photos.md), after "Also on".
-11. **Report a map problem**, at the end.
+10. **Reviews from Mangrove**, read-only when open reviews exist for the place on
+    [Mangrove](https://mangrove.reviews): average 5-star rating and review count, up to three cards
+    at first (**Show all N reviews** opens the rest in place), each showing reviewer name (or
+    "Anonymous"), date, 5-star rating, review text and attached photos, **Read on Mangrove** and
+    clickable licence credits (such as CC BY 4.0 or CC BY-SA 4.0). Only publicly known places
+    (OpenStreetMap places, Photon results, Pinakes places, Overture places with a stored
+    `place.uri`, and web links with a Pinakes card) ask Mangrove; dropped pins, typed coordinates,
+    foraging grid cells, uncarded `geo:` links, uncarded web links and Overture places without a
+    stored `place.uri` never ask. Reviews are cached in `place-cache.db` for offline reopening
+    and off in Offline mode.
+11. [Street-level photos](street-level-photos.md), after "Also on" and any Mangrove reviews.
+12. **Report a map problem**, at the end.
 
 Each part loads on its own. While it loads, static grey bars of its shape stand in its place (the
 card's photo, text and details; the Tags row; **Posts**), and they cross-fade to it when it comes;
@@ -256,7 +266,8 @@ public place, read with its card and Tags.
 
 `PlacePageController` loads each part on its own: the Pinakes card (read on demand when Pinakes
 does not know the place yet), the Wikipedia introduction and Wikivoyage travel guide from
-`HttpWikipedia` (off in [Offline mode](offline.md#offline-mode)), and Nexus Tags, Posts and
+`HttpWikipedia`, read-only open reviews from `HttpMangrove` (both off in [Offline mode](offline.md#offline-mode)),
+and Nexus Tags, Posts and
 people for every link of the place (collections are not loaded on place open and stay under
 **Bookmark** / **Bookmarks**). The links of the place are the one the user had, its OpenStreetMap element, the
 card's own link and the spellings people referenced for it, the card's "Also on" links people
@@ -280,6 +291,7 @@ Paths are under `shared/src/commonMain/kotlin/to/pubky/maps/`.
 - `place/PlacePageController.kt`, `place/PlacePage.kt`, `place/PlaceSheet.kt`: loading and layout.
 - `place/FollowedPlaces.kt`: bounded direct homeserver fallback for followed users' public Tags and Posts.
 - `place/Wikipedia.kt`: Wikipedia introductions and Wikivoyage travel guides in the phone's language (else English).
+- `place/MangroveReviews.kt`: read-only open reviews from Mangrove (`mangrove.reviews`).
 - `ui/MapSheet.kt`, `ui/SheetStops.kt`: the sheet, its stops and its rules; `ui/SidePanel.kt`: the
   panel beside the map; `ui/Skeleton.kt`: the grey bars.
 - `place/PlaceActionRow.kt`: the actions.

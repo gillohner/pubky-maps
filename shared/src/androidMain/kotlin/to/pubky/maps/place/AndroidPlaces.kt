@@ -149,6 +149,7 @@ fun androidPlaceServices(
                     },
                 wikipedia = HttpWikipedia(client, { servers(Service.Wikipedia) }),
                 wikivoyage = HttpWikipedia(client, { servers(Service.Wikivoyage) }, site = WikiSite.Wikivoyage),
+                mangrove = HttpMangrove(client, { servers(Service.Mangrove) }),
                 language = { Locale.getDefault().language },
                 followed = followed,
             ),

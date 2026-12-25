@@ -38,6 +38,9 @@ The app uses only public sources that need no key. Each one is credited where it
 - Place introductions and travel guides: [Wikipedia](https://www.wikipedia.org) and
   [Wikivoyage](https://www.wikivoyage.org) (CC BY-SA 4.0), fetched in the phone's language when a
   place page opens and credited in the **About** and **Travel guide** sections.
+- Open reviews: [Mangrove](https://mangrove.reviews) (CC BY 4.0, or CC BY-SA 4.0 / 3.0 where
+  specified per review), read-only when a place page opens and credited in **Reviews from Mangrove**
+  and at the bottom of the page.
 - Foraging forecast: [Open-Meteo](https://open-meteo.com/en/terms) (CC BY 4.0), 14-day rain and
   temperature per 0.1° grid cell while the Foraging layer is on, credited in Map data and on the
   forecast sheet.

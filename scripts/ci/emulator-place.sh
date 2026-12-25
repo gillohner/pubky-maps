@@ -99,6 +99,7 @@ cat > "$out/settings.json" <<JSON
   "nexus": [{"name": "Fixtures", "url": "http://127.0.0.1:$port"}],
   "valhalla": [{"name": "Fixtures", "url": "http://127.0.0.1:$port"}],
   "panoramax": [{"name": "Fixtures", "url": "http://127.0.0.1:$port"}],
+  "mangrove": [{"name": "Fixtures", "url": "http://127.0.0.1:$port"}],
   "departures": [{"name": "Fixtures", "url": "http://127.0.0.1:$port"}]}}
 JSON
 adb push "$out/settings.json" /data/local/tmp/pubky-maps-settings.json > /dev/null
@@ -408,14 +409,22 @@ check_alive "after back"
 
 # A long-press on the map drops a pin there: the point's page, named by its coordinates (the map is
 # at the route's last shown step, in Zürich), with Directions. The point is asked of no server.
+before_dropped_pin=$(wc -l < "$log")
 adb shell input swipe 540 900 540 900 1500
 wait_for_start "Dropped pin" 15 > /dev/null || fail "a long-press on the map dropped no pin"
 wait_for_start "47.3" 5 > /dev/null || fail "the dropped pin's page is not named by its coordinates"
 wait_for "Directions" 5 > /dev/null || fail "no Directions on the dropped pin's page"
 screenshot place-dropped-pin
 check_alive "dropped pin"
-# Its page asks Pinakes and Nexus nothing (the places layer is held while it is open, see layerMayAsk).
-if grep -q "geo:" "$log"; then fail "the dropped pin's point was sent to a server"; fi
+# Its page asks Pinakes, Nexus and Mangrove nothing (the places layer is held while it is open, see layerMayAsk).
+python3 -I - "$log" "$before_dropped_pin" <<'PY' || fail "the dropped pin's point was sent to a server"
+import json, sys
+lines = [json.loads(l) for l in open(sys.argv[1], encoding="utf-8") if l.strip()]
+since_pin = lines[int(sys.argv[2]):]
+assert not any(l["path"] == "/reviews" for l in since_pin), since_pin
+assert not any("geo:" in json.dumps(l) for l in since_pin), since_pin
+assert not any("geo:" in json.dumps(l) for l in lines if l["path"] != "/reviews"), lines
+PY
 # Start here is under More, which shows once the sheet is over its lowest stop.
 xy=$(wait_for "Drag handle" 5) || fail "no handle on the dropped pin's sheet"
 adb shell input tap $xy  # not tap_to: it raises the sheet a stop
@@ -582,6 +591,7 @@ wait_for "Show my location" 10 > /dev/null || fail "back did not return to the m
 
 python3 -I - "$log" <<'PY' || fail "the place page did not ask Pinakes and Nexus as expected"
 import json, sys
+from urllib.parse import unquote
 lines = [json.loads(l) for l in open(sys.argv[1], encoding="utf-8") if l.strip()]
 paths = [l["path"] for l in lines]
 assert "/v1/resources/by-uri" in paths, paths
@@ -590,6 +600,16 @@ assert views, paths
 asked = set(views[0]["uris"])
 assert {"https://www.openstreetmap.org/node/270803095", "https://www.openstreetmap.org/node/270803095/"} <= asked, asked
 assert "/v1/stream/users/by_ids" in paths, paths
+reviews = [l for l in lines if l["path"] == "/reviews"]
+assert reviews, paths
+assert all(l["ua"].startswith("PubkyMaps/") for l in reviews), reviews
+assert all(
+    (sub := unquote(l.get("sub") or "")).startswith("geo:")
+    and "q=" in sub
+    and "Dropped pin" not in sub
+    and any(name in sub for name in ("Conditorei schober", "Bahnhofplatz/HB"))
+    for l in reviews
+), reviews
 assert any(p.endswith("/replies") for p in paths), paths
 assert not any(p.endswith("/collections") for p in paths), paths
 # The link itself is read by the Rust core (its own User-Agent); the page's requests by the app.

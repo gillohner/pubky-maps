@@ -45,6 +45,9 @@ enum class Service(
     Pinakes("pinakes"),
     Wikipedia("wikipedia"),
     Wikivoyage("wikivoyage"),
+
+    /** Open reviews on Mangrove (`mangrove.reviews`), shown read-only on place pages. */
+    Mangrove("mangrove"),
     Nexus("nexus"),
     Overpass("overpass"),
     Valhalla("valhalla"),
