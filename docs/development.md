@@ -268,8 +268,9 @@ and a trail tap opening its page with its SAC difficulty grade.
 ### Place page (`scripts/ci/emulator-place.sh`)
 
 Against recorded Pinakes and Nexus answers and a fixture Valhalla: the place page, route planning
-(the route panel's ends, the Walk tab, the swap, the steps on the raised sheet, a step on the map,
-Back to the place), street view from the place's first photo (its Report, its arrow to the next
+(the route panel's ends, the steps on the raised sheet, the Walk tab at the top followed by a tapped
+step on the map at zoom 17 so the skipped route fit is covered, the swap, Back to the place),
+street view from the place's first photo (its Report, its arrow to the next
 photo, a step that asks for the photo after it ahead, Back to the page), a dropped pin, Start here,
 Your location in the search for the start, and guidance with rerouting as the GPS moves. The place
 sheet is found by its handle ("Drag handle"); its stop is told by what it shows, as uiautomator
@@ -278,8 +279,8 @@ under the top. A slow drag from half to the lowest stop leaves the map above the
 (`png_same.py` on the two screenshots, at least 90 % alike). Before the drag, `place-half` is
 taken again every 2 s (at most 30 s) until the area holds drawn map content (at least 40 colours,
 none over 90 %) and two shots in a row are at least 97 % alike (`scripts/ci/emulator-place-check.py`
-checks this settle loop and the route-line retry), so street names and icons have finished drawing
-first.
+checks this settle loop, the route-line retry and the Walk-at-top step order), so street names and
+icons have finished drawing first.
 
 ### Pubky places (`scripts/ci/emulator-pubky-pois.sh`)
 
