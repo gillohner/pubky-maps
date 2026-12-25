@@ -194,12 +194,28 @@ internal fun RouteStartMark(point: GeoPoint) {
 }
 
 /**
- * Numbered pins `1`..`8` for the intermediate stops of a planned route, drawn above the route line
- * in [MapColors.Route] with a white border so each stop matches its row in the route panel.
+ * The stops whose numbered pins the map draws and their starting number: during guidance only the
+ * stops still ahead are shown (keeping their numbers on the active route), while planning shows all
+ * stops from 1.
+ */
+internal fun visibleRouteStops(directions: Directions?): Pair<List<RouteStop>, Int> {
+    if (directions == null) return emptyList<RouteStop>() to 1
+    return if (directions.guiding) {
+        directions.stopsAhead to (directions.reachedStops + 1)
+    } else {
+        directions.stops to 1
+    }
+}
+
+/**
+ * Numbered pins `1`..`8` for the intermediate stops of a planned or guided route, drawn above the
+ * route line in [MapColors.Route] with a white border so each stop matches its row in the route
+ * panel.
  */
 @Composable
 internal fun RouteStopPins(
     stops: List<RouteStop>,
+    firstNumber: Int = 1,
     onSelect: ((PlaceRef) -> Unit)? = null,
 ) {
     if (stops.isEmpty()) return
@@ -211,8 +227,8 @@ internal fun RouteStopPins(
             fontWeight = FontWeight.Bold,
         )
     stops.forEachIndexed { index, stop ->
-        key(index, stop.placeUri, stop.point) {
-            val number = index + 1
+        val number = firstNumber + index
+        key(number, stop.placeUri, stop.point) {
             val source =
                 rememberGeoJsonSource(
                     GeoJsonData.Features(Point(Position(longitude = stop.point.lon, latitude = stop.point.lat))),

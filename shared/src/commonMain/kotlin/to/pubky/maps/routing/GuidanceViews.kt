@@ -135,12 +135,19 @@ fun guidanceText(
         }
 
         else -> {
-            val step = progress.nextStep?.let { found.route.steps.getOrNull(it) }
-            if (step == null) {
+            val stepIndex = progress.nextStep
+            val step = stepIndex?.let { found.route.steps.getOrNull(it) }
+            if (stepIndex == null || step == null) {
                 GuidanceText(formatDistance(progress.metersLeft), "To $placeName", GuidanceIcon.Arrived, titleIsDistance = true)
             } else {
-                val distance = if (progress.toNextStep < 10) "Now" else formatDistance(progress.toNextStep)
-                GuidanceText(distance, step.instruction, GuidanceIcon.Step(step.turn), titleIsDistance = true)
+                val intermediateStop = intermediateStopForStep(directions, found.route, stepIndex)
+                if (intermediateStop != null && progress.toNextStep < ARRIVED_METERS) {
+                    GuidanceText("You have arrived at ${intermediateStop.name}.", null, GuidanceIcon.Arrived)
+                } else {
+                    val instruction = intermediateStop?.let { "Arrive at ${it.name}." } ?: step.instruction
+                    val distance = if (progress.toNextStep < 10) "Now" else formatDistance(progress.toNextStep)
+                    GuidanceText(distance, instruction, GuidanceIcon.Step(step.turn), titleIsDistance = true)
+                }
             }
         }
     }

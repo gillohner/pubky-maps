@@ -151,6 +151,11 @@ data class Directions(
     /** Intermediate stops between the route's first end and its last end, in the current direction. */
     val stops: List<RouteStop> = emptyList(),
     /**
+     * How many leading [stops] have already been reached along the current route: skipped on a
+     * reroute or a new mode/retry after End, and dropped from [stops] together with the new route.
+     */
+    val reachedStops: Int = 0,
+    /**
      * Which opening of directions these are ([DirectionsController.start] counts them): the same for
      * the directions' other modes and way round, another once they are started again.
      */
@@ -204,6 +209,9 @@ data class Directions(
 
     /** Whether another intermediate stop can still be added (up to [MAX_ROUTE_STOPS]). */
     val canAddStop: Boolean get() = stops.size < MAX_ROUTE_STOPS
+
+    /** The stops still ahead during guidance, or all planned stops while not guiding. */
+    val stopsAhead: List<RouteStop> get() = if (guiding) stops.drop(reachedStops) else stops
 
     /** All waypoints' points in the order the route goes (start, stops, end), or null while [origin] is missing. */
     fun routePoints(): List<GeoPoint>? {
@@ -338,7 +346,7 @@ class DirectionsController(
         val current = state.value ?: return
         if (current.guiding || start.isPlace(current.placeUri, current.place, current.placeOsm)) return
         chosen.value = start
-        ask(current.copy(from = start))
+        ask(current.copy(from = start, reachedStops = 0))
     }
 
     /** Directions start from the user's position again. Open directions are started again by the caller. */
@@ -447,7 +455,7 @@ class DirectionsController(
      */
     fun swap() {
         val current = state.value ?: return
-        val changed = current.copy(reversed = !current.reversed, stops = current.stops.reversed())
+        val changed = current.copy(reversed = !current.reversed, stops = current.stops.reversed(), reachedStops = 0)
         if (changed.origin != null) ask(changed) else set(changed)
     }
 
@@ -455,7 +463,7 @@ class DirectionsController(
     fun addStop(stop: RouteStop) {
         val current = state.value ?: return
         if (current.guiding || !current.canAddStop) return
-        updateStops(current, current.stops + stop)
+        updateStops(current, current.stops + stop, current.reachedStops)
     }
 
     /** Replaces the stop at [index] with [stop] and asks again if an origin is known. */
@@ -465,14 +473,15 @@ class DirectionsController(
     ) {
         val current = state.value ?: return
         if (current.guiding || index !in current.stops.indices) return
-        updateStops(current, current.stops.toMutableList().apply { set(index, stop) })
+        updateStops(current, current.stops.toMutableList().apply { set(index, stop) }, minOf(current.reachedStops, index))
     }
 
     /** Removes the stop at [index] and asks again if an origin is known. */
     fun removeStop(index: Int) {
         val current = state.value ?: return
         if (current.guiding || index !in current.stops.indices) return
-        updateStops(current, current.stops.toMutableList().apply { removeAt(index) })
+        val nextReached = if (index < current.reachedStops) (current.reachedStops - 1).coerceAtLeast(0) else current.reachedStops
+        updateStops(current, current.stops.toMutableList().apply { removeAt(index) }, nextReached)
     }
 
     /** Inserts [stop] back at [index] (for Undo after removing a stop) when still under [MAX_ROUTE_STOPS]. */
@@ -483,7 +492,7 @@ class DirectionsController(
         val current = state.value ?: return
         if (current.guiding || !current.canAddStop) return
         val at = index.coerceIn(0, current.stops.size)
-        updateStops(current, current.stops.toMutableList().apply { add(at, stop) })
+        updateStops(current, current.stops.toMutableList().apply { add(at, stop) }, minOf(current.reachedStops, at))
     }
 
     /** Moves the stop at [fromIndex] to [toIndex] and asks again if an origin is known. */
@@ -494,14 +503,16 @@ class DirectionsController(
         val current = state.value ?: return
         if (current.guiding || fromIndex !in current.stops.indices || toIndex !in current.stops.indices || fromIndex == toIndex) return
         val reordered = current.stops.toMutableList().apply { add(toIndex, removeAt(fromIndex)) }
-        updateStops(current, reordered)
+        val nextReached = minOf(current.reachedStops, fromIndex, toIndex)
+        updateStops(current, reordered, nextReached)
     }
 
     private fun updateStops(
         current: Directions,
         stops: List<RouteStop>,
+        reachedStops: Int,
     ) {
-        val changed = current.copy(stops = stops)
+        val changed = current.copy(stops = stops, reachedStops = reachedStops)
         if (changed.origin != null) ask(changed) else set(changed)
     }
 
@@ -560,6 +571,7 @@ class DirectionsController(
         if (!current.guiding) return
         accuracy = accuracyMeters
         val progress = routeProgress(route, position, current.progress?.onRouteAlong ?: 0.0, accuracyMeters)
+        val reachedStops = reachedStopCount(route, current.stops, position, progress, current.reachedStops)
         if (!progress.offRoute) {
             offFixes = 0
             if (current.rerouting) {
@@ -572,6 +584,7 @@ class DirectionsController(
                     progress = progress,
                     arrivedAt = current.arrivedAt(progress),
                     position = position,
+                    reachedStops = reachedStops,
                     rerouting = false,
                     noNewRoute = null,
                 )
@@ -580,7 +593,7 @@ class DirectionsController(
         val sameFix = measuredAt != null && measuredAt == measured
         measured = measuredAt
         if (!sameFix) offFixes += 1
-        val now = current.copy(progress = progress, position = position)
+        val now = current.copy(progress = progress, position = position, reachedStops = reachedStops)
         state.value = now
         if (!now.rerouting && offFixes >= REROUTE_AFTER_FIXES && mayRerouteFrom(position)) reroute(now)
     }
@@ -673,7 +686,8 @@ class DirectionsController(
     }
 
     private fun ask(directions: Directions) {
-        val points = directions.routePoints() ?: return
+        val remainingStops = directions.stops.drop(directions.reachedStops)
+        val points = directions.copy(stops = remainingStops).routePoints() ?: return
         request?.cancel()
         locating?.cancel()
         locating = null
@@ -688,7 +702,14 @@ class DirectionsController(
                 // A newer request or a close replaced this one meanwhile (a cancel that came too late);
                 // the steps opened or closed while it ran are kept.
                 val now = state.value
-                if (asking === asked && now != null) state.value = now.copy(status = status)
+                if (asking === asked && now != null) {
+                    state.value =
+                        if (status is RouteStatus.Found) {
+                            now.copy(status = status, stops = remainingStops, reachedStops = 0)
+                        } else {
+                            now.copy(status = status)
+                        }
+                }
             }
     }
 
@@ -703,24 +724,37 @@ class DirectionsController(
         request?.cancel()
         rerouted = position to timeSource.markNow()
         val asked = directions.copy(rerouting = true, noNewRoute = null)
+        val remainingStops = asked.stops.drop(asked.reachedStops)
         state.value = asked
         asking = asked
         request =
             scope.launch {
-                val points = listOf(position) + asked.stops.map { it.point } + asked.place
+                val points = listOf(position) + remainingStops.map { it.point } + asked.place
                 val status = statusOf(routing.route(points, asked.mode))
                 val now = state.value
                 if (asking !== asked || now == null) return@launch
                 state.value =
                     when {
                         !now.guiding -> {
-                            now.copy(status = status)
+                            if (status is RouteStatus.Found) {
+                                now.copy(status = status, stops = remainingStops, reachedStops = 0)
+                            } else {
+                                now.copy(status = status)
+                            }
                         }
 
                         status is RouteStatus.Found -> {
                             offFixes = 0
+                            val newlyReached = (now.reachedStops - asked.reachedStops).coerceIn(0, remainingStops.size)
                             val progress = now.position?.let { routeProgress(status.route, it, accuracyMeters = accuracy) }
-                            now.copy(status = status, progress = progress, arrivedAt = now.arrivedAt(progress), rerouting = false)
+                            now.copy(
+                                status = status,
+                                stops = remainingStops,
+                                reachedStops = newlyReached,
+                                progress = progress,
+                                arrivedAt = now.arrivedAt(progress),
+                                rerouting = false,
+                            )
                         }
 
                         else -> {

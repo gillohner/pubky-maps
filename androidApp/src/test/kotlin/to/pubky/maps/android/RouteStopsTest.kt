@@ -13,6 +13,8 @@ import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -32,8 +34,13 @@ import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.map.MapSearch
 import to.pubky.maps.map.StartSearch
 import to.pubky.maps.routing.MAX_ROUTE_STOPS
+import to.pubky.maps.routing.Route
+import to.pubky.maps.routing.RouteLeg
+import to.pubky.maps.routing.RouteStatus
+import to.pubky.maps.routing.RouteStep
 import to.pubky.maps.routing.RouteStop
 import to.pubky.maps.routing.STOP_DRAG_HANDLE
+import to.pubky.maps.routing.Turn
 import to.pubky.maps.search.SearchActions
 import to.pubky.maps.search.SearchMode
 import to.pubky.maps.search.SearchState
@@ -216,5 +223,52 @@ class RouteStopsTest {
         compose.onNode(hasText("Directions") and hasClickAction()).assertIsDisplayed()
         compose.onNodeWithContentDescription("Add stop").assertIsDisplayed().performClick()
         assertEquals(1, added)
+    }
+
+    private fun valhallaTwoLegDirections(shownStep: Int? = null): to.pubky.maps.routing.Directions {
+        val valhallaMultiStop =
+            Route(
+                points = listOf(RouteFixtures.hb, RouteFixtures.stop1.point, RouteFixtures.kunsthaus),
+                seconds = 330.0,
+                meters = 1_500.0,
+                steps =
+                    listOf(
+                        RouteStep("Drive south.", Turn.Depart, 820.0, RouteFixtures.hb, 0),
+                        RouteStep("Your destination is on the left.", Turn.Arrive, 0.0, RouteFixtures.stop1.point, 1),
+                        RouteStep("Continue onto Heimplatz.", Turn.Depart, 680.0, RouteFixtures.stop1.point, 1),
+                        RouteStep("Your destination is on the right.", Turn.Arrive, 0.0, RouteFixtures.kunsthaus, 2),
+                    ),
+                legs =
+                    listOf(
+                        RouteLeg(seconds = 180.0, meters = 820.0, stepRange = 0 until 2, endPointIndex = 1),
+                        RouteLeg(seconds = 150.0, meters = 680.0, stepRange = 2 until 4, endPointIndex = 2),
+                    ),
+            )
+        return RouteFixtures.directions(
+            status = RouteStatus.Found(valhallaMultiStop, "https://valhalla1.openstreetmap.de"),
+            stops = listOf(RouteFixtures.stop1),
+            shownStep = shownStep,
+        )
+    }
+
+    @Test
+    fun intermediateArriveStepRewritesValhallaDestinationTextInStepList() {
+        compose.setContent {
+            PubkyMapsTheme { RouteScreen(RouteFixtures.ui(valhallaTwoLegDirections()), stop = SheetStop.Half) }
+        }
+        compose.waitForIdle()
+        compose.onNodeWithText("Arrive at Central.").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("Your destination is on the left.").assertDoesNotExist()
+        compose.onNodeWithText("Your destination is on the right.").performScrollTo().assertIsDisplayed()
+    }
+
+    @Test
+    fun intermediateArriveStepRewritesValhallaDestinationTextInStepPreview() {
+        compose.setContent {
+            PubkyMapsTheme { RouteScreen(RouteFixtures.ui(valhallaTwoLegDirections(shownStep = 1)), stop = SheetStop.Lowest) }
+        }
+        compose.waitForIdle()
+        compose.onNodeWithText("Step 2 of 4").assertIsDisplayed()
+        compose.onAllNodesWithText("Arrive at Central.").onFirst().assertIsDisplayed()
     }
 }

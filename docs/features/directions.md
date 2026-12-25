@@ -207,7 +207,9 @@ planning fades out under them; when it ends they slide out again and route plann
 
 - A banner on top with the next turn's icon, how far it is ("150 m", "Now" under 10 m) and
   Valhalla's sentence for it. A new turn slides up into place as the old one fades; the distance to
-  the same turn changes in place.
+  the same turn changes in place. Approaching or arriving at an intermediate stop names that stop
+  ("Arrive at Central.", "You have arrived at Central."), keeping "destination" for the last leg
+  only; numbered pins on the map stay visible for the stops still ahead.
 - A bar at the bottom with the time and the way left, when you get there ("Arrive at 14:32"), and
   **End**. The place's name is in the banner when you arrive, and the bar then says only when you
   did ("Arrived at 14:31").
@@ -248,6 +250,10 @@ accuracy when that is worse.
   last was asked. This also holds for one dropped on the way back, as a new route that starts on a
   road out of reach would come again.
 - **Find a new route** in the banner asks at once.
+- When a route has intermediate stops, stops already passed (along the line or within 50 m of
+  the next stop) are left out of a new route asked while guiding and after **End** on another mode
+  or **Try again**, and are dropped from the route's stops once the new route comes; if none
+  comes, the old route and all its stops stay.
 - A new route needs a connection.
 
 ### Arriving and ending

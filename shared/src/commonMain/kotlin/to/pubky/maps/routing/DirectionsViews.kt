@@ -700,7 +700,10 @@ fun RouteHeader(
                     val step = shownDirections.markedStep
                     val index = shownDirections.shownStep
                     if (step != null && index != null) {
-                        StepPreview(step, shownDirections.stepIcon(step.turn), index, shownDirections.steps.size, shownUi.onStep)
+                        val route = (shownDirections.status as? RouteStatus.Found)?.route
+                        val stopName = route?.let { intermediateStopForStep(shownDirections, it, index) }?.name
+                        val shownStep = stopName?.let { step.copy(instruction = "Arrive at $it.") } ?: step
+                        StepPreview(shownStep, shownDirections.stepIcon(step.turn), index, shownDirections.steps.size, shownUi.onStep)
                     }
                 }
 
@@ -996,7 +999,13 @@ fun RouteStepList(
                 )
                 for (i in leg.stepRange) {
                     val step = directions.steps.getOrNull(i) ?: continue
-                    RouteStepRow(directions, step, i, tapped = i == shown, onStep = onStep)
+                    val shownStep =
+                        if (isIntermediate && step.turn == Turn.Arrive) {
+                            step.copy(instruction = "Arrive at $targetName.")
+                        } else {
+                            step
+                        }
+                    RouteStepRow(directions, shownStep, i, tapped = i == shown, onStep = onStep)
                 }
             }
         } else {

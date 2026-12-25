@@ -479,7 +479,7 @@ fun MapRoute(
     var drawnRoute by rememberSaveable { mutableStateOf<String?>(null) }
     val routeKey by rememberUpdatedState(directionsState?.let(::routeLineKey))
     val markedStep by rememberUpdatedState(directionsState?.markedStep?.at)
-    val routeStops by rememberUpdatedState(directionsState?.takeIf { !it.guiding }?.stops.orEmpty())
+    val visibleStops by rememberUpdatedState(visibleRouteStops(directionsState))
     val routeStart by rememberUpdatedState(directionsState?.from?.point)
     // While a route guides the user a touch on the map opens no place: another place closes the route's
     // directions, and at zoom 17 in a town the map is all labels and pins (Pubky places, bookmarks, the
@@ -602,7 +602,7 @@ fun MapRoute(
                 RouteLine(points, drawn = routeLineDrawn(drawnRoute, routeKey), onDrawn = { drawnRoute = routeKey })
             }
             routeStart?.let { RouteStartMark(it) }
-            RouteStopPins(routeStops, onSelect = if (guiding) null else ::openTapped)
+            RouteStopPins(visibleStops.first, firstNumber = visibleStops.second, onSelect = if (guiding) null else ::openTapped)
             UserLocationIndicator(locationState)
             // The Pubky places the base map has as points of interest are drawn highlighted; the others are dots.
             val pubkyPois = remember(pubkyPlaces, poiTiles.base, poiTiles.found) { poiTiles.split(pubkyPlaces) }

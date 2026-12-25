@@ -50,6 +50,7 @@ class VoicePrompts {
         }
         val n = progress.nextStep ?: return null
         val step = steps.getOrNull(n) ?: return null
+        val intermediateStop = intermediateStopForStep(directions, found.route, n)
         val distance = progress.toNextStep
         val (warnAt, sayAt) = promptDistances(directions.mode, steps.getOrNull(n - 1))
         val passed = lastNext?.takeIf { it < n }
@@ -64,13 +65,16 @@ class VoicePrompts {
             if ((n to Prompt.Before) in said) return null
             said += n to Prompt.Before
             said += n to Prompt.Warning
-            return step.spoken?.before ?: step.spoken?.alert ?: step.instruction
+            return intermediateStop?.let { "You have arrived at ${it.name}." }
+                ?: step.spoken?.before
+                ?: step.spoken?.alert
+                ?: step.instruction
         }
         if (passed != null && distance > warnAt) return steps[n - 1].spoken?.after
         // Not just before the step's own sentence, which would follow it at once.
         if (distance <= warnAt && distance > sayAt * WARNING_ROOM && (n to Prompt.Warning) !in said) {
             said += n to Prompt.Warning
-            val alert = step.spoken?.alert ?: step.instruction
+            val alert = intermediateStop?.let { "Arrive at ${it.name}." } ?: step.spoken?.alert ?: step.instruction
             return "In ${spokenDistance(distance)}, ${alert.replaceFirstChar { it.lowercase() }}"
         }
         return null

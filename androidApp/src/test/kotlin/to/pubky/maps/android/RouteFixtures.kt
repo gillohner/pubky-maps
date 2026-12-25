@@ -120,9 +120,9 @@ internal object RouteFixtures {
             steps = multiStopSteps,
             legs =
                 listOf(
-                    RouteLeg(seconds = 180.0, meters = 820.0, stepRange = 0 until 3),
-                    RouteLeg(seconds = 210.0, meters = 950.0, stepRange = 3 until 6),
-                    RouteLeg(seconds = 150.0, meters = 680.0, stepRange = 6 until 8),
+                    RouteLeg(seconds = 180.0, meters = 820.0, stepRange = 0 until 3, endPointIndex = 1),
+                    RouteLeg(seconds = 210.0, meters = 950.0, stepRange = 3 until 6, endPointIndex = 2),
+                    RouteLeg(seconds = 150.0, meters = 680.0, stepRange = 6 until 8, endPointIndex = 3),
                 ),
         )
 

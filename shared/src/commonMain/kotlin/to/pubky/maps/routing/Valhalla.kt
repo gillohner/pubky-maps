@@ -18,11 +18,12 @@ enum class TravelMode(
     Walk("pedestrian"),
 }
 
-/** One leg of a route (between two consecutive stops): how long it takes, how long it is, and its slice of [Route.steps]. */
+/** One leg of a route (between two consecutive stops): how long it takes, how long it is, its slice of [Route.steps], and its end point index in [Route.points]. */
 data class RouteLeg(
     val seconds: Double,
     val meters: Double,
     val stepRange: IntRange = 0 until 0,
+    val endPointIndex: Int = -1,
 )
 
 /** A route: its line from start to end, how long it takes and how long it is, its [steps] in order, and its [legs]. */
@@ -207,7 +208,13 @@ fun parseValhallaRoute(json: String): Route {
         val legMeters =
             leg.summary?.length?.times(1_000)
                 ?: if (trip.legs.size == 1) trip.summary.length * 1_000 else leg.maneuvers.sumOf { it.length * 1_000 }
-        legs += RouteLeg(seconds = legSeconds, meters = legMeters, stepRange = startStep until steps.size)
+        legs +=
+            RouteLeg(
+                seconds = legSeconds,
+                meters = legMeters,
+                stepRange = startStep until steps.size,
+                endPointIndex = points.lastIndex,
+            )
     }
     require(points.size >= 2) { "A route needs two points" }
     return Route(points = points, seconds = trip.summary.time, meters = trip.summary.length * 1_000, steps = steps, legs = legs)

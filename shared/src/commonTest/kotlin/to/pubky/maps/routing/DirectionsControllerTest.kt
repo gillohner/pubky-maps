@@ -1153,4 +1153,97 @@ class DirectionsControllerTest {
             advanceUntilIdle()
             assertEquals(listOf(off, stop1.point, kunsthaus), routing.askedPoints.last().first)
         }
+
+    @Test
+    fun reachedStopsAreSkippedOnRerouteAndEndPlusModeChangeAndKeptOnFailure() =
+        runTest {
+            val stop1 = RouteStop("osm:node/10", GeoPoint(47.3750, 8.5420), "Central")
+            val stop2 = RouteStop("osm:node/11", GeoPoint(47.3725, 8.5450), "Conditorei Schober")
+            val midLeg1 = GeoPoint(47.3738, 8.5435)
+            val twoStopRoute =
+                Route(
+                    points = listOf(here, stop1.point, midLeg1, stop2.point, kunsthaus),
+                    seconds = 400.0,
+                    meters = 1_800.0,
+                    legs =
+                        listOf(
+                            RouteLeg(seconds = 140.0, meters = 600.0, stepRange = 0 until 2, endPointIndex = 1),
+                            RouteLeg(seconds = 130.0, meters = 600.0, stepRange = 2 until 4, endPointIndex = 3),
+                            RouteLeg(seconds = 130.0, meters = 600.0, stepRange = 4 until 6, endPointIndex = 4),
+                        ),
+                )
+            val routing = FakeRouting { RouteAnswer.Found(twoStopRoute, "s") }
+            val c = controller(routing)
+            c.start("osm:node/1", kunsthaus, here, stops = listOf(stop1, stop2))
+            advanceUntilIdle()
+            c.startGuidance(here)
+
+            // Before reaching stop 1, going off route still asks for all stops.
+            c.guide(off)
+            c.guide(off)
+            advanceUntilIdle()
+            assertEquals(listOf(off, stop1.point, stop2.point, kunsthaus), routing.askedPoints.last().first)
+
+            // Pass stop 1 onto leg 2, then go off route while reroute fails: old stops stay intact.
+            val pastStop1 = east(midLeg1, 0.0)
+            c.guide(pastStop1)
+            assertEquals(1, c.directions.value?.reachedStops)
+            assertEquals(listOf(stop2), c.directions.value?.stopsAhead)
+            assertEquals(listOf(stop1, stop2), c.directions.value?.stops)
+
+            val offLeg2 = east(midLeg1, 150.0)
+            routing.answer = { RouteAnswer.Unreachable }
+            advanceTimeBy(REROUTE_SPACING)
+            c.guide(offLeg2)
+            c.guide(offLeg2)
+            advanceUntilIdle()
+            assertEquals(listOf(offLeg2, stop2.point, kunsthaus), routing.askedPoints.last().first)
+            // Failed reroute leaves old route and both stops unchanged.
+            assertEquals(listOf(stop1, stop2), c.directions.value?.stops)
+            assertEquals(1, c.directions.value?.reachedStops)
+
+            // Successful reroute drops stop 1 together with the new route.
+            val rerouted =
+                Route(
+                    points = listOf(offLeg2, stop2.point, kunsthaus),
+                    seconds = 250.0,
+                    meters = 1_100.0,
+                    legs =
+                        listOf(
+                            RouteLeg(seconds = 120.0, meters = 550.0, endPointIndex = 1),
+                            RouteLeg(seconds = 130.0, meters = 550.0, endPointIndex = 2),
+                        ),
+                )
+            routing.answer = { RouteAnswer.Found(rerouted, "s") }
+            advanceTimeBy(REROUTE_SPACING)
+            val furtherOff = east(offLeg2, 60.0)
+            c.guide(furtherOff)
+            advanceUntilIdle()
+            assertEquals(listOf(furtherOff, stop2.point, kunsthaus), routing.askedPoints.last().first)
+            assertEquals(listOf(stop2), c.directions.value?.stops)
+            assertEquals(0, c.directions.value?.reachedStops)
+
+            // Parking beside stop 2 (within OFF_ROUTE_METERS) marks it reached, and End + mode change skips it.
+            val parkedBesideStop2 = east(stop2.point, 30.0)
+            c.guide(parkedBesideStop2)
+            assertEquals(1, c.directions.value?.reachedStops)
+            c.endGuidance()
+            routing.answer = { RouteAnswer.Unreachable }
+            c.selectMode(TravelMode.Walk)
+            advanceUntilIdle()
+            assertEquals(listOf(parkedBesideStop2, kunsthaus), routing.askedPoints.last().first)
+            // Failure keeps stop 2 until a retry succeeds.
+            assertEquals(listOf(stop2), c.directions.value?.stops)
+            routing.answer = { RouteAnswer.Found(Route(listOf(parkedBesideStop2, kunsthaus), seconds = 200.0, meters = 400.0), "s") }
+            c.retry()
+            advanceUntilIdle()
+            assertEquals(listOf(parkedBesideStop2, kunsthaus), routing.askedPoints.last().first)
+            assertTrue(
+                c.directions.value
+                    ?.stops
+                    .orEmpty()
+                    .isEmpty(),
+            )
+            assertEquals(0, c.directions.value?.reachedStops)
+        }
 }

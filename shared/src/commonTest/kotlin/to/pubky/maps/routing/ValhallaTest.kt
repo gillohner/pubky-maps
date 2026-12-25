@@ -202,8 +202,8 @@ class ValhallaTest {
         assertEquals(1500.0, route.meters, 0.001)
         assertEquals(
             listOf(
-                RouteLeg(seconds = 180.0, meters = 900.0, stepRange = 0 until 2),
-                RouteLeg(seconds = 120.0, meters = 600.0, stepRange = 2 until 4),
+                RouteLeg(seconds = 180.0, meters = 900.0, stepRange = 0 until 2, endPointIndex = 1),
+                RouteLeg(seconds = 120.0, meters = 600.0, stepRange = 2 until 4, endPointIndex = 2),
             ),
             route.legs,
         )

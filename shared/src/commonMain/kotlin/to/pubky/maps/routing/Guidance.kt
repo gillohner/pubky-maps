@@ -190,3 +190,51 @@ private fun pointAt(
     val t = if (length == 0.0) 0.0 else ((at - along[segment]) / length).coerceIn(0.0, 1.0)
     return GeoPoint(a.lat + t * (b.lat - a.lat), a.lon + t * (b.lon - a.lon))
 }
+
+/**
+ * How many leading stops of [stops] have been reached at [position] and [progress] along [route],
+ * starting from at least [alreadyReached]: a stop is reached once [RouteProgress.onRouteAlong]
+ * reaches its leg's end point on the line, or while it is the next stop when [position] comes
+ * within [OFF_ROUTE_METERS] of its point (e.g. parking beside the street).
+ */
+internal fun reachedStopCount(
+    route: Route,
+    stops: List<RouteStop>,
+    position: GeoPoint,
+    progress: RouteProgress,
+    alreadyReached: Int,
+): Int {
+    if (stops.isEmpty() || alreadyReached >= stops.size) return alreadyReached.coerceAtMost(stops.size)
+    val hasLegEnds = route.legs.size == stops.size + 1 && route.points.size >= 2
+    val along by lazy(LazyThreadSafetyMode.NONE) { cumulativeMeters(route.points) }
+    var reached = alreadyReached.coerceAtLeast(0)
+    while (reached < stops.size) {
+        val passedLegEnd =
+            if (hasLegEnds) {
+                val endIndex = route.legs[reached].endPointIndex
+                endIndex in 1..route.points.lastIndex && progress.onRouteAlong >= along[endIndex]
+            } else {
+                false
+            }
+        val nearNextStop = metersBetween(position, stops[reached].point) <= OFF_ROUTE_METERS
+        if (!passedLegEnd && !nearNextStop) break
+        reached += 1
+    }
+    return reached
+}
+
+/**
+ * The intermediate stop that [stepIndex] in [route] arrives at, or null when [stepIndex] is not
+ * the arrival step of an intermediate leg (the last leg arrives at the route's final destination).
+ */
+internal fun intermediateStopForStep(
+    directions: Directions,
+    route: Route,
+    stepIndex: Int,
+): RouteStop? {
+    val step = route.steps.getOrNull(stepIndex) ?: return null
+    if (step.turn != Turn.Arrive || route.legs.size <= 1) return null
+    val legIndex = route.legs.indexOfFirst { stepIndex in it.stepRange }
+    if (legIndex < 0 || legIndex >= route.legs.lastIndex) return null
+    return directions.stops.getOrNull(legIndex)
+}
