@@ -5,12 +5,15 @@ the API 35 emulator dumps it). Another app's dialog is dismissed with "Wait" and
 again, so a check that something is not shown (no update offered over the map) sees the app, not
 the dialog; a failed read right after a dismissal is read again; at most 3 reads, 1 s apart; this
 app's own dialog fails the read, also inside a wait for a node, and is not taken for a wait that ran
-out. The checks that no update is offered on the map say when no read showed the map. A failed
-probe saves the whole log and prints the app's last lines from it into the job log (app_log.py).
+out. The checks that no update is offered on the map say when no read showed the map, and opening
+the installed update falls back to `am start` when Android's Open button is missing while letting our
+own ANR fail. A failed probe saves the whole log and prints the app's last lines from it into the
+job log (app_log.py), checked on main()'s AST.
 CI: android.yml, build job.
 
 Usage: update-probe-check.py
 """
+import ast
 import contextlib
 import importlib.util
 import io
@@ -375,11 +378,156 @@ expect(out.startswith("::group::The app's last log lines") and out.count(APP_LIN
        and out.endswith("::endgroup::\n"), f"report_app_log prints the app's lines: {out!r}")
 out, asked, whole = report(timeout=True)
 expect(whole is None and "::group::" in out and "could not read" in out, f"report_app_log when adb hangs: {out!r}")
-# main() calls it on a failure, before the failures are logged and the probe exits.
+# The offer-verdict helper used in main(): distinguishes an unreadable screen from an actual offer.
+expect(probe.no_offer_failure(None, "unreadable", "offered") == "unreadable", "no_offer_failure(None)")
+expect(probe.no_offer_failure(True, "unreadable", "offered") == "offered", "no_offer_failure(True)")
+expect(probe.no_offer_failure(False, "unreadable", "offered") is None, "no_offer_failure(False)")
+
+
+# Opening the installed update: taps Open when shown, starts directly if Open is missing, and fails on our ANR.
+class OpenFake(Fake):
+    def __init__(self, screens):
+        super().__init__(screens)
+        self.adb_calls = []
+
+    def adb(self, *args, check=True, timeout=180):
+        self.adb_calls.append(args)
+        return super().adb(*args, check=check, timeout=timeout)
+
+
+def run_open(screens, wait_log, timeout_open=False):
+    fake = OpenFake(screens)
+    logged = []
+    probe.sh, probe.adb, probe.log = fake.sh, fake.adb, logged.append
+    probe.shot = fake.shots.append
+    real_find = probe.find
+
+    def fast_find(pred, timeout, what):
+        return real_find(pred, 0.05 if timeout_open else timeout, what)
+
+    probe.find = fast_find
+    time.sleep = fake.sleeps.append
+    try:
+        probe.open_installed_app("started", wait_log)
+        return None, fake, logged
+    except RuntimeError as e:
+        return e, fake, logged
+    finally:
+        probe.find = real_find
+        time.sleep = real_sleep
+
+
+INSTALLED = hierarchy(node("App installed.", "com.android.packageinstaller", "[42,900][1038,1000]"),
+                      node("Open", "com.android.packageinstaller", "[700,1200][1000,1300]"))
+err, fake, logged = run_open([INSTALLED], lambda pat, t: object())
+expect(err is None and fake.shots == ["3-android-installed"] and fake.taps == [("850", "1250")]
+       and not any(c[:3] == ("shell", "am", "start") for c in fake.adb_calls),
+       f"Open button found and logged start: err={err!r}, shots={fake.shots}, taps={fake.taps}, adb={fake.adb_calls}")
+
+err, fake, logged = run_open([INSTALLED], lambda pat, t: None)
+expect(err is None and fake.taps == [("850", "1250")]
+       and ("shell", "am", "start", "-W", "-n", f"{probe.PKG}/.android.MainActivity") in fake.adb_calls,
+       f"Open button tapped but start not seen in log: err={err!r}, adb={fake.adb_calls}")
+
+err, fake, logged = run_open([QUIET_MAP], lambda pat, t: None, timeout_open=True)
+expect(err is None and fake.shots == ["missing-android-s-open-button"] and fake.taps == []
+       and any("no Open button" in m for m in logged)
+       and ("shell", "am", "start", "-W", "-n", f"{probe.PKG}/.android.MainActivity") in fake.adb_calls,
+       f"Missing Open button: err={err!r}, shots={fake.shots}, logged={logged}, adb={fake.adb_calls}")
+
+err, fake, logged = run_open([anr("Pubky Maps")], lambda pat, t: None)
+expect(isinstance(err, RuntimeError) and not isinstance(err, probe.Missing) and "not responding" in str(err)
+       and not any(c[:3] == ("shell", "am", "start") for c in fake.adb_calls),
+       f"our ANR while waiting for Open must not fall back to am start: err={err!r}, adb={fake.adb_calls}")
+
+def check_main_wiring(source):
+    """Checks via AST that main() wires no_offer_failure, open_installed_app, and reports the app log on failures before logging/exiting."""
+    tree = ast.parse(source)
+    main_fn = next((n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == "main"), None)
+    if main_fn is None:
+        return "main() not found"
+
+    def calls(node, name):
+        return [c for c in ast.walk(node)
+                if isinstance(c, ast.Call) and isinstance(c.func, ast.Name) and c.func.id == name]
+
+    def is_failures_if(stmt):
+        return isinstance(stmt, ast.If) and isinstance(stmt.test, ast.Name) and stmt.test.id == "failures"
+
+    def is_nonzero_exit(stmt):
+        return any(
+            isinstance(c, ast.Call) and isinstance(c.func, ast.Attribute)
+            and isinstance(c.func.value, ast.Name) and c.func.value.id == "sys"
+            and c.func.attr == "exit" and len(c.args) == 1
+            and isinstance(c.args[0], ast.Constant) and isinstance(c.args[0].value, int) and c.args[0].value != 0
+            for c in ast.walk(stmt)
+        )
+
+    try_stmt = next((n for n in ast.walk(main_fn) if isinstance(n, ast.Try)), None)
+    if try_stmt is None:
+        return "main() has no try/finally block"
+    if len(calls(try_stmt, "no_offer_failure")) < 2:
+        return "main() does not check both map offer reads with no_offer_failure()"
+    if not calls(try_stmt, "open_installed_app"):
+        return "main() does not open the installed app via open_installed_app()"
+
+    after_try = main_fn.body[main_fn.body.index(try_stmt) + 1:] if try_stmt in main_fn.body else main_fn.body
+
+    # Flatten statements inside top-level `if failures:` blocks (ignoring `else:`) so ordering holds
+    # whether checks sit in separate `if failures:` blocks or a single one, and never counts `else:`.
+    steps = []
+    for stmt in after_try:
+        if is_failures_if(stmt):
+            for inner in stmt.body:
+                steps.append((inner, True))
+        else:
+            steps.append((stmt, False))
+
+    def find_step(pred):
+        return next((i for i, (s, guarded) in enumerate(steps) if pred(s, guarded)), None)
+
+    set_failures = find_step(
+        lambda s, g: isinstance(s, ast.Assign) and len(s.targets) == 1 and isinstance(s.targets[0], ast.Subscript)
+        and isinstance(s.targets[0].value, ast.Name) and s.targets[0].value.id == "report"
+        and isinstance(s.targets[0].slice, ast.Constant) and s.targets[0].slice.value == "failures"
+        and isinstance(s.value, ast.Name) and s.value.id == "failures")
+    write_report = find_step(
+        lambda s, g: isinstance(s, ast.Expr)
+        and any(isinstance(c, ast.Call) and isinstance(c.func, ast.Attribute) and c.func.attr == "write_text"
+                for c in ast.walk(s)))
+    report_log = find_step(lambda s, g: g and bool(calls(s, "report_app_log")))
+    fail_loop = find_step(
+        lambda s, g: isinstance(s, ast.For) and isinstance(s.iter, ast.Name) and s.iter.id == "failures"
+        and bool(calls(s, "log")))
+    exit_stmt = find_step(lambda s, g: g and is_nonzero_exit(s))
+
+    indices = [set_failures, write_report, report_log, fail_loop, exit_stmt]
+    if any(i is None for i in indices) or any(a >= b for a, b in zip(indices, indices[1:])):
+        return f"main() failure-reporting wiring out of order or missing: {indices}"
+    return None
+
+
 source = PROBE.read_text()
-end = source[source.index('    report["failures"] = failures'):]
-expect(end.index("if failures:\n        report_app_log()") < end.index('log("FAIL " + f)') < end.index("sys.exit(1)"),
-       "main() does not print the app's lines before it fails")
+err_msg = check_main_wiring(source)
+expect(err_msg is None, err_msg or "")
+reformatted = source.replace("    if failures:\n        report_app_log()", "    if failures:\n        # keep app log before FAIL lines\n        report_app_log()")
+expect(check_main_wiring(reformatted) is None, "check_main_wiring broke on a harmless comment/reformat")
+for bad_src, what in [
+    (source.replace("    if failures:\n        report_app_log()", "    if failures:\n        pass"), "removed report_app_log()"),
+    (source.replace("    if failures:\n        report_app_log()", "    if failures:\n        pass\n    else:\n        report_app_log()"),
+     "report_app_log() only in else"),
+    (source.replace('    if failures:\n        report_app_log()\n    for f in failures:\n        log("FAIL " + f)',
+                    '    for f in failures:\n        log("FAIL " + f)\n    if failures:\n        report_app_log()'),
+     "report_app_log() moved after FAIL logs"),
+    (source.replace("    if failures:\n        sys.exit(1)", "    if failures:\n        sys.exit(0)"),
+     "zero exit code on failure"),
+    (source.replace("    if failures:\n        report_app_log()\n    for f in failures:\n        log(\"FAIL \" + f)\n    if failures:\n        sys.exit(1)",
+                    "    for f in failures:\n        log(\"FAIL \" + f)\n    if failures:\n        sys.exit(1)\n        report_app_log()"),
+     "sys.exit(1) before report_app_log() in same if"),
+    (source.replace("no_offer_failure", "check_offer"), "missing no_offer_failure"),
+    (source.replace("open_installed_app", "open_directly"), "missing open_installed_app"),
+]:
+    expect(check_main_wiring(bad_src) is not None, f"check_main_wiring missed mutation: {what}")
 
 for f in failures:
     print(f"FAIL {f}")
@@ -387,4 +535,4 @@ if failures:
     sys.exit(1)
 print("ok: update-probe.py reads past another app's ANR dialog and fails on its own, taps rows that stand still"
       " well inside the list, taps Check for updates again when no feed request came, settles on a booted"
-      " emulator; a failure prints the app's last lines")
+      " emulator, checks offers and Open fallback, and prints the app's last lines on a failure")

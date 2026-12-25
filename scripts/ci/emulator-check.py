@@ -13,9 +13,9 @@ CI: android.yml, build job.
 
 Usage: emulator-check.py
 """
+import ast
 import contextlib
 import io
-import re
 import sys
 import tempfile
 from pathlib import Path
@@ -318,14 +318,100 @@ expect("::error::Back did not close Map data; Pubky Maps had stopped responding 
 raised, out, fake, saved = run_test(fails)
 expect("(ANR)" not in out, f"a failure without an ANR names one: {out!r}")
 
+
+def check_run_entrypoint(source):
+    """Checks via AST that main() passes sys.argv[k] as `out` to Device(out) and __main__ calls run(main, sys.argv[k])."""
+    tree = ast.parse(source)
+    main_fn = next((n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == "main"), None)
+    if main_fn is None:
+        return "missing main()"
+
+    def argv_index(node):
+        if (isinstance(node, ast.Subscript) and isinstance(node.value, ast.Attribute)
+                and isinstance(node.value.value, ast.Name) and node.value.value.id == "sys"
+                and node.value.attr == "argv" and isinstance(node.slice, ast.Constant)
+                and isinstance(node.slice.value, int)):
+            return node.slice.value
+        return None
+
+    def unwrap_path_argv(node):
+        idx = argv_index(node)
+        if idx is not None:
+            return idx
+        if (isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "Path"
+                and len(node.args) == 1):
+            return argv_index(node.args[0])
+        return None
+
+    def is_device_out(node):
+        if not (isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "Device"
+                and len(node.args) == 1):
+            return False
+        arg = node.args[0]
+        return (isinstance(arg, ast.Name) and arg.id == "out") or (
+            isinstance(arg, ast.Call) and isinstance(arg.func, ast.Name) and arg.func.id == "Path"
+            and len(arg.args) == 1 and isinstance(arg.args[0], ast.Name) and arg.args[0].id == "out"
+        )
+
+    out_idx = None
+    saw_device_out = False
+    for stmt in main_fn.body:
+        if isinstance(stmt, ast.Assign) and len(stmt.targets) == 1:
+            target, val = stmt.targets[0], stmt.value
+            if isinstance(target, ast.Name) and target.id == "out":
+                out_idx = unwrap_path_argv(val)
+            elif isinstance(target, (ast.Tuple, ast.List)):
+                if (isinstance(val, (ast.Tuple, ast.List)) and len(target.elts) == len(val.elts)):
+                    for t, v in zip(target.elts, val.elts):
+                        if isinstance(t, ast.Name) and t.id == "out":
+                            out_idx = unwrap_path_argv(v)
+                elif any(isinstance(t, ast.Name) and t.id == "out" for t in target.elts):
+                    out_idx = None
+            elif isinstance(target, ast.Name) and target.id == "dev" and is_device_out(val):
+                saw_device_out = True
+                break
+    if out_idx is None or not saw_device_out:
+        return f"main() does not assign out from sys.argv[k] before dev = Device(out) (out_idx={out_idx}, saw_device={saw_device_out})"
+
+    main_guard = next(
+        (n for n in tree.body
+         if isinstance(n, ast.If) and isinstance(n.test, ast.Compare)
+         and isinstance(n.test.left, ast.Name) and n.test.left.id == "__name__"
+         and len(n.test.ops) == 1 and isinstance(n.test.ops[0], ast.Eq)
+         and len(n.test.comparators) == 1 and isinstance(n.test.comparators[0], ast.Constant)
+         and n.test.comparators[0].value == "__main__"),
+        None,
+    )
+    if main_guard is None or main_guard.orelse or len(main_guard.body) != 1 or not isinstance(main_guard.body[0], ast.Expr):
+        return "missing single-statement if __name__ == '__main__' guard"
+    call = main_guard.body[0].value
+    if (not isinstance(call, ast.Call) or not isinstance(call.func, ast.Name) or call.func.id != "run"
+            or len(call.args) != 2 or not isinstance(call.args[0], ast.Name) or call.args[0].id != "main"
+            or argv_index(call.args[1]) != out_idx):
+        return f"__main__ guard does not call run(main, sys.argv[{out_idx}])"
+    return None
+
+
 # Both tests end through run(), given the out directory their main() writes into.
 for script in ("sign-in-probe.py", "synonym-blocked.py"):
     source = (HERE / script).read_text()
-    names = re.search(r"\n    ([a-z_, ]+) = (sys\.argv\[\d\][^\n]*)\n    dev = Device\(out\)", source)
-    argv = dict(zip(names.group(1).split(", "), re.findall(r"sys\.argv\[\d\]", names.group(2)))) if names else {}
-    tail = source[source.index('if __name__ == "__main__":'):] if 'if __name__ == "__main__":' in source else ""
-    expect("out" in argv and tail.strip() == f'if __name__ == "__main__":\n    run(main, {argv["out"]})',
-           f"{script} does not end through run(main, <its out directory>): {tail!r}, {argv}")
+    problem = check_run_entrypoint(source)
+    expect(problem is None, f"{script}: {problem}")
+
+sign_in_src = (HERE / "sign-in-probe.py").read_text()
+reformatted = sign_in_src.replace(
+    "apk, out = sys.argv[1], sys.argv[2]\n    dev = Device(out)",
+    "out = sys.argv[2]\n    apk = sys.argv[1]\n\n    # setup device\n    dev = Device(out)",
+)
+expect(check_run_entrypoint(reformatted) is None, "check_run_entrypoint broke on reformatted main()")
+for bad_src, what in [
+    (sign_in_src.replace("run(main, sys.argv[2])", "run(main, sys.argv[1])"), "wrong argv index"),
+    (sign_in_src.replace("run(main, sys.argv[2])", "main()"), "direct main() call"),
+    (sign_in_src.replace("dev = Device(out)", "dev = Device('/tmp')"), "Device not using out"),
+    (sign_in_src.replace("dev = Device(out)", "out = '/tmp'\n    dev = Device(out)"), "out overwritten before Device"),
+    (sign_in_src + "\nelse:\n    pass\n", "__main__ has else"),
+]:
+    expect(check_run_entrypoint(bad_src) is not None, f"check_run_entrypoint missed mutation: {what}")
 
 if failures:
     print("\n".join(failures))
