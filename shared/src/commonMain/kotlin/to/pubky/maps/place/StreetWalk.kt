@@ -1,13 +1,8 @@
 package to.pubky.maps.place
 
 import io.ktor.client.HttpClient
-import io.ktor.client.request.get
-import io.ktor.client.request.header
-import io.ktor.client.statement.bodyAsText
-import io.ktor.http.HttpHeaders
 import io.ktor.http.URLBuilder
 import io.ktor.http.appendPathSegments
-import io.ktor.http.isSuccess
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -18,14 +13,14 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import to.pubky.maps.links.GeoPoint
-import to.pubky.maps.search.SearchHttpException
+import to.pubky.maps.net.ResponseLimits
 import to.pubky.maps.search.ServerFallback
 import to.pubky.maps.search.SourceAnswer
+import to.pubky.maps.search.getSearchText
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.sqrt
-import kotlin.time.Duration.Companion.seconds
 
 /** The photos street view walks through: one photo by its id, and the photos around a point. */
 interface StreetWalkSource {
@@ -71,12 +66,7 @@ class HttpStreetWalk(
         url: String,
         server: String,
     ): List<StreetPhoto> {
-        val response = client.get(url) { header(HttpHeaders.Accept, "application/geo+json") }
-        if (!response.status.isSuccess()) {
-            val retryAfter = response.headers[HttpHeaders.RetryAfter]?.trim()?.toLongOrNull()
-            throw SearchHttpException(response.status.value, retryAfter?.seconds)
-        }
-        val text = response.bodyAsText()
+        val text = client.getSearchText(url, ResponseLimits.SMALL_API_BYTES, accept = "application/geo+json")
         return withContext(Dispatchers.Default) { parsePanoramaxPhotos(text, server) }
     }
 }

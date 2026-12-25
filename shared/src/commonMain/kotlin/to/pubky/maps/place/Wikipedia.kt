@@ -1,15 +1,12 @@
 package to.pubky.maps.place
 
 import io.ktor.client.HttpClient
-import io.ktor.client.request.get
 import io.ktor.client.request.header
-import io.ktor.client.statement.bodyAsText
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.URLBuilder
 import io.ktor.http.appendPathSegments
 import io.ktor.http.decodeURLPart
-import io.ktor.http.isSuccess
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.Transient
@@ -19,6 +16,8 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import to.pubky.maps.config.ServerDefaults
 import to.pubky.maps.config.ServerUrl
+import to.pubky.maps.net.ResponseLimits
+import to.pubky.maps.net.getLimited
 import to.pubky.maps.search.BAKERY_SHOPS
 import to.pubky.maps.search.BAR_AMENITIES
 import to.pubky.maps.search.EDUCATION_AMENITIES
@@ -26,7 +25,6 @@ import to.pubky.maps.search.FOOD_AMENITIES
 import to.pubky.maps.search.FOOD_SHOPS
 import to.pubky.maps.search.HOTEL_TOURISM
 import to.pubky.maps.search.PlaceKind
-import to.pubky.maps.search.SearchHttpException
 import to.pubky.maps.search.SearchJson
 import to.pubky.maps.search.ServerFallback
 import to.pubky.maps.search.SourceAnswer
@@ -34,7 +32,7 @@ import to.pubky.maps.search.TAG_LABELS
 import to.pubky.maps.search.categoryOf
 import to.pubky.maps.search.isEventType
 import to.pubky.maps.search.placeKindOf
-import kotlin.time.Duration.Companion.seconds
+import to.pubky.maps.search.readSearchTextOrThrow
 
 /** Which Wikimedia wiki a MediaWiki extracts reader fetches from. */
 enum class WikiSite(
@@ -270,10 +268,13 @@ class HttpWikipedia(
             val url =
                 wikidataSitelinksUrl(server, qid, languages, site)
                     ?: return@first emptyMap()
-            val response = client.get(url) { header(HttpHeaders.Accept, "application/json") }
-            if (response.status == HttpStatusCode.NotFound) return@first emptyMap()
-            if (!response.status.isSuccess()) throw httpError(response)
-            parseWikidataSitelinks(response.bodyAsText(), qid, languages, site)
+            val text =
+                client.getLimited(url, ResponseLimits.SMALL_API_BYTES, block = {
+                    header(HttpHeaders.Accept, "application/json")
+                }) { response ->
+                    if (response.status == HttpStatusCode.NotFound) null else response.readSearchTextOrThrow(ResponseLimits.SMALL_API_BYTES)
+                } ?: return@first emptyMap()
+            parseWikidataSitelinks(text, qid, languages, site)
         }
 
     private suspend fun fetchPage(
@@ -286,23 +287,15 @@ class HttpWikipedia(
             val url =
                 wikipediaApiUrl(server, lang, title, langLinkFor, site)
                     ?: return@first WikipediaQueryResult(summary = null, langLinkTitle = null)
-            val response = client.get(url) { header(HttpHeaders.Accept, "application/json") }
-            if (response.status == HttpStatusCode.NotFound) {
-                return@first WikipediaQueryResult(summary = null, langLinkTitle = null)
-            }
-            if (!response.status.isSuccess()) throw httpError(response)
+            val text =
+                client.getLimited(url, ResponseLimits.SMALL_API_BYTES, block = {
+                    header(HttpHeaders.Accept, "application/json")
+                }) { response ->
+                    if (response.status == HttpStatusCode.NotFound) null else response.readSearchTextOrThrow(ResponseLimits.SMALL_API_BYTES)
+                } ?: return@first WikipediaQueryResult(summary = null, langLinkTitle = null)
             val articleFallback = fallbackUrl ?: defaultWikipediaArticleUrl(server, lang, title, site)
-            parseWikipediaQuery(response.bodyAsText(), lang, articleFallback, langLinkFor)
+            parseWikipediaQuery(text, lang, articleFallback, langLinkFor)
         }
-
-    private fun httpError(response: io.ktor.client.statement.HttpResponse): SearchHttpException {
-        val retryAfter =
-            response.headers[HttpHeaders.RetryAfter]
-                ?.trim()
-                ?.toLongOrNull()
-                ?.seconds
-        return SearchHttpException(response.status.value, retryAfter)
-    }
 }
 
 /**

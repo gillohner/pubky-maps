@@ -1,14 +1,8 @@
 package to.pubky.maps.place
 
 import io.ktor.client.HttpClient
-import io.ktor.client.request.get
-import io.ktor.client.request.header
-import io.ktor.client.statement.bodyAsText
-import io.ktor.http.HttpHeaders
-import io.ktor.http.HttpStatusCode
 import io.ktor.http.URLBuilder
 import io.ktor.http.appendPathSegments
-import io.ktor.http.isSuccess
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -19,10 +13,11 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import to.pubky.maps.links.GeoPoint
+import to.pubky.maps.net.ResponseLimits
 import to.pubky.maps.search.PinakesLimits
-import to.pubky.maps.search.SearchHttpException
 import to.pubky.maps.search.ServerFallback
 import to.pubky.maps.search.SourceAnswer
+import to.pubky.maps.search.getSearchText
 import to.pubky.maps.search.parameter
 import to.pubky.maps.typed.TypedContent
 import to.pubky.maps.typed.TypedPostView
@@ -34,7 +29,6 @@ import kotlin.math.truncate
 import kotlin.time.Clock
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.minutes
-import kotlin.time.Duration.Companion.seconds
 import kotlin.time.Instant
 
 /**
@@ -178,22 +172,7 @@ class HttpForagingFindSource(
     ): SourceAnswer<MapPlacesPage> =
         fallback.first(pinakesServers()) { server ->
             val limit = pinakesLimits(server)?.searchPage?.coerceAtMost(MAP_PAGE) ?: MAP_PAGE
-            val response =
-                client.get(pinakesForagingSearchUrl(server, bbox, limit, cursor)) {
-                    header(HttpHeaders.Accept, "application/json")
-                }
-            if (response.status == HttpStatusCode.NotFound) {
-                throw SearchHttpException(HttpStatusCode.NotFound.value, null)
-            }
-            if (!response.status.isSuccess()) {
-                val retryAfter =
-                    response.headers[HttpHeaders.RetryAfter]
-                        ?.trim()
-                        ?.toLongOrNull()
-                        ?.seconds
-                throw SearchHttpException(response.status.value, retryAfter)
-            }
-            val json = response.bodyAsText()
+            val json = client.getSearchText(pinakesForagingSearchUrl(server, bbox, limit, cursor), ResponseLimits.SEARCH_AND_PLACE_BYTES)
             withContext(Dispatchers.Default) { parseMapPlaces(json) }
         }
 

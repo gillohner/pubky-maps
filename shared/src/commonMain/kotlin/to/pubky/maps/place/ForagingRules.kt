@@ -2,22 +2,18 @@ package to.pubky.maps.place
 
 import io.ktor.client.HttpClient
 import io.ktor.client.plugins.timeout
-import io.ktor.client.request.get
-import io.ktor.client.statement.bodyAsText
-import io.ktor.http.HttpHeaders
-import io.ktor.http.isSuccess
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.datetime.TimeZone
 import kotlinx.datetime.toLocalDateTime
 import to.pubky.maps.links.GeoPoint
-import to.pubky.maps.search.SearchHttpException
+import to.pubky.maps.net.ResponseLimits
 import to.pubky.maps.search.ServerFallback
 import to.pubky.maps.search.SourceAnswer
+import to.pubky.maps.search.getSearchText
 import to.pubky.maps.search.parsePhoton
 import to.pubky.maps.search.photonReverseUrl
 import kotlin.time.Clock
-import kotlin.time.Duration.Companion.seconds
 import kotlin.time.Instant
 
 /** Coarse administrative region of a 0.1° foraging cell from reverse geocoding its centre. */
@@ -139,19 +135,10 @@ class HttpForagingRegionSource(
         if (servers.isEmpty()) return SourceAnswer.Unreachable
         return fallback.first(servers) { server ->
             val url = photonReverseUrl(server, GeoPoint(cell.centerLat, cell.centerLon), language = "en")
-            val response =
-                client.get(url) {
+            val text =
+                client.getSearchText(url, ResponseLimits.SMALL_JSON_BYTES, accept = null) {
                     timeout { requestTimeoutMillis = REQUEST_TIMEOUT_MS }
                 }
-            if (!response.status.isSuccess()) {
-                val retryAfter =
-                    response.headers[HttpHeaders.RetryAfter]
-                        ?.trim()
-                        ?.toLongOrNull()
-                        ?.seconds
-                throw SearchHttpException(response.status.value, retryAfter)
-            }
-            val text = response.bodyAsText()
             withContext(Dispatchers.Default) { parsePhotonRegion(text) }
         }
     }

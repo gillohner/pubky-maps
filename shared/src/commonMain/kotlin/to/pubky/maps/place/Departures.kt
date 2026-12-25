@@ -3,12 +3,8 @@ package to.pubky.maps.place
 import io.ktor.client.HttpClient
 import io.ktor.client.plugins.HttpTimeout
 import io.ktor.client.plugins.UserAgent
-import io.ktor.client.request.get
-import io.ktor.client.statement.bodyAsText
-import io.ktor.http.HttpHeaders
 import io.ktor.http.URLBuilder
 import io.ktor.http.appendPathSegments
-import io.ktor.http.isSuccess
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -38,6 +34,8 @@ import to.pubky.maps.config.ServerDefaults
 import to.pubky.maps.config.ServerEntry
 import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.net.OfflineModeGate
+import to.pubky.maps.net.ResponseLimits
+import to.pubky.maps.net.ResponseSizeLimit
 import to.pubky.maps.search.PlaceKind
 import to.pubky.maps.search.SearchHttpException
 import to.pubky.maps.search.ServerAttempt
@@ -45,6 +43,7 @@ import to.pubky.maps.search.ServerFallback
 import to.pubky.maps.search.TRANSIT_TAGS
 import to.pubky.maps.search.categoryOf
 import to.pubky.maps.search.distanceMeters
+import to.pubky.maps.search.getSearchText
 import to.pubky.maps.search.normalizeForMatch
 import to.pubky.maps.search.placeKindOf
 import to.pubky.maps.search.schemaTypeLabel
@@ -124,13 +123,14 @@ private const val REQUEST_TIMEOUT_MS = 8_000L
 fun departuresUserAgent(appVersion: String): String = "PubkyMaps/$appVersion (+${ServerDefaults.APP_SOURCE_URL})"
 
 /**
- * HTTP client for departures: the platform engine, [OfflineModeGate], the contact User-Agent, and
- * short timeouts.
+ * HTTP client for departures: the platform engine, [OfflineModeGate], the response size cap, the
+ * contact User-Agent, and short timeouts.
  */
 fun departuresHttpClient(appVersion: String): HttpClient =
     HttpClient(searchHttpEngine()) {
         expectSuccess = false
         install(OfflineModeGate)
+        install(ResponseSizeLimit) { maxBytes = ResponseLimits.SMALL_API_BYTES }
         install(UserAgent) { agent = departuresUserAgent(appVersion) }
         install(HttpTimeout) {
             connectTimeoutMillis = CONNECT_TIMEOUT_MS
@@ -323,14 +323,7 @@ class HttpDepartures(
         val byServer: Map<ServerKey, KeptStop>,
     )
 
-    private suspend fun get(url: String): String {
-        val response = client.get(url)
-        if (!response.status.isSuccess()) {
-            val retryAfter = response.headers[HttpHeaders.RetryAfter]?.trim()?.toLongOrNull()
-            throw SearchHttpException(response.status.value, retryAfter?.seconds)
-        }
-        return response.bodyAsText()
-    }
+    private suspend fun get(url: String): String = client.getSearchText(url, ResponseLimits.SMALL_API_BYTES, accept = null)
 
     private companion object {
         const val HTTP_NOT_FOUND = 404

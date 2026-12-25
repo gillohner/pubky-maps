@@ -1,8 +1,6 @@
 package to.pubky.maps.map
 
 import io.ktor.client.HttpClient
-import io.ktor.client.request.get
-import io.ktor.client.statement.bodyAsText
 import io.ktor.http.URLBuilder
 import io.ktor.http.isSuccess
 import io.ktor.http.takeFrom
@@ -20,6 +18,9 @@ import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.doubleOrNull
 import kotlinx.serialization.json.jsonObject
+import to.pubky.maps.net.ResponseLimits
+import to.pubky.maps.net.getLimited
+import to.pubky.maps.net.readLimitedText
 import to.pubky.maps.offline.LocalMapFile
 import to.pubky.maps.offline.LocalMapFiles
 
@@ -337,7 +338,8 @@ class StyleIcons(
         local()?.takeIf { it.holds(url) }?.let { files ->
             return (files.read(url) as? LocalMapFile.Bytes)?.bytes?.decodeToString()
         }
-        val response = client.get(url)
-        return if (response.status.isSuccess()) response.bodyAsText() else null
+        return client.getLimited(url, ResponseLimits.SEARCH_AND_PLACE_BYTES) { response ->
+            if (response.status.isSuccess()) response.readLimitedText(ResponseLimits.SEARCH_AND_PLACE_BYTES) else null
+        }
     }
 }

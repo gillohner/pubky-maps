@@ -1,15 +1,12 @@
 package to.pubky.maps.place
 
 import io.ktor.client.HttpClient
-import io.ktor.client.request.get
 import io.ktor.client.request.header
-import io.ktor.client.statement.bodyAsText
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.URLBuilder
 import io.ktor.http.appendPathSegments
 import io.ktor.http.encodeURLParameter
-import io.ktor.http.isSuccess
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.SerialName
@@ -21,12 +18,13 @@ import kotlinx.serialization.json.JsonPrimitive
 import to.pubky.maps.config.ServerDefaults
 import to.pubky.maps.links.OsmId
 import to.pubky.maps.links.OsmType
-import to.pubky.maps.search.SearchHttpException
+import to.pubky.maps.net.ResponseLimits
+import to.pubky.maps.net.getLimited
 import to.pubky.maps.search.SearchJson
 import to.pubky.maps.search.ServerFallback
 import to.pubky.maps.search.SourceAnswer
+import to.pubky.maps.search.readSearchTextOrThrow
 import kotlin.math.roundToInt
-import kotlin.time.Duration.Companion.seconds
 
 /** Fetches open reviews for a place from the user's Mangrove server list (`mangrove.reviews`). */
 fun interface MangroveSource {
@@ -57,17 +55,12 @@ class HttpMangrove(
     ): SourceAnswer<List<MangroveReview>> =
         fallback.first(servers()) { server ->
             val url = mangroveReviewsUrl(server, subject)
-            val response = client.get(url) { header(HttpHeaders.Accept, "application/json") }
-            if (response.status == HttpStatusCode.NotFound) return@first emptyList()
-            if (!response.status.isSuccess()) {
-                val retryAfter =
-                    response.headers[HttpHeaders.RetryAfter]
-                        ?.trim()
-                        ?.toLongOrNull()
-                        ?.seconds
-                throw SearchHttpException(response.status.value, retryAfter)
-            }
-            val body = response.bodyAsText()
+            val body =
+                client.getLimited(url, ResponseLimits.SMALL_API_BYTES, block = {
+                    header(HttpHeaders.Accept, "application/json")
+                }) { response ->
+                    if (response.status == HttpStatusCode.NotFound) null else response.readSearchTextOrThrow(ResponseLimits.SMALL_API_BYTES)
+                } ?: return@first emptyList()
             withContext(Dispatchers.Default) { parseMangroveReviews(body, osm) }
         }
 }
