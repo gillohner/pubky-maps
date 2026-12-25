@@ -90,7 +90,7 @@ class StreetPhotoLayerTest {
 
     @Test
     fun theMapCreditsPanoramaxAtTheServerWhoseTilesItDraws() {
-        assertEquals(AttributionLink("Panoramax", federation), streetPhotoCredit(federationTiles))
+        assertEquals(AttributionLink("Panoramax", federation, chipLabel = "Panoramax"), streetPhotoCredit(federationTiles))
     }
 
     private val requests = mutableListOf<String>()

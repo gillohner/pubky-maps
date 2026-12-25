@@ -219,6 +219,10 @@ class PubkyPoisTest {
         assertEquals("place_other", placeNamesLayerOf(recordedStyleLayers("dark")))
         assertEquals("label-place-neighbourhood", placeNamesLayerOf(recordedStyleLayers("colorful")))
         assertEquals("label-place-neighbourhood", placeNamesLayerOf(recordedStyleLayers("colorful-dark")))
+        // Offline region styles put low-zoom world-places (source "world") below roads and buildings;
+        // highlights anchor under the regional place names instead.
+        assertEquals("label_other", placeNamesLayerOf(regionStyleLayers("liberty")))
+        assertEquals("place_other", placeNamesLayerOf(regionStyleLayers("dark")))
         // Only a symbol layer of names of places counts, the lowest of them.
         assertEquals(
             "place_other",
@@ -238,24 +242,104 @@ class PubkyPoisTest {
     }
 
     @Test
-    fun streetPhotoLinesGoUnderTheLowestLabelLayer() {
-        val labels = lowestLabelLayerOf(recordedStyleLayers("liberty"))
-        assertNotNull(labels)
-        val ids = recordedStyleLayers("liberty").map { it.id }
-        // Every label of the style is drawn over the lines, and every other layer under them.
-        assertEquals(recordedStyleLayers("liberty").filter { it.type == "symbol" }.minOf { ids.indexOf(it.id) }, ids.indexOf(labels))
+    fun overlaysGoAboveAllBaseGeometryAndUnderLabelsInEveryShippedStyle() {
+        val expected =
+            mapOf(
+                "liberty" to "waterway_line_label",
+                "dark" to "highway_name_other",
+                "colorful" to "label-address-housenumber",
+                "colorful-dark" to "label-address-housenumber",
+            )
+        val regionExpected =
+            listOf(
+                "liberty" to "waterway_line_label",
+                "dark" to "highway_name_other",
+            )
+        val allStyles =
+            expected.map { (name, anchor) -> name to (anchor to recordedStyleLayers(name)) } +
+                regionExpected.map { (name, anchor) -> "regions/$name" to (anchor to regionStyleLayers(name)) }
+        for ((style, pair) in allStyles) {
+            val (expectedAnchor, layers) = pair
+            val anchor = overlayAnchorOf(layers)
+            assertEquals(expectedAnchor, anchor, style)
+            val anchorIndex = layers.indexOfFirst { it.id == anchor }
+            assertTrue(anchorIndex >= 0, style)
+            // The anchor must not sit above street names or place names.
+            streetNamesLayerOf(layers)?.let { streetNames ->
+                val streetIndex = layers.indexOfFirst { it.id == streetNames }
+                assertTrue(
+                    anchorIndex <= streetIndex,
+                    "$style anchor $anchor ($anchorIndex) is above street names $streetNames ($streetIndex)",
+                )
+            }
+            placeNamesLayerOf(layers)?.let { placeNames ->
+                val placeIndex = layers.indexOfFirst { it.id == placeNames }
+                assertTrue(anchorIndex <= placeIndex, "$style anchor $anchor ($anchorIndex) is above place names $placeNames ($placeIndex)")
+            }
+            // Only border lines (which follow street names in OpenFreeMap Dark) may sit above the anchor.
+            val nonSymbolNonBorderAbove =
+                layers.drop(anchorIndex).filter { ref ->
+                    !isAppMapLayer(ref.id) && ref.type != "symbol" && ref.sourceLayer !in BOUNDARY_SOURCE_LAYERS
+                }
+            assertEquals(emptyList(), nonSymbolNonBorderAbove, "$style has non-border, non-symbol base layers above $anchor")
+            // Every non-border geometry layer sits strictly below the overlay anchor.
+            val geometryAtOrAbove =
+                layers.drop(anchorIndex).filter { it.type in OverlayGeometryTypes && it.sourceLayer !in BOUNDARY_SOURCE_LAYERS }
+            assertEquals(emptyList(), geometryAtOrAbove, "$style has non-border geometry layers at/above $anchor")
+        }
+        // Border lines after street names do not push the anchor past those street names.
         assertEquals(
             "road-name",
-            lowestLabelLayerOf(
+            overlayAnchorOf(
                 listOf(
-                    StyleLayerRef(null, null, "bg", "background"),
                     StyleLayerRef("openmaptiles", "transportation", "road", "line"),
                     StyleLayerRef("openmaptiles", "transportation_name", "road-name", "symbol"),
-                    StyleLayerRef("openmaptiles", "place", "place_city", "symbol"),
+                    StyleLayerRef("openmaptiles", "boundary", "boundary-state", "line"),
+                    StyleLayerRef("openmaptiles", "place", "place-city", "symbol"),
                 ),
             ),
         )
-        assertNull(lowestLabelLayerOf(listOf(StyleLayerRef(null, null, "bg", "background"))))
+        assertEquals(
+            "street-name",
+            overlayAnchorOf(
+                listOf(
+                    StyleLayerRef("versatiles-shortbread", "streets", "road", "line"),
+                    StyleLayerRef("versatiles-shortbread", "street_labels", "street-name", "symbol"),
+                    StyleLayerRef("versatiles-shortbread", "boundaries", "boundary-country", "line"),
+                    StyleLayerRef("versatiles-shortbread", "place_labels", "place-city", "symbol"),
+                ),
+            ),
+        )
+        // App-composed overlay/pin layers in the live style never shift the anchor.
+        val libertyWithAppLayers =
+            recordedStyleLayers("liberty") +
+                listOf(
+                    StyleLayerRef("transit", null, "${TILE_LAYER_PREFIX}transit", "raster"),
+                    StyleLayerRef("panoramax", "sequences", "${STREET_PHOTOS_LAYER_PREFIX}sequences", "line"),
+                    StyleLayerRef("pubky", null, "${APP_LAYER_PREFIX}places", "circle"),
+                )
+        assertEquals("waterway_line_label", overlayAnchorOf(libertyWithAppLayers))
+        // User-added style with no symbols after its geometry: null (drawn at the top).
+        assertNull(
+            overlayAnchorOf(
+                listOf(
+                    StyleLayerRef(null, null, "bg", "background"),
+                    StyleLayerRef("custom", null, "labels-under", "symbol"),
+                    StyleLayerRef("custom", null, "tiles", "raster"),
+                ),
+            ),
+        )
+        assertNull(overlayAnchorOf(listOf(StyleLayerRef(null, null, "bg", "background"))))
+        assertEquals(
+            "top-label",
+            overlayAnchorOf(
+                listOf(
+                    StyleLayerRef("custom", null, "early-label", "symbol"),
+                    StyleLayerRef("custom", null, "dots", "circle"),
+                    StyleLayerRef("custom", null, "top-label", "symbol"),
+                ),
+            ),
+        )
     }
 
     @Test
@@ -544,4 +628,21 @@ internal fun recordedStyleLayers(name: String): List<StyleLayerRef> =
         .map { layer ->
             val (id, type, source, sourceLayer) = layer.jsonArray.map { it.jsonPrimitive.contentOrNull }
             StyleLayerRef(source, sourceLayer, id.orEmpty(), type.orEmpty())
+        }
+
+internal fun regionStyleLayers(name: String): List<StyleLayerRef> =
+    Json
+        .parseToJsonElement(
+            FileSystem.SYSTEM.read("../androidApp/src/main/assets/regions/style/$name.json".toPath()) { readUtf8() },
+        ).jsonObject
+        .getValue("layers")
+        .jsonArray
+        .map { elem ->
+            val obj = elem.jsonObject
+            StyleLayerRef(
+                source = obj["source"]?.jsonPrimitive?.contentOrNull,
+                sourceLayer = obj["source-layer"]?.jsonPrimitive?.contentOrNull,
+                id = obj["id"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+                type = obj["type"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+            )
         }

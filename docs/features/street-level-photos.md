@@ -110,12 +110,14 @@ When the layer is on:
   - from zoom 7, a line along each sequence;
   - from zoom 16, each photo's point: a dot for a 360° photo, a dot with a cone towards where the
     camera looked for a flat one.
-- The layer is over the base map's roads and areas but under its labels, the route and pins.
+- The layer draws above the base map's fills, buildings, roads and bridges and under the street
+  names, place names, route and pins after them (also over Satellite and in both light and dark
+  themes; thin border lines that sit after street names in a dark style may cross over it).
 - A tap on a line opens street view at the nearest photo of that sequence, looked for as far from
   the tap as the 16 dp a tap may miss by cover on the ground at the map's zoom, half again (at
   least 15 m, at most 2 km); a tap on a point opens that photo. A place under the tap (a Pubky
   place or a point of interest) opens first. A tap on neither goes through to the map.
-- The credits name Panoramax.
+- The credits chip and Map data panel name Panoramax.
 
 The lines start at zoom 7 because Panoramax' tiles have them from zoom 6 only, and one such tile over
 France is about 2.8 MB. The grid is read from the tiles of zoom 5 (about 0.1 MB) and drawn larger at

@@ -28,8 +28,9 @@ internal const val TILE_LAYER_PREFIX = "layers-"
 private val TILE_FADE = 300.milliseconds
 
 /**
- * The tiles of the map type [type] from [server]: Terrain draws under the base map's [labels]
- * layer, while Satellite draws the global base layer ([server]) plus any national aerial layers in
+ * The tiles of the map type [type] from [server]: Terrain draws under [overlayAnchor] (above every
+ * fill, building, road, and bridge of the base map and under the labels after it), while
+ * Satellite draws the global base layer ([server]) plus any national aerial layers in
  * [satelliteServers] under [satelliteAnchor] (the lowest kept overlay layer of the hybrid style,
  * above all hidden fills, buildings and land cover).
  */
@@ -37,16 +38,16 @@ private val TILE_FADE = 300.milliseconds
 internal fun MapTypeTiles(
     type: MapType,
     server: ServerEntry,
-    labels: String?,
+    overlayAnchor: String?,
     satelliteAnchor: String? = null,
     satelliteServers: List<ServerEntry> = listOf(server),
     satelliteViewBoxes: List<GeoBox>? = null,
     satelliteIncludeRegional: Boolean = true,
     reducedMotion: Boolean,
 ) {
-    val anchor = if (type == MapType.Satellite) satelliteAnchor else labels
+    val anchor = if (type == MapType.Satellite) satelliteAnchor else overlayAnchor
     val density = LocalDensity.current.density
-    UnderLabels(anchor) {
+    UnderAnchor(anchor) {
         when (type) {
             // The base map alone: nothing to add.
             MapType.Default -> {}
@@ -106,19 +107,19 @@ internal fun MapTypeTiles(
     }
 }
 
-/** The overlay of [detail] from [server]'s tiles, over the base map and the map type, under its [labels]. */
+/** The overlay of [detail] from [server]'s tiles, over the base map and the map type, under [overlayAnchor]. */
 @Composable
 internal fun DetailTiles(
     detail: MapDetail,
     server: ServerEntry,
-    labels: String?,
+    overlayAnchor: String?,
     reducedMotion: Boolean,
 ) {
     val service = detail.service ?: return
     val density = LocalDensity.current.density
     val spec = effectiveTileSpec(service, server)
     val tileSize = spec.declaredTileSize(density)
-    UnderLabels(labels) {
+    UnderAnchor(overlayAnchor) {
         key(detail, server.url, tileSize, spec.minZoom, spec.maxZoom) {
             val tiles =
                 rememberRasterTileSource(listOf(server.url), tileSize) {
@@ -136,12 +137,12 @@ internal fun DetailTiles(
 }
 
 @Composable
-private fun UnderLabels(
-    labels: String?,
+private fun UnderAnchor(
+    anchor: String?,
     content: @Composable () -> Unit,
 ) {
-    // Keyed: another style has its labels in another layer.
-    key(labels) {
-        if (labels != null) Anchor.Below(labels) { content() } else content()
+    // Keyed: another style has its overlay anchor in another layer.
+    key(anchor) {
+        if (anchor != null) Anchor.Below(anchor) { content() } else content()
     }
 }

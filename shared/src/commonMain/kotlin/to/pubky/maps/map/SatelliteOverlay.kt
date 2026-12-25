@@ -106,7 +106,7 @@ internal fun isAppMapLayer(id: String): Boolean =
     id in APP_LAYER_EXACT_IDS || APP_LAYER_PREFIXES.any { id.startsWith(it) } || id.startsWith("slot-")
 
 private val ROAD_SOURCE_LAYERS = setOf("transportation", "streets")
-private val BOUNDARY_SOURCE_LAYERS = setOf("boundary", "boundaries")
+internal val BOUNDARY_SOURCE_LAYERS = setOf("boundary", "boundaries")
 private val STREET_NAME_SOURCE_LAYERS = setOf("transportation_name", "street_labels")
 private val HIDDEN_TYPES = setOf("fill", "fill-extrusion", "raster", "hillshade", "heatmap", "color-relief")
 

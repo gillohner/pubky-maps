@@ -44,7 +44,11 @@ object ServerDefaults {
 
     // The Layers panel's tiles. Each credit shows in Map data while its layer is drawn.
     private val terrainTiles =
-        AttributionLink("Terrain Tiles (Mapzen, AWS)", "https://github.com/tilezen/joerd/blob/master/docs/attribution.md")
+        AttributionLink(
+            "Terrain Tiles (Mapzen, AWS)",
+            "https://github.com/tilezen/joerd/blob/master/docs/attribution.md",
+            chipLabel = "Terrain Tiles",
+        )
     private val mapterhorn = AttributionLink("© Mapterhorn", "https://mapterhorn.com/attribution")
     private val swisstopo =
         AttributionLink(
@@ -67,10 +71,13 @@ object ServerDefaults {
             "https://s2maps.eu",
             chipLabel = "Sentinel-2 by EOX",
         )
-    private val openRailwayMap = AttributionLink("OpenRailwayMap", "https://www.openrailwaymap.org")
-    private val waymarkedTrails = AttributionLink("Waymarked Trails", "https://waymarkedtrails.org")
-    private val btcMap = AttributionLink("BTC Map", "https://btcmap.org")
-    private val openMeteo = AttributionLink("Open-Meteo (CC BY 4.0)", "https://open-meteo.com/en/terms")
+    private val openRailwayMap =
+        AttributionLink("OpenRailwayMap", "https://www.openrailwaymap.org", chipLabel = "OpenRailwayMap")
+    private val waymarkedTrails =
+        AttributionLink("Waymarked Trails", "https://waymarkedtrails.org", chipLabel = "Waymarked Trails")
+    private val btcMap = AttributionLink("BTC Map", "https://btcmap.org", chipLabel = "BTC Map")
+    private val openMeteo =
+        AttributionLink("Open-Meteo (CC BY 4.0)", "https://open-meteo.com/en/terms", chipLabel = "Open-Meteo")
 
     /** Where users report a wrong road or a missing path in OpenStreetMap. */
     val fixTheMap = AttributionLink("Report a map error", "https://www.openstreetmap.org/fixthemap")
