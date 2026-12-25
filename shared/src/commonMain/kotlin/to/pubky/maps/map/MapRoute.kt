@@ -175,6 +175,7 @@ import to.pubky.maps.routing.RoutePanel
 import to.pubky.maps.routing.RouteStart
 import to.pubky.maps.routing.RouteStatus
 import to.pubky.maps.routing.RouteStop
+import to.pubky.maps.routing.TransitMapFocus
 import to.pubky.maps.routing.TravelMode
 import to.pubky.maps.search.RecentSearch
 import to.pubky.maps.search.SearchActions
@@ -491,7 +492,8 @@ fun MapRoute(
     val foundRoute = directionsState?.status as? RouteStatus.Found
     val foundTransit = directionsState?.status as? RouteStatus.TransitFound
     val routePoints by rememberUpdatedState(foundRoute?.route?.points)
-    val selectedTransit by rememberUpdatedState(foundTransit?.selectedTrip)
+    val selectedTransit by rememberUpdatedState(directionsState?.shownTransitLine)
+    val focusedTransitStop by rememberUpdatedState(directionsState?.focusedTransitStop)
     // The route whose line has drawn in: kept while the map is away (another page, a turned phone), so
     // the line of a route still open stands whole when the map comes back.
     var drawnRoute by rememberSaveable { mutableStateOf<String?>(null) }
@@ -620,7 +622,7 @@ fun MapRoute(
                 RouteLine(points, drawn = routeLineDrawn(drawnRoute, routeKey), onDrawn = { drawnRoute = routeKey })
             }
             selectedTransit?.let { itinerary ->
-                TransitRouteLine(itinerary, dark = dark)
+                TransitRouteLine(itinerary, dark = dark, focusedStop = focusedTransitStop)
             }
             routeStart?.let { RouteStartMark(it) }
             RouteStopPins(visibleStops.first, firstNumber = visibleStops.second, onSelect = if (guiding) null else ::openTapped)
@@ -1012,6 +1014,7 @@ fun MapRoute(
             startController = startController,
             onChooseEnd = { choosingEnd = it },
             onOpenMapData = { mapDataShown.value = true },
+            onOpenPlace = ::openTapped,
             onShareFile = links.onShareFile,
             offlineMode = regions.offlineMode,
             onTurnOffOfflineMode = { regions.onOfflineModeChange(false) },
@@ -2003,8 +2006,11 @@ private fun rememberPlacePage(
         }, onClosed = {}, onSheetShown = { sheetShown = it }, onDragStart = {})
     }
     SystemBack { if (sheetShown) stop = SheetStop.Hidden else shown.onClose() }
-    // Composed after the place's Back: Back leaves route planning for the place first.
+    // Composed after the place's Back: Back leaves route planning (trip run -> trip page -> trips -> place).
     if (route != null) SystemBack { route.onClose() }
+    val transitFound = route?.directions?.status as? RouteStatus.TransitFound
+    if (transitFound?.tripPageOpen == true) SystemBack { route.onCloseTransitTrip() }
+    if (transitFound?.tripRun != null) SystemBack { route.onCloseTransitRun() }
     val page = pageState?.takeIf { it.place.uri == shown.place.uri } ?: PlacePageState(shown.place)
     // A start chosen before the page's card came is named as the card names the place.
     // Only from a card: a page opened offline later, named by its link, does not undo the name.
@@ -3456,6 +3462,7 @@ private fun rememberMapDirections(
     startController: SearchController?,
     onChooseEnd: (RouteEndChoice) -> Unit,
     onOpenMapData: () -> Unit,
+    onOpenPlace: (PlaceRef) -> Unit,
     onShareFile: ((SharedFile) -> Unit)?,
     offlineMode: Boolean,
     onTurnOffOfflineMode: () -> Unit,
@@ -3490,7 +3497,7 @@ private fun rememberMapDirections(
             CameraFit(fitPadding = routeFitPadding(room, mapState.viewport?.size)),
         )
     }
-    LaunchedEffect(foundTransit?.selectedTrip?.id, directionsState?.request) {
+    LaunchedEffect(directionsState?.shownTransitLine?.id, directionsState?.request) {
         val dir = directions ?: return@LaunchedEffect
         val open = directionsState ?: return@LaunchedEffect
         val trip = open.transitTripToFit ?: return@LaunchedEffect
@@ -3504,6 +3511,35 @@ private fun rememberMapDirections(
         }
         dir.transitTripFitted(trip)
         moves.toFit(bounds, CameraFit(fitPadding = routeFitPadding(room, mapState.viewport?.size)))
+    }
+    LaunchedEffect(directionsState?.transitFocus?.tapCount) {
+        val dir = directions ?: return@LaunchedEffect
+        val open = directionsState ?: return@LaunchedEffect
+        val focus = open.transitFocusToMoveTo ?: return@LaunchedEffect
+        dir.mapMovedToTransitFocus(focus.tapCount)
+        when (focus) {
+            is TransitMapFocus.Stop -> {
+                mapState.moveToStep(moves, focus.point, pageRoomsOf(open.placeUri))
+            }
+
+            is TransitMapFocus.Leg -> {
+                val b = focus.bounds
+                val spanLat = b.north - b.south
+                val spanLon = b.east - b.west
+                if (spanLat < 0.0005 && spanLon < 0.0005 && focus.fallbackPoint != null) {
+                    mapState.moveToStep(moves, focus.fallbackPoint, pageRoomsOf(open.placeUri))
+                } else {
+                    val room = routeRoom(pageRoomsOf(open.placeUri))
+                    if (dir.directions.value
+                            ?.transitFocus
+                            ?.tapCount != focus.tapCount
+                    ) {
+                        return@LaunchedEffect
+                    }
+                    moves.toFit(b, CameraFit(fitPadding = routeFitPadding(room, mapState.viewport?.size)))
+                }
+            }
+        }
     }
     // The start, any stops, and the place of a route that did not come (too far on foot, no server
     // reached) are brought into the same room once per request (Directions.pointsToFit).
@@ -3679,6 +3715,18 @@ private fun rememberMapDirections(
                 onMoveStop = directions::moveStop,
                 legArrivals = legArrivals,
                 onSelectTransitTrip = directions::selectTransitTrip,
+                onOpenTransitTrip = directions::openTransitTrip,
+                onCloseTransitTrip = directions::closeTransitTrip,
+                onOpenTransitLegRun = directions::openTransitLegRun,
+                onCloseTransitRun = directions::closeTransitRun,
+                onFocusTransitStop = directions::focusTransitStop,
+                onFocusTransitLeg = directions::focusTransitLeg,
+                onOpenTransitStopPlace = { stop, mode ->
+                    stop.toPlaceRef(mode)?.let { ref ->
+                        if (ref.uri == directions.directions.value?.placeUri) directions.close()
+                        onOpenPlace(ref)
+                    }
+                },
                 onTransitTime = directions::setTransitTime,
                 onEarlierTransit = directions::loadEarlierTransit,
                 onLaterTransit = directions::loadLaterTransit,

@@ -7,6 +7,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import org.maplibre.spatialk.geojson.BoundingBox
 import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.links.OsmId
 import to.pubky.maps.status.ServiceHealth
@@ -75,6 +76,8 @@ sealed interface RouteStatus {
         val loadingEarlier: Boolean = false,
         val loadingLater: Boolean = false,
         val pagingError: Boolean = false,
+        val tripPageOpen: Boolean = false,
+        val tripRun: TransitRunState? = null,
     ) : RouteStatus {
         val selectedTrip: TransitItinerary? get() = plan.itineraries.getOrNull(selectedIndex)
     }
@@ -107,6 +110,46 @@ internal fun sameRoutePlace(
 
 /** About 5 m of latitude, less of longitude: two points of one place. */
 private const val SAME_ROUTE_POINT = 0.00005
+
+/** State of loading or showing the full vehicle run for one transit leg. */
+sealed interface TransitRunState {
+    val leg: TransitLeg
+    val tripId: String
+
+    data class Loading(
+        override val leg: TransitLeg,
+        override val tripId: String,
+    ) : TransitRunState
+
+    data class Found(
+        override val leg: TransitLeg,
+        override val tripId: String,
+        val run: TransitTripRun,
+    ) : TransitRunState
+
+    data class Failed(
+        override val leg: TransitLeg,
+        override val tripId: String,
+        val notFound: Boolean = false,
+    ) : TransitRunState
+}
+
+/** Target on the map requested by tapping a stop or leg inside a transit trip page or full run. */
+sealed interface TransitMapFocus {
+    val tapCount: Int
+
+    data class Stop(
+        val point: GeoPoint,
+        val name: String,
+        override val tapCount: Int,
+    ) : TransitMapFocus
+
+    data class Leg(
+        val bounds: BoundingBox,
+        val fallbackPoint: GeoPoint?,
+        override val tapCount: Int,
+    ) : TransitMapFocus
+}
 
 /**
  * A place the user chose to start directions from ("Start here" on its page, as CoMaps' "Route from"
@@ -212,6 +255,10 @@ data class Directions(
     val transitTime: TransitTimeChoice = TransitTimeChoice(),
     /** [TransitItinerary.id] most recently fitted into the map view. */
     val fittedTransitId: String? = null,
+    /** Stop or leg tapped in the transit trip page or full run for the map to show. */
+    val transitFocus: TransitMapFocus? = null,
+    /** [TransitMapFocus.tapCount] that the map has already moved for. */
+    val transitFocusMovedForTap: Int = 0,
 ) {
     /**
      * Whether the route can guide the user ([DirectionsController.startGuidance]): a found route
@@ -238,12 +285,27 @@ data class Directions(
     /** The found route the map still has to fit, once per route. */
     val routeToFit: RouteStatus.Found? get() = (status as? RouteStatus.Found)?.takeIf { !routeFitted }
 
-    /** The selected transit trip when the map still has to fit it into view. */
+    /** Currently active public transport itinerary drawn on the map (full vehicle run when open, else selected trip). */
+    val shownTransitLine: TransitItinerary?
+        get() =
+            (status as? RouteStatus.TransitFound)?.let { found ->
+                (found.tripRun as? TransitRunState.Found)?.run?.itinerary ?: found.selectedTrip
+            }
+
+    /** The active transit itinerary when the map still has to fit it into view. */
     val transitTripToFit: TransitItinerary?
-        get() = (status as? RouteStatus.TransitFound)?.selectedTrip?.takeIf { !routeFitted || fittedTransitId != it.id }
+        get() = shownTransitLine?.takeIf { !routeFitted || fittedTransitId != it.id }
 
     /** Currently selected public transport itinerary, if any. */
     val selectedTransit: TransitItinerary? get() = (status as? RouteStatus.TransitFound)?.selectedTrip
+
+    /** Pending map focus from tapping a transit stop or leg, once per tap. */
+    val transitFocusToMoveTo: TransitMapFocus?
+        get() = transitFocus?.takeIf { it.tapCount != transitFocusMovedForTap }
+
+    /** Highlighted stop point when the user tapped a stop in the transit trip page or full run. */
+    val focusedTransitStop: GeoPoint?
+        get() = (transitFocus as? TransitMapFocus.Stop)?.point
 
     /**
      * The start ([origin]) and the place of a route that did not come (none found, no server
@@ -315,9 +377,11 @@ class DirectionsController(
     private var lastMode = TravelMode.Car
     private var request: Job? = null
     private var pagingRequest: Job? = null
+    private var tripRunRequest: Job? = null
 
     /** Every tap on a step so far, for [Directions.stepTaps]; never goes back, so a tap is never taken for one before it. */
     private var stepTaps = 0
+    private var transitFocusTaps = 0
 
     /** The accuracy of the last position the guidance had, for the progress on a new route from there. */
     private var accuracy: Double? = null
@@ -698,7 +762,7 @@ class DirectionsController(
      */
     fun transitTripFitted(itinerary: TransitItinerary) {
         val current = state.value ?: return
-        if (current.selectedTransit?.id == itinerary.id) {
+        if (current.shownTransitLine?.id == itinerary.id) {
             state.value = current.copy(routeFitted = true, fittedTransitId = itinerary.id)
         }
     }
@@ -708,13 +772,142 @@ class DirectionsController(
         val current = state.value ?: return
         val found = current.status as? RouteStatus.TransitFound ?: return
         if (index !in found.plan.itineraries.indices || index == found.selectedIndex) return
+        tripRunRequest?.cancel()
+        tripRunRequest = null
         val trip = found.plan.itineraries[index]
         val alreadyFitted = current.fittedTransitId == trip.id
         state.value =
             current.copy(
-                status = found.copy(selectedIndex = index),
+                status = found.copy(selectedIndex = index, tripRun = null),
                 routeFitted = alreadyFitted,
+                transitFocus = null,
             )
+    }
+
+    /** Selects the public transport trip at [index] and opens its detailed trip page. */
+    fun openTransitTrip(index: Int) {
+        val current = state.value ?: return
+        val found = current.status as? RouteStatus.TransitFound ?: return
+        if (index !in found.plan.itineraries.indices) return
+        tripRunRequest?.cancel()
+        tripRunRequest = null
+        val trip = found.plan.itineraries[index]
+        val alreadyFitted = current.fittedTransitId == trip.id
+        state.value =
+            current.copy(
+                status = found.copy(selectedIndex = index, tripPageOpen = true, tripRun = null),
+                routeFitted = alreadyFitted,
+                transitFocus = null,
+            )
+    }
+
+    /** Closes the detailed trip page back to the trip list, keeping the selected trip. */
+    fun closeTransitTrip() {
+        val current = state.value ?: return
+        val found = current.status as? RouteStatus.TransitFound ?: return
+        tripRunRequest?.cancel()
+        tripRunRequest = null
+        val selected = found.selectedTrip
+        state.value =
+            current.copy(
+                status = found.copy(tripPageOpen = false, tripRun = null),
+                routeFitted = selected != null && current.fittedTransitId == selected.id,
+                transitFocus = null,
+            )
+    }
+
+    /** Opens and loads the full run of [leg]'s train or line via `/api/v5/trip`. */
+    fun openTransitLegRun(leg: TransitLeg) {
+        val transitClient = transit ?: return
+        val current = state.value ?: return
+        val found = current.status as? RouteStatus.TransitFound ?: return
+        val tripId = leg.tripId?.trim()?.takeIf { it.isNotEmpty() } ?: return
+        tripRunRequest?.cancel()
+        val expectedOpening = current.opening
+        val expectedRequest = current.request
+        state.value =
+            current.copy(
+                status = found.copy(tripPageOpen = true, tripRun = TransitRunState.Loading(leg, tripId)),
+                transitFocus = null,
+            )
+        tripRunRequest =
+            scope.launch {
+                val answer = transitClient.trip(tripId, found.plan.server)
+                val now = state.value ?: return@launch
+                if (now.opening != expectedOpening || now.request != expectedRequest) return@launch
+                val nowFound = now.status as? RouteStatus.TransitFound ?: return@launch
+                val currentRun = nowFound.tripRun
+                if (currentRun?.tripId != tripId) return@launch
+                when (answer) {
+                    is TransitTripRunAnswer.Found -> {
+                        health?.recovered(ServicePart.Routing)
+                        state.value =
+                            now.copy(
+                                status = nowFound.copy(tripRun = TransitRunState.Found(leg, tripId, answer.run)),
+                                routeFitted = now.fittedTransitId == answer.run.itinerary.id,
+                            )
+                    }
+
+                    TransitTripRunAnswer.NotFound -> {
+                        health?.recovered(ServicePart.Routing)
+                        state.value =
+                            now.copy(
+                                status = nowFound.copy(tripRun = TransitRunState.Failed(leg, tripId, notFound = true)),
+                            )
+                    }
+
+                    TransitTripRunAnswer.Unreachable -> {
+                        health?.failed(ServicePart.Routing)
+                        state.value =
+                            now.copy(
+                                status = nowFound.copy(tripRun = TransitRunState.Failed(leg, tripId, notFound = false)),
+                            )
+                    }
+                }
+            }
+    }
+
+    /** Closes the full vehicle run view back to the trip page. */
+    fun closeTransitRun() {
+        val current = state.value ?: return
+        val found = current.status as? RouteStatus.TransitFound ?: return
+        if (found.tripRun == null) return
+        tripRunRequest?.cancel()
+        tripRunRequest = null
+        val selected = found.selectedTrip
+        state.value =
+            current.copy(
+                status = found.copy(tripRun = null),
+                routeFitted = selected != null && current.fittedTransitId == selected.id,
+                transitFocus = null,
+            )
+    }
+
+    /** Moves the map to [stop] from the transit trip page or full run view. */
+    fun focusTransitStop(stop: TransitStopPoint) {
+        val point = stop.point ?: return
+        val current = state.value ?: return
+        if (current.status !is RouteStatus.TransitFound) return
+        transitFocusTaps += 1
+        state.value = current.copy(transitFocus = TransitMapFocus.Stop(point, stop.name, transitFocusTaps))
+    }
+
+    /** Fits the map to [leg] from the transit trip page. */
+    fun focusTransitLeg(leg: TransitLeg) {
+        val bounds = leg.boundingBox() ?: return
+        val current = state.value ?: return
+        if (current.status !is RouteStatus.TransitFound) return
+        transitFocusTaps += 1
+        val fallback = leg.from.point ?: leg.points.firstOrNull()
+        state.value = current.copy(transitFocus = TransitMapFocus.Leg(bounds, fallback, transitFocusTaps))
+    }
+
+    /** Records that the map handled the focus move for [tapCount]. */
+    fun mapMovedToTransitFocus(tapCount: Int) {
+        val current = state.value ?: return
+        if (current.transitFocus?.tapCount == tapCount) {
+            state.value = current.copy(transitFocusMovedForTap = tapCount)
+        }
     }
 
     /** Updates Depart at / Arrive by time for Transit and re-plans if Transit is open. */
@@ -821,6 +1014,8 @@ class DirectionsController(
         request = null
         pagingRequest?.cancel()
         pagingRequest = null
+        tripRunRequest?.cancel()
+        tripRunRequest = null
         asking = null
         locating?.cancel()
         locating = null
@@ -832,6 +1027,8 @@ class DirectionsController(
         request = null
         pagingRequest?.cancel()
         pagingRequest = null
+        tripRunRequest?.cancel()
+        tripRunRequest = null
         asking = null
         state.value = directions
     }
@@ -842,6 +1039,8 @@ class DirectionsController(
         request?.cancel()
         pagingRequest?.cancel()
         pagingRequest = null
+        tripRunRequest?.cancel()
+        tripRunRequest = null
         locating?.cancel()
         locating = null
         // A step tapped on the route before is not one of the next route's.
@@ -851,6 +1050,7 @@ class DirectionsController(
                 routeFitted = false,
                 fittedTransitId = null,
                 shownStep = null,
+                transitFocus = null,
                 request = ++requests,
             )
         state.value = asked

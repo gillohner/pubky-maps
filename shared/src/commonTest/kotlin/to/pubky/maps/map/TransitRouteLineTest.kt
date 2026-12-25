@@ -69,5 +69,6 @@ class TransitRouteLineTest {
         assertEquals("#1f6fb2", legs[0].properties["color"].toString().trim('"'))
         assertEquals(1, transitIntermediateStopFeatures(trip).features.size)
         assertEquals(2, transitMajorStopFeatures(trip).features.size)
+        assertEquals(1, transitFocusedStopFeature(pMid).features.size)
     }
 }

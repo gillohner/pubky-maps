@@ -21,7 +21,9 @@ import to.pubky.maps.routing.TransitLeg
 import to.pubky.maps.routing.TransitLegMode
 import to.pubky.maps.routing.TransitOccupancy
 import to.pubky.maps.routing.TransitPlan
+import to.pubky.maps.routing.TransitRunState
 import to.pubky.maps.routing.TransitStopPoint
+import to.pubky.maps.routing.TransitTripRun
 import to.pubky.maps.routing.TravelMode
 import to.pubky.maps.ui.SheetStop
 import kotlin.time.Instant
@@ -69,7 +71,11 @@ class TransitScreenshotTest {
     private val luzern = GeoPoint(47.0502, 8.3093)
     private val zurich = GeoPoint(47.3769, 8.5417)
 
-    private fun transitUi(): DirectionsUi {
+    private fun transitUi(
+        tripPageOpen: Boolean = false,
+        disrupted: Boolean = false,
+        fullRun: Boolean = false,
+    ): DirectionsUi {
         val walk =
             TransitLeg(
                 mode = TransitLegMode.Walk,
@@ -88,6 +94,7 @@ class TransitScreenshotTest {
                 realTime = false,
                 cancelled = false,
             )
+        val zug = GeoPoint(47.1744, 8.5155)
         val ir70 =
             TransitLeg(
                 mode = TransitLegMode.RegionalRail,
@@ -112,15 +119,54 @@ class TransitScreenshotTest {
                         "Zürich HB",
                         zurich,
                         track = "4",
-                        time = Instant.parse("2026-12-25T20:51:00Z"),
+                        time =
+                            if (disrupted) {
+                                Instant.parse("2026-12-25T20:58:00Z")
+                            } else {
+                                Instant.parse("2026-12-25T20:51:00Z")
+                            },
                         scheduledTime = Instant.parse("2026-12-25T20:51:00Z"),
+                        delayMinutes = if (disrupted) 7 else null,
                         timeZoneId = "Europe/Zurich",
                     ),
                 durationSeconds = 2460,
                 distanceMeters = null,
                 points = listOf(luzern, zurich),
-                intermediateStops = emptyList(),
+                intermediateStops =
+                    listOf(
+                        TransitStopPoint(
+                            "Zug",
+                            zug,
+                            track = "5",
+                            time = Instant.parse("2026-12-25T20:30:00Z"),
+                            scheduledTime = Instant.parse("2026-12-25T20:29:00Z"),
+                            arrivalTime = Instant.parse("2026-12-25T20:28:00Z"),
+                            scheduledArrivalTime = Instant.parse("2026-12-25T20:28:00Z"),
+                            delayMinutes = 1,
+                            timeZoneId = "Europe/Zurich",
+                        ),
+                    ),
                 realTime = true,
+                cancelled = false,
+                tripId = "trip-ir70",
+                tripShortName = "2640",
+            )
+        val transferWalk =
+            TransitLeg(
+                mode = TransitLegMode.Walk,
+                routeShortName = null,
+                routeLongName = null,
+                routeColorHex = null,
+                routeTextColorHex = null,
+                headsign = null,
+                agencyName = null,
+                from = TransitStopPoint("Zürich HB", zurich, timeZoneId = "Europe/Zurich"),
+                to = TransitStopPoint("Zürich, Bahnhofquai/HB", zurich, timeZoneId = "Europe/Zurich"),
+                durationSeconds = 180,
+                distanceMeters = 190.0,
+                points = listOf(zurich, zurich),
+                intermediateStops = emptyList(),
+                realTime = false,
                 cancelled = false,
             )
         val tram4 =
@@ -134,7 +180,7 @@ class TransitScreenshotTest {
                 agencyName = "VBZ",
                 from =
                     TransitStopPoint(
-                        "Zürich HB",
+                        "Zürich, Bahnhofquai/HB",
                         zurich,
                         track = "Bahnhofquai",
                         time = Instant.parse("2026-12-25T20:56:00Z"),
@@ -155,10 +201,12 @@ class TransitScreenshotTest {
                 intermediateStops = emptyList(),
                 realTime = false,
                 cancelled = false,
+                tripId = "trip-tram4",
             )
         val ir75 =
             ir70.copy(
                 routeShortName = "IR75",
+                intermediateStops = emptyList(),
                 from =
                     ir70.from.copy(
                         track = "5",
@@ -169,10 +217,46 @@ class TransitScreenshotTest {
                 to =
                     ir70.to.copy(
                         track = "7",
+                        delayMinutes = null,
                         time = Instant.parse("2026-12-25T21:25:00Z"),
                         scheduledTime = Instant.parse("2026-12-25T21:25:00Z"),
                     ),
                 durationSeconds = 3000,
+            )
+        val fullLeg =
+            ir70.copy(
+                intermediateStops =
+                    listOf(
+                        TransitStopPoint(
+                            "Zug",
+                            zug,
+                            track = "5",
+                            time = Instant.parse("2026-12-25T20:30:00Z"),
+                            timeZoneId = "Europe/Zurich",
+                        ),
+                        TransitStopPoint(
+                            "Zürich HB",
+                            zurich,
+                            track = "4",
+                            time = Instant.parse("2026-12-25T20:51:00Z"),
+                            timeZoneId = "Europe/Zurich",
+                        ),
+                        TransitStopPoint(
+                            "Pfäffikon SZ",
+                            zug,
+                            track = "3",
+                            time = Instant.parse("2026-12-25T21:18:00Z"),
+                            timeZoneId = "Europe/Zurich",
+                        ),
+                    ),
+                to =
+                    TransitStopPoint(
+                        "Sargans",
+                        zurich,
+                        track = "2",
+                        time = Instant.parse("2026-12-25T21:49:00Z"),
+                        timeZoneId = "Europe/Zurich",
+                    ),
             )
         val plan =
             TransitPlan(
@@ -184,7 +268,7 @@ class TransitScreenshotTest {
                             endTime = Instant.parse("2026-12-25T21:03:00Z"),
                             durationSeconds = 3540,
                             transfers = 1,
-                            legs = listOf(walk, ir70, tram4),
+                            legs = listOf(walk, ir70, transferWalk, tram4),
                             occupancy = TransitOccupancy(firstClass = 1, secondClass = 2),
                         ),
                         TransitItinerary(
@@ -202,6 +286,29 @@ class TransitScreenshotTest {
                 server = "https://api.transitous.org",
                 enrichedBySwiss = true,
             )
+        val runState =
+            if (fullRun) {
+                TransitRunState.Found(
+                    leg = ir70,
+                    tripId = "trip-ir70",
+                    run =
+                        TransitTripRun(
+                            tripId = "trip-ir70",
+                            itinerary =
+                                TransitItinerary(
+                                    id = "run-ir70",
+                                    startTime = Instant.parse("2026-12-25T20:09:00Z"),
+                                    endTime = Instant.parse("2026-12-25T21:49:00Z"),
+                                    durationSeconds = 6000,
+                                    transfers = 0,
+                                    legs = listOf(fullLeg),
+                                ),
+                            server = "https://api.transitous.org",
+                        ),
+                )
+            } else {
+                null
+            }
         return DirectionsUi(
             directions =
                 Directions(
@@ -209,7 +316,7 @@ class TransitScreenshotTest {
                     RouteFixtures.kunsthaus,
                     TravelMode.Transit,
                     RouteFixtures.hb,
-                    RouteStatus.TransitFound(plan),
+                    RouteStatus.TransitFound(plan, tripPageOpen = tripPageOpen, tripRun = runState),
                 ),
             onMode = {},
             onStep = {},
@@ -244,4 +351,38 @@ class TransitScreenshotTest {
 
     @Test
     fun tabletDark() = capture("transit-plan", Device.Tablet, dark = true) { RouteScreen(transitUi()) }
+
+    @Test
+    fun tripDetailPhoneLight() =
+        capture("transit-trip", Device.Phone, dark = false) { RouteScreen(transitUi(tripPageOpen = true), SheetStop.Full) }
+
+    @Test
+    fun tripDetailPhoneDark() =
+        capture("transit-trip", Device.Phone, dark = true) { RouteScreen(transitUi(tripPageOpen = true), SheetStop.Full) }
+
+    @Test
+    fun tripDetailLargeFontPhoneLight() =
+        capture("transit-trip", Device.Phone, dark = false, largeFont = true) {
+            RouteScreen(transitUi(tripPageOpen = true), SheetStop.Full)
+        }
+
+    @Test
+    fun tripDisruptedPhoneLight() =
+        capture("transit-trip-disrupted", Device.Phone, dark = false) {
+            RouteScreen(transitUi(tripPageOpen = true, disrupted = true), SheetStop.Full)
+        }
+
+    @Test
+    fun tripDetailTabletLight() = capture("transit-trip", Device.Tablet, dark = false) { RouteScreen(transitUi(tripPageOpen = true)) }
+
+    @Test
+    fun tripDetailTabletDark() = capture("transit-trip", Device.Tablet, dark = true) { RouteScreen(transitUi(tripPageOpen = true)) }
+
+    @Test
+    fun tripRunPhoneLight() =
+        capture("transit-run", Device.Phone, dark = false) { RouteScreen(transitUi(tripPageOpen = true, fullRun = true), SheetStop.Full) }
+
+    @Test
+    fun tripRunPhoneDark() =
+        capture("transit-run", Device.Phone, dark = true) { RouteScreen(transitUi(tripPageOpen = true, fullRun = true), SheetStop.Full) }
 }

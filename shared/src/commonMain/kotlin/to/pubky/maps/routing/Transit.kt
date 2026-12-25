@@ -16,6 +16,9 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.longOrNull
 import org.maplibre.spatialk.geojson.BoundingBox
 import to.pubky.maps.links.GeoPoint
+import to.pubky.maps.place.PlaceRef
+import to.pubky.maps.place.PlaceSource
+import to.pubky.maps.place.formatCoordinate
 import to.pubky.maps.ui.MapColors
 import kotlin.math.abs
 import kotlin.math.pow
@@ -75,9 +78,15 @@ data class TransitStopPoint(
     val delayMinutes: Int? = null,
     val timeZoneId: String? = null,
     val cancelled: Boolean = false,
+    val stopId: String? = null,
+    val arrivalTime: Instant? = null,
+    val scheduledArrivalTime: Instant? = null,
 ) {
     /** Scheduled time when present, else expected [time]. */
     val plannedTime: Instant? get() = scheduledTime ?: time
+
+    /** Scheduled arrival time when present, else expected [arrivalTime] or [plannedTime]. */
+    val plannedArrivalTime: Instant? get() = scheduledArrivalTime ?: arrivalTime ?: plannedTime
 
     /** Whole minutes late (positive) or early (negative) when real-time data gives one; null otherwise. */
     val computedDelayMinutes: Int?
@@ -92,6 +101,44 @@ data class TransitStopPoint(
 
     /** Active track or platform (live/changed first, else scheduled). */
     val shownTrack: String? get() = track?.takeIf { it.isNotBlank() } ?: scheduledTrack?.takeIf { it.isNotBlank() }
+
+    /** True when the live platform differs from the scheduled platform. */
+    val platformChanged: Boolean
+        get() =
+            !track.isNullOrBlank() &&
+                !scheduledTrack.isNullOrBlank() &&
+                !track.equals(scheduledTrack, ignoreCase = true)
+
+    /** Opens this stop as a map place page with a transit-stop category so departures load automatically. */
+    fun toPlaceRef(mode: TransitLegMode? = null): PlaceRef? {
+        val pt = point ?: return null
+        val category =
+            when (mode) {
+                TransitLegMode.Bus -> "Bus stop"
+
+                TransitLegMode.Tram -> "Tram stop"
+
+                TransitLegMode.Ferry -> "Ferry terminal"
+
+                TransitLegMode.Rail,
+                TransitLegMode.HighSpeedRail,
+                TransitLegMode.RegionalRail,
+                TransitLegMode.Subway,
+                TransitLegMode.CableCar,
+                TransitLegMode.Walk,
+                TransitLegMode.Other,
+                null,
+                -> "Station"
+            }
+        return PlaceRef(
+            uri = "geo:${formatCoordinate(pt.lat)},${formatCoordinate(pt.lon)}",
+            name = name,
+            point = pt,
+            osm = null,
+            source = PlaceSource.Map,
+            category = category,
+        )
+    }
 }
 
 /** One leg of a transit itinerary (either walking or riding a public transport vehicle). */
@@ -111,6 +158,8 @@ data class TransitLeg(
     val intermediateStops: List<TransitStopPoint>,
     val realTime: Boolean,
     val cancelled: Boolean,
+    val tripId: String? = null,
+    val tripShortName: String? = null,
 ) {
     val isTransit: Boolean get() = mode.isTransit
 
@@ -122,6 +171,38 @@ data class TransitLeg(
             val long = routeLongName?.trim()?.takeIf { it.isNotEmpty() && it.length <= 12 && !isInternalTransitRouteCode(it) }
             return long ?: mode.shortLabel
         }
+
+    /** Optional descriptive line or train name beyond [badgeLabel], e.g. `"Lexington Avenue Express"` or `"2640"`. */
+    val lineDetailName: String?
+        get() {
+            val long = routeLongName?.trim()?.takeIf { it.isNotEmpty() && it != badgeLabel && !isInternalTransitRouteCode(it) }
+            if (long != null) return long
+            val trainNum =
+                tripShortName
+                    ?.trim()
+                    ?.takeIf {
+                        it.isNotEmpty() &&
+                            it != badgeLabel &&
+                            !isInternalTransitRouteCode(it) &&
+                            mode in setOf(TransitLegMode.Rail, TransitLegMode.HighSpeedRail, TransitLegMode.RegionalRail)
+                    }
+            return trainNum?.let { "${mode.shortLabel} $it" }
+        }
+
+    /** Every stop along this leg in travel order: boarding, intermediate stops, alighting. */
+    fun allStops(): List<TransitStopPoint> = listOf(from) + intermediateStops + listOf(to)
+
+    /** Bounding box around this leg's geometry or endpoints. */
+    fun boundingBox(): BoundingBox? {
+        val pts = points.ifEmpty { allStops().mapNotNull { it.point } }
+        if (pts.isEmpty()) return null
+        return BoundingBox(
+            west = pts.minOf { it.lon },
+            south = pts.minOf { it.lat },
+            east = pts.maxOf { it.lon },
+            north = pts.maxOf { it.lat },
+        )
+    }
 }
 
 /** SBB / Opendata.ch train occupancy levels (`1` = low, `2` = medium, `3` = high). */
@@ -145,7 +226,9 @@ data class TransitItinerary(
     val transitLegs: List<TransitLeg> get() = legs.filter { it.isTransit }
     val firstTransitLeg: TransitLeg? get() = transitLegs.firstOrNull()
     val initialWalk: TransitLeg? get() = legs.firstOrNull()?.takeIf { !it.isTransit }
-    val hasCancelledLeg: Boolean get() = legs.any { it.cancelled || it.from.cancelled || it.to.cancelled }
+    val hasCancelledLeg: Boolean get() = legs.any { it.isTransit && (it.cancelled || it.from.cancelled || it.to.cancelled) }
+    val hasMissedConnection: Boolean get() = itineraryTransfers(this).any { it.missedConnection }
+    val isDisrupted: Boolean get() = hasCancelledLeg || hasMissedConnection
 
     val timeZoneId: String?
         get() = legs.firstNotNullOfOrNull { it.from.timeZoneId ?: it.to.timeZoneId }
@@ -182,7 +265,85 @@ data class TransitPlan(
     val nextCursor: String? = null,
     val server: String,
     val enrichedBySwiss: Boolean = false,
+) {
+    /** Index of the earliest non-disrupted itinerary departing at or after [fromIndex], else any viable one. */
+    fun nextViableOptionIndex(fromIndex: Int): Int? {
+        val current = itineraries.getOrNull(fromIndex) ?: return null
+        val after =
+            itineraries.indices.firstOrNull { idx ->
+                idx != fromIndex && !itineraries[idx].isDisrupted && itineraries[idx].startTime >= current.startTime
+            }
+        if (after != null) return after
+        return itineraries.indices.firstOrNull { idx -> idx != fromIndex && !itineraries[idx].isDisrupted }
+    }
+}
+
+/** Change/transfer details between two consecutive transit legs ([fromLeg] -> [toLeg]). */
+data class TransitTransferInfo(
+    val fromLegIndex: Int,
+    val toLegIndex: Int,
+    val walkLeg: TransitLeg?,
+    val changeMinutes: Int?,
+    val missedConnection: Boolean,
 )
+
+/** Computes transfer wait times and missed connections between consecutive transit legs in [itinerary]. */
+fun itineraryTransfers(itinerary: TransitItinerary): List<TransitTransferInfo> {
+    val legs = itinerary.legs
+    val transitIndices = legs.indices.filter { legs[it].isTransit }
+    if (transitIndices.size < 2) return emptyList()
+    return buildList {
+        for (k in 0 until transitIndices.lastIndex) {
+            val fromIdx = transitIndices[k]
+            val toIdx = transitIndices[k + 1]
+            val prev = legs[fromIdx]
+            val next = legs[toIdx]
+            val walk = legs.subList(fromIdx + 1, toIdx).firstOrNull { !it.isTransit }
+            val prevArr =
+                prev.to.arrivalTime
+                    ?: prev.to.time
+                    ?: prev.to.scheduledArrivalTime
+                    ?: prev.to.scheduledTime
+            val nextDep = next.from.time ?: next.from.scheduledTime
+            val diffSec = if (prevArr != null && nextDep != null) (nextDep - prevArr).inWholeSeconds else null
+            val changeMinutes = diffSec?.let { (it / 60.0).roundToInt() }
+            val anyCancelled = prev.cancelled || prev.to.cancelled || next.cancelled || next.from.cancelled
+            val missed =
+                !anyCancelled &&
+                    diffSec != null &&
+                    (diffSec < 0L || (walk != null && walk.durationSeconds >= 60L && diffSec < walk.durationSeconds))
+            add(
+                TransitTransferInfo(
+                    fromLegIndex = fromIdx,
+                    toLegIndex = toIdx,
+                    walkLeg = walk,
+                    changeMinutes = changeMinutes,
+                    missedConnection = missed,
+                ),
+            )
+        }
+    }
+}
+
+/** Full run of one transit vehicle from its origin to its terminus (`/api/v5/trip`). */
+data class TransitTripRun(
+    val tripId: String,
+    val itinerary: TransitItinerary,
+    val server: String,
+) {
+    val leg: TransitLeg? get() = itinerary.transitLegs.firstOrNull() ?: itinerary.legs.firstOrNull()
+}
+
+/** Result of loading a full vehicle run by `tripId`. */
+sealed interface TransitTripRunAnswer {
+    data class Found(
+        val run: TransitTripRun,
+    ) : TransitTripRunAnswer
+
+    data object NotFound : TransitTripRunAnswer
+
+    data object Unreachable : TransitTripRunAnswer
+}
 
 /** What the transit routing servers answered for one trip query. */
 sealed interface TransitPlanAnswer {
@@ -236,6 +397,63 @@ fun parseMotisPlan(
         nextCursor = next,
         server = server,
     )
+}
+
+/** Parses a MOTIS 2 `/api/v5/trip` JSON payload into [TransitTripRun], or null when invalid/empty. */
+fun parseMotisTrip(
+    json: String,
+    tripId: String,
+    server: String,
+): TransitTripRun? {
+    val root = TransitJson.parseToJsonElement(json).jsonObject
+    val itinerary = parseMotisItinerary(root) ?: return null
+    return TransitTripRun(tripId = tripId, itinerary = itinerary, server = server)
+}
+
+/** Finds the inclusive index range in [runStops] matching the rider's [boardedFrom]..[alightedTo] segment. */
+fun findRideRangeInTripRun(
+    runStops: List<TransitStopPoint>,
+    boardedFrom: TransitStopPoint,
+    alightedTo: TransitStopPoint,
+): IntRange? {
+    if (runStops.isEmpty()) return null
+    val startIdx = findMatchingStopIndex(runStops, boardedFrom, searchFrom = 0) ?: return null
+    val endIdx = findMatchingStopIndex(runStops, alightedTo, searchFrom = startIdx) ?: return null
+    return if (endIdx >= startIdx) startIdx..endIdx else null
+}
+
+private fun findMatchingStopIndex(
+    stops: List<TransitStopPoint>,
+    target: TransitStopPoint,
+    searchFrom: Int,
+): Int? {
+    val sub = stops.subList(searchFrom.coerceIn(0, stops.size), stops.size)
+    val targetTime = target.plannedTime
+    if (!target.stopId.isNullOrBlank()) {
+        if (targetTime != null) {
+            val byIdAndTime =
+                sub.indexOfFirst { stop ->
+                    stop.stopId == target.stopId &&
+                        (stop.plannedTime?.let { abs((it - targetTime).inWholeSeconds) <= 120L } == true)
+                }
+            if (byIdAndTime >= 0) return searchFrom + byIdAndTime
+        }
+        val byId = sub.indexOfFirst { it.stopId == target.stopId }
+        if (byId >= 0) return searchFrom + byId
+    }
+    val normTarget = target.name.trim().lowercase()
+    val byNameAndTime =
+        if (targetTime != null) {
+            sub.indexOfFirst { stop ->
+                stop.name.trim().lowercase() == normTarget &&
+                    (stop.plannedTime?.let { abs((it - targetTime).inWholeSeconds) <= 120L } == true)
+            }
+        } else {
+            -1
+        }
+    if (byNameAndTime >= 0) return searchFrom + byNameAndTime
+    val byName = sub.indexOfFirst { it.name.trim().lowercase() == normTarget }
+    return if (byName >= 0) searchFrom + byName else null
 }
 
 private fun parseMotisItinerary(obj: JsonObject): TransitItinerary? {
@@ -296,6 +514,8 @@ private fun parseMotisLeg(obj: JsonObject): TransitLeg? {
         intermediateStops = stops,
         realTime = obj.bool("realTime") == true,
         cancelled = obj.bool("cancelled") == true,
+        tripId = obj.str("tripId"),
+        tripShortName = obj.str("tripShortName"),
     )
 }
 
@@ -309,10 +529,10 @@ private fun parseMotisPlace(obj: JsonObject): TransitStopPoint? {
         } else {
             null
         }
-    val time = obj.str("departure")?.let(::parseInstantOrNull) ?: obj.str("arrival")?.let(::parseInstantOrNull)
-    val scheduled =
-        obj.str("scheduledDeparture")?.let(::parseInstantOrNull)
-            ?: obj.str("scheduledArrival")?.let(::parseInstantOrNull)
+    val arrival = obj.str("arrival")?.let(::parseInstantOrNull)
+    val scheduledArrival = obj.str("scheduledArrival")?.let(::parseInstantOrNull)
+    val time = obj.str("departure")?.let(::parseInstantOrNull) ?: arrival
+    val scheduled = obj.str("scheduledDeparture")?.let(::parseInstantOrNull) ?: scheduledArrival
     return TransitStopPoint(
         name = name,
         point = point,
@@ -322,6 +542,9 @@ private fun parseMotisPlace(obj: JsonObject): TransitStopPoint? {
         scheduledTime = scheduled,
         timeZoneId = obj.str("tz"),
         cancelled = obj.bool("cancelled") == true,
+        stopId = obj.str("stopId"),
+        arrivalTime = arrival,
+        scheduledArrivalTime = scheduledArrival,
     )
 }
 

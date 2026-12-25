@@ -22,6 +22,7 @@ import org.maplibre.spatialk.geojson.FeatureCollection
 import org.maplibre.spatialk.geojson.LineString
 import org.maplibre.spatialk.geojson.Point
 import org.maplibre.spatialk.geojson.Position
+import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.routing.TransitItinerary
 import to.pubky.maps.routing.transitLegColor
 import to.pubky.maps.routing.transitLegColorKey
@@ -32,6 +33,7 @@ internal const val TRANSIT_CASING_LAYER_ID = "transit-casing"
 internal const val TRANSIT_LEG_LAYER_PREFIX = "transit-leg-"
 internal const val TRANSIT_INTERMEDIATE_STOPS_ID = "transit-stops-mid"
 internal const val TRANSIT_STOPS_ID = "transit-stops"
+internal const val TRANSIT_FOCUSED_STOP_ID = "transit-stop-focused"
 
 private const val LEG_COLOR_KEY = "color"
 
@@ -40,12 +42,14 @@ private const val LEG_COLOR_KEY = "color"
  * - dashed grey walking legs ([MapColors.TransitWalk]);
  * - transit legs in each line's own colour over a light/dark casing;
  * - intermediate stops as small white circles;
- * - boarding, alighting and transfer stops as larger white circles with a dark ring.
+ * - boarding, alighting and transfer stops as larger white circles with a dark ring;
+ * - [focusedStop] highlighted with a prominent primary-blue ring when tapped from the trip page.
  */
 @Composable
 internal fun TransitRouteLine(
     itinerary: TransitItinerary,
     dark: Boolean,
+    focusedStop: GeoPoint? = null,
 ) {
     val walkFeatures = remember(itinerary) { transitWalkFeatures(itinerary) }
     val transitFeatures = remember(itinerary) { transitLegFeatures(itinerary) }
@@ -120,7 +124,30 @@ internal fun TransitRouteLine(
             strokeWidth = const(3.dp),
         )
     }
+
+    if (focusedStop != null) {
+        val focusedFeatures = remember(focusedStop) { transitFocusedStopFeature(focusedStop) }
+        val focusedSource = rememberGeoJsonSource(GeoJsonData.Features(focusedFeatures))
+        CircleLayer(
+            id = TRANSIT_FOCUSED_STOP_ID,
+            source = focusedSource,
+            radius = const(9.dp),
+            color = const(Color.White),
+            strokeColor = const(MapColors.TransitLayer),
+            strokeWidth = const(4.dp),
+        )
+    }
 }
+
+internal fun transitFocusedStopFeature(point: GeoPoint): FeatureCollection<Point, JsonObject> =
+    FeatureCollection(
+        listOf(
+            Feature(
+                geometry = Point(Position(longitude = point.lon, latitude = point.lat)),
+                properties = JsonObject(emptyMap()),
+            ),
+        ),
+    )
 
 internal fun transitWalkFeatures(itinerary: TransitItinerary): FeatureCollection<LineString, JsonObject> =
     FeatureCollection(

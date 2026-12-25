@@ -13,6 +13,8 @@ import kotlinx.datetime.TimeZone
 import okio.FileSystem
 import okio.Path.Companion.toPath
 import to.pubky.maps.links.GeoPoint
+import to.pubky.maps.place.PlaceSource
+import to.pubky.maps.place.isTransitStop
 import to.pubky.maps.ui.MapColors
 import kotlin.math.pow
 import kotlin.test.Test
@@ -33,6 +35,7 @@ class TransitTest {
     private val berlin = fixture("motis-plan-berlin.json")
     private val nyc = fixture("motis-plan-nyc.json")
     private val tokyo = fixture("motis-plan-tokyo.json")
+    private val tokyoTrip = fixture("motis-trip-tokyo-hanzomon.json")
     private val chConnections = fixture("opendata-connections-luzern-zurich.json")
     private val jsonHeaders = headersOf(HttpHeaders.ContentType, "application/json")
 
@@ -305,6 +308,233 @@ class TransitTest {
             )
             assertEquals(afterFailHits + 1, hits)
         }
+
+    @Test
+    fun nycPathwayWalkCancelledDoesNotMarkItineraryCancelledButCancelledTransitLegDoes() {
+        val us = parseMotisPlan(nyc, "https://api.transitous.org")
+        val first = us.itineraries[0]
+        assertTrue(first.legs.any { !it.isTransit && it.cancelled })
+        assertFalse(first.hasCancelledLeg)
+
+        val cancelledTrain =
+            first.copy(
+                legs =
+                    first.legs.mapIndexed { idx, leg ->
+                        if (idx == 1) leg.copy(cancelled = true) else leg
+                    },
+            )
+        assertTrue(cancelledTrain.hasCancelledLeg)
+    }
+
+    @Test
+    fun itineraryTransfersComputesChangeTimesDetectsMissedConnectionsAndPicksNextOption() {
+        val p = GeoPoint(47.05, 8.31)
+        val tDep1 = Instant.parse("2026-12-25T20:00:00Z")
+        val tArr1Late = Instant.parse("2026-12-25T20:15:00Z")
+        val tDep2 = Instant.parse("2026-12-25T20:13:00Z")
+        val tArr2 = Instant.parse("2026-12-25T20:40:00Z")
+        val leg1 =
+            TransitLeg(
+                mode = TransitLegMode.RegionalRail,
+                routeShortName = "IR70",
+                routeLongName = null,
+                routeColorHex = null,
+                routeTextColorHex = null,
+                headsign = "Zürich HB",
+                agencyName = "SBB",
+                from = TransitStopPoint("Luzern", p, time = tDep1, scheduledTime = tDep1),
+                to = TransitStopPoint("Zug", p, time = tArr1Late, scheduledTime = Instant.parse("2026-12-25T20:08:00Z")),
+                durationSeconds = 900,
+                distanceMeters = null,
+                points = listOf(p, p),
+                intermediateStops = emptyList(),
+                realTime = true,
+                cancelled = false,
+            )
+        val walk =
+            TransitLeg(
+                mode = TransitLegMode.Walk,
+                routeShortName = null,
+                routeLongName = null,
+                routeColorHex = null,
+                routeTextColorHex = null,
+                headsign = null,
+                agencyName = null,
+                from = TransitStopPoint("Zug", p),
+                to = TransitStopPoint("Zug Postplatz", p),
+                durationSeconds = 180,
+                distanceMeters = 160.0,
+                points = listOf(p, p),
+                intermediateStops = emptyList(),
+                realTime = false,
+                cancelled = false,
+            )
+        val leg2 =
+            leg1.copy(
+                mode = TransitLegMode.Bus,
+                routeShortName = "1",
+                from = TransitStopPoint("Zug Postplatz", p, time = tDep2, scheduledTime = tDep2),
+                to = TransitStopPoint("Baar", p, time = tArr2, scheduledTime = tArr2),
+            )
+        val broken =
+            TransitItinerary(
+                id = "broken",
+                startTime = tDep1,
+                endTime = tArr2,
+                durationSeconds = 2400,
+                transfers = 1,
+                legs = listOf(leg1, walk, leg2),
+            )
+        val transfers = itineraryTransfers(broken)
+        assertEquals(1, transfers.size)
+        assertTrue(transfers[0].missedConnection)
+        assertTrue(broken.hasMissedConnection)
+        assertTrue(broken.isDisrupted)
+
+        // Tight connection: arrives 20:11, next departs 20:13 (2 min), but transfer walk is 3 min (180 s) -> missed
+        val tight =
+            broken.copy(
+                id = "tight",
+                legs = listOf(leg1.copy(to = leg1.to.copy(time = Instant.parse("2026-12-25T20:11:00Z"))), walk, leg2),
+            )
+        assertTrue(tight.hasMissedConnection)
+
+        // Good connection: arrives 20:09, next departs 20:13 (4 min >= 3 min walk) -> OK
+        val viable =
+            broken.copy(
+                id = "viable",
+                startTime = Instant.parse("2026-12-25T20:30:00Z"),
+                legs = listOf(leg1.copy(to = leg1.to.copy(time = Instant.parse("2026-12-25T20:09:00Z"))), walk, leg2),
+            )
+        assertFalse(viable.hasMissedConnection)
+        assertEquals(4, itineraryTransfers(viable)[0].changeMinutes)
+
+        val cancelled =
+            viable.copy(
+                id = "cancelled",
+                startTime = Instant.parse("2026-12-25T20:15:00Z"),
+                legs = listOf(leg1.copy(cancelled = true)),
+            )
+        val plan = TransitPlan(listOf(broken, cancelled, viable), server = "https://api.transitous.org")
+        assertEquals(2, plan.nextViableOptionIndex(0))
+    }
+
+    @Test
+    fun parsesMotisTripRunAndFindsRideRange() {
+        val tokyoPlan = parseMotisPlan(tokyo, "https://api.transitous.org")
+        val hanzomonLeg = tokyoPlan.itineraries[0].firstTransitLeg!!
+        assertNotNull(hanzomonLeg.tripId)
+        assertEquals("東京メトロ半蔵門線 Tokyo Metro Hanzōmon Line", hanzomonLeg.lineDetailName)
+
+        val run = parseMotisTrip(tokyoTrip, hanzomonLeg.tripId!!, "https://api.transitous.org")
+        assertNotNull(run)
+        val fullLeg = run.leg!!
+        val stops = fullLeg.allStops()
+        assertEquals(36, stops.size)
+        assertEquals("水天宮前 Suitengumae", stops.first().name)
+        assertEquals("中央林間 Chūō-Rinkan", stops.last().name)
+
+        val rideRange = findRideRangeInTripRun(stops, hanzomonLeg.from, hanzomonLeg.to)
+        assertNotNull(rideRange)
+        assertEquals("大手町 Otemachi", stops[rideRange.first].name)
+        assertEquals("渋谷 Shibuya", stops[rideRange.last].name)
+        assertEquals(8, rideRange.count())
+    }
+
+    @Test
+    fun httpClientFetchesTripRunCachesInMemoryHandles404AndFallsBack() =
+        runTest {
+            var tripHits = 0
+            var seenPreferredFirst = false
+            val engine =
+                MockEngine { request ->
+                    tripHits++
+                    when (request.url.host) {
+                        "primary.test" -> {
+                            respondError(HttpStatusCode.ServiceUnavailable)
+                        }
+
+                        "preferred.test" -> {
+                            seenPreferredFirst = tripHits == 1
+                            if (request.url.parameters["tripId"] == "missing") {
+                                respondError(HttpStatusCode.NotFound)
+                            } else {
+                                respond(tokyoTrip, HttpStatusCode.OK, jsonHeaders)
+                            }
+                        }
+
+                        else -> {
+                            respondError(HttpStatusCode.InternalServerError)
+                        }
+                    }
+                }
+            var now = Instant.parse("2026-12-25T20:00:00Z")
+            val routing =
+                HttpTransitRouting(
+                    client = HttpClient(engine) { expectSuccess = false },
+                    servers = { listOf("https://primary.test", "https://preferred.test") },
+                    clock =
+                        object : Clock {
+                            override fun now(): Instant = now
+                        },
+                    cacheTtl = 120.seconds,
+                )
+
+            val found = assertIs<TransitTripRunAnswer.Found>(routing.trip("hanzomon-1", preferredServer = "https://preferred.test"))
+            assertTrue(seenPreferredFirst)
+            assertEquals(1, tripHits)
+            assertEquals(
+                36,
+                found.run.leg!!
+                    .allStops()
+                    .size,
+            )
+
+            // Cached within 2 min -> 0 new HTTP requests
+            now += 60.seconds
+            assertIs<TransitTripRunAnswer.Found>(routing.trip("hanzomon-1", preferredServer = "https://preferred.test"))
+            assertEquals(1, tripHits)
+
+            // 404 returns NotFound without retrying other servers, and is cached
+            assertEquals(TransitTripRunAnswer.NotFound, routing.trip("missing", preferredServer = "https://preferred.test"))
+            assertEquals(2, tripHits)
+            assertEquals(TransitTripRunAnswer.NotFound, routing.trip("missing", preferredServer = "https://preferred.test"))
+            assertEquals(2, tripHits)
+
+            // All servers failing returns Unreachable and is never cached
+            val failing =
+                HttpTransitRouting(
+                    client = HttpClient(MockEngine { respondError(HttpStatusCode.BadGateway) }) { expectSuccess = false },
+                    servers = { listOf("https://down1.test", "https://down2.test") },
+                )
+            assertEquals(TransitTripRunAnswer.Unreachable, failing.trip("hanzomon-1"))
+            assertEquals(TransitTripRunAnswer.Unreachable, failing.trip("hanzomon-1"))
+
+            // Invalid/empty trip payload returns null from parseMotisTrip
+            assertNull(parseMotisTrip("""{"legs":[]}""", "empty", "https://motis.test"))
+            assertNull(
+                parseMotisTrip(
+                    """{"startTime":"2026-12-25T20:00:00Z","endTime":"2026-12-25T20:30:00Z","legs":[]}""",
+                    "no-legs",
+                    "https://motis.test",
+                ),
+            )
+        }
+
+    @Test
+    fun stopToPlaceRefUsesTransitCategoryAndGeoUri() {
+        val stop = TransitStopPoint("Zug", GeoPoint(47.17446, 8.51552), track = "5", scheduledTrack = "3")
+        assertTrue(stop.platformChanged)
+        val railRef = stop.toPlaceRef(TransitLegMode.RegionalRail)!!
+        assertEquals(PlaceSource.Map, railRef.source)
+        assertTrue(railRef.uri.startsWith("geo:47.17446,8.51552"))
+        assertTrue(isTransitStop(null, emptyList(), railRef.category))
+
+        val tramRef = stop.toPlaceRef(TransitLegMode.Tram)!!
+        assertTrue(isTransitStop(null, emptyList(), tramRef.category))
+        val busRef = stop.toPlaceRef(TransitLegMode.Bus)!!
+        assertTrue(isTransitStop(null, emptyList(), busRef.category))
+    }
 
     private fun contrastRatio(
         a: androidx.compose.ui.graphics.Color,

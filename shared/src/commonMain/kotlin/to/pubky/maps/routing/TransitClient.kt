@@ -34,7 +34,7 @@ import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.Instant
 
-/** Plans public transport trips between two points. */
+/** Plans public transport trips between two points and optionally loads the full run of one trip. */
 fun interface TransitRouting {
     suspend fun plan(
         from: GeoPoint,
@@ -42,6 +42,11 @@ fun interface TransitRouting {
         time: TransitTimeChoice,
         pageCursor: String?,
     ): TransitPlanAnswer
+
+    suspend fun trip(
+        tripId: String,
+        preferredServer: String? = null,
+    ): TransitTripRunAnswer = TransitTripRunAnswer.Unreachable
 }
 
 /**
@@ -64,6 +69,7 @@ class HttpTransitRouting(
     private val fallback = ServerFallback(clock)
     private val cacheMutex = Mutex()
     private val cache = LinkedHashMap<CacheKey, CachedPlan>()
+    private val tripCache = LinkedHashMap<TripCacheKey, CachedTripRun>()
 
     override suspend fun plan(
         from: GeoPoint,
@@ -89,6 +95,66 @@ class HttpTransitRouting(
                     if (oldest != null) cache.remove(oldest)
                 }
                 cache[key] = CachedPlan(now, answer)
+            }
+        }
+        return answer
+    }
+
+    override suspend fun trip(
+        tripId: String,
+        preferredServer: String?,
+    ): TransitTripRunAnswer {
+        val cleanId = tripId.trim()
+        if (cleanId.isEmpty()) return TransitTripRunAnswer.NotFound
+        val serverList = servers()
+        if (serverList.isEmpty()) return TransitTripRunAnswer.Unreachable
+        val orderedServers =
+            if (preferredServer != null && preferredServer in serverList) {
+                listOf(preferredServer) + serverList.filter { it != preferredServer }
+            } else {
+                serverList
+            }
+        val now = clock.now()
+        val key = TripCacheKey(cleanId, serverList)
+        cacheMutex.withLock {
+            val hit = tripCache[key]
+            if (hit != null && now - hit.storedAt < cacheTtl) {
+                return hit.answer
+            }
+        }
+        val answer =
+            when (
+                val fetched =
+                    fallback.first(orderedServers) { server ->
+                        val response =
+                            client.get(motisTripUrl(server, cleanId)) {
+                                header(HttpHeaders.Accept, "application/json")
+                            }
+                        if (response.status.value == 404) {
+                            return@first null
+                        }
+                        if (!response.status.isSuccess()) {
+                            val retryAfter =
+                                response.headers[HttpHeaders.RetryAfter]
+                                    ?.trim()
+                                    ?.toLongOrNull()
+                                    ?.seconds
+                            throw SearchHttpException(response.status.value, retryAfter)
+                        }
+                        val body = response.bodyAsText()
+                        withContext(Dispatchers.Default) { parseMotisTrip(body, cleanId, server) }
+                    }
+            ) {
+                is SourceAnswer.Answered -> fetched.value?.let(TransitTripRunAnswer::Found) ?: TransitTripRunAnswer.NotFound
+                SourceAnswer.Unreachable -> TransitTripRunAnswer.Unreachable
+            }
+        if (answer is TransitTripRunAnswer.Found || answer is TransitTripRunAnswer.NotFound) {
+            cacheMutex.withLock {
+                if (!tripCache.containsKey(key) && tripCache.size >= MAX_CACHED_TRIPS) {
+                    val oldest = tripCache.keys.firstOrNull()
+                    if (oldest != null) tripCache.remove(oldest)
+                }
+                tripCache[key] = CachedTripRun(now, answer)
             }
         }
         return answer
@@ -224,11 +290,33 @@ class HttpTransitRouting(
         val answer: TransitPlanAnswer,
     )
 
+    private data class TripCacheKey(
+        val tripId: String,
+        val servers: List<String>,
+    )
+
+    private data class CachedTripRun(
+        val storedAt: Instant,
+        val answer: TransitTripRunAnswer,
+    )
+
     private companion object {
         const val MAX_CACHED_PLANS = 20
+        const val MAX_CACHED_TRIPS = 32
         const val TRANSITOUS_HOST = "api.transitous.org"
     }
 }
+
+/** Builds a MOTIS 2 `/api/v5/trip` URL for the full vehicle run of [tripId]. */
+fun motisTripUrl(
+    server: String,
+    tripId: String,
+): String =
+    URLBuilder(server)
+        .apply {
+            appendPathSegments("api", "v5", "trip")
+            parameters.append("tripId", tripId)
+        }.buildString()
 
 /** Builds a MOTIS 2 `/api/v5/plan` URL. */
 fun motisPlanUrl(

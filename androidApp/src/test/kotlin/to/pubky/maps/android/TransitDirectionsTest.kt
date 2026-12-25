@@ -34,9 +34,11 @@ import to.pubky.maps.routing.TransitLeg
 import to.pubky.maps.routing.TransitLegMode
 import to.pubky.maps.routing.TransitOccupancy
 import to.pubky.maps.routing.TransitPlan
+import to.pubky.maps.routing.TransitRunState
 import to.pubky.maps.routing.TransitStopPoint
 import to.pubky.maps.routing.TransitTimeChoice
 import to.pubky.maps.routing.TransitTimeMode
+import to.pubky.maps.routing.TransitTripRun
 import to.pubky.maps.routing.TravelMode
 import to.pubky.maps.ui.PubkyMapsTheme
 import to.pubky.maps.ui.SheetStop
@@ -300,5 +302,420 @@ class TransitDirectionsTest {
         offline = false
         compose.waitForIdle()
         compose.onNodeWithText("No transit trips found").assertIsDisplayed()
+    }
+
+    @Test
+    fun tripPageShowsLegsPlatformsDirectionFoldableStopsChangeWalkDisruptionAndActions() {
+        val zug = GeoPoint(47.1744, 8.5155)
+        val t1Dep = Instant.parse("2026-12-25T20:09:00Z")
+        val t1ArrLate = Instant.parse("2026-12-25T20:32:00Z")
+        val t2Dep = Instant.parse("2026-12-25T20:30:00Z")
+        val t2Arr = Instant.parse("2026-12-25T20:55:00Z")
+        val zugMid =
+            TransitStopPoint(
+                "Baar",
+                zug,
+                track = "2",
+                time = Instant.parse("2026-12-25T20:20:00Z"),
+                scheduledTime = Instant.parse("2026-12-25T20:20:00Z"),
+                arrivalTime = Instant.parse("2026-12-25T20:19:00Z"),
+                scheduledArrivalTime = Instant.parse("2026-12-25T20:19:00Z"),
+                timeZoneId = "Europe/Zurich",
+            )
+        val ir70 =
+            TransitLeg(
+                mode = TransitLegMode.RegionalRail,
+                routeShortName = "IR70",
+                routeLongName = null,
+                routeColorHex = "1f6fb2",
+                routeTextColorHex = "ffffff",
+                headsign = "Sargans",
+                agencyName = "SBB",
+                from =
+                    TransitStopPoint(
+                        "Luzern",
+                        luzern,
+                        track = "5",
+                        scheduledTrack = "3",
+                        time = Instant.parse("2026-12-25T20:10:00Z"),
+                        scheduledTime = t1Dep,
+                        delayMinutes = 1,
+                        timeZoneId = "Europe/Zurich",
+                    ),
+                to =
+                    TransitStopPoint(
+                        "Zug",
+                        zug,
+                        track = "4",
+                        time = t1ArrLate,
+                        scheduledTime = Instant.parse("2026-12-25T20:25:00Z"),
+                        delayMinutes = 7,
+                        timeZoneId = "Europe/Zurich",
+                    ),
+                durationSeconds = 1320,
+                distanceMeters = null,
+                points = listOf(luzern, zug),
+                intermediateStops = listOf(zugMid),
+                realTime = true,
+                cancelled = false,
+                tripId = "trip-ir70",
+                tripShortName = "2640",
+            )
+        val walkTransfer =
+            TransitLeg(
+                mode = TransitLegMode.Walk,
+                routeShortName = null,
+                routeLongName = null,
+                routeColorHex = null,
+                routeTextColorHex = null,
+                headsign = null,
+                agencyName = null,
+                from = TransitStopPoint("Zug", zug, timeZoneId = "Europe/Zurich"),
+                to = TransitStopPoint("Zug Bahnhofplatz", zug, timeZoneId = "Europe/Zurich"),
+                durationSeconds = 180,
+                distanceMeters = 180.0,
+                points = listOf(zug, zug),
+                intermediateStops = emptyList(),
+                realTime = false,
+                cancelled = false,
+            )
+        val s5 =
+            TransitLeg(
+                mode = TransitLegMode.Subway,
+                routeShortName = "S5",
+                routeLongName = null,
+                routeColorHex = "2e7d32",
+                routeTextColorHex = "ffffff",
+                headsign = "Zürich HB",
+                agencyName = "SBB",
+                from =
+                    TransitStopPoint(
+                        "Zug Bahnhofplatz",
+                        zug,
+                        track = "1",
+                        time = t2Dep,
+                        scheduledTime = t2Dep,
+                        timeZoneId = "Europe/Zurich",
+                    ),
+                to =
+                    TransitStopPoint(
+                        "Zürich HB",
+                        zurich,
+                        track = "41",
+                        time = t2Arr,
+                        scheduledTime = t2Arr,
+                        timeZoneId = "Europe/Zurich",
+                    ),
+                durationSeconds = 1500,
+                distanceMeters = null,
+                points = listOf(zug, zurich),
+                intermediateStops = emptyList(),
+                realTime = false,
+                cancelled = false,
+                tripId = "trip-s5",
+            )
+        val brokenTrip =
+            TransitItinerary(
+                id = "broken",
+                startTime = t1Dep,
+                endTime = t2Arr,
+                durationSeconds = 2760,
+                transfers = 1,
+                legs = listOf(ir70, walkTransfer, s5),
+            )
+        val viableTrip =
+            samplePlan().itineraries[1].copy(
+                id = "viable",
+                startTime = Instant.parse("2026-12-25T20:35:00Z"),
+            )
+        val plan = TransitPlan(listOf(brokenTrip, viableTrip), server = "https://api.transitous.org", enrichedBySwiss = true)
+
+        var status by mutableStateOf(RouteStatus.TransitFound(plan, selectedIndex = 0, tripPageOpen = true))
+        var closedTrips = 0
+        var openedRunTripId: String? = null
+        var focusedStopName: String? = null
+        var focusedLegBadge: String? = null
+        var openedPlaceStop: String? = null
+        compose.setContent {
+            PubkyMapsTheme {
+                RouteScreen(
+                    DirectionsUi(
+                        directions =
+                            Directions(
+                                RouteFixtures.place.uri,
+                                RouteFixtures.kunsthaus,
+                                TravelMode.Transit,
+                                RouteFixtures.hb,
+                                status,
+                            ),
+                        onMode = {},
+                        onStep = {},
+                        onClose = {},
+                        onSwap = {},
+                        onRetry = {},
+                        onOpenSettings = {},
+                        onSelectTransitTrip = { idx -> status = status.copy(selectedIndex = idx) },
+                        onCloseTransitTrip = { closedTrips++ },
+                        onOpenTransitLegRun = { leg -> openedRunTripId = leg.tripId },
+                        onFocusTransitStop = { stop -> focusedStopName = stop.name },
+                        onFocusTransitLeg = { leg -> focusedLegBadge = leg.badgeLabel },
+                        onOpenTransitStopPlace = { stop, _ -> openedPlaceStop = stop.name },
+                        transitNow = now,
+                    ),
+                    stop = SheetStop.Full,
+                )
+            }
+        }
+        compose.waitForIdle()
+
+        // Missed connection banner + changed platform + direction + train name
+        compose.onNodeWithText("Missed connection").assertIsDisplayed()
+        compose.onNodeWithText("Pl.\u00A05 (was 3)").assertIsDisplayed()
+        compose.onNodeWithText("→ Sargans").assertIsDisplayed()
+
+        // Tapping line/train header opens full run
+        compose.onNodeWithText("Train 2640").performClick()
+        assertEquals("trip-ir70", openedRunTripId)
+
+        // Tapping stop focuses map; trailing button opens stop place page
+        compose.onNodeWithText("Luzern").performClick()
+        assertEquals("Luzern", focusedStopName)
+        compose.onNodeWithContentDescription("Open Luzern").performClick()
+        assertEquals("Luzern", openedPlaceStop)
+
+        // Tapping ride duration focuses leg on map
+        compose.onNodeWithText("22 min · SBB").performClick()
+        assertEquals("IR70", focusedLegBadge)
+
+        // Intermediate stops fold open and closed
+        compose.onNodeWithText("1 stop").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText("Baar").assertIsDisplayed()
+        compose.onNodeWithText("1 stop").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText("Baar").assertDoesNotExist()
+
+        // Missed transfer row
+        compose
+            .onNodeWithText("Missed connection · arrives 21:32, next leaves 21:30 · Walk 3 min (180 m)")
+            .performScrollTo()
+            .assertIsDisplayed()
+
+        // Next option switches to viable trip
+        compose.onNodeWithText("Next option · 21:35").performScrollTo().performClick()
+        compose.waitForIdle()
+        assertEquals(1, status.selectedIndex)
+
+        // Back button closes trip page
+        compose.onNodeWithContentDescription("Back to trips").performClick()
+        assertEquals(1, closedTrips)
+    }
+
+    @Test
+    fun fullRunViewShowsAllStopsAndHighlightsBoardToGetOff() {
+        val zug = GeoPoint(47.1744, 8.5155)
+        val arth = GeoPoint(47.0493, 8.5495)
+        val sargans = GeoPoint(47.0481, 9.4408)
+        val riderLeg =
+            TransitLeg(
+                mode = TransitLegMode.RegionalRail,
+                routeShortName = "IR70",
+                routeLongName = null,
+                routeColorHex = "1f6fb2",
+                routeTextColorHex = "ffffff",
+                headsign = "Sargans",
+                agencyName = "SBB",
+                from =
+                    TransitStopPoint(
+                        "Luzern",
+                        luzern,
+                        track = "3",
+                        time = Instant.parse("2026-12-25T20:09:00Z"),
+                        timeZoneId = "Europe/Zurich",
+                    ),
+                to =
+                    TransitStopPoint(
+                        "Zürich HB",
+                        zurich,
+                        track = "4",
+                        time = Instant.parse("2026-12-25T20:51:00Z"),
+                        timeZoneId = "Europe/Zurich",
+                    ),
+                durationSeconds = 2520,
+                distanceMeters = null,
+                points = listOf(luzern, zurich),
+                intermediateStops = emptyList(),
+                realTime = true,
+                cancelled = false,
+                tripId = "trip-ir70",
+            )
+        val fullLeg =
+            riderLeg.copy(
+                intermediateStops =
+                    listOf(
+                        TransitStopPoint(
+                            "Arth-Goldau",
+                            arth,
+                            track = "5",
+                            time = Instant.parse("2026-12-25T20:25:00Z"),
+                            timeZoneId = "Europe/Zurich",
+                        ),
+                        TransitStopPoint(
+                            "Zug",
+                            zug,
+                            track = "4",
+                            time = Instant.parse("2026-12-25T20:35:00Z"),
+                            timeZoneId = "Europe/Zurich",
+                        ),
+                        TransitStopPoint(
+                            "Zürich HB",
+                            zurich,
+                            track = "4",
+                            time = Instant.parse("2026-12-25T20:51:00Z"),
+                            timeZoneId = "Europe/Zurich",
+                        ),
+                    ),
+                to =
+                    TransitStopPoint(
+                        "Sargans",
+                        sargans,
+                        track = "2",
+                        time = Instant.parse("2026-12-25T21:45:00Z"),
+                        timeZoneId = "Europe/Zurich",
+                    ),
+            )
+        val fullRun =
+            TransitTripRun(
+                tripId = "trip-ir70",
+                itinerary =
+                    TransitItinerary(
+                        id = "run-ir70",
+                        startTime = Instant.parse("2026-12-25T20:09:00Z"),
+                        endTime = Instant.parse("2026-12-25T21:45:00Z"),
+                        durationSeconds = 5760,
+                        transfers = 0,
+                        legs = listOf(fullLeg),
+                    ),
+                server = "https://api.transitous.org",
+            )
+        val plan = samplePlan()
+        var closedRun = 0
+        var focusedStop: String? = null
+        compose.setContent {
+            PubkyMapsTheme {
+                RouteScreen(
+                    DirectionsUi(
+                        directions =
+                            Directions(
+                                RouteFixtures.place.uri,
+                                RouteFixtures.kunsthaus,
+                                TravelMode.Transit,
+                                RouteFixtures.hb,
+                                RouteStatus.TransitFound(
+                                    plan = plan,
+                                    tripPageOpen = true,
+                                    tripRun = TransitRunState.Found(riderLeg, "trip-ir70", fullRun),
+                                ),
+                            ),
+                        onMode = {},
+                        onStep = {},
+                        onClose = {},
+                        onSwap = {},
+                        onRetry = {},
+                        onOpenSettings = {},
+                        onCloseTransitRun = { closedRun++ },
+                        onFocusTransitStop = { focusedStop = it.name },
+                        transitNow = now,
+                    ),
+                    stop = SheetStop.Full,
+                )
+            }
+        }
+        compose.waitForIdle()
+
+        compose.onNodeWithText("5 stops · SBB").assertIsDisplayed()
+        compose.onNodeWithText("Board · Pl.\u00A03").assertIsDisplayed()
+        compose.onNodeWithText("Arth-Goldau").assertIsDisplayed()
+        compose.onNodeWithText("Get off · Pl.\u00A04").assertIsDisplayed()
+        compose.onNodeWithText("Sargans").performScrollTo().performClick()
+        assertEquals("Sargans", focusedStop)
+
+        compose.onNodeWithContentDescription("Back to trip").performClick()
+        assertEquals(1, closedRun)
+    }
+
+    @Test
+    fun cancelledTripBannerLoadLaterFailureAndFullRunErrorStates() {
+        val base = samplePlan()
+        val cancelledLeg =
+            base.itineraries[0]
+                .transitLegs
+                .first()
+                .copy(cancelled = true, tripId = "trip-ir70")
+        val cancelledTrip = base.itineraries[0].copy(id = "cancelled", legs = listOf(cancelledLeg))
+        val onlyCancelledPlan =
+            TransitPlan(
+                itineraries = listOf(cancelledTrip),
+                nextCursor = "LATER|2",
+                server = "https://api.transitous.org",
+            )
+        var status by mutableStateOf(RouteStatus.TransitFound(onlyCancelledPlan, tripPageOpen = true, pagingError = true))
+        var offline by mutableStateOf(false)
+        var laterClicks = 0
+        var tryAgainClicks = 0
+        var turnOffOfflineClicks = 0
+        compose.setContent {
+            PubkyMapsTheme {
+                RouteScreen(
+                    DirectionsUi(
+                        directions =
+                            Directions(
+                                RouteFixtures.place.uri,
+                                RouteFixtures.kunsthaus,
+                                TravelMode.Transit,
+                                RouteFixtures.hb,
+                                status,
+                            ),
+                        onMode = {},
+                        onStep = {},
+                        onClose = {},
+                        onSwap = {},
+                        onRetry = {},
+                        onOpenSettings = {},
+                        onLaterTransit = { laterClicks++ },
+                        onOpenTransitLegRun = { tryAgainClicks++ },
+                        onTurnOffOfflineMode = { turnOffOfflineClicks++ },
+                        offlineMode = offline,
+                        transitNow = now,
+                    ),
+                    stop = SheetStop.Full,
+                )
+            }
+        }
+        compose.waitForIdle()
+
+        compose.onNodeWithText("Part of this trip is cancelled.").assertIsDisplayed()
+        compose.onNodeWithText("Couldn't load more trips").assertIsDisplayed()
+        compose.onNodeWithText("Load later trips").performClick()
+        assertEquals(1, laterClicks)
+
+        // Full run: NotFound
+        status = status.copy(tripRun = TransitRunState.Failed(cancelledLeg, "trip-ir70", notFound = true))
+        compose.waitForIdle()
+        compose.onNodeWithText("Full run is not available for this line.").assertIsDisplayed()
+
+        // Full run: Unreachable online -> Try again
+        status = status.copy(tripRun = TransitRunState.Failed(cancelledLeg, "trip-ir70", notFound = false))
+        compose.waitForIdle()
+        compose.onNodeWithText("Couldn't load the full run").assertIsDisplayed()
+        compose.onNodeWithText("Try again").performClick()
+        assertEquals(1, tryAgainClicks)
+
+        // Full run: Offline mode
+        offline = true
+        compose.waitForIdle()
+        compose.onNodeWithText("Transit needs a connection").assertIsDisplayed()
+        compose.onNodeWithText("Turn off Offline mode").performClick()
+        assertEquals(1, turnOffOfflineClicks)
     }
 }

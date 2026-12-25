@@ -8,8 +8,12 @@ a chosen start to any place.
 - Tap **Transit** in the route panel to see upcoming trains, subways, trams, buses and ferries.
 - Choose **Depart at** or **Arrive by** with a day and time, or reset to **Now**.
 - Tap **Earlier** or **Later** to load earlier or later connections.
-- Tap any trip in the list—or drag the sheet down and swipe left or right between cards—to preview
-  its route on the map.
+- Tap any trip in the list—or tap the preview card when the sheet is pulled down—to open its
+  detailed trip page; drag the sheet down and swipe left or right between cards to preview routes
+  on the map.
+- On the trip page, fold open intermediate stops on any leg, tap a leg or stop to move the map
+  there, open any stop's place page (with its departures), or tap a line or train name to see the
+  whole run of that train.
 
 ## Trip list and map preview
 
@@ -27,6 +31,25 @@ a chosen start to any place.
 - In Offline mode, the sheet says `"Transit needs a connection"` with **Turn off Offline mode**. When
   the timetable has no service between the ends, it says `"No transit trips found"`.
 
+## Trip page and full vehicle run
+
+- Each leg lists its boarding and alighting times (with real-time delays in red), direction
+  (`→ headsign`), line badge and train/line name, and boarding/alighting platform (highlighting
+  changed platforms in red).
+- Transfers between transit legs show the change wait time and any transfer walk distance and time.
+- Cancelled transit legs and missed connections (arriving after the next leg departs or without
+  enough time for the transfer walk) are flagged in red on the trip card, on the affected leg or
+  transfer, and in a banner at the top of the trip page with a one-tap **Next option** button (or
+  **Load later trips** when no later viable option is loaded yet).
+- Legs with intermediate stops show a foldable `<N> stops` toggle (collapsed by default) listing
+  every intermediate stop with arrival/departure times and platforms.
+- Tapping a leg's ride duration or a walk leg fits that leg on the map; tapping a stop moves the
+  map to that stop and highlights it on the line; tapping the arrow beside any stop opens that
+  stop's place page.
+- Tapping a transit leg's line and train name loads the whole run of that train or line from
+  `/api/v5/trip` (cached in memory for two minutes), draws its full route on the map, and marks
+  **Board** and **Get off** around the segment you ride.
+
 ## Servers and caching
 
 - Trips come from the **Transit routes** server list (Settings → Server lists → Directions), using
@@ -41,13 +64,13 @@ a chosen start to any place.
 ## Code
 
 - `shared/src/commonMain/kotlin/to/pubky/maps/routing/Transit.kt`: trip models, MOTIS 2 and
-  Opendata.ch parsers, occupancy enrichment and contrast-checked line badges.
-- `shared/src/commonMain/kotlin/to/pubky/maps/routing/TransitClient.kt`: `HttpTransitRouting`, 2-minute
-  memory cache, contact User-Agent and `OfflineModeGate`.
+  Opendata.ch parsers, transfer/missed-connection detection, full-run parsing and contrast-checked line badges.
+- `shared/src/commonMain/kotlin/to/pubky/maps/routing/TransitClient.kt`: `HttpTransitRouting`
+  (`/api/v5/plan` and `/api/v5/trip`), 2-minute memory caches, contact User-Agent and `OfflineModeGate`.
 - `shared/src/commonMain/kotlin/to/pubky/maps/routing/TransitViews.kt`: `TransitTripList`,
-  `TransitPreviewPager`, `TransitTimeHeader` and `TransitTimeDialog`.
+  `TransitPreviewPager`, `TransitTimeHeader`, `TransitTimeDialog`, `TransitTripDetailView` and `TransitTripRunView`.
 - `shared/src/commonMain/kotlin/to/pubky/maps/map/TransitRouteLine.kt`: map layers for walk legs,
-  coloured transit lines and stops.
+  coloured transit lines, stops and focused stop highlights.
 
 ## Decisions
 

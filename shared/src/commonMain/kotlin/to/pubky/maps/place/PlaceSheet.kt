@@ -31,11 +31,14 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.unit.dp
 import to.pubky.maps.routing.Directions
+import to.pubky.maps.routing.DirectionsUi
 import to.pubky.maps.routing.RouteHeader
 import to.pubky.maps.routing.RouteStatus
 import to.pubky.maps.routing.RouteStepList
 import to.pubky.maps.routing.RouteStepsLoading
+import to.pubky.maps.routing.TransitTripDetailView
 import to.pubky.maps.routing.TransitTripList
+import to.pubky.maps.routing.TransitTripRunView
 import to.pubky.maps.routing.TravelMode
 import to.pubky.maps.routing.routeTitle
 import to.pubky.maps.ui.LOADING
@@ -104,6 +107,22 @@ fun PlaceSheet(
                     onStep = { index ->
                         ui.onStep(index)
                         if (currentStop != SheetStop.Lowest) currentOnStopChange(SheetStop.Lowest)
+                    },
+                    onOpenTransitTrip = { index ->
+                        ui.onOpenTransitTrip(index)
+                        if (currentStop == SheetStop.Lowest) currentOnStopChange(SheetStop.Half)
+                    },
+                    onOpenTransitLegRun = { leg ->
+                        ui.onOpenTransitLegRun(leg)
+                        if (currentStop == SheetStop.Full) currentOnStopChange(SheetStop.Half)
+                    },
+                    onFocusTransitStop = { stopPoint ->
+                        ui.onFocusTransitStop(stopPoint)
+                        if (currentStop == SheetStop.Full) currentOnStopChange(SheetStop.Half)
+                    },
+                    onFocusTransitLeg = { leg ->
+                        ui.onFocusTransitLeg(leg)
+                        if (currentStop == SheetStop.Full) currentOnStopChange(SheetStop.Half)
                     },
                 )
             }
@@ -231,14 +250,7 @@ fun PlaceSheet(
                             }
 
                             showsRoute && ui?.directions?.status is RouteStatus.TransitFound -> {
-                                val found = ui.directions.status
-                                TransitTripList(
-                                    found = found,
-                                    now = ui.transitNow ?: Clock.System.now(),
-                                    onSelectTrip = ui.onSelectTransitTrip,
-                                    onEarlier = ui.onEarlierTransit,
-                                    onLater = ui.onLaterTransit,
-                                )
+                                TransitRouteBody(ui.directions.status, ui)
                             }
 
                             showsRoute && ui != null -> {
@@ -404,14 +416,7 @@ fun PlacePanel(
                     }
 
                     showsRoute && ui?.directions?.status is RouteStatus.TransitFound -> {
-                        val found = ui.directions.status
-                        TransitTripList(
-                            found = found,
-                            now = ui.transitNow ?: Clock.System.now(),
-                            onSelectTrip = ui.onSelectTransitTrip,
-                            onEarlier = ui.onEarlierTransit,
-                            onLater = ui.onLaterTransit,
-                        )
+                        TransitRouteBody(ui.directions.status, ui)
                     }
 
                     showsRoute && ui != null -> {
@@ -427,6 +432,35 @@ fun PlacePanel(
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun TransitRouteBody(
+    found: RouteStatus.TransitFound,
+    ui: DirectionsUi,
+) {
+    val now = ui.transitNow ?: Clock.System.now()
+    val run = found.tripRun
+    when {
+        run != null -> {
+            TransitTripRunView(run = run, found = found, ui = ui, now = now)
+        }
+
+        found.tripPageOpen -> {
+            TransitTripDetailView(found = found, ui = ui, now = now)
+        }
+
+        else -> {
+            TransitTripList(
+                found = found,
+                now = now,
+                onSelectTrip = ui.onSelectTransitTrip,
+                onOpenTrip = ui.onOpenTransitTrip,
+                onEarlier = ui.onEarlierTransit,
+                onLater = ui.onLaterTransit,
+            )
         }
     }
 }

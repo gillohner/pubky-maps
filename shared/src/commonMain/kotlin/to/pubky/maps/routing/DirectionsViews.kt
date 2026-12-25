@@ -152,6 +152,20 @@ data class DirectionsUi(
     val legArrivals: List<String> = emptyList(),
     /** Selects a public transport trip from the list or preview pager. */
     val onSelectTransitTrip: (Int) -> Unit = {},
+    /** Opens the detailed trip page for the trip at this index. */
+    val onOpenTransitTrip: (Int) -> Unit = {},
+    /** Closes the detailed trip page back to the trip list. */
+    val onCloseTransitTrip: () -> Unit = {},
+    /** Opens the full vehicle run view for [leg]. */
+    val onOpenTransitLegRun: (TransitLeg) -> Unit = {},
+    /** Closes the full vehicle run view back to the trip page. */
+    val onCloseTransitRun: () -> Unit = {},
+    /** Moves the map to [stop] from the trip page or full run view. */
+    val onFocusTransitStop: (TransitStopPoint) -> Unit = {},
+    /** Fits the map to [leg] from the trip page. */
+    val onFocusTransitLeg: (TransitLeg) -> Unit = {},
+    /** Opens the place page for [stop] (in [mode]). */
+    val onOpenTransitStopPlace: (TransitStopPoint, TransitLegMode?) -> Unit = { _, _ -> },
     /** Updates the Depart at / Arrive by choice for Transit. */
     val onTransitTime: (TransitTimeChoice) -> Unit = {},
     /** Loads earlier public transport connections. */
@@ -679,13 +693,14 @@ internal fun turnSlide(): ContentTransform =
     (slideInVertically(Motion.spatial()) { it / 2 } + fadeIn(Motion.effects())) togetherWith fadeOut(Motion.effectsFast())
 
 /** What the route sheet's header shows. */
-private enum class HeaderPart { Step, Summary, TransitPager, TransitHeader, Loading, Notice }
+private enum class HeaderPart { Step, Summary, TransitRun, TransitDetail, TransitPager, TransitHeader, Loading, Notice }
 
 /**
  * The top of the route sheet (a phone's lowest stop) and of the route's side panel: a found route's
  * time and length, when it gets there, **Start** (a route from the user's position to the place) and
- * **More** (Share as GPX file, Map data, Report a map error). For public transport, shows the
- * swipeable trip preview card at `Lowest` (`stepShown = true`) or the Depart at / Arrive by header
+ * **More** (Share as GPX file, Map data, Report a map error). For public transport, shows the full-run
+ * header when a vehicle run is open, the trip summary header when a trip page is open, the
+ * swipeable trip preview card at `Lowest` (`stepShown = true`), or the Depart at / Arrive by header
  * above the trip list. While a route is asked for, grey bars stand for its time; without one, one
  * line says what is in the way, with the one action that helps ([routeNotice]).
  */
@@ -704,6 +719,8 @@ fun RouteHeader(
         when {
             marked != null -> HeaderPart.Step
             found != null -> HeaderPart.Summary
+            transitFound != null && transitFound.tripRun != null -> HeaderPart.TransitRun
+            transitFound != null && transitFound.tripPageOpen -> HeaderPart.TransitDetail
             transitFound != null && stepShown -> HeaderPart.TransitPager
             transitFound != null -> HeaderPart.TransitHeader
             directions.status == RouteStatus.Finding -> HeaderPart.Loading
@@ -722,6 +739,18 @@ fun RouteHeader(
         val shownDirections = shownUi.directions
         val now = shownUi.transitNow ?: Clock.System.now()
         when (shown) {
+            HeaderPart.TransitRun -> {
+                (shownDirections.status as? RouteStatus.TransitFound)?.tripRun?.let { run ->
+                    TransitRunHeader(run, shownUi, Modifier.padding(bottom = Space.xs))
+                }
+            }
+
+            HeaderPart.TransitDetail -> {
+                (shownDirections.status as? RouteStatus.TransitFound)?.let {
+                    TransitTripPageHeader(it, shownUi, now, Modifier.padding(bottom = Space.xs))
+                }
+            }
+
             HeaderPart.TransitPager -> {
                 (shownDirections.status as? RouteStatus.TransitFound)?.let {
                     TransitPreviewPager(it, shownUi, now, Modifier.padding(bottom = Space.sm))
@@ -760,7 +789,11 @@ fun RouteHeader(
                             RouteNoticeLine(shownUi)
                         }
 
-                        HeaderPart.TransitPager, HeaderPart.TransitHeader -> {}
+                        HeaderPart.TransitRun,
+                        HeaderPart.TransitDetail,
+                        HeaderPart.TransitPager,
+                        HeaderPart.TransitHeader,
+                        -> {}
                     }
                 }
             }
