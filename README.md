@@ -86,7 +86,8 @@ Read [AGENTS.md](AGENTS.md) before you change anything: it has the gates every c
 - [Development](docs/development.md): build, run, tests, CI and releases.
 - [Decisions](docs/decisions/README.md): what was decided and why, by topic.
 - Designs for work in progress: [Redesign](docs/design/redesign.md),
-  [Offline regions](docs/design/offline-regions.md).
+  [Offline regions](docs/design/offline-regions.md),
+  [Overture places](docs/design/overture-places.md).
 - [Data sources and attribution](docs/data-sources.md)
 - [AGENTS.md](AGENTS.md): rules for every change. [CONTRIBUTING.md](CONTRIBUTING.md): how to
   contribute.
