@@ -316,15 +316,34 @@ class OfflineMaps(
                     createdFor.getOrPut(metadata.area) { mutableListOf() } += handle
                     // Deleted while this style was being created: it goes too.
                     if (metadata.area in deleted) {
-                        store.delete(handle)
+                        createdFor.remove(metadata.area)
+                        withContext(NonCancellable) {
+                            try {
+                                store.delete(handle)
+                            } catch (e: CancellationException) {
+                                throw e
+                            } catch (e: Exception) {
+                                _problem.value = "Couldn't delete the offline map: ${e.message ?: "the offline storage failed"}"
+                            }
+                        }
                         return@launch
                     }
                 }
+            } catch (e: CancellationException) {
+                val leftover = createdFor.remove(metadata.area).orEmpty()
+                withContext(NonCancellable) {
+                    leftover.forEach { handle -> runCatching { store.delete(handle) } }
+                }
+                throw e
             } catch (e: Exception) {
-                _problem.value = "Couldn't start the download: ${e.message ?: "the offline storage failed"}"
+                val leftover = createdFor.remove(metadata.area).orEmpty()
+                if (metadata.area !in deleted) {
+                    _problem.value = "Couldn't start the download: ${e.message ?: "the offline storage failed"}"
+                }
                 // Half an area would not show in both themes: the styles already created go.
-                createdFor.remove(metadata.area)
-                created.forEach { handle -> runCatching { store.delete(handle) } }
+                withContext(NonCancellable) {
+                    leftover.forEach { handle -> runCatching { store.delete(handle) } }
+                }
                 return@launch
             }
             runInTurn(metadata.area, created)
@@ -480,6 +499,9 @@ class OfflineMaps(
                         started.value += handle
                         try {
                             store.resume(handle)
+                        } catch (e: CancellationException) {
+                            started.value -= handle
+                            throw e
                         } catch (e: Exception) {
                             _problem.value = "Couldn't resume the download: ${e.message ?: "the offline storage failed"}"
                             started.value -= handle
@@ -594,8 +616,9 @@ class OfflineMaps(
      * compacts its database after each delete. [finished] has the metadata a check just stored, which
      * the store may not list yet. A replacement that fails keeps the old pack; the next update tries
      * again. A style with a pack still marked [PackMetadata.replacing] (beside its old pack, or as the
-     * style's only pack: one the store refused to settle or to delete, or one of this process whose
-     * old pack's delete failed) keeps its pack: once the old one went, [visible] would list that pack
+     * style's only pack: one the store refused to settle or to delete, a given-up replacement whose
+     * own delete failed, a replacement whose unmark failed, or one of this process whose old pack's
+     * delete failed) keeps its pack: once the old one went, [visible] would list that pack
      * beside the new one, so the area's percent and size would count both, and both would stay
      * listed if the new one's mark failed. An update after the leftover is settled replaces it ([settle]
      * at each check for a leftover of a process before, at the next start for one of this process).
@@ -728,6 +751,11 @@ class OfflineMaps(
                 try {
                     store.pause(handle)
                     store.delete(handle)
+                } catch (e: CancellationException) {
+                    val handles = area.toSet()
+                    started.value -= handles
+                    stopping.value -= handles
+                    throw e
                 } catch (e: Exception) {
                     _problem.value = "Couldn't delete the offline map: ${e.message ?: "the offline storage failed"}"
                     // The pack stays: it leaves [started] as a paused one does, once it no longer
@@ -772,7 +800,14 @@ class OfflineMaps(
             handle !in stopping.value && overLimit(progress) -> {
                 stop(handle)
                 val metadata = pack.metadata ?: return
-                scope.launch { runCatching { store.setMetadata(handle, metadata.copy(stopped = true)) } }
+                scope.launch {
+                    try {
+                        store.setMetadata(handle, metadata.copy(stopped = true))
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (_: Exception) {
+                    }
+                }
             }
         }
     }
