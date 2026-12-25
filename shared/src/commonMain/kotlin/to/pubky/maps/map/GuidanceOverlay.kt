@@ -58,6 +58,7 @@ internal fun GuidanceOverlay(
     attribution: List<AttributionLink>,
     snackbarHostState: SnackbarHostState,
     onOpenMapData: () -> Unit,
+    snackbars: Boolean = true,
     notice: @Composable () -> Unit,
 ) {
     // What guidance last showed, for the banner and the bar while they leave.
@@ -93,8 +94,8 @@ internal fun GuidanceOverlay(
             exit = slideOutVertically(Motion.spatial()) { it } + fadeOut(Motion.effectsFast()),
         ) {
             Column {
-                // One host at a time: while the bar leaves, the map's own shows the messages again.
-                if (guiding) {
+                // One host at a time: while the bar leaves or a modal panel covers guidance, the active host shows the messages.
+                if (guiding && snackbars) {
                     SnackbarHost(
                         hostState = snackbarHostState,
                         modifier = Modifier.align(Alignment.CenterHorizontally).padding(bottom = MapButtonGap),

@@ -488,18 +488,21 @@ internal fun MapPanel(
     if (visible) SideEffect { composed = true }
     if (!visible && !composed) return
     val currentOnClose by rememberUpdatedState(onClose)
+    val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     MapSheet(
         stop = if (visible) SheetStop.Lowest else SheetStop.Hidden,
         onStopChange = { if (it == SheetStop.Hidden) currentOnClose() },
         onClosed = { composed = false },
         paneTitle = title,
         topSpace = WindowInsets.statusBars.asPaddingValues().calculateTopPadding() + MapControlMargin,
-        bottomInset = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding(),
+        bottomInset = navBottom,
         modifier = modifier,
         heights = SheetHeights.One,
         scrim = true,
         maxSheetWidth = PanelSheetMaxWidth,
-        above = { Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) { snackbars() } },
+        snackbars = { Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) { snackbars() } },
+        snackbarSpace = navBottom,
+        snackbarsAboveSheet = true,
         header = {
             Text(
                 title,

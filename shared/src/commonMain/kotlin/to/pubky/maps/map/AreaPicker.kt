@@ -7,9 +7,11 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.widthIn
@@ -112,6 +114,7 @@ internal fun AreaPickerOverlay(
     picker: AreaPickerUi,
     attribution: List<AttributionLink>,
     onOpenMapData: () -> Unit,
+    snackbars: @Composable () -> Unit = {},
 ) {
     var frame by remember { mutableStateOf<Rect?>(null) }
     val density = LocalDensity.current
@@ -143,6 +146,11 @@ internal fun AreaPickerOverlay(
             placed[1] = it
             measure()
         }
+        Box(
+            Modifier
+                .align(Alignment.BottomCenter)
+                .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom)),
+        ) { snackbars() }
     }
 }
 

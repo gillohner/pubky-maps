@@ -10,10 +10,12 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
@@ -514,6 +516,7 @@ internal fun ForagingGridPickerOverlay(
     picker: ForagingGridPickerUi,
     attribution: List<AttributionLink>,
     onOpenMapData: () -> Unit,
+    snackbars: @Composable () -> Unit = {},
 ) {
     SystemBack { picker.onCancel() }
     val evaluatedAt = remember(picker.cell, picker.now) { picker.now ?: Clock.System.now() }
@@ -626,6 +629,11 @@ internal fun ForagingGridPickerOverlay(
             }
             CreditsChip(attribution, onClick = onOpenMapData, modifier = Modifier.align(Alignment.Start).padding(top = Space.sm))
         }
+        Box(
+            Modifier
+                .align(Alignment.BottomCenter)
+                .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom)),
+        ) { snackbars() }
     }
 }
 

@@ -548,7 +548,9 @@ missing parts, Offline maps) ends with a chevron, and the update chip with **Ins
   its own outage: with the photo layer on and no server answering it, closing a place page (or one
   whose photos come) keeps "Can't reach street-level photos" on the map.
 - An answer to something you just did (a failed write, "Copied", location refused) is a snackbar at
-  the bottom, over the sheet, not a chip.
+  the bottom, over the active sheet, search page, area picker, guidance or topmost open modal
+  panel (above a modal panel while there is room under the status bar, else at its bottom), not a
+  chip.
 - A phone's results or place sheet raised over a chip covers it, and TalkBack skips it then. A short
   place page ends below the chip even at its top, so TalkBack still reads it there.
 

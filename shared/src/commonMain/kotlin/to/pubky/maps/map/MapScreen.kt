@@ -37,11 +37,13 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
@@ -427,6 +429,28 @@ fun MapScreen(
         val closePanels = searchPage || startSearch != null
         val composerShown = placePage?.composer != null && placePage.composerOpen && !pickingMode && guidance == null && !closePanels
         val foragingOpen = foragingCell != null || foragingForest != null || foragingFind != null
+        val phoneSheet =
+            when {
+                sheetShown -> MapPart.Results
+                pageSheet -> MapPart.Page
+                else -> MapPart.None
+            }
+        val layersShown = layers != null && layersOpen && !mapTaken && !closePanels
+        val offlineShown = regions != null && offlineOpen && !mapTaken && !closePanels
+        val snackbarOwner =
+            when {
+                foragingOpen -> SnackbarOwner.Foraging
+                mapDataOpen -> SnackbarOwner.MapData
+                missingOpen -> SnackbarOwner.MissingServices
+                pickingMode -> SnackbarOwner.Picker
+                guidance != null -> SnackbarOwner.Guidance
+                startSearch != null && !wide -> SnackbarOwner.StartSearch
+                searchPage -> SnackbarOwner.SearchPage
+                composerShown -> SnackbarOwner.Composer
+                layersShown -> SnackbarOwner.Layers
+                offlineShown -> SnackbarOwner.Offline
+                else -> SnackbarOwner.Map
+            }
         // Under an open Map data panel nothing else is in TalkBack's reach, as under a modal sheet.
         // The list of missing parts covers guidance too: nothing under it is in TalkBack's reach.
         Box(
@@ -441,9 +465,19 @@ fun MapScreen(
             ),
         ) {
             if (areaPicker != null) {
-                AreaPickerOverlay(areaPicker, attribution, onOpenMapData = openMapData)
+                AreaPickerOverlay(
+                    areaPicker,
+                    attribution,
+                    onOpenMapData = openMapData,
+                    snackbars = { if (snackbarOwner == SnackbarOwner.Picker) PanelSnackbars(snackbarHostState) },
+                )
             } else if (foragingPicker != null) {
-                ForagingGridPickerOverlay(foragingPicker, attribution, onOpenMapData = openMapData)
+                ForagingGridPickerOverlay(
+                    foragingPicker,
+                    attribution,
+                    onOpenMapData = openMapData,
+                    snackbars = { if (snackbarOwner == SnackbarOwner.Picker) PanelSnackbars(snackbarHostState) },
+                )
             } else {
                 // What the map shows outside guidance (the bar or the route panel, the sheets, the buttons)
                 // fades out when a route starts guiding and back in when it ends, as the banner and the
@@ -453,12 +487,6 @@ fun MapScreen(
                     enter = fadeIn(Motion.effects()),
                     exit = fadeOut(Motion.effectsFast()),
                 ) {
-                    val phoneSheet =
-                        when {
-                            sheetShown -> MapPart.Results
-                            pageSheet -> MapPart.Page
-                            else -> MapPart.None
-                        }
                     // A phone sheet newly opening (turning to portrait beside a panel, a link opening a
                     // place), a full-screen search page or end search closes an already-open Layers or
                     // offline panel. Tapping Layers while a peeking or half sheet is already open opens
@@ -475,8 +503,6 @@ fun MapScreen(
                             offlineOpen = false
                         }
                     }
-                    val layersShown = layers != null && layersOpen && !closePanels
-                    val offlineShown = regions != null && offlineOpen && !closePanels
                     // A page over the whole map: the controls under it are out of TalkBack's reach too.
                     val pageOverMap = searchPage
                     // The search for an end of the route covers the whole phone, and the panels of a wide
@@ -709,16 +735,23 @@ fun MapScreen(
                                         modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth(),
                                         horizontalAlignment = Alignment.CenterHorizontally,
                                     ) {
-                                        // Beside a place or search panel, which takes the start side down to them.
+                                        // Beside a place, search or route-end panel, which takes the start side down to them.
+                                        val wideStartSearch = wide && startSearch != null
+                                        val panelStart =
+                                            if (pagePanel || searchPanel || wideStartSearch) {
+                                                panelWidth + MapControlMargin
+                                            } else {
+                                                0.dp
+                                            }
                                         BottomControls(
                                             credits = attribution,
                                             onOpenMapData = openMapData,
                                             buttons = buttons,
                                             snackbarHostState = snackbarHostState,
-                                            creditsStart = if (pagePanel || searchPanel) panelWidth + MapControlMargin else 0.dp,
-                                            // The open layers or composer panel shows them over itself, where they are seen and TalkBack reaches them.
-                                            snackbars =
-                                                !layersShown && !mapDataOpen && !missingOpen && foragingCell == null && !composerShown,
+                                            creditsStart = panelStart,
+                                            snackbarStart = if (wideStartSearch) panelWidth + MapControlMargin else 0.dp,
+                                            // The open modal panel or composer shows them over itself, where they are seen and TalkBack reaches them.
+                                            snackbars = snackbarOwner == SnackbarOwner.Map,
                                             imageryNote = imageryNote,
                                         )
                                     }
@@ -757,6 +790,14 @@ fun MapScreen(
                                             )
                                         }
                                     }
+                                    val sheetSnackbars: @Composable (Boolean) -> Unit = { sheetStaying ->
+                                        if (sheetStaying && snackbarOwner == SnackbarOwner.Map) {
+                                            SnackbarHost(
+                                                snackbarHostState,
+                                                Modifier.padding(horizontal = MapControlMargin),
+                                            )
+                                        }
+                                    }
                                     when (part) {
                                         MapPart.Results -> {
                                             (search.takeIf { staying } ?: kept.results)?.let { shownSearch ->
@@ -767,8 +808,10 @@ fun MapScreen(
                                                             topSpace = underSafeTop + SearchBarHeight + Space.sm,
                                                             bottomInset = barInsets.calculateBottomPadding(),
                                                             sheetModifier = if (staying) reportsSheetTop else Modifier,
-                                                            above = { riding(!mapDataOpen && foragingCell == null) },
+                                                            above = { riding(false) },
                                                             ride = ride,
+                                                            snackbars = { sheetSnackbars(staying) },
+                                                            snackbarSpace = insets.calculateBottomPadding() + Space.sm,
                                                         ),
                                                 ) { list, onFirstRowEnd ->
                                                     SearchList(
@@ -798,16 +841,7 @@ fun MapScreen(
                                                     above = { Box(underStartSearch) { riding(false) } },
                                                     ride = ride,
                                                     // The sheet's own host, always laid out when no modal panel covers it: a write's Undo or its failure shows at every stop.
-                                                    snackbars = {
-                                                        if (!layersShown && !offlineShown && !mapDataOpen && !missingOpen &&
-                                                            !composerShown
-                                                        ) {
-                                                            SnackbarHost(
-                                                                snackbarHostState,
-                                                                Modifier.padding(horizontal = MapControlMargin),
-                                                            )
-                                                        }
-                                                    },
+                                                    snackbars = { sheetSnackbars(staying) },
                                                     snackbarSpace = insets.calculateBottomPadding() + Space.sm,
                                                     onMapBottom = { bottom ->
                                                         // Not from a sheet that is leaving: the map's room is the
@@ -841,13 +875,24 @@ fun MapScreen(
                                             // Leaving, it gives the focus up to the bar it shrinks into.
                                             takesFocus = staying,
                                             reach = searchReach,
+                                            snackbars = {
+                                                if (staying && snackbarOwner == SnackbarOwner.SearchPage) {
+                                                    PanelSnackbars(snackbarHostState)
+                                                }
+                                            },
                                         )
                                     }
                                 }
                             }
                         }
                         // Over route planning, as Google Maps' start field opens its own search.
-                        StartSearchOverlay(startSearch, wide, panelWidth, searchReach)
+                        StartSearchOverlay(
+                            startSearch,
+                            wide,
+                            panelWidth,
+                            searchReach,
+                            snackbars = { if (snackbarOwner == SnackbarOwner.StartSearch) PanelSnackbars(snackbarHostState) },
+                        )
                     }
                     // Over everything else, as a modal sheet; opened from the Layers button (on the map, over a
                     // peeking or half sheet, or beside a wide screen's panel).
@@ -864,7 +909,7 @@ fun MapScreen(
                                     },
                                 ),
                             onClose = { offlineOpen = false },
-                            snackbars = { PanelSnackbars(snackbarHostState) },
+                            snackbars = { if (snackbarOwner == SnackbarOwner.Offline) PanelSnackbars(snackbarHostState) },
                         )
                     }
                     if (layers != null) {
@@ -873,10 +918,14 @@ fun MapScreen(
                             visible = layersShown,
                             ui = layers,
                             onClose = { layersOpen = false },
-                            snackbars = { PanelSnackbars(snackbarHostState) },
+                            snackbars = { if (snackbarOwner == SnackbarOwner.Layers) PanelSnackbars(snackbarHostState) },
                         )
                     }
-                    if (!closePanels) placePage?.composer?.invoke { if (!foragingOpen) PanelSnackbars(snackbarHostState) }
+                    if (!closePanels) {
+                        placePage?.composer?.invoke {
+                            if (snackbarOwner == SnackbarOwner.Composer) PanelSnackbars(snackbarHostState)
+                        }
+                    }
                 }
                 // The room a page left in view is not the guidance screen's.
                 if (guidance != null) SideEffect { report(null) }
@@ -885,13 +934,17 @@ fun MapScreen(
             if (!pickingMode) {
                 // Under the banner, the one notice guidance has: what is missing (a route that fails says so in the banner).
                 val guidanceNotice = guidanceNotice(offline, chipParts, dismissedParts)
-                GuidanceOverlay(guidance, attribution, snackbarHostState, onOpenMapData = openMapData) {
+                GuidanceOverlay(
+                    guidance,
+                    attribution,
+                    snackbarHostState,
+                    onOpenMapData = openMapData,
+                    snackbars = snackbarOwner == SnackbarOwner.Guidance,
+                ) {
                     NoticePlace(guidanceNotice, noticeActions, gapAbove = Space.sm)
                 }
             }
         }
-        // Guidance, the composer and the place sheet keep their own snackbar host in sight: one host at a time.
-        val ownHost = (guidance != null || composerShown || (page != null && !wide && !pickingMode)) && !foragingOpen
         if (missingOpen) SystemBack { missingOpen = false }
         MissingServicesPanel(
             visible = missingOpen,
@@ -900,14 +953,14 @@ fun MapScreen(
             onTryAgain = onTryAgain,
             onClose = { missingOpen = false },
             pinakesFallback = pinakesFallback,
-            snackbars = { if (!ownHost) PanelSnackbars(snackbarHostState) },
+            snackbars = { if (snackbarOwner == SnackbarOwner.MissingServices) PanelSnackbars(snackbarHostState) },
         )
         if (mapDataOpen) SystemBack { mapDataOpen = false }
         MapDataPanel(
             visible = mapDataOpen,
             ui = dataUi,
             onClose = { mapDataOpen = false },
-            snackbars = { if (!ownHost) PanelSnackbars(snackbarHostState) },
+            snackbars = { if (snackbarOwner == SnackbarOwner.MapData) PanelSnackbars(snackbarHostState) },
         )
         if (foragingOpen) SystemBack { onCloseForagingCell() }
         ForagingForecastPanel(
@@ -925,9 +978,24 @@ fun MapScreen(
             followLocalRules = followLocalRules,
             now = foragingNow,
             credits = foragingCredits,
-            snackbars = { if (!ownHost) PanelSnackbars(snackbarHostState) },
+            snackbars = { if (snackbarOwner == SnackbarOwner.Foraging) PanelSnackbars(snackbarHostState) },
         )
     }
+}
+
+/** Which surface currently owns the map screen's single [SnackbarHost], ordered top to bottom. */
+private enum class SnackbarOwner {
+    Foraging,
+    MapData,
+    MissingServices,
+    Picker,
+    Guidance,
+    StartSearch,
+    SearchPage,
+    Composer,
+    Layers,
+    Offline,
+    Map,
 }
 
 /** The map's snackbars over an open panel: clear of a side navigation bar or cutout, as BottomControls' host is; the panel pads the bottom. */
@@ -1041,6 +1109,7 @@ private fun BottomControls(
     buttons: MapButtons,
     snackbarHostState: SnackbarHostState,
     creditsStart: Dp = 0.dp,
+    snackbarStart: Dp = 0.dp,
     /** False where the screen shows its snackbars elsewhere (the place sheet and the panels have their own host). */
     snackbars: Boolean = true,
     ride: RideFade? = null,
@@ -1049,10 +1118,15 @@ private fun BottomControls(
     val riding by remember(ride) { derivedStateOf { ride == null || ride.alpha >= 0.5f } }
     Column(Modifier.fillMaxWidth().then(if (riding) Modifier else Modifier.clearAndSetSemantics {})) {
         if (snackbars) {
-            SnackbarHost(
-                hostState = snackbarHostState,
-                modifier = Modifier.align(Alignment.CenterHorizontally).padding(bottom = MapButtonGap),
-            )
+            Box(
+                Modifier
+                    .fillMaxWidth()
+                    .padding(start = snackbarStart)
+                    .padding(bottom = MapButtonGap),
+                contentAlignment = Alignment.Center,
+            ) {
+                SnackbarHost(hostState = snackbarHostState)
+            }
         }
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Bottom) {
             Column(Modifier.weight(1f).padding(start = creditsStart)) {
@@ -1130,27 +1204,35 @@ private fun SearchPage(
     hint: String = SEARCH_HINT,
     takesFocus: Boolean = true,
     reach: SearchReach = SearchReach.Online,
+    snackbars: @Composable () -> Unit = {},
 ) {
     Surface(modifier.semantics { paneTitle = SEARCH_PAGE }, color = MapSurfaces.control) {
-        Column(Modifier.windowInsetsPadding(WindowInsets.safeDrawing)) {
-            SearchBar(
-                state = search.state,
-                actions = search.actions,
-                container = false,
-                modifier = Modifier.padding(MapControlMargin),
-                hint = hint,
-                takesFocus = takesFocus,
-            )
-            SearchList(
-                search.state,
-                search.recents,
-                search.userLocation,
-                search.actions,
-                modifier = Modifier.weight(1f).imePadding(),
-                credits = search.credits,
-                now = search.now,
-                reach = reach,
-            )
+        Box(Modifier.fillMaxSize()) {
+            Column(Modifier.windowInsetsPadding(WindowInsets.safeDrawing)) {
+                SearchBar(
+                    state = search.state,
+                    actions = search.actions,
+                    container = false,
+                    modifier = Modifier.padding(MapControlMargin),
+                    hint = hint,
+                    takesFocus = takesFocus,
+                )
+                SearchList(
+                    search.state,
+                    search.recents,
+                    search.userLocation,
+                    search.actions,
+                    modifier = Modifier.weight(1f).imePadding(),
+                    credits = search.credits,
+                    now = search.now,
+                    reach = reach,
+                )
+            }
+            Box(
+                Modifier
+                    .align(Alignment.BottomCenter)
+                    .windowInsetsPadding(WindowInsets.ime.union(WindowInsets.navigationBars).only(WindowInsetsSides.Bottom)),
+            ) { snackbars() }
         }
     }
 }
