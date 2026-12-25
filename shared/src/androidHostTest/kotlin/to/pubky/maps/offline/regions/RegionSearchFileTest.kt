@@ -504,6 +504,27 @@ class RegionSearchFileTest {
     }
 
     @Test
+    fun timedLayerQueriesEmitNullDecisionForQualifyingDetailsWithoutTag() {
+        val box = seldwyla.view!!
+        val wheelchair = file.timedWheelchairIn(box, 1_000L).associateBy { it.osm }
+        assertEquals(Wheelchair.Yes, wheelchair[node(10)]?.place?.access)
+        assertTrue(node(13) in wheelchair && wheelchair[node(13)]?.place == null)
+        assertNull(wheelchair[node(14)], "places with no details row emit no decision")
+        assertNull(wheelchair[way(111)], "streets are skipped")
+
+        val bitcoin = file.timedBitcoinIn(box, 1_000L).associateBy { it.osm }
+        assertEquals("Café Zürcher Stübli", bitcoin[node(10)]?.place?.name)
+        assertTrue(way(100) in bitcoin && bitcoin[way(100)]?.place == null)
+        assertNull(bitcoin[node(14)])
+
+        val vegan = file.timedVeganIn(box, 1_000L).associateBy { it.osm }
+        assertTrue(node(10) in vegan && vegan[node(10)]?.place == null)
+        assertTrue(node(13) in vegan && vegan[node(13)]?.place == null)
+        assertNull(vegan[node(14)])
+        assertNull(vegan[way(111)])
+    }
+
+    @Test
     fun theDistrictAndTownOfAPoint() {
         assertEquals("Altstadt, Seldwyla", file.localityOf(GeoPoint(47.0013, 8.0011), "Some pin")?.name)
         assertEquals("Altstadt, Seldwyla", file.localityOf(GeoPoint(47.0013, 8.0011), null)?.name)

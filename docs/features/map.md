@@ -415,8 +415,8 @@ green for vegan options, and yellow for limited options.
 - Online with Offline mode off, the layer asks Overpass per 1/64° grid cell in view the same way
   [Wheelchair access](#wheelchair-access) does, keeping up to 32 cells for a day, and falls back
   to the `diet:vegan` tags kept in your downloaded [regions](offline.md) and custom offline areas
-  while cells load or fail. In Offline mode and without a connection it draws only those kept
-  details without asking Overpass or reporting an outage.
+  while cells load or fail (newest fetch winning per element). In Offline mode and without a
+  connection it draws only those kept details without asking Overpass or reporting an outage.
 - Where they crowd, vegan-only places win over vegan options, and those over limited options.
   Street and place names and the Pubky places' highlights stay above them.
 - **Map data** credits OpenStreetMap while the badges are drawn.
