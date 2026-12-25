@@ -493,6 +493,8 @@ times on the API 35 emulator, with animations on:
 | Path | What it does |
 | --- | --- |
 | `mapPan` | 6 swipes over the idle map, then four pinches out and in. The map draws itself on its own thread, so a pan alone gives the app next to no frames; a zoom shows the scale bar |
+| `satellitePanLucerne` | The same swipes and pinches with Satellite on over Lucerne using the default Satellite server list (`swisstopo SWISSIMAGE` + `Sentinel-2`, 2 raster layers) backed by fixture tiles |
+| `satellitePanKansas` | The same swipes and pinches with Satellite on over Kansas using the default Satellite server list (`USGS The National Map` + `Sentinel-2`, 2 raster layers) backed by fixture tiles |
 | `placeSheet` | Opens a place from its link, drags its sheet to each stop, closes it |
 | `searchOpen` | Opens search (the bar grows into the page, its tiles come in), types "kunsthaus", shows the results on the map, drags their sheet, picks a result (its row grows into the place's sheet), goes back to the results and to the map |
 | `routePlan` | Directions to a place (the route panel slides in, the route takes the sheet), each mode's tab, the sheet dragged up to the steps, Start, 10 s of guidance along a moving GPS, End |
@@ -513,7 +515,11 @@ times on the API 35 emulator, with animations on:
   it. For `notices`, the
   Pinakes list points at that port too. The
   runner moves the emulator's GPS along the fixture route the whole time
-  (`scripts/ci/frame_timing_gps.py`).
+  (`scripts/ci/frame_timing_gps.py`). For `satellitePanLucerne` and `satellitePanKansas`, the
+  settings keep the default `Satellite` server list (so `satelliteSpecOf` and the view-box filter
+  see all 7 built-in entries and 70 regional coverage boxes) while `benchmarkRelease` rewrites
+  built-in Satellite tile requests (`rewriteBuiltInSatelliteUrl`) to `offline_fixture_server.py`'s
+  `/sat/` endpoint, making zero requests to real servers.
 - **The settings.** `run-as` cannot write into a build that is not debuggable. Before each start the
   benchmark sends one broadcast to `BenchmarkSetupReceiver`, which exists only in the
   `benchmarkRelease` source set (`androidApp/src/benchmarkRelease/`). It writes the settings file
@@ -533,7 +539,11 @@ method in the shrunk APK uses more than 256 registers (`scripts/ci/dex-registers
 
 `frame_timing.py` reads every frame's `frameDurationCpuMs` (the UI and render threads' time for the
 frame) of each iteration, leaves the first iteration out as warm-up, and writes P50, P90, P99, the
-longest frame and the frame count per path into the job summary, beside the path's baseline. The
+longest frame and the frame count per path into the job summary, beside the path's baseline. With
+`--map-stats` (passed by `frame-timing.sh` with `logcat.txt`), it also prints a second table with
+each path's live raster layer count (`style.layers.count { it.type == "raster" }`) and MapLibre's own
+`MapEvent.FrameRendered` statistics across the measured iterations (`frames`, `renderingTime` P50/P90/P99/Max,
+`encodingTime` P50/P90/P99, `drawCallCount` P50/Max). The
 result file (`benchmarkData.json`), the fixture servers' request logs and the test report are in the
 artifact `frame-timing-api35`.
 
@@ -580,7 +590,25 @@ artifact `frame-timing-api35`.
   frames.
 - **Limits.** An emulator's numbers are not a phone's: they compare one change with the last on the
   same emulator. MapLibre draws the map on its own thread, so the time to draw a camera move, a
-  route line or the pins is not in these numbers; the emulator tests' screenshots cover those.
+  route line or the pins is not in `frameDurationCpuMs` (the emulator tests' screenshots cover those,
+  and the `MapEvent.FrameRendered` table reports MapLibre's own render/encode times and draw calls).
+- **Satellite view-box filter measurement (API 35 emulator, 4 measured iterations).** Measured with
+  the default 7-entry Satellite list backed by fixture tiles over Lucerne and Kansas, comparing all
+  71 layers declared (`satelliteLayersToDraw(..., viewBoxes = null)`) against the view-box filter (2
+  layers each: `swisstopo` + `Sentinel-2` in Lucerne, `USGS` + `Sentinel-2` in Kansas):
+
+  | Area | Mode (raster layers) | `frameDurationCpuMs` P50 / P90 / P99 (ms) | MapLibre frames | Render P50 / P90 / P99 (ms) | Encode P50 / P90 / P99 (ms) | Draw calls P50 / Max |
+  | --- | --- | --- | ---: | --- | --- | --- |
+  | Lucerne | All 71 layers (`71`) | 77.2 / 158.4 / 211.4 | 584 | 57.8 / 99.7 / 138.8 | 48.0 / 177.0 / 539.5 | 37.0 / 51.0 |
+  | Lucerne | View-box filter (`2`) | 79.6 / 161.1 / 223.7 | 610 | 59.6 / 107.7 / 159.2 | 46.2 / 184.3 / 480.8 | 37.0 / 51.0 |
+  | Kansas | All 71 layers (`71`) | 85.9 / 180.0 / 251.3 | 671 | 66.2 / 112.3 / 153.9 | 38.0 / 112.6 / 300.1 | 18.0 / 24.0 |
+  | Kansas | View-box filter (`2`) | 86.5 / 184.3 / 265.9 | 699 | 67.1 / 109.7 / 148.3 | 37.5 / 106.5 / 291.2 | 18.0 / 24.0 |
+
+  No per-frame pan/zoom speedup is measurable on the emulator from the view-box filter: draw calls are
+  identical (`37 / 51` in Lucerne, `18 / 24` in Kansas) because MapLibre already culls sources whose
+  `boundingBox` does not overlap the viewport, and all P50/P90/P99 differences (~2–3 ms at P50) lie
+  within run-to-run emulator noise. The filter's value is keeping 69 out-of-view raster sources and
+  layers out of Compose and MapLibre's style tree.
 
 The paths find the app's controls by their texts and labels ("Search", "Directions", "Start",
 "Show my location", …), as the emulator tests do: a change that renames or moves one changes its

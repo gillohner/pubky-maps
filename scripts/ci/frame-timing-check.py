@@ -275,6 +275,37 @@ with tempfile.TemporaryDirectory() as tmp:
     code, out = run("--baseline", files[0], files[1], write("other.json", result(searchOpen=fast)))
     expect(code == 2 and "not in every run" in out, f"--baseline with a path missing in one run: {code} {out}")
 
+    # --map-stats: prints MapLibre render stats and raster layer counts per path.
+    logcat = tmp / "logcat.txt"
+    logcat.write_text(
+        "12-25 11:00:00.000 1000 1000 I PubkyMapsMapStats: "
+        + json.dumps({
+            "path": "satellitePanLucerne",
+            "rasterLayers": 2,
+            "frames": 180,
+            "renderP50": 1.5,
+            "renderP90": 3.2,
+            "renderP99": 5.4,
+            "renderMax": 9.8,
+            "encodeP50": 0.4,
+            "encodeP90": 0.9,
+            "encodeP99": 1.4,
+            "drawCallsP50": 14.0,
+            "drawCallsMax": 22.0,
+        })
+        + "\n",
+        encoding="utf-8",
+    )
+    code, out = run(write("sat.json", result(mapPan=fast)), baseline, "--map-stats", str(logcat))
+    expect(
+        code == 0
+        and "### MapLibre render timing" in out
+        and "| `satellitePanLucerne` | 2 | 180 | 1.5 / 3.2 / 5.4 / 9.8 | 0.4 / 0.9 / 1.4 | 14.0 / 22.0 |" in out,
+        f"--map-stats table: {code} {out}",
+    )
+    code, out = run(write("sat2.json", result(mapPan=fast)), baseline, "--map-stats")
+    expect(code == 2, f"--map-stats missing argument: {code}")
+
 # The committed baseline has the numbers the gate reads.
 committed = json.loads((here / "frame-timing-baseline.json").read_text(encoding="utf-8"))
 for name, entry in committed.get("paths", {}).items():

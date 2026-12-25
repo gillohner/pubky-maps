@@ -34,6 +34,7 @@ fun configureMapRuntime(
     fetchedNewData: () -> Unit,
     keepsCopy: suspend (styleUrl: String) -> Boolean,
     local: LocalMapFiles? = null,
+    rewriteUrl: ((String) -> String?)? = null,
 ) {
     scope.launch {
         context.cacheDir.listFiles { file -> file.name.startsWith("maplibre-cache.db") }?.forEach { it.delete() }
@@ -47,6 +48,7 @@ fun configureMapRuntime(
                 fetchedNewData = fetchedNewData,
                 keepsCopy = keepsCopy,
                 local = local,
+                rewriteUrl = rewriteUrl,
             )
     }
 }

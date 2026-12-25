@@ -97,6 +97,24 @@ fun aerialBorderColorOf(url: String): AerialBorderColor? =
 /** Whether [url] belongs to a regional aerial WMTS whose border tiles may need blank-border filtering. */
 fun isBlankAerialTileCandidate(url: String): Boolean = aerialBorderColorOf(url) != null
 
+/**
+ * Rewrites a built-in Satellite tile [url] onto [fixtureOrigin] (for benchmark runs without
+ * hitting real imagery servers); null when [url] is not a built-in Satellite tile address.
+ */
+fun rewriteBuiltInSatelliteUrl(
+    url: String,
+    fixtureOrigin: String,
+): String? {
+    val matched =
+        ServerDefaults.lists[Service.Satellite].any { entry ->
+            url.startsWith(entry.url.substringBefore('{'))
+        }
+    if (!matched) return null
+    val origin = fixtureOrigin.trimEnd('/')
+    val suffix = url.removePrefix("https://").removePrefix("http://")
+    return "$origin/$suffix"
+}
+
 /** Viewport edge bounds used to decide which regional Satellite boxes are near the screen. */
 data class SatelliteViewBounds(
     val west: Double,

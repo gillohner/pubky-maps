@@ -1,6 +1,7 @@
 package to.pubky.maps.baselineprofile
 
 import android.util.Base64
+import android.util.Log
 import androidx.benchmark.macro.BaselineProfileMode
 import androidx.benchmark.macro.CompilationMode
 import androidx.benchmark.macro.FrameTimingMetric
@@ -10,9 +11,12 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.uiautomator.By
 import androidx.test.uiautomator.BySelector
 import androidx.test.uiautomator.Until
+import org.json.JSONArray
+import org.json.JSONObject
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
+import kotlin.math.round
 
 /**
  * Frame timing of the app's main paths, one test per path, on the shrunk build people install
@@ -41,25 +45,38 @@ class FrameTimingBenchmark {
      * zooming shows the scale bar and [PAN_PINCHES] pinch pairs draw enough frames for steady percentiles.
      */
     @Test
-    fun mapPan() =
-        measure(Servers.PLACES) {
-            repeat(PAN_SWIPES / 2) {
-                swipeMap(towardsStart = true)
-                swipeMap(towardsStart = false)
-            }
-            val map = waitFor(By.pkg(PACKAGE).depth(0), "the app has no window")
-            repeat(PAN_PINCHES) {
-                map.pinchClose(PINCH_SHARE, PINCH_SPEED)
-                settle(SWIPE_SETTLE_MS)
-                map.pinchOpen(PINCH_SHARE, PINCH_SPEED)
-                settle(ZOOM_SETTLE_MS)
-            }
+    fun mapPan() = panAndZoom("mapPan", Servers.PLACES, MAP_VIEW)
+
+    /** Satellite pan and pinch over Lucerne with the view-box filter (2 raster layers). */
+    @Test
+    fun satellitePanLucerne() = panAndZoom("satellitePanLucerne", Servers.SATELLITE, LUCERNE_VIEW)
+
+    /** Satellite pan and pinch over Kansas with the view-box filter (2 raster layers). */
+    @Test
+    fun satellitePanKansas() = panAndZoom("satellitePanKansas", Servers.SATELLITE, KANSAS_VIEW)
+
+    private fun panAndZoom(
+        pathName: String,
+        servers: Servers,
+        mapView: String,
+    ) = measure(pathName, servers, mapView = mapView) {
+        repeat(PAN_SWIPES / 2) {
+            swipeMap(towardsStart = true)
+            swipeMap(towardsStart = false)
         }
+        val map = waitFor(By.pkg(PACKAGE).depth(0), "the app has no window")
+        repeat(PAN_PINCHES) {
+            map.pinchClose(PINCH_SHARE, PINCH_SPEED)
+            settle(SWIPE_SETTLE_MS)
+            map.pinchOpen(PINCH_SHARE, PINCH_SPEED)
+            settle(ZOOM_SETTLE_MS)
+        }
+    }
 
     /** A place opened from its link, its sheet dragged to each stop, then closed by a drag down. */
     @Test
     fun placeSheet() =
-        measure(Servers.PLACES) {
+        measure("placeSheet", Servers.PLACES) {
             openPlaceLink()
             // The sheet opens at half: down to the lowest stop, up to half and to the top, back down to
             // half and the lowest stop, then a flick down from there closes the place.
@@ -76,7 +93,7 @@ class FrameTimingBenchmark {
      */
     @Test
     fun searchOpen() =
-        measure(Servers.SEARCH) {
+        measure("searchOpen", Servers.SEARCH) {
             search(SEARCH_WORD)
             waitForLabel(SEARCH_RESULT, "no result for $SEARCH_WORD", LONG_WAIT_MS)
             device.pressEnter()
@@ -98,7 +115,7 @@ class FrameTimingBenchmark {
      */
     @Test
     fun routePlan() =
-        measure(Servers.PLACES, location = true) {
+        measure("routePlan", Servers.PLACES, location = true) {
             openPlaceLink()
             tapLabel("Directions", "no Directions on the place sheet")
             waitForLabel(ROUTE_SUMMARY, "no route after Directions", LONG_WAIT_MS)
@@ -124,7 +141,7 @@ class FrameTimingBenchmark {
     /** Settings scrolled, Offline maps opened (its region list cannot be fetched: [CLOSED_PORT]), back to the map. */
     @Test
     fun settingsLists() =
-        measure(Servers.PLACES) {
+        measure("settingsLists", Servers.PLACES) {
             // "Settings" or "Settings, update ready".
             waitFor(By.descStartsWith("Settings"), "no Settings button").click()
             waitForLabel("What is stored online", "Settings did not open")
@@ -146,7 +163,7 @@ class FrameTimingBenchmark {
      */
     @Test
     fun notices() =
-        measure(Servers.NO_PUBKY_PLACES) {
+        measure("notices", Servers.NO_PUBKY_PLACES) {
             waitFor(NOTICE, "the map does not say \"$NOTICE_TEXT\" with no Pinakes answering", LONG_WAIT_MS)
             repeat(NOTICE_ROUNDS) {
                 waitFor(NOTICE, "the notice did not come back after its list closed").click()
@@ -167,7 +184,7 @@ class FrameTimingBenchmark {
      */
     @Test
     fun layersPanel() =
-        measure(Servers.PLACES) {
+        measure("layersPanel", Servers.PLACES) {
             repeat(LAYERS_ROUNDS) {
                 waitFor(LAYERS_BUTTON, "the map has no Map layers button").click()
                 waitFor(LAYERS_TITLE, "the Map layers panel did not open")
@@ -189,7 +206,7 @@ class FrameTimingBenchmark {
      */
     @Test
     fun streetView() =
-        measure(Servers.PLACES) {
+        measure("streetView", Servers.PLACES) {
             openStreetView()
             repeat(STREET_TURNS) { turn(towardsStart = it % 2 == 0) }
             val stage = waitFor(STREET_STAGE, "street view does not name its view")
@@ -212,7 +229,7 @@ class FrameTimingBenchmark {
      */
     @Test
     fun streetViewDrag() =
-        measure(Servers.PLACES, ready = { openStreetView() }) {
+        measure("streetViewDrag", Servers.PLACES, ready = { openStreetView() }) {
             repeat(DRAG_TURNS) { turn(towardsStart = it % 2 == 0) }
             val stage = waitFor(STREET_STAGE, "street view does not name its view")
             stage.pinchOpen(PINCH_PERCENT)
@@ -247,40 +264,147 @@ class FrameTimingBenchmark {
     }
 
     /**
-     * Measures [path] from the idle map, drawn at Zürich with the server lists [servers] (from where
-     * [ready] went, when given: not measured); with [location], the app may read the GPS.
+     * Measures [path] from the idle map, drawn at [mapView] with the server lists [servers] (from
+     * where [ready] went, when given: not measured); with [location], the app may read the GPS.
+     * Collects MapLibre's frame stats and live raster layer count across the measured iterations.
      */
     private fun measure(
+        pathName: String,
         servers: Servers,
         location: Boolean = false,
+        mapView: String = MAP_VIEW,
         ready: MacrobenchmarkScope.() -> Unit = {},
         path: MacrobenchmarkScope.() -> Unit,
-    ) = rule.measureRepeated(
-        packageName = PACKAGE,
-        metrics = listOf(FrameTimingMetric()),
-        // The profile the release build ships, compiled as an app store does at install.
-        compilationMode = CompilationMode.Partial(BaselineProfileMode.UseIfAvailable),
-        iterations = ITERATIONS,
-        setupBlock = {
-            prepare(servers, location)
-            startUntilMapDrawn()
-            waitFor(MY_LOCATION, "the map screen did not appear", LONG_WAIT_MS)
-            settle(START_SETTLE_MS)
-            ready()
-        },
-        measureBlock = path,
-    )
+    ) {
+        val iterationStats = ArrayList<JSONObject>()
+        rule.measureRepeated(
+            packageName = PACKAGE,
+            metrics = listOf(FrameTimingMetric()),
+            // The profile the release build ships, compiled as an app store does at install.
+            compilationMode = CompilationMode.Partial(BaselineProfileMode.UseIfAvailable),
+            iterations = ITERATIONS,
+            setupBlock = {
+                prepare(servers, location, mapView)
+                startUntilMapDrawn()
+                waitFor(MY_LOCATION, "the map screen did not appear", LONG_WAIT_MS)
+                settle(START_SETTLE_MS)
+                ready()
+                markBenchmarkStats(servers.expectedRasterLayers)
+            },
+            measureBlock = {
+                path()
+                // Read while the app process is still alive: Macrobenchmark stops it before returning.
+                iterationStats.add(dumpBenchmarkStats())
+            },
+        )
+        logMapStats(pathName, servers.expectedRasterLayers, iterationStats)
+    }
+
+    private fun MacrobenchmarkScope.markBenchmarkStats(expectedRasterLayers: Int?) {
+        val deadline = System.currentTimeMillis() + SATELLITE_LAYERS_WAIT_MS
+        var lastCount = -1
+        while (true) {
+            val mark = sendStatsBroadcast(ACTION_MARK)
+            lastCount = mark.optInt("rasterLayers", 0)
+            if (expectedRasterLayers == null || lastCount == expectedRasterLayers) return
+            check(System.currentTimeMillis() < deadline) {
+                "expected $expectedRasterLayers raster layers before measurement, saw $lastCount"
+            }
+            Thread.sleep(BACK_POLL_MS)
+        }
+    }
+
+    private fun MacrobenchmarkScope.dumpBenchmarkStats(): JSONObject = sendStatsBroadcast(ACTION_DUMP)
+
+    private fun MacrobenchmarkScope.sendStatsBroadcast(action: String): JSONObject {
+        val out = device.executeShellCommand("am broadcast -a $action -n $PACKAGE/.android.BenchmarkSetupReceiver")
+        val encoded =
+            BROADCAST_DATA.find(out)?.groupValues?.get(1)
+                ?: error("benchmark stats broadcast $action returned no data: $out")
+        val json = String(Base64.decode(encoded, Base64.DEFAULT))
+        return JSONObject(json)
+    }
+
+    private fun logMapStats(
+        pathName: String,
+        expectedRasterLayers: Int?,
+        iterations: List<JSONObject>,
+    ) {
+        check(iterations.size == ITERATIONS) {
+            "$pathName: expected $ITERATIONS MapLibre stat iterations, got ${iterations.size}"
+        }
+        val measured = iterations.drop(1)
+        val layersPerRun = measured.map { it.optInt("maxRasterLayers", it.optInt("rasterLayers", 0)) }
+        if (expectedRasterLayers != null) {
+            check(layersPerRun.all { it == expectedRasterLayers }) {
+                "$pathName: expected $expectedRasterLayers raster layers per run, got $layersPerRun"
+            }
+        }
+        val renderMs = ArrayList<Double>()
+        val encodeMs = ArrayList<Double>()
+        val drawCalls = ArrayList<Double>()
+        for (run in measured) {
+            appendDoubles(run.optJSONArray("renderMs"), renderMs)
+            appendDoubles(run.optJSONArray("encodeMs"), encodeMs)
+            appendDoubles(run.optJSONArray("drawCalls"), drawCalls)
+        }
+        val payload =
+            JSONObject()
+                .put("path", pathName)
+                .put("rasterLayers", layersPerRun.maxOrNull() ?: 0)
+                .put("rasterLayersPerRun", JSONArray(layersPerRun))
+                .put("frames", renderMs.size)
+                .put("renderP50", roundOne(percentile(renderMs, 50.0)))
+                .put("renderP90", roundOne(percentile(renderMs, 90.0)))
+                .put("renderP99", roundOne(percentile(renderMs, 99.0)))
+                .put("renderMax", roundOne(renderMs.maxOrNull() ?: 0.0))
+                .put("encodeP50", roundOne(percentile(encodeMs, 50.0)))
+                .put("encodeP90", roundOne(percentile(encodeMs, 90.0)))
+                .put("encodeP99", roundOne(percentile(encodeMs, 99.0)))
+                .put("drawCallsP50", roundOne(percentile(drawCalls, 50.0)))
+                .put("drawCallsMax", roundOne(drawCalls.maxOrNull() ?: 0.0))
+        Log.i(MAP_STATS_TAG, payload.toString())
+    }
+
+    private fun appendDoubles(
+        array: JSONArray?,
+        out: MutableList<Double>,
+    ) {
+        if (array == null) return
+        for (i in 0 until array.length()) out.add(array.getDouble(i))
+    }
+
+    private fun percentile(
+        values: List<Double>,
+        share: Double,
+    ): Double {
+        if (values.isEmpty()) return 0.0
+        val sorted = values.sorted()
+        val rank = (sorted.size - 1) * share / 100.0
+        val low = rank.toInt()
+        val high = minOf(low + 1, sorted.size - 1)
+        return sorted[low] + (sorted[high] - sorted[low]) * (rank - low)
+    }
+
+    private fun roundOne(value: Double): Double = round(value * 10.0) / 10.0
 
     /** The settings and the map view of the next start, written by the app's own receiver (URL-safe Base64). */
     private fun MacrobenchmarkScope.prepare(
         servers: Servers,
         location: Boolean,
+        mapView: String,
     ) {
         pressHome()
+        val satExtras =
+            if (servers.satelliteFixture) {
+                " --es satelliteOrigin http://127.0.0.1:$MAP_PORT/sat"
+            } else {
+                ""
+            }
         val sent =
             device.executeShellCommand(
                 "am broadcast --include-stopped-packages -n $PACKAGE/.android.BenchmarkSetupReceiver" +
-                    " --es settings ${base64(servers.settings)} --es mapView ${base64(MAP_VIEW)}",
+                    " --es settings ${base64(servers.settings)} --es mapView ${base64(mapView)}$satExtras",
             )
         check("result=1" in sent) { "the app did not take the benchmark's settings: $sent" }
         // The broadcast started the process; the path's start must read the new files.
@@ -366,9 +490,15 @@ class FrameTimingBenchmark {
     /** The server lists of a path: every list the paths use points at a fixture server on the runner. */
     private enum class Servers(
         pinakes: Int,
+        mapType: String = "default",
+        val satelliteFixture: Boolean = false,
+        val expectedRasterLayers: Int? = null,
     ) {
         /** Pinakes with the place fixtures: the Pubky places of Zürich and the Conditorei Schober's card. */
         PLACES(PLACE_PORT),
+
+        /** Default Satellite list (view-box filter active: 2 raster layers in Lucerne and Kansas). */
+        SATELLITE(PLACE_PORT, mapType = "satellite", satelliteFixture = true, expectedRasterLayers = 2),
 
         /** Pinakes with the search fixtures: the recorded answers for a typed word. */
         SEARCH(SEARCH_PORT),
@@ -378,7 +508,7 @@ class FrameTimingBenchmark {
         ;
 
         val settings: String =
-            """{"schemaVersion": 1, "servers": {""" +
+            """{"schemaVersion": 1, "mapType": "$mapType", "servers": {""" +
                 listOf(
                     "map_style_light" to "$MAP_PORT/light.json",
                     "map_style_dark" to "$MAP_PORT/dark.json",
@@ -400,6 +530,11 @@ class FrameTimingBenchmark {
         /** The first is left out as warm-up (`scripts/ci/frame_timing.py`). */
         const val ITERATIONS = 5
 
+        const val ACTION_MARK = "to.pubky.maps.BENCHMARK_MARK"
+        const val ACTION_DUMP = "to.pubky.maps.BENCHMARK_DUMP"
+        const val MAP_STATS_TAG = "PubkyMapsMapStats"
+        val BROADCAST_DATA = Regex("""data="([^"]*)"""")
+
         // The fixture servers of scripts/ci/frame-timing.sh, reached through `adb reverse`.
         const val MAP_PORT = 18493
         const val SEARCH_PORT = 18490
@@ -414,6 +549,8 @@ class FrameTimingBenchmark {
 
         /** Zürich's old town, close enough for the map's Pubky places (zoom 12 and closer). */
         const val MAP_VIEW = """{"version": 1, "view": {"lat": 47.3745, "lon": 8.5410, "zoom": 14.0}}"""
+        const val LUCERNE_VIEW = """{"version": 1, "view": {"lat": 47.0502, "lon": 8.3093, "zoom": 15.0}}"""
+        const val KANSAS_VIEW = """{"version": 1, "view": {"lat": 38.5000, "lon": -98.0000, "zoom": 15.0}}"""
 
         const val PLACE_LINK = "https://www.openstreetmap.org/node/270803095"
         const val PLACE_NAME = "Conditorei schober"
@@ -481,6 +618,7 @@ class FrameTimingBenchmark {
         const val FLICK_STEPS = 10
 
         const val LONG_WAIT_MS = 40_000L
+        const val SATELLITE_LAYERS_WAIT_MS = 10_000L
         const val START_SETTLE_MS = 2_000L
         const val SWIPE_SETTLE_MS = 1_200L
         const val PANEL_SETTLE_MS = 1_000L

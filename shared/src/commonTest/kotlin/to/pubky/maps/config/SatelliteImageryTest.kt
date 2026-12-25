@@ -2,6 +2,7 @@ package to.pubky.maps.config
 
 import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.map.mapPoint
+import to.pubky.maps.map.tileUrl
 import to.pubky.maps.place.GeoBox
 import kotlin.math.abs
 import kotlin.test.Test
@@ -1211,5 +1212,20 @@ class SatelliteImageryTest {
                 )
             }
         }
+    }
+
+    @Test
+    fun rewriteBuiltInSatelliteUrlMatchesAllDefaultServersAndIgnoresOthers() {
+        val origin = "http://127.0.0.1:18493/sat"
+        for (entry in defaultList) {
+            val concrete = tileUrl(entry.url, 15, 17142, 11507)
+            val rewritten = rewriteBuiltInSatelliteUrl(concrete, "$origin/")
+            assertNotNull(rewritten, "expected rewrite for ${entry.name}: $concrete")
+            assertTrue(rewritten.startsWith("$origin/"), rewritten)
+            assertFalse(rewritten.contains("https://"), rewritten)
+        }
+        assertNull(rewriteBuiltInSatelliteUrl("https://tiles.openfreemap.org/styles/liberty", origin))
+        assertNull(rewriteBuiltInSatelliteUrl("http://127.0.0.1:18493/tiles/1/15/17142/11507.pbf", origin))
+        assertNull(rewriteBuiltInSatelliteUrl("https://custom.example.org/sat/15/17142/11507.png", origin))
     }
 }
