@@ -9,7 +9,9 @@ use pubky_social_specs::{PUB_CTX, PubkySocialPost, PubkySocialPostKind, PubkySoc
 use tokio::task::JoinSet;
 use tokio::time::Instant;
 
-use crate::core::{ListOptions, ListPage, PubkyMapsCore, get_public_optional, list_public_dir};
+use crate::core::{
+    ListOptions, ListPage, PubkyMapsCore, get_public_optional, list_public_dir, skip_oversized,
+};
 use crate::error::CoreError;
 use crate::objects::{post_folder_id, post_uri_in, post_version_of};
 use crate::place::{may_be_map_place, normalize_place_uri};
@@ -114,14 +116,7 @@ impl PublicSocialFolder for LivePublicSocialFolder {
         max_bytes: usize,
     ) -> impl Future<Output = Result<Option<Vec<u8>>, CoreError>> + Send {
         let uri = format!("pubky://{}{path}", self.user);
-        async move {
-            match get_public_optional(self.pubky.clone(), uri, max_bytes).await {
-                Ok(bytes) => Ok(bytes),
-                // Oversized individual files are skipped rather than failing the user's whole scan.
-                Err(CoreError::Validation { .. }) => Ok(None),
-                Err(other) => Err(other),
-            }
-        }
+        async move { skip_oversized(get_public_optional(self.pubky.clone(), uri, max_bytes).await) }
     }
 }
 

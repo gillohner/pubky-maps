@@ -261,6 +261,9 @@ internal class AccountLoader(
                                     } catch (_: CoreFailure.NotFound) {
                                         // Listed but deleted since: nothing to keep.
                                         return@withPermit null
+                                    } catch (_: CoreFailure.Other) {
+                                        // Oversized or invalid file in the shared folder: skip it.
+                                        return@withPermit null
                                     }
                                 path to parseTag(path, bytes)
                             }
