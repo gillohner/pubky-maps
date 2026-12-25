@@ -272,4 +272,62 @@ class DeparturesSectionTest {
         compose.onNodeWithText("Timetable: Transitous sources").performScrollTo().performClick()
         assertEquals(listOf("https://transitous.org/sources/"), opened)
     }
+
+    @Test
+    fun nextDayDepartureShowsShortWeekdayInVisualTextAndTalkBack() {
+        // Friday 2026-12-25 12:50 EST in New York -> Saturday 08:18 EST departure shows "Sat 08:18".
+        val nyNowMillis =
+            kotlin.time.Instant
+                .parse("2026-12-25T17:50:00Z")
+                .toEpochMilliseconds()
+        val nyTomorrowSec =
+            kotlin.time.Instant
+                .parse("2026-12-26T13:18:00Z")
+                .epochSeconds
+        val nyStop = TransitStop("E 42nd St & Park Ave", GeoPoint(40.7518, -73.9776))
+        val nyBoard =
+            StopBoard(
+                stop = "E 42nd St & Park Ave",
+                departures = listOf(Departure("42nd St", "E 42nd St & 3rd Ave", nyTomorrowSec)),
+                timeZoneId = "America/New_York",
+                credit = ServerDefaults.transitous,
+            )
+        val nyPage =
+            PlacePageState(
+                place =
+                    PlaceRef(
+                        "https://www.openstreetmap.org/node/1",
+                        "E 42nd St & Park Ave",
+                        nyStop.point,
+                        null,
+                        PlaceSource.Map,
+                        category = "Bus stop",
+                    ),
+                loading = emptySet(),
+            )
+        val nyContext =
+            PlacePageContext(
+                now = LocalDateTime(LocalDate.parse("2026-12-25"), LocalTime(17, 50)),
+                nowMillis = nyNowMillis,
+                timeZone = TimeZone.UTC,
+                language = "en",
+                distance = null,
+            )
+        val actions =
+            PlacePageActions(
+                onClose = {},
+                onShare = null,
+                openIn = emptyList(),
+                onOpenIn = {},
+                onOpenLink = {},
+                onLoadMorePosts = {},
+                departures = DeparturesState(nyStop, nyBoard, loading = false),
+            )
+        compose.setContent {
+            PubkyMapsTheme { Column(Modifier.verticalScroll(rememberScrollState())) { PlaceSections(nyPage, nyContext, actions) } }
+        }
+        compose.waitForIdle()
+        compose.onNodeWithText("Sat 08:18", useUnmergedTree = true).assertExists()
+        compose.onNodeWithContentDescription("42nd St to E 42nd St & 3rd Ave at Sat 08:18").assertExists()
+    }
 }

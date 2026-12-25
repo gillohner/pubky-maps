@@ -21,9 +21,13 @@ with its next departures, as Google Maps lists them on a stop's page.
   departures has no section.
 - Candidate matching within 300 m prefers exact name matches (handling town prefixes such as
   `"Zürich, Central"`, semicolon bilingual names such as `"BTS สยาม;BTS Siam"`, non-Latin + Latin
-  pairs such as `"東京 Tōkyō"`, and standard station abbreviations), then boundary name matches,
-  then stops within 50 m; MOTIS platforms sharing a `parentId` merge into one candidate, and a stop
-  whose departures list is empty is skipped for the next candidate.
+  pairs such as `"東京 Tōkyō"`, standard station, street, avenue and compass abbreviations, German
+  `-straße`/`-str.` compounds, and Berlin feed prefixes/suffixes `(Berlin)`, `[Tram]`, `S+U`/`S`/`U`
+  and `Bhf`), then boundary name matches, then stops within 50 m; within each tier (including the
+  50 m fallback) it prefers stops whose modes fit the place, such as rail, subway or tram before
+  bus for `railway=*` stops. MOTIS platforms sharing a `parentId` merge into one candidate, and a
+  stop whose departures list is empty (including rows with `pickupType: NOT_ALLOWED` that only set
+  down) is skipped for the next candidate.
 - When the page calls the stop by another name, the timetable's name shows under the section's
   title ("From Zürich, Bahnhofplatz/HB").
 - A point of your own (typed coordinates, a dropped pin) asks nothing.
@@ -31,14 +35,16 @@ with its next departures, as Google Maps lists them on a stop's page.
 ## What the section shows
 
 - Up to six departures. Each has its line badge (capped in width so long line labels never crowd
-  the destination), where it goes, its timetable time with delay in red (`"12:03 +3"`), `"Live"` in
-  green when live real-time data is present (`realTime` on MOTIS or non-null `delay` on Opendata.ch),
-  its platform, and in how many minutes it leaves (`"Now"` in the clock minute it leaves; none an
-  hour or more ahead).
+  the destination; internal numeric feed route IDs of 5 or more digits show the mode name such as
+  `"Train"` instead), where it goes, its timetable time (prefixed with the short weekday such as
+  `"Sat 08:18"` when on another calendar day in the stop's time zone) with delay in red
+  (`"12:03 +3"`), `"Live"` in green when live real-time data is present (`realTime` on MOTIS or
+  non-null `delay` on Opendata.ch), its platform, and in how many minutes it leaves (`"Now"` in the
+  clock minute it leaves; none an hour or more ahead).
 - Times are shown in the stop's own time zone (`tz` returned by the server, falling back to the
   place's local zone or the phone's zone), regardless of the phone's time zone.
-- Each departure is one TalkBack stop that says line, destination, time, delay, `"live"` when live,
-  platform and minutes until departure.
+- Each departure is one TalkBack stop that says line, destination, time (with short weekday on
+  another calendar day), delay, `"live"` when live, platform and minutes until departure.
 - A stop with no departure left in its answer says "No departures soon".
 - Under the list: the source attribution for the server that answered (`"Timetable:
   opentransportdata.swiss"` or `"Timetable: Transitous sources"`, opening `https://transitous.org/sources/`).

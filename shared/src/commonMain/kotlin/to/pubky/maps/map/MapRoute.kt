@@ -161,6 +161,7 @@ import to.pubky.maps.place.WheelchairPlace
 import to.pubky.maps.place.foragingCellOf
 import to.pubky.maps.place.foragingFindCellOf
 import to.pubky.maps.place.isTransitStop
+import to.pubky.maps.place.stopKindOf
 import to.pubky.maps.place.summarizeForests
 import to.pubky.maps.place.summary
 import to.pubky.maps.place.summaryPartial
@@ -2148,8 +2149,9 @@ internal val PlacePageState.departureStop: TransitStop?
     get() {
         if (place.source == PlaceSource.Coordinates) return null
         val point = placePoint ?: return null
-        if (!isTransitStop(card?.category, card?.typePath.orEmpty(), place.category)) return null
-        return TransitStop(card?.name ?: place.name, point)
+        val cardTypes = card?.typePath.orEmpty().ifEmpty { listOfNotNull(card?.type) }
+        if (!isTransitStop(card?.category, cardTypes, place.category)) return null
+        return TransitStop(card?.name ?: place.name, point, stopKindOf(card?.category, cardTypes, place.category))
     }
 
 /**

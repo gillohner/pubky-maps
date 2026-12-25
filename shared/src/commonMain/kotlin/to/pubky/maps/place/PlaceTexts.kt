@@ -286,7 +286,7 @@ private val WEEKDAYS = listOf("Monday", "Tuesday", "Wednesday", "Thursday", "Fri
 
 private fun weekdayLong(date: LocalDate) = WEEKDAYS[date.dayOfWeek.ordinal]
 
-private fun weekdayShort(date: LocalDate) = weekdayLong(date).take(3)
+internal fun weekdayShort(date: LocalDate) = weekdayLong(date).take(3)
 
 private val MONTHS = listOf("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
 

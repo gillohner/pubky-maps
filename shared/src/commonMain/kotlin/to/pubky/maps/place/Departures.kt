@@ -23,6 +23,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
@@ -46,6 +47,7 @@ import to.pubky.maps.search.categoryOf
 import to.pubky.maps.search.distanceMeters
 import to.pubky.maps.search.normalizeForMatch
 import to.pubky.maps.search.placeKindOf
+import to.pubky.maps.search.schemaTypeLabel
 import to.pubky.maps.search.searchHttpEngine
 import to.pubky.maps.status.ServiceHealth
 import to.pubky.maps.status.ServicePart
@@ -55,10 +57,14 @@ import kotlin.time.Clock
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.Instant
 
-/** A public transport stop whose departures a place page shows: its name on the map and its point. */
+/** Broad mode of a transit stop on the map, used to prefer matching MOTIS `modes` when names do not match. */
+enum class StopKind { Rail, Bus, Ferry }
+
+/** A public transport stop whose departures a place page shows: its name on the map, its point and its broad mode. */
 data class TransitStop(
     val name: String?,
     val point: GeoPoint,
+    val kind: StopKind? = null,
 )
 
 /** One departure from a stop, as the timetable gives it. */
@@ -243,7 +249,7 @@ class HttpDepartures(
             }
         }
         val stops = withContext(Dispatchers.Default) { parseMotisStops(get(motisStopsUrl(server, stop.point)), stop.point) }
-        val candidates = motisCandidates(stops, stop.name)
+        val candidates = motisCandidates(stops, stop.name, stop.kind)
         for (candidate in candidates.take(MAX_MOTIS_PROBES)) {
             val answer =
                 try {
@@ -546,6 +552,7 @@ data class MotisStop(
     val parentId: String? = null,
     val timeZoneId: String? = null,
     val distance: Double = 0.0,
+    val modes: Set<String> = emptySet(),
 )
 
 /** Reads MOTIS 2 `/api/v1/map/stops`, computing distance in metres from [around]. */
@@ -562,6 +569,16 @@ fun parseMotisStops(
         val lon = (obj["lon"] as? JsonPrimitive)?.doubleOrNull ?: return@mapNotNull null
         if (lat !in -90.0..90.0 || lon !in -180.0..180.0) return@mapNotNull null
         val point = GeoPoint(lat, lon)
+        val modes =
+            (obj["modes"] as? JsonArray)
+                ?.mapNotNull {
+                    (it as? JsonPrimitive)
+                        ?.contentOrNull
+                        ?.trim()
+                        ?.uppercase()
+                        ?.takeIf { mode -> mode.isNotEmpty() }
+                }?.toSet()
+                .orEmpty()
         MotisStop(
             id = id,
             name = name,
@@ -569,6 +586,7 @@ fun parseMotisStops(
             parentId = obj.string("parentId")?.trim()?.takeIf { it.isNotEmpty() },
             timeZoneId = obj.string("tz")?.trim()?.takeIf { it.isNotEmpty() },
             distance = distanceMeters(around, point),
+            modes = modes,
         )
     }
 }
@@ -577,17 +595,20 @@ fun parseMotisStops(
  * Ranks MOTIS stops that match [name] within [NAMED_STOP_M] or lie within [NEAREST_STOP_M],
  * merging platforms sharing a non-null [MotisStop.parentId] into the best-matching platform while
  * keeping standalone stops (`parentId == null`) distinct. Exact matches come before boundary matches,
- * then nearest stops beside the place, ordered by distance within each tier.
+ * then nearest stops beside the place, preferring stops whose [MotisStop.modes] fit [kind] and then
+ * nearest distance within each tier.
  */
 fun motisCandidates(
     stops: List<MotisStop>,
     name: String?,
+    kind: StopKind? = null,
 ): List<MotisStop> {
     val wantedVariants = stopNameVariants(name)
 
     data class Scored(
         val stop: MotisStop,
         val tier: Int,
+        val modeRank: Int,
     )
     val scored =
         stops.mapNotNull { stop ->
@@ -604,7 +625,7 @@ fun motisCandidates(
 
                     else -> return@mapNotNull null
                 }
-            Scored(stop, tier)
+            Scored(stop, tier, modeRank(kind, stop.modes))
         }
     val mergedByParent = LinkedHashMap<String, Scored>()
     val ungrouped = ArrayList<Scored>()
@@ -614,17 +635,73 @@ fun motisCandidates(
             ungrouped += item
         } else {
             val prev = mergedByParent[parent]
-            if (prev == null || item.tier < prev.tier || (item.tier == prev.tier && item.stop.distance < prev.stop.distance)) {
+            if (prev == null ||
+                item.tier < prev.tier ||
+                (item.tier == prev.tier && item.modeRank < prev.modeRank) ||
+                (item.tier == prev.tier && item.modeRank == prev.modeRank && item.stop.distance < prev.stop.distance)
+            ) {
                 mergedByParent[parent] = item
             }
         }
     }
     return (mergedByParent.values + ungrouped)
-        .sortedWith(compareBy<Scored> { it.tier }.thenBy { it.stop.distance })
+        .sortedWith(compareBy<Scored> { it.tier }.thenBy { it.modeRank }.thenBy { it.stop.distance })
         .map { it.stop }
 }
 
-private val GENERIC_STOP_NAMES = setOf("station", "stop", "bus", "tram", "bf", "st")
+private val RAIL_SUBWAY_TRAM_MODES =
+    setOf(
+        "SUBWAY",
+        "METRO",
+        "TRAM",
+        "LIGHT_RAIL",
+        "MONORAIL",
+        "RAIL",
+        "REGIONAL_RAIL",
+        "REGIONAL_FAST_RAIL",
+        "SUBURBAN",
+        "HIGHSPEED_RAIL",
+        "LONG_DISTANCE",
+        "NIGHT_RAIL",
+        "FUNICULAR",
+    )
+private val BUS_MODES = setOf("BUS", "COACH", "TROLLEYBUS")
+private val FERRY_MODES = setOf("FERRY")
+
+private fun modeRank(
+    kind: StopKind?,
+    modes: Set<String>,
+): Int {
+    if (kind == null) return 0
+    if (modes.isEmpty()) return 1
+    val fits =
+        when (kind) {
+            StopKind.Rail -> modes.any { it in RAIL_SUBWAY_TRAM_MODES }
+            StopKind.Bus -> modes.any { it in BUS_MODES }
+            StopKind.Ferry -> modes.any { it in FERRY_MODES }
+        }
+    return if (fits) 0 else 2
+}
+
+private val GENERIC_STOP_NAMES =
+    setOf(
+        "station",
+        "stop",
+        "bus",
+        "tram",
+        "bf",
+        "st",
+        "av",
+        "sq",
+        "rd",
+        "blvd",
+        "pl",
+        "e",
+        "w",
+        "n",
+        "s",
+        "u",
+    )
 
 private fun boundaryNameMatch(
     own: String,
@@ -637,12 +714,50 @@ private fun boundaryNameMatch(
     return false
 }
 
+private val BERLIN_TRAILING = Regex("(?:\\s*(?:\\(berlin\\)|\\[tram\\]))+$", RegexOption.IGNORE_CASE)
+private val BERLIN_LEADING_SU = Regex("^s\\+u\\s+", RegexOption.IGNORE_CASE)
+private val BERLIN_LEADING_U = Regex("^u\\s+", RegexOption.IGNORE_CASE)
+private val BERLIN_LEADING_S = Regex("^s\\s+", RegexOption.IGNORE_CASE)
+private val BHF_TOKEN = Regex("\\bbhf\\b", RegexOption.IGNORE_CASE)
+private val ENGLISH_STREET_TAILS =
+    setOf("st", "street", "av", "ave", "avenue", "rd", "road", "blvd", "boulevard", "pl", "place", "sq", "square")
+
+private fun stripBerlinAdditions(segment: String): String {
+    val withoutTrailing = segment.replace(BERLIN_TRAILING, "").trim()
+    val isBerlinTagged = withoutTrailing.length != segment.trim().length || BHF_TOKEN.containsMatchIn(withoutTrailing)
+    return when {
+        BERLIN_LEADING_SU.containsMatchIn(withoutTrailing) -> {
+            withoutTrailing.replace(BERLIN_LEADING_SU, "").trim()
+        }
+
+        BERLIN_LEADING_U.containsMatchIn(withoutTrailing) -> {
+            val rest = withoutTrailing.replace(BERLIN_LEADING_U, "").trim()
+            val words = normalizeForMatch(rest).split(' ').filter { it.isNotEmpty() }
+            if (!isBerlinTagged && words.firstOrNull() in ENGLISH_STREET_TAILS) withoutTrailing else rest
+        }
+
+        BERLIN_LEADING_S.containsMatchIn(withoutTrailing) -> {
+            val rest = withoutTrailing.replace(BERLIN_LEADING_S, "").trim()
+            val words = normalizeForMatch(rest).split(' ').filter { it.isNotEmpty() }
+            val looksLikeSouthAddress =
+                !isBerlinTagged &&
+                    words.isNotEmpty() &&
+                    (words.first().first().isDigit() || words.any { it in ENGLISH_STREET_TAILS })
+            if (looksLikeSouthAddress) withoutTrailing else rest
+        }
+
+        else -> {
+            withoutTrailing
+        }
+    }
+}
+
 /** Normalized variants for a transit stop name (splitting `;`, handling non-Latin + Latin pairs and station abbreviations). */
 internal fun stopNameVariants(name: String?): Set<String> {
     val raw = name?.trim()?.takeIf { it.isNotEmpty() } ?: return emptySet()
     val variants = LinkedHashSet<String>()
     for (part in raw.split(';')) {
-        val segment = part.trim()
+        val segment = stripBerlinAdditions(part.trim())
         if (segment.isEmpty()) continue
         addNormalizedVariant(variants, segment)
         addBilingualSplits(variants, segment)
@@ -678,35 +793,83 @@ private fun addNormalizedVariant(
 ) {
     val base = normalizeForMatch(raw)
     if (base.isEmpty()) return
-    out += foldStopTokens(base)
+    val folded = foldStopTokens(base)
+    if (folded.isNotEmpty()) out += folded
 }
 
 private fun foldStopTokens(normalized: String): String {
-    val tokens =
-        normalized.split(' ').map { token ->
-            when {
-                token == "hauptbahnhof" -> {
-                    "hbf"
-                }
+    val tokens = ArrayList<String>()
+    for (token in normalized.split(' ')) {
+        if (token.isEmpty() || token == "bhf") continue
+        when {
+            token == "hauptbahnhof" -> {
+                tokens += "hbf"
+            }
 
-                token == "bahnhof" -> {
-                    "bf"
-                }
+            token == "bahnhof" -> {
+                tokens += "bf"
+            }
 
-                token == "street" || token == "strasse" || token == "str" -> {
-                    "st"
-                }
+            token == "street" || token == "strasse" || token == "str" || token == "saint" || token == "st" -> {
+                tokens += "st"
+            }
 
-                token.endsWith("th") || token.endsWith("nd") || token.endsWith("rd") || token.endsWith("st") -> {
-                    val stem = token.dropLast(2)
-                    if (stem.isNotEmpty() && stem.all { it.isDigit() }) stem else token
-                }
+            token == "avenue" || token == "ave" || token == "av" -> {
+                tokens += "av"
+            }
 
-                else -> {
-                    token
-                }
+            token == "square" || token == "sq" -> {
+                tokens += "sq"
+            }
+
+            token == "road" || token == "rd" -> {
+                tokens += "rd"
+            }
+
+            token == "boulevard" || token == "blvd" -> {
+                tokens += "blvd"
+            }
+
+            token == "place" || token == "pl" -> {
+                tokens += "pl"
+            }
+
+            token == "east" -> {
+                tokens += "e"
+            }
+
+            token == "west" -> {
+                tokens += "w"
+            }
+
+            token == "north" -> {
+                tokens += "n"
+            }
+
+            token == "south" -> {
+                tokens += "s"
+            }
+
+            token.endsWith("strasse") && token.length > "strasse".length -> {
+                tokens += token.removeSuffix("strasse")
+                tokens += "st"
+            }
+
+            token.endsWith("str") && token.length > "str".length -> {
+                tokens += token.removeSuffix("str")
+                tokens += "st"
+            }
+
+            token.endsWith("th") || token.endsWith("nd") || token.endsWith("rd") || token.endsWith("st") -> {
+                val stem = token.dropLast(2)
+                tokens += if (stem.isNotEmpty() && stem.all { it.isDigit() }) stem else token
+            }
+
+            else -> {
+                tokens += token
             }
         }
+    }
     return tokens.joinToString(" ")
 }
 
@@ -729,6 +892,7 @@ fun parseMotisStoptimes(json: String): MotisStoptimesAnswer {
             val item = element as? JsonObject ?: return@mapNotNull null
             if (item.bool("cancelled") == true || item.bool("tripCancelled") == true) return@mapNotNull null
             val place = item["place"] as? JsonObject ?: return@mapNotNull null
+            if (place.string("pickupType")?.trim() == "NOT_ALLOWED") return@mapNotNull null
             if (firstItemTz == null) firstItemTz = place.string("tz")?.trim()?.takeIf { it.isNotEmpty() }
             val scheduled = parseMotisTimestamp(place.string("scheduledDeparture"))
             val expected = parseMotisTimestamp(place.string("departure"))
@@ -738,10 +902,16 @@ fun parseMotisStoptimes(json: String): MotisStoptimesAnswer {
                     ?: (item["tripTo"] as? JsonObject)?.string("name")?.trim()?.takeIf { it.isNotEmpty() }
                     ?: return@mapNotNull null
             val to = formatHeadsign(rawTo).takeIf { it.isNotEmpty() } ?: return@mapNotNull null
-            val line =
+            val rawLine =
                 listOf(item.string("displayName"), item.string("routeShortName"), item.string("tripShortName"))
                     .firstNotNullOfOrNull { it?.trim()?.takeIf { name -> name.isNotEmpty() } }
                     ?: return@mapNotNull null
+            val line =
+                if (isInternalRouteNumber(rawLine, item.string("routeId"))) {
+                    motisModeLabel(item.string("mode")) ?: rawLine
+                } else {
+                    rawLine
+                }
             val live = item.bool("realTime") == true
             val delay =
                 if (live && scheduled != null && expected != null) {
@@ -789,6 +959,29 @@ private fun formatHeadsign(raw: String): String =
         raw
     }
 
+private fun isInternalRouteNumber(
+    line: String,
+    routeId: String?,
+): Boolean {
+    if (line.length < 5 || !line.all { it in '0'..'9' }) return false
+    val id = routeId?.trim()?.takeIf { it.isNotEmpty() } ?: return false
+    return id == line || (id.endsWith(line) && !id[id.length - line.length - 1].isDigit())
+}
+
+private fun motisModeLabel(mode: String?): String? =
+    when (mode?.trim()?.uppercase()) {
+        "RAIL", "REGIONAL_RAIL", "REGIONAL_FAST_RAIL", "SUBURBAN", "HIGHSPEED_RAIL", "LONG_DISTANCE", "NIGHT_RAIL" -> "Train"
+        "SUBWAY" -> "Subway"
+        "METRO" -> "Metro"
+        "TRAM", "LIGHT_RAIL" -> "Tram"
+        "BUS", "COACH", "TROLLEYBUS" -> "Bus"
+        "FERRY" -> "Ferry"
+        "MONORAIL" -> "Monorail"
+        "FUNICULAR" -> "Funicular"
+        "CABLE_CAR", "GONDOLA", "AERIAL_LIFT", "AREAL_LIFT" -> "Cable car"
+        else -> null
+    }
+
 /**
  * Whether a place is a public transport stop whose departures are worth asking for: by its Pinakes card's
  * OpenStreetMap category (`railway/tram_stop`) or schema.org type, else by the kind of place the map or
@@ -811,12 +1004,43 @@ fun isTransitStop(
 
 private val TRANSIT_TYPES = setOf("BusStop", "BusStation", "TrainStation", "SubwayStation")
 
+/** Broad mode of a transit stop on the map ([StopKind]), or null when unknown/generic. */
+fun stopKindOf(
+    cardCategory: String?,
+    cardTypes: List<String>,
+    category: String?,
+): StopKind? {
+    if (cardCategory != null) {
+        val key = cardCategory.substringBefore('/')
+        val value = cardCategory.substringAfter('/', "").ifEmpty { null }
+        when {
+            key == "railway" -> return StopKind.Rail
+            key == "highway" && value == "bus_stop" -> return StopKind.Bus
+            key == "amenity" && value == "bus_station" -> return StopKind.Bus
+            key == "amenity" && value == "ferry_terminal" -> return StopKind.Ferry
+        }
+    }
+    if (cardTypes.any { it == "TrainStation" || it == "SubwayStation" }) return StopKind.Rail
+    if (cardTypes.any { it == "BusStop" || it == "BusStation" }) return StopKind.Bus
+    return when (category) {
+        in RAIL_CATEGORIES -> StopKind.Rail
+        in BUS_CATEGORIES -> StopKind.Bus
+        "Ferry terminal" -> StopKind.Ferry
+        else -> null
+    }
+}
+
+private val RAIL_CATEGORIES =
+    setOf("Station", "Halt", "Stop", "Tram stop", "Subway entrance", "Subway", "Light rail", "Monorail", "Train station", "Subway station")
+private val BUS_CATEGORIES = setOf("Bus stop", "Bus station")
+
 /** What the map and search call a stop's kind, from the same tags [placeKindOf] counts as transit. */
 private val TRANSIT_CATEGORIES: Set<String> =
     (
         TRANSIT_TAGS.filterKeys { it != "aeroway" }.flatMap { (key, values) -> values.map { key to it } } +
             listOf("station", "stop_position", "platform", "stop_area").map { "public_transport" to it }
-    ).mapNotNull { (key, value) -> categoryOf(key, value, photonType = null) }.toSet()
+    ).mapNotNull { (key, value) -> categoryOf(key, value, photonType = null) }.toSet() +
+        TRANSIT_TYPES.mapNotNull(::schemaTypeLabel)
 
 /**
  * Whether the Transport API may cover [point]: the box around Switzerland and Liechtenstein, which

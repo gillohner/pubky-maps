@@ -15,11 +15,13 @@ import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import kotlinx.datetime.TimeZone
 import okio.FileSystem
 import okio.Path.Companion.toPath
 import to.pubky.maps.config.ServerDefaults
 import to.pubky.maps.config.Service
 import to.pubky.maps.links.GeoPoint
+import to.pubky.maps.search.normalizeForMatch
 import to.pubky.maps.search.searchUserAgent
 import to.pubky.maps.status.ServiceHealth
 import to.pubky.maps.status.ServicePart
@@ -1158,4 +1160,264 @@ class DeparturesTest {
             assertEquals("Asia/Tokyo", result.board?.timeZoneId)
             assertEquals(ServerDefaults.transitous, result.board?.credit)
         }
+
+    @Test
+    fun motisDropsNotAllowedPickupRowsAndSkipsCandidatesLeftEmpty() =
+        runTest {
+            // Recorded Alexanderplatz stoptimes rows (de-VBB_de:11000:900100003::3): NOT_ALLOWED drops off only.
+            val alexStoptimes =
+                """{
+                  "place":{"name":"S+U Alexanderplatz Bhf (Berlin)","tz":"Europe/Berlin"},
+                  "stopTimes":[
+                    {"mode":"REGIONAL_RAIL","routeId":"de-DELFI_de:VBB:12072477|R-Bahn|RE7:_106","displayName":"RE7 (3730)","routeShortName":"RE7 (3730)","headsign":"Senftenberg, Busbahnhof","realTime":true,"cancelled":false,"place":{"tz":"Europe/Berlin","scheduledDeparture":"2026-12-25T18:02:00Z","departure":"2026-12-25T18:02:00Z","pickupType":"NOT_ALLOWED"}},
+                    {"mode":"METRO","routeId":"de-VBB_10162_109","displayName":"S7","routeShortName":"S7","headsign":"S Ahrensfelde Bhf (Berlin)","realTime":true,"cancelled":false,"place":{"tz":"Europe/Berlin","scheduledDeparture":"2026-12-25T18:05:00Z","departure":"2026-12-25T18:05:00Z","pickupType":"NORMAL"}},
+                    {"mode":"SUBWAY","routeId":"de-VBB_17514_400","displayName":"U2","routeShortName":"U2","headsign":"U Theodor-Heuss-Platz (Berlin)","realTime":false,"cancelled":false,"place":{"tz":"Europe/Berlin","scheduledDeparture":"2026-12-25T18:07:00Z","departure":"2026-12-25T18:07:00Z"}}
+                  ]
+                }"""
+            val parsed = parseMotisStoptimes(alexStoptimes)
+            assertEquals(listOf("S7", "U2"), parsed.departures.map { it.line })
+
+            // When all rows at the first candidate have pickupType == "NOT_ALLOWED", it counts as empty and the next candidate is tried.
+            val setDownOnly =
+                """{
+                  "place":{"name":"S+U Alexanderplatz Bhf (Berlin)","tz":"Europe/Berlin"},
+                  "stopTimes":[
+                    {"mode":"REGIONAL_RAIL","displayName":"RE7 (3730)","headsign":"Senftenberg, Busbahnhof","realTime":true,"cancelled":false,"place":{"tz":"Europe/Berlin","scheduledDeparture":"2026-12-25T18:02:00Z","departure":"2026-12-25T18:02:00Z","pickupType":"NOT_ALLOWED"}}
+                  ]
+                }"""
+            val stopsJson =
+                """[
+                  {"stopId":"alex-drop-only","name":"S+U Alexanderplatz Bhf (Berlin)","lat":52.52149,"lon":13.41358,"tz":"Europe/Berlin","modes":["REGIONAL_RAIL"]},
+                  {"stopId":"alex-boarding","name":"U Alexanderplatz (Berlin) [Tram]","lat":52.52160,"lon":13.41370,"tz":"Europe/Berlin","modes":["TRAM"]}
+                ]"""
+            val askedIds = ArrayList<String>()
+            val engine =
+                MockEngine { request ->
+                    if (request.url.encodedPath.endsWith("map/stops")) {
+                        respond(stopsJson, HttpStatusCode.OK, json)
+                    } else {
+                        val stopId = request.url.parameters["stopId"].orEmpty()
+                        askedIds += stopId
+                        if (stopId == "alex-drop-only") {
+                            respond(setDownOnly, HttpStatusCode.OK, json)
+                        } else {
+                            respond(fixture("motis-stoptimes-berlin.json"), HttpStatusCode.OK, json)
+                        }
+                    }
+                }
+            val api = HttpDepartures(HttpClient(engine)) { listOf(ServerDefaults.lists[Service.Departures].last()) }
+            val result =
+                assertIs<DeparturesAnswer.Found>(
+                    api.from(TransitStop("Alexanderplatz", GeoPoint(52.52149, 13.41358), StopKind.Rail)),
+                )
+            assertEquals(listOf("alex-drop-only", "alex-boarding"), askedIds)
+            assertEquals(12, result.board?.departures?.size)
+        }
+
+    @Test
+    fun motisFoldsStreetAvenueCompassGermanCompoundsAndBerlinAffixesWithoutChangingNormalizeForMatch() {
+        // normalizeForMatch is shared with region search files and must stay unchanged.
+        assertEquals("5th avenue 59th street", normalizeForMatch("5th Avenue–59th Street"))
+        assertEquals("berlin friedrichstrasse", normalizeForMatch("Berlin Friedrichstraße"))
+        assertEquals("s u alexanderplatz bhf berlin", normalizeForMatch("S+U Alexanderplatz Bhf (Berlin)"))
+        assertEquals("east 14th st saint marks pl", normalizeForMatch("East 14th St & Saint Marks Pl"))
+
+        // 1. NYC "3rd Avenue" (L train) matches "3 Av" before closer bus stop "E 14 ST/3 AV".
+        val thirdAvePoint = GeoPoint(40.732849, -73.986122)
+        val thirdAveStops =
+            parseMotisStops(
+                """[
+                  {"stopId":"bus-e14-3av","name":"E 14 ST/3 AV","lat":40.73285,"lon":-73.98612,"modes":["BUS"]},
+                  {"stopId":"sub-3av","name":"3 Av","parentId":"L05","lat":40.73299,"lon":-73.98625,"modes":["SUBWAY"]}
+                ]""",
+                thirdAvePoint,
+            )
+        assertEquals("sub-3av", motisCandidates(thirdAveStops, "3rd Avenue", StopKind.Rail).first().id)
+
+        // 2. NYC "5th Avenue–59th Street" matches "5 Av/59 St" instead of bus stop "5 AV/E 60 ST".
+        val fifthAvePoint = GeoPoint(40.764811, -73.973347)
+        val fifthAveStops =
+            parseMotisStops(
+                """[
+                  {"stopId":"bus-5av-60","name":"5 AV/E 60 ST","lat":40.76481,"lon":-73.97335,"modes":["BUS"]},
+                  {"stopId":"sub-5av-59","name":"5 Av/59 St","parentId":"R13","lat":40.76495,"lon":-73.97345,"modes":["SUBWAY"]}
+                ]""",
+                fifthAvePoint,
+            )
+        assertEquals("sub-5av-59", motisCandidates(fifthAveStops, "5th Avenue–59th Street", StopKind.Rail).first().id)
+
+        // 3. NYC "6th Avenue" matches "6 Av" instead of closer subway stop "14th Street" or bus stop "6 AV/ W 14 ST".
+        val sixthAvePoint = GeoPoint(40.737335, -73.996786)
+        val sixthAveStops =
+            parseMotisStops(
+                """[
+                  {"stopId":"sub-14th","name":"14th Street","lat":40.73734,"lon":-73.99679,"modes":["SUBWAY"]},
+                  {"stopId":"bus-6av-14","name":"6 AV/ W 14 ST","lat":40.73740,"lon":-73.99680,"modes":["BUS"]},
+                  {"stopId":"sub-6av","name":"6 Av","parentId":"L02","lat":40.73760,"lon":-73.99695,"modes":["SUBWAY"]}
+                ]""",
+                sixthAvePoint,
+            )
+        assertEquals("sub-6av", motisCandidates(sixthAveStops, "6th Avenue", StopKind.Rail).first().id)
+
+        // 4. NYC "Lexington Avenue–53rd Street" matches "Lexington Av/53 St".
+        val lexPoint = GeoPoint(40.757552, -73.969055)
+        val lexStops =
+            parseMotisStops(
+                """[
+                  {"stopId":"bus-3av-55","name":"3 AV/E 55 ST","lat":40.75755,"lon":-73.96906,"modes":["BUS"]},
+                  {"stopId":"sub-lex-53","name":"Lexington Av/53 St","parentId":"F11","lat":40.75820,"lon":-73.96950,"modes":["SUBWAY"]}
+                ]""",
+                lexPoint,
+            )
+        assertEquals("sub-lex-53", motisCandidates(lexStops, "Lexington Avenue–53rd Street", StopKind.Rail).first().id)
+
+        // Other folded classes and compass directions match exactly across abbreviations.
+        assertEquals(stopNameVariants("Times Square"), stopNameVariants("Times Sq"))
+        assertEquals(stopNameVariants("Abbey Road"), stopNameVariants("Abbey Rd"))
+        assertEquals(stopNameVariants("Queens Boulevard"), stopNameVariants("Queens Blvd"))
+        assertEquals(stopNameVariants("Saint Marks Place"), stopNameVariants("St. Marks Pl"))
+        assertEquals(stopNameVariants("East 14th Street"), stopNameVariants("E 14 St"))
+        assertEquals(stopNameVariants("West 4th Street"), stopNameVariants("W 4 St"))
+        assertEquals(stopNameVariants("North 7th Street"), stopNameVariants("N 7 St"))
+        assertEquals(stopNameVariants("South 4th Street"), stopNameVariants("S 4 St"))
+        assertEquals(stopNameVariants("South Main Street"), stopNameVariants("S Main St"))
+        assertEquals(stopNameVariants("South Main Street NW"), stopNameVariants("S Main St NW"))
+        assertEquals(stopNameVariants("U Street NW"), stopNameVariants("U St NW"))
+        assertEquals(stopNameVariants("U Street"), stopNameVariants("U St"))
+        assertEquals(stopNameVariants("Bellevue"), stopNameVariants("S Bellevue"))
+
+        // Berlin Friedrichstraße: compound -straße/-str. (including inside A/B names) and Berlin feed affixes.
+        val friedrichPoint = GeoPoint(52.5202, 13.3869)
+        val friedrichStops =
+            parseMotisStops(
+                """[
+                  {"stopId":"bus-doro","name":"Berlin, Dorotheenstr./Friedrichstr.","lat":52.5202,"lon":13.3869,"modes":["BUS"]},
+                  {"stopId":"rail-fried","name":"S+U Friedrichstr. Bhf (Berlin)","parentId":"fried","lat":52.5209,"lon":13.3872,"modes":["REGIONAL_RAIL"]}
+                ]""",
+                friedrichPoint,
+            )
+        val friedCandidates = motisCandidates(friedrichStops, "Berlin Friedrichstraße", StopKind.Rail)
+        assertEquals(listOf("rail-fried", "bus-doro"), friedCandidates.map { it.id })
+        assertTrue("berlin dorotheen st friedrich st" in stopNameVariants("Berlin, Dorotheenstr./Friedrichstr."))
+        assertTrue("friedrich st" in stopNameVariants("S+U Friedrichstr. Bhf (Berlin)"))
+
+        // Alexanderplatz: Berlin S+U/U/(Berlin)/[Tram]/Bhf stops match tier 0 ahead of FlixBus "Berlin Alexanderplatz".
+        val alexPoint = GeoPoint(52.5215, 13.4135)
+        val alexStops =
+            parseMotisStops(
+                """[
+                  {"stopId":"coach-alex","name":"Berlin Alexanderplatz","lat":52.5215,"lon":13.4135,"modes":["COACH"]},
+                  {"stopId":"tram-alex","name":"U Alexanderplatz (Berlin) [Tram]","lat":52.5217,"lon":13.4136,"modes":["TRAM"]},
+                  {"stopId":"rail-alex","name":"S+U Alexanderplatz Bhf (Berlin)","parentId":"alex","lat":52.5218,"lon":13.4138,"modes":["REGIONAL_RAIL"]}
+                ]""",
+                alexPoint,
+            )
+        val alexCandidates = motisCandidates(alexStops, "Alexanderplatz", StopKind.Rail)
+        assertEquals(listOf("tram-alex", "rail-alex", "coach-alex"), alexCandidates.map { it.id })
+
+        // Generic-name guard holds after folding: names folding to a single generic word never match by boundary.
+        val guardCentre = GeoPoint(52.52, 13.41)
+        val guardStops =
+            parseMotisStops(
+                """[
+                  {"stopId":"gen-station","name":"U Station (Berlin)","lat":52.5210,"lon":13.41,"modes":["SUBWAY"]},
+                  {"stopId":"gen-av","name":"Avenue","lat":52.5210,"lon":13.41,"modes":["BUS"]},
+                  {"stopId":"gen-sq","name":"Square","lat":52.5210,"lon":13.41,"modes":["BUS"]},
+                  {"stopId":"gen-rd","name":"Road","lat":52.5210,"lon":13.41,"modes":["BUS"]},
+                  {"stopId":"gen-blvd","name":"Boulevard","lat":52.5210,"lon":13.41,"modes":["BUS"]},
+                  {"stopId":"gen-pl","name":"Place","lat":52.5210,"lon":13.41,"modes":["BUS"]},
+                  {"stopId":"gen-st","name":"Saint","lat":52.5210,"lon":13.41,"modes":["BUS"]},
+                  {"stopId":"gen-east","name":"East","lat":52.5210,"lon":13.41,"modes":["BUS"]},
+                  {"stopId":"gen-bhf","name":"S+U Bhf (Berlin)","lat":52.5210,"lon":13.41,"modes":["BUS"]},
+                  {"stopId":"real-station","name":"Central Station","lat":52.5212,"lon":13.41,"modes":["REGIONAL_RAIL"]}
+                ]""",
+                guardCentre,
+            )
+        assertEquals(listOf("real-station"), motisCandidates(guardStops, "Central Station", StopKind.Rail).map { it.id })
+        assertTrue(motisCandidates(guardStops, "East 14th St", StopKind.Rail).isEmpty())
+        assertTrue(motisCandidates(guardStops, "Saint Paul", StopKind.Rail).isEmpty())
+        assertTrue(motisCandidates(guardStops, "Times Square", StopKind.Rail).isEmpty())
+        assertTrue(motisCandidates(guardStops, "3rd Avenue", StopKind.Rail).isEmpty())
+        assertTrue(motisCandidates(guardStops, "Abbey Road", StopKind.Rail).isEmpty())
+        assertTrue(motisCandidates(guardStops, "Queens Boulevard", StopKind.Rail).isEmpty())
+        assertTrue(motisCandidates(guardStops, "Saint Marks Place", StopKind.Rail).isEmpty())
+    }
+
+    @Test
+    fun motisFallbackWithin50mPrefersModesFittingThePlaceKind() {
+        val centre = GeoPoint(40.7373, -73.9968)
+        val stops =
+            parseMotisStops(
+                """[
+                  {"stopId":"bus-10m","name":"W 14 St & 6 Ave","lat":40.73735,"lon":-73.9968,"modes":["BUS"]},
+                  {"stopId":"sub-35m","name":"14th Street","lat":40.73760,"lon":-73.9968,"modes":["SUBWAY"]},
+                  {"stopId":"tram-40m","name":"14th St Light Rail","lat":40.73765,"lon":-73.9968,"modes":["TRAM"]}
+                ]""",
+                centre,
+            )
+        // Railway/subway place whose name doesn't match any candidate prefers subway/tram before closer bus stop.
+        assertEquals(
+            listOf("sub-35m", "tram-40m", "bus-10m"),
+            motisCandidates(stops, "Fulton Mall Entrance", StopKind.Rail).map { it.id },
+        )
+        // Bus stop whose name doesn't match prefers BUS first.
+        assertEquals(
+            listOf("bus-10m", "sub-35m", "tram-40m"),
+            motisCandidates(stops, "Fulton Mall Bus Stop", StopKind.Bus).map { it.id },
+        )
+        // Shared parentId prefers the platform with matching modes.
+        val grouped =
+            parseMotisStops(
+                """[
+                  {"stopId":"p-bus","name":"Hub","parentId":"hub","lat":40.73732,"lon":-73.9968,"modes":["BUS"]},
+                  {"stopId":"p-rail","name":"Hub","parentId":"hub","lat":40.73750,"lon":-73.9968,"modes":["REGIONAL_FAST_RAIL"]}
+                ]""",
+                centre,
+            )
+        assertEquals("p-rail", motisCandidates(grouped, "Other", StopKind.Rail).single().id)
+    }
+
+    @Test
+    fun clockTimeAndTalkBackIncludeShortWeekdayOnAnotherCalendarDay() {
+        // NYC: "E 42nd St & Park Ave" on Fri 2026-12-25 12:50 EST (17:50 UTC) -> Sat 08:18 EST (2026-12-26 13:18 UTC).
+        val nyZone = TimeZone.of("America/New_York")
+        val nyNow = Instant.parse("2026-12-25T17:50:00Z").epochSeconds
+        val nyTomorrow = Instant.parse("2026-12-26T13:18:00Z").epochSeconds
+        val nySameDay = Instant.parse("2026-12-25T18:05:00Z").epochSeconds
+        assertEquals("Sat 08:18", clockTime(nyTomorrow, nyZone, nyNow))
+        assertEquals("13:05", clockTime(nySameDay, nyZone, nyNow))
+        val nyDep = Departure("42nd St", "E 42nd St & 3rd Ave", nyTomorrow)
+        assertEquals(
+            "42nd St to E 42nd St & 3rd Ave at Sat 08:18",
+            departureDescription(nyDep, nyNow, nyZone),
+        )
+
+        // Zürich at night: Fri 2026-12-25 23:50 CET (22:50 UTC) -> Sat 00:05 CET (23:05 UTC).
+        val zurichNow = Instant.parse("2026-12-25T22:50:00Z").epochSeconds
+        val zurichAfterMidnight = Instant.parse("2026-12-25T23:05:00Z").epochSeconds
+        val zurichBeforeMidnight = Instant.parse("2026-12-25T22:55:00Z").epochSeconds
+        assertEquals("Sat 00:05", clockTime(zurichAfterMidnight, TIMETABLE_ZONE, zurichNow))
+        assertEquals("23:55", clockTime(zurichBeforeMidnight, TIMETABLE_ZONE, zurichNow))
+        val s2 = Departure("S2", "Ziegelbrücke", zurichAfterMidnight, platform = "32")
+        assertEquals(
+            "S2 to Ziegelbrücke at Sat 00:05, platform 32, in 15 min",
+            departureDescription(s2, zurichNow, TIMETABLE_ZONE),
+        )
+    }
+
+    @Test
+    fun motisReplacesInternalNumericRouteIdWithModeWord() {
+        val stoptimes =
+            """{
+              "place":{"name":"三越前","tz":"Asia/Tokyo"},
+              "stopTimes":[
+                {"mode":"REGIONAL_FAST_RAIL","routeId":"jp-japan-rail_458530","displayName":"458530","routeShortName":"458530","tripShortName":"","headsign":"中央林間","realTime":false,"cancelled":false,"place":{"scheduledDeparture":"2026-12-25T15:00:00Z","departure":"2026-12-25T15:00:00Z"}},
+                {"mode":"SUBWAY","routeId":"jp-tokyo-metro:12345","displayName":"12345","routeShortName":"12345","headsign":"渋谷","realTime":false,"cancelled":false,"place":{"scheduledDeparture":"2026-12-25T15:05:00Z","departure":"2026-12-25T15:05:00Z"}},
+                {"mode":"REGIONAL_RAIL","routeId":"us-ny-MetroNorth_9627","displayName":"9627","routeShortName":"9627","headsign":"Southeast","realTime":false,"cancelled":false,"place":{"scheduledDeparture":"2026-12-25T15:10:00Z","departure":"2026-12-25T15:10:00Z"}},
+                {"mode":"REGIONAL_RAIL","routeId":"jp-japan-rail_912345","displayName":"12345","routeShortName":"12345","headsign":"長津田","realTime":false,"cancelled":false,"place":{"scheduledDeparture":"2026-12-25T15:15:00Z","departure":"2026-12-25T15:15:00Z"}}
+              ]
+            }"""
+        val departures = parseMotisStoptimes(stoptimes).departures
+        assertEquals(listOf("Train", "Subway", "9627", "12345"), departures.map { it.line })
+    }
 }

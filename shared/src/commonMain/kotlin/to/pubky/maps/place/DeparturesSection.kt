@@ -151,7 +151,7 @@ private fun DepartureRow(
             FlowRow(horizontalArrangement = Arrangement.spacedBy(Space.md)) {
                 Text(
                     buildAnnotatedString {
-                        append(clockTime(departure.planned, zone))
+                        append(clockTime(departure.planned, zone, nowSeconds))
                         if (late != null) {
                             withStyle(SpanStyle(color = lateColour, fontWeight = FontWeight.Medium)) { append("\u00A0+$late") }
                         }
@@ -222,20 +222,23 @@ internal fun departureDescription(
     zone: TimeZone,
 ): String =
     listOfNotNull(
-        "${departure.line} to ${departure.to} at ${clockTime(departure.planned, zone)}",
+        "${departure.line} to ${departure.to} at ${clockTime(departure.planned, zone, nowSeconds)}",
         departure.delay?.takeIf { it > 0 }?.let { if (it == 1) "1 minute late" else "$it minutes late" },
         if (departure.live) "live" else null,
         departure.platform?.let { "platform $it" },
         minutesUntil(departure, nowSeconds)?.let { if (it == "Now") "leaving now" else "in $it" },
     ).joinToString(", ")
 
-/** "14:07", in [zone]. */
+/** "14:07", or "Sat 08:18" when on another calendar day than [nowSeconds] in [zone]. */
 internal fun clockTime(
     epochSeconds: Long,
     zone: TimeZone,
+    nowSeconds: Long? = null,
 ): String {
     val time = Instant.fromEpochSeconds(epochSeconds).toLocalDateTime(zone)
-    return "${time.hour.toString().padStart(2, '0')}:${time.minute.toString().padStart(2, '0')}"
+    val hhMm = "${time.hour.toString().padStart(2, '0')}:${time.minute.toString().padStart(2, '0')}"
+    val today = nowSeconds?.let { Instant.fromEpochSeconds(it).toLocalDateTime(zone).date }
+    return if (today != null && time.date != today) "${weekdayShort(time.date)} $hhMm" else hhMm
 }
 
 /**
