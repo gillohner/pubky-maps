@@ -76,7 +76,7 @@ class ForagingForestScreenshotTest {
                     mapUnavailable = false,
                     onRetryMap = {},
                     onMyLocation = {},
-                    onOpenSettings = {},
+                    onOpenYou = {},
                     foragingCell = foragingCell,
                     foragingForest = foragingForest,
                     foragingForestSummary = foragingForestSummary,

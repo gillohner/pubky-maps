@@ -280,7 +280,7 @@ class PlaceFallbackTest {
                     mapUnavailable = false,
                     onRetryMap = {},
                     onMyLocation = {},
-                    onOpenSettings = {},
+                    onOpenYou = {},
                     placePage =
                         PlacePageSlot(
                             full = false,
@@ -315,7 +315,7 @@ class PlaceFallbackTest {
                     mapUnavailable = false,
                     onRetryMap = {},
                     onMyLocation = {},
-                    onOpenSettings = {},
+                    onOpenYou = {},
                     missing = setOf(ServicePart.Pinakes),
                     pinakesFallback = MapPlacesFallback.Followed,
                     layers = MapLayersUi(MapLayerChoice.atStart()),
@@ -422,7 +422,7 @@ class PlaceFallbackTest {
                     mapUnavailable = false,
                     onRetryMap = {},
                     onMyLocation = {},
-                    onOpenSettings = {},
+                    onOpenYou = {},
                     placePage =
                         PlacePageSlot(
                             full = false,

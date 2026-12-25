@@ -100,7 +100,7 @@ class MapChromeTest {
                     missing = missing,
                     onRetryMap = {},
                     onMyLocation = { myLocationTaps++ },
-                    onOpenSettings = {},
+                    onOpenYou = {},
                     search = MapSearch(SearchState(), recents = emptyList(), userLocation = null, actions = SearchActions()),
                     layers = MapLayersUi(MapLayerChoice.atStart()),
                     snackbarHostState = SnackbarHostState(),
@@ -136,7 +136,7 @@ class MapChromeTest {
         val targets = tapTargets()
         println("idle map tap targets (${targets.size}): $targets")
         assertEquals(
-            setOf("Search", "Settings", "Map layers", "Show my location", "Map data: ©\u00A0OpenMapTiles ©\u00A0OpenStreetMap"),
+            setOf("Search", "You", "Map layers", "Show my location", "Map data: ©\u00A0OpenMapTiles ©\u00A0OpenStreetMap"),
             targets.toSet(),
         )
         assertEquals(5, targets.size)
@@ -153,7 +153,7 @@ class MapChromeTest {
         compose.waitForIdle()
         assertEquals(1, mapTaps)
         assertEquals(
-            setOf("Search", "Settings", "Map layers", "Show my location", "Map data: ©\u00A0OpenMapTiles ©\u00A0OpenStreetMap"),
+            setOf("Search", "You", "Map layers", "Show my location", "Map data: ©\u00A0OpenMapTiles ©\u00A0OpenStreetMap"),
             tapTargets().toSet(),
         )
         compose.onNodeWithContentDescription("Show my location").assertIsDisplayed().performClick()
@@ -180,7 +180,7 @@ class MapChromeTest {
         val targets = tapTargets()
         assertTrue(
             "all buttons stay visible and tappable: $targets",
-            targets.containsAll(listOf("Settings", "Map layers", "Show my location", "Zoom in", "Zoom out")),
+            targets.containsAll(listOf("You", "Map layers", "Show my location", "Zoom in", "Zoom out")),
         )
         compose.mainClock.autoAdvance = true
         compose.onNodeWithContentDescription("Show my location").performClick()
@@ -220,7 +220,7 @@ class MapChromeTest {
         compose.onRoot().performTouchInput { click(center) }
         compose.waitForIdle()
         val targets = tapTargets()
-        assertTrue("everything stays: $targets", targets.containsAll(listOf("Search", "Settings", "Map layers", "Show my location")))
+        assertTrue("everything stays: $targets", targets.containsAll(listOf("Search", "You", "Map layers", "Show my location")))
         assertTrue("TalkBack takes the map's gestures: $targets", targets.containsAll(listOf("Zoom in", "Zoom out")))
     }
 
@@ -297,7 +297,7 @@ class MapChromeAnimationsRemovedTest {
                     mapUnavailable = false,
                     onRetryMap = {},
                     onMyLocation = {},
-                    onOpenSettings = {},
+                    onOpenYou = {},
                     search = MapSearch(SearchState(), recents = emptyList(), userLocation = null, actions = SearchActions()),
                     layers = MapLayersUi(MapLayerChoice.atStart()),
                     chrome = chrome,
@@ -307,7 +307,7 @@ class MapChromeAnimationsRemovedTest {
         compose.waitForIdle()
         compose.mainClock.autoAdvance = false
         compose.onNodeWithContentDescription("Show my location").assertIsDisplayed()
-        compose.onNodeWithContentDescription("Settings").assertIsDisplayed()
+        compose.onNodeWithContentDescription("You").assertIsDisplayed()
         compose.onNodeWithContentDescription("Map layers").performSemanticsAction(SemanticsActions.OnClick)
         // The frame that takes the tap, the ones that compose and measure the panel's sheet, then its
         // move's first frame, at which it ends: the panel stands where it stays.
@@ -359,7 +359,7 @@ class MapChromeScreenshotTest {
                     mapUnavailable = mapUnavailable,
                     onRetryMap = {},
                     onMyLocation = {},
-                    onOpenSettings = {},
+                    onOpenYou = {},
                     search = MapSearch(SearchState(), recents = emptyList(), userLocation = null, actions = SearchActions()),
                     layers = MapLayersUi(MapLayerChoice.atStart()),
                     controls = controls,
@@ -477,7 +477,7 @@ class MapDataShortWindowTest {
                     mapUnavailable = false,
                     onRetryMap = {},
                     onMyLocation = {},
-                    onOpenSettings = {},
+                    onOpenYou = {},
                     search = MapSearch(SearchState(), recents = emptyList(), userLocation = null, actions = SearchActions()),
                     mapData =
                         MapDataUi(

@@ -73,7 +73,6 @@ class AccountRouteCoreTest {
                 AccountRoute(
                     account = AccountUi(account, NoRing, ServiceHealth()),
                     onBack = {},
-                    placeLabel = { it },
                 )
             }
         }

@@ -128,7 +128,7 @@ private fun SearchScreen(shown: Shown) {
             mapUnavailable = false,
             onRetryMap = {},
             onMyLocation = {},
-            onOpenSettings = {},
+            onOpenYou = {},
             placePage = shown.place,
             startSearch =
                 shown.start?.let {
@@ -225,7 +225,7 @@ class SearchPageTest {
                     mapUnavailable = false,
                     onRetryMap = {},
                     onMyLocation = {},
-                    onOpenSettings = {},
+                    onOpenYou = {},
                     search = MapSearch(shown.search, searchRecents, userLocation = null, actions = SearchActions(onOpenSaved = {})),
                 ) { Box(Modifier.fillMaxSize().background(Color.Gray)) }
             }
@@ -309,7 +309,7 @@ class SearchPageTest {
     @Test
     fun theBarGrowsIntoThePageAndBackOutOfIt() {
         show(SearchState())
-        compose.onNodeWithContentDescription("Settings").assertExists()
+        compose.onNodeWithContentDescription("You").assertExists()
         compose.mainClock.autoAdvance = false
         change { search = editing }
         repeat(4) { compose.mainClock.advanceTimeByFrame() }
@@ -318,14 +318,14 @@ class SearchPageTest {
         compose.mainClock.autoAdvance = true
         compose.waitForIdle()
         assertEquals(915f, pageHeight(), 1f)
-        // The bar it grew out of is gone, with Settings.
-        compose.onNodeWithContentDescription("Settings", useUnmergedTree = true).assertDoesNotExist()
+        // The bar it grew out of is gone, with You.
+        compose.onNodeWithContentDescription("You", useUnmergedTree = true).assertDoesNotExist()
         compose.onNodeWithText("Restaurants").assertIsDisplayed()
         // And back: Back leaves search, the page shrinks into the bar.
         change { search = SearchState() }
         compose.waitForIdle()
         compose.onNode(pane("Search")).assertDoesNotExist()
-        compose.onNodeWithContentDescription("Settings").assertIsDisplayed()
+        compose.onNodeWithContentDescription("You").assertIsDisplayed()
     }
 
     /**
@@ -359,7 +359,7 @@ class SearchPageTest {
         compose.mainClock.autoAdvance = true
         compose.waitForIdle()
         compose.onNode(pane("Search results")).assertDoesNotExist()
-        compose.onNodeWithContentDescription("Settings").assertIsDisplayed()
+        compose.onNodeWithContentDescription("You").assertIsDisplayed()
     }
 
     @Test
@@ -439,7 +439,7 @@ class SearchWithoutAnimationsTest {
         compose.mainClock.autoAdvance = false
         compose.setContent { SearchScreen(shown) }
         threeFrames()
-        compose.onNodeWithContentDescription("Settings").assertExists()
+        compose.onNodeWithContentDescription("You").assertExists()
 
         // The page: whole, with its last tile, and the bar it grew out of gone.
         change { search = SearchState(mode = SearchMode.Editing) }
@@ -447,7 +447,7 @@ class SearchWithoutAnimationsTest {
         val page = compose.onNode(pane("Search")).getUnclippedBoundsInRoot()
         assertEquals(915f, (page.bottom - page.top).value, 1f)
         compose.onNodeWithText("Petrol stations").assertIsDisplayed()
-        compose.onNodeWithContentDescription("Settings", useUnmergedTree = true).assertDoesNotExist()
+        compose.onNodeWithContentDescription("You", useUnmergedTree = true).assertDoesNotExist()
 
         // The results: the page gone, their sheet at half.
         change { search = listed }

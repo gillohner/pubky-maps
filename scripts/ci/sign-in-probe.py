@@ -89,13 +89,15 @@ def on_account_page(dev, nodes):
 
 def open_account(dev, row):
     """The account page after a start: Android may bring back the page the app was on (the account
-    page) or start on the map; from the map it goes through Settings and the row labelled `row`."""
+    page) or start on the map; from the map it goes through You, Settings and the row labelled `row`."""
     deadline = time.time() + 60
     while time.time() < deadline:
         nodes = dev.dump("start")
         if on_account_page(dev, nodes):
             return
         if dev.find(nodes, "Show my location") is not None:
+            if dev.tap_to("You", "Settings", 20) is None:
+                dev.fail("You did not open (no Settings button)")
             if dev.tap_to("Settings", row, 20) is None:
                 dev.fail(f"Settings did not open (no {row!r} row)")
             if dev.tap_to(row, lambda nodes: on_account_page(dev, nodes), 20) is None:
@@ -223,6 +225,8 @@ def main():
     if dev.wait_for("Show my location", 60) is None:
         dev.fail("the map screen did not appear")
 
+    if dev.tap_to("You", "Settings", 20) is None:
+        dev.fail("You did not open (no Settings button)")
     if dev.tap_to("Settings", "Sign in with Pubky Ring", 20) is None:
         dev.fail("Settings did not open (no 'Sign in with Pubky Ring' row)")
     if dev.tap_to("Sign in with Pubky Ring", "Sign in with Pubky", 15) is None:

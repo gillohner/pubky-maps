@@ -130,7 +130,8 @@ open_map "$vaduz_lat" "$vaduz_lon" 14 online
 check_alive "online map"
 
 # 2. Download Liechtenstein.
-xy=$(wait_for "Settings" 30) || fail "no Settings button on the map"
+xy=$(wait_for "You" 30) || fail "no You button on the map"
+xy=$(tap_to "$xy" "You" "Settings" 15) || fail "You did not open"
 xy=$(tap_to "$xy" "Settings" "Offline maps" 15) || fail "Settings did not open"
 tap_to "$xy" "Offline maps" "Offline mode" 15 > /dev/null || fail "Offline maps did not open"
 xy=$(wait_for "Europe" 60) || fail "the list of regions did not load (no Europe)"

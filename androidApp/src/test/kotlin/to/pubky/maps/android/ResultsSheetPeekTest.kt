@@ -140,7 +140,7 @@ class ResultsSheetPeekTest {
                         mapUnavailable = false,
                         onRetryMap = {},
                         onMyLocation = {},
-                        onOpenSettings = {},
+                        onOpenYou = {},
                         search = MapSearch(search.value, recents = emptyList(), userLocation = here, actions = SearchActions()),
                     ) {
                         val dark = isSystemInDarkTheme()

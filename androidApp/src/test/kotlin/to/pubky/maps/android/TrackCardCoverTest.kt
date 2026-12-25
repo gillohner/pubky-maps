@@ -69,7 +69,7 @@ class TrackCardCoverTest {
                         mapUnavailable = false,
                         onRetryMap = {},
                         onMyLocation = {},
-                        onOpenSettings = {},
+                        onOpenYou = {},
                         track = if (cardShown) trackSlot(hike) else null,
                         areaPicker = if (pickingArea) AreaPickerUi(fits = true) else null,
                         onCardCover = { cover = it },

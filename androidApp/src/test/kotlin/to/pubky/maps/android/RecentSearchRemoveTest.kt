@@ -85,7 +85,7 @@ class RecentSearchRemoveTest {
                     mapUnavailable = false,
                     onRetryMap = {},
                     onMyLocation = {},
-                    onOpenSettings = {},
+                    onOpenYou = {},
                     search =
                         MapSearch(
                             SearchState(mode = SearchMode.Editing),

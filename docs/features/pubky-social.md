@@ -8,8 +8,12 @@ later.
 
 ## What you can do
 
-- Sign in with Pubky Ring or Pubky Passport in Settings → Account, and sign out.
-- See your Profile name, Tags and Bookmarks on the Account page, also offline.
+- Open [You](you.md) from your Profile picture or person icon at the end of the search bar to see
+  your Profile, Bookmarks, Collections, Posts, Routes and Tags in one place, and open Settings from
+  its gear.
+- Sign in with Pubky Ring or Pubky Passport from [You](you.md) → Profile (or Settings → Account),
+  and sign out.
+- See your Profile, connection status and offline availability on the Account page.
 - On a place page: Bookmark, Tag, Post (from **Share your experience** or **More**, with photos),
   Add to collection.
 - Open the **Bookmarks** screen from the search page: your Bookmarked places and your Collections.
@@ -63,32 +67,21 @@ See [Architecture](../architecture.md#the-rust-core) for how the Rust core does 
 
 ## The Account page
 
-The Account page shows your Profile name, Tags and Bookmarks. They are kept on the phone, so they
-stay readable offline. Under the name, and wherever the app shows a person without a Profile name
-(the Settings account row, who wrote a Post or Tag on a place page), it shows the pubky shortened to
-its first and last four characters, `8pin…mfye`, without a `pubky` prefix. A Tag or Bookmark row
-opens its place on the map, as a row of the Bookmarks page does. A row's place and Tag take up to
-two lines each before they end in "…". "Your tags" and "Your bookmarks" are the list pages' group
-titles, with no line between them and the name.
+The Account page shows sign-in with Pubky Ring or Pubky Passport and, once signed in, your Profile
+picture (or name initial), Profile name, shortened pubky (`8pin…mfye` without a `pubky` prefix),
+homeserver connection status, **Refresh**, and **Sign out**. Your Bookmarks, Collections, Posts,
+Routes and Tags live on the [You](you.md) page.
 
 On a screen wider than 720 dp (a tablet, a phone in landscape) the page is a 720 dp column in the
 middle, its bar too: the back arrow sits over the text's start and Refresh ends where the rows do.
 The sign-in's QR code sits in the middle of the column. With a navigation bar at the screen's side,
 the column and its bar are centred in the room the navigation bar leaves.
 
-Its Tags and Bookmarks are those on places: map links and web pages (the core's `mayBeMapPlace`).
-These are not listed or counted:
-
-- Tags and Bookmarks other apps put on their own Pubky objects, such as pubky.app Posts and Profiles.
-- Bookmarks and Tags of web pages that Pinakes does not know or knows as no place (the same check as
-  on the Bookmarks screen, see [Web pages: place or not](#web-pages-place-or-not)).
-
-While a refresh reads, the Account and Bookmarks pages show a progress bar and the Account page's
-Refresh button is greyed out; when your homeserver answered last, the page says "Reading your data
-from your homeserver…" instead of "Up to date with your homeserver". This lasts while a refresh still
-reads, also when an older refresh's result comes in meanwhile or a write could not be stored on the
-phone. An older refresh that found your homeserver unreachable leaves the answer to the one still
-reading.
+While a refresh reads, You and Bookmarks show a progress bar and Account's Refresh button is greyed
+out; when your homeserver answered last, Account says "Reading your data from your homeserver…"
+instead of "Up to date with your homeserver". You lists only Tags and Bookmarks on places (the
+core's `mayBeMapPlace`); Tags and Bookmarks other apps put on their own Pubky objects and web
+pages Pinakes answered are not places stay out.
 
 ### Reading many Tags
 
@@ -322,7 +315,7 @@ Bookmarked or Tagged, such as a reading list.
 A `geo:` link names its own point. A Bookmarked or Tagged place that the phone knows no name, point
 or summary for (Bookmarked on another device, before the last sign-out, or before summaries were
 kept) takes those its page shows when you open it. From then on it has its name on the Bookmarks and
-Account pages and, when Bookmarked, its badge on the map.
+[You](you.md) pages and, when Bookmarked, its badge on the map.
 
 Until then, online, the app asks your Pinakes servers for the card of each homeserver Bookmark, Tag
 and collection item it knows no name for, and of each homeserver Bookmark and collection item it knows

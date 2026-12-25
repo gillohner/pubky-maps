@@ -50,6 +50,12 @@ interface PubkyCore {
     /** A public file of any user, `pubky://<key>/pub/...`. */
     suspend fun publicGet(uri: String): ByteArray
 
+    /** A public file of any user, refusing payloads larger than [maxBytes]. */
+    suspend fun publicGetBounded(
+        uri: String,
+        maxBytes: Int,
+    ): ByteArray = publicGet(uri)
+
     /** A file of the signed-in user, `/pub/...` or `/priv/...`. */
     suspend fun get(path: String): ByteArray
 

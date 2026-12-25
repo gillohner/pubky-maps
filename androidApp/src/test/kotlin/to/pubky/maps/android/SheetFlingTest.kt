@@ -103,7 +103,7 @@ class SheetFlingTest {
                     mapUnavailable = false,
                     onRetryMap = {},
                     onMyLocation = {},
-                    onOpenSettings = {},
+                    onOpenYou = {},
                     search = MapSearch(state, recents = emptyList(), userLocation = null, actions = SearchActions()),
                 ) {
                     Box(Modifier.fillMaxSize().background(Color(0xFFF2EFE9)))

@@ -61,7 +61,7 @@ class AreaPickerLargeFontTest {
                         mapUnavailable = false,
                         onRetryMap = {},
                         onMyLocation = {},
-                        onOpenSettings = {},
+                        onOpenYou = {},
                         search = MapSearch(SearchState(), recents = emptyList(), userLocation = null, actions = SearchActions()),
                         areaPicker = AreaPickerUi(fits = true, onFrame = { frame = it }),
                     ) { Box(Modifier.fillMaxSize()) }

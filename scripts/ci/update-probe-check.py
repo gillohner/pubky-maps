@@ -181,6 +181,14 @@ expect(isinstance(err, probe.Missing) and fake.shots == ["missing-open"], f"find
 err, fake = run([anr("Pubky Maps")], lambda: probe.find(probe.is_("Open"), 30, "Open"))
 expect(not isinstance(err, probe.Missing), f"our own ANR in find taken for a wait that ran out: {err!r}")
 
+# N+1 opens Settings through You when the map shows "You" instead of "Settings".
+YOU_MAP = hierarchy(node("", "to.pubky.maps", "[0,0][1080,2400]"),
+                    node("", "to.pubky.maps", "[948,175][1052,279]", desc="You, update ready"))
+YOU_SCREEN = hierarchy(node("You", "to.pubky.maps", "[221,160][500,265]"),
+                       node("", "to.pubky.maps", "[948,175][1052,279]", desc="Settings, update ready"))
+_, fake = run([YOU_MAP, YOU_SCREEN], lambda: probe.open_settings_from_map(dot=True, timeout=30))
+expect(fake.taps == [("1000", "227"), ("1000", "227")], f"open_settings_from_map via You: taps {fake.taps}")
+
 # A dialog with no Wait button: read 3 times, nothing tapped, the dialog's nodes returned.
 nodes, fake = run([anr("Pixel Launcher", wait=False), MAP])
 expect(isinstance(nodes, list) and offered(nodes) and (fake.dumps, fake.taps) == (2, []),

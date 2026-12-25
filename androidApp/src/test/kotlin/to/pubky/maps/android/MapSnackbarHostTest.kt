@@ -128,7 +128,7 @@ class MapSnackbarHostTest {
                     missing = missing,
                     onRetryMap = {},
                     onMyLocation = {},
-                    onOpenSettings = {},
+                    onOpenYou = {},
                     snackbarHostState = snackbars,
                     search = MapSearch(searchState, recents = emptyList(), userLocation = null, actions = SearchActions()),
                     startSearch = startSearch,

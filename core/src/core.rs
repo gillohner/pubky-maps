@@ -497,6 +497,27 @@ pub(crate) async fn list_public_dir(
     Ok(to_page(builder.send().await?))
 }
 
+async fn read_body_limited(
+    mut response: reqwest::Response,
+    max_bytes: usize,
+    too_large: &str,
+) -> Result<Vec<u8>, CoreError> {
+    if response
+        .content_length()
+        .is_some_and(|length| length > max_bytes as u64)
+    {
+        return Err(CoreError::validation(too_large));
+    }
+    let mut body = Vec::new();
+    while let Some(chunk) = response.chunk().await.map_err(body_error)? {
+        if body.len().saturating_add(chunk.len()) > max_bytes {
+            return Err(CoreError::validation(too_large));
+        }
+        body.extend_from_slice(&chunk);
+    }
+    Ok(body)
+}
+
 /// The bytes of another user's public file `pubky://<user>/pub/...`, `None` when it is gone; a
 /// body over `max_bytes` is refused (`Validation`) without being read whole.
 pub(crate) async fn get_public_optional(
@@ -506,26 +527,13 @@ pub(crate) async fn get_public_optional(
 ) -> Result<Option<Vec<u8>>, CoreError> {
     let address = public_address(&uri)?;
     match pubky.public_storage().get(address).await {
-        Ok(mut response) => {
-            if response
-                .content_length()
-                .is_some_and(|length| length > max_bytes as u64)
-            {
-                return Err(CoreError::validation(
-                    "the file is larger than a typed post can be",
-                ));
-            }
-            let mut body = Vec::new();
-            while let Some(chunk) = response.chunk().await.map_err(body_error)? {
-                body.extend_from_slice(&chunk);
-                if body.len() > max_bytes {
-                    return Err(CoreError::validation(
-                        "the file is larger than a typed post can be",
-                    ));
-                }
-            }
-            Ok(Some(body))
-        }
+        Ok(response) => read_body_limited(
+            response,
+            max_bytes,
+            "the file is larger than a typed post can be",
+        )
+        .await
+        .map(Some),
         Err(error) => match CoreError::from(error) {
             CoreError::NotFound { .. } => Ok(None),
             other => Err(other),
@@ -1084,6 +1092,23 @@ impl PubkyMapsCore {
             let address = public_address(&uri)?;
             let response = inner.pubky.public_storage().get(address).await?;
             read_body(response).await
+        })
+        .await
+    }
+
+    /// Reads a public file of any user (`pubky://<key>/pub/...`), refusing bodies over
+    /// `max_bytes` (`Validation`) before reading the rest.
+    pub async fn public_get_bounded(
+        &self,
+        uri: String,
+        max_bytes: u64,
+    ) -> Result<Vec<u8>, CoreError> {
+        let limit = usize::try_from(max_bytes).unwrap_or(usize::MAX);
+        let inner = Arc::clone(&self.inner);
+        self.run(async move {
+            let address = public_address(&uri)?;
+            let response = inner.pubky.public_storage().get(address).await?;
+            read_body_limited(response, limit, "the file is larger than allowed").await
         })
         .await
     }
@@ -2118,6 +2143,47 @@ mod tests {
             )
             .unwrap_err();
         assert!(!err.to_string().contains("garbage"), "{err}");
+    }
+
+    #[test]
+    fn read_body_limited_accepts_under_and_rejects_over_limit() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        runtime.block_on(async {
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let address = listener.local_addr().unwrap();
+            tokio::spawn(async move {
+                for response in [
+                    "HTTP/1.1 200 OK\r\ncontent-length: 5\r\nconnection: close\r\n\r\nhello".to_string(),
+                    "HTTP/1.1 200 OK\r\ncontent-length: 9\r\nconnection: close\r\n\r\ntoo-large".to_string(),
+                    "HTTP/1.1 200 OK\r\ntransfer-encoding: chunked\r\nconnection: close\r\n\r\n9\r\ntoo-large\r\n0\r\n\r\n".to_string(),
+                ] {
+                    let (mut socket, _) = listener.accept().await.unwrap();
+                    let mut buf = [0_u8; 1024];
+                    let _ = socket.read(&mut buf).await;
+                    let _ = socket.write_all(response.as_bytes()).await;
+                }
+            });
+            let client = reqwest::Client::new();
+            let url = format!("http://{address}/");
+
+            let ok = read_body_limited(client.get(&url).send().await.unwrap(), 5, "too big")
+                .await
+                .unwrap();
+            assert_eq!(ok, b"hello");
+
+            let err_header =
+                read_body_limited(client.get(&url).send().await.unwrap(), 5, "too big")
+                    .await
+                    .unwrap_err();
+            assert!(matches!(err_header, CoreError::Validation { .. }), "{err_header:?}");
+
+            let err_chunked =
+                read_body_limited(client.get(&url).send().await.unwrap(), 5, "too big")
+                    .await
+                    .unwrap_err();
+            assert!(matches!(err_chunked, CoreError::Validation { .. }), "{err_chunked:?}");
+        });
     }
 
     mod exchange {

@@ -134,7 +134,7 @@ class DropdownMenuEdgeTest {
                     mapUnavailable = false,
                     onRetryMap = {},
                     onMyLocation = {},
-                    onOpenSettings = {},
+                    onOpenYou = {},
                     search =
                         MapSearch(
                             SearchState(mode = SearchMode.Editing),
@@ -166,7 +166,7 @@ class DropdownMenuEdgeTest {
                     mapUnavailable = false,
                     onRetryMap = {},
                     onMyLocation = {},
-                    onOpenSettings = {},
+                    onOpenYou = {},
                     placePage =
                         PlacePageSlot(
                             full = false,

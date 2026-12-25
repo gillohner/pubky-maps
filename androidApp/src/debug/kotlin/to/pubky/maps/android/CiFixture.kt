@@ -1,10 +1,13 @@
 package to.pubky.maps.android
 
 import android.content.Context
+import android.util.Base64
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
+import to.pubky.maps.account.AvatarStore
+import to.pubky.maps.account.NoAvatarStore
 import to.pubky.maps.account.SecretStore
 import to.pubky.maps.cache.AccountCache
 import to.pubky.maps.cache.CachedAccount
@@ -22,6 +25,7 @@ internal suspend fun importCiFixture(
     context: Context,
     secrets: SecretStore,
     cache: AccountCache,
+    avatars: AvatarStore = NoAvatarStore,
 ) {
     val file = File(context.filesDir, "ci-fixture.json")
     val fixture =
@@ -51,6 +55,14 @@ internal suspend fun importCiFixture(
                     CachedBookmark("/priv/social/v1/bookmarks/fixture-$i.json", bookmarks.getJSONObject(i).getString("place"))
                 },
         )
-    withContext(Dispatchers.IO) { cache.replace(account) }
+    withContext(Dispatchers.IO) {
+        cache.replace(account)
+        val avatarBase64 = fixture.optString("avatarBase64").takeIf { it.isNotEmpty() }
+        if (avatarBase64 != null) {
+            runCatching { Base64.decode(avatarBase64, Base64.DEFAULT) }
+                .getOrNull()
+                ?.let { avatars.write(publicKey, it) }
+        }
+    }
     secrets.write(SecretStore.SESSION, fixture.getString("secret"))
 }

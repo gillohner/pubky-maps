@@ -180,7 +180,7 @@ class PlaceSheetInteractionTest {
                     mapUnavailable = false,
                     onRetryMap = {},
                     onMyLocation = {},
-                    onOpenSettings = {},
+                    onOpenYou = {},
                     placePage =
                         PlacePageSlot(
                             full = false,
@@ -217,7 +217,7 @@ class PlaceSheetInteractionTest {
                     mapUnavailable = false,
                     onRetryMap = {},
                     onMyLocation = {},
-                    onOpenSettings = {},
+                    onOpenYou = {},
                     snackbarHostState = host,
                     placePage =
                         PlacePageSlot(

@@ -101,7 +101,7 @@ class ForagingFindsScreenshotTest {
                     mapUnavailable = false,
                     onRetryMap = {},
                     onMyLocation = {},
-                    onOpenSettings = {},
+                    onOpenYou = {},
                     placePage = placePage,
                     layers = layers,
                     missing = missing,

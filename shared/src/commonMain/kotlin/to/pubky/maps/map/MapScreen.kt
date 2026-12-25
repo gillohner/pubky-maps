@@ -72,6 +72,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -89,6 +90,8 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.DpRect
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import to.pubky.maps.account.AccountUser
+import to.pubky.maps.account.ProfileAvatar
 import to.pubky.maps.config.AttributionLink
 import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.place.PlaceClock
@@ -232,8 +235,9 @@ fun MapScreen(
     mapUnavailable: Boolean,
     onRetryMap: () -> Unit,
     onMyLocation: () -> Unit,
-    onOpenSettings: () -> Unit,
+    onOpenYou: () -> Unit,
     modifier: Modifier = Modifier,
+    you: AccountUser? = null,
     updateReady: Boolean = false,
     missing: Set<ServicePart> = emptySet(),
     snackbarHostState: SnackbarHostState = remember { SnackbarHostState() },
@@ -615,12 +619,20 @@ fun MapScreen(
                                 ) {
                                     if (search == null) {
                                         Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.TopEnd) {
-                                            MapButton(
-                                                icon = AppIcons.Settings,
-                                                contentDescription = settingsLabel(updateReady),
-                                                onClick = onOpenSettings,
-                                                badge = updateReady,
-                                            )
+                                            if (you != null) {
+                                                YouMapButton(
+                                                    user = you,
+                                                    updateReady = updateReady,
+                                                    onClick = onOpenYou,
+                                                )
+                                            } else {
+                                                MapButton(
+                                                    icon = AppIcons.AccountCircle,
+                                                    contentDescription = youLabel(updateReady),
+                                                    onClick = onOpenYou,
+                                                    badge = updateReady,
+                                                )
+                                            }
                                         }
                                     } else {
                                         // While a phone types, the bar has grown into the search page, which has the
@@ -666,7 +678,7 @@ fun MapScreen(
                                                                 )
                                                             }
                                                         }
-                                                        SettingsInBar(updateReady, onOpenSettings)
+                                                        YouInBar(you, updateReady, onOpenYou)
                                                     },
                                                 )
                                             }
@@ -1051,32 +1063,75 @@ private fun PanelSnackbars(snackbarHostState: SnackbarHostState) {
     )
 }
 
-private fun settingsLabel(updateReady: Boolean) = if (updateReady) "Settings, update ready" else "Settings"
+internal fun settingsLabel(updateReady: Boolean) = if (updateReady) "Settings, update ready" else "Settings"
 
-/** Settings at the bar's end, with the update dot while [updateReady]. */
+internal fun youLabel(updateReady: Boolean) = if (updateReady) "You, update ready" else "You"
+
+private val BarAvatarSize = 32.dp
+
+/** You entry at the bar's end (avatar when signed in, person icon when signed out), with the update dot while [updateReady]. */
 @Composable
-private fun SettingsInBar(
+private fun YouInBar(
+    user: AccountUser?,
     updateReady: Boolean,
-    onOpenSettings: () -> Unit,
+    onOpenYou: () -> Unit,
 ) {
     Box {
-        IconButton(onClick = onOpenSettings) {
-            Icon(AppIcons.Settings, contentDescription = settingsLabel(updateReady), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+        IconButton(
+            onClick = onOpenYou,
+            modifier = Modifier.semantics { contentDescription = youLabel(updateReady) },
+        ) {
+            if (user != null) {
+                ProfileAvatar(user = user, size = BarAvatarSize)
+            } else {
+                Icon(
+                    AppIcons.AccountCircle,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
         }
         if (updateReady) UpdateDot(Modifier.align(Alignment.TopEnd).padding(top = Space.xs, end = Space.xs))
     }
 }
 
+/** Floating circular You button when search is unavailable and a user is signed in. */
+@Composable
+private fun YouMapButton(
+    user: AccountUser,
+    updateReady: Boolean,
+    onClick: () -> Unit,
+) {
+    Box(Modifier.size(TopControlSize)) {
+        Surface(
+            onClick = onClick,
+            modifier = Modifier.fillMaxSize().semantics { contentDescription = youLabel(updateReady) },
+            shape = CircleShape,
+            color = MapSurfaces.control,
+            border = MapSurfaces.edge,
+            shadowElevation = Elevation.raised,
+        ) {
+            Box(contentAlignment = Alignment.Center) {
+                ProfileAvatar(user = user, size = BarAvatarSize)
+            }
+        }
+        if (updateReady) UpdateDot(Modifier.align(Alignment.TopEnd))
+    }
+}
+
 /**
- * The 10 dp update dot, ringed in the control's colour so it stands out on any map; Material's 6 dp
- * badge dot was hard to see. The words say it to TalkBack.
+ * The 10 dp update dot, ringed in [ringColor] so it stands out on any map or top bar; Material's
+ * 6 dp badge dot was hard to see. The words say it to TalkBack.
  */
 @Composable
-private fun UpdateDot(modifier: Modifier = Modifier) {
+internal fun UpdateDot(
+    modifier: Modifier = Modifier,
+    ringColor: Color = MapSurfaces.control,
+) {
     Box(
         modifier
             .size(14.dp)
-            .border(2.dp, MapSurfaces.control, CircleShape)
+            .border(2.dp, ringColor, CircleShape)
             .padding(2.dp)
             .background(MaterialTheme.colorScheme.error, CircleShape),
     )

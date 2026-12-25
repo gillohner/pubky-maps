@@ -24,6 +24,8 @@ app updates itself from it: see [Updates](docs/features/updates.md).
   [Offline maps](docs/features/offline.md)
 - **Place pages:** details, opening hours, Tags, Posts, photos, Collections and "Also on".
   [Place pages](docs/features/places.md)
+- **You:** your Profile, Bookmarks, Collections, Posts, Routes and Tags in one place, also offline,
+  with Settings on its top bar. [You](docs/features/you.md)
 - **Pubky social:** sign in with Pubky Ring; Bookmark, Tag, Post, add photos and keep Collections;
   writes wait offline. [Pubky social](docs/features/pubky-social.md)
 - **Directions and guidance:** car, bike and on foot, with turn-by-turn voice.

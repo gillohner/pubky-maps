@@ -87,6 +87,7 @@ import org.maplibre.spatialk.geojson.BoundingBox
 import org.maplibre.spatialk.geojson.Point
 import org.maplibre.spatialk.geojson.Position
 import org.maplibre.spatialk.units.extensions.inMeters
+import to.pubky.maps.account.AccountUser
 import to.pubky.maps.config.AttributionLink
 import to.pubky.maps.config.MapDetail
 import to.pubky.maps.config.MapLayerChoice
@@ -266,7 +267,7 @@ internal const val USER_LOCATION_LAYER_ID = "user-location"
 /** The zoom a tapped route step is shown at: its crossing and the streets' names, as Google Maps shows a step. */
 private const val STEP_ZOOM = 17.0
 
-/** Update offer and Settings-button badge state for [MapRoute]. */
+/** Update offer and You-button badge state for [MapRoute]. */
 @Immutable
 data class MapUpdateConfig(
     val ready: Boolean = false,
@@ -353,7 +354,8 @@ data class MapRegionConfig(
 @Composable
 fun MapRoute(
     servers: ServerLists,
-    onOpenSettings: () -> Unit,
+    onOpenYou: () -> Unit,
+    you: AccountUser? = null,
     updates: MapUpdateConfig = MapUpdateConfig(),
     health: MapMissingServices = MapMissingServices(),
     links: MapLinkConfig = MapLinkConfig(),
@@ -1400,7 +1402,8 @@ fun MapRoute(
         mapUnavailable = styleRetry.unavailable,
         onRetryMap = styleRetry::retryNow,
         onMyLocation = myLocation,
-        onOpenSettings = onOpenSettings,
+        onOpenYou = onOpenYou,
+        you = you,
         updateReady = updates.ready,
         missing = health.missing,
         onTryAgain = health.onTryAgain,

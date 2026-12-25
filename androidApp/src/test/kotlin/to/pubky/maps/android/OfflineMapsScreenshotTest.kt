@@ -118,7 +118,7 @@ class OfflineMapsScreenshotTest {
             mapUnavailable = false,
             onRetryMap = {},
             onMyLocation = {},
-            onOpenSettings = {},
+            onOpenYou = {},
             search = MapSearch(SearchState(), recents = emptyList(), userLocation = null, actions = SearchActions()),
             areaPicker = AreaPickerUi(fits = fits, freeBytes = freeBytes),
         ) { MapPlaceholder() }

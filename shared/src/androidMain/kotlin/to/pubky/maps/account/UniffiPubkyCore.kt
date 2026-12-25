@@ -127,6 +127,11 @@ class UniffiPubkyCore(
 
     override suspend fun publicGet(uri: String): ByteArray = mapped { core.publicGet(uri) }
 
+    override suspend fun publicGetBounded(
+        uri: String,
+        maxBytes: Int,
+    ): ByteArray = mapped { core.publicGetBounded(uri, maxBytes.coerceAtLeast(0).toULong()) }
+
     override suspend fun get(path: String): ByteArray = mapped { core.get(path) }
 
     override suspend fun list(

@@ -222,7 +222,7 @@ class OverturePlaceTest {
                     mapUnavailable = false,
                     onRetryMap = {},
                     onMyLocation = {},
-                    onOpenSettings = {},
+                    onOpenYou = {},
                     placePage =
                         PlacePageSlot(
                             full = false,

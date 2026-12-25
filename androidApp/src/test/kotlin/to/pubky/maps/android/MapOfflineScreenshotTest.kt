@@ -78,7 +78,7 @@ class MapOfflineScreenshotTest {
         mapUnavailable = false,
         onRetryMap = {},
         onMyLocation = {},
-        onOpenSettings = {},
+        onOpenYou = {},
         search = MapSearch(SearchState(), recents = emptyList(), userLocation = null, actions = SearchActions()),
         layers =
             MapLayersUi(MapLayerChoice.atStart(usable = false), offlineMode = offlineMode, onOfflineModeChange = {

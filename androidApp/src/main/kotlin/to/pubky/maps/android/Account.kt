@@ -7,6 +7,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import to.pubky.maps.account.AccountController
 import to.pubky.maps.account.AccountUi
+import to.pubky.maps.account.AndroidAvatarStore
 import to.pubky.maps.account.AndroidPubkyRing
 import to.pubky.maps.account.EncryptedFileSecretStore
 import to.pubky.maps.account.SharedCore
@@ -43,6 +44,7 @@ internal fun startAccount(
     val key by lazy { androidKeystoreKey(SECRETS_KEY_ALIAS) }
     val secrets = EncryptedFileSecretStore(File(context.noBackupFilesDir, "secrets"), { key }, Dispatchers.IO)
     val cache = SqlAccountCache(driver)
+    val avatars = AndroidAvatarStore(File(context.noBackupFilesDir, "avatars"))
     val controller =
         AccountController(
             createCore = { createUniffiPubkyCore(core::get) },
@@ -54,8 +56,9 @@ internal fun startAccount(
             now = System::currentTimeMillis,
             webPages = webPages,
             typedPosts = typedPosts,
+            avatars = avatars,
         )
-    controller.start(prepare = { importCiFixture(context, secrets, cache) })
+    controller.start(prepare = { importCiFixture(context, secrets, cache, avatars) })
     return AccountUi(controller, AndroidPubkyRing(context), health, passportOrigin)
 }
 

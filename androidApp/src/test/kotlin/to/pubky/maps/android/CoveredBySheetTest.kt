@@ -103,7 +103,7 @@ class CoveredBySheetTest {
                 mapUnavailable = true,
                 onRetryMap = {},
                 onMyLocation = {},
-                onOpenSettings = {},
+                onOpenYou = {},
                 missing = setOf(ServicePart.Pinakes),
                 placePage = page.value,
                 search = MapSearch(search.value, emptyList(), userLocation = null, actions = SearchActions()),

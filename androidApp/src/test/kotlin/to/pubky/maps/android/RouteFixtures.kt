@@ -221,7 +221,7 @@ internal fun RouteScreen(
         mapUnavailable = false,
         onRetryMap = {},
         onMyLocation = {},
-        onOpenSettings = {},
+        onOpenYou = {},
         onUncoveredMap = onUncoveredMap,
         missing = missing,
         search = MapSearch(SearchState(), recents = emptyList(), userLocation = null, actions = SearchActions()),

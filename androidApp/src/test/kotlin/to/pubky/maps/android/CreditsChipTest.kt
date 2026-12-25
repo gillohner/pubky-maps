@@ -92,7 +92,7 @@ class CreditsChipTest {
                         mapUnavailable = false,
                         onRetryMap = {},
                         onMyLocation = {},
-                        onOpenSettings = {},
+                        onOpenYou = {},
                         search = MapSearch(SearchState(), recents = emptyList(), userLocation = null, actions = SearchActions()),
                         layers = MapLayersUi(MapLayerChoice.atStart()),
                         areaPicker = areaPicker,
@@ -211,7 +211,7 @@ class CreditsChipTest {
                                 mapUnavailable = false,
                                 onRetryMap = {},
                                 onMyLocation = {},
-                                onOpenSettings = {},
+                                onOpenYou = {},
                                 search = MapSearch(SearchState(), recents = emptyList(), userLocation = null, actions = SearchActions()),
                                 layers = MapLayersUi(MapLayerChoice.atStart()),
                             ) { Box(Modifier.fillMaxSize().background(Color.Gray)) }

@@ -35,7 +35,8 @@ With an empty field the page shows, in this order:
    word is broken.
 2. **Events**, which searches at once for upcoming events around the map ([Events](#events)), without
    adding "Events" to your recent searches.
-3. **Bookmarks**, which opens your Bookmarks and Collections.
+3. **Bookmarks**, which stays on the search page and opens your Bookmarks and Collections (also
+   reachable directly from [You](you.md)).
 4. **Recent searches**.
 
 - A tile searches its word at once, as if you had typed it and pressed Search, and shows the results

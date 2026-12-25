@@ -134,12 +134,13 @@ class FrameTimingBenchmark {
             waitForLabel(ROUTE_SUMMARY, "End did not show the route again")
         }
 
-    /** Settings scrolled, Offline maps opened (its region list cannot be fetched: [CLOSED_PORT]), back to the map. */
+    /** You -> Settings scrolled, Offline maps opened (its region list cannot be fetched: [CLOSED_PORT]), back to the map. */
     @Test
     fun settingsLists() =
         measure("settingsLists", Servers.PLACES) {
-            // "Settings" or "Settings, update ready".
-            waitFor(By.descStartsWith("Settings"), "no Settings button").click()
+            // "You" or "You, update ready".
+            waitFor(By.descStartsWith("You"), "no You button").click()
+            waitFor(By.descStartsWith("Settings"), "You did not open").click()
             waitForLabel("What is stored online", "Settings did not open")
             swipeList(up = true)
             swipeList(up = false)
@@ -147,6 +148,8 @@ class FrameTimingBenchmark {
             waitForLabel("Custom area", "Offline maps did not open")
             device.pressBack()
             waitForLabel("What is stored online", "Back did not return to Settings")
+            device.pressBack()
+            waitForLabel("You", "Back did not return to You")
             device.pressBack()
             waitFor(MY_LOCATION, "Back did not return to the map")
         }

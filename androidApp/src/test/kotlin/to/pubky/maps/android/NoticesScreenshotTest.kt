@@ -92,7 +92,7 @@ class NoticesScreenshotTest {
                         mapUnavailable = mapUnavailable,
                         onRetryMap = {},
                         onMyLocation = {},
-                        onOpenSettings = {},
+                        onOpenYou = {},
                         missing = missing,
                         search = MapSearch(search, recents = emptyList(), userLocation = null, actions = SearchActions()),
                         layers = MapLayersUi(MapLayerChoice.atStart()),

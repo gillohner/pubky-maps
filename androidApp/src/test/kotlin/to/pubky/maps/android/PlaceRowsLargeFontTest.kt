@@ -4,11 +4,14 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.hasScrollAction
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.Density
 import com.github.takahirom.roborazzi.captureRoboImage
@@ -32,10 +35,15 @@ import to.pubky.maps.cache.CachedTag
 import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.ui.PubkyMapsTheme
 import to.pubky.maps.write.Kept
+import to.pubky.maps.write.OwnData
 import to.pubky.maps.write.OwnList
+import to.pubky.maps.write.OwnTag
+import to.pubky.maps.write.SavedEntry
 import to.pubky.maps.write.SavedRow
 import to.pubky.maps.write.SavedScreen
 import to.pubky.maps.write.SavedScreenState
+import to.pubky.maps.you.YouScreen
+import to.pubky.maps.you.youUiState
 
 private const val RELATION = "https://www.openstreetmap.org/relation/1682248"
 private const val RELATION_TEXT = "OpenStreetMap relation 1682248"
@@ -93,6 +101,50 @@ class PlaceRowsLargeFontTest {
     private val user = AccountUser("8pinxxgqs41n4aididenw5apqp1urfmzdztr8jt4abrkdn435ewo", "Ada Lovelace")
 
     @Composable
+    private fun You() {
+        val names = mapOf("https://www.openstreetmap.org/node/2405123" to "Café Henrici")
+        val own =
+            OwnData(
+                viewer = user.publicKey,
+                known = true,
+                tags = listOf(OwnTag(RELATION, "quiet")),
+                saved =
+                    listOf(
+                        SavedEntry("https://www.openstreetmap.org/node/2405123", Kept.Private, "Café Henrici"),
+                        SavedEntry(RELATION, Kept.Private, null),
+                    ),
+                names = names,
+            )
+        YouScreen(
+            state =
+                youUiState(
+                    account =
+                        AccountState.SignedIn(
+                            user,
+                            CachedAccount(
+                                publicKey = user.publicKey,
+                                name = user.name,
+                                refreshedAt = 1,
+                                tags = listOf(CachedTag("/pub/social/v1/tags/1.json", RELATION, "quiet", 1)),
+                                bookmarks =
+                                    listOf(
+                                        CachedBookmark("/priv/social/v1/bookmarks/a.json", "https://www.openstreetmap.org/node/2405123"),
+                                        CachedBookmark("/priv/social/v1/bookmarks/b.json", RELATION),
+                                    ),
+                            ),
+                            Connection.Online,
+                        ),
+                    own = own,
+                    placeLabel = { place -> accountPlaceLabel(place, names, normalize = { it }) },
+                ),
+            onBack = {},
+            onOpenSettings = {},
+            onOpenAccount = {},
+            onOpenPlace = {},
+        )
+    }
+
+    @Composable
     private fun Account() {
         AccountScreen(
             state =
@@ -102,12 +154,8 @@ class PlaceRowsLargeFontTest {
                         publicKey = user.publicKey,
                         name = user.name,
                         refreshedAt = 1,
-                        tags = listOf(CachedTag("/pub/social/v1/tags/1.json", RELATION, "quiet", 1)),
-                        bookmarks =
-                            listOf(
-                                CachedBookmark("/priv/social/v1/bookmarks/a.json", "https://www.openstreetmap.org/node/2405123"),
-                                CachedBookmark("/priv/social/v1/bookmarks/b.json", RELATION),
-                            ),
+                        tags = emptyList(),
+                        bookmarks = emptyList(),
                     ),
                     Connection.Online,
                 ),
@@ -118,10 +166,6 @@ class PlaceRowsLargeFontTest {
             onRefresh = {},
             onSignOut = {},
             onBack = {},
-            placeLabel = { place ->
-                accountPlaceLabel(place, mapOf("https://www.openstreetmap.org/node/2405123" to "Café Henrici"), normalize = { it })
-            },
-            onOpenPlace = {},
         )
     }
 
@@ -149,10 +193,18 @@ class PlaceRowsLargeFontTest {
     }
 
     @Test
-    fun theAccountPageShowsAPlaceWithoutANameWhole() {
-        show { Account() }
-        // The tag's place and the bookmark: only the number tells them from another relation.
-        assertWholeOnMoreLines(RELATION_TEXT, times = 2)
+    fun theYouPageShowsAPlaceWithoutANameWhole() {
+        show { You() }
+        // In Bookmarks first.
+        assertWholeOnMoreLines(RELATION_TEXT, times = 1)
+        // Then scroll to Tags; prefetch may still hold Bookmark's row too, and both must draw whole.
+        compose.onNode(hasScrollAction()).performScrollToNode(hasText("quiet"))
+        val layouts = layoutsOf(RELATION_TEXT)
+        assertTrue("expected Tags row showing $RELATION_TEXT", layouts.isNotEmpty())
+        for (layout in layouts) {
+            assertFalse("$RELATION_TEXT is cut", layout.didOverflowHeight || (0 until layout.lineCount).any(layout::isLineEllipsized))
+            assertTrue("$RELATION_TEXT fits one line at 200 %, so this checks nothing", layout.lineCount > 1)
+        }
     }
 
     @Test

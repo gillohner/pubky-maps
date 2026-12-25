@@ -1,7 +1,8 @@
 # Settings and servers
 
-Settings holds your account, the server lists of every service, privacy choices, which apps a place
-opens in, the theme, offline maps, and information about the app.
+Settings opens from the gear at the top of [You](you.md) and holds your account, the server lists
+of every service, privacy choices, which apps a place opens in, the theme, offline maps, and
+information about the app.
 
 ## What you can do
 
@@ -11,7 +12,7 @@ and a row without an end opens a dialog (its line shows the current choice) or o
 
 | Group | Row | What it does | Details |
 | --- | --- | --- | --- |
-| Account | Your name, or **Sign in with Pubky Ring** | Sign in with Pubky Ring or Pubky Passport, see your Profile, Tags and Bookmarks, sign out | [Pubky social](pubky-social.md#the-account-page) |
+| Account | Your name, or **Sign in with Pubky Ring** | Sign in with Pubky Ring or Pubky Passport, see Profile and homeserver status, refresh or sign out ([You](you.md) holds your Bookmarks, Collections, Posts and Tags) | [Pubky social](pubky-social.md#the-account-page) |
 | Map | Theme | Same as the phone, Light or Dark (a dialog) | [Map](#map) |
 | Map | Zoom buttons | Zoom in and out buttons on the map, off by default (a switch) | [Map](#map) |
 | Map | Offline maps | Download and manage regions and custom areas | [Offline maps](offline.md) |

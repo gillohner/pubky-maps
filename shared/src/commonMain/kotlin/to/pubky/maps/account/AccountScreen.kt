@@ -1,20 +1,15 @@
 package to.pubky.maps.account
 
 import androidx.compose.foundation.Image
-import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -32,18 +27,15 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import io.github.alexzhirkevich.qrose.rememberQrCodePainter
 import to.pubky.maps.ui.AppIcons
@@ -54,30 +46,24 @@ import to.pubky.maps.ui.PageColumnBox
 import to.pubky.maps.ui.PageIntro
 import to.pubky.maps.ui.PageWidth
 import to.pubky.maps.ui.RowEnd
-import to.pubky.maps.ui.SectionHeader
 import to.pubky.maps.ui.Space
 import to.pubky.maps.ui.rememberSafeLinkOpener
-import to.pubky.maps.write.ROW_LINES
-import to.pubky.maps.write.placeText
 
 // Where people get Pubky Ring: links to open, not servers the app talks to.
 private const val RING_PLAY_URL = "https://play.google.com/store/apps/details?id=to.pubky.ring"
 private const val RING_APP_STORE_URL = "https://apps.apple.com/app/pubky-ring/id6739356756"
 private const val RING_GITHUB_URL = "https://github.com/pubky/pubky-ring/releases"
 
-/** At most this many tags and bookmarks are listed; the count says how many there are. */
-private const val LISTED_ITEMS = 50
-
 /**
- * The page's side margin, as on Settings, Bookmarks and the write pages: the sign-in text, its
+ * The page's side margin, as on Settings, You, Bookmarks and the write pages: the sign-in text, its
  * buttons and Sign out start in line with the signed-in rows' icons and the bar's back arrow.
  */
 private val PageMargin = 16.dp
 
 /**
  * The account page: sign in with Pubky Ring or Pubky Passport, wait for the approval (Ring on this
- * phone, a QR code for Ring on another one, or Passport in a browser tab), and once signed in the user
- * and what this phone has of their data. [ringOnThisPhone] says whether an app here handles Ring's
+ * phone, a QR code for Ring on another one, or Passport in a browser tab), and once signed in the user,
+ * their connection status and sign out. [ringOnThisPhone] says whether an app here handles Ring's
  * `pubkyauth://` links; [browserMissing] that no browser took Passport's page.
  */
 @Composable
@@ -92,13 +78,6 @@ fun AccountScreen(
     onBack: () -> Unit,
     /** Why the app asks to sign in now ("Sign in to tag this place."), shown above the sign-in. */
     reason: String? = null,
-    /** How a place (as the cache spells it) reads in a list: its name, else its link in words. */
-    placeLabel: (String) -> String = ::placeText,
-    /**
-     * Opens a listed place (as the cache spells it) on the map. Null where the app cannot open places;
-     * the rows are then not tappable.
-     */
-    onOpenPlace: ((place: String) -> Unit)? = null,
     /** Starts a sign-in that Pubky Passport approves, and opens Passport. */
     onSignInWithPassport: () -> Unit = {},
     /** Opens Passport's page again for the running sign-in's link. */
@@ -153,11 +132,11 @@ fun AccountScreen(
                     }
 
                     is AccountState.SignedIn -> {
-                        SignedIn(state, onSignOut, placeLabel, onOpenPlace)
+                        SignedIn(state, onSignOut)
                     }
 
                     is AccountState.Unavailable -> {
-                        Paragraph(state.reason)
+                        PageIntro(state.reason)
                     }
                 }
             }
@@ -349,31 +328,13 @@ private fun GetRing() {
 private fun SignedIn(
     state: AccountState.SignedIn,
     onSignOut: () -> Unit,
-    placeLabel: (String) -> String,
-    onOpenPlace: ((place: String) -> Unit)?,
 ) {
-    // Only the rows shown are named; naming a place may ask the core to spell it.
-    val tags =
-        remember(state.cached.tags, placeLabel) {
-            state.cached.tags
-                .take(LISTED_ITEMS)
-                .map { PlaceRow(it.place, it.label, placeLabel(it.place)) }
-        }
-    val saved =
-        remember(state.cached.bookmarks, placeLabel) {
-            state.cached.bookmarks
-                .take(LISTED_ITEMS)
-                .map { PlaceRow(it.place, placeLabel(it.place), null) }
-        }
-    // While signing out the rows are the account's last look, no longer places to go to (as on the
-    // Bookmarks page, which counts a signing-out account as signed out).
-    val openPlace = onOpenPlace.takeUnless { state.signingOut }
     var confirmSignOut by rememberSaveable { mutableStateOf(false) }
     if (state.refreshing || state.signingOut) {
         LinearProgressIndicator(Modifier.fillMaxWidth())
     }
     ListItem(
-        leadingContent = { Avatar(state.user) },
+        leadingContent = { ProfileAvatar(state.user, size = AvatarSize) },
         headlineContent = {
             Text(
                 state.user.name ?: "No profile name",
@@ -391,22 +352,6 @@ private fun SignedIn(
         },
     )
     ConnectionLine(state)
-    ItemSection(
-        title = "Your tags",
-        count = state.cached.tags.size,
-        empty = "No tags yet.",
-        items = tags,
-        icon = AppIcons.Tag,
-        onOpen = openPlace,
-    )
-    ItemSection(
-        title = "Your bookmarks",
-        count = state.cached.bookmarks.size,
-        empty = "No bookmarks yet.",
-        items = saved,
-        icon = AppIcons.Bookmark,
-        onOpen = openPlace,
-    )
     OutlinedButton(
         onClick = { confirmSignOut = true },
         enabled = !state.signingOut,
@@ -428,27 +373,7 @@ private fun SignedIn(
     }
 }
 
-/** The user's initial in a circle: [size] 48 dp at the top of the Account page, 40 dp in the Settings row. */
-@Composable
-private fun Avatar(
-    user: AccountUser,
-    size: Dp = AvatarSize,
-) {
-    val initial = user.name?.firstOrNull()?.uppercaseChar()
-    Box(
-        Modifier
-            .size(size)
-            .background(MaterialTheme.colorScheme.primaryContainer, CircleShape),
-        contentAlignment = Alignment.Center,
-    ) {
-        if (initial != null) {
-            Text(initial.toString(), style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.onPrimaryContainer)
-        } else {
-            Icon(AppIcons.AccountCircle, contentDescription = null, tint = MaterialTheme.colorScheme.onPrimaryContainer)
-        }
-    }
-}
-
+/** How [state] connects to its homeserver. */
 @Composable
 private fun ConnectionLine(state: AccountState.SignedIn) {
     val (text, offline) =
@@ -467,7 +392,7 @@ private fun ConnectionLine(state: AccountState.SignedIn) {
             }
         }
     Row(
-        Modifier.padding(horizontal = PageMargin),
+        Modifier.padding(horizontal = PageMargin, vertical = Space.sm),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(Space.sm),
     ) {
@@ -475,51 +400,6 @@ private fun ConnectionLine(state: AccountState.SignedIn) {
         Text(text, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
-
-/** A listed tag or bookmark: its [place] as the cache spells it, and its two lines. */
-private class PlaceRow(
-    val place: String,
-    val headline: String,
-    val supporting: String?,
-)
-
-/**
- * A section of the user's tags or bookmarks. Each row opens its place on the map ([onOpen]), as a
- * row of the Bookmarks page and of Google Maps' and CoMaps' own lists does, behind the icon of its
- * kind (tinted as on the Bookmarks page).
- */
-@Composable
-private fun ItemSection(
-    title: String,
-    count: Int,
-    empty: String,
-    items: List<PlaceRow>,
-    icon: ImageVector,
-    onOpen: ((place: String) -> Unit)?,
-) {
-    SectionHeader(if (count > 0) "$title ($count)" else title, padding = ItemSectionTitlePadding)
-    if (items.isEmpty()) {
-        Paragraph(empty)
-        return
-    }
-    items.take(LISTED_ITEMS).forEach { row ->
-        ListItem(
-            headlineContent = { Text(row.headline, maxLines = ROW_LINES, overflow = TextOverflow.Ellipsis) },
-            supportingContent = row.supporting?.let { { Text(it, maxLines = ROW_LINES, overflow = TextOverflow.Ellipsis) } },
-            leadingContent = { Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant) },
-            modifier = if (onOpen != null) Modifier.clickable { onOpen(row.place) } else Modifier,
-        )
-    }
-    if (count > LISTED_ITEMS) Paragraph("and ${count - LISTED_ITEMS} more")
-}
-
-@Composable
-private fun Paragraph(text: String) {
-    PageIntro(text, padding = PaddingValues(horizontal = PageMargin, vertical = Space.sm))
-}
-
-/** A section's title on the Account page: the list pages' title, its margins the page's. */
-private val ItemSectionTitlePadding = PaddingValues(start = PageMargin, end = PageMargin, top = Space.xl, bottom = Space.sm)
 
 /** The Settings row of the account: who is signed in, or the way to sign in. */
 @Composable
@@ -562,7 +442,7 @@ fun AccountSettingsRow(
         end = RowEnd.Page,
         leading =
             if (state is AccountState.SignedIn) {
-                { Avatar(state.user, size = RowAvatarSize) }
+                { ProfileAvatar(state.user, size = RowAvatarSize) }
             } else {
                 { Icon(AppIcons.AccountCircle, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant) }
             },

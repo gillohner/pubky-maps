@@ -71,10 +71,6 @@ fun AccountRoute(
     onBack: () -> Unit,
     /** Why the app asks to sign in now, when a write waits for it. */
     reason: String? = null,
-    /** How a place (as the cache spells it) reads in a list: its name, else its link in words. */
-    placeLabel: (String) -> String,
-    /** Opens a listed place on the map; null where the app cannot open places. */
-    onOpenPlace: ((place: String) -> Unit)? = null,
 ) {
     val state by account.controller.state.collectAsStateWithLifecycle()
     // A start with no stored sign-in builds no core; the page builds it before Sign in is tapped.
@@ -104,8 +100,6 @@ fun AccountRoute(
         onSignOut = account.controller::signOut,
         onBack = onBack,
         reason = reason,
-        placeLabel = placeLabel,
-        onOpenPlace = onOpenPlace,
         onSignInWithPassport = {
             scope.launch { account.controller.signIn(Signer.PubkyPassport)?.let(openPassport) }
         },

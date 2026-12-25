@@ -58,6 +58,16 @@ import to.pubky.maps.update.UpdateDialog
 import to.pubky.maps.update.UpdateDialogHost
 import to.pubky.maps.update.UpdateStatus
 import to.pubky.maps.update.UpdatesUiState
+import to.pubky.maps.write.Kept
+import to.pubky.maps.write.OwnData
+import to.pubky.maps.write.OwnList
+import to.pubky.maps.write.OwnPost
+import to.pubky.maps.write.OwnTag
+import to.pubky.maps.write.OwnTypedPost
+import to.pubky.maps.write.SavedEntry
+import to.pubky.maps.write.TypedDraft
+import to.pubky.maps.you.YouScreen
+import to.pubky.maps.you.youUiState
 
 /**
  * Screenshots of every screen on a phone (412x915 dp) and a tablet (1280x800 dp), light and dark.
@@ -117,6 +127,7 @@ class ScreenshotTest {
         mapUnavailable: Boolean = false,
         missing: Set<ServicePart> = emptySet(),
         updateReady: Boolean = false,
+        you: AccountUser? = null,
     ) {
         MapScreen(
             attribution =
@@ -127,7 +138,8 @@ class ScreenshotTest {
             mapUnavailable = mapUnavailable,
             onRetryMap = {},
             onMyLocation = {},
-            onOpenSettings = {},
+            onOpenYou = {},
+            you = you,
             updateReady = updateReady,
             missing = missing,
             update = if (updateReady) UpdateNotice(onInstall = {}, onDismiss = {}) else null,
@@ -210,8 +222,79 @@ class ScreenshotTest {
             onRefresh = {},
             onSignOut = {},
             onBack = {},
-            placeLabel = { place -> accountPlaceLabel(place, placeNames, normalize = { it }) },
+        )
+    }
+
+    private val cafeUri = "https://www.openstreetmap.org/node/2405123"
+    private val lindenhofUri = "https://www.openstreetmap.org/way/48210334"
+    private val relationUri = "https://www.openstreetmap.org/relation/1682248"
+    private val benchUri = "geo:47.37689,8.54169"
+
+    @Composable
+    private fun You(
+        account: AccountState = signedIn,
+        updateReady: Boolean = false,
+    ) {
+        val isSignedIn = account is AccountState.SignedIn
+        val own =
+            OwnData(
+                viewer = if (isSignedIn) user.publicKey else null,
+                known = isSignedIn,
+                saved =
+                    listOf(
+                        SavedEntry(cafeUri, Kept.Private, "Café Henrici", summary = "Café · Niederdorfstrasse 1, Zürich"),
+                        SavedEntry(benchUri, Kept.Phone, "View bench", summary = "47.37689, 8.54169"),
+                        SavedEntry(relationUri, Kept.Private, null),
+                    ),
+                lists =
+                    listOf(
+                        OwnList(
+                            "pubky://${user.publicKey}/pub/social/v1/posts/0034B",
+                            Kept.Public,
+                            "Coffee in Zürich",
+                            listOf(cafeUri),
+                            description = "Quiet espresso spots",
+                        ),
+                        OwnList("phone:1", Kept.Phone, "Weekend walk", listOf(benchUri)),
+                    ),
+                posts =
+                    listOf(
+                        OwnPost(
+                            cafeUri,
+                            "Sunny terrace and great flat white.",
+                            at = 200L,
+                            uri = "pubky://${user.publicKey}/pub/social/v1/posts/p1",
+                        ),
+                        OwnPost(lindenhofUri, "", at = 150L, uri = null, photoFile = "/tmp/view.jpg"),
+                    ),
+                typedPosts =
+                    listOf(
+                        OwnTypedPost(cafeUri, TypedDraft.Review(rating = 5, text = "Friendly staff"), at = 180L, uri = "u"),
+                    ),
+                tags =
+                    listOf(
+                        to.pubky.maps.write
+                            .OwnTag(cafeUri, "great coffee"),
+                        to.pubky.maps.write
+                            .OwnTag(lindenhofUri, "quiet"),
+                        to.pubky.maps.write
+                            .OwnTag(benchUri, "bench with a view"),
+                    ),
+                names = placeNames,
+            )
+        YouScreen(
+            state =
+                youUiState(account = account, own = own, placeLabel = { place ->
+                    accountPlaceLabel(place, placeNames, normalize = { it })
+                }),
+            onBack = {},
+            onOpenSettings = {},
+            onOpenAccount = {},
             onOpenPlace = {},
+            onOpenAllBookmarks = {},
+            onOpenCollection = {},
+            onOpenAllCollections = {},
+            updateReady = updateReady,
         )
     }
 
@@ -219,6 +302,36 @@ class ScreenshotTest {
     private val signedIn = AccountState.SignedIn(user, cached, Connection.Online)
     private val offline = AccountState.SignedIn(user, cached, Connection.Offline)
     private val homeserverMissing = setOf(ServicePart.Homeserver)
+
+    @Test
+    fun youPhoneLight() = capture("you", Device.Phone, dark = false) { You() }
+
+    @Test
+    fun youPhoneDark() = capture("you", Device.Phone, dark = true) { You() }
+
+    @Test
+    fun youTabletLight() = capture("you", Device.Tablet, dark = false) { You() }
+
+    @Test
+    fun youTabletDark() = capture("you", Device.Tablet, dark = true) { You() }
+
+    @Test
+    fun youSignedOutPhoneLight() = capture("you-signed-out", Device.Phone, dark = false) { You(account = signedOut) }
+
+    @Test
+    fun youOfflinePhoneLight() = capture("you-offline", Device.Phone, dark = false) { You(account = offline) }
+
+    @Test
+    fun youUpdateReadyPhoneLight() = capture("you-update-ready", Device.Phone, dark = false) { You(updateReady = true) }
+
+    @Test
+    fun youLargeFontPhoneLight() = capture("you", Device.Phone, dark = false, largeFont = true) { You() }
+
+    @Test
+    fun mapSignedInPhoneLight() = capture("map-signed-in", Device.Phone, dark = false) { Map(you = user) }
+
+    @Test
+    fun mapSignedInPhoneDark() = capture("map-signed-in", Device.Phone, dark = true) { Map(you = user) }
 
     @Test
     fun accountPhoneLight() = capture("account", Device.Phone, dark = false) { Account(signedOut) }

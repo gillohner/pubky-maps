@@ -126,7 +126,10 @@ python3 -I "$here/core_threads.py" "$out/threads-signed-out.txt" || fail "the si
 
 open_settings() {
     local xy
-    xy=$(wait_for "Settings" 10) || fail "no Settings button"
+    xy=$(wait_for "You" 10) || fail "no You button"
+    xy=$(tap_to "$xy" "You" "Settings" 15) || fail "You did not open"
+    screenshot you
+    check_alive "you"
     tap_to "$xy" "Settings" "What is stored online" 15 > /dev/null || fail "Settings did not open"
 }
 
@@ -225,7 +228,9 @@ screenshot settings-dark
 # Back on the map before the timed restart, so the dark style, its sprite and fonts are fetched here
 # and the restart has them in MapLibre's cache, as the budget assumes.
 adb shell input keyevent KEYCODE_BACK
-wait_for "Show my location" 15 > /dev/null || fail "back from Settings did not return to the map in Dark"
+wait_for "You" 15 > /dev/null || fail "back from Settings did not return to You in Dark"
+adb shell input keyevent KEYCODE_BACK
+wait_for "Show my location" 15 > /dev/null || fail "back from You did not return to the map in Dark"
 sleep 10
 screenshot map-dark
 check_alive "the map in Dark"
@@ -263,7 +268,9 @@ adb shell input keyevent KEYCODE_BACK
 wait_for "Open-source licences" 15 > /dev/null || fail "back from the licences did not return to Settings"
 
 adb shell input keyevent KEYCODE_BACK
-wait_for "Show my location" 15 > /dev/null || fail "back from Settings did not return to the map"
+wait_for "You" 15 > /dev/null || fail "back from Settings did not return to You"
+adb shell input keyevent KEYCODE_BACK
+wait_for "Show my location" 15 > /dev/null || fail "back from You did not return to the map"
 sleep 3
 screenshot map-after-back
 check_alive "back to the map"

@@ -105,7 +105,7 @@ class SearchTapTargetsTest {
                     mapUnavailable = false,
                     onRetryMap = {},
                     onMyLocation = {},
-                    onOpenSettings = {},
+                    onOpenYou = {},
                     search =
                         MapSearch(
                             state,

@@ -73,7 +73,7 @@ class SearchInteractionTest {
                     mapUnavailable = false,
                     onRetryMap = {},
                     onMyLocation = {},
-                    onOpenSettings = {},
+                    onOpenYou = {},
                     search =
                         MapSearch(
                             SearchState(
@@ -116,7 +116,7 @@ class SearchInteractionTest {
                     mapUnavailable = false,
                     onRetryMap = {},
                     onMyLocation = { locationAsked++ },
-                    onOpenSettings = {},
+                    onOpenYou = {},
                     search =
                         MapSearch(
                             SearchState(
@@ -164,7 +164,7 @@ class SearchInteractionTest {
                     mapUnavailable = false,
                     onRetryMap = {},
                     onMyLocation = {},
-                    onOpenSettings = {},
+                    onOpenYou = {},
                     search =
                         MapSearch(
                             SearchState(
