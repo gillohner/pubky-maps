@@ -279,6 +279,8 @@ Guidance speaks through the phone's speech engine, in US English, with Valhalla'
 | Going off the route | Each time; again only after coming back within 35 m of the line | each time |
 
 - What was said is kept with the guidance, so a recreated screen does not say it again.
+- For an intermediate stop, the voice says `"Arrive at <stop>."` at the step's distance when at
+  least 25 m away and `"You have arrived at <stop>."` only within 25 m, spoken once per stop.
 - Other sound is turned down while it speaks.
 - The round speaker button over the bar switches the voice off and on (TalkBack: the switch "Voice
   guidance"). The choice is kept for the next route.

@@ -65,7 +65,9 @@ class VoicePrompts {
             if ((n to Prompt.Before) in said) return null
             said += n to Prompt.Before
             said += n to Prompt.Warning
-            return intermediateStop?.let { "You have arrived at ${it.name}." }
+            return intermediateStop?.let { stop ->
+                if (distance < ARRIVED_METERS) "You have arrived at ${stop.name}." else "Arrive at ${stop.name}."
+            }
                 ?: step.spoken?.before
                 ?: step.spoken?.alert
                 ?: step.instruction

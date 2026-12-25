@@ -337,4 +337,44 @@ class VoicePromptsTest {
         assertEquals("Turn right onto Seilergraben.", prompts.next(legGuiding(3, 80.0)))
         assertEquals("Your destination is on the right.", prompts.next(legGuiding(4, 20.0, arrived = true)))
     }
+
+    @Test
+    fun anIntermediateStopSaysArriveBeforeArrivedMetersAndYouHaveArrivedOnlyWithinThemOncePerStop() {
+        val start = GeoPoint(47.3779, 8.5403)
+        val stop = GeoPoint(47.3748, 8.5435)
+        val twoLegRoute =
+            Route(
+                points = listOf(start, stop, kunsthaus),
+                seconds = 500.0,
+                meters = 2_200.0,
+                steps =
+                    listOf(
+                        RouteStep("Drive south.", Turn.Depart, 800.0, start, 0, seconds = 180.0),
+                        RouteStep("Your destination is on the left.", Turn.Arrive, 0.0, stop, 1),
+                        RouteStep("Head east.", Turn.Depart, 1_400.0, stop, 1, seconds = 320.0),
+                        RouteStep("Your destination is on the right.", Turn.Arrive, 0.0, kunsthaus, 2),
+                    ),
+                legs =
+                    listOf(
+                        RouteLeg(seconds = 180.0, meters = 800.0, stepRange = 0 until 2, endPointIndex = 1),
+                        RouteLeg(seconds = 320.0, meters = 1_400.0, stepRange = 2 until 4, endPointIndex = 2),
+                    ),
+            )
+        val central = RouteStop("osm:node/21", stop, "Central")
+
+        fun legGuiding(
+            toNext: Double,
+            mode: TravelMode,
+        ) = guiding(1, toNext, mode = mode, on = twoLegRoute).copy(stops = listOf(central))
+
+        val carPrompts = VoicePrompts()
+        assertEquals("Drive south.", carPrompts.next(legGuiding(700.0, TravelMode.Car)))
+        assertEquals("In 400 meters, arrive at Central.", carPrompts.next(legGuiding(400.0, TravelMode.Car)))
+        assertEquals("Arrive at Central.", carPrompts.next(legGuiding(100.0, TravelMode.Car)))
+        assertNull(carPrompts.next(legGuiding(20.0, TravelMode.Car)))
+
+        val walkPrompts = VoicePrompts()
+        assertEquals("You have arrived at Central.", walkPrompts.next(legGuiding(20.0, TravelMode.Walk)))
+        assertNull(walkPrompts.next(legGuiding(10.0, TravelMode.Walk)))
+    }
 }
