@@ -12,6 +12,9 @@ are binding; [docs/development.md](docs/development.md) explains the tools and C
    code is as it is before you change it.
 5. [docs/architecture.md](docs/architecture.md) for modules, data stores and servers, and
    [docs/development.md](docs/development.md) for build, tests and CI.
+6. [docs/PRODUCT.md](docs/PRODUCT.md) for what the app is for and the rules a change must respect,
+   [docs/DESIGN.md](docs/DESIGN.md) before you change a screen, and
+   [docs/SECURITY.md](docs/SECURITY.md) before you touch sign-in, links, files, servers or updates.
 
 ## Where to write what
 
@@ -24,6 +27,8 @@ Update the docs in the same pull request as the change.
 | Build, tests, CI or releases | `docs/development.md` |
 | Modules, data stores, server lists, networking | `docs/architecture.md` |
 | A new top-level area, the install steps or the quick start | `README.md` (keep it short; link to the feature doc) |
+| A rule for the whole product, for every screen, or about what the app protects | `docs/PRODUCT.md`, `docs/DESIGN.md` or `docs/SECURITY.md`: one line, with its reason |
+| How to check a change | [.agents/skills/verify/SKILL.md](.agents/skills/verify/SKILL.md) |
 | A design for work that is not built yet | `docs/design/<topic>.md`, with a status line at the top; what a change builds moves into the feature doc |
 
 ## Wording
@@ -33,6 +38,9 @@ Update the docs in the same pull request as the change.
 - Write plain, short English; say what the user can do first, then the detail.
 
 ## Gates
+
+Which check to run first, how long it takes and what it does not prove:
+[.agents/skills/verify/SKILL.md](.agents/skills/verify/SKILL.md). Use it before you call a change done.
 
 A change is done when all of these pass on its head commit:
 
