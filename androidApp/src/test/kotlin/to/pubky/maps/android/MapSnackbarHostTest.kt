@@ -37,6 +37,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import to.pubky.maps.config.MapLayerChoice
+import to.pubky.maps.config.NO_SHARPER_IMAGERY_TEXT
 import to.pubky.maps.config.ServerDefaults
 import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.links.OsmId
@@ -112,6 +113,7 @@ class MapSnackbarHostTest {
     private var foragingForest by mutableStateOf<ForagingForest?>(null)
     private var areaPicker by mutableStateOf<AreaPickerUi?>(null)
     private var foragingPicker by mutableStateOf<ForagingGridPickerUi?>(null)
+    private var imageryNote by mutableStateOf<String?>(null)
 
     private fun show() {
         compose.setContent {
@@ -141,6 +143,7 @@ class MapSnackbarHostTest {
                     foragingForest = foragingForest,
                     areaPicker = areaPicker,
                     foragingPicker = foragingPicker,
+                    imageryNote = imageryNote,
                     onCloseForagingCell = {
                         foragingCell = null
                         foragingForest = null
@@ -377,6 +380,51 @@ class MapSnackbarHostTest {
         assertTrue("snackbar $snackbar should stay inside trailing margin 584.dp", snackbar.right <= 584.dp)
         val credits = compose.onNodeWithContentDescription("Map data", substring = true).assertIsDisplayed().getUnclippedBoundsInRoot()
         assertTrue("credits $credits should start at or after uncoveredLeft $uncoveredLeft", credits.left >= uncoveredLeft)
+    }
+
+    @Test
+    fun imageryNoteAndSnackbarDoNotOverlapOnBarePhone() {
+        imageryNote = NO_SHARPER_IMAGERY_TEXT
+        show()
+        showSnackbar()
+        assertSnackbarOnceDisplayed()
+        val snackbar = compose.onNodeWithText(snackbarText).getUnclippedBoundsInRoot()
+        val note = compose.onNodeWithText(NO_SHARPER_IMAGERY_TEXT).assertIsDisplayed().getUnclippedBoundsInRoot()
+        val credits = compose.onNodeWithContentDescription("Map data", substring = true).assertIsDisplayed().getUnclippedBoundsInRoot()
+        assertTrue("snackbar $snackbar should sit above imagery note $note", snackbar.bottom <= note.top)
+        assertTrue("imagery note $note should sit above credits $credits", note.bottom <= credits.top)
+    }
+
+    @Test
+    fun imageryNoteAndSnackbarDoNotOverlapAbovePeekingResultsSheet() {
+        imageryNote = NO_SHARPER_IMAGERY_TEXT
+        searchState = sampleResults()
+        show()
+        showSnackbar()
+        assertSnackbarOnceAbovePane(SEARCH_RESULTS)
+        val snackbar = compose.onNodeWithText(snackbarText).getUnclippedBoundsInRoot()
+        val note = compose.onNodeWithText(NO_SHARPER_IMAGERY_TEXT).assertIsDisplayed().getUnclippedBoundsInRoot()
+        val credits = compose.onNodeWithContentDescription("Map data", substring = true).assertIsDisplayed().getUnclippedBoundsInRoot()
+        assertTrue("snackbar $snackbar should sit above imagery note $note", snackbar.bottom <= note.top)
+        assertTrue("imagery note $note should sit above credits $credits", note.bottom <= credits.top)
+    }
+
+    @Test
+    @Config(qualifiers = "w600dp-h900dp-notnight-mdpi")
+    fun imageryNoteAndSnackbarDoNotOverlapInWideWindowWithStartSearch() {
+        imageryNote = NO_SHARPER_IMAGERY_TEXT
+        startSearch = StartSearch(MapSearch(SearchState(mode = SearchMode.Editing), emptyList(), null, SearchActions()), "Choose start")
+        val longMessage = "Couldn't reach the route server right now, please check your connection and try again."
+        show()
+        showSnackbar(longMessage)
+        assertSnackbarOnceDisplayed(longMessage)
+        val uncoveredLeft = 376.dp + 16.dp
+        val snackbar = compose.onNodeWithText(longMessage).getUnclippedBoundsInRoot()
+        val note = compose.onNodeWithText(NO_SHARPER_IMAGERY_TEXT).assertIsDisplayed().getUnclippedBoundsInRoot()
+        val credits = compose.onNodeWithContentDescription("Map data", substring = true).assertIsDisplayed().getUnclippedBoundsInRoot()
+        assertTrue("snackbar $snackbar should sit above imagery note $note", snackbar.bottom <= note.top)
+        assertTrue("imagery note $note should sit above credits $credits", note.bottom <= credits.top)
+        assertTrue("imagery note $note should start at or after uncoveredLeft $uncoveredLeft", note.left >= uncoveredLeft)
     }
 
     @Test
