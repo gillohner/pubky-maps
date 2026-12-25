@@ -271,15 +271,16 @@ sheet:
 - The choice is kept in the settings, and the map opens with it the next time.
 - Each tile layer is drawn from the first server of its list that serves a tile ([Settings and
   servers](settings-and-servers.md)); Terrain, Transit, Cycling, Hiking, Trail conditions and
-  Street view all draw above every fill, building, road and bridge of the base map and under the
-  street and place names after them (labels a dark style puts lower, such as water names, stay
-  readable through them, and thin border lines that follow street names may cross over an overlay),
-  over Satellite and in Offline mode too (Trail conditions only online). Bitcoin draws from the
-  phone, Outdoor essentials from the base map's tiles, Wheelchair access and Vegan from Overpass
-  online or from your regions and areas offline (below), Trail conditions from Overpass online from
-  zoom 14, and Foraging from Open-Meteo online from zoom 10 (with forest leaf types from Overpass
-  from zoom 14). A layer's credit shows in **Map data** while it is drawn. A layer that is off
-  asks nothing. Pubky places off also stops asking Pinakes for the places in view.
+  Street view all draw above every fill, building, road and bridge of the base map (and Transit,
+  Cycling, Hiking, Trail conditions and Street view over Satellite too) and under the street and
+  place names after them (labels a dark style puts lower, such as water names, stay readable
+  through them, and thin border lines that follow street names may cross over an overlay), in both
+  light and dark themes. Bitcoin draws from the phone, Outdoor essentials from the base map's tiles,
+  Wheelchair access and Vegan from Overpass online or from your regions and areas offline (below),
+  Trail conditions from Overpass online from zoom 14, and Foraging from Open-Meteo online from zoom
+  10 (with forest leaf types from Overpass from zoom 14). A layer's credit shows in **Map data**
+  while it is drawn. A layer that is off asks nothing. Pubky places off also stops asking Pinakes
+  for the places in view.
 - When no server of a layer's list answers, one line under the toggles names every such layer
   ("Can't reach the terrain map and the hiking layer") with **Try again**, and the map's notice
   says "Can't reach map layers" (street-level photos keep their own "Can't reach street-level
