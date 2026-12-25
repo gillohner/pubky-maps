@@ -54,7 +54,7 @@ read on any map style, and the same thing has the same colour everywhere.
 | --- | --- |
 | Teal `#00897B` | Pubky places (their names `#00695C` light, `#4DB6AC` dark) |
 | Red `#D93025` | A place's pin, search's result pins, the marks of a kind of place, a problem |
-| Blue `#1A73E8` | The route (edge `#0B4FB3`). Blue, so it reads apart from the teal Pubky places |
+| Blue `#1A73E8` | The route (edge `#0B4FB3`) and the user's location dot (accuracy circle 8 % fill, 22 % edge). Blue, so it reads apart from the teal Pubky places |
 | Purple `#7B1FA2` | Bookmarks |
 | Purple `#8E24AA` | A track and its waypoints (edge `#4A148C`) |
 | Orange `#FF6F00` | Where street-level photos were taken |

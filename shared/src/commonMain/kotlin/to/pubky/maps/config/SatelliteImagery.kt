@@ -2,6 +2,8 @@ package to.pubky.maps.config
 
 import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.place.GeoBox
+import to.pubky.maps.place.splitViewBoxes
+import to.pubky.maps.place.wrapLongitude
 import kotlin.math.PI
 import kotlin.math.asinh
 import kotlin.math.floor
@@ -20,7 +22,15 @@ data class AerialSourceSpec(
 ) {
     val isRegional: Boolean get() = boxes.isNotEmpty()
 
-    fun covers(point: GeoPoint): Boolean = boxes.any { it.contains(point) }
+    fun covers(point: GeoPoint): Boolean {
+        val wrapped =
+            if (point.lon in -180.0..180.0) {
+                point
+            } else {
+                point.copy(lon = wrapLongitude(point.lon))
+            }
+        return boxes.any { it.contains(wrapped) }
+    }
 }
 
 /** One MapLibre raster source/layer entry produced for [MapType.Satellite] in bottom-to-top draw order. */
@@ -34,6 +44,18 @@ data class SatelliteDrawLayer(
 
 /** Minimum zoom at which national aerial orthophotos replace Sentinel-2 inside their coverage boxes. */
 internal const val NATIONAL_AERIAL_MIN_ZOOM = 12
+
+/** Zoom from which nearby regional aerial boxes are declared so tiles are ready at zoom 12. */
+internal const val SATELLITE_REGIONAL_DECLARE_MIN_ZOOM = 10.5
+
+/** Minimum geographic margin (degrees) added around a view box so normal panning never churns raster layers. */
+internal const val SATELLITE_MIN_VIEW_PAD_DEG = 0.25
+
+/**
+ * Factor beyond which an existing window's buffered box is rebuilt smaller at rest. Larger than 2x
+ * so a single zoom step in (halving the view span) keeps the same window without churn.
+ */
+private const val SATELLITE_WINDOW_SHRINK_FACTOR = 3.0
 
 /** Sentinel-2's 10 m pixels have no sharper tiles left past zoom 14. */
 internal const val SENTINEL_SHARP_LIMIT_ZOOM = 14.0
@@ -231,32 +253,162 @@ fun aerialBorderColorOf(url: String): AerialBorderColor? =
 /** Whether [url] belongs to a regional aerial WMTS whose border tiles may need blank-border filtering. */
 fun isBlankAerialTileCandidate(url: String): Boolean = aerialBorderColorOf(url) != null
 
+/** Viewport edge bounds used to decide which regional Satellite boxes are near the screen. */
+data class SatelliteViewBounds(
+    val west: Double,
+    val south: Double,
+    val east: Double,
+    val north: Double,
+)
+
+/** Active regional box filter and zoom gate passed to MapLibre's Satellite raster layers. */
+data class SatelliteLayerWindow(
+    val boxes: List<GeoBox>,
+    val includeRegional: Boolean,
+)
+
+/**
+ * Expands [view] by at least its own span (and at least [SATELLITE_MIN_VIEW_PAD_DEG] on each side)
+ * so panning across a city keeps the same Satellite layer declarations without churn.
+ */
+fun bufferedSatelliteBox(view: GeoBox): GeoBox {
+    val padLon = maxOf(view.east - view.west, SATELLITE_MIN_VIEW_PAD_DEG)
+    val padLat = maxOf(view.north - view.south, SATELLITE_MIN_VIEW_PAD_DEG)
+    return GeoBox(
+        west = (view.west - padLon).coerceAtLeast(-180.0),
+        south = (view.south - padLat).coerceAtLeast(-90.0),
+        east = (view.east + padLon).coerceAtMost(180.0),
+        north = (view.north + padLat).coerceAtMost(90.0),
+    )
+}
+
+/**
+ * Fallback buffered Satellite box around ([centerLat], [centerLon]), wrapping longitudes past ±180°,
+ * before the first map viewport bounds are known.
+ */
+fun fallbackSatelliteViewBox(
+    centerLat: Double,
+    centerLon: Double,
+): GeoBox {
+    val lon = wrapLongitude(centerLon)
+    val lat = centerLat.coerceIn(-90.0, 90.0)
+    return bufferedSatelliteBox(
+        GeoBox(
+            west = (lon - 0.15).coerceAtLeast(-180.0),
+            south = (lat - 0.15).coerceAtLeast(-90.0),
+            east = (lon + 0.15).coerceAtMost(180.0),
+            north = (lat + 0.15).coerceAtMost(90.0),
+        ),
+    )
+}
+
+/**
+ * Fallback buffered Satellite box around [center] before the first map viewport bounds are known.
+ */
+fun fallbackSatelliteViewBox(center: GeoPoint): GeoBox = fallbackSatelliteViewBox(center.lat, center.lon)
+
+/**
+ * Wraps [bounds] onto `[-180, 180]` via [splitViewBoxes] (whole width when `>= 360°`, else one box
+ * or two boxes split across the antimeridian when wrapped `west > east`).
+ */
+fun satelliteViewBoxes(bounds: SatelliteViewBounds): List<GeoBox> = splitViewBoxes(bounds.west, bounds.south, bounds.east, bounds.north)
+
+/**
+ * Computes the next [SatelliteLayerWindow] from the previous [current] window, camera motion
+ * [moving], [zoom], optional viewport [bounds], and [center]. When [current] is null (initial
+ * frame or switch to Satellite), seeds immediately even if the camera is still moving; when
+ * zooming past [SATELLITE_REGIONAL_DECLARE_MIN_ZOOM] turns regional layers on, rebuilds boxes
+ * from the current view immediately as well. Thereafter updates boxes only at rest when the
+ * view escapes [current] or [current] is more than [SATELLITE_WINDOW_SHRINK_FACTOR] times as
+ * wide or tall as the current buffered box.
+ */
+fun nextSatelliteLayerWindow(
+    current: SatelliteLayerWindow?,
+    moving: Boolean,
+    zoom: Double,
+    bounds: SatelliteViewBounds?,
+    center: GeoPoint,
+): SatelliteLayerWindow {
+    val nowRegional = zoom >= SATELLITE_REGIONAL_DECLARE_MIN_ZOOM
+    val nextRegional =
+        if (current == null || (nowRegional != current.includeRegional && (!moving || nowRegional))) {
+            nowRegional
+        } else {
+            current.includeRegional
+        }
+    val regionalTurnedOn = nextRegional && current?.includeRegional == false
+    val nextBoxes =
+        if (bounds == null) {
+            if (current == null || regionalTurnedOn) {
+                listOf(fallbackSatelliteViewBox(center))
+            } else {
+                current.boxes
+            }
+        } else {
+            val viewParts = satelliteViewBoxes(bounds)
+            val allContained = current != null && viewParts.all { part -> current.boxes.any { it.contains(part) } }
+            if (current == null || regionalTurnedOn) {
+                viewParts.map(::bufferedSatelliteBox)
+            } else if (moving) {
+                current.boxes
+            } else {
+                val newBoxes = viewParts.map(::bufferedSatelliteBox)
+                if (!allContained || isMuchLargerSatelliteWindow(current.boxes, newBoxes)) {
+                    newBoxes
+                } else {
+                    current.boxes
+                }
+            }
+        }
+    return SatelliteLayerWindow(boxes = nextBoxes, includeRegional = nextRegional)
+}
+
+private fun isMuchLargerSatelliteWindow(
+    current: List<GeoBox>,
+    target: List<GeoBox>,
+): Boolean {
+    if (current.isEmpty() || target.isEmpty()) return true
+    val currentLon = current.sumOf { it.east - it.west }
+    val targetLon = target.sumOf { it.east - it.west }
+    val currentLat = current.maxOf { it.north - it.south }
+    val targetLat = target.maxOf { it.north - it.south }
+    return currentLon > targetLon * SATELLITE_WINDOW_SHRINK_FACTOR ||
+        currentLat > targetLat * SATELLITE_WINDOW_SHRINK_FACTOR
+}
+
 /**
  * The Satellite raster layers to draw in MapLibre from bottom to top for the user's [servers] list
  * and the [winner] selected by `TileLayers`. Entries earlier in [servers] sit higher on the map
  * (IGN France and basemap.at sit above swisstopo so their blank border tiles let swisstopo through
  * while sharp French/Austrian photos cover swisstopo's blurry out-of-country mosaic), so
  * higher-priority regional layers draw over lower-priority ones and over the global base layer
- * underneath.
+ * underneath. When [viewBoxes] is given, only regional boxes overlapping any box in [viewBoxes]
+ * (and only when [includeRegional] is true) are included, avoiding declaring all 70 regional
+ * raster layers when viewing a single area.
  */
 fun satelliteLayersToDraw(
     servers: List<ServerEntry>,
     winner: ServerEntry,
+    viewBoxes: List<GeoBox>? = null,
+    includeRegional: Boolean = true,
 ): List<SatelliteDrawLayer> {
     val layers = ArrayList<SatelliteDrawLayer>()
     for (index in servers.indices.reversed()) {
         val entry = servers[index]
         val spec = satelliteSpecOf(entry.url)
         if (spec.isRegional) {
+            if (!includeRegional) continue
             spec.boxes.forEachIndexed { boxIndex, box ->
-                layers +=
-                    SatelliteDrawLayer(
-                        idSuffix = "satellite-$index-$boxIndex",
-                        url = entry.url,
-                        minZoom = spec.minZoom,
-                        maxZoom = spec.maxZoom,
-                        boundingBox = box,
-                    )
+                if (viewBoxes == null || viewBoxes.any { it.overlaps(box) }) {
+                    layers +=
+                        SatelliteDrawLayer(
+                            idSuffix = "satellite-$index-$boxIndex",
+                            url = entry.url,
+                            minZoom = spec.minZoom,
+                            maxZoom = spec.maxZoom,
+                            boundingBox = box,
+                        )
+                }
             }
         } else if (entry.url == winner.url) {
             layers +=

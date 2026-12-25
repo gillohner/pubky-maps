@@ -223,11 +223,13 @@ sheet:
    **Terrain** shades the hills over it under the base map's labels. **Satellite** draws national
    aerial orthophotos where they exist (IGN France, basemap.at, PDOK Netherlands and PNOA Spain to
    zoom 19, swisstopo SWISSIMAGE to zoom 20, USGS to zoom 16, each bounded to stepped country
-   boxes from zoom 12; IGN France and basemap.at sit above swisstopo so sharp French and Austrian
+   boxes declared only where they overlap a buffered view area from zoom 10.5 and drawn from
+   zoom 12; IGN France and basemap.at sit above swisstopo so sharp French and Austrian
    photos cover swisstopo's out-of-country mosaic while their transparent/blank border tiles let
    swisstopo through inside Switzerland) over Sentinel-2 cloudless imagery of 2016 (zooms 0–15
    globally, falling through on failed or blank/partly-blank border tiles whose solid opaque
-   edge-connected border colour—including USGS zoom-12 white JPEG borders, while leaving zoom-13+
+   edge-connected border colour—plus a 2 px fringe around that cleared border to strip JPEG ringing
+   dots, including USGS zoom-12 white JPEG borders, while leaving zoom-13+
    PNGs with alpha untouched—is made transparent while interior whites such as snow and roofs
    stay opaque; a quiet "No sharper imagery here" note shows above the credits chip past zoom 14
    where only Sentinel-2 exists; because coverage uses stepped bounding rectangles rather than
@@ -472,13 +474,15 @@ zoom 12 and 13 as one cell fills the screen, while the centre badge stays visibl
 
 ## Credits and Map data
 
-The map always shows the copyright credits of the style it draws, from its server-list entry, as one
-chip: "© OpenMapTiles © OpenStreetMap" on the default style ("contributors" is left out), every
-credit when the style has no copyright line. TalkBack reads it as "Map data" with its credits. A tap
-opens **Map data**, a panel at the bottom with every credit of what the map shows, each a link: the
-map's style in full, search's sources while results are on the map, the routing server's while a
-route is on it, and last **Report a map error**. The panel reaches at most under the status bar;
-on a short screen (a phone in landscape, the largest font) its rows scroll under its title. See
+The map always shows the copyright credits of the style and imagery it draws, from their
+server-list entries, as one chip: "© OpenMapTiles © OpenStreetMap" on the default style
+("contributors" is left out), joined on Satellite by the active imagery's short credit (such as
+"© swisstopo", "USGS" or "Sentinel-2 by EOX"), or every credit when none is a copyright or named
+chip credit. TalkBack reads it as "Map data" with its credits. A tap opens **Map data**, a panel at
+the bottom with every credit of what the map shows in full, each a link: the map's style and
+layers, search's sources while results are on the map, the routing server's while a route is on it,
+and last **Report a map error**. The panel reaches at most under the status bar; on a short screen (a
+phone in landscape, the largest font) its rows scroll under its title. See
 [Data sources](../data-sources.md).
 
 The results, the route sheet and guidance show no credits of their own; the route sheet's **More**

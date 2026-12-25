@@ -136,8 +136,12 @@ class BlankAerialTileTest {
                 ) as AerialTileFilter.TransparentPng
             val decoded = BitmapFactory.decodeByteArray(partial.bytes, 0, partial.bytes.size)
             try {
-                // Edge-connected white border is stripped; interior white roof and green forest stay opaque.
+                // Edge-connected white border and its 2 px ringing fringe are stripped; interior white
+                // roof and green forest beyond the 2 px fringe stay opaque.
                 assertEquals(0, Color.alpha(decoded.getPixel(240, 128)))
+                assertEquals(0, Color.alpha(decoded.getPixel(191, 128)))
+                assertEquals(0, Color.alpha(decoded.getPixel(190, 128)))
+                assertEquals(255, Color.alpha(decoded.getPixel(189, 128)))
                 assertEquals(255, Color.alpha(decoded.getPixel(60, 100)))
                 assertEquals(Color.WHITE, decoded.getPixel(60, 100))
                 assertEquals(255, Color.alpha(decoded.getPixel(20, 20)))
@@ -242,6 +246,111 @@ class BlankAerialTileTest {
         } finally {
             alphaWhite.recycle()
         }
+    }
+
+    @Test
+    fun liveIgnBaselZ16BorderTilesClearTwoPxRingingFringeAndKeepNonBorderTiles() {
+        // Non-border French/Rhine tile at z16 stays Keep (no border cleared, real roofs untouched).
+        val clean = resourceBytes("aerial/ign-34147-22897.jpg")
+        assertEquals(AerialTileFilter.Keep, filterAerialTileBorder(clean, AerialBorderColor.White))
+
+        val borderTiles =
+            listOf(
+                "aerial/ign-34147-22899.jpg",
+                "aerial/ign-34148-22899.jpg",
+                "aerial/ign-34149-22897.jpg",
+                "aerial/ign-34149-22898.jpg",
+                "aerial/ign-34149-22899.jpg",
+            )
+        for (path in borderTiles) {
+            val raw = resourceBytes(path)
+            val src = BitmapFactory.decodeByteArray(raw, 0, raw.size)
+            val filtered = filterAerialTileBorder(raw, AerialBorderColor.White) as AerialTileFilter.TransparentPng
+            val decoded = BitmapFactory.decodeByteArray(filtered.bytes, 0, filtered.bytes.size)
+            try {
+                val w = src.width
+                val h = src.height
+                val baseMask = baseWhiteBorderMask(src)
+                var clearedFringeBright = 0
+                var opaqueCount = 0
+                for (y in 0 until h) {
+                    for (x in 0 until w) {
+                        val idx = y * w + x
+                        val alpha = Color.alpha(decoded.getPixel(x, y))
+                        if (alpha == 255) opaqueCount++
+                        if (!baseMask[idx] && withinTwoPx(baseMask, w, h, x, y)) {
+                            assertEquals("2 px border fringe must be transparent at ($x,$y) in $path", 0, alpha)
+                            val px = src.getPixel(x, y)
+                            if (Color.red(px) >= 200 && Color.green(px) >= 200 && Color.blue(px) >= 200) {
+                                clearedFringeBright++
+                            }
+                        }
+                    }
+                }
+                assertTrue("Expected bright JPEG fringe cleared on $path (got $clearedFringeBright)", clearedFringeBright > 200)
+                assertTrue("Expected opaque imagery remaining on $path (got $opaqueCount)", opaqueCount > 20_000)
+            } finally {
+                src.recycle()
+                decoded.recycle()
+            }
+        }
+    }
+
+    private fun baseWhiteBorderMask(bitmap: Bitmap): BooleanArray {
+        val w = bitmap.width
+        val h = bitmap.height
+        val total = w * h
+        val pixels = IntArray(total)
+        bitmap.getPixels(pixels, 0, w, 0, 0, w, h)
+        val visited = BooleanArray(total)
+        val queue = IntArray(total)
+        var head = 0
+        var tail = 0
+
+        fun isWhite(px: Int) = Color.red(px) >= 250 && Color.green(px) >= 250 && Color.blue(px) >= 250
+
+        fun enqueue(idx: Int) {
+            if (!visited[idx] && isWhite(pixels[idx])) {
+                visited[idx] = true
+                queue[tail++] = idx
+            }
+        }
+        for (x in 0 until w) {
+            enqueue(x)
+            if (h > 1) enqueue((h - 1) * w + x)
+        }
+        for (y in 1 until h - 1) {
+            enqueue(y * w)
+            if (w > 1) enqueue(y * w + (w - 1))
+        }
+        while (head < tail) {
+            val idx = queue[head++]
+            val x = idx % w
+            val y = idx / w
+            if (x > 0) enqueue(idx - 1)
+            if (x + 1 < w) enqueue(idx + 1)
+            if (y > 0) enqueue(idx - w)
+            if (y + 1 < h) enqueue(idx + w)
+        }
+        return visited
+    }
+
+    private fun withinTwoPx(
+        mask: BooleanArray,
+        w: Int,
+        h: Int,
+        x: Int,
+        y: Int,
+    ): Boolean {
+        for (dy in -2..2) {
+            val ny = y + dy
+            if (ny !in 0 until h) continue
+            for (dx in -2..2) {
+                val nx = x + dx
+                if (nx in 0 until w && mask[ny * w + nx]) return true
+            }
+        }
+        return false
     }
 
     @Test

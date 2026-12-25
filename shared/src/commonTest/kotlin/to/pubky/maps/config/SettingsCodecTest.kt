@@ -33,6 +33,36 @@ class SettingsCodecTest {
     }
 
     @Test
+    fun satelliteServerListEditsKeepShortChipCreditsAcrossRoundTrip() {
+        val reordered = AppSettings().withServerMoved(Service.Satellite, ServerDefaults.USGS_URL, -1)
+        val roundTripped = codec.decode(codec.encode(reordered))
+        val sentinel = roundTripped.servers[Service.Satellite].single { it.url == ServerDefaults.SENTINEL2_URL }
+        val usgs = roundTripped.servers[Service.Satellite].single { it.url == ServerDefaults.USGS_URL }
+        assertEquals("Sentinel-2 by EOX", sentinel.attribution.single().chipLabel)
+        assertEquals("USGS", usgs.attribution.single().chipLabel)
+    }
+
+    @Test
+    fun satelliteServerListStoredWithoutChipLabelTakesBuiltInChipCredits() {
+        val reordered = AppSettings().withServerMoved(Service.Satellite, ServerDefaults.USGS_URL, -1)
+        val storedWithoutChipLabel =
+            codec
+                .encode(reordered)
+                .replace(Regex(""",?\s*"chipLabel":\s*"[^"]*""""), "")
+        assertFalse("chipLabel" in storedWithoutChipLabel, storedWithoutChipLabel)
+
+        val decoded = codec.decode(storedWithoutChipLabel)
+        val sentinel = decoded.servers[Service.Satellite].single { it.url == ServerDefaults.SENTINEL2_URL }
+        val usgs = decoded.servers[Service.Satellite].single { it.url == ServerDefaults.USGS_URL }
+        assertEquals("Sentinel-2 by EOX", sentinel.attribution.single().chipLabel)
+        assertEquals("USGS", usgs.attribution.single().chipLabel)
+
+        val movedBack = decoded.withServerMoved(Service.Satellite, ServerDefaults.USGS_URL, 1)
+        assertTrue(movedBack.isDefaultServerList(Service.Satellite))
+        assertEquals(AppSettings(), movedBack)
+    }
+
+    @Test
     fun theFileNamesItsSchemaVersionAndOnlyHoldsChanges() {
         val text = codec.encode(AppSettings().withOpenIn(OpenInApp.Waze, false))
 

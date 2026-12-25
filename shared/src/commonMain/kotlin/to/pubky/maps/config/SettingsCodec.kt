@@ -77,6 +77,7 @@ class SettingsCodec(
 private data class StoredLink(
     val label: String,
     val url: String,
+    val chipLabel: String? = null,
 )
 
 @Serializable
@@ -124,7 +125,11 @@ private fun AppSettings.toStored(schemaVersion: Int) =
                 .mapKeys { it.key.key }
                 .mapValues { (_, list) ->
                     list.map { entry ->
-                        StoredServer(entry.name, entry.url, entry.attribution.map { StoredLink(it.label, it.url) })
+                        StoredServer(
+                            entry.name,
+                            entry.url,
+                            entry.attribution.map { StoredLink(it.label, it.url, it.chipLabel) },
+                        )
                     }
                 },
         storage = storageChoices.entries.associate { it.key.key to it.value.key },
@@ -147,17 +152,24 @@ private fun StoredSettings.toSettings(): AppSettings {
         servers.entries
             .mapNotNull { (key, stored) ->
                 val service = Service.fromKey(key) ?: return@mapNotNull null
+                val defaults = ServerDefaults.lists[service]
                 val list =
                     stored
                         .mapNotNull { server ->
                             val url = ServerUrl.parse(server.url) as? ServerUrl.Valid ?: return@mapNotNull null
+                            val builtIn = defaults.firstOrNull { it.url == url.url }
                             ServerEntry(
                                 name = server.name.ifBlank { url.host },
                                 url = url.url,
                                 attribution =
                                     server.attribution
                                         .filter { ServerUrl.parse(it.url) is ServerUrl.Valid }
-                                        .map { AttributionLink(it.label, it.url) },
+                                        .map { link ->
+                                            val chipLabel =
+                                                link.chipLabel
+                                                    ?: builtIn?.attribution?.firstOrNull { it.url == link.url }?.chipLabel
+                                            AttributionLink(link.label, link.url, chipLabel)
+                                        },
                             )
                         }.distinctBy { it.url }
                 if (list.isEmpty()) null else service to list

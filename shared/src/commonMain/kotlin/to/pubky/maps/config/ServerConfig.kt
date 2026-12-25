@@ -6,16 +6,23 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import to.pubky.maps.update.UpdateChannel
 
-/** A credit the map must show for the data or tiles it draws. */
+/**
+ * A credit the map must show for the data or tiles it draws. [chipLabel] gives a short name for the
+ * map's credits chip when the full [label] has no leading "©" or is too long for the chip.
+ */
 data class AttributionLink(
     val label: String,
     val url: String,
+    val chipLabel: String? = null,
 ) {
     /**
      * [label] as a line of credits shows it: a no-break space after "©", so a wrapped line (a narrow
      * screen, a large font) never leaves "©" at its end with what it credits on the next line.
      */
     val lineLabel: String get() = label.replace("© ", "©\u00A0")
+
+    /** The shorter form for the map's credits chip. */
+    internal val chipText: String get() = (chipLabel ?: lineLabel).replace("© ", "©\u00A0").removeSuffix(" contributors")
 }
 
 /** One server of a [Service]: its address, a name to show, and (for map styles) the credits for what it draws. */

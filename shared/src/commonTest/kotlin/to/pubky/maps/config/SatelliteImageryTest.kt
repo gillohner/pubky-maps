@@ -1,6 +1,9 @@
 package to.pubky.maps.config
 
 import to.pubky.maps.links.GeoPoint
+import to.pubky.maps.map.mapPoint
+import to.pubky.maps.place.GeoBox
+import kotlin.math.abs
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -313,6 +316,273 @@ class SatelliteImageryTest {
     }
 
     @Test
+    fun viewBoxAndZoomDeclareOnlyTouchedRegionalBoxesInsteadOfAllSeventyOneLayers() {
+        val lucerneBoxes = listOf(fallbackSatelliteViewBox(lucerne))
+        val lucerneDrawn = satelliteLayersToDraw(defaultList, sentinel2, viewBoxes = lucerneBoxes, includeRegional = true)
+        assertEquals(listOf(ServerDefaults.SENTINEL2_URL, ServerDefaults.SWISSTOPO_URL), lucerneDrawn.map { it.url })
+
+        val kansas = GeoPoint(38.5, -98.0)
+        val kansasBoxes = listOf(fallbackSatelliteViewBox(kansas))
+        val kansasDrawn = satelliteLayersToDraw(defaultList, sentinel2, viewBoxes = kansasBoxes, includeRegional = true)
+        assertEquals(listOf(ServerDefaults.SENTINEL2_URL, ServerDefaults.USGS_URL), kansasDrawn.map { it.url })
+
+        val berlinBoxes = listOf(fallbackSatelliteViewBox(berlin))
+        val berlinDrawn = satelliteLayersToDraw(defaultList, sentinel2, viewBoxes = berlinBoxes, includeRegional = true)
+        assertEquals(listOf(ServerDefaults.SENTINEL2_URL), berlinDrawn.map { it.url })
+
+        // Border area (Basel) still declares IGN above swisstopo over Sentinel-2 while staying small.
+        val baselBoxes = listOf(fallbackSatelliteViewBox(basel))
+        val baselDrawn = satelliteLayersToDraw(defaultList, sentinel2, viewBoxes = baselBoxes, includeRegional = true)
+        val baselUrls = baselDrawn.map { it.url }
+        assertTrue(baselDrawn.size in 3..6, "Expected only local Basel boxes (was ${baselDrawn.size})")
+        assertTrue(
+            baselUrls.indexOfLast { it == ServerDefaults.IGN_FRANCE_URL } > baselUrls.indexOfLast { it == ServerDefaults.SWISSTOPO_URL },
+        )
+
+        // Below regional declare zoom (world/country zooms), only the global base layer is declared.
+        val lowZoomDrawn = satelliteLayersToDraw(defaultList, sentinel2, viewBoxes = lucerneBoxes, includeRegional = false)
+        assertEquals(listOf(ServerDefaults.SENTINEL2_URL), lowZoomDrawn.map { it.url })
+
+        // Buffered box guarantees at least SATELLITE_MIN_VIEW_PAD_DEG margin around small views.
+        val tinyView = GeoBox(west = 8.30, south = 47.04, east = 8.32, north = 47.06)
+        val buffered = bufferedSatelliteBox(tinyView)
+        assertTrue(tinyView.west - buffered.west >= SATELLITE_MIN_VIEW_PAD_DEG - 1e-9)
+        assertTrue(buffered.east - tinyView.east >= SATELLITE_MIN_VIEW_PAD_DEG - 1e-9)
+        assertTrue(tinyView.south - buffered.south >= SATELLITE_MIN_VIEW_PAD_DEG - 1e-9)
+        assertTrue(buffered.north - tinyView.north >= SATELLITE_MIN_VIEW_PAD_DEG - 1e-9)
+    }
+
+    @Test
+    fun satelliteLayerWindowHandlesInitialSeedPanHysteresisZoomAndAntimeridian() {
+        // Initial seed ignores moving = true so switching from Default never starts with stale boxes.
+        val seeded =
+            nextSatelliteLayerWindow(
+                current = null,
+                moving = true,
+                zoom = 14.0,
+                bounds = SatelliteViewBounds(8.29, 47.04, 8.32, 47.06),
+                center = lucerne,
+            )
+        assertTrue(seeded.includeRegional)
+        assertEquals(1, seeded.boxes.size)
+
+        // Panning within the buffered box keeps the exact same window (no layer churn).
+        val pannedInside =
+            nextSatelliteLayerWindow(
+                current = seeded,
+                moving = false,
+                zoom = 14.0,
+                bounds = SatelliteViewBounds(8.35, 47.07, 8.38, 47.09),
+                center = lucerne,
+            )
+        assertEquals(seeded, pannedInside)
+
+        // Panning outside waits for camera rest before updating boxes.
+        val farBounds = SatelliteViewBounds(9.50, 47.40, 9.55, 47.45)
+        val stillMoving =
+            nextSatelliteLayerWindow(
+                current = seeded,
+                moving = true,
+                zoom = 14.0,
+                bounds = farBounds,
+                center = stGallen,
+            )
+        assertEquals(seeded, stillMoving)
+        val settledOutside =
+            nextSatelliteLayerWindow(
+                current = seeded,
+                moving = false,
+                zoom = 14.0,
+                bounds = farBounds,
+                center = stGallen,
+            )
+        assertTrue(settledOutside.boxes.single().contains(GeoBox(9.50, 47.40, 9.55, 47.45)))
+
+        // Zooming in past SATELLITE_REGIONAL_DECLARE_MIN_ZOOM turns regional on immediately; zooming out waits for rest.
+        val low =
+            nextSatelliteLayerWindow(
+                current = null,
+                moving = false,
+                zoom = 9.0,
+                bounds = SatelliteViewBounds(8.29, 47.04, 8.32, 47.06),
+                center = lucerne,
+            )
+        assertFalse(low.includeRegional)
+        val zoomedInMoving =
+            nextSatelliteLayerWindow(
+                current = low,
+                moving = true,
+                zoom = SATELLITE_REGIONAL_DECLARE_MIN_ZOOM,
+                bounds = SatelliteViewBounds(8.29, 47.04, 8.32, 47.06),
+                center = lucerne,
+            )
+        assertTrue(zoomedInMoving.includeRegional)
+
+        // Antimeridian view splits into two edge boxes and only includes western Alaska USGS, never all 71 layers.
+        val antimeridian =
+            nextSatelliteLayerWindow(
+                current = null,
+                moving = false,
+                zoom = 13.0,
+                bounds = SatelliteViewBounds(west = 179.5, south = 51.5, east = -179.5, north = 52.5),
+                center = GeoPoint(52.0, 180.0),
+            )
+        assertEquals(2, antimeridian.boxes.size)
+        val antimeridianDrawn =
+            satelliteLayersToDraw(defaultList, sentinel2, viewBoxes = antimeridian.boxes, includeRegional = true)
+        assertEquals(listOf(ServerDefaults.SENTINEL2_URL, ServerDefaults.USGS_URL), antimeridianDrawn.map { it.url })
+    }
+
+    @Test
+    fun satelliteLayerWindowShrinksFromWorldOrContinentToLocalCityAndKeepsWindowOnPanOrOneStep() {
+        val worldBounds = SatelliteViewBounds(-180.0, -85.0, 180.0, 85.0)
+        val worldAtRest =
+            nextSatelliteLayerWindow(
+                current = null,
+                moving = false,
+                zoom = 1.0,
+                bounds = worldBounds,
+                center = GeoPoint(0.0, 0.0),
+            )
+        assertFalse(worldAtRest.includeRegional)
+        assertEquals(1, satelliteLayersToDraw(defaultList, sentinel2, worldAtRest.boxes, worldAtRest.includeRegional).size)
+
+        fun assertCityFromWindow(
+            start: SatelliteLayerWindow,
+            cityBounds: SatelliteViewBounds,
+            cityCenter: GeoPoint,
+            expectedCountRange: IntRange,
+            expectedUrls: List<String>? = null,
+        ): SatelliteLayerWindow {
+            val movingIn =
+                nextSatelliteLayerWindow(
+                    current = start,
+                    moving = true,
+                    zoom = 14.0,
+                    bounds = cityBounds,
+                    center = cityCenter,
+                )
+            val movingLayers = satelliteLayersToDraw(defaultList, sentinel2, movingIn.boxes, movingIn.includeRegional)
+            assertTrue(
+                movingLayers.size in expectedCountRange,
+                "Expected $expectedCountRange layers while zooming in (was ${movingLayers.size}: ${movingLayers.map { it.url }})",
+            )
+            if (expectedUrls != null) assertEquals(expectedUrls, movingLayers.map { it.url })
+
+            val settled =
+                nextSatelliteLayerWindow(
+                    current = movingIn,
+                    moving = false,
+                    zoom = 14.0,
+                    bounds = cityBounds,
+                    center = cityCenter,
+                )
+            val settledLayers = satelliteLayersToDraw(defaultList, sentinel2, settled.boxes, settled.includeRegional)
+            assertTrue(
+                settledLayers.size in expectedCountRange,
+                "Expected $expectedCountRange layers at rest (was ${settledLayers.size}: ${settledLayers.map { it.url }})",
+            )
+            if (expectedUrls != null) assertEquals(expectedUrls, settledLayers.map { it.url })
+            return settled
+        }
+
+        val lucerneBounds = SatelliteViewBounds(8.29, 47.04, 8.32, 47.06)
+        val lucerneSettled =
+            assertCityFromWindow(
+                worldAtRest,
+                lucerneBounds,
+                lucerne,
+                2..2,
+                listOf(ServerDefaults.SENTINEL2_URL, ServerDefaults.SWISSTOPO_URL),
+            )
+
+        // Even when zoom crosses 10.5 with a wide view while moving, settling on the city shrinks the box.
+        val passingThreshold =
+            nextSatelliteLayerWindow(
+                current = worldAtRest,
+                moving = true,
+                zoom = 10.6,
+                bounds = SatelliteViewBounds(6.5, 45.5, 10.5, 48.5),
+                center = lucerne,
+            )
+        assertTrue(passingThreshold.includeRegional)
+        val shrunkAtRest =
+            nextSatelliteLayerWindow(
+                current = passingThreshold,
+                moving = false,
+                zoom = 14.0,
+                bounds = lucerneBounds,
+                center = lucerne,
+            )
+        assertEquals(
+            listOf(ServerDefaults.SENTINEL2_URL, ServerDefaults.SWISSTOPO_URL),
+            satelliteLayersToDraw(defaultList, sentinel2, shrunkAtRest.boxes, shrunkAtRest.includeRegional).map { it.url },
+        )
+
+        val kansasCenter = GeoPoint(38.5, -98.0)
+        assertCityFromWindow(
+            worldAtRest,
+            SatelliteViewBounds(-98.02, 38.49, -97.98, 38.51),
+            kansasCenter,
+            2..2,
+            listOf(ServerDefaults.SENTINEL2_URL, ServerDefaults.USGS_URL),
+        )
+        assertCityFromWindow(
+            worldAtRest,
+            SatelliteViewBounds(13.39, 52.51, 13.42, 52.53),
+            berlin,
+            1..1,
+            listOf(ServerDefaults.SENTINEL2_URL),
+        )
+
+        val europeZoom5 =
+            nextSatelliteLayerWindow(
+                current = null,
+                moving = false,
+                zoom = 5.0,
+                bounds = SatelliteViewBounds(-10.0, 35.0, 25.0, 60.0),
+                center = GeoPoint(48.0, 8.0),
+            )
+        assertFalse(europeZoom5.includeRegional)
+        assertCityFromWindow(
+            europeZoom5,
+            SatelliteViewBounds(7.57, 47.55, 7.60, 47.57),
+            basel,
+            3..6,
+        )
+
+        // Pan inside the buffered box keeps the exact same window.
+        val pannedInside =
+            nextSatelliteLayerWindow(
+                current = lucerneSettled,
+                moving = false,
+                zoom = 14.0,
+                bounds = SatelliteViewBounds(8.34, 47.06, 8.37, 47.08),
+                center = GeoPoint(47.07, 8.355),
+            )
+        assertEquals(lucerneSettled, pannedInside)
+
+        // One zoom step in (halving view span, even at a regional zoom where view span > SATELLITE_MIN_VIEW_PAD_DEG) keeps the same window.
+        val wideRegional =
+            nextSatelliteLayerWindow(
+                current = null,
+                moving = false,
+                zoom = 11.0,
+                bounds = SatelliteViewBounds(7.90, 46.70, 8.70, 47.30),
+                center = lucerne,
+            )
+        val oneZoomStep =
+            nextSatelliteLayerWindow(
+                current = wideRegional,
+                moving = false,
+                zoom = 12.0,
+                bounds = SatelliteViewBounds(8.10, 46.85, 8.50, 47.15),
+                center = lucerne,
+            )
+        assertEquals(wideRegional, oneZoomStep)
+    }
+
+    @Test
     fun userCustomServerRespectsListOrderWhenAddedOrMovedToTop() {
         val custom = ServerEntry("My imagery", "https://custom.example.org/{z}/{x}/{y}.jpg")
         // Custom moved to index 0 (top) overrides everything.
@@ -480,5 +750,53 @@ class SatelliteImageryTest {
         assertEquals(AerialBorderColor.PnoaVoid, aerialBorderColorOf(ServerDefaults.PNOA_SPAIN_URL))
         assertEquals(AerialBorderColor.White, aerialBorderColorOf(ServerDefaults.USGS_URL))
         assertNull(aerialBorderColorOf(ServerDefaults.SENTINEL2_URL))
+    }
+
+    @Test
+    fun satelliteViewBoxesAndFallbackWrapWorldCopyLongitudesAndWideViews() {
+        val wrappedAntimeridian = satelliteViewBoxes(SatelliteViewBounds(179.5, 51.5, -179.5, 52.5))
+        val unwrappedAntimeridian = satelliteViewBoxes(SatelliteViewBounds(179.5, 51.5, 180.5, 52.5))
+        assertEquals(2, unwrappedAntimeridian.size)
+        assertEquals(wrappedAntimeridian, unwrappedAntimeridian)
+        assertEquals(
+            satelliteLayersToDraw(defaultList, sentinel2, wrappedAntimeridian, includeRegional = true),
+            satelliteLayersToDraw(defaultList, sentinel2, unwrappedAntimeridian, includeRegional = true),
+        )
+
+        val canonicalLucerne = satelliteViewBoxes(SatelliteViewBounds(8.5, 47.0, 8.75, 47.2))
+        val eastCopyLucerne = satelliteViewBoxes(SatelliteViewBounds(368.5, 47.0, 368.75, 47.2))
+        val westCopyLucerne = satelliteViewBoxes(SatelliteViewBounds(-351.5, 47.0, -351.25, 47.2))
+        assertEquals(canonicalLucerne, eastCopyLucerne)
+        assertEquals(canonicalLucerne, westCopyLucerne)
+        val canonicalLayers = satelliteLayersToDraw(defaultList, sentinel2, canonicalLucerne, includeRegional = true)
+        assertEquals(listOf(ServerDefaults.SENTINEL2_URL, ServerDefaults.SWISSTOPO_URL), canonicalLayers.map { it.url })
+        assertEquals(canonicalLayers, satelliteLayersToDraw(defaultList, sentinel2, eastCopyLucerne, includeRegional = true))
+        assertEquals(canonicalLayers, satelliteLayersToDraw(defaultList, sentinel2, westCopyLucerne, includeRegional = true))
+
+        val wide400 = satelliteViewBoxes(SatelliteViewBounds(-200.0, -85.0, 200.0, 85.0))
+        assertEquals(listOf(GeoBox(-180.0, -85.0, 180.0, 85.0)), wide400)
+
+        val canonicalFallback = fallbackSatelliteViewBox(GeoPoint(47.05, 8.3))
+        val wrappedFallback = fallbackSatelliteViewBox(47.05, 368.3)
+        val negativeWrappedFallback = fallbackSatelliteViewBox(47.05, -351.7)
+        assertTrue(abs(wrappedFallback.west - canonicalFallback.west) < 1e-9)
+        assertTrue(abs(wrappedFallback.south - canonicalFallback.south) < 1e-9)
+        assertTrue(abs(wrappedFallback.east - canonicalFallback.east) < 1e-9)
+        assertTrue(abs(wrappedFallback.north - canonicalFallback.north) < 1e-9)
+        assertTrue(abs(negativeWrappedFallback.west - canonicalFallback.west) < 1e-9)
+        assertTrue(abs(negativeWrappedFallback.south - canonicalFallback.south) < 1e-9)
+        assertTrue(abs(negativeWrappedFallback.east - canonicalFallback.east) < 1e-9)
+        assertTrue(abs(negativeWrappedFallback.north - canonicalFallback.north) < 1e-9)
+        assertEquals(
+            satelliteLayersToDraw(defaultList, sentinel2, listOf(canonicalFallback), includeRegional = true),
+            satelliteLayersToDraw(defaultList, sentinel2, listOf(wrappedFallback), includeRegional = true),
+        )
+
+        val shiftedLucerne = mapPoint(lucerne.lat, lucerne.lon + 360.0)
+        assertEquals(
+            satelliteCreditsOf(defaultList, sentinel2, lucerne, zoom = 15.0),
+            satelliteCreditsOf(defaultList, sentinel2, shiftedLucerne, zoom = 15.0),
+        )
+        assertFalse(showNoSharperImageryNote(true, defaultList, sentinel2, shiftedLucerne, zoom = 16.0))
     }
 }

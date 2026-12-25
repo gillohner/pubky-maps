@@ -14,6 +14,7 @@ import to.pubky.maps.config.MapDetail
 import to.pubky.maps.config.MapType
 import to.pubky.maps.config.ServerEntry
 import to.pubky.maps.config.satelliteLayersToDraw
+import to.pubky.maps.place.GeoBox
 import to.pubky.maps.ui.MapColors
 import kotlin.time.Duration.Companion.milliseconds
 
@@ -45,6 +46,8 @@ internal fun MapTypeTiles(
     labels: String?,
     satelliteAnchor: String? = null,
     satelliteServers: List<ServerEntry> = listOf(server),
+    satelliteViewBoxes: List<GeoBox>? = null,
+    satelliteIncludeRegional: Boolean = true,
     reducedMotion: Boolean,
 ) {
     val anchor = if (type == MapType.Satellite) satelliteAnchor else labels
@@ -73,7 +76,14 @@ internal fun MapTypeTiles(
             }
 
             MapType.Satellite -> {
-                for (layer in satelliteLayersToDraw(satelliteServers, server)) {
+                val drawn =
+                    satelliteLayersToDraw(
+                        satelliteServers,
+                        server,
+                        viewBoxes = satelliteViewBoxes,
+                        includeRegional = satelliteIncludeRegional,
+                    )
+                for (layer in drawn) {
                     key(layer.idSuffix, layer.url, layer.minZoom, layer.maxZoom, layer.boundingBox) {
                         val imagery =
                             rememberRasterTileSource(listOf(layer.url), TILE_SIZE) {

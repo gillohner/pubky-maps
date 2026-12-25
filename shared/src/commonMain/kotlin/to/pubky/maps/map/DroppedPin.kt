@@ -4,6 +4,7 @@ import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.place.PlaceRef
 import to.pubky.maps.place.PlaceSource
 import to.pubky.maps.place.formatCoordinate
+import to.pubky.maps.place.wrapLongitude
 
 /** What the page of a dropped pin says the place is, where a place's kind goes. */
 const val DROPPED_PIN = "Dropped pin"
@@ -38,6 +39,6 @@ fun mapPoint(
     longitude: Double,
 ): GeoPoint {
     // Only a longitude out of range is moved, so a point on the map's first world stays exactly as given.
-    val wrapped = if (longitude in -180.0..180.0) longitude else ((longitude + 180.0) % 360.0 + 360.0) % 360.0 - 180.0
+    val wrapped = if (longitude in -180.0..180.0) longitude else wrapLongitude(longitude)
     return GeoPoint(latitude.coerceIn(-90.0, 90.0), wrapped)
 }

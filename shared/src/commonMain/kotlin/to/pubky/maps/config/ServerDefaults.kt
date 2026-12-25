@@ -42,11 +42,13 @@ object ServerDefaults {
         AttributionLink(
             "USGS The National Map",
             "https://basemap.nationalmap.gov/arcgis/rest/services/USGSImageryOnly/MapServer",
+            chipLabel = "USGS",
         )
     private val sentinel2 =
         AttributionLink(
             "Sentinel-2 cloudless 2016 by EOX (modified Copernicus Sentinel data 2016 & 2017)",
             "https://s2maps.eu",
+            chipLabel = "Sentinel-2 by EOX",
         )
     private val openRailwayMap = AttributionLink("OpenRailwayMap", "https://www.openrailwaymap.org")
     private val waymarkedTrails = AttributionLink("Waymarked Trails", "https://waymarkedtrails.org")
