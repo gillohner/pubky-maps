@@ -88,7 +88,8 @@ Read [AGENTS.md](AGENTS.md) before you change anything: it has the gates every c
 - Designs for work in progress: [Redesign](docs/design/redesign.md),
   [Offline regions](docs/design/offline-regions.md),
   [Overture places](docs/design/overture-places.md),
-  [Maps data model](docs/design/maps-data-model.md).
+  [Maps data model](docs/design/maps-data-model.md),
+  [Nature](docs/design/nature.md).
 - [Data sources and attribution](docs/data-sources.md)
 - [AGENTS.md](AGENTS.md): rules for every change. [CONTRIBUTING.md](CONTRIBUTING.md): how to
   contribute.

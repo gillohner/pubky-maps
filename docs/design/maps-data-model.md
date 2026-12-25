@@ -16,7 +16,9 @@ read. This page says where each kind of input goes and which fields it has.
 4. **Borrow names, don't invent them.** OpenStreetMap tags describe places, Darwin Core describes
    species, and the social specs describe time, places and money.
 5. **Pick from a list where a reader must act on the value.** Free text goes only in `note`.
-6. **The place is the post's `parent`.** It is never repeated in the content.
+6. **The place is the post's `parent`.** What the post is about at that place, such as a species, is its
+   `embed`. Neither is repeated in the content, so an indexer finds posts by place and by subject without
+   reading the content.
 
 The namespace follows the social specs' rules for app sub-specs, which are a draft for version 1.1.
 
@@ -132,12 +134,13 @@ The post does not change OpenStreetMap by itself. See
 
 ### `found`
 
-A species the user found. Member names are Darwin Core's.
+A species the user found. The post's `embed` is the species, as its Wikidata page:
+`https://www.wikidata.org/wiki/Q188749`. Two names with one page are one species. A find without `embed`
+has a name the app could not match yet. Member names are Darwin Core's.
 
 | Member | Type | Rule |
 | --- | --- | --- |
 | `scientificName` | String | Required, 1 to 100 characters. |
-| `taxonID` | String | Optional. A link to the species, such as its GBIF page. Two names with one link are one species. |
 | `vernacularName` | String | Optional, 1 to 100 characters. |
 | `individualCount` | Integer | Optional, 1 to 10,000. |
 | `eventDate` | String | Optional. The day, `YYYY-MM-DD`. Replaces `observed_at` in this kind. |
@@ -145,7 +148,7 @@ A species the user found. Member names are Darwin Core's.
 Writers use a rough spot or an area by default, because anyone can read the post.
 
 ```json
-{ "scientificName": "Cantharellus cibarius", "taxonID": "https://www.gbif.org/species/5249504", "vernacularName": "Chanterelle", "individualCount": 12, "eventDate": "2026-09-12" }
+{ "scientificName": "Cantharellus cibarius", "vernacularName": "Chanterelle", "individualCount": 12, "eventDate": "2026-09-12" }
 ```
 
 ### `route`
@@ -212,7 +215,7 @@ they first do something that needs it.
 | `paid`, `method: both` | `payment` with `accepted` and `methods` |
 | `access` | `facts` with `wheelchair`, `toilets:wheelchair` and other tags |
 | `condition.subject` | `condition.about`, an OpenStreetMap tag |
-| `found.taxon`, `common`, `count` | Darwin Core names, plus `taxonID` |
+| `found.taxon`, `common`, `count` | Darwin Core names, and the species in `embed` |
 | `geo:47.38,8.54;u=1000` | `geo:47.38,8.54` |
 
 Posts in the old format are skipped. They only came from the experiment.
